@@ -26,15 +26,11 @@ class ViewingLibrary extends Host {
     void check() throws IOException {if(a.privateMode||login!=generation)throw new IOException();}
     void warmResumeBindings(){}
     boolean quarantine(JSONObject o){return false;}
-    void recordEdition(JSONObject row){require(wireVersion==1,"unexpected edition");}
-    void stampSource(JSONObject e,JSONObject row){require(wireVersion==1,"unexpected stamp");}
     void negotiate(JSONObject capabilities,String flight){require(wireVersion==1,"unexpected negotiation");}
     interface Write {void run()throws Exception;}
     void localEdit(Write w,Runnable saved,Runnable failed) throws Exception {w.run();saved.run();}
     String knownSeries(JSONObject row){throw new AssertionError();}
     String historyOwner(JSONObject row){throw new AssertionError();}
-    String editionOption(String s,String v){throw new AssertionError();}
-    String playbackEdition(SQLiteDatabase d,String s,String v,String h){throw new AssertionError();}
     boolean selectedOwner(String s,String v,String m,String e,String ep){throw new AssertionError();}
     JSONObject favoriteBinding(String s,String v,String ed){throw new AssertionError();}
     JSONObject manageBatch(String name,JSONObject edit){throw new AssertionError();}
@@ -42,6 +38,7 @@ class ViewingLibrary extends Host {
     void noteOwnCheckpoint(SharedPreferences.Editor e,JSONObject op,long revision){throw new AssertionError();}
 
     // CLIENT
+    // SYNC_SCENARIOS
 
     JSONArray cards(String field){return new JSONArray(raw.getString(field,"[]"));}
     // With Serial GC a full collection moves surviving objects into the tenured
@@ -146,6 +143,12 @@ class ViewingLibrary extends Host {
         requests++;
         if(offline)throw new IOException("synthetic outage");
         if(!injected.isEmpty())return injected.remove();
+        if(expireContinuation && body!=null && body.has("page")){
+            expireContinuation=false;
+            throw new Rejected(409,"{\"error\":\"snapshot_required\"}");
+        }
+        if(scenario && path.equals("me/library/sync") && body.getJSONArray("operations").length()!=0)
+            return publish(body);
         if(path.equals("me/capabilities"))return new JSONObject().put("librarySync",
                 new JSONObject().put("enabled",true).put("schemaVersion",1));
         if(path.equals("me/library/state"))return new JSONObject().put("revision",log.length())
@@ -588,6 +591,7 @@ class ViewingLibrary extends Host {
     public static void main(String[] args) throws Exception {
         active=new ViewingLibrary();
         boolean baseline=args[1].equals("baseline");
+        if(active.scenario(args[0],Path.of(args[2])))return;
         // MOBILE_ENTRY
         if(args[0].equals("bench") || args[0].equals("cached"))
             active.benchmark(Integer.parseInt(args[2]),args[1],args[0].equals("cached"));

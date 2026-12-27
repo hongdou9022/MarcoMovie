@@ -45,7 +45,14 @@ class Host {
         public void close() throws SQLException { insert.close(); }
     }
 
-    static class SQLiteDatabase {
+    static class SQLiteDatabase implements AutoCloseable {
+        static final int OPEN_READONLY=1;
+        static SQLiteDatabase openDatabase(String path,Object ignored,int flags) throws SQLException {
+            require(flags==OPEN_READONLY && new File(path).isFile(),"missing resume mirror");
+            SQLiteDatabase store=new SQLiteDatabase(new File(path));
+            store.execSQL("PRAGMA query_only=ON");
+            return store;
+        }
         final SQLiteConnection connection;
         boolean commit;
         int queries, maxBinds;
@@ -107,7 +114,7 @@ class Host {
             if(!commit)connection.rollback();
             connection.setAutoCommit(true);
         }
-        void close() {
+        public void close() {
             try {connection.close();} catch(SQLException e){throw new AssertionError(e);}
         }
     }
@@ -147,7 +154,7 @@ class Host {
         Map<String,?> getAll(){return new HashMap<>(data);}
         boolean contains(String k){return data.containsKey(k);}
         String getString(String k,String d){return (String)data.getOrDefault(k,d);}
-        long getLong(String k,long d){return (Long)data.getOrDefault(k,d);}
+        long getLong(String k,long d){return ((Number)data.getOrDefault(k,d)).longValue();}
         int getInt(String k,int d){return (Integer)data.getOrDefault(k,d);}
         boolean getBoolean(String k,boolean d){return (Boolean)data.getOrDefault(k,d);}
         Editor edit(){return new Editor();}
@@ -166,6 +173,7 @@ class Host {
     }
     static class HistoryResumeMatcher {static int extractSeasonNumber(String s){throw new AssertionError();}}
     static class WatchHistory {
+        static class Entry { String site,id,episode,tvCheckpoint; int index,position; }
         static String writingAnchor(){return null;}
         static String currentCheckpoint(){return null;}
         static boolean boundary;
@@ -208,6 +216,7 @@ class Host {
         // FAVORITES
     }
     static class MainActivity {
+        final SharedPreferences prefs=new SharedPreferences();
         Runnable draw;
         void renderPage(String title,String sub){}
         final Rows body=new Rows();
