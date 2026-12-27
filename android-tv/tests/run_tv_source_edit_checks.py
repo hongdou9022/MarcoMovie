@@ -27,6 +27,14 @@ class ViewingLibrary {
     static void drain(){ while(!workers.isEmpty())workers.remove().run(); }
     static class IdentityHold extends Exception{IdentityHold(String text){super(text);}}
     static TvScopedFavorite scope;
+    static void saveFavorite(MainActivity a,SharedPreferences prefs,String site,Cms.Video entry,String current,
+                             boolean selected,TvScopedFavorite.Guard guard) throws Exception {
+        guard.check();
+        if (prefs != a.prefs || !Thread.holdsLock(prefs) || !current.equals(prefs.value))
+            throw new AssertionError("stale favorite transaction");
+        prefs.value=Favorites.toggle(current,site,entry);
+        if (Favorites.contains(prefs.value,site,entry.id) != selected) throw new AssertionError("wrong media");
+    }
     static TvScopedFavorite favoriteScope(MainActivity a,String site) { return scope; }
     String setting="test.",pending="edit.",device="tv";
     int wireVersion=2;

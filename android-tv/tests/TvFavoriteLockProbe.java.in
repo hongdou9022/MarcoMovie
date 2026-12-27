@@ -1,0 +1,571 @@
+package com.cloud.movie.tv;
+
+import android.content.SharedPreferences;
+import java.io.*;
+import java.lang.management.*;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+class TvFavoriteLockProbe {
+    static final Thread UI = Thread.currentThread();
+    static final String OWNER = String.join("", Collections.nCopies(64, "a"));
+    static final String SETTING = "library." + OWNER + ".";
+    static final java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+    static void check(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        checks.incrementAndGet();
+    }
+    static void await(CountDownLatch gate) {
+        try { check(gate.await(6, TimeUnit.SECONDS), "missing queue event"); }
+        catch (InterruptedException e) { throw new AssertionError(e); }
+    }
+    static void drain(MainActivity a) throws Exception {
+        for (int i = 0; i < 3; i++) {
+            ViewingLibrary.READS.submit(() -> {}).get();
+            WatchHistory.STORAGE_EXECUTOR.submit(() -> {}).get();
+            ViewingLibrary.IO.submit(() -> {}).get();
+            a.ui.drain();
+        }
+    }
+    static Cms.Video video(String id) {
+        Cms.Video v = new Cms.Video();
+        v.id = id;
+        v.title = "title " + id;
+        return v;
+    }
+
+    // Simulate a projection holding the transaction monitor, then replacing two cards in one edit.
+    // A baseline stall must be witnessed by lock owner ID. No elapsed time counts as a pass.
+    static void collision(boolean base, int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        String key = a.site.key;
+        a.disk.put(Prefs.FAVORITES, Favorites.toggle("[]", key, video("gone")));
+        Button b = a.bind();
+        CountDownLatch locked = new CountDownLatch(1), release = new CountDownLatch(1);
+        FutureTask<Void> projection = new FutureTask<>(() -> {
+            synchronized (a.raw) {
+                locked.countDown();
+                if (base) {
+                    for (;;) {
+                        ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(UI.getId());
+                        if (info.getThreadState() == Thread.State.BLOCKED
+                                && info.getLockOwnerId() == Thread.currentThread().getId()) break;
+                        Thread.yield();
+                    }
+                } else await(release);
+                String peer = Favorites.toggle("[]", key, video("peer"));
+                check(WorkerPreferences.persist(a.raw.edit().putString(Prefs.FAVORITES, peer)), "projection");
+            }
+            return null;
+        });
+        Thread writer = new Thread(projection, "projection");
+        writer.setDaemon(true);
+        writer.start();
+        await(locked);
+        b.click();
+        ViewingLibrary.READS.submit(() -> {}).get();
+        a.ui.drain();
+        for (int i = 0; i < 64; i++) b.move();
+        if (!base) check(!projection.isDone() && b.moves == 64 && !b.selected, "remote while locked");
+        release.countDown();
+        projection.get();
+        drain(a);
+        check(b.selected && a.has("tap"), "saved target");
+        check(a.has("gone") == base && a.has("peer") != base, "surviving peer edit");
+        check(base ? a.uiLists > 0 : a.uiLists == 0, "favorite list on UI");
+        check(base == (a.event("peer") != null), "no spurious peer removal");
+        check(!base || a.event("peer").getBoolean("remove"), "baseline sent peer deletion");
+        System.out.println("wire=" + wire + " blocked=" + base + " UI list reads=" + a.uiLists
+                + " peer kept=" + a.has("peer") + " removed resurrected=" + a.has("gone"));
+    }
+
+    // Real scoped edits share one account, with the first editor stalled after the
+    // in-memory update and before its commit returns. The UI remains fully operable.
+    static void slowDisk(int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        a.disk.put(Prefs.FAVORITES, Favorites.toggle("[]", a.site.key, video("old")));
+        Button first = a.bind(), second = new Button();
+        DetailScreen.bindFavoriteAction(a, a.site, video("old"), second);
+        CountDownLatch saving = new CountDownLatch(1), release = new CountDownLatch(1);
+        a.beforeAck = () -> {
+            check(Thread.holdsLock(a.raw), "commit outside projection lock");
+            saving.countDown();
+            await(release);
+        };
+        first.click();
+        await(saving);
+        second.click();
+        first.move();
+        second.move();
+        check(!first.selected && second.selected && a.pushes == 0 && first.focused && second.focused,
+                "no confirmation or focus change before ACK");
+        release.countDown();
+        drain(a);
+        check(first.selected && !second.selected && a.has("tap") && !a.has("old"), "two buttons share account");
+        check(a.event("old").getBoolean("remove") && !a.event("tap").getBoolean("remove"),
+                "both independent intents survive");
+    }
+
+    static void noAck(boolean base, int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        a.fail = true;
+        Button b = a.bind();
+        b.click();
+        drain(a);
+        check(b.selected == base && a.has("tap") == base && (a.event("tap") != null) == base,
+                "failed write displayed as a successful add");
+        check(a.pushes == (base ? 1 : 0) && (a.applies > 0) == base, "failure dispatch");
+        System.out.println("wire=" + wire + " failed disk, selected=" + b.selected + " sync triggers=" + a.pushes);
+    }
+
+    static void burst(int wire) throws Exception {
+        for (int presses : new int[]{2, 7}) {
+            MainActivity a = new MainActivity(wire);
+            String other = "ct@other@ct_line";
+            a.disk.put(Prefs.FAVORITES, new JSONArray().put(new JSONObject()
+                    .put("site", other).put("id","tap").put("private",1))
+                    .put(new JSONObject().put("site",a.site.key).put("id","old").put("extra",42)).toString());
+            a.disk.put(Prefs.SYNC_TOMBSTONES, "{\"fav:lan\\nid\":21}");
+            Button b = a.bind();
+            CountDownLatch release = new CountDownLatch(1);
+            ViewingLibrary.IO.execute(() -> await(release));
+            for (int i = 0; i < presses; i++) b.click();
+            check(b.paints == 0 && a.commits == 0, "deferred press");
+            a.video.title = "rebound title";
+            release.countDown();
+            drain(a);
+            boolean added = presses % 2 == 1;
+            check(a.has("tap") == added && a.event("tap").getBoolean("remove") != added, "toggle order");
+            check(b.selected == added && b.paints == 1 && a.uiLists == 0, "latest press owns display");
+            check(a.commits == presses && a.applies == 0, "one durable edit per press");
+            check("title tap".equals(a.event("tap").getJSONObject("row").getString("title")), "snapshot metadata");
+            JSONArray rows = new JSONArray((String)a.disk.get(Prefs.FAVORITES));
+            check(rows.length() == (added ? 3 : 2) && rows.getJSONObject(rows.length()-1).getInt("private") == 1
+                    && rows.getJSONObject(rows.length()-2).getInt("extra") == 42, "foreign and unknown fields");
+            check(a.disk.get(Prefs.SYNC_TOMBSTONES).equals("{\"fav:lan\\nid\":21}"), "LAN markers");
+        }
+    }
+
+    static void invalidate(MainActivity a, int variant) {
+        switch (variant) {
+            case 0: a.current = new Object(); break;
+            case 1: a.generation++; break;
+            case 2: a.station.epoch++; break;
+            case 3: a.prefs = TvScopedLibrary.wrap(a, a.raw); break;
+            case 4: a.config.sites.clear(); break;
+            case 5: a.config = new Cms.Config(); a.config.sites.add(a.site); break;
+            case 6: a.engineEpoch++; break;
+            case 7: a.miniDetails = new Object(); break;
+            case 8: a.video.id = "other"; break;
+            case 9: a.site.api += "/other"; break;
+            case 10: a.destroyed = true; break;
+            case 11: WatchHistory.epoch++; break;
+            case 12: TvSearchContext.revokeAll(); break;
+            case 13: a.privateMode = true; break;
+            default: throw new AssertionError();
+        }
+    }
+
+    static void stale(int wire) throws Exception {
+        for (int variant = 0; variant < 14; variant++) for (boolean late : new boolean[]{false,true}) {
+            MainActivity a = new MainActivity(wire);
+            Button b = a.bind();
+            synchronized (a.raw) {
+                b.click();
+                if (!late) invalidate(a, variant);
+            }
+            WatchHistory.STORAGE_EXECUTOR.submit(() -> {}).get();
+            ViewingLibrary.IO.submit(() -> {}).get();
+            if (late) invalidate(a, variant);
+            drain(a);
+            check(a.has("tap") == late && (a.event("tap") != null) == late,
+                    "stale write " + variant + "/" + late);
+            check(a.pushes == 0 && b.paints == 0 && a.messages.isEmpty(), "late UI or sync " + variant);
+        }
+    }
+
+    static void failure(int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        Button b = a.bind();
+        a.fail = true;
+        b.click();
+        drain(a);
+        check(!a.has("tap") && a.event("tap") == null && a.pushes == 0 && b.paints == 0,
+                "commit failed after memory publication");
+        check(a.messages.size() == 1 && a.messages.get(0).contains("未能保存"), "failure notice");
+        a.fail = false;
+        b.click();
+        drain(a);
+        String ref = LibraryWire.label(a.site.key+"\ntap");
+        a.disk.put(SETTING + "edit.pin." + ref, "{}");
+        a.disk.put(SETTING + "rank." + ref, 5);
+        Map<String,Object> before = new HashMap<>(a.disk);
+        a.fail = true;
+        b.click();
+        drain(a);
+        check(a.disk.equals(before) && b.selected && b.paints == 1 && a.pushes == 1,
+                "failed cancellation restores card, pin, rank, previous event");
+        a.fail = false;
+        a.disk.put(SETTING + "edit.pin." + ref, "{\"conflict\":\"pending\"}");
+        b.click();
+        drain(a);
+        check(!b.selected && a.event("tap").getBoolean("remove") && a.disk.containsKey(SETTING + "edit.pin." + ref),
+                "successful cancel preserves unresolved pin");
+    }
+
+    static void offline(int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        Button b = a.bind();
+        b.click();
+        drain(a);
+        String stamp = a.event("tap").getString("stamp");
+        ViewingLibrary.IO.submit(a.alarm).get();
+        check(a.has("tap") && b.selected && a.station.calls == 1
+                && a.disk.get(SETTING+"status").equals("未同步，已保留本地数据")
+                && stamp.equals(a.event("tap").getString("stamp")), "503 retains favorite and outbox");
+        a.station.epoch++;
+        a.station.owner = String.join("", Collections.nCopies(64, "b"));
+        a.prefs = TvScopedLibrary.wrap(a, a.raw);
+        Map<String,Object> before = new HashMap<>(a.disk);
+        ViewingLibrary.IO.submit(a.alarm).get();
+        check(a.station.calls == 1 && before.equals(a.disk) && "[]".equals(a.prefs.getString(Prefs.FAVORITES, "[]")),
+                "automatic retry cannot follow login");
+        MainActivity local = new MainActivity(wire);
+        local.disk.put(SETTING+"enabled", false);
+        local.bind().click();
+        drain(local);
+        check(local.alarm == null && local.event("tap").getBoolean("local"), "paused sync remains local");
+    }
+
+    static void lastFailed(int wire) throws Exception {
+        MainActivity a = new MainActivity(wire);
+        Button b = a.bind();
+        b.click();
+        WatchHistory.STORAGE_EXECUTOR.submit(() -> {}).get();
+        ViewingLibrary.IO.submit(() -> {}).get();
+        a.fail = true;
+        b.click();
+        drain(a);
+        check(b.paints == 1 && b.selected && a.messages.size() == 1 && a.has("tap"),
+                "failed second press keeps successful first press visible");
+    }
+
+    static void rebound() throws Exception {
+        MainActivity a = new MainActivity(1);
+        TvScopedFavorite.Selection button = new TvScopedFavorite.Selection();
+        button.bind(a, a.site, a.video.id, false, value -> {});
+        synchronized (a.raw) {
+            // BUTTON_PRESS
+            button.bind(a, a.site, "other", false, value -> {});
+            button.bind(a, a.site, a.video.id, false, value -> {});
+        }
+        drain(a);
+        check(a.commits == 0 && a.pushes == 0, "same screen A to B to A");
+    }
+
+    static void localDrive() throws Exception {
+        MainActivity a = new MainActivity(1);
+        Cms.Site drive = new Cms.Site();
+        drive.key = "local_drive";
+        drive.api = "local://drive";
+        Button b = new Button();
+        DetailScreen.bindFavoriteAction(a,drive,a.video,b);
+        b.click();
+        drain(a);
+        check(b.selected && Favorites.contains((String)a.disk.get(Prefs.FAVORITES),drive.key,"tap"), "local add");
+        b.click();
+        drain(a);
+        check(!b.selected && "[]".equals(a.disk.get(Prefs.FAVORITES)) && !a.disk.containsKey(Prefs.SYNC_TOMBSTONES)
+                && a.alarm == null, "ordinary button is not a confirmed LAN removal");
+    }
+
+    static void quota() throws Exception {
+        MainActivity a = new MainActivity(1);
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < Favorites.LIMIT; i++)
+            rows.put(new JSONObject().put("site",a.site.key).put("id","movie"+i));
+        Button b = a.bind();
+        synchronized (a.raw) {
+            b.click();
+            a.disk.put(Prefs.FAVORITES, rows.toString());
+        }
+        drain(a);
+        check(a.messages.size() == 1 && a.messages.get(0).contains("已满") && a.commits == 0
+                && !a.has("tap") && a.pushes == 0, "quota after peer add");
+        rows.put(new JSONObject().put("site",a.site.key).put("id","tail"));
+        a.disk.put(Prefs.FAVORITES, rows.toString());
+        a.video.id = "movie1";
+        b = a.bind();
+        b.click();
+        drain(a);
+        check(!a.has("movie1") && a.has("tail") && !b.selected && a.event("movie1").getBoolean("remove"),
+                "cancel at capacity retains unshown cards");
+        a.disk.put(Prefs.FAVORITES, "malformed");
+        b.click();
+        drain(a);
+        check(a.disk.get(Prefs.FAVORITES).equals("malformed") && a.pushes == 1, "malformed input preserved");
+    }
+
+    static void wireChange() throws Exception {
+        MainActivity a = new MainActivity(1);
+        Button b = a.bind();
+        synchronized (a.raw) {
+            b.click();
+            a.disk.put(SETTING+"wire", 2);
+        }
+        drain(a);
+        check(!a.has("tap") && a.commits == 0 && a.pushes == 0 && b.paints == 0, "wire upgrade before edit");
+        a.video.id = "opaque/unsupported";
+        b = a.bind();
+        b.click();
+        drain(a);
+        check(b.selected && a.has(a.video.id) && a.event(a.video.id) == null, "non-wire id stays local");
+    }
+
+    static void choices() throws Exception {
+        new File("library-" + OWNER + ".db").createNewFile();
+        MainActivity a = new MainActivity(2);
+        Button b = a.bind();
+        SQLiteDatabase db = SQLiteDatabase.instance;
+        JSONObject source = new JSONObject().put("sourceId","one").put("lineId","line").put("vodId","tap")
+                .put("mediaId","season").put("_rev",1).put("status","disputed");
+        db.rows.add(source);
+        db.owners.put("season",new JSONObject().put("mediaId","season").put("title","S1").put("_rev",1));
+        b.click();
+        drain(a);
+        check(a.commits == 0 && a.messages.get(0).contains("待核实"), "disputed whole source");
+        source.put("status","active");
+        a.disk.put(SETTING+"excluded.one",true);
+        b.click();
+        drain(a);
+        check(a.commits == 0 && a.messages.size() == 2, "excluded whole source");
+        a.disk.remove(SETTING+"excluded.one");
+        MainActivity whole = new MainActivity(2);
+        SQLiteDatabase.instance = db;
+        Button plain = whole.bind();
+        plain.click();
+        drain(whole);
+        check(plain.selected && whole.has("tap") && whole.event("tap") != null, "whole-source fallback");
+        source.put("scope",new JSONObject().put("kind","absolute"));
+        b.click();
+        b.click();
+        drain(a);
+        check(TvWebsiteDialog.shows == 1, "coalesced chooser");
+        check(TvWebsiteDialog.labels.length == 1 && a.commits == 0, "scoped chooser");
+        source.put("_rev",2);
+        TvWebsiteDialog.click(0);
+        drain(a);
+        check(a.commits == 0, "confirm revision");
+        b.click();
+        drain(a);
+        a.fail = true;
+        TvWebsiteDialog.click(0);
+        drain(a);
+        check(!a.disk.containsKey(Prefs.FAVORITES) && b.paints == 0 && a.pushes == 0, "scoped failure");
+        a.fail = false;
+        b.click();
+        drain(a);
+        TvWebsiteDialog.click(0);
+        drain(a);
+        check(b.selected && !a.has("tap") && Favorites.contains((String)a.disk.get(Prefs.FAVORITES),
+                "ct@"+OWNER+"@ct_library-only", "season"), "scoped target");
+        b.click();
+        drain(a);
+        a.station.epoch++;
+        TvWebsiteDialog.click(0);
+        drain(a);
+        check(b.selected && a.pushes == 1, "old chooser cannot cancel after switch");
+    }
+
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        boolean base = args[0].equals("base");
+        try {
+            for (int wire : new int[]{1,2}) {
+                collision(base, wire);
+                noAck(base, wire);
+            }
+            if (!base) {
+                for (int wire : new int[]{1,2}) {
+                    slowDisk(wire);
+                    burst(wire);
+                    stale(wire);
+                    failure(wire);
+                    lastFailed(wire);
+                    offline(wire);
+                }
+                rebound();
+                localDrive();
+                quota();
+                wireChange();
+                choices();
+            }
+            System.out.println("PASS " + args[0] + " " + checks + " checks");
+        } finally {
+            ViewingLibrary.READS.shutdownNow();
+            ViewingLibrary.IO.shutdownNow();
+            WatchHistory.STORAGE_EXECUTOR.shutdownNow();
+        }
+    }
+}
+
+class MainActivity {
+    static class Ui extends ConcurrentLinkedQueue<Runnable> {
+        void post(Runnable r) { add(r); }
+        void drain() { while (!isEmpty()) remove().run(); }
+    }
+    final Ui ui = new Ui();
+    Runnable alarm, beforeAck;
+    final Map<String,Object> disk = new ConcurrentHashMap<>();
+    final CloudTvTvStation station = new CloudTvTvStation();
+    final Cms.Site site = new Cms.Site();
+    final Cms.Video video = TvFavoriteLockProbe.video("tap");
+    final SharedPreferences raw;
+    final List<String> messages = new ArrayList<>();
+    SharedPreferences prefs;
+    Object current = new Object(), miniDetails;
+    Cms.Config config = new Cms.Config();
+    int generation, engineEpoch, uiLists, pushes, applies, commits;
+    boolean privateMode, destroyed, fail;
+    MainActivity(int wire) {
+        CloudTvManagedSites.remember(station.accountScope(), site, station.generation());
+        config.sites.add(site);
+        disk.put(TvFavoriteLockProbe.SETTING + "wire", wire);
+        SQLiteDatabase.instance = new SQLiteDatabase();
+        raw = TvLibraryPreferences.forFile((SharedPreferences) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.class}, (p,m,args) -> {
+                    String name = m.getName();
+                    if (name.equals("edit")) return edit();
+                    if (name.equals("getAll")) return new HashMap<>(disk);
+                    if (name.equals("contains")) return disk.containsKey(args[0]);
+                    if (Prefs.FAVORITES.equals(args[0]) && Thread.currentThread() == TvFavoriteLockProbe.UI) uiLists++;
+                    return disk.getOrDefault(args[0], args[1]);
+                }));
+        prefs = TvScopedLibrary.wrap(this, raw);
+    }
+    Button bind() {
+        Button b = new Button();
+        DetailScreen.bindFavoriteAction(this, site, video, b);
+        uiLists = 0;
+        b.paints = 0;
+        return b;
+    }
+    SharedPreferences.Editor edit() {
+        Map<String,Object> changes = new HashMap<>();
+        return (SharedPreferences.Editor) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.Editor.class}, (e,m,args) -> {
+                    String name = m.getName();
+                    if (name.startsWith("put") || name.equals("remove")) {
+                        changes.put((String)args[0], args.length == 1 ? null : args[1]);
+                        return e;
+                    }
+                    changes.forEach((k,v) -> {if (v == null) disk.remove(k); else disk.put(k,v);});
+                    if (name.equals("apply")) { applies++; return null; }
+                    if (!name.equals("commit")) throw new AssertionError(name);
+                    commits++;
+                    if (beforeAck != null) {
+                        Runnable hook = beforeAck;
+                        beforeAck = null;
+                        hook.run();
+                    }
+                    return !fail;
+                });
+    }
+    boolean has(String id) { return Favorites.contains((String)disk.getOrDefault(Prefs.FAVORITES,"[]"),site.key,id); }
+    JSONObject event(String id) {
+        String value = (String)disk.get(TvFavoriteLockProbe.SETTING + "edit.favorite." + LibraryWire.label(site.key+"\n"+id));
+        return value == null ? null : new JSONObject(value);
+    }
+    boolean isFinishing() { return false; }
+    boolean isDestroyed() { return destroyed; }
+    boolean available(Cms.Site s) { return true; }
+    File getNoBackupFilesDir() { return new File("."); }
+    SharedPreferences getSharedPreferences(String file,int mode) { return raw; }
+    void openListing(Cms.Site s,Cms.Video v) { throw new AssertionError(); }
+    void toast(String message) {
+        TvFavoriteLockProbe.check(Thread.currentThread() == TvFavoriteLockProbe.UI, "worker toast");
+        messages.add(message);
+    }
+}
+
+class Button {
+    interface Click { void click(Button view); }
+    interface Focus { void focus(Button view, boolean active); }
+    Click click;
+    Focus focus;
+    boolean selected, focused;
+    int moves, paints;
+    void click() { click.click(this); }
+    void move() { focus.focus(this, focused = !focused); moves++; }
+    void setSelected(boolean value) {
+        TvFavoriteLockProbe.check(Thread.currentThread() == TvFavoriteLockProbe.UI, "worker paint");
+        selected = value;
+        paints++;
+    }
+    boolean isSelected() { return selected; }
+    boolean hasFocus() { return focused; }
+    void setText(String label) {}
+    void setOnClickListener(Click c) { click = c; }
+    void setOnFocusChangeListener(Focus f) { focus = f; }
+}
+class DetailScreen {
+    static void styleGlassButton(MainActivity a, Button b, boolean focus, boolean active) {}
+    // BIND
+}
+class CloudTvTvStation {
+    long epoch = 1;
+    static CloudTvTvStation of(MainActivity a) { return a.station; }
+    long generation() { return epoch; }
+    int calls;
+    String owner = TvFavoriteLockProbe.OWNER;
+    String accountScope() { return owner; }
+    static class R {int code = 503; String raw = "{}"; long revision; }
+    R api(long gen,String path,String method,JSONObject body,String etag,int wire) {
+        if (gen != epoch || !"me/capabilities".equals(path)) throw new AssertionError();
+        calls++;
+        return new R();
+    }
+    String deviceId() { return "tv"; }
+    void assertGeneration(long g) throws IOException { if (g != epoch) throw new IOException(); }
+}
+class CloudSyncDialog {
+    static void onFavoriteToggled(MainActivity a,String site,String id,boolean active) { a.pushes++; }
+}
+class TvOriginEvidence { static JSONObject get(MainActivity a,String s,String id) { return new JSONObject(); } }
+class ViewingLibrary {
+    static final ExecutorService IO=Executors.newSingleThreadExecutor(), READS=Executors.newSingleThreadExecutor();
+    static final String PROCESS="test";
+    long cursor(){return 10;}
+    boolean quarantine(JSONObject row){throw new AssertionError();}
+    int wireVersion;
+    boolean readBack;
+    void schedule(long delay){schedule(delay,false);}
+    void schedule(long delay,boolean needRead){a.alarm = () -> run(needRead);}
+    void stampSource(JSONObject event,JSONObject row){throw new AssertionError();}
+    void recordEdition(JSONObject row){}
+    // LIBRARY
+}
+class WatchHistory {
+    static final ExecutorService STORAGE_EXECUTOR=Executors.newSingleThreadExecutor();
+    static final int LIMIT=200;
+    static long epoch;
+    static long restoreEpoch(){return epoch;}
+    static boolean atPlaybackBoundary(){return false;}
+    static boolean atUserSeek(){return false;}
+    static boolean atRemoteSeek(){return false;}
+    static String currentCheckpoint(){return null;}
+}
+class Prefs {
+    static final String FAVORITES="favorites", FILE="movie", SELECTED_SITE="selected",
+            WATCH_HISTORY="history", SYNC_TOMBSTONES="markers";
+}
+class Cms {
+    static class Site { String key="ct_line", api="https://source.invalid"; int type; String[] alternateKeys={}; }
+    static class Video { String title,id,poster,doubanId,year,remarks,action,tag; }
+    static class Config { List<Site> sites=new ArrayList<>(); }
+}
+// MANAGED
+// CURSORS
+// DIALOG

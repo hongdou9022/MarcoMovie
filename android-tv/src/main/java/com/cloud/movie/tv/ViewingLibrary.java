@@ -910,11 +910,60 @@ final class ViewingLibrary {
     }
 
     static TvScopedFavorite favoriteScope(MainActivity a, String site) throws Exception {
+        return favoriteScope(a, site, () -> {});
+    }
+
+    static TvScopedFavorite favoriteScope(MainActivity a, String site, TvScopedFavorite.Guard guard) throws Exception {
         if (a.privateMode || site == null || !site.startsWith("ct@")) return null;
         ViewingLibrary s = new ViewingLibrary(a);
         if (!site.startsWith(s.prefix)) throw new IOException();
         if (s.raw.getInt(s.setting+"wire", 1) != 2) return null;
-        return new TvScopedFavorite(a, s.owner, s::check);
+        return new TvScopedFavorite(a, s.owner, () -> {
+            s.check();
+            if (s.raw.getInt(s.setting+"wire", 1) != 2) throw new IOException();
+            guard.check();
+        });
+    }
+
+    // Called on the library writer under the projection lock. A failed Android commit
+    // can still publish its in-memory changes. Restore just this card and its journal
+    // before the next queued sync can observe them.
+    static void saveFavorite(MainActivity a, SharedPreferences prefs, String site, Cms.Video entry,
+                             String current, boolean selected, TvScopedFavorite.Guard guard) throws Exception {
+        SharedPreferences raw = a.getSharedPreferences(Prefs.FILE, 0);
+        if (!Thread.holdsLock(raw)) throw new IllegalStateException();
+        String next = Favorites.toggle(current, site, entry);
+        if (next == null || next.equals(current)) throw new IOException();
+        SharedPreferences.Editor undo = raw.edit().putString(Prefs.FAVORITES, raw.getString(Prefs.FAVORITES, null));
+        String event = null, prior = null;
+        if (site.startsWith("ct@") && LibraryWire.safe(entry.id, 256)) {
+            ViewingLibrary s = new ViewingLibrary(a);
+            if (!site.startsWith(s.prefix)) throw new IOException();
+            event = s.pending + s.key("favorite", site, entry.id);
+            prior = raw.getString(event, null);
+            undo.putString(event, prior);
+            if (!selected) {
+                String pin = s.pending + s.key("pin", site, entry.id);
+                String rank = s.setting + s.key("rank", site, entry.id);
+                undo.putString(pin, raw.getString(pin, null));
+                if (raw.contains(rank)) undo.putInt(rank, raw.getInt(rank, 0));
+            }
+        }
+        guard.check();
+        boolean saved = false;
+        try {
+            if (!WorkerPreferences.persist(prefs.edit().putString(Prefs.FAVORITES, next))
+                    || !next.equals(prefs.getString(Prefs.FAVORITES, "[]"))) throw new IOException();
+            // As in stage(), opaque station IDs outside the wire format stay local.
+            if (event != null) {
+                String pending = raw.getString(event, null);
+                if (pending == null || pending.equals(prior)
+                        || new JSONObject(pending).getBoolean("remove") == selected) throw new IOException();
+            }
+            saved = true;
+        } finally {
+            if (!saved) WorkerPreferences.persist(undo);
+        }
     }
 
     static boolean recoverFavorite(MainActivity a, Favorites.Entry favorite) {
