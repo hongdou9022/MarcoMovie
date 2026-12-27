@@ -64,9 +64,10 @@ final class MobileRouteIoChecks {
     }
 
     private static void notifyChange(String id) {
+        String previous = a.network.id;
         a.network.id = id;
         if (a.receiver != null) a.receiver.onReceive(a, new android.content.Intent());
-        else if (id == null) a.network.callback.onLost(new Network("A"));
+        else if (id == null) a.network.callback.onLost(new Network(previous));
         else a.network.callback.onAvailable(new Network(id));
     }
 
@@ -86,6 +87,7 @@ final class MobileRouteIoChecks {
     public static void main(String[] args) throws Exception {
         if ("denied".equals(args[0])) {
             a.network.deny = true;
+            a.denyReceiver = true;
             MobileRouteConnection.start(a);
             drain();
             check(net() == null, "registration denied without reusing a network");
@@ -96,7 +98,9 @@ final class MobileRouteIoChecks {
             System.out.println("PASS CT91 unavailable registration and retry (" + passed + ")");
             return;
         }
-        int api = android.os.Build.VERSION.SDK_INT = Integer.parseInt(args[0]);
+        boolean vendor = "vendor".equals(args[0]);
+        int api = android.os.Build.VERSION.SDK_INT = vendor ? 24 : Integer.parseInt(args[0]);
+        a.network.deny = vendor;
         a.config = new Cms.Config();
         a.config.sites.add(site);
         video.lines.add(sd);
@@ -110,7 +114,13 @@ final class MobileRouteIoChecks {
         check(net() == null && SourcePreferences.lineIndex(a, site, video) == 0,
                 "unresolved connection leaves original order, UI does not wait for registration");
         resume();
-        check((api == 23) == (a.receiver != null) && net() != null, "connection observer active");
+        boolean broadcast = api == 23 || vendor;
+        check(broadcast == (a.receiver != null) && net() != null, "connection observer active");
+        if (vendor) {
+            for (int i = 0; i < 5; i++) MobileRouteConnection.resume();
+            drain();
+            check(a.network.registrations == 1 && a.registrations == 1, "one dynamic fallback, no re-registration");
+        }
         String first = net();
         if (api >= 24) check(MobileLineJournal.bucket(first).equals(LibraryWire.label("boot:42:1:false:A")),
                 "unchanged CT40 boot and connection bucket");
@@ -244,7 +254,7 @@ final class MobileRouteIoChecks {
         MobileSearchStats.background(barrier);
         barrier.get(5, TimeUnit.SECONDS);
         drain();
-        if (api >= 24) check(net() == null, "default callback has not confirmed C");
+        if (!broadcast) check(net() == null, "default callback has not confirmed C");
         notifyChange("C");
         drain();
         check(searchRow(new MobileSearchStats(a)).total() == 0, "no queued search borrowed by C");
@@ -253,28 +263,48 @@ final class MobileRouteIoChecks {
         check(searchRow(new MobileSearchStats(a)).total() == 1, "no stale search added on A");
 
         a.network.metered = true;
-        if (api == 23) notifyChange("A");
+        if (broadcast) notifyChange("A");
         else a.network.callback.onCapabilitiesChanged(new Network("A"), new android.net.NetworkCapabilities());
         drain();
         check(net() != null && rows(net()).length() == 0, "metered transition");
-        if (api >= 24) {
+        if (!broadcast) {
             a.network.callback.onAvailable(new Network("B"));
             drain();
             check(net() == null, "cached system answer A cannot override announcement B");
             a.network.id = "B";
-            MobileRouteConnection.resume();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (net() == null && System.nanoTime() < end) Thread.sleep(10);
+            String confirmed = net();
+            check(confirmed != null && MobileLineJournal.bucket(confirmed).equals(
+                    LibraryWire.label("boot:42:1:true:B")), "B recovered without resume or further notification");
+            a.network.callback.onCapabilitiesChanged(new Network("A"), new android.net.NetworkCapabilities());
             drain();
-            check(net() != null, "foreground retries once the default has settled");
+            check(confirmed.equals(net()), "late A capabilities cannot invalidate B");
+            a.network.callback.onLost(new Network("A"));
+            drain();
+            check(confirmed.equals(net()), "late A loss cannot clear B");
         }
         a.network.switchDuringRead = "C";
         notifyChange("B");
         drain();
         check(net() == null, "inconsistent network reads cannot form a hybrid bucket");
+        if (!broadcast) {
+            a.network.callback.onLost(new Network("B"));
+            a.network.id = "B";
+            // Wait past the pending retry on the same queue. A late OS answer alone
+            // cannot resurrect the lost connection or cause a fresh Binder read.
+            int reads = a.network.reads;
+            CountDownLatch afterRetry = new CountDownLatch(1);
+            MobileLineJournal.retryConnection(afterRetry::countDown, 200);
+            check(afterRetry.await(3, TimeUnit.SECONDS) && reads == a.network.reads && net() == null,
+                    "lost connection cancels pending retry");
+        }
         notifyChange(null);
         drain();
         check(net() == null && !new MobileSearchStats(a).current(), "offline");
         check(ConnectivityManager.uiCalls == 0 && a.network.uiMetadata == 0 && a.uiPrefs == 0 && a.stats.mainScans == 0,
                 "zero UI service calls and route file reads");
-        System.out.println("PASS CT91 mobile fixture API " + api + " (" + passed + "), UI calls=0 prefs=0");
+        System.out.println("PASS CT91 mobile fixture API " + api + (vendor ? " fallback" : "")
+                + " (" + passed + "), UI calls=0 prefs=0");
     }
 }

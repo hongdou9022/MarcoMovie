@@ -18,7 +18,19 @@ android["content/Context"] = android["content/Context"].rstrip("} ") + """
     public ContentResolver getContentResolver(){return new ContentResolver();}
     public SharedPreferences getSharedPreferences(String key,int mode){return null;}
     public BroadcastReceiver receiver;
-    public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){receiver=r;return null;}
+    public boolean denyReceiver;
+    public int registrations;
+    public Intent registerReceiver(BroadcastReceiver r,IntentFilter f){
+        android.net.ConnectivityManager.call();
+        registrations++;
+        if(denyReceiver)throw new SecurityException();
+        if(receiver!=null)throw new AssertionError("duplicate broadcast receiver");
+        receiver=r;return null;
+    }
+}"""
+android["net/Network"] = android["net/Network"].rstrip("} ") + """
+    public boolean equals(Object other){return other instanceof Network && id.equals(other.toString());}
+    public int hashCode(){return id.hashCode();}
 }"""
 android["content/BroadcastReceiver"] = "public abstract class BroadcastReceiver {public abstract void onReceive(Context c,Intent i);}"
 android["content/IntentFilter"] = "public class IntentFilter {public IntentFilter(String action){}}"
@@ -46,7 +58,8 @@ public class ConnectivityManager {
     public String switchDuringRead;
     private void worker(){if(Thread.currentThread().getName().equals("main"))uiMetadata++;}
     public int uiMetadata;
-    public Network getActiveNetwork(){worker();return id==null?null:new Network(id);}
+    public volatile int reads;
+    public Network getActiveNetwork(){worker();reads++;return id==null?null:new Network(id);}
     public NetworkInfo getActiveNetworkInfo(){
         call();
         if(switchDuringRead!=null){id=switchDuringRead;switchDuringRead=null;}
@@ -59,8 +72,9 @@ public class ConnectivityManager {
         public void onCapabilitiesChanged(Network n,NetworkCapabilities c){}
     }
     public NetworkCallback callback;
+    public int registrations;
     public void registerDefaultNetworkCallback(NetworkCallback cb){
-        call();if(deny)throw new SecurityException();
+        call();registrations++;if(deny)throw new SecurityException();
         if(callback!=null)throw new AssertionError("duplicate callback");
         callback=cb;
     }
@@ -148,7 +162,7 @@ public class CatPawHost {public static class DrpySourceException extends Excepti
         subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-cp", jar, "-d", tmp,
                         *folder.rglob("*.java"), shared], check=True)
         main = "Probe" if old else "MobileRouteIoChecks"
-        for api in ([24] if old else [23, 24, 35, "denied"]):
+        for api in ([24] if old else [23, 24, 35, "denied", "vendor"]):
             subprocess.run(["java", "-cp", tmp + os.pathsep + jar, "com.cloud.movie." + main, str(api)],
                            check=True, timeout=30)
 
