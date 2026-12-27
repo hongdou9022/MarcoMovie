@@ -4489,6 +4489,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     for (final entry in widget.storage.getWatchHistory()) {
       if (!widget.storage.matchesHistorySite(entry, _activeSite) || entry.id != _activeVideo.id) continue;
       final wogg = WoggSource.supports(_activeSite);
+      final library = widget.storage.windowsLibrary;
+      if (!wogg && library != null && library.owns(_activeSite.key)) {
+        if (!library.disputed(entry) && library.matchesVideo(entry, _activeVideo) &&
+            WindowsEpisodes.resume(_lines, entry, _lineIndex, manual: true) ==
+                (_lineIndex, _episodeIndex)) return entry;
+        continue;
+      }
       if (wogg || _isIosPlayerPlatform || _usesOhosAvPlayer) {
         final video = CmsVideo(id: _activeVideo.id, title: _activeVideo.title, lines: _lines);
         final target = wogg
@@ -7622,7 +7629,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       );
     }
     if(widget.storage.windowsLibrary?.owns(_activeSite.key)==true){
-      final index=_currentEpisode.nameIsGenerated?null:WindowsEpisodes.find(targetLine,_currentEpisode.name);
+      final compatible = WindowsEpisodes.sameLine(
+          _activeVideo.title, _currentLine.name, targetLine.name);
+      final index = _currentEpisode.nameIsGenerated || !compatible
+          ? null : WindowsEpisodes.find(targetLine, _currentEpisode.name);
       return (matchedIndex:index,seasonConflict:index==null,conflictSummary:index==null?'未匹配到唯一同集，已保留当前播放，请手动选集':'');
     }
     final srcInfo = _currentScrapedEpisodeInfo();
@@ -17978,7 +17988,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       late final int matchedEpIndex;
       late final bool shouldInheritProgress;
       final strictWindows=widget.storage.windowsLibrary?.owns(prevSite.key)==true;
-      final strictIndex=strictWindows&&!_currentEpisode.nameIsGenerated?WindowsEpisodes.find(targetLine,_currentEpisode.name):null;
+      final strictIndex = strictWindows && !_currentEpisode.nameIsGenerated &&
+              WindowsEpisodes.sameVideo(prevVideo, targetVideo) &&
+              WindowsEpisodes.sameLine(prevVideo.title, _currentLine.name, targetLine.name)
+          ? WindowsEpisodes.find(targetLine, _currentEpisode.name) : null;
       if (explicitEpisodeIndex != null) {
         matchedEpIndex =
             explicitEpisodeIndex.clamp(0, targetLine.episodes.length - 1);

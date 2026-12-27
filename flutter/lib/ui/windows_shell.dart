@@ -3017,6 +3017,7 @@ extension _WindowsShell on _AdaptiveShellState {
         : '${_activeSite!.subscriptionId}:${_activeSite!.key}';
     final allGroups = WorkAggregation.aggregateSearchResults(
       results: _searchResults,
+      editionOf: widget.storage.windowsCatalog == null ? null : WindowsEpisodes.videoEdition,
       query: _searchController.text,
       sourceLabelOf: (site) => site.name,
       preferredSiteKey: preferredSiteKey,

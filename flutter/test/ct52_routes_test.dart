@@ -1,12 +1,46 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/windows_routes.dart';
+import 'package:marco_movie/core/work_aggregation.dart';
 
 CmsLine line(String name, List<String> items) => CmsLine(name: name, episodes: [
       for (final s in items)
         CmsEpisode(name: s, url: 'https://video.invalid/$s')
     ]);
 void main() {
+  test('CT86 a reused ID or variant cannot inherit a main episode', () {
+    const film = CmsVideo(id: 'vod', title: '寻星 第二季', year: '2024');
+    const collection = CmsVideo(id: 'vod', title: '寻星');
+    expect(WindowsEpisodes.sameVideo(film, collection), false);
+    expect(WindowsEpisodes.sameVideo(film, collection, mapped: true), true);
+    for (final other in const [
+      CmsVideo(id: 'vod', title: '另一部 第二季'),
+      CmsVideo(id: 'vod', title: '寻星 第一季'),
+      CmsVideo(id: 'vod', title: '寻星 第二季', year: '2012'),
+      CmsVideo(id: 'vod', title: '寻星 第二季', tag: '导演版'),
+      CmsVideo(id: 'vod', title: '寻星 第二季', remarks: '番外篇'),
+    ]) {
+      expect(WindowsEpisodes.sameVideo(film, other, mapped: true), false);
+    }
+    const h = WatchHistoryEntry(
+        site: 'ct@owner@ct_a', id: 'vod', title: '寻星 第二季', episode: '第5集');
+    final lines = [
+      for (final name in ['特别篇', '第一季', '导演版', "Director's Cut", '第二季 4K'])
+        line(name, ['EP05'])
+    ];
+    expect(WindowsEpisodes.resume(lines, h, 0), (4, 0));
+    expect(WindowsEpisodes.resume(lines, h, 1, manual: true), isNull);
+    final grouped = WorkAggregation.aggregateSearchResults(results: [
+      for (final variant in ['4K', '蓝光', '导演版', "Director's Cut", '特别篇', '番外篇'])
+        (
+          CmsSite(
+              key: variant, name: variant, type: 1, api: 'https://a.invalid'),
+          CmsVideo(id: 'vod', title: '寻星', tag: variant)
+        )
+    ], editionOf: WindowsEpisodes.videoEdition);
+    expect(grouped, hasLength(4));
+  });
+
   test(
       'resume never borrows the ordinal of a missing, partial or ambiguous episode',
       () {

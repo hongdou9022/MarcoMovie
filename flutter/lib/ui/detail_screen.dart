@@ -3471,7 +3471,9 @@ class _DetailScreenState extends State<DetailScreen> {
             ? WoggSource.resolveCachedBookmarkTarget(targetSite, targetVideo, bm)
             : null;
         final matches = widget.storage.windowsLibrary?.owns(targetSite.key)==true
-            ? WindowsEpisodes.find(line,bm.episode,mediaId:bm.effectiveMediaId,exactLabel:bm.line==line.name)==safeEp
+            ? widget.storage.windowsLibrary!.matchesVideo(bm, targetVideo) &&
+                WindowsEpisodes.sameLine(bm.title, bm.line, line.name) &&
+                WindowsEpisodes.find(line,bm.episode,mediaId:bm.effectiveMediaId,exactLabel:bm.line==line.name)==safeEp
             : WoggSource.supports(targetSite)
             ? target?.$1 == safeLine && target?.$2 == safeEp
             : ((_isIosDetail || OhosRuntime.isOhos)
@@ -3681,6 +3683,10 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
     if(bookmark!=null && widget.storage.windowsLibrary?.owns(_activeSite.key)==true && !WoggSource.supports(_activeSite)) {
+      if (!library!.matchesVideo(bookmark, _video)) {
+        _toast('影片、年份、季或版本已变化，已保留原进度，请手动选集');
+        return;
+      }
       final target=WindowsEpisodes.resume(_video.lines,bookmark,safeSelected,manual:_manualLineSelection!=null);
       if(target==null){
         _toast('未找到唯一的同集版本，已保留记录，请手动选集');

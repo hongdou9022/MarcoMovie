@@ -704,6 +704,7 @@ class WorkAggregation {
     String query = '',
     String Function(CmsSite site)? sourceLabelOf,
     String? preferredSiteKey,
+    String Function(CmsVideo video)? editionOf,
   }) {
     if (results.isEmpty) return const [];
 
@@ -747,7 +748,10 @@ class WorkAggregation {
     for (final entry in orderedForBucketing) {
       final compatible = <_WorkBucket>[
         for (final bucket in buckets)
-          if (isSameWorkIdentity(bucket.identity, entry.identity)) bucket,
+          if (isSameWorkIdentity(bucket.identity, entry.identity) &&
+              (editionOf == null ||
+                  editionOf(bucket.sources.first.video) == editionOf(entry.ref.video)))
+            bucket,
       ];
       _WorkBucket? target;
       if (compatible.length == 1) {

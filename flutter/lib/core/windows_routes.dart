@@ -5,12 +5,62 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'windows_episode_map.dart';
+import 'work_aggregation.dart';
 
 part 'windows_search.dart';
 
 /// An automatic jump must have one playable target. The ordinal of a missing
 /// episode is not an identifier, particularly after a source reorders its list.
 class WindowsEpisodes {
+  static String edition(String text) {
+    final label = text.toLowerCase();
+    return [
+      if (RegExp(r"导演(?:剪辑)?版|導演(?:剪輯)?版|director[’'s ]*cut").hasMatch(label))
+        'director',
+      if (RegExp(r'加长版|加長版|extended\s*(?:cut|edition)').hasMatch(label))
+        'extended',
+      if (RegExp(r'番外').hasMatch(label)) 'extra',
+      if (RegExp(r'特别篇|特別篇|特别版|特別版|\bsp\b|\bspecial\b').hasMatch(label))
+        'special',
+      if (RegExp(r'预告|預告|trailer').hasMatch(label)) 'trailer',
+    ].join('/');
+  }
+
+  static String videoEdition(CmsVideo video) =>
+      edition('${video.title} ${video.tag} ${video.remarks}');
+
+  static bool sameVideo(CmsVideo saved, CmsVideo current,
+      {int? season, bool mapped = false}) {
+    if (videoEdition(saved) != videoEdition(current)) return false;
+    final a = WorkAggregation.extractIdentity(saved);
+    final b = WorkAggregation.extractIdentity(current);
+    if (season != null &&
+        (a.seasonNumber != null && a.seasonNumber != season ||
+            b.seasonNumber != null && b.seasonNumber != season)) return false;
+    final expected = season ?? a.seasonNumber;
+    if (expected != null && expected > 1 && b.seasonNumber == null && !mapped)
+      return false;
+    // Only a confirmed range mapping can supply a missing season on a compilation.
+    if (mapped && b.seasonNumber == null && a.seasonNumber != null) {
+      return WorkAggregation.isSameWorkIdentity(a, b.refineWith(a));
+    }
+    if (season != null && a.seasonNumber == null && b.seasonNumber == season) {
+      return WorkAggregation.isSameWorkIdentity(a.refineWith(b), b);
+    }
+    return WorkAggregation.isSameWorkIdentity(a, b);
+  }
+
+  static bool sameLine(String title, String previous, String candidate) {
+    if (edition('$title $previous') != edition('$title $candidate'))
+      return false;
+    int? season(String text) =>
+        WorkAggregation.extractIdentity(CmsVideo(id: '', title: '剧名 $text'))
+            .seasonNumber;
+    final expected = season(previous) ?? season(title);
+    final next = season(candidate);
+    return next == null || next == (expected ?? 1);
+  }
+
   static String? coordinate(String raw) {
     final s = raw.trim().toLowerCase();
     if (s == 'feature' || s == '正片') return 'feature';
@@ -66,6 +116,7 @@ class WindowsEpisodes {
     };
     for (final i in order) {
       final line = lines[i];
+      if (!sameLine(h.title, h.line, line.name)) continue;
       final same =
           h.lineId.isNotEmpty ? h.lineId == line.id : h.line == line.name;
       final index = find(line, h.episode,

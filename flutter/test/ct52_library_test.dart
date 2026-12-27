@@ -533,6 +533,21 @@ void main() {
     await mapped.sync(api(3), 'mapped');
     expect(mapped.history.single.episode, '第17集', reason: mapped.status);
     expect(mapped.history.single.position, 33000);
+    final originalCard = mapped.history.single;
+    CmsVideo current(String title, {String year = ''}) =>
+        CmsVideo(id: originalCard.id, title: title, year: year);
+    expect(
+        mapped.matchesVideo(originalCard, current(originalCard.title)), isTrue);
+    expect(mapped.matchesVideo(originalCard, current('另一部')), isFalse);
+    final film =
+        mapped.rows['media:${mapped.cardMedia(originalCard)}']!['value'];
+    final oldYear = film['year'];
+    film['year'] = 2024;
+    expect(
+        mapped.matchesVideo(
+            originalCard, current(originalCard.title, year: '2012')),
+        isFalse);
+    film['year'] = oldYear;
     await mapped.record(
         h(44000, episode: '第17集', vod: 'example', duration: 2700000),
         event: true);

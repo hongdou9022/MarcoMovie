@@ -9,6 +9,7 @@ import 'cloudtv_windows.dart' show CloudFailure, CloudReply;
 import 'models.dart';
 import 'windows_catalog.dart';
 import 'windows_episode_map.dart';
+import 'windows_routes.dart' show WindowsEpisodes;
 
 part 'windows_bindings.dart';
 part 'windows_source_rules.dart';
@@ -307,6 +308,27 @@ class WindowsLibrary extends ChangeNotifier {
     if (active) scheduleSync();
   }
 
+  bool matchesVideo(WatchHistoryEntry h, CmsVideo video) {
+    if (!owns(h.site) || h.id != video.id) return false;
+    final candidates = _candidates(h.key, 'play', h.toJson());
+    if (candidates.length > 1) return false;
+    final source = candidates.singleOrNull;
+    final selected = cardMedia(h);
+    if (selected != null && source?['mediaId'] != selected) return false;
+    if (source == null && _sources[h.key]?.isNotEmpty == true) return false;
+    final media =
+        source == null ? null : rows['media:${source['mediaId']}']?['value'];
+    final mapped = source != null &&
+        const {'linear', 'explicit'}.contains(source['mapping']?['mode']);
+    final year = media?['year'];
+    final original = CmsVideo(
+        id: h.id,
+        title: media?['title'] ?? h.title,
+        year: year == null ? '' : year.toString());
+    return WindowsEpisodes.sameVideo(original, video,
+        season: media?['season'], mapped: mapped);
+  }
+
   Future<bool> toggle(CmsSite site, CmsVideo video,
       {String? media, bool removeOnly = false}) async {
     final f = FavoriteEntry(
@@ -321,12 +343,14 @@ class WindowsLibrary extends ChangeNotifier {
     final current = _candidates(f.key, 'favorite', f.toJson(), media);
     final source = current.singleOrNull?['sourceId'];
     final revision = source == null ? null : _rev('source', source);
+    final wasListed = catalog.config.sites.any((s) => s.key == site.key);
     final siteSignature =
         catalog.seen[site.key.substring(catalog.prefix.length)];
     return _enqueue(() async {
       if (!owns(site.key)) return false;
       final matches = _candidates(f.key, 'favorite', f.toJson(), media);
-      if (matches.length > 1 ||
+      if (wasListed && !catalog.config.sites.any((s) => s.key == site.key) ||
+          matches.length > 1 ||
           matches.any((s) => !_valid(s)) ||
           matches.singleOrNull?['sourceId'] != source ||
           (source != null && _rev('source', source) != revision) ||
