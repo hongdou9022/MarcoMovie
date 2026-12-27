@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final ExecutorService worker = boundedTvPool(4, "tv-worker");
+    final TvUidTraffic uidTraffic = new TvUidTraffic(worker, ui);
     final ExecutorService pageWorker = boundedTvPool(8, "tv-page");
     final ExecutorService details = boundedTvPool(6, "tv-details");
     final DetailCache detailCache = new DetailCache();

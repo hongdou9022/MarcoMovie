@@ -1362,13 +1362,7 @@ final class PlayerChrome {
 
         loadingSpeedMonitor =
                 new NetworkSpeedMonitor(
-                        () -> {
-                            if (a.activeEpisode != null
-                                    && NetworkSpeedMonitor.isLocalMediaUrl(a.activeEpisode.url)) {
-                                return 0L;
-                            }
-                            return a.player != null ? a.player.networkSpeedBytesPerSec() : -1L;
-                        },
+                        a,
                         (bps, formatted) -> {
                             if (loadingSpeedText != null) {
                                 loadingSpeedText.setText(formatted);

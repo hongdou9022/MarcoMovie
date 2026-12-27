@@ -8,12 +8,10 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.net.TrafficStats;
 import android.os.Build;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -88,8 +86,11 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
     private long lastRenderedFrames = -1L;
     private long lastRenderedSampleMs = -1L;
     private double lastMeasuredFps = -1.0;
-    private long lastUidRxBytes = -1L;
-    private long lastUidSampleMs = -1L;
+    private final TvUidTraffic.Window uid;
+    private MoviePlayer sampledPlayer;
+    private int sampledSession;
+    private TvPlaybackTelemetry.HostContext tickHost;
+    private JSONObject tickRaw;
     private long smoothedNetRate = -1L;
     private String lastLayoutSignature = "";
 
@@ -138,6 +139,7 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
             Runnable onOpenDecoder) {
         super(a);
         this.a = a;
+        uid = a.uidTraffic.new Window();
         this.controls = controls;
         this.onClosed = onClosed;
         this.onCancelBack = onCancelBack;
@@ -360,8 +362,7 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
         setOnCancelListener(d -> cancelTriggeredByBack = true);
         setOnDismissListener(
                 d -> {
-                    stopped = true;
-                    handler.removeCallbacks(refreshTick);
+                    stopSampling();
                     if (onClosed != null) onClosed.run();
                     if (cancelTriggeredByBack && !actionTriggered && onCancelBack != null) {
                         a.ui.post(onCancelBack);
@@ -388,8 +389,6 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
     protected void onStart() {
         super.onStart();
         stopped = false;
-        lastUidSampleMs = SystemClock.elapsedRealtime();
-        lastUidRxBytes = readUidRxBytesSafe();
         triggerSampleAndRender();
         handler.removeCallbacks(refreshTick);
         handler.postDelayed(refreshTick, REFRESH_INTERVAL_MS);
@@ -405,9 +404,18 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
 
     @Override
     protected void onStop() {
+        stopSampling();
+        super.onStop();
+    }
+
+    private void stopSampling() {
         stopped = true;
         handler.removeCallbacks(refreshTick);
-        super.onStop();
+        uid.reset();
+        smoothedNetRate = -1L;
+        sampledPlayer = null;
+        tickHost = null;
+        tickRaw = null;
     }
 
     @Override
@@ -433,38 +441,79 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
     private void triggerSampleAndRender() {
         if (stopped || a.isFinishing() || a.isDestroyed()) return;
         MoviePlayer player = a.player;
-        if (player == null) {
-            renderSnapshot(TvPlaybackTelemetry.buildSnapshot(null, collectHostContext(null)));
-            return;
+        if (sampledSession != a.playbackSessionId || sampledPlayer != player) {
+            uid.reset();
+            smoothedNetRate = -1L;
+            tickHost = null;
+            sampledSession = a.playbackSessionId;
+            sampledPlayer = player;
         }
+
+        tickRaw = telemetry(player);
+        TvPlaybackTelemetry.HostContext host = collectHostContext(tickRaw);
+        // Keep the tile stable until the asynchronous fallback succeeds or reports unavailable.
+        if (tickHost != null) host.networkBytesPerSec = tickHost.networkBytesPerSec;
+        tickHost = host;
+        sampleNetwork(host);
+        renderSnapshot(TvPlaybackTelemetry.buildSnapshot(tickRaw, host));
         if (player instanceof MpvPlayer) {
-            // Render immediately with observed properties, then refresh asynchronously off main
-            // thread while reusing this tick's HostContext so Debug.getMemoryInfo() and
-            // TrafficStats UID RX deltas are never double-sampled within ~5ms.
-            final TvPlaybackTelemetry.HostContext tickHost = renderFromPlayer(player, null);
+            // Reuse this tick's host measurements. A late MPV refresh must not undo a newer tick.
             player.refreshLiveTelemetryAsync(
                     () -> {
-                        if (!stopped && isShowing() && a.player == player) {
-                            renderFromPlayer(player, tickHost);
+                        if (host == tickHost && currentSample()) {
+                            tickRaw = telemetry(player);
+                            renderSnapshot(TvPlaybackTelemetry.buildSnapshot(tickRaw, host));
                         }
                     });
-        } else {
-            renderFromPlayer(player, null);
         }
     }
 
-    private TvPlaybackTelemetry.HostContext renderFromPlayer(
-            MoviePlayer player, TvPlaybackTelemetry.HostContext reuseHost) {
-        JSONObject raw = null;
+    private boolean currentSample() {
+        return !stopped && isShowing() && !a.isFinishing() && !a.isDestroyed()
+                && sampledSession == a.playbackSessionId && sampledPlayer == a.player;
+    }
+
+    private static JSONObject telemetry(MoviePlayer player) {
         try {
-            raw = player.playbackTelemetry();
+            return player != null ? player.playbackTelemetry() : null;
         } catch (Throwable ignored) {
+            return null;
         }
-        TvPlaybackTelemetry.HostContext host =
-                reuseHost != null ? reuseHost : collectHostContext(raw);
-        TvPlaybackTelemetry.Snapshot snapshot = TvPlaybackTelemetry.buildSnapshot(raw, host);
-        renderSnapshot(snapshot);
-        return host;
+    }
+
+    private void sampleNetwork(TvPlaybackTelemetry.HostContext host) {
+        String url = tickRaw != null ? tickRaw.optString("media_url", "") : "";
+        host.localMedia = url.isEmpty() ? NetworkSpeedMonitor.isLocalPlayback(a)
+                : NetworkSpeedMonitor.isLocalMediaUrl(url);
+        if (host.localMedia) {
+            uid.reset();
+            smoothedNetRate = -1L;
+            host.networkBytesPerSec = -1L;
+            return;
+        }
+        long engine = NetworkSpeedMonitor.engineRate(sampledPlayer);
+        if (engine >= 0L) {
+            uid.sample(null);
+            smoothedNetRate = NetworkSpeedMonitor.smoothRate(smoothedNetRate, engine);
+            host.networkBytesPerSec = smoothedNetRate;
+        } else {
+            uid.sample(this::onUidRate);
+        }
+    }
+
+    private void onUidRate(long rate) {
+        if (!currentSample()) return;
+        if (rate >= 0L) smoothedNetRate = NetworkSpeedMonitor.smoothRate(smoothedNetRate, rate);
+        long display = rate >= 0L ? smoothedNetRate : -1L;
+        if (tickHost.networkBytesPerSec == display) return;
+        tickHost.networkBytesPerSec = display;
+        TvPlaybackTelemetry.Snapshot snap = TvPlaybackTelemetry.buildSnapshot(tickRaw, tickHost);
+        renderLiveMetrics(snap.liveMetrics);
+        for (TvPlaybackTelemetry.Card card : snap.cards) {
+            if (card.id == TvPlaybackTelemetry.CARD_SYSTEM && cardViews[card.id] != null) {
+                bindCard(cardViews[card.id], card);
+            }
+        }
     }
 
     private TvPlaybackTelemetry.HostContext collectHostContext(JSONObject raw) {
@@ -556,35 +605,6 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
                 lastRenderedSampleMs = nowMs;
             }
             h.measuredRenderedFps = lastMeasuredFps;
-        }
-
-        // Real live network throughput (engine TransferListener / MPV cache-speed -> UID
-        // TrafficStats fallback).
-        String url = raw != null ? raw.optString("media_url", "") : "";
-        h.localMedia = NetworkSpeedMonitor.isLocalMediaUrl(url);
-        if (!h.localMedia) {
-            long rawRate = -1L;
-            MoviePlayer p = a.player;
-            if (p != null) {
-                try {
-                    long engRate = p.networkSpeedBytesPerSec();
-                    if (engRate >= 0L) rawRate = engRate;
-                } catch (Throwable ignored) {
-                }
-            }
-            long curUidRx = readUidRxBytesSafe();
-            if (rawRate < 0L && curUidRx >= 0L && lastUidRxBytes >= 0L && lastUidSampleMs > 0L) {
-                long uidRate =
-                        NetworkSpeedMonitor.computeRateBytesPerSec(
-                                curUidRx - lastUidRxBytes, nowMs - lastUidSampleMs);
-                if (uidRate >= 0L) rawRate = uidRate;
-            }
-            lastUidRxBytes = curUidRx;
-            lastUidSampleMs = nowMs;
-            if (rawRate >= 0L) {
-                smoothedNetRate = NetworkSpeedMonitor.smoothRate(smoothedNetRate, rawRate);
-                h.networkBytesPerSec = Math.max(0L, smoothedNetRate);
-            }
         }
 
         // Real app process PSS & system available RAM.
@@ -943,15 +963,6 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
                 return COLOR_TEXT_ALERT;
             default:
                 return COLOR_TEXT_PRIMARY;
-        }
-    }
-
-    private static long readUidRxBytesSafe() {
-        try {
-            long rx = TrafficStats.getUidRxBytes(Process.myUid());
-            return rx >= 0L ? rx : -1L;
-        } catch (Throwable ignored) {
-            return -1L;
         }
     }
 }
