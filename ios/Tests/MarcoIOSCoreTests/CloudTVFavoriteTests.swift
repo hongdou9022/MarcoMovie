@@ -4,11 +4,27 @@ import XCTest
 @testable import MarcoIOSCore
 
 final class CloudTVFavoriteTests: XCTestCase {
-    private func withStorage(_ body: (IOSStorageManager) throws -> Void) throws {
+    private final class DelayedKeychain: KeychainStoreProtocol, @unchecked Sendable {
+        let started = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        private let values = InMemoryKeychainStore()
+        func setData(_ data: Data, forAccount account: String) throws {
+            if account.contains("favorite.file.") {
+                started.signal()
+                guard proceed.wait(timeout: .now() + 5) == .success else { throw FavoriteFailure.unreadable }
+            }
+            try values.setData(data, forAccount: account)
+        }
+        func data(forAccount account: String) throws -> Data? { try values.data(forAccount: account) }
+        func removeData(forAccount account: String) throws { try values.removeData(forAccount: account) }
+    }
+
+    private func withStorage(keychain: KeychainStoreProtocol = InMemoryKeychainStore(),
+                             _ body: (IOSStorageManager) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        let storage = IOSStorageManager(storageDirectory: root, keychain: InMemoryKeychainStore(),
+        let storage = IOSStorageManager(storageDirectory: root, keychain: keychain,
                                         defaults: defaults, documentsDirectory: root)
         defer {
             storage.flushPendingDiskWrites()
@@ -68,6 +84,33 @@ final class CloudTVFavoriteTests: XCTestCase {
             XCTAssertThrowsError(try storage.commitFavorite(add))
             XCTAssertEqual(try Data(contentsOf: file), Data("[".utf8))
             XCTAssertEqual(storage.favorites(), Array(full.dropFirst()))
+        }
+    }
+
+    func testSlowBookmarkAllowsReadersAndRejectsSpaceChangeBeforeCommit() throws {
+        let keychain = DelayedKeychain()
+        try withStorage(keychain: keychain) { storage in
+            let file = PersonalCloudFile(id: "track", provider: .quark, name: "样片.mp4", isDir: false)
+            let line = CmsLine(name: "原画", episodes: [ExternalMediaLibraryDispatcher.personalEpisode(file)])
+            let video = CmsVideo(id: file.id, title: "样片", lines: [line])
+            let intent = storage.favoriteIntent(site: "cloud_quark", video: video, isPrivate: false)
+            let completion = expectation(description: "过期请求退出")
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { completion.fulfill() }
+                do {
+                    _ = try storage.commitFavorite(intent)
+                    XCTFail("切换空间后不得写入")
+                } catch FavoriteFailure.changed {
+                    // The blocked write lost its original scope.
+                } catch { XCTFail("非预期错误：\(error)") }
+            }
+            XCTAssertEqual(keychain.started.wait(timeout: .now() + 2), .success)
+            XCTAssertFalse(storage.isFavorite(site: "cloud_quark", id: file.id, isPrivateSpace: false))
+            storage.setActiveSpace(isPrivate: true)
+            keychain.proceed.signal()
+            wait(for: [completion], timeout: 3)
+            XCTAssertTrue(storage.favorites().isEmpty)
+            XCTAssertTrue(storage.privateFavorites().isEmpty)
         }
     }
 

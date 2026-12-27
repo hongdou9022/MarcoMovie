@@ -206,9 +206,11 @@ public actor CloudTVLibrary {
         guard owner != "guest", var book = books[owner], book.queue.isEmpty, book.frozen == nil,
               !running.contains(owner) else { throw CloudTVError.offline }
         let edit = try book.managementEdit(command, version: revision)
+        let previous = book
         book.enqueue(edit)
         books[owner] = book
-        try persist(owner)
+        do { try persist(owner) }
+        catch { books[owner] = previous; throw error }
         await synchronize(owner: owner, includeSchedule: false)
         guard books[owner]?.queue.contains(where: { $0.id == edit.id }) == false else { throw CloudTVError.offline }
     }

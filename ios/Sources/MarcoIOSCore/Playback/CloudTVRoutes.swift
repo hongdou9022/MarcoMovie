@@ -81,7 +81,7 @@ public enum CloudTVRoutes {
         return Array(kept.reversed())
     }
 
-    private static func read(_ key: String) -> [Sample] {
+    private static func read(_ key: String, populate: Bool = true) -> [Sample] {
         if let cached = memory.object(forKey: key as NSString) {
             return active(cached.rows, now: Date().timeIntervalSince1970)
         }
@@ -91,7 +91,9 @@ public enum CloudTVRoutes {
         }
         guard let data = defaults.data(forKey:key),
               let rows = try? JSONDecoder().decode([Sample].self, from:data) else { return [] }
-        memory.setObject(Samples(rows), forKey: key as NSString)
+        // Only the serial writer can populate the cache. A concurrent panel read
+        // must not put back data that was reset or updated while decoding.
+        if populate { memory.setObject(Samples(rows), forKey: key as NSString) }
         return active(rows, now: Date().timeIntervalSince1970)
     }
 
@@ -192,7 +194,7 @@ public enum CloudTVRoutes {
         let tier = CmsClient.netdiskLinePlayabilityTier(video.lines[fallback], loggedInDrives:drives)
         let film = hash(video.id), ep = hash(episode), now = Date().timeIntervalSince1970
         func value(_ line: CmsLine) -> Double {
-            score(read(prefix + hash(line.name)), title:film, episode:ep, now:now)
+            score(read(prefix + hash(line.name), populate: false), title:film, episode:ep, now:now)
         }
         var best = fallback, bestScore = value(video.lines[fallback])
         for (i,line) in video.lines.enumerated() where i != fallback {
@@ -206,7 +208,7 @@ public enum CloudTVRoutes {
 
     public static func summary(_ site: CmsSite) -> Summary? {
         guard let key = prefix(site, network:network) else { return nil }
-        let rows = read(key)
+        let rows = read(key, populate: false)
         guard !rows.isEmpty else { return nil }
         let wins = rows.filter { $0.kind == .success }
         let result = score(rows, now: Date().timeIntervalSince1970)
@@ -235,6 +237,7 @@ public enum CloudTVRoutes {
     private var observation = UUID()
     private var attempts = 0
     private var nextSample: TimeInterval = 0
+    private var origin = CloudTVSearchContext()
 
     public init() {}
 
@@ -243,6 +246,7 @@ public enum CloudTVRoutes {
         guard !live, let site, !site.isEffectivelyPrivate, site.subscriptionId.hasPrefix(CloudTVScope.prefix),
               let line, let episode else { return }
         start = ProcessInfo.processInfo.systemUptime
+        origin = CloudTVSearchContext()
         network = CloudTVRoutes.network
         rendered = false
         attempts = 0
@@ -252,7 +256,7 @@ public enum CloudTVRoutes {
     }
 
     public func measure(_ read: @autoclosure () -> Double?) {
-        guard rendered, attempts < 4, let (site,line,_,_) = route else { return }
+        guard origin.current, rendered, attempts < 4, let (site,line,_,_) = route else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now >= nextSample else { return }
         nextSample = now + 3
@@ -264,7 +268,7 @@ public enum CloudTVRoutes {
     }
 
     public func event(_ result: CloudTVRoutes.Outcome, size: CGSize = .zero) {
-        guard let (site,line,title,episode) = route else { return }
+        guard origin.current, let (site,line,title,episode) = route else { return }
         let now = ProcessInfo.processInfo.systemUptime
         switch result {
         case .success:

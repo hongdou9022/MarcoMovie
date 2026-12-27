@@ -867,6 +867,13 @@ public final class IOSStorageManager: @unchecked Sendable {
         private let stateLock = NSLock()
         private var pendingOps: [String: (url: URL, op: PendingOp)] = [:]
         private var drainScheduled: Bool = false
+        private var favoriteWrites: UInt64 = 0
+
+        var favoriteRevision: UInt64 {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return favoriteWrites
+        }
 
         init(queue: DispatchQueue) {
             self.queue = queue
@@ -875,6 +882,9 @@ public final class IOSStorageManager: @unchecked Sendable {
         func enqueueWrite(url: URL, encoder: @escaping @Sendable () -> Data?) {
             let key = url.standardizedFileURL.path
             stateLock.lock()
+            if key.hasSuffix("/favorites.json") || key.hasSuffix("/private_favorites.json") {
+                favoriteWrites &+= 1
+            }
             pendingOps[key] = (url, .write(encoder))
             let shouldSchedule = !drainScheduled
             if shouldSchedule {
@@ -892,6 +902,9 @@ public final class IOSStorageManager: @unchecked Sendable {
         func enqueueRemove(url: URL) {
             let key = url.standardizedFileURL.path
             stateLock.lock()
+            if key.hasSuffix("/favorites.json") || key.hasSuffix("/private_favorites.json") {
+                favoriteWrites &+= 1
+            }
             pendingOps[key] = (url, .remove)
             let shouldSchedule = !drainScheduled
             if shouldSchedule {
@@ -3087,6 +3100,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         do { match = try checkedFavorite(intent) }
         catch { lock.unlock(); throw error }
         let before = intent.isPrivate ? privateFavoritesCache : favoritesCache
+        let revision = persistCoordinator.favoriteRevision
         let key = match?.key ?? intent.site + "\n" + intent.video.id
         let tombstone = tombstonesCache["fav:" + key] ?? 0
         let added = tombstonesCache["add:" + key] ?? 0
@@ -3136,6 +3150,11 @@ public final class IOSStorageManager: @unchecked Sendable {
             // A concurrent restore/sync won. Never roll back unrelated changes.
             writeCodableAtomically(current, to: url)
             throw FavoriteFailure.changed
+        }
+        // A backup can enqueue an identical pre-edit snapshot while the atomic
+        // write runs. Only in that case queue a final copy after the older one.
+        if persistCoordinator.favoriteRevision != revision {
+            writeCodableAtomically(staged, to: url)
         }
         committed = true
         if intent.isPrivate {
