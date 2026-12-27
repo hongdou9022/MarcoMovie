@@ -74,7 +74,7 @@ final class MainActivity {
                     switch(method.getName()) {
                         case "putString": pending[0]=(String) params[1]; return ed;
                         case "commit":
-                            Checks.check(Thread.holdsLock(p), "unprotected read-modify-write");
+                            Checks.check(Thread.holdsLock(WRITE_LOCK), "unprotected read-modify-write");
                             writes++;
                             // Android can change its in-memory map even when disk acknowledgment fails.
                             rows=pending[0];
@@ -214,6 +214,7 @@ def run(tv):
         assert method + '(action, f.site, f.id, reload)' in (src / 'MobileLibraryPage.java').read_text('utf8')
     host = HOST.replace('SESSION', 'CloudTvTvStation' if tv else 'CloudTvSession')
     host = host.replace('GET', 'of' if tv else 'get').replace('OWNER', 'accountScope' if tv else 'owner')
+    host = host.replace('WRITE_LOCK', 'p' if tv else 'MobileScopedLibrary.writeLock((SharedPreferences) p)')
     host = host.replace('SCOPED', scoped).replace('REMOVE', method).replace('ACTION', action[first:last])
     with tempfile.TemporaryDirectory() as out:
         work = Path(out)

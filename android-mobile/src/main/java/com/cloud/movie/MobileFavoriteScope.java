@@ -142,7 +142,7 @@ final class MobileFavoriteScope {
             if(ids!=null)target.doubanId=ids.optString("douban");
             boolean before=Favorites.contains(shown,library,target.id);
             WatchHistory.STORAGE_EXECUTOR.execute(()->{
-                synchronized(raw){
+                synchronized (MobileScopedLibrary.writeLock(raw)) {
                     String latest=a.prefs.getString(Prefs.FAVORITES,"[]");
                     if(!current()||!CloudTvManagedSites.managed(a,site)||!active(choices.sources.get(target.id))
                             ||before!=Favorites.contains(latest,library,target.id)){

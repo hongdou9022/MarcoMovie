@@ -15,6 +15,7 @@ class ViewingLibrary extends Host {
     final String prefix="ct@"+owner+"@ct_", site=prefix+"line";
     final MainActivity a=new MainActivity();
     final SharedPreferences raw=new SharedPreferences();
+    final Object writeLock=raw;
     final long generation=1;
     long login=generation;
     int wireVersion=1;

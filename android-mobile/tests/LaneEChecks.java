@@ -442,7 +442,7 @@ public final class LaneEChecks {
         if ("MobileScopedLibrary.commit".equals(site.classAndMethod)) {
             return site.methodBody.replaceAll("\\s+", "").equals(
                     "{if(!clear&&changes.isEmpty())returne.commit();"
-                    + "synchronized(raw){prepare();returne.commit();}}");
+                    + "synchronized(writeLock(raw)){prepare();returne.commit();}}");
         }
         return "MarkerLegacyCommit.clear".equals(site.classAndMethod)
                 && site.methodBody.indexOf("MarkerClearTask.requireWorker();") >= 0

@@ -5,6 +5,15 @@ import org.json.*;
 
 /** Presents public history/favorites and the current website's rows. Old or foreign rows remain on disk, never silently adopted. */
 final class MobileScopedLibrary implements SharedPreferences {
+    // All accounts share one movie file. On API 23-25 the disk queue needs the file's
+    // monitor to finish earlier writes while commit() waits. Use one process lock even
+    // across recreated activities, Context lookups and different views of that file.
+    private static final Object LEGACY_MOVIE_LOCK = new Object();
+
+    static Object writeLock(SharedPreferences file) {
+        return android.os.Build.VERSION.SDK_INT < 26 ? LEGACY_MOVIE_LOCK : file;
+    }
+
     private final SharedPreferences raw;
     private final String owner;private final MainActivity a;
     MobileScopedLibrary(MainActivity a,SharedPreferences raw,String owner){this.a=a;this.raw=raw;this.owner=owner==null?"":owner;}
@@ -130,11 +139,11 @@ final class MobileScopedLibrary implements SharedPreferences {
                 else replaceVisible(e,ent.getKey(),ent.getValue());
             }
         }
-        // A playback projection may hold raw while it merges and persists a whole library.
+        // A playback projection may hold the write lock while merging and persisting a library.
         // Unrelated settings, including crash markers, must not wait for that monitor.
         public boolean commit() {
             if (!clear && changes.isEmpty()) return e.commit();
-            synchronized (raw) {
+            synchronized (writeLock(raw)) {
                 prepare();
                 return e.commit();
             }
@@ -145,13 +154,13 @@ final class MobileScopedLibrary implements SharedPreferences {
                 return;
             }
             // The selected website source has its own owner-scoped preference file.
-            // A navigation tap must not wait for the history writer's raw monitor.
+            // A navigation tap must not wait for the history writer.
             if (!clear && changes.size() == 1 && changes.containsKey(Prefs.SELECTED_SITE)) {
                 select(changes.get(Prefs.SELECTED_SITE));
                 e.apply();
                 return;
             }
-            synchronized (raw) {
+            synchronized (writeLock(raw)) {
                 prepare();
                 e.apply();
             }

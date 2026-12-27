@@ -1,0 +1,363 @@
+package com.cloud.movie;
+
+import android.content.SharedPreferences;
+import android.os.Build;
+import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+final class Cms {
+    static class Config { List<Site> sites; }
+    static class Site { String key; List<String> alternateKeys; }
+}
+final class CloudTvManagedSites { static boolean tagged(Cms.Site site){return false;} }
+final class CloudTvSession {
+    String owner = String.join("", Collections.nCopies(64, "a"));
+    long generation = 7;
+    static CloudTvSession get(MainActivity a){return a.session;}
+    String owner(){return owner;}
+    long generation(){return generation;}
+    String deviceId(){return "phone";}
+    void assertGeneration(long gen) throws IOException {if(gen != generation) throw new IOException();}
+}
+final class WatchHistory {
+    // CORRUPTION_FLAG
+    static int revisions;
+    static void bumpRevision(){revisions++;}
+}
+class Context {
+    static final int MODE_PRIVATE = 0;
+    final SharedPreferences file;
+    Context(SharedPreferences file){this.file = file;}
+    public SharedPreferences getSharedPreferences(String name, int mode){
+        if (!Prefs.FILE.equals(name)) throw new AssertionError(name);
+        return file;
+    }
+}
+class MainActivity extends Context {
+    SharedPreferences prefs;
+    CloudTvSession session;
+    Cms.Config config;
+    Object current;
+    boolean privateMode;
+    boolean available(Cms.Site site){return false;}
+    MainActivity(Context app, CloudTvSession session){
+        super(app.file);
+        this.session = session;
+        // INSTALL
+    }
+    int showOnboarding(){
+        // SCALE
+        return initialScale;
+    }
+    boolean watchHistory(){
+        final SharedPreferences curPrefs = prefs;
+        // HISTORY
+        return prefCorrupted;
+    }
+}
+
+class ViewingLibrary {
+    static final String PROCESS = "test";
+    int wireVersion = 1;
+    ManagedResumeBindings resumeBindings;
+    static class IdentityHold extends RuntimeException {}
+    static class LibraryPoster { static String cached(Object... args){return "";} }
+    static class Cursor implements AutoCloseable {
+        boolean moveToNext(){return false;}
+        String getString(int i){throw new AssertionError();}
+        long getLong(int i){throw new AssertionError();}
+        public void close(){}
+    }
+    static class SQLiteDatabase { Cursor rawQuery(String sql, String[] args){return new Cursor();} }
+    void notifyLibraryPage(Object screen, boolean history, boolean favorites){}
+    JSONObject scopedSource(List<JSONObject> list,JSONObject row){throw new AssertionError();}
+    JSONObject find(String type,String ref){throw new AssertionError();}
+    static void record(MainActivity host,String scope,SharedPreferences.Editor edit,
+                       String key,JSONArray before,JSONArray after){throw new AssertionError("unexpected journal edit");}
+    // WRITER
+
+    // Single-file AOSP model. Memory changes precede the receipt. Even an empty apply()
+    // registers an outstanding write. A later commit can only run inline if it is alone.
+    static class Store implements AutoCloseable {
+        final ExecutorService queue = Executors.newSingleThreadExecutor();
+        final CountDownLatch commit = new CountDownLatch(1), writing = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final Map<String,Object> data = new HashMap<>();
+        volatile Map<String,Object> saved = Collections.emptyMap();
+        volatile Thread writer;
+        final SharedPreferences file = handle();
+        final Object monitor = Build.VERSION.SDK_INT < 26 ? file : new Object();
+        int pending, applies, commits;
+        boolean fail, base;
+
+        SharedPreferences handle(){
+            return (SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.class}, (p,m,args)->{
+                    synchronized(monitor){
+                        switch(m.getName()){
+                            case "edit": return editor();
+                            case "getAll": return new HashMap<>(data);
+                            case "contains": return data.containsKey(args[0]);
+                            case "getInt": case "getLong": case "getBoolean": case "getString":
+                                return data.getOrDefault(args[0],args[1]);
+                            default: throw new AssertionError(m);
+                        }
+                    }
+                });
+        }
+
+        SharedPreferences.Editor editor(){
+            Map<String,Object> edits = new HashMap<>();
+            return (SharedPreferences.Editor)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{SharedPreferences.Editor.class}, (e,m,args)->{
+                    String name = m.getName();
+                    if(name.startsWith("put")){edits.put((String)args[0],args[1]);return e;}
+                    if(name.equals("remove")){edits.put((String)args[0],null);return e;}
+                    boolean sync = name.equals("commit");
+                    require(sync || name.equals("apply"), name);
+                    if(sync && !base)require(Thread.holdsLock(file)==(Build.VERSION.SDK_INT>=26),
+                            "unexpected platform monitor at commit");
+                    boolean inline;
+                    Map<String,Object> snapshot;
+                    synchronized(monitor){
+                        edits.forEach((k,v)->{if(v==null)data.remove(k);else data.put(k,v);});
+                        snapshot = new HashMap<>(data);
+                        inline = ++pending == 1 && sync;
+                        if(sync)commits++;else applies++;
+                    }
+                    boolean error = sync && fail;
+                    CountDownLatch receipt = new CountDownLatch(1);
+                    Runnable write = ()->{
+                        writer = Thread.currentThread();
+                        writing.countDown();
+                        await(release);
+                        if(!error)saved = snapshot;
+                        receipt.countDown();
+                        synchronized(monitor){pending--;}
+                    };
+                    if(sync)commit.countDown();
+                    if(inline)write.run();else queue.execute(write);
+                    if(!sync)return null;
+                    try {receipt.await();} catch(InterruptedException stopped){return false;}
+                    return !error;
+                });
+        }
+
+        public void close() throws Exception {
+            release.countDown();
+            queue.shutdown();
+            require(queue.awaitTermination(4,TimeUnit.SECONDS) && pending==0,"unfinished disk work");
+        }
+    }
+
+    static void require(boolean ok,String detail){if(!ok)throw new AssertionError(detail);}
+    static void await(CountDownLatch latch){
+        try {require(latch.await(5,TimeUnit.SECONDS),"missing queue event");}
+        catch(InterruptedException e){throw new AssertionError(e);}
+    }
+    static void blockedBy(Thread task,Thread owner){
+        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(System.nanoTime()<deadline){
+            ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(task.getId());
+            if(info!=null && info.getThreadState()==Thread.State.BLOCKED &&
+                    info.getLockOwnerId()==owner.getId())return;
+            Thread.yield();
+        }
+        throw new AssertionError("expected "+task.getName()+" to block on "+owner.getName());
+    }
+
+    static ViewingLibrary open(Context app,CloudTvSession account) throws Exception {
+        ViewingLibrary lib = new ViewingLibrary(new MainActivity(app,account));
+        lib.db = new SQLiteDatabase();
+        return lib;
+    }
+
+    String staleSample(){
+        return new JSONObject().put("ep","ep-1").put("row",new JSONObject()
+                .put("site",prefix+"line").put("id","old")).toString();
+    }
+
+    static void projectCase(int api, boolean queued, boolean base, boolean fail) throws Exception {
+        Build.VERSION.SDK_INT = api;
+        try(Store disk = new Store()){
+            CloudTvSession session = new CloudTvSession();
+            Context app = new Context(disk.file);
+            ViewingLibrary lib = open(app,session);
+            MainActivity reopened = new MainActivity(app,session);
+            disk.fail = fail;
+            disk.base = base;
+            disk.data.put(Prefs.UI_SCALE_PERCENT,115);
+            disk.data.put(WatchHistory.CORRUPTED_PREF,true);
+            String sample = lib.setting+"sample.old";
+            // A normalized list would invalidate the UI on a successful write.
+            if(fail){
+                disk.data.put(Prefs.WATCH_HISTORY,"[ ]");
+                disk.data.put(Prefs.FAVORITES,"[ ]");
+            }
+            int historyBefore = WatchHistory.revisions;
+            long favoritesBefore = favoritesRevision;
+            if(queued){
+                disk.data.put(sample,lib.staleSample());
+                app.getSharedPreferences(Prefs.FILE,0).edit().putString("other","keep").apply();
+                reopened.prefs.edit().putInt("volume",9).apply();
+            }
+            FutureTask<Void> projection = new FutureTask<>(()->{lib.project();return null;});
+            FutureTask<Integer> onboarding = new FutureTask<>(reopened::showOnboarding);
+            FutureTask<Boolean> history = new FutureTask<>(reopened::watchHistory);
+            Thread sync = new Thread(projection,"projection");
+            Thread first = new Thread(onboarding,"onboarding");
+            Thread restart = new Thread(history,"history");
+            boolean stalled = base && api<26;
+            try {
+                sync.start();
+                await(disk.commit);
+                await(disk.writing);
+                first.start();
+                restart.start();
+                if(stalled){
+                    blockedBy(first,sync);
+                    blockedBy(restart,sync);
+                    disk.release.countDown();
+                    blockedBy(disk.writer,sync);
+                    require(sync.getState()==Thread.State.WAITING && disk.pending>1,"missing queued commit");
+                }else{
+                    require(onboarding.get(3,TimeUnit.SECONDS)==115 && history.get(3,TimeUnit.SECONDS),
+                            "reads did not see the stored values");
+                    require(!projection.isDone() && lib.resumeBindings==null,"early acknowledgement");
+                    disk.release.countDown();
+                    try {
+                        projection.get(3,TimeUnit.SECONDS);
+                        require(!fail && lib.resumeBindings!=null,"missing bindings");
+                        require("[]".equals(disk.saved.get(Prefs.WATCH_HISTORY)) &&
+                                "[]".equals(disk.saved.get(Prefs.FAVORITES)) &&
+                                !disk.saved.containsKey(sample),"incomplete projection");
+                    }catch(ExecutionException e){
+                        require(fail && e.getCause() instanceof IOException && lib.resumeBindings==null,
+                                "unexpected failure or false success "+e);
+                        require(disk.saved.containsKey(sample) && "[ ]".equals(disk.saved.get(Prefs.WATCH_HISTORY))
+                                && "[]".equals(disk.file.getString(Prefs.WATCH_HISTORY,"")),"disk and memory conflated");
+                        require(historyBefore==WatchHistory.revisions && favoritesBefore==favoritesRevision,
+                                "failed commit invalidated UI");
+                    }
+                    if(queued)require("keep".equals(disk.saved.get("other")) &&
+                            Integer.valueOf(9).equals(disk.saved.get("volume")),"lost pending writes");
+                }
+                require(disk.applies==(queued?2:0)+(base?1:0) && disk.commits==1,"write count");
+                System.out.println("API "+api+(queued?" pending":" empty")+
+                        (stalled?" both UI reads and disk blocked by projection":
+                         fail?" failed receipt propagated":" both reads and disk completed"));
+            } finally {
+                disk.release.countDown();
+                if(!projection.isDone())sync.interrupt();
+                sync.join(3000);
+                first.join(3000);
+                restart.join(3000);
+            }
+        }
+    }
+
+    // Queue a real journal receipt behind an unrelated apply, then race a second journal
+    // writer and both forms of scoped edit. A proxy for the same file must not split the
+    // old-platform lock. API 26+ continues to use the platform's file object.
+    static void serializedCase(int api) throws Exception {
+        Build.VERSION.SDK_INT = api;
+        try(Store disk = new Store()){
+            Context app = new Context(disk.file);
+            CloudTvSession session = new CloudTvSession();
+            ViewingLibrary first = open(app,session);
+            ViewingLibrary next = open(api<26 ? new Context(disk.handle()) : app,session);
+            SharedPreferences lan = MobileScopedLibrary.forLan(next.a, next.raw);
+            String op = first.pending+"favorite.old";
+            JSONObject event = new JSONObject().put("stamp","original");
+            String mine = "{\"site\":\""+first.prefix+"a\",\"id\":\"mine\"}";
+            String foreign = "{\"site\":\"ct@another@ct_line\",\"id\":\"other\"}";
+            String local = "{\"site\":\"public\",\"id\":\"local\"}";
+            String rows = "["+mine+","+foreign+"]";
+            disk.data.put(Prefs.FAVORITES,rows);
+            disk.data.put(Prefs.WATCH_HISTORY,rows);
+            disk.data.put(op,event.toString());
+            app.file.edit().putInt("counter",1).apply();
+            FutureTask<Void> ack = new FutureTask<>(()->{first.consume(op,event,null);return null;});
+            FutureTask<Void> stale = new FutureTask<>(()->{next.consume(op,event,"stale");return null;});
+            FutureTask<Boolean> save = new FutureTask<>(()->WorkerPreferences.persist(
+                    lan.edit().putString(Prefs.FAVORITES,"["+local+"]")));
+            FutureTask<Void> update = new FutureTask<>(()->{
+                lan.edit().putString(Prefs.WATCH_HISTORY,"["+local+"]").apply();
+                return null;
+            });
+            Thread worker = new Thread(ack,"journal");
+            try {
+                worker.start();
+                await(disk.commit);
+                for(FutureTask<?> job:Arrays.asList(stale,save,update)){
+                    Thread competitor = new Thread(job,"concurrent writer");
+                    competitor.start();
+                    blockedBy(competitor,worker);
+                }
+                next.a.prefs.edit().putInt("counter",2).apply();
+                require(first.a.prefs.getInt("counter",0)==2 &&
+                        first.a.prefs.getString(Prefs.FAVORITES,"").equals("["+mine+"]") &&
+                        lan.getString(Prefs.FAVORITES,"").equals("[]"),"unrelated setting or scoped read");
+                disk.release.countDown();
+                ack.get(4,TimeUnit.SECONDS);
+                stale.get(4,TimeUnit.SECONDS);
+                require(save.get(4,TimeUnit.SECONDS),"scoped receipt");
+                update.get(4,TimeUnit.SECONDS);
+                require(disk.commits==2 && disk.applies==3 && !disk.file.contains(op),"stale event replay");
+                for(String field:new String[]{Prefs.FAVORITES,Prefs.WATCH_HISTORY})
+                    require(disk.file.getString(field,"").equals("["+local+","+mine+","+foreign+"]"),
+                            "public edit damaged account rows");
+                SharedPreferences.Editor late = first.a.prefs.edit().remove(Prefs.FAVORITES);
+                session.owner = String.join("", Collections.nCopies(64,"b"));
+                session.generation++;
+                late.apply();
+                require(!first.a.prefs.getString(Prefs.FAVORITES,"").contains("mine") &&
+                        disk.file.getString(Prefs.FAVORITES,"").contains("mine"),"stale account edit");
+                try {first.project();throw new AssertionError("accepted expired generation");}
+                catch(IOException expected){require(first.resumeBindings==null,"stale bindings");}
+                System.out.println("API "+api+" serialized journal, scoped commit/apply and account switch");
+            } finally {
+                disk.release.countDown();
+                if(!ack.isDone())worker.interrupt();
+                worker.join(3000);
+            }
+        }
+    }
+
+    static void malformedCase(int api) throws Exception {
+        Build.VERSION.SDK_INT = api;
+        try(Store disk = new Store()){
+            ViewingLibrary lib = open(new Context(disk.file),new CloudTvSession());
+            disk.data.put(lib.setting+"sample.old",lib.staleSample());
+            disk.data.put(Prefs.WATCH_HISTORY,"[");
+            require("[]".equals(lib.a.prefs.getString(Prefs.WATCH_HISTORY,"unread")),"unsafe history read");
+            Map<String,Object> original = new HashMap<>(disk.data);
+            try {lib.project();throw new AssertionError("invalid history accepted");}
+            catch(JSONException expected){
+                require(original.equals(disk.data) && disk.applies==0 && disk.commits==0 &&
+                        lib.resumeBindings==null,"partial update on malformed history");
+            }
+            System.out.println("API "+api+" malformed history preserved samples");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        boolean base = args[0].equals("base");
+        System.out.println(args[0]);
+        for(int api:new int[]{23,24,25,26,35}){
+            projectCase(api,false,base,false);
+            projectCase(api,true,base,false);
+        }
+        if(!base)for(int api:new int[]{23,24,25,26,35}){
+            projectCase(api,true,false,true);
+            serializedCase(api);
+            malformedCase(api);
+        }
+    }
+}
