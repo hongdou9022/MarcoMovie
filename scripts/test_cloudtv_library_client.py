@@ -58,7 +58,7 @@ def compile_client(work, edition, baseline, jar):
     methods = [
         line("private String sampleKey("),
         section("private boolean currentScreen(", "\n    }") + "\n    }",
-        section("private boolean enabled(", "    private void stampSource("),
+        section("private boolean enabled(", "    private static JSONObject sampleRow("),
         section("private static JSONObject sampleRow(", "    private boolean needsResumeRead("),
         section("private boolean needsResumeRead(", "\n    }") + "\n    }",
         section("static void foreground(", "    static boolean pinned("),
@@ -67,7 +67,11 @@ def compile_client(work, edition, baseline, jar):
         section("private void runAndNotify(", "    static String accountStatus("),
         section("private static final class Rejected ", "    private JSONObject request("),
         section("private void open()", "    // Resolve a cloud episode"),
-        line("private String checkpointScope(" if tv else "private String anchorKey("),
+        section("private String editionOption(", "    static void chooseOtherEdition("),
+        section("private void recordEdition(", "    private JSONObject find("),
+        section("private static String conflictReason(", "    private void showProgressChoices(" if tv
+                else "    private static String otherChoiceLabel("),
+        section("private static String[] localTarget(", "    private static boolean plainActive("),
         section("private JSONObject find(", "    private static volatile "),
         section("private static boolean plainActive(", "    private String knownSeries("),
         section("private JSONObject scoped(", "    // One bounded, account-scoped checkpoint."),
@@ -81,6 +85,7 @@ def compile_client(work, edition, baseline, jar):
     target = work / (edition + ("-point" if baseline else "-batch"))
     target.mkdir()
     fixture = (FIXTURES / "LibraryClient.java").read_text("utf8")
+    fixture = fixture.replace("    // SYNC_SCENARIOS", (FIXTURES / "SyncScenarios.java").read_text("utf8"))
     fixture = fixture.replace("BIND", binding).replace("DEVICE", edition).replace("    // CLIENT", body)
     if not baseline and not tv:
         shell = (src / "MobileRootShell.java").read_text("utf8")
@@ -170,6 +175,7 @@ def main():
     parser.add_argument("--compare-ref", help="also compile the previous ViewingLibrary from this Git ref")
     parser.add_argument("--media", nargs="+", type=int, default=[1, 99, 100, 101, 1000, 5000])
     parser.add_argument("--cached", action="store_true", help="also compare refreshes with populated preferences")
+    parser.add_argument("--sync-only", action="store_true", help="only run the CT-67 host scenarios")
     args = parser.parse_args()
     if any(n < 1 or n > 10000 for n in args.media):
         parser.error("media counts must be between 1 and 10000")
@@ -179,8 +185,16 @@ def main():
         work = Path(folder)
         jar = driver(work, args.jdbc)
         clients = {e: compile_client(work, e, None, jar) for e in ("mobile", "tv")}
-        clients["mobile"]("shelf")
         transfer = work / "peer.json"
+        for a, b in (("mobile", "tv"), ("tv", "mobile")):
+            clients[a]("conflicted", transfer)
+            clients[b]("peer", transfer)
+            clients[a]("recheck", transfer)
+            for scenario in ("disorder", "receipt", "isolation", "editions", "switch", "collision"):
+                clients[a](scenario)
+        if args.sync_only:
+            return
+        clients["mobile"]("shelf")
         for a, b in (("mobile", "tv"), ("tv", "mobile")):
             clients[a]("publish", transfer)
             clients[b]("exchange", transfer)
