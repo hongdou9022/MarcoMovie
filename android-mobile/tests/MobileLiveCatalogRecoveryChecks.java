@@ -11,6 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPOutputStream;
 
@@ -26,6 +29,32 @@ public final class MobileLiveCatalogRecoveryChecks {
     private static void check(boolean value, String name) {
         if (!value) throw new AssertionError(name);
         passed++;
+    }
+
+    // The live pool uses an unbounded FIFO. Hold one marker per core worker so an
+    // idle worker cannot pass the barrier while another is still writing a snapshot.
+    private static void parkSnapshotWorkers(CompletableFuture<Void> release) throws InterruptedException {
+        int workers = LiveController.LIVE_EXECUTOR.getCorePoolSize();
+        CountDownLatch parked = new CountDownLatch(workers);
+        for (int i = 0; i < workers; i++) {
+            LiveController.LIVE_EXECUTOR.execute(() -> {
+                parked.countDown();
+                release.join();
+            });
+        }
+        if (!parked.await(3, TimeUnit.SECONDS))
+            throw new AssertionError("snapshot workers did not reach the queue barrier");
+    }
+
+    static void awaitSnapshotWrites() throws InterruptedException {
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        try { parkSnapshotWorkers(release); }
+        finally { release.complete(null); }
+    }
+
+    private static boolean persisted(MainActivity a, LiveCatalog.Source source, int expected) {
+        LiveCatalog.Catalog disk = LiveController.readDiskSnapshot(a, source);
+        return disk != null && disk.channelCount() == expected;
     }
 
     private static MainActivity activity() throws Exception {
@@ -213,10 +242,8 @@ public final class MobileLiveCatalogRecoveryChecks {
                 && LiveController.peekCachedCatalog(a, source) == good,
                 "both GETs lost before HTTP status keep the last complete mobile catalogue");
         check(LiveCatalog.toSnapshotJson(good, 1).isEmpty(), "snapshot cap cannot persist a complete-looking prefix");
-        long until = System.nanoTime() + 3_000_000_000L;
-        while (LiveController.readDiskSnapshot(a, source) == null && System.nanoTime() < until)
-            Thread.sleep(10);
-        check(LiveController.readDiskSnapshot(a, source) != null, "complete snapshot persisted");
+        awaitSnapshotWrites();
+        check(persisted(a, source, 2), "complete snapshot persisted");
         for (String action : new String[] {"short", "gzip-short", "gzip-cut", "partial",
                 "ranged", "dangling", "txt-cut", "bad-tail", "broken-entry", "bad-charset", "unavailable"}) {
             scenario(action);
@@ -230,8 +257,9 @@ public final class MobileLiveCatalogRecoveryChecks {
                             && waves.seen.size() == 2 && waves.seen.get(0) == good
                             && waves.seen.get(1) == good && reads.get() <= 2,
                     action + " retains the complete first and final wave");
+            awaitSnapshotWrites();
             check(LiveController.peekCachedCatalog(a, source) == good
-                            && LiveController.readDiskSnapshot(a, source).channelCount() == 2,
+                            && persisted(a, source, 2),
                     action + " does not overwrite RAM or disk");
         }
         scenario("updated");
@@ -243,16 +271,16 @@ public final class MobileLiveCatalogRecoveryChecks {
         scenario("good");
         LiveCatalog.Catalog complete = LiveController.loadCatalog(a, merged, true);
         check(complete.channelCount() == 4, "both feeds contribute to the complete aggregate");
-        until = System.nanoTime() + 3_000_000_000L;
-        while (LiveController.readDiskSnapshot(a, merged) == null && System.nanoTime() < until)
-            Thread.sleep(10);
+        awaitSnapshotWrites();
+        check(persisted(a, merged, 4), "complete aggregate persisted before partial refresh");
         scenario("short");
         LiveCatalog.Catalog partial = LiveController.loadCatalog(a, merged, true);
         check(partial.channelCount() == 2 && reads.get() == 3 && partial.missingSources == 1
                         && LiveCatalog.toSnapshotJson(partial, 10).isEmpty(),
                 "healthy sibling survives a broken directory without persisting an incomplete list");
+        awaitSnapshotWrites();
         check(LiveController.peekCachedCatalog(a, merged) == complete
-                        && LiveController.readDiskSnapshot(a, merged).channelCount() == 4,
+                        && persisted(a, merged, 4),
                 "partial aggregate cannot replace full RAM or disk snapshots");
         scenario("good");
         LiveCatalog.Catalog repaired = LiveController.loadCatalog(a, merged, true);
@@ -639,6 +667,27 @@ public final class MobileLiveCatalogRecoveryChecks {
                 "legacy snapshot keeps live lines without guessing archive ownership");
     }
 
+    private static void revokedQueuedWrite(MainActivity a) throws Exception {
+        a.config = config("queued");
+        LiveCatalog.Source source = LiveController.rawSourcesFor(a).get(0);
+        CompletableFuture<Void> release = new CompletableFuture<>();
+        try {
+            parkSnapshotWorkers(release);
+            scenario("good");
+            check(LiveController.loadCatalog(a, source, true).channelCount() == 2
+                            && LiveController.LIVE_EXECUTOR.getQueue().size() == 1,
+                    "a complete playlist is queued for persistence before revocation");
+            a.config = config("healthy");
+            LiveController.onWebsiteSourcesChanged(a);
+        } finally { release.complete(null); }
+        awaitSnapshotWrites();
+        // Re-select the same key and URL to test the file itself, independently of chooser guards.
+        a.config = config("queued");
+        LiveCatalog.Source restored = LiveController.rawSourcesFor(a).get(0);
+        check(LiveController.readDiskSnapshot(a, restored) == null,
+                "a queued writer from a revoked publication cannot commit");
+    }
+
     private static void lateResponses(MainActivity a) throws Exception {
         HttpServer origin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(3);
@@ -648,6 +697,7 @@ public final class MobileLiveCatalogRecoveryChecks {
         a.config = config("slow");
         a.config.raw = a.config.raw.replace(base, local);
         LiveCatalog.Source source = LiveController.rawSourcesFor(a).get(0);
+        CompletableFuture<Void> releaseWrites = new CompletableFuture<>();
         origin.start();
         try {
             for (String path : new String[] {"slow", "xml", "refusal", "revoked"}) {
@@ -655,6 +705,7 @@ public final class MobileLiveCatalogRecoveryChecks {
                 java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
                 AtomicInteger n = new AtomicInteger();
                 boolean list = path.equals("slow");
+                if (list) parkSnapshotWorkers(releaseWrites);
                 String url = local + path;
                 origin.createContext("/" + path, request -> {
                     try {
@@ -695,15 +746,19 @@ public final class MobileLiveCatalogRecoveryChecks {
                         current = null;
                     } else current = list ? LiveController.loadCatalog(a, source, true) : LiveEpgService.refresh(url, now);
                 } finally { finish.countDown(); }
-                old.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                Object late = old.get(5, TimeUnit.SECONDS);
                 if (list) {
+                    check(late instanceof LiveCatalog.Catalog && ((LiveCatalog.Catalog) late).channelCount() == 1,
+                            "the one-channel prewarm really completed after the two-channel refresh");
                     check(current == LiveController.peekCachedCatalog(a, source)
                             && ((LiveCatalog.Catalog) current).channelCount() == 2,
                             "late prewarm cannot overwrite refreshed catalogue");
-                    long deadline = System.nanoTime() + 3_000_000_000L;
-                    while (LiveController.LIVE_EXECUTOR.getActiveCount() != 0 && System.nanoTime() < deadline)
-                        Thread.sleep(10);
-                    check(LiveController.readDiskSnapshot(a, source).channelCount() == 2,
+                    check(LiveController.LIVE_EXECUTOR.getQueue().size() == 1
+                                    && LiveController.readDiskSnapshot(a, source) == null,
+                            "only the fresh writer is queued after both HTTP responses");
+                    releaseWrites.complete(null);
+                    awaitSnapshotWrites();
+                    check(persisted(a, source, 2),
                             "late prewarm cannot overwrite refreshed disk snapshot");
                 } else {
                     check(current == LiveEpgService.peekCached(url, now) && !LiveEpgService.isRecentlyFailed(url, now),
@@ -711,6 +766,7 @@ public final class MobileLiveCatalogRecoveryChecks {
                 }
             }
         } finally {
+            releaseWrites.complete(null);
             origin.stop(0);
             pool.shutdownNow();
         }
@@ -731,6 +787,7 @@ public final class MobileLiveCatalogRecoveryChecks {
             java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+05:45"));
             replay(a);
             lateResponses(a);
+            revokedQueuedWrite(a);
             System.out.println("MobileLiveCatalogRecoveryChecks " + passed + " passed");
         } finally {
             server.stop(0);
