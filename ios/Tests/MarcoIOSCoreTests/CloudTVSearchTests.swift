@@ -103,4 +103,55 @@ final class CloudTVSearchTests: XCTestCase {
         XCTAssertEqual(resolve(sources: true, failed: true), .failed)
         XCTAssertNil(resolve(sources: true, loading: true).action)
     }
+
+    func testDriveSignalsUseLinksBeforeLabelsAndRetainDirectSources() throws {
+        let share = CmsEpisode(name: "正片", url: "https://pan.quark.cn/s/fixture")
+        let direct = CmsEpisode(name: "正片", url: "https://fixture.invalid/movie.m3u8?test=1")
+        var item = CmsVideo(id: "1", title: "故事【阿里】", remarks: "百度",
+                            lines: [CmsLine(name: "阿里", episodes: [share])])
+        func visible(_ drives: [String]) -> Bool {
+            !CloudTVDriveFilter.filter([item], site: site, available: drives).isEmpty
+        }
+        XCTAssertTrue(visible(["quark"]))
+        XCTAssertFalse(visible(["ali", "baidu"]))
+        item.lines.append(CmsLine(name: "百度", episodes: [CmsEpisode(name: "正片", url: "push://baidu/1")]))
+        XCTAssertTrue(visible(["baidu"]))
+        XCTAssertFalse(visible([]))
+        item.lines[0].episodes.append(direct)
+        XCTAssertTrue(visible([]))
+        item.lines = []
+        XCTAssertTrue(visible(["baidu"]))
+        item.remarks = "更新至115集"
+        XCTAssertFalse(visible(["115"]))
+        item.title = "阿里巴巴"
+        XCTAssertTrue(visible([]))
+        item.title = "故事【115】"
+        XCTAssertTrue(visible(["115"]))
+        XCTAssertFalse(visible([]))
+        item.id = direct.url
+        XCTAssertTrue(visible([]))
+    }
+
+    func testDriveLabelsWithoutPlaybackURLsAndExternalLibraries() throws {
+        let raw = #"{"list":[{"vod_id":"1","vod_name":"故事","vod_play_from":"夸克$$$189"}]}"#
+        let items = try CmsParser.parseListing(raw).videos
+        XCTAssertEqual(items.first?.searchPlayFrom, "夸克$$$189")
+        XCTAssertEqual(CloudTVDriveFilter.filter(items, site: site, available: ["tianyi"]).count, 1)
+        XCTAssertTrue(CloudTVDriveFilter.filter(items, site: site, available: ["uc"]).isEmpty)
+        var source = site
+        source.name = "玩偶盘搜"
+        let ordinary = [CmsVideo(id: "42", title: "故事")]
+        XCTAssertTrue(CloudTVDriveFilter.filter(ordinary, site: source, available: []).isEmpty)
+        XCTAssertEqual(CloudTVDriveFilter.filter(ordinary, site: source, available: ["pikpak"]), ordinary)
+        for api in ["alist://account/demo", "emby://account/demo", "csp_AListGuard"] {
+            source.api = api
+            XCTAssertEqual(CloudTVDriveFilter.filter(items, site: source, available: []), items)
+        }
+        for provider in NetdiskProvider.allCases {
+            var video = ordinary[0]
+            video.searchPlayFrom = CloudTVDrives.names[provider.rawValue] ?? provider.rawValue
+            XCTAssertTrue(CloudTVDriveFilter.filter([video], site: site, available: []).isEmpty)
+            XCTAssertEqual(CloudTVDriveFilter.filter([video], site: site, available: [provider.rawValue]), [video])
+        }
+    }
 }

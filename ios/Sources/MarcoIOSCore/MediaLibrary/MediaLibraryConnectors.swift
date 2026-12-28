@@ -1312,11 +1312,14 @@ public enum ExternalMediaLibraryDispatcher {
         if lower.hasPrefix("mmcloudlib://") || site.api.hasPrefix(cloudPrefix) {
             if let parsed = parseCloudEpisodeUrl(episode.url, fallbackName: episode.name) {
                 let lib = PersonalNetdiskLibrary(storage: storage, session: session)
+                let access = try CloudTVDriveAccess.playback(site, provider: parsed.provider, storage: storage)
                 let resolved = try await lib.resolveFile(
                     parsed,
                     rangeProxy: rangeProxy,
-                    headerProxy: headerProxy
+                    headerProxy: headerProxy,
+                    access: access
                 )
+                guard access?.current(in: storage) != false else { throw CloudTVError.accountChanged }
                 return CmsEpisode(
                     name: episode.name,
                     url: resolved.playableUrl.absoluteString,

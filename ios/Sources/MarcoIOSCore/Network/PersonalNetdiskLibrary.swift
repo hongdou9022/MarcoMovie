@@ -58,9 +58,11 @@ public final class PersonalNetdiskLibrary: @unchecked Sendable {
         folderId: String = "",
         page: Int = 1,
         marker: String = "",
-        driveId: String = ""
+        driveId: String = "",
+        access: CloudTVDriveAccess? = nil
     ) async throws -> PersonalCloudPageResult {
-        let cred = storage.netdiskCredential(for: provider.rawValue)
+        let cred = try access?.credential(for: provider, in: storage)
+            ?? storage.netdiskCredential(for: provider, isPrivate: storage.isPrivateSpaceActive)
         guard NetdiskSessionValidator.isUsable(driveKey: provider.rawValue, credential: cred) else {
             throw MarcoError.unsupportedSite("请先登录\(provider.displayName)账号后再浏览个人网盘")
         }
@@ -100,9 +102,11 @@ public final class PersonalNetdiskLibrary: @unchecked Sendable {
     public func resolveFile(
         _ file: PersonalCloudFile,
         rangeProxy: NetdiskRangeProxyServer? = nil,
-        headerProxy: LocalHeaderProxyServer? = nil
+        headerProxy: LocalHeaderProxyServer? = nil,
+        access: CloudTVDriveAccess? = nil
     ) async throws -> ResolvedPlayback {
-        let cred = storage.netdiskCredential(for: file.provider.rawValue)
+        let cred = try access?.credential(for: file.provider, in: storage)
+            ?? storage.netdiskCredential(for: file.provider, isPrivate: storage.isPrivateSpaceActive)
         guard NetdiskSessionValidator.isUsable(driveKey: file.provider.rawValue, credential: cred) else {
             throw MarcoError.unsupportedSite("请先登录\(file.provider.displayName)账号")
         }

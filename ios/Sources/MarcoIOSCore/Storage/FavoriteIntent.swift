@@ -90,7 +90,7 @@ extension ExternalMediaLibraryDispatcher {
     /// Only file references may be bookmarked. Never save a resolved stream or its headers.
     public static func favoriteFile(_ episode: CmsEpisode, site: String) -> PersonalCloudFile? {
         guard let file = parseCloudEpisodeUrl(episode.url, fallbackName: episode.name),
-              site == "cloud_" + file.provider.rawValue, !file.id.isEmpty else { return nil }
+              CloudTVDriveAccess.provider(for: site) == file.provider, !file.id.isEmpty else { return nil }
         return file
     }
 
@@ -114,7 +114,7 @@ extension FavoriteIntent {
     }
 
     var isDriveFile: Bool {
-        drive != nil && NetdiskProvider(rawValue: String(site.dropFirst(6))) != nil
+        drive != nil && CloudTVDriveAccess.provider(for: site) != nil
     }
 
     func saveFileReference(in storage: IOSStorageManager) throws {
@@ -133,7 +133,7 @@ extension FavoriteIntent {
         guard isDriveFile, storage.isCurrentFavorite(self), try storage.favoriteSelected(self),
               let data = try storage.keychain.data(forAccount: bookmarkAccount),
               let file = try? JSONDecoder().decode(PersonalCloudFile.self, from: data),
-              file.id == video.id, site == "cloud_" + file.provider.rawValue,
+              file.id == video.id, CloudTVDriveAccess.provider(for: site) == file.provider,
               !file.isDir, storage.isCurrentFavorite(self) else { throw FavoriteFailure.invalid }
         return file
     }

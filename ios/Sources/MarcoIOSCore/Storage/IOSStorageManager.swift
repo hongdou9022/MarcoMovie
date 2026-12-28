@@ -1054,12 +1054,9 @@ public final class IOSStorageManager: @unchecked Sendable {
 
     private var activeSpaceIsPrivate: Bool = false
     private var spaceGeneration: UInt64 = 0
-    private var driveGeneration: UInt64 = 0
 
     private func invalidateDriveFavorites() {
-        stateLock.lock()
-        driveGeneration &+= 1
-        stateLock.unlock()
+        CloudTVScope.shared.localDrivesChanged()
     }
 
     public var isPrivateSpaceActive: Bool {
@@ -1078,6 +1075,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         }
         stateLock.unlock()
         if changed {
+            CloudTVScope.shared.localDrivesChanged()
             bumpConfigVersion()
         }
     }
@@ -3051,7 +3049,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         defer { stateLock.unlock() }
         return FavoriteIntent(site: site, video: video, isPrivate: isPrivate, removeOnly: removeOnly,
                               owner: session.0, session: session.1, space: spaceGeneration,
-                              drive: site.hasPrefix("cloud_") ? driveGeneration : nil)
+                              drive: CloudTVDriveAccess.provider(for: site) != nil ? CloudTVScope.shared.driveRevision : nil)
     }
 
     public func isCurrentFavorite(_ intent: FavoriteIntent) -> Bool {
@@ -3059,7 +3057,7 @@ public final class IOSStorageManager: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return session == (intent.owner, intent.session) && intent.space == spaceGeneration
-            && (intent.drive == nil || intent.drive == driveGeneration)
+            && (intent.drive == nil || intent.drive == CloudTVScope.shared.driveRevision)
             && (!activeSpaceIsPrivate || intent.isPrivate)
     }
 
@@ -5410,6 +5408,17 @@ public final class IOSStorageManager: @unchecked Sendable {
 
     public func loggedInNetdiskDrives() -> [String] {
         loggedInNetdiskDrives(subscription:CloudTVScope.playbackSubscription)
+    }
+
+    public func searchableDrives(subscription: String) -> [String] {
+        CloudTVScope.$playbackSubscription.withValue(subscription) {
+            NetdiskProvider.defaultOrder.compactMap { provider in
+                let value = netdiskCredential(for: provider)
+                guard !value.isEmpty else { return nil }
+                if provider == .uc && !NetdiskService.parseUcDualCredential(value).hasPcCookie { return nil }
+                return provider.rawValue
+            }
+        }
     }
 
     public func loggedInNetdiskDrives(subscription: String) -> [String] {

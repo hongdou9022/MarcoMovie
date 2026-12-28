@@ -1480,6 +1480,7 @@ public enum CmsParser {
                     logoUrl: logoUrl
                 )
             )
+            videos[videos.count - 1].searchPlayFrom = String(playFrom.prefix(2048))
         }
 
         return CmsListing(page: page, pageCount: pageCount, videos: videos, filters: parsedFilters)

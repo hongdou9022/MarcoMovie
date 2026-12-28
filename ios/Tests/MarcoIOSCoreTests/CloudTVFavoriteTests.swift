@@ -163,4 +163,46 @@ final class CloudTVFavoriteTests: XCTestCase {
         book.cursor = 10
         XCTAssertThrowsError(try book.managementEdit(command, version: second.revision))
     }
+
+    func testManagedDirectoryCannotCrossAccountOrFallBackToLocalFileIDs() throws {
+        let scope = CloudTVScope.shared
+        let previous = scope.owner
+        defer { scope.activate(previous) }
+        scope.activate("a")
+        try withStorage { storage in
+            let web = "__puus=web_cookie_for_fixture"
+            let local = "__puus=local_cookie_for_fixture"
+            try storage.setPublicNetdiskCredential(local, for: .quark)
+            let before = CloudTVSearchContext()
+            scope.apply(drives: ["quark":web], owner: "a")
+            XCTAssertFalse(before.current)
+            let context = CloudTVSearchContext()
+            scope.apply(drives: ["quark":web], owner: "a")
+            XCTAssertTrue(context.current)
+            let access = try XCTUnwrap(CloudTVDriveAccess.managed(.quark, isPrivate: false))
+            XCTAssertNil(CloudTVDriveAccess.managed(.quark, isPrivate: true))
+            XCTAssertEqual(try access.credential(for: .quark, in: storage), web)
+            XCTAssertThrowsError(try access.credential(for: .baidu, in: storage))
+            XCTAssertEqual(storage.netdiskCredential(for: .quark, isPrivate: false), local)
+            let site = CmsSite(key: access.siteKey, name: "网盘", type: 3, api: "cloudlib://account/quark",
+                               subscriptionId: access.subscription)
+            XCTAssertEqual(try CloudTVDriveAccess.playback(site, provider: .quark, storage: storage), access)
+            let file = PersonalCloudFile(id: "track", provider: .quark, name: "样片.mp4", isDir: false)
+            let line = CmsLine(name: "原画", episodes: [ExternalMediaLibraryDispatcher.personalEpisode(file)])
+            let video = CmsVideo(id: file.id, title: "样片", lines: [line])
+            let intent = storage.favoriteIntent(site: site.key, video: video, isPrivate: false)
+            XCTAssertTrue(try storage.commitFavorite(intent))
+            XCTAssertEqual(try intent.readFileReference(in: storage).id, file.id)
+            XCTAssertFalse(storage.isFavorite(site: "cloud_quark", id: file.id, isPrivateSpace: false))
+            scope.apply(drives: [:], owner: "a")
+            XCTAssertThrowsError(try access.credential(for: .quark, in: storage))
+            XCTAssertThrowsError(try CloudTVDriveAccess.playback(site, provider: .quark, storage: storage))
+            XCTAssertFalse(storage.isCurrentFavorite(intent))
+            XCTAssertTrue(storage.searchableDrives(subscription: access.subscription).contains("quark"))
+            scope.activate("b")
+            scope.apply(drives: ["quark":web], owner: "b")
+            XCTAssertTrue(storage.favorites().isEmpty)
+            XCTAssertThrowsError(try CloudTVDriveAccess.playback(site, provider: .quark, storage: storage))
+        }
+    }
 }

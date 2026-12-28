@@ -717,8 +717,10 @@ public final class AppStateStore {
         var entries: [MountedMediaLibraryEntry] = []
         entries.append(contentsOf: storage.embyAccounts(isPrivate: isPriv).map { .emby($0) })
         entries.append(contentsOf: storage.mediaLibraryAccounts(isPrivate: isPriv).map { .mediaAccount($0) })
-        let loggedDriveKeys = Set(storage.loggedInNetdiskDrives().map { $0.lowercased() })
-        let loggedNetdisks = NetdiskProvider.defaultOrder.filter { loggedDriveKeys.contains($0.rawValue.lowercased()) }
+        let loggedNetdisks = NetdiskProvider.defaultOrder.filter { provider in
+            CloudTVDriveAccess.managed(provider, isPrivate: isPriv) != nil
+                || CloudTVDriveAccess.usable(provider, storage.netdiskCredential(for: provider, isPrivate: isPriv))
+        }
         entries.append(contentsOf: loggedNetdisks.map { .netdisk($0) })
         return entries
     }
@@ -787,7 +789,8 @@ public final class AppStateStore {
                     folderId: provider.rootFolderId,
                     driveId: nil,
                     title: provider.displayName
-                )
+                ),
+                access: CloudTVDriveAccess.managed(provider, isPrivate: isPrivacySpaceUnlocked)
             )
         }
     }

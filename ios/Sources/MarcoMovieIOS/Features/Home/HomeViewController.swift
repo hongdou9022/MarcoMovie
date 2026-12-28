@@ -9720,6 +9720,7 @@ public final class HomeViewController: UIViewController,
 
     private func observeStore() {
         let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleStoreChanged), name: .cloudTVDrivesChanged, object: nil)
         nc.addObserver(self, selector: #selector(handleStoreChanged), name: .marcoStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleSiteChanged), name: .marcoSiteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleStoreChanged), name: .marcoPrivacyDidChange, object: nil)

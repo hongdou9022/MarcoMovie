@@ -4743,13 +4743,21 @@ public final class CmsClient: @unchecked Sendable {
 
         let startedAt = Date()
         do {
+            let revision = CloudTVScope.shared.driveRevision
             let outcome = try await performSearch(site: site, trimmed: trimmed, page: page, storage: storage)
             let elapsedMs = max(0.0, Date().timeIntervalSince(startedAt) * 1000.0)
             if !outcome.succeeded && site.subscriptionId.hasPrefix(CloudTVScope.prefix) {
                 throw MarcoError.invalidFormat("片源未返回有效的搜索结果")
             }
             latencyTracker.record(siteKey: site.key, latencyMs: elapsedMs, succeeded: outcome.succeeded)
-            return outcome.videos
+            guard !site.isExternalLibrarySite, !site.isEffectivelyPrivate, !outcome.videos.isEmpty else {
+                return outcome.videos
+            }
+            let available = (storage ?? .shared).searchableDrives(subscription: site.subscriptionId)
+            let filtered = CloudTVDriveFilter.filter(outcome.videos, site: site, available: available)
+            guard revision == CloudTVScope.shared.driveRevision,
+                  CloudTVScope.shared.accepts(site.subscriptionId) else { throw CancellationError() }
+            return filtered
         } catch {
             if !(error is CancellationError) {
                 let elapsedMs = max(0.0, Date().timeIntervalSince(startedAt) * 1000.0)

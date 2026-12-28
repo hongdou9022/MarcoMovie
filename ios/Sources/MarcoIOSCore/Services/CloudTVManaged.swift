@@ -104,6 +104,20 @@ public final class CloudTVScope: @unchecked Sendable {
         return expiredLogin
     }
     private var generation: UInt64 = 0
+    private var driveGeneration: UInt64 = 0
+    public var driveRevision: UInt64 { lock.lock(); defer { lock.unlock() }; return driveGeneration }
+
+    private func invalidateDrivesLocked() {
+        driveGeneration &+= 1
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .cloudTVDrivesChanged, object: nil)
+        }
+    }
+
+    func localDrivesChanged() {
+        lock.lock(); defer { lock.unlock() }
+        invalidateDrivesLocked()
+    }
     var sessionRevision: UInt64 { lock.lock(); defer { lock.unlock() }; return generation }
     var favoriteSession: (String?, UInt64) {
         lock.lock(); defer { lock.unlock() }
@@ -129,6 +143,7 @@ public final class CloudTVScope: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if member != id { bindings.removeAll(); linkedFavorites.removeAll() }
         generation &+= 1
+        invalidateDrivesLocked()
         member = id
         expiredLogin = id == nil && expired
         metadata = nil
@@ -143,8 +158,9 @@ public final class CloudTVScope: @unchecked Sendable {
 
     func apply(drives: [String:String], owner: String) {
         lock.lock(); defer { lock.unlock() }
-        guard member == owner else { return }
+        guard member == owner, self.drives != drives else { return }
         self.drives = drives
+        invalidateDrivesLocked()
     }
 
     func publish(_ entities: [CloudTVEntity], owner: String) {
@@ -212,4 +228,8 @@ public struct CloudTVDevice: Decodable, Sendable {
 public extension Notification.Name {
     static let cloudTVSessionChanged = Notification.Name("cloudtv.session.changed")
     static let cloudTVLibraryChanged = Notification.Name("cloudtv.library.changed")
+}
+
+public extension Notification.Name {
+    static let cloudTVDrivesChanged = Notification.Name("Marco.CloudTV.DrivesChanged")
 }

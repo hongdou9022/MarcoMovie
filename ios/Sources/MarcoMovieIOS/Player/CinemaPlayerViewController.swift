@@ -11202,7 +11202,7 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private var favoriteVideo: CmsVideo {
-        guard currentFavoriteSiteKey().hasPrefix("cloud_"), let episode = currentEpisode(),
+        guard CloudTVDriveAccess.provider(for: currentFavoriteSiteKey()) != nil, let episode = currentEpisode(),
               let file = ExternalMediaLibraryDispatcher.favoriteFile(episode, site: currentFavoriteSiteKey())
         else { return context.video }
         return CmsVideo(id: file.id, title: ExternalMediaLibraryDispatcher.cleanMediaTitle(file.name),

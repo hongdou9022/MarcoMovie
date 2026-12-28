@@ -7,9 +7,11 @@ import CryptoKit
 /// does not make an earlier response current again.
 public struct CloudTVSearchContext: Hashable, Sendable {
     let session: UInt64
+    let drives: UInt64
     let generation: UInt64
     public init() {
         session = CloudTVScope.shared.sessionRevision
+        drives = CloudTVScope.shared.driveRevision
         generation = NetworkPathTransitionCoordinator.shared.networkGeneration
     }
     public var current: Bool { self == Self() }

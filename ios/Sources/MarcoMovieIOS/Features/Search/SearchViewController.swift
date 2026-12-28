@@ -876,6 +876,7 @@ public final class SearchViewController: UIViewController,
         updateBottomInsets()
 
         let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(driveConfigurationChanged), name: .cloudTVDrivesChanged, object: nil)
         nc.addObserver(self, selector: #selector(handleStateOrPrivacyChanged), name: .marcoPrivacyDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleStateOrPrivacyChanged), name: .marcoStateDidChange, object: nil)
         postureObserver = nc.addObserver(
@@ -1997,6 +1998,11 @@ public final class SearchViewController: UIViewController,
         }
     }
 
+    @objc private func driveConfigurationChanged() {
+        resultCache = CloudTVSearchCache()
+        if hasPerformedSearch || isSearching { clearSearchToZeroState() }
+    }
+
     private func clearSearchToZeroState() {
         searchEpoch &+= 1
         failedSitesCount = 0
@@ -2276,7 +2282,9 @@ public final class SearchViewController: UIViewController,
         } else {
             filteredHits = rawHits
         }
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
+        let managed = filteredHits.first { $0.site.subscriptionId.hasPrefix(CloudTVScope.prefix)
+            && CloudTVScope.shared.accepts($0.site.subscriptionId) }?.site.subscriptionId
+        let loggedIn = Set(store.storage.searchableDrives(subscription: managed ?? ""))
         let driveOrder = store.storage.preferences().netdiskDriveOrder
         aggregatedGroups = WorkAggregationService.aggregateSearchResults(
             filteredHits,

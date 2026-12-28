@@ -332,7 +332,17 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         return site.api.hasPrefix(ExternalMediaLibraryDispatcher.plexPrefix)
     }
 
-    public init(mode: Mode) {
+    private let directory: CloudTVDriveAccess?
+    private var directoryCurrent: Bool {
+        directory?.current(in: AppStateStore.shared.storage) != false
+    }
+
+    public init(mode: Mode, access: CloudTVDriveAccess? = nil) {
+        if case .personalNetdisk(let provider, _, _, _) = mode {
+            self.directory = access ?? .local(provider, isPrivate: AppStateStore.shared.isPrivacySpaceUnlocked)
+        } else {
+            self.directory = nil
+        }
         self.mode = mode
         switch mode {
         case .personalNetdisk(_, _, let driveId, let title):
@@ -381,7 +391,29 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         setupCategoryChipBar()
         setupCollectionView()
         setupLoadMoreFooterBar()
+        if directory != nil {
+            let nc = NotificationCenter.default
+            nc.addObserver(self, selector: #selector(directoryChanged), name: .cloudTVDrivesChanged, object: nil)
+            nc.addObserver(self, selector: #selector(directoryChanged), name: .marcoPrivacyDidChange, object: nil)
+        }
         loadContents()
+    }
+
+    @objc private func directoryChanged() {
+        guard !directoryCurrent else { return }
+        loadTask?.cancel()
+        cloudFiles.removeAll()
+        activeDriveId = ""
+        nextMarker = ""
+        hasMore = false
+        reloadUI()
+        navigationItem.rightBarButtonItems = nil
+        let hint = UILabel()
+        hint.text = "网盘授权已变更，请返回重新打开目录"
+        hint.numberOfLines = 0
+        hint.textAlignment = .center
+        hint.textColor = .secondaryLabel
+        collectionView.backgroundView = hint
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -420,7 +452,7 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         let spinnerItem = UIBarButtonItem(customView: spinner)
 
         var rightItems: [UIBarButtonItem] = [toggleItem]
-        if case .personalNetdisk = mode {
+        if case .personalNetdisk = mode, directory?.subscription.isEmpty == true {
             let mountItem = UIBarButtonItem(
                 image: MarcoSymbols.image("folder.badge.plus", pointSize: 16, weight: .medium),
                 style: .plain,
@@ -436,7 +468,8 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
     }
 
     @objc private func mountCurrentNetdiskFolderTapped() {
-        guard case .personalNetdisk(let provider, let folderId, _, let title) = mode else { return }
+        guard directoryCurrent, directory?.subscription.isEmpty == true,
+              case .personalNetdisk(let provider, let folderId, _, let title) = mode else { return }
         MarcoHaptics.success()
         let mounted = AppStateStore.shared.mountNetdiskFolderToLibrary(
             provider: provider,
@@ -800,6 +833,11 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
     }
 
     @objc private func loadContents() {
+        guard directoryCurrent else {
+            refreshControl.endRefreshing()
+            directoryChanged()
+            return
+        }
         loadTask?.cancel()
         serverSearchTask?.cancel()
         isServerSearchActive = false
@@ -827,9 +865,10 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
                         folderId: folderId,
                         page: 1,
                         marker: "",
-                        driveId: driveId ?? ""
+                        driveId: driveId ?? "",
+                        access: self.directory
                     )
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, self.directoryCurrent else { return }
                     self.cloudFiles = page.items
                     self.currentPage = page.page
                     self.hasMore = page.hasMore
@@ -904,7 +943,7 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
     }
 
     private func loadNextPage() {
-        guard hasMore, !isLoadingMore else { return }
+        guard directoryCurrent, hasMore, !isLoadingMore else { return }
         isLoadingMore = true
         updateLoadMoreFooter()
         let nextPage = currentPage + 1
@@ -924,9 +963,10 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
                         folderId: folderId,
                         page: nextPage,
                         marker: self.nextMarker,
-                        driveId: self.activeDriveId
+                        driveId: self.activeDriveId,
+                        access: self.directory
                     )
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, self.directoryCurrent else { return }
                     let existingIds = Set(self.cloudFiles.map(\.id))
                     let appended = page.items.filter { !existingIds.contains($0.id) }
                     self.cloudFiles.append(contentsOf: appended)
@@ -1158,7 +1198,7 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         guard entries.indices.contains(indexPath.item), case .cloudFile(let file) = entries[indexPath.item],
               !file.isDir, !file.id.isEmpty else { return nil }
         let store = AppStateStore.shared
-        let site = "cloud_" + provider.rawValue
+        guard directoryCurrent, let site = directory?.siteKey else { return nil }
         let privacy = store.isPrivacySpaceUnlocked
         let episode = ExternalMediaLibraryDispatcher.personalEpisode(file, fallbackDrive: activeDriveId)
         let video = CmsVideo(id: file.id, title: episode.name, remarks: formatBytes(file.size),
@@ -1168,7 +1208,7 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             let toggle = UIAction(title: selected ? "取消收藏" : "收藏文件",
                                   image: UIImage(systemName: selected ? "heart.slash" : "heart")) { [weak self] _ in
-                guard let self, store.storage.isCurrentFavorite(intent) else { return }
+                guard let self, self.directoryCurrent, store.storage.isCurrentFavorite(intent) else { return }
                 store.changeFavorite(from: self, site: site, video: video, isPrivate: privacy,
                                      removeOnly: selected, bound: { [weak self] in
                     guard let self else { return false }
@@ -1193,7 +1233,8 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
 
         switch entry {
         case .cloudFile(let file):
-            guard case .personalNetdisk(let provider, _, _, _) = mode else { return }
+            guard directoryCurrent, let directory, case .personalNetdisk(let provider, _, _, _) = mode,
+                  file.provider == provider else { return }
             if file.isDir {
                 let nextFolderId = (file.provider == .baidu && !file.path.isEmpty) ? file.path : file.id
                 let next = NetdiskAndMediaBrowserViewController(
@@ -1202,7 +1243,8 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
                         folderId: nextFolderId,
                         driveId: file.driveId.isEmpty ? activeDriveId : file.driveId,
                         title: file.name
-                    )
+                    ),
+                    access: directory
                 )
                 navigationController?.pushViewController(next, animated: true)
             } else {
@@ -1223,11 +1265,12 @@ public final class NetdiskAndMediaBrowserViewController: UIViewController,
                     lines: [line]
                 )
                 let site = CmsSite(
-                    key: "cloud_\(provider.rawValue)",
+                    key: directory.siteKey,
                     name: provider.displayName,
                     type: 3,
                     api: "\(ExternalMediaLibraryDispatcher.cloudPrefix)\(provider.rawValue)",
-                    isPrivate: store.isPrivacySpaceUnlocked
+                    isPrivate: directory.isPrivate,
+                    subscriptionId: directory.subscription
                 )
                 store.presentPlayer(
                     from: self,

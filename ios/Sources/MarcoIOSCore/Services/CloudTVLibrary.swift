@@ -104,7 +104,7 @@ public actor CloudTVLibrary {
     public func changeFavorite(_ intent: FavoriteIntent, choice: FavoriteChoice? = nil,
                                storage: IOSStorageManager) async throws -> FavoriteResult {
         guard storage.isCurrentFavorite(intent) else { throw FavoriteFailure.changed }
-        if !intent.site.hasPrefix("sub::cloudtv-managed:") {
+        if intent.isDriveFile || !intent.site.hasPrefix("sub::cloudtv-managed:") {
             return .saved(try storage.commitFavorite(intent))
         }
         guard !intent.isPrivate, let owner = intent.owner,

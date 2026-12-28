@@ -1407,7 +1407,7 @@ public final class FavoritesCollectionViewController: UIViewController,
     }
 
     private func openFavorite(_ fav: FavoriteItem, sourceView: UIView?, play: Bool = true) {
-        if fav.site.hasPrefix("cloud_"), let provider = NetdiskProvider(rawValue: String(fav.site.dropFirst(6))) {
+        if let provider = CloudTVDriveAccess.provider(for: fav.site) {
             let privacy = store.isPrivacySpaceUnlocked
             let storage = store.storage
             let intent = storage.favoriteIntent(site: fav.site, video: CmsVideo(id: fav.id, title: fav.title),
@@ -1426,7 +1426,8 @@ public final class FavoritesCollectionViewController: UIViewController,
                 let line = CmsLine(name: provider.displayName,
                                    episodes: [ExternalMediaLibraryDispatcher.personalEpisode(file)])
                 let site = CmsSite(key: fav.site, name: provider.displayName, type: 3,
-                    api: ExternalMediaLibraryDispatcher.cloudPrefix + provider.rawValue, isPrivate: privacy)
+                    api: ExternalMediaLibraryDispatcher.cloudPrefix + provider.rawValue, isPrivate: privacy,
+                    subscriptionId: CmsSite.parseScopedKey(fav.site)?.subscriptionId ?? "")
                 let video = CmsVideo(id: fav.id, title: fav.title, lines: [line])
                 if play {
                     self.store.presentPlayer(from: self, video: video, site: site, lines: [line])
@@ -3492,6 +3493,7 @@ public final class LibraryViewController: UIViewController,
     private func observeUpdates() {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleStateChanged), name: .marcoStateDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleStateChanged), name: .cloudTVDrivesChanged, object: nil)
         nc.addObserver(self, selector: #selector(handleStateChanged), name: .marcoPrivacyDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleStateChanged), name: .marcoDownloadsDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleGreetingRefreshNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -4070,7 +4072,8 @@ public final class LibraryViewController: UIViewController,
                 cell.configure(
                     brand: MarcoResourceBrandIcon.from(provider: provider),
                     title: provider.displayName,
-                    subtitle: "\(provider.displayName) · 个人云盘",
+                    subtitle: CloudTVDriveAccess.managed(provider, isPrivate: store.isPrivacySpaceUnlocked) == nil
+                        ? "本机授权 · 个人云盘" : "网站账号 · 个人云盘",
                     statusBadgeText: "已授权",
                     accessibilityId: "marco.mine.media.netdisk.\(provider.rawValue)"
                 )

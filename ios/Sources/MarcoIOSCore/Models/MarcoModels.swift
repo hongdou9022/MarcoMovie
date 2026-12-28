@@ -2224,6 +2224,8 @@ public enum SourceVerificationError: LocalizedError, Equatable, Sendable {
 }
 
 public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
+    /// Transient listing evidence. Search responses may omit every episode URL.
+    public var searchPlayFrom = ""
     public var id: String
     public var title: String
     public var poster: String
