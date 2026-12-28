@@ -535,6 +535,7 @@ def main() -> int:
         "CODE_SIGN_IDENTITY=-",
         "CODE_SIGNING_REQUIRED=NO",
         "ONLY_ACTIVE_ARCH=YES",
+        "SDK_STAT_CACHE_ENABLE=NO",
     ]
     build_rc, _ = _run_streaming(
         build_cmd,
