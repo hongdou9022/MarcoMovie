@@ -37,7 +37,10 @@ from android_build_common import (
 )
 from prepare_android_tv_platform import prepare as tv_compile_sdk
 from build_catpaw_android import assets_for_package, build as build_catpaw, toolchain
-from build_python_android import TARGETS as PYTHON_TARGETS, build_for_module as build_python_module
+from build_python_android import (
+    ASSET_PREFIX, RUNTIME_SOURCES, TARGETS as PYTHON_TARGETS, build_for_module as build_python_module,
+    packaged_runtime_seed, packaged_source_stamp,
+)
 from build_quickjs_deadline import build as build_quickjs_deadline
 
 MODULE = ROOT / 'android-tv'
@@ -65,23 +68,13 @@ def build_selected_abis(abi=None):
     return [build_one_abi(abi)]
 
 
-TV_PYTHON_STAMP = 'assets/python-native/runtime-version.txt'
-TV_PYTHON_SOURCES = ('assets/python-native/android_runner.py', 'assets/python-native/base/spider.py')
+TV_PYTHON_STAMP = ASSET_PREFIX + 'runtime-version.txt'
+TV_PYTHON_SOURCES = tuple(ASSET_PREFIX + name for name in RUNTIME_SOURCES)
 
 
 def tv_python_stamp(resources, runtime_seed):
     """Version both files copied by NativePythonEngine from the actual aapt2 output."""
-    digest = hashlib.sha256(runtime_seed)
-    names = resources.namelist()
-    for name in TV_PYTHON_SOURCES:
-        if names.count(name) != 1:
-            raise RuntimeError(f'TV Python asset missing or duplicated: {name}')
-        source = resources.read(name)
-        if not source.strip():
-            raise RuntimeError(f'Empty TV Python asset: {name}')
-        compile(source, name, 'exec')
-        digest.update(hashlib.sha256(source).digest())
-    return (digest.hexdigest()[:16] + '\n').encode('ascii')
+    return packaged_source_stamp(resources, runtime_seed)
 
 
 def build_tv_python_runtime():
@@ -289,7 +282,9 @@ def build_one_abi(abi):
     )
 
     with zipfile.ZipFile(BUILD / 'resources.apk') as source, zipfile.ZipFile(BUILD / 'unsigned.apk', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as dest:
-        runtime_seed = source.read(TV_PYTHON_STAMP)
+        runtime_seed = packaged_runtime_seed(source, ABIS)
+        if source.read(TV_PYTHON_STAMP) != runtime_seed:
+            raise RuntimeError('TV Python archives differ from staged runtime')
         stamp = tv_python_stamp(source, runtime_seed)
         for entry in source.infolist():
             dest.writestr(entry, stamp if entry.filename == TV_PYTHON_STAMP else source.read(entry.filename))
@@ -324,7 +319,8 @@ def build_one_abi(abi):
     run(exe(SDK, 'zipalign'), '-c', '4', apk, capture=True)
     badging = run(exe(SDK, 'aapt'), 'dump', 'badging', apk, capture=True)
     with zipfile.ZipFile(apk) as signed:
-        if signed.read(TV_PYTHON_STAMP) != tv_python_stamp(signed, runtime_seed):
+        if (packaged_runtime_seed(signed, ABIS) != runtime_seed
+                or signed.read(TV_PYTHON_STAMP) != tv_python_stamp(signed, runtime_seed)):
             raise RuntimeError('Signed TV Python runtime differs from packaged resources')
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
 

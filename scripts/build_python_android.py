@@ -14,6 +14,8 @@ CACHE = ROOT / 'tools/python-android'
 DEPS_CACHE = CACHE / 'deps'
 
 PYTHON_VERSION = '3.11.17-0'
+RUNTIME_SOURCES = ('android_runner.py', 'base/spider.py')
+ASSET_PREFIX = 'assets/python-native/'
 TARGETS = {
     'armeabi-v7a': (
         f'https://repo.maven.apache.org/maven2/com/chaquo/python/target/{PYTHON_VERSION}/target-{PYTHON_VERSION}-armeabi-v7a.zip',
@@ -96,26 +98,120 @@ def _fetch_verified(dest: Path, url: str, expected_sha256: str) -> Path:
     return dest
 
 
-def _build_site_packages_zip(out_zip: Path) -> bytes:
+def _write_runtime_zip(out_zip: Path, members):
+    """Use only destination names and bytes, never the clock or unpacked file metadata."""
+    if not members:
+        raise RuntimeError(f'Empty Python runtime archive: {out_zip.name}')
+    seen = set()
+    for name, _ in members:
+        if name in seen:
+            raise RuntimeError(f'Duplicate Python runtime member: {out_zip.name}!{name}')
+        seen.add(name)
     out_zip.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out_zip, 'w', zipfile.ZIP_DEFLATED) as dst:
-        for filename, url, digest, src_prefix, dst_prefix in PURE_DEPS:
-            archive = _fetch_verified(DEPS_CACHE / filename, url, digest)
-            with zipfile.ZipFile(archive) as src:
-                for info in sorted(src.infolist(), key=lambda i: i.filename):
-                    if info.is_dir() or not info.filename.startswith(src_prefix):
-                        continue
-                    rel = info.filename[len(src_prefix):]
-                    if not rel or '/__pycache__/' in rel or rel.endswith('.pyc'):
-                        continue
-                    if not (rel.endswith('.py') or rel.endswith('.pem') or rel.endswith('py.typed')):
-                        continue
-                    dst.writestr(dst_prefix + rel, src.read(info.filename))
+    with zipfile.ZipFile(out_zip, 'w') as dst:
+        for name, data in sorted(members, key=lambda item: item[0]):
+            info = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            dst.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+
+
+def _build_site_packages_zip(out_zip: Path) -> bytes:
+    members = []
+    for filename, url, digest, src_prefix, dst_prefix in PURE_DEPS:
+        archive = _fetch_verified(DEPS_CACHE / filename, url, digest)
+        before = len(members)
+        with zipfile.ZipFile(archive) as src:
+            for info in src.infolist():
+                if info.is_dir() or not info.filename.startswith(src_prefix):
+                    continue
+                rel = info.filename[len(src_prefix):]
+                if not rel or '/__pycache__/' in rel or rel.endswith('.pyc'):
+                    continue
+                if not (rel.endswith('.py') or rel.endswith('.pem') or rel.endswith('py.typed')):
+                    continue
+                members.append((dst_prefix + rel, src.read(info)))
+        if len(members) == before:
+            raise RuntimeError(f'No Python package files under {filename}!{src_prefix}')
+    _write_runtime_zip(out_zip, members)
     return out_zip.read_bytes()
+
+
+def _build_dynload_zip(target, abi, out_zip):
+    # Read by ZipInfo before extractall can collapse duplicate extension names.
+    prefix = f'lib-dynload/{abi}/'
+    members = []
+    for info in target.infolist():
+        if info.filename.startswith(prefix):
+            name = info.filename[len(prefix):]
+            if '/' not in name and name.endswith('.so'):
+                if not info.file_size:
+                    raise RuntimeError(f'Empty Python extension: {info.filename}')
+                members.append((name, target.read(info)))
+    _write_runtime_zip(out_zip, members)
+
+
+def _validated_abis(abis):
+    abis = tuple(abis)
+    if not abis or len(set(abis)) != len(abis):
+        raise ValueError(f'Expected distinct Python Android ABIs: {abis}')
+    for abi in abis:
+        if abi not in TARGETS:
+            raise ValueError(f'Unsupported Python Android ABI: {abi}')
+    return abis
+
+
+def _runtime_seed(abis, read):
+    """Hash the named archives copied or expanded by NativePythonEngine."""
+    digest = hashlib.sha256(PYTHON_VERSION.encode('ascii'))
+    dynloads = [f'lib-dynload-{abi}.zip' for abi in sorted(abis)]
+    for name in ('stdlib-pyc.zip', 'site-packages.zip', *dynloads):
+        data = read(name)
+        if not data:
+            raise RuntimeError(f'Empty Python runtime asset: {name}')
+        digest.update(b'\0' + name.encode('ascii') + b'\0')
+        digest.update(hashlib.sha256(data).digest())
+    return (digest.hexdigest()[:16] + '\n').encode('ascii')
+
+
+def _source_stamp(runtime_seed, read):
+    digest = hashlib.sha256(runtime_seed)
+    for name in RUNTIME_SOURCES:
+        source = read(name)
+        if not source.strip():
+            raise RuntimeError(f'Empty Python asset: {name}')
+        compile(source, ASSET_PREFIX + name, 'exec')
+        digest.update(hashlib.sha256(source).digest())
+    return (digest.hexdigest()[:16] + '\n').encode('ascii')
+
+
+def _packaged_asset(resources, name):
+    path = ASSET_PREFIX + name
+    if resources.namelist().count(path) != 1:
+        raise RuntimeError(f'Python asset missing or duplicated: {path}')
+    return resources.read(path)
+
+
+def packaged_runtime_seed(resources, abis):
+    """Recompute the seed from the exact archives in aapt2 output or the final APK."""
+    abis = _validated_abis(abis)
+    names = resources.namelist()
+    if names.count(ASSET_PREFIX + 'runtime-version.txt') != 1:
+        raise RuntimeError('Python runtime-version.txt missing or duplicated')
+    dynloads = sorted(n for n in names
+                      if n.startswith(ASSET_PREFIX + 'lib-dynload-') and n.endswith('.zip'))
+    if dynloads != sorted(f'{ASSET_PREFIX}lib-dynload-{abi}.zip' for abi in abis):
+        raise RuntimeError(f'Unexpected Python dynload assets: {dynloads}')
+    return _runtime_seed(abis, lambda name: _packaged_asset(resources, name))
+
+
+def packaged_source_stamp(resources, runtime_seed):
+    return _source_stamp(runtime_seed, lambda name: _packaged_asset(resources, name))
 
 
 def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packaging=False):
     """Build CPython JNI bridge and runtime assets isolated to a single Android edition module."""
+    abis = _validated_abis(abis)
     module_dir = Path(module_dir)
     build_dir = module_dir / 'build/python'
     ndk = toolchain()
@@ -127,16 +223,13 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packag
         CACHE / f'target-{PYTHON_VERSION}-stdlib-pyc.zip', STDLIB[0], STDLIB[1]
     )
     site_zip = build_dir / 'site-packages.zip'
-    site_bytes = _build_site_packages_zip(site_zip)
+    _build_site_packages_zip(site_zip)
 
     native_libs = {}
     dynload_zips = {}
     bridge_src = module_dir / 'src/main/cpp/python_bridge.c'
-    runner_src = module_dir / 'src/main/assets/python-native/android_runner.py'
 
     for abi in abis:
-        if abi not in TARGETS:
-            raise ValueError(f'Unsupported Python Android ABI: {abi}')
         url, digest, triple = TARGETS[abi]
         archive = _fetch_verified(CACHE / f'target-{PYTHON_VERSION}-{abi}.zip', url, digest)
         unpack = build_dir / 'unpack' / abi
@@ -144,6 +237,8 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packag
             shutil.rmtree(unpack)
         unpack.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as z:
+            dynload_zips[abi] = build_dir / f'lib-dynload-{abi}.zip'
+            _build_dynload_zip(z, abi, dynload_zips[abi])
             z.extractall(unpack)
 
         inc_dir = unpack / 'include/python3.11'
@@ -197,24 +292,6 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packag
         for name, data in abi_libs.items():
             native_libs[f'lib/{abi}/{name}'] = data
 
-        # Package ABI-specific lib-dynload extensions into a compact zip asset.
-        dyn_dir = unpack / 'lib-dynload' / abi
-        dyn_zip = build_dir / f'lib-dynload-{abi}.zip'
-        with zipfile.ZipFile(dyn_zip, 'w', zipfile.ZIP_DEFLATED) as dz:
-            for ext_so in sorted(dyn_dir.glob('*.so')):
-                dz.write(ext_so, ext_so.name)
-        dynload_zips[abi] = dyn_zip
-
-    version_hash = hashlib.sha256(
-        (
-            PYTHON_VERSION
-            + ':'
-            + hashlib.sha256(site_bytes).hexdigest()
-            + ':'
-            + ('packaged-assets' if stamp_at_packaging else hashlib.sha256(runner_src.read_bytes()).hexdigest())
-        ).encode('utf-8')
-    ).hexdigest()[:16]
-
     assets_root = build_dir / 'assets'
     target_dir = assets_root / 'python-native'
     if target_dir.exists():
@@ -224,11 +301,15 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packag
     shutil.copy2(site_zip, target_dir / 'site-packages.zip')
     for abi in abis:
         shutil.copy2(dynload_zips[abi], target_dir / f'lib-dynload-{abi}.zip')
-    (target_dir / 'runtime-version.txt').write_text(version_hash + '\n', encoding='ascii')
+    stamp = _runtime_seed(abis, lambda name: (target_dir / name).read_bytes())
+    if not stamp_at_packaging:
+        source_dir = module_dir / 'src/main/assets/python-native'
+        stamp = _source_stamp(stamp, lambda name: (source_dir / name).read_bytes())
+    (target_dir / 'runtime-version.txt').write_bytes(stamp)
 
     print(
         f'PASS built Android CPython {PYTHON_VERSION} bridge for {module_dir.name} '
-        f'(abis={",".join(abis)}, libs={len(native_libs)}, stamp={version_hash})'
+        f'(abis={",".join(abis)}, libs={len(native_libs)}, stamp={stamp.decode("ascii").strip()})'
     )
     return native_libs, assets_root
 
