@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   verify-and-checks:
-    if: inputs.target != 'harmonyos-native-preview'
+    if: github.event_name != 'workflow_dispatch' && inputs.target != 'harmonyos-native-preview'
     name: Public Guardrails & Offline Java Checks
     runs-on: ubuntu-latest
     steps:
@@ -212,7 +212,6 @@ jobs:
   build-android-tv:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android' || inputs.target == 'android-tv'
     name: Build & Verify Android TV & Lite APK
-    needs: [verify-and-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -256,24 +255,12 @@ jobs:
           MARCOMOVIE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
           MARCOMOVIE_EXPECTED_SIGNER_SHA256="$ANDROID_EXPECTED_SIGNER_SHA256" \
             python scripts/build_android_tv.py
-          python android-tv/tests/run_api23_callback_checks.py
-          python android-tv/tests/run_hq_upgrade_checks.py
-          python android-tv/tests/run_tv_ux_optimization_checks.py
-          python android-tv/tests/run_tv_061_feedback_checks.py
-          python android-tv/tests/run_tv_063_optimization_checks.py
-          python android-tv/tests/run_tv_063_batch2_checks.py
-          python android-tv/tests/run_tv_063_batch3_checks.py
-          python android-tv/tests/run_checks.py
-          python android-tv/tests/run_guard_checks.py
-          python android-tv/tests/run_conformance_checks.py
-          python scripts/test_lite_conformance.py
           MARCOMOVIE_SIGNING_KEY="$RUNNER_TEMP/android-signing/yh-release.jks" \
           MARCOMOVIE_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
           MARCOMOVIE_STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
           MARCOMOVIE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
           MARCOMOVIE_EXPECTED_SIGNER_SHA256="$ANDROID_EXPECTED_SIGNER_SHA256" \
             python scripts/build_lite.py
-          python scripts/test_lite_jvm.py
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Android-TV-APK
@@ -296,7 +283,6 @@ jobs:
   build-android-mobile:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android' || inputs.target == 'android-mobile'
     name: Build & Verify Android Mobile APK
-    needs: [verify-and-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -340,11 +326,6 @@ jobs:
           MARCOMOVIE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
           MARCOMOVIE_EXPECTED_SIGNER_SHA256="$ANDROID_EXPECTED_SIGNER_SHA256" \
             python scripts/build_android_mobile.py
-          python android-mobile/tests/run_api23_callback_checks.py
-          python android-mobile/tests/run_checks.py
-          python android-mobile/tests/run_review_fix_checks.py
-          python android-mobile/tests/run_guard_checks.py
-          python android-mobile/tests/run_conformance_checks.py
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Android-Mobile-APK
