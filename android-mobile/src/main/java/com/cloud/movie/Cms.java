@@ -479,6 +479,8 @@ public final class Cms {
                 doubanId = "",
                 tmdbSeriesId = "",
                 tmdbMovieId = "";
+        // A search response can identify the provider without returning any playable episodes.
+        String searchPlayFrom = "";
         public final List<Line> lines = new ArrayList<>();
     }
 
@@ -4334,6 +4336,7 @@ public final class Cms {
         }
         String[] from = rawFrom.split("\\$\\$\\$", -1), urls = rawUrl.split("\\$\\$\\$", -1);
         parsePlayLines(v, from, urls);
+        if (v.lines.isEmpty()) v.searchPlayFrom = rawFrom;
         prioritizeDirectStreamLines(v);
         return v;
     }

@@ -213,10 +213,9 @@ final class CatalogScreen {
                 "正在读取影片…",
                 () -> {
                     SourceEngine selected = a.engine(s);
-                    return Cms.listing(
-                            search != null
-                                    ? selected.search(search, page)
-                                    : selected.category(cat, page));
+                    return search != null
+                            ? MobileDriveSearch.listing(a, s, selected.search(search, page))
+                            : Cms.listing(selected.category(cat, page));
                 },
                 list -> {
                     if (list.videos.isEmpty()) a.paragraph("这一页没有影片。");
@@ -1295,7 +1294,7 @@ final class CatalogScreen {
                             a.beginBackgroundRace();
                             try {
                                 SourceEngine eng = SourceController.engine(a, site, ctx);
-                                return Cms.listing(eng.search(q, 1, site.quickSearch)).videos;
+                                return MobileDriveSearch.listing(a, site, eng.search(q, 1, site.quickSearch)).videos;
                             } finally {
                                 a.endBackgroundRace();
                                 if (prevSite == null) {

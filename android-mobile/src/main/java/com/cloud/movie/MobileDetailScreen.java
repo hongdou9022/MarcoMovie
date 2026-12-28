@@ -6277,7 +6277,7 @@ final class MobileDetailScreen {
                                                     openingBookmark.title);
                                     SourceEngine eng = SourceController.engine(a, s, recoverCtx);
                                     List<Cms.Video> cands =
-                                            Cms.listing(eng.search(cleanKw, 1)).videos;
+                                            MobileDriveSearch.listing(a, s, eng.search(cleanKw, 1)).videos;
                                     Cms.Video bestCand = null;
                                     int bestScore = 54;
                                     if (cands != null) {
@@ -6845,10 +6845,10 @@ final class MobileDetailScreen {
                 String q = queries.get(qi);
                 if (q == null || q.isEmpty()) continue;
                 RequestScope.checkCurrent();
-                List<Cms.Video> found = Cms.listing(engine.search(q, 1, site.quickSearch)).videos;
+                List<Cms.Video> found = MobileDriveSearch.listing(a, site, engine.search(q, 1, site.quickSearch)).videos;
                 if ((found == null || found.isEmpty()) && site.quickSearch && qi == 0) {
                     RequestScope.checkCurrent();
-                    found = Cms.listing(engine.search(q, 1, false)).videos;
+                    found = MobileDriveSearch.listing(a, site, engine.search(q, 1, false)).videos;
                 }
                 okOutcome = true;
                 if (found != null) {
@@ -6934,6 +6934,8 @@ final class MobileDetailScreen {
             if (detailed.remarks == null || detailed.remarks.trim().isEmpty()) {
                 detailed.remarks = targetVideo.remarks;
             }
+            // An opaque search id can reveal its drive only after detail hydration.
+            if (!MobileDriveSearch.accepts(a, site, detailed)) return null;
             return new CuratedSourceRace.Match(site, detailed, score);
         } finally {
             if (prevExtSite == null) {
@@ -9119,7 +9121,7 @@ final class MobileDetailScreen {
                 () -> {
                     try {
                         List<Cms.Video> found =
-                                Cms.listing(
+                                MobileDriveSearch.listing(a, site,
                                                 SourceController.engine(a, site)
                                                         .search(curMeta.baseTitle, 1))
                                         .videos;

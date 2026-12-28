@@ -47,11 +47,14 @@ if __name__ == "__main__":
         fixture = fixture.replace("class ViewingLibrary {", "class ViewingLibrary {\n" + guard)
         test_file = lookup / "MobileHistoryLookup.java"
         test_file.write_text(fixture.replace("/* LOOKUP */", callbacks), "utf8")
+        # The real NetdiskStore has activity-to-Context calls even for an offline fixture.
+        context = lookup / "Context.java"
+        context.write_text("package android.content; public class Context {}", "utf8")
         clock = lookup / "SystemClock.java"
         clock.write_text("package android.os; public class SystemClock { "
                          "public static long elapsedRealtime(){return 0L;} }", "utf8")
         subprocess.run([str(resolve_jdk_bin() / ("javac" + SUFFIX)), "-encoding", "UTF-8", "-cp",
-                        os.pathsep.join(map(str, runtime)), "-d", str(lookup), str(test_file), str(clock)], check=True)
+                        os.pathsep.join(map(str, runtime)), "-d", str(lookup), str(test_file), str(clock), str(context)], check=True)
         subprocess.run([str(resolve_jdk_bin() / ("java" + SUFFIX)), "-cp",
                         os.pathsep.join(map(str, [lookup, *runtime])), "com.cloud.movie.MobileHistoryLookup"], check=True)
 

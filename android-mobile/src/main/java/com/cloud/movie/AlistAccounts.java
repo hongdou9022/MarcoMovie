@@ -592,6 +592,15 @@ final class AlistAccounts {
         return et;
     }
 
+    static void openSavedMount(MainActivity a, String mountId) {
+        AlistEngine.MountConfig mount = find(a, mountId);
+        if (mount == null) {
+            a.toast("此 AList 挂载已移除");
+            return;
+        }
+        openMountInApp(a, mount);
+    }
+
     private static void openMountInApp(MainActivity a, AlistEngine.MountConfig mount) {
         if (a == null || mount == null) return;
         Cms.Site target;

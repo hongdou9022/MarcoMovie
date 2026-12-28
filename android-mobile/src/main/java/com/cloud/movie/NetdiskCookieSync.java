@@ -530,6 +530,7 @@ final class NetdiskCookieSync {
                     .putString(vaultKey(dk), val)
                     .putLong(KEY_TS_PREFIX + dk, System.currentTimeMillis())
                     .apply();
+            NetdiskStore.notifyChanged();
         }
         syncAllSourcesAsync(a, true, callback);
         return true;
@@ -548,6 +549,7 @@ final class NetdiskCookieSync {
                 ed.remove(KEY_CRED_PREFIX + "pikpak");
             }
             ed.apply();
+            if (!isCoreDrive(key)) NetdiskStore.notifyChanged();
             // Rebuild shared_accounts from remaining configured credentials so LocalProxy /
             // authorizedSiteAccounts immediately stops exposing the logged-out drive.
             Map<String, String> remaining = readUnifiedVaultMap(app);

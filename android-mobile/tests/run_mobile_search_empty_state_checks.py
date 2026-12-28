@@ -253,8 +253,8 @@ def main():
         source = work / "SearchEmptyCheck.java"
         source.write_text(HARNESS.replace("METHOD", renderer_method(SOURCE.read_text(encoding="utf8"))), encoding="utf8")
         cooldown = ROOT / "android-mobile/tests/MobileSearchCooldownChecks.java"
-        cp = compile_real_android_sources(classes_dir=work / "classes", work_dir=work, test_sources=[source, cooldown])
-        for name in ("SearchEmptyCheck", "MobileSearchCooldownChecks"):
+        cp = compile_real_android_sources(classes_dir=work / "classes", work_dir=work, test_sources=[source, cooldown, ROOT / "android-mobile/tests/MobileDriveSearchChecks.java"])
+        for name in ("SearchEmptyCheck", "MobileSearchCooldownChecks", "MobileDriveSearchChecks"):
             subprocess.run([str(java_bin / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp",
                             os.pathsep.join(map(str, cp)), "com.cloud.movie." + name], cwd=ROOT, check=True)
 

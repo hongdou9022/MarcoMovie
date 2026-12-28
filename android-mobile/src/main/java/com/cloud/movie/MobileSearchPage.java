@@ -89,6 +89,7 @@ final class MobileSearchPage {
         final boolean privateMode;
         final Object config;
         final int engineEpoch;
+        final long driveRevision = NetdiskStore.revision();
         int generation;
         final int totalSites;
         final boolean exactMode;
@@ -152,7 +153,7 @@ final class MobileSearchPage {
         }
 
         private String cacheKey(Cms.Site site) {
-            return engineEpoch + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
+            return engineEpoch + ":" + driveRevision + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
                     + (site.quickSearch ? "q" : "f") + ":" + normalizedCacheQuery;
         }
 
@@ -289,7 +290,8 @@ final class MobileSearchPage {
         }
 
         synchronized boolean matchesContext(boolean curPrivate, Object curConfig, int curEpoch) {
-            return privateMode == curPrivate && config == curConfig && engineEpoch == curEpoch;
+            return privateMode == curPrivate && config == curConfig && engineEpoch == curEpoch
+                    && driveRevision == NetdiskStore.revision();
         }
 
         synchronized boolean acceptSiteBatch(
@@ -307,6 +309,7 @@ final class MobileSearchPage {
                     || privateMode != curPrivate
                     || config != curConfig
                     || engineEpoch != curEpoch
+                    || driveRevision != NetdiskStore.revision()
                     || generation != curGeneration) {
                 return false;
             }
@@ -1709,10 +1712,19 @@ final class MobileSearchPage {
                         ? (shell.getTopDockClearancePx() + a.dp(10))
                         : (a.statusBarHeight() + a.dp(10));
         page.setPadding(padH, topPad, padH, 0);
+        // A website refresh can revoke access while this tab is still on screen.
+        final Runnable driveChanged = () -> a.ui.post(() -> {
+            SearchSession cur = displayedSession[0];
+            if (cur == null || cur.driveRevision == NetdiskStore.revision()
+                    || !UiCompat.isAttached(page) || owner != a.current) return;
+            if (cur == activeSession) invalidateSession();
+            if (onReattachSync[0] != null) onReattachSync[0].run();
+        });
         page.addOnAttachStateChangeListener(
                 new View.OnAttachStateChangeListener() {
                     @Override
                     public void onViewAttachedToWindow(View v) {
+                        NetdiskStore.addListener(driveChanged);
                         // The outgoing animation also attaches the old root behind detail.
                         if (route(owner, a.current, a.back, MobileRootShell.activeTab)
                                 != Route.VISIBLE) {
@@ -1730,6 +1742,7 @@ final class MobileSearchPage {
 
                     @Override
                     public void onViewDetachedFromWindow(View v) {
+                        NetdiskStore.removeListener(driveChanged);
                         if (PAGE_TOKEN.get() != pageTokenHolder[0]) return;
                         SearchSession s = displayedSession[0];
                         if (s != null
@@ -2630,9 +2643,13 @@ final class MobileSearchPage {
                                     }
                                 }
                             };
+                    // Apply the same predicate to fresh and cached pages before the coordinator
+                    // de-duplicates or cuts the list to the per-site result limit.
+                    final SearchCoordinator.Runner runner = session.cachedRunner(fetch);
                     final SearchCoordinator coordinator =
                             new SearchCoordinator(
-                                    session.cachedRunner(fetch),
+                                    (site, term) -> MobileDriveSearch.results(
+                                            a, site, runner.search(site, term)),
                                     (site, videos, outcome) -> {
                                         SiteBatch batch =
                                                 new SiteBatch(session, site, videos, outcome,

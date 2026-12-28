@@ -129,7 +129,7 @@ final class NetdiskStore {
     private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> ENC_LOGIN_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
 
-    private static void notifyChanged() {
+    static void notifyChanged() {
         REVISION.incrementAndGet();
         ENC_LOGIN_CACHE.clear();
         for (Runnable r : LISTENERS) {
@@ -1221,7 +1221,7 @@ final class NetdiskStore {
         return false;
     }
 
-    private static boolean isExplicitDirectStreamUrl(String url) {
+    static boolean isExplicitDirectStreamUrl(String url) {
         if (url == null || url.isEmpty() || isNetdiskShareUrl(url)) return false;
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.startsWith("rtsp://")

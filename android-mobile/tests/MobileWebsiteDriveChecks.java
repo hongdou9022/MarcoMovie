@@ -22,6 +22,53 @@ public final class MobileWebsiteDriveChecks {
                 .put("revision", 3).put("drives", drives).toString(), "rev-3");
     }
 
+    private static void testMineFiles() throws Exception {
+        NetdiskStore.MemoryStore local = new NetdiskStore.MemoryStore();
+        List<AlistEngine.MountConfig> none = Collections.emptyList();
+        check(MobileDriveFiles.entries(local, none).isEmpty(), "Mine hides unconfigured drives");
+        MobileWebsiteDrives plugins = website(new JSONObject()
+                .put("uc_tv", "website-accelerator-only")
+                .put("115", "plugin-credential"));
+        check(MobileDriveFiles.entries(NetdiskStore.personalStore(local, plugins), none).isEmpty(),
+                "accelerator and plugin credentials cannot browse personal files");
+        AlistEngine.MountConfig guest = new AlistEngine.MountConfig(
+                "one", "影视", "https://example.test", "/movie", "", "", "", "");
+        AlistEngine.MountConfig mounted = new AlistEngine.MountConfig(
+                "two", "音乐", "https://example.test", "/music", "", "", "private-fixture", "");
+        List<AlistEngine.MountConfig> mounts = AlistAccounts.parseMounts(
+                AlistAccounts.serializeMounts(Arrays.asList(guest, mounted)));
+        List<MobileDriveFiles.Entry> entries = MobileDriveFiles.entries(local, mounts);
+        check(entries.size() == 2 && "one".equals(entries.get(0).mountId)
+                        && "two".equals(entries.get(1).mountId)
+                        && "AList · 音乐".equals(entries.get(1).title)
+                        && entries.get(0).provider == null,
+                "AList alone enables Mine with distinct direct targets and no credential text");
+        check(NetdiskStore.setCredential(local, "quark", "__pus=local-quark", "")
+                        && NetdiskStore.setCredential(local, "uc", "__puus=local-uc", ""),
+                "local fallback fixtures");
+        NetdiskStore.setOrder(local, Arrays.asList("uc", "quark", "baidu", "ali"));
+        MobileWebsiteDrives managed = website(new JSONObject()
+                .put("quark", "__pus=website-quark")
+                .put("baidu", "BDUSS=website-baidu-cookie")
+                .put("ali", "{\"refresh_token\":\"website-ali-refresh\"}"));
+        NetdiskStore.KeyValueStore store = NetdiskStore.personalStore(local, managed);
+        entries = MobileDriveFiles.entries(store, mounts);
+        check(entries.size() == 6 && "uc".equals(entries.get(0).provider)
+                        && "quark".equals(entries.get(1).provider)
+                        && "baidu".equals(entries.get(2).provider)
+                        && "ali".equals(entries.get(3).provider)
+                        && entries.get(3).mountId == null
+                        && "one".equals(entries.get(4).mountId),
+                "website order and local fallback yield unique browseable drives before AList");
+        managed.clear();
+        check(MobileDriveFiles.entries(store, none).isEmpty(),
+                "revoked website overlay cannot list the previous account's files");
+        NetdiskStore.clearCredential(local, "quark");
+        NetdiskStore.clearCredential(local, "uc");
+        check(MobileDriveFiles.entries(local, none).isEmpty(),
+                "clearing every authorization removes the Mine action");
+    }
+
     private static void testOverlay() throws Exception {
         NetdiskStore.MemoryStore empty = new NetdiskStore.MemoryStore();
         MobileWebsiteDrives onlyTv = website(new JSONObject().put("uc_tv", "website-token-only"));
@@ -142,6 +189,7 @@ public final class MobileWebsiteDriveChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        testMineFiles();
         testOverlay();
         testGrants();
         testMedia();

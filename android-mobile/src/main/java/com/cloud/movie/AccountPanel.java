@@ -665,7 +665,7 @@ final class AccountPanel {
         crumb.setOnClickListener(v -> a.onBackPressed());
         titleStack.addView(crumb);
 
-        TextView pageTitle = a.text("我的云盘", 22f, p.textPrimary);
+        TextView pageTitle = a.text("网盘配置", 22f, p.textPrimary);
         pageTitle.setTypeface(null, Typeface.BOLD);
         titleStack.addView(pageTitle);
         topNav.addView(titleStack, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -963,7 +963,7 @@ final class AccountPanel {
             } else if (ucWebLogged) {
                 tileSub = "普通 UC 已配置 · TV 加速可选";
             } else if (ucTvLogged) {
-                tileSub = "仍需扫码①登录普通 UC";
+                tileSub = "TV 仅用于加速，浏览文件需登录普通 UC";
             } else {
                 tileSub = "先扫①登录 UC，再选配 TV 加速";
             }
@@ -1259,7 +1259,7 @@ final class AccountPanel {
         container.removeAllViews();
         final MobileTheme.Palette p = MobileTheme.of(a);
 
-        TextView secHeader = a.text("扩展网盘", 12.5f, p.textSecondary);
+        TextView secHeader = a.text("扩展网盘 · 仅用于线路播放", 12.5f, p.textSecondary);
         secHeader.setTypeface(null, Typeface.BOLD);
         secHeader.setPadding(a.dp(6), a.dp(4), a.dp(6), a.dp(8));
         container.addView(secHeader);

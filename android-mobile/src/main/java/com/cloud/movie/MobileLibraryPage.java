@@ -100,14 +100,16 @@ final class MobileLibraryPage {
 
     // Reserve room for the three tabs or the classic title. Drop decorations before labels.
     static List<MobileEditorialChrome.TopActionSpec> buildLibraryTopActions(
-            MainActivity a, Runnable onRecords, boolean classic, float widthDp, float fontScale) {
+            Runnable browse, Runnable onRecords, boolean classic, float widthDp, float fontScale) {
         float scale = Math.max(1f, fontScale);
         boolean icons = widthDp >= (classic ? 100 + 96 * scale : 120 + 140 * scale);
         boolean longDrive = classic && widthDp >= 100 + 122 * scale;
         List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
-        specs.add(new MobileEditorialChrome.TopActionSpec(
-                "library-cloud-drives", null, "云盘中心", icons ? MobileIcons.IC_FOLDER : 0,
-                longDrive ? "云盘中心" : "云盘", false, () -> AccountPanel.show(a)));
+        if (browse != null) {
+            specs.add(new MobileEditorialChrome.TopActionSpec(
+                    "library-cloud-drives", null, "我的云盘", icons ? MobileIcons.IC_FOLDER : 0,
+                    longDrive ? "云盘文件" : "云盘", false, browse));
+        }
         specs.add(new MobileEditorialChrome.TopActionSpec(
                 "library-cloud-sync", null, "同步，记录与同步", icons ? MobileIcons.IC_HISTORY : 0,
                 "同步", true, onRecords));
@@ -221,29 +223,31 @@ final class MobileLibraryPage {
             // The projection may have already refreshed this tab before the manual reply.
             MobileHistorySettings.showFromLibrary(a, shell::refreshVisibleLibrary);
         };
-        List<MobileEditorialChrome.TopActionSpec> actions = buildLibraryTopActions(
-                a, records, classicStyle,
-                (stageW - 2 * padH) / a.getResources().getDisplayMetrics().density,
-                a.getResources().getConfiguration().fontScale);
+        final LinearLayout topRow = classicStyle ? a.row() : null;
         if (classicStyle) {
-            LinearLayout topRow = a.row();
             topRow.setTag("library-classic-header");
             topRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = a.text("我的", 22f, p.textPrimary);
             title.setTypeface(null, Typeface.BOLD);
             topRow.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
-
+            page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+            a.gap(page, 10);
+        }
+        final float headerWidth = (stageW - 2 * padH) / a.getResources().getDisplayMetrics().density;
+        MobileDriveFiles.bind(a, page, browse -> {
+            List<MobileEditorialChrome.TopActionSpec> actions = buildLibraryTopActions(
+                    browse, records, classicStyle, headerWidth, a.getResources().getConfiguration().fontScale);
+            if (!classicStyle) {
+                shell.setLibraryTopActions(actions);
+                return;
+            }
+            if (topRow.getChildCount() > 1) topRow.removeViews(1, topRow.getChildCount() - 1);
             for (int i = 0; i < actions.size(); i++) {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                 if (i > 0) lp.leftMargin = a.dp(8);
                 topRow.addView(classicAction(a, p, actions.get(i)), lp);
             }
-
-            page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
-            a.gap(page, 10);
-        } else {
-            shell.setTopBarActions(actions);
-        }
+        });
 
         LinearLayout segBar =
                 MobileSectionGroup.segmentedControl(
