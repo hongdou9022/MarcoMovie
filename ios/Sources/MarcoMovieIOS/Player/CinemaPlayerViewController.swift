@@ -6667,6 +6667,11 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private func advanceToNextEpisode(autoTriggered: Bool) {
+        if autoTriggered, let episode = currentEpisode() {
+            guard playbackSession.matchesLoadedStream(siteKey: context.site?.key ?? "",
+                    lineIndex: currentLineIndex, episodeIndex: currentEpisodeIndex, episodeUrl: episode.url),
+                  CloudTVScope.shared.accepts(context.site?.subscriptionId ?? "") else { return }
+        }
         if autoTriggered, case .endOfEpisode = sleepTimerMode {
             sleepTimerMode = .off
             pausePlayback()
@@ -6675,12 +6680,14 @@ public final class CinemaPlayerViewController: UIViewController,
             scheduleLegacyMenuUpdateIfNeeded([.sleep, .more])
             return
         }
+        let repeatMode = storage.preferences().repeatMode
+        if autoTriggered && repeatMode == "one" {
+            seekToPosition(ms: 0)
+            playPlayback()
+            return
+        }
         guard hasNextEpisode() else {
-            let repeatMode = storage.preferences().repeatMode
-            if repeatMode == "one" {
-                seekToPosition(ms: 0)
-                playPlayback()
-            } else if repeatMode == "all", let line = currentLine(), !line.episodes.isEmpty {
+            if autoTriggered && repeatMode == "all", let line = currentLine(), !line.episodes.isEmpty {
                 switchToEpisode(index: 0, startPositionMs: 0)
             } else {
                 showToast("已是最后一集")

@@ -61,6 +61,25 @@ public enum CloudTVEpisode {
         return matches.count == 1 ? matches.first : nil
     }
 
+    /// A refreshed playlist may reorder rows or rotate signed URLs. An ordinal
+    /// from the old list alone is never enough to start another episode.
+    public static func remap(_ playing: CmsEpisode, in episodes: [CmsEpisode]) -> Int? {
+        let name = playing.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = playing.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urls = episodes.indices.filter {
+            !url.isEmpty && episodes[$0].url.trimmingCharacters(in: .whitespacesAndNewlines) == url
+        }
+        let names = episodes.indices.filter {
+            !name.isEmpty && episodes[$0].name.trimmingCharacters(in: .whitespacesAndNewlines) == name
+        }
+        let exact = Set(urls).intersection(names)
+        if exact.count == 1 { return exact.first }
+        if !urls.isEmpty { return urls.count == 1 && names.isEmpty ? urls.first : nil }
+        guard !playing.nameIsGenerated, names.count == 1, let index = names.first,
+              !episodes[index].nameIsGenerated else { return nil }
+        return index
+    }
+
     static func safe(_ value: String, limit: Int) -> Bool {
         !value.isEmpty && value.utf8.count <= limit && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
             && value.range(of: #"[\x00-\x1F\x7F\\/?#&=:@|]"#, options: .regularExpression) == nil

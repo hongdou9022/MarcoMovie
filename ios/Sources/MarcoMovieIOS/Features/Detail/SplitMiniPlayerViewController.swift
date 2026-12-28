@@ -3054,16 +3054,58 @@ public final class SplitMiniPlayerViewController: UIViewController,
         stepTabletopEpisode(delta: 1)
     }
 
+    private func playingIndexInCurrentLine() -> Int? {
+        let session = sharedPlaybackSession
+        let context = session.currentContext
+        guard session.isStreamLoaded, let line = currentActiveLine,
+              context.site?.key == activeSite.key, context.video.id == video.id,
+              CloudTVScope.shared.accepts(activeSite.subscriptionId),
+              context.lines.indices.contains(session.currentLineIndex) else { return nil }
+        let original = context.lines[session.currentLineIndex]
+        let oldIndex = session.currentEpisodeIndex
+        guard original.id == line.id, original.episodes.indices.contains(oldIndex) else { return nil }
+        let playing = original.episodes[oldIndex]
+        guard session.matchesLoadedStream(siteKey: activeSite.key, lineIndex: session.currentLineIndex,
+                                          episodeIndex: oldIndex, episodeUrl: playing.url) else { return nil }
+        if original.episodes == line.episodes { return oldIndex }
+        return CloudTVEpisode.remap(playing, in: line.episodes)
+    }
+
     private func stepTabletopEpisode(delta: Int) {
-        guard !orderedEpisodeIndices.isEmpty else { return }
-        let currentOrig = sharedPlaybackSession.isStreamLoaded
-            ? sharedPlaybackSession.currentEpisodeIndex
-            : targetPlaybackEpisodeIndex()
-        guard let pos = orderedEpisodeIndices.firstIndex(of: currentOrig) else { return }
+        let current = sharedPlaybackSession.isStreamLoaded ? playingIndexInCurrentLine() : targetPlaybackEpisodeIndex()
+        guard let current, let pos = orderedEpisodeIndices.firstIndex(of: current) else { return }
         let nextPos = pos + delta
         guard orderedEpisodeIndices.indices.contains(nextPos) else { return }
-        let nextOrig = orderedEpisodeIndices[nextPos]
         MarcoHaptics.selection()
+        playAdjacentEpisode(orderedEpisodeIndices[nextPos])
+    }
+
+    private func finishMiniEpisode() {
+        let session = sharedPlaybackSession
+        let prefs = store.storage.preferences()
+        guard !isLiveRoomDetail, !session.currentContext.demoPreviewMode,
+              !session.currentContext.isLive, session.isStreamLoaded, !hasPlaybackErroredForCurrentLoad,
+              viewIfLoaded?.window != nil, !isBeingDismissed, !isMovingFromParent else { return }
+        persistManagedProgress(force: true)
+        guard prefs.autoNext else { return }
+        guard let current = playingIndexInCurrentLine(), let pos = orderedEpisodeIndices.firstIndex(of: current) else {
+            showFailoverToast("片单已变更，请手动选集")
+            return
+        }
+        // Descending is a display preference. Autoplay still advances within the active season.
+        let next = pos + (isDescending ? -1 : 1)
+        if prefs.repeatMode == "one" || (prefs.repeatMode == "all" && orderedEpisodeIndices.count == 1) {
+            if session.activeEngineMode == .avplayer { session.avEngine.seek(toMs: 0) }
+            else { session.mpvMetalView.seek(toMs: 0) }
+            session.play()
+        } else if orderedEpisodeIndices.indices.contains(next) {
+            playAdjacentEpisode(orderedEpisodeIndices[next])
+        } else if prefs.repeatMode == "all", let first = isDescending ? orderedEpisodeIndices.last : orderedEpisodeIndices.first {
+            playAdjacentEpisode(first)
+        }
+    }
+
+    private func playAdjacentEpisode(_ nextOrig: Int) {
         attemptedLineIndicesForCurrentEpisode.removeAll()
         focusEpisodeIndex(nextOrig)
         renderEpisodesSection()
@@ -3883,6 +3925,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         let targetSite = activeSite
         let targetVideo = effectiveVideoForDisplay
+        let linesAtRequest = video.lines
+        let driveRevision = CloudTVScope.shared.driveRevision
         let liveMode = isLiveRoomDetail
         routeObservation.begin(site: targetSite, video:targetVideo, line:line, episode:episode, live:liveMode)
         let cmsClient = store.cmsClient
@@ -3943,7 +3987,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
                         let hist = self.matchingWatchHistory()
                         let nextEpIdx: Int
-                        if let hist = hist, expandedEpisodes.indices.contains(hist.index) {
+                        if let hist, targetSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+                            nextEpIdx = CloudTVEpisode.index(hist.episode, in: expandedEpisodes) ?? 0
+                        } else if let hist = hist, expandedEpisodes.indices.contains(hist.index) {
                             nextEpIdx = hist.index
                         } else {
                             nextEpIdx = min(max(0, episodeIndex), expandedEpisodes.count - 1)
@@ -3955,7 +4001,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         self.renderCompactHeader()
 
                         let resumeMs: Int64
-                        if startPositionMs > 0 {
+                        if targetSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+                            if let hist, CloudTVEpisode.index(hist.episode, in: expandedEpisodes) == nextEpIdx {
+                                resumeMs = startPositionMs > 0 ? startPositionMs : Int64(max(0, hist.resumePosition))
+                            } else {
+                                resumeMs = 0
+                            }
+                        } else if startPositionMs > 0 {
                             resumeMs = startPositionMs
                         } else if let hist = hist, hist.index == nextEpIdx {
                             resumeMs = Int64(max(0, hist.resumePosition))
@@ -4146,7 +4198,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 }
 
                 let adopted: Bool = await MainActor.run { [weak self] in
-                    guard let self = self, !self.isSessionHandedOffToFullscreen else { return false }
+                    guard let self = self, !Task.isCancelled, !self.isSessionHandedOffToFullscreen,
+                          self.activeSite.key == targetSite.key, self.video.id == targetVideo.id,
+                          CloudTVScope.shared.accepts(targetSite.subscriptionId),
+                          driveRevision == CloudTVScope.shared.driveRevision else { return false }
                     let session = self.sharedPlaybackSession
                     let activePrevHeaderSid = session.activeHeaderProxySessionId ?? previousHeaderSid
                     let activePrevRangeRid = session.activeRangeProxyResourceId ?? previousRangeRid
@@ -4190,7 +4245,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     session.currentContext = CinemaPlayerLaunchContext(
                         video: targetVideo,
                         site: targetSite,
-                        lines: self.video.lines,
+                        lines: linesAtRequest,
                         initialLineIndex: lineIndex,
                         initialEpisodeIndex: episodeIndex,
                         startPositionMs: startPositionMs,
@@ -5403,17 +5458,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 } else {
                     selectedLineIndex = min(max(0, selectedLineIndex), video.lines.count - 1)
                 }
-                sharedPlaybackSession.currentLineIndex = selectedLineIndex
-                if let activeLine = currentActiveLine,
-                   activeLine.episodes.indices.contains(sharedPlaybackSession.currentEpisodeIndex)
-                {
-                    sharedPlaybackSession.loadedStreamKey = MarcoSharedPlaybackSession.makeStreamKey(
-                        siteKey: activeSite.key,
-                        lineIndex: selectedLineIndex,
-                        episodeIndex: sharedPlaybackSession.currentEpisodeIndex,
-                        episodeUrl: activeLine.episodes[sharedPlaybackSession.currentEpisodeIndex].url
-                    )
-                }
+                // Keep the loaded session's original line, episode and stream key together.
+                // The view's reordered selection is mapped only when choosing the next item.
             } else {
                 selectPreferredLineIndex(
                     preferredInitialLineId: (hasUserExplicitlySelectedLine || initialRequestedLineIndex > 0) ? initialLineId : nil,
@@ -5424,7 +5470,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             selectedLineIndex = 0
         }
         rebuildEpisodeOrderingForCurrentLine()
-        focusEpisodeIndex(initialRequestedEpisodeIndex)
+        focusEpisodeIndex(playingIndexInCurrentLine() ?? initialRequestedEpisodeIndex)
     }
 
     private func applyLineSortingAndScrape() {
@@ -7268,6 +7314,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sharedPlaybackSession.stopEmbyReporter(positionMs: sharedPlaybackSession.currentDurationMs > 0 ? sharedPlaybackSession.currentDurationMs : sharedPlaybackSession.currentPositionMs)
         updateMiniStatusForActiveTier()
         refreshMiniPlayerOverlayUI()
+        finishMiniEpisode()
     }
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onFallbackToMpv positionMs: Int64, reason: String) {
@@ -7398,6 +7445,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sharedPlaybackSession.isBuffering = false
         updateMiniStatusForActiveTier()
         refreshMiniPlayerOverlayUI()
+        finishMiniEpisode()
     }
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onError message: String) {

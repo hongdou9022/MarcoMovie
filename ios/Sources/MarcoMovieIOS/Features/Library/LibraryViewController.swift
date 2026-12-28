@@ -1346,7 +1346,7 @@ public final class FavoritesCollectionViewController: UIViewController,
             ? makeLibraryEmptyStateView(
                 symbol: "heart.slash",
                 title: "暂无收藏片单",
-                subtitle: "在影片详情页轻点「收藏」，您喜爱的影视作品将在此以海报墙展示。"
+                subtitle: "打开影片后，轻点播放器或详情页的「收藏」。个人网盘中的视频也可以长按收藏。"
             )
             : nil
     }

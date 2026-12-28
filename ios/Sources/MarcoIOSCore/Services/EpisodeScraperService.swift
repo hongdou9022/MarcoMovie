@@ -2693,7 +2693,7 @@ public enum EpisodeScraperService {
 /// cross-line deterministic episode matcher, and cover URL upgrader.
 public enum SeriesScraperService {
     private static let motionComicRe = try! NSRegularExpression(
-        pattern: #"动态漫画|动态漫|漫动画|漫剧|有声漫画|有声漫|条漫|沙雕动画|动画漫画|国产动态漫"#,
+        pattern: #"动态漫画|动态漫|漫动画|短漫|漫剧|有声漫画|有声漫|条漫|沙雕动画|动画漫画|国产动态漫"#,
         options: [.caseInsensitive]
     )
     private static let audioBookRe = try! NSRegularExpression(

@@ -459,7 +459,7 @@ public enum WorkAggregationService {
     )
 
     private static let titleTypePatterns: [(NSRegularExpression, AggregatedWorkType)] = [
-        (try! NSRegularExpression(pattern: #"(?:[（(\[【·\-—:：\s]*(?:动态漫画版?|动态漫版?|动态漫)[)）\]】]*)"#), .motionComic),
+        (try! NSRegularExpression(pattern: #"(?:[（(\[【·\-—:：\s]*(?:动态漫画版?|动态漫版?|短漫版?|漫剧版?)[)）\]】]*)"#), .motionComic),
         (try! NSRegularExpression(pattern: #"(?:[（(\[【·\-—:：\s]*(?:动画电影|动画版|动漫版|动画剧集|TV动画|电视动画|番剧版?)[)）\]】]*)"#, options: [.caseInsensitive]), .animation),
         (try! NSRegularExpression(pattern: #"(?:[（(\[【·\-—:：\s]*(?:真人版|真人剧版?|真人电影|电视剧版|剧版)[)）\]】]*)"#), .series),
         (try! NSRegularExpression(pattern: #"(?:[（(\[【·\-—:：\s]*(?:电影版|剧场版电影)[)）\]】]*)"#), .movie),

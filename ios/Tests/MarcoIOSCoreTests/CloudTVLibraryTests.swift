@@ -281,4 +281,29 @@ final class CloudTVLibraryTests: XCTestCase {
         XCTAssertThrowsError(try schedule.change(.init(title:"错误",days:128),remove:false))
         XCTAssertThrowsError(try schedule.change(.init(title:"http://example.invalid",days:1),remove:false))
     }
+
+    func testPlaylistRefreshRequiresOnePlayingEpisode() {
+        let first = CmsEpisode(name: "第一集", url: "a")
+        let second = CmsEpisode(name: "第二集", url: "b")
+        let renewed = CmsEpisode(name: "第二集", url: "b2")
+        XCTAssertEqual(CloudTVEpisode.remap(second, in: [second, first]), 0)
+        XCTAssertEqual(CloudTVEpisode.remap(second, in: [first, renewed]), 1)
+        XCTAssertEqual(CloudTVEpisode.remap(second, in: [renewed, second]), 1)
+        XCTAssertNil(CloudTVEpisode.remap(second, in: [renewed, renewed]))
+        XCTAssertNil(CloudTVEpisode.remap(second, in: [second, second]))
+        XCTAssertNil(CloudTVEpisode.remap(second, in: [first]))
+        var generated = second
+        generated.nameIsGenerated = true
+        XCTAssertNil(CloudTVEpisode.remap(generated, in: [renewed]))
+    }
+
+    func testShortMotionComicAndLiveActionAreSeparateBeforeBracketCleanup() {
+        func identity(_ title: String) -> WorkIdentity {
+            WorkAggregationService.extractIdentity(from: CmsVideo(id: "42", title: title))
+        }
+        let comic = identity("示例【短漫】")
+        XCTAssertEqual(comic.workForm, .motionComic)
+        XCTAssertFalse(WorkAggregationService.isSameWorkIdentity(comic, identity("示例【真人版】")))
+        XCTAssertFalse(WorkAggregationService.isSameWorkIdentity(identity("示例 第二季"), identity("示例 第一季")))
+    }
 }
