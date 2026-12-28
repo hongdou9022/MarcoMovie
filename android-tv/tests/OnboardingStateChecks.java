@@ -34,67 +34,134 @@ public final class OnboardingStateChecks {
         };
         for (int key : appKeys) {
             WelcomeKeys gate = new WelcomeKeys();
-            check(gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click - 1)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click - 1)
+                            == Decision.CONSUME,
                     "A stray release does not start the guide: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 1, remote, click - 1)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 1, remote, click - 1)
+                            == Decision.CONSUME,
                     "A key already held coming into the app does not start the guide: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
-                          == Decision.OPEN_GUIDE,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
+                            == Decision.OPEN_GUIDE,
                     "Fresh app-delivered key starts at page one: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 1, remote, click)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 1, remote, click)
+                            == Decision.CONSUME,
                     "Held welcome key does not pause, page, back out or skip: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_UP, 0, remote, click)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_UP, 0, remote, click)
+                            == Decision.CONSUME,
                     "Welcome-key release does not reach guide or quick exit: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 0, remote, click + 1)
-                          == Decision.PASS,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 0, remote, click + 1)
+                            == Decision.PASS,
                     "Fresh press works normally in guide: " + key);
         }
         int[] osKeys = {
-            KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_TV_POWER,
-            KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP,
-            KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_WAKEUP, KeyEvent.KEYCODE_MUTE,
-            KeyEvent.KEYCODE_ASSIST, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_APP_SWITCH,
-            KeyEvent.KEYCODE_TV_INPUT, KeyEvent.KEYCODE_TV_INPUT_HDMI_1
+            KeyEvent.KEYCODE_HOME,
+            KeyEvent.KEYCODE_POWER,
+            KeyEvent.KEYCODE_TV_POWER,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_WAKEUP,
+            KeyEvent.KEYCODE_MUTE,
+            KeyEvent.KEYCODE_ASSIST,
+            KeyEvent.KEYCODE_VOICE_ASSIST,
+            KeyEvent.KEYCODE_APP_SWITCH,
+            KeyEvent.KEYCODE_TV_INPUT,
+            KeyEvent.KEYCODE_TV_INPUT_HDMI_1
         };
         WelcomeKeys gate = new WelcomeKeys();
         for (int key : osKeys) {
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click) == Decision.PASS,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
+                            == Decision.PASS,
                     "System controls pass, including during welcome: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click) == Decision.PASS,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click) == Decision.PASS,
                     "Release of a system control passes: " + key);
         }
-        check(gate.dispatch(true, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0,
-                            remote, click) == Decision.OPEN_GUIDE, "OK opens the first slide");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote + 1, click) == Decision.PASS, "Another remote is not swallowed");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0,
-                            remote, click + 1) == Decision.PASS, "A new press has a different downTime");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote, click) == Decision.CONSUME, "Original release remains isolated");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote, click) == Decision.PASS, "Released press no longer armed");
+        check(
+                gate.dispatch(
+                                true,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_DOWN,
+                                0,
+                                remote,
+                                click)
+                        == Decision.OPEN_GUIDE,
+                "OK opens the first slide");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote + 1,
+                                click)
+                        == Decision.PASS,
+                "Another remote is not swallowed");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_DOWN,
+                                0,
+                                remote,
+                                click + 1)
+                        == Decision.PASS,
+                "A new press has a different downTime");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote,
+                                click)
+                        == Decision.CONSUME,
+                "Original release remains isolated");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote,
+                                click)
+                        == Decision.PASS,
+                "Released press no longer armed");
     }
 
     public static void main(String[] args) throws Exception {
         Locale original = Locale.getDefault();
-        java.lang.reflect.Method language = OnboardingScreen.class.getDeclaredMethod("isChineseLocale");
+        java.lang.reflect.Method language =
+                OnboardingScreen.class.getDeclaredMethod("isChineseLocale");
         language.setAccessible(true);
         try {
-            for (Locale locale : new Locale[] {Locale.CHINA, Locale.TAIWAN, Locale.US, Locale.FRANCE}) {
+            for (Locale locale :
+                    new Locale[] {Locale.CHINA, Locale.TAIWAN, Locale.US, Locale.FRANCE}) {
                 Locale.setDefault(locale);
                 boolean zh = (boolean) language.invoke(null);
                 String last = TvSetupGuide.page(4).title(zh);
-                check(last.equals(locale.getLanguage().equals("zh") ? "跨设备续播" : "Continue watching"),
+                check(
+                        last.equals(
+                                locale.getLanguage().equals("zh") ? "跨设备续播" : "Continue watching"),
                         "TV language follows locale " + locale);
-                TvAppleGuideStageView.ChapterInfo engine = TvAppleGuideStageView.getPlayerChapter(1, zh);
-                TvAppleGuideStageView.ChapterInfo sleep = TvAppleGuideStageView.getPlayerChapter(4, zh);
-                check(engine.buttonKey.equals("more") && engine.detail.contains(zh ? "播放器内核" : "Player Engine"),
+                TvAppleGuideStageView.ChapterInfo engine =
+                        TvAppleGuideStageView.getPlayerChapter(1, zh);
+                TvAppleGuideStageView.ChapterInfo sleep =
+                        TvAppleGuideStageView.getPlayerChapter(4, zh);
+                check(
+                        engine.buttonKey.equals("more")
+                                && engine.detail.contains(zh ? "播放器内核" : "Player Engine"),
                         "More opens player engine selection");
-                check(sleep.buttonKey.equals("more") && sleep.detail.contains(zh ? "停止" : "stop playback"),
+                check(
+                        sleep.buttonKey.equals("more")
+                                && sleep.detail.contains(zh ? "停止" : "stop playback"),
                         "Sleep timer stops playback");
             }
         } finally {
@@ -166,7 +233,9 @@ public final class OnboardingStateChecks {
                     "No sample URLs or automatic endpoints " + i);
             if (i < sequence.length - 1) check(tv.nextAct(), "Step forward " + i);
         }
-        check(tv.isLastAct() && !tv.nextAct(), "Legacy linear act progression ends at website sync");
+        check(
+                tv.isLastAct() && !tv.nextAct(),
+                "Legacy linear act progression ends at website sync");
         check(!tv.handleBack() && tv.getCurrentAct() == 3, "Back returns to previous TV chapter");
         check(TvSetupGuide.nextManual(0, -1) == 4, "Left wraps from subscriptions to website sync");
         check(TvSetupGuide.nextManual(4, 1) == 0, "Right wraps back to subscriptions");
@@ -248,7 +317,8 @@ public final class OnboardingStateChecks {
         check(!firstTv.needsTvWelcome(true, false), "Replay reset never alters painted marker");
         OnboardingScreen.MemoryStore doneBeforeWelcome = new OnboardingScreen.MemoryStore();
         doneBeforeWelcome.putInt("onboarding_done_version", 1);
-        check(!OnboardingScreen.Controller.shouldShowOnLaunch(doneBeforeWelcome),
+        check(
+                !OnboardingScreen.Controller.shouldShowOnLaunch(doneBeforeWelcome),
                 "A pre-existing v1 completion still suppresses the tour");
         check(
                 !new OnboardingScreen.Controller(

@@ -74,11 +74,9 @@ public final class TvRound20Checks {
         TvMemoryBudget.Profile severe =
                 TvMemoryBudget.resolve(true, 256, 384L * 1024 * 1024, 2048L * 1024 * 1024, 0);
         TvMemoryBudget.Profile xiaomi =
-                TvMemoryBudget.resolve(
-                        false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 0);
+                TvMemoryBudget.resolve(false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 0);
         TvMemoryBudget.Profile standard =
-                TvMemoryBudget.resolve(
-                        false, 512, 512L * 1024 * 1024, 3072L * 1024 * 1024, 0);
+                TvMemoryBudget.resolve(false, 512, 512L * 1024 * 1024, 3072L * 1024 * 1024, 0);
 
         check(
                 severe.wideMemCacheBytes == 3 * 1024 * 1024
@@ -112,9 +110,11 @@ public final class TvRound20Checks {
         int tenMiB = 10 * 1024 * 1024;
         int heroBytes = 1280 * 765 * 4; // 3,916,800 bytes
 
-        // Pure policy checks: interactive loads always cache; prewarm never evicts active working set
+        // Pure policy checks: interactive loads always cache; prewarm never evicts active working
+        // set
         check(
-                ImmersivePoster.shouldStoreWideInMemCache(false, 2 * heroBytes, eightMiB, heroBytes),
+                ImmersivePoster.shouldStoreWideInMemCache(
+                        false, 2 * heroBytes, eightMiB, heroBytes),
                 "Interactive hero load (prewarmOnly=false) always caches via normal LRU");
         check(
                 ImmersivePoster.shouldStoreWideInMemCache(true, 0, eightMiB, heroBytes)
@@ -138,10 +138,10 @@ public final class TvRound20Checks {
                         ImmersivePoster.estimatedHomeHeroBitmapBytes(1920), tenMiB, 1920),
                 "Standard 10 MiB tier never lets prewarm evict a displayed 1920x1080 hero");
 
-        // Real ImmersivePoster.WIDE_MEM_CACHE behavioral exercise under MiTV-ASTP0 constrained profile
+        // Real ImmersivePoster.WIDE_MEM_CACHE behavioral exercise under MiTV-ASTP0 constrained
+        // profile
         TvMemoryBudget.Profile xiaomi =
-                TvMemoryBudget.resolve(
-                        false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 0);
+                TvMemoryBudget.resolve(false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 0);
         ImmersivePoster.applyMemoryBudget(xiaomi);
         ImmersivePoster.clearArtworkCaches();
 
@@ -167,9 +167,24 @@ public final class TvRound20Checks {
         hero2.title = "幻视任务";
         hero2.year = "2026";
 
-        String key0 = (String) wideMemKeyMethod.invoke(null, wideCacheKeyMethod.invoke(null, hero0.title, hero0.year), true);
-        String key1 = (String) wideMemKeyMethod.invoke(null, wideCacheKeyMethod.invoke(null, hero1.title, hero1.year), true);
-        String key2 = (String) wideMemKeyMethod.invoke(null, wideCacheKeyMethod.invoke(null, hero2.title, hero2.year), true);
+        String key0 =
+                (String)
+                        wideMemKeyMethod.invoke(
+                                null,
+                                wideCacheKeyMethod.invoke(null, hero0.title, hero0.year),
+                                true);
+        String key1 =
+                (String)
+                        wideMemKeyMethod.invoke(
+                                null,
+                                wideCacheKeyMethod.invoke(null, hero1.title, hero1.year),
+                                true);
+        String key2 =
+                (String)
+                        wideMemKeyMethod.invoke(
+                                null,
+                                wideCacheKeyMethod.invoke(null, hero2.title, hero2.year),
+                                true);
         check(
                 key0.endsWith("|h1280") && key1.endsWith("|h1280"),
                 "Constrained profile tags home hero memory keys with |h1280");
@@ -194,7 +209,8 @@ public final class TvRound20Checks {
                         && !ImmersivePoster.hasWideBackdropInCache(hero2),
                 "Background prewarm of 3rd hero does NOT evict active 2-hero working set (hero0 & hero1 stay hot)");
 
-        // Interactive switch to hero2 (prewarmOnly=false) cleanly replaces LRU (hero0) while keeping hero1
+        // Interactive switch to hero2 (prewarmOnly=false) cleanly replaces LRU (hero0) while
+        // keeping hero1
         ImmersivePoster.hasWideBackdropInCache(hero1); // touch hero1 as MRU
         putIfAllowedMethod.invoke(null, key2, bmp2, false);
         check(
@@ -213,7 +229,8 @@ public final class TvRound20Checks {
         setField(hint, "testHeight", 20);
         setField(hint, "testAttached", true);
 
-        // Even when left-dock mode switches hint text between two strings, requestLayout stays local
+        // Even when left-dock mode switches hint text between two strings, requestLayout stays
+        // local
         hint.requestLayout();
         hint.flushLocalRelayout();
         check(
@@ -234,7 +251,8 @@ public final class TvRound20Checks {
                 "API 28 animated top-Hero RAM hit defers backdrop commit past 120ms text slide ("
                         + delayApi28Hit
                         + "ms)");
-        // Cache miss on API 28 starts immediately (0ms) so background disk/network decode runs in parallel
+        // Cache miss on API 28 starts immediately (0ms) so background disk/network decode runs in
+        // parallel
         check(
                 HomeScreen.heroBackdropAfterTextDelayMs(28, true, false, false) == 0L,
                 "API 28 cache miss starts background decode immediately (0ms)");
@@ -273,11 +291,13 @@ public final class TvRound20Checks {
                         StandardCharsets.UTF_8);
 
         check(
-                homeSrc.contains("final FixedBoundsTextView swipeHint = new FixedBoundsTextView(a);")
+                homeSrc.contains(
+                                "final FixedBoundsTextView swipeHint = new FixedBoundsTextView(a);")
                         && homeSrc.contains("if (!TextUtils.equals(swipeHint.getText(), nextHint))")
                         && homeSrc.contains("swipeHint.flushLocalRelayout();")
                         && homeSrc.contains("if (Math.abs(heroDotsRow.getAlpha() - 1f) > 0.005f)")
-                        && homeSrc.contains("if (heroSwipeHint != null && Math.abs(heroSwipeHint.getAlpha() - 1f) > 0.005f)")
+                        && homeSrc.contains(
+                                "if (heroSwipeHint != null && Math.abs(heroSwipeHint.getAlpha() - 1f) > 0.005f)")
                         && homeSrc.contains("heroBackdropAfterTextDelayMs(")
                         && homeSrc.contains("pendingHeroLoadAfterText"),
                 "HomeScreen wires FixedBoundsTextView swipeHint, alpha guards, and post-text RAM backdrop stagger on Hero switch");
@@ -294,9 +314,11 @@ public final class TvRound20Checks {
         check(
                 ambientSrc.contains("boolean tryAcquireFresh(long nowMs)")
                         && ambientSrc.contains("backdropFramePacer.tryAcquireFresh(")
-                        && ambientSrc.contains("return morphProgress < 1f || tvTerminalWaitTicks > 0;")
+                        && ambientSrc.contains(
+                                "return morphProgress < 1f || tvTerminalWaitTicks > 0;")
                         && homeSrc.contains("boolean needsFocusedCuratedArt()")
-                        && homeSrc.contains("private boolean posterNeedsFocusedLoad(ImageView image)")
+                        && homeSrc.contains(
+                                "private boolean posterNeedsFocusedLoad(ImageView image)")
                         && homeSrc.contains("return childCount > 0;")
                         && homeSrc.contains("PorterDuff.Mode.DST_IN"),
                 "Round 17-19 animation, curated 10s retry, strip culling, tryAcquireFresh, and DST_IN feather mask remain intact");

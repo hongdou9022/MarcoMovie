@@ -219,7 +219,9 @@ public final class OnboardingScreen extends FrameLayout {
         }
 
         boolean needsTvWelcome(boolean isFreshInstall, boolean isReplay) {
-            return isFreshInstall && !isReplay && shouldShowOnLaunch(store)
+            return isFreshInstall
+                    && !isReplay
+                    && shouldShowOnLaunch(store)
                     && !store.getBoolean(KEY_TV_WELCOME_PAINTED, false);
         }
 
@@ -448,8 +450,9 @@ public final class OnboardingScreen extends FrameLayout {
                                 @Override
                                 public void onNavigate(int direction, boolean manual) {
                                     if (controller.isFinished()) return;
-                                    controller.goToAct(TvSetupGuide.nextManual(
-                                            controller.getCurrentAct(), direction));
+                                    controller.goToAct(
+                                            TvSetupGuide.nextManual(
+                                                    controller.getCurrentAct(), direction));
                                     renderTvSetup(true);
                                 }
 
@@ -830,15 +833,13 @@ public final class OnboardingScreen extends FrameLayout {
         left.addView(importBtn, ctaLp);
 
         LinearLayout right = makeGlassCard();
-        right.addView(
-                makeText(
-                        zh ? "网站账号" : "Website account",
-                        13,
-                        COLOR_TEAL,
-                        true));
+        right.addView(makeText(zh ? "网站账号" : "Website account", 13, COLOR_TEAL, true));
         TextView inputBox =
-                makeText(zh ? "网站地址、用户名和密码" : "Website, username and password",
-                        13, COLOR_MUTED, false);
+                makeText(
+                        zh ? "网站地址、用户名和密码" : "Website, username and password",
+                        13,
+                        COLOR_MUTED,
+                        false);
         GradientDrawable boxBg = new GradientDrawable();
         boxBg.setColor(0x6609090C);
         boxBg.setCornerRadius(dp(10));
@@ -867,10 +868,10 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "规格一目了然，续播无缝衔接" : "Clear Specs & Seamless Resume",
                         zh
                                 ? "以下 14 张抽象几何海报均为程序化生成的虚构示例素材，展示纯文字规格徽章（4K、DV ·"
-                                      + " ATMOS、HDR10+、REMUX）与继续观看进度条。"
+                                        + " ATMOS、HDR10+、REMUX）与继续观看进度条。"
                                 : "These 14 procedurally generated abstract posters are fictional"
-                                      + " samples showcasing text-only spec badges (4K, DV · ATMOS,"
-                                      + " HDR10+, REMUX) and continue-watching progress.");
+                                        + " samples showcasing text-only spec badges (4K, DV · ATMOS,"
+                                        + " HDR10+, REMUX) and continue-watching progress.");
 
         LinearLayout right = makeGlassCard();
         right.setClipChildren(false);
@@ -1206,18 +1207,18 @@ public final class OnboardingScreen extends FrameLayout {
                 tvMode
                         ? (zh
                                 ? "遥控器短按左右键快进/快退 15 秒，长按左右键加速预览并松手即播，返回键随时取消。支持起播规格提示、常驻细进度条、3"
-                                      + " 秒跳过片头倒计时与分片弹幕。"
+                                        + " 秒跳过片头倒计时与分片弹幕。"
                                 : "Short press Left/Right for 15s seek, hold Left/Right for"
-                                      + " accelerated scrub preview (release to play, Back to"
-                                      + " cancel). Includes start spec banner, thin progress bar,"
-                                      + " 3s skip countdown, and windowed danmaku.")
+                                        + " accelerated scrub preview (release to play, Back to"
+                                        + " cancel). Includes start spec banner, thin progress bar,"
+                                        + " 3s skip countdown, and windowed danmaku.")
                         : (zh
                                 ? "触控长按 2.0× 倍速，左右滑动在 1.25×–3.0×"
-                                      + " 间调速，上滑即可锁定倍速；两侧双击快进/快退，左右半屏上下滑动调亮度与音量。"
+                                        + " 间调速，上滑即可锁定倍速；两侧双击快进/快退，左右半屏上下滑动调亮度与音量。"
                                 : "Hold for 2.0× speed, slide horizontally across 1.25×–3.0×, and"
-                                      + " swipe up to lock speed. Double-tap sides to seek; swipe"
-                                      + " vertically on left/right edges for brightness and"
-                                      + " volume.");
+                                        + " swipe up to lock speed. Double-tap sides to seek; swipe"
+                                        + " vertically on left/right edges for brightness and"
+                                        + " volume.");
 
         LinearLayout left =
                 makeInfoColumn(

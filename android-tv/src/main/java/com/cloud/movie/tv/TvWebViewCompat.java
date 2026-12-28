@@ -18,8 +18,11 @@ final class TvWebViewCompat {
         "com.google.android.webview", "com.android.webview"
     };
     private static final String[] NOUGAT_PACKAGES = {
-        "com.google.android.webview", "com.android.webview",
-        "com.android.chrome", "com.chrome.beta", "com.android.webview.debug"
+        "com.google.android.webview",
+        "com.android.webview",
+        "com.android.chrome",
+        "com.chrome.beta",
+        "com.android.webview.debug"
     };
 
     // Written on the UI thread. An ambiguous process exit is not a persistent WebView crash.
@@ -79,8 +82,10 @@ final class TvWebViewCompat {
         if (providerFailed) throw new IllegalStateException("系统 WebView 初始化失败，请重启应用后重试");
         if (!(context instanceof Activity)) {
             MainActivity owner = MainActivity.activeActivity;
-            if (owner != null && owner.getApplication() == context
-                    && !owner.isFinishing() && !owner.isDestroyed()) {
+            if (owner != null
+                    && owner.getApplication() == context
+                    && !owner.isFinishing()
+                    && !owner.isDestroyed()) {
                 context = owner;
             }
         }

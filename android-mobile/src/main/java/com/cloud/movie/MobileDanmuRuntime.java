@@ -30,15 +30,19 @@ final class MobileDanmuRuntime {
     static boolean supportsWindow(String url) {
         if (MobileDanmuTencent.vid(url) != null) return true;
         String safe = episodeUrl(url);
-        if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$")) return false;
+        if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$"))
+            return false;
         String host = URI.create(safe).getHost();
-        return "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
+        return "www.iqiyi.com".equals(host)
+                || "www.bilibili.com".equals(host)
                 || "v.youku.com".equals(host);
     }
 
     private static boolean direct(String origin) {
-        return "tencent".equals(origin) || "iqiyi".equals(origin)
-                || "bilibili".equals(origin) || "youku".equals(origin);
+        return "tencent".equals(origin)
+                || "iqiyi".equals(origin)
+                || "bilibili".equals(origin)
+                || "youku".equals(origin);
     }
 
     // 360 escapes the padding in /video?vid=...%3D%3D. Youku's metadata GET decodes it,
@@ -64,16 +68,28 @@ final class MobileDanmuRuntime {
         return "https://v.youku.com/v_show/id_" + vid + ".html";
     }
 
-    static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
-                           DanmuProvider.CancellationToken token) throws IOException {
+    static JSONObject call(
+            Context context,
+            String method,
+            JSONObject params,
+            long timeoutMs,
+            DanmuProvider.CancellationToken token)
+            throws IOException {
         return call(context, method, params, timeoutMs, token, null);
     }
 
-    static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
-                           DanmuProvider.CancellationToken token, Progress progress) throws IOException {
+    static JSONObject call(
+            Context context,
+            String method,
+            JSONObject params,
+            long timeoutMs,
+            DanmuProvider.CancellationToken token,
+            Progress progress)
+            throws IOException {
         if (token == null || params == null || timeoutMs <= 0) throw new IOException("参数无效");
         token.throwIfCancelled();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(45000, timeoutMs));
+        long deadline =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(45000, timeoutMs));
         try {
             if ("detail".equals(method)) return CATALOG.detail(params.optLong("animeId"));
             JSONObject input = new JSONObject();
@@ -93,23 +109,30 @@ final class MobileDanmuRuntime {
                     long end = params.optLong("endMs", -1);
                     if (start < 0 || end <= start || end - start > 30000L || !supportsWindow(url))
                         throw new IOException("无效的弹幕分段");
-                    if (MobileDanmuTencent.vid(url) != null) return QQ.window(url, start, end, deadline, token);
+                    if (MobileDanmuTencent.vid(url) != null)
+                        return QQ.window(url, start, end, deadline, token);
                     input.put("startMs", start).put("endMs", end);
                     String tvId = params.optString("ctTvId", "");
-                    if ("www.iqiyi.com".equals(URI.create(url).getHost()) && tvId.matches("[1-9][0-9]{0,17}"))
-                        input.put("ctTvId", tvId);
+                    if ("www.iqiyi.com".equals(URI.create(url).getHost())
+                            && tvId.matches("[1-9][0-9]{0,17}")) input.put("ctTvId", tvId);
                     url = youkuWindowUrl(url);
                 }
-                input.put("url", url); // Never resolve process-local episode IDs against another query.
+                input.put(
+                        "url",
+                        url); // Never resolve process-local episode IDs against another query.
             } else throw new IOException("不支持的弹幕操作");
             Semaphore lane = "window".equals(method) ? WINDOW_VM : VM;
-            while (!lane.tryAcquire(Math.min(50, remaining(deadline, token)), TimeUnit.MILLISECONDS)) {
+            while (!lane.tryAcquire(
+                    Math.min(50, remaining(deadline, token)), TimeUnit.MILLISECONDS)) {
                 token.throwIfCancelled();
             }
             try {
-                SearchProgress early = progress != null && "search".equals(method)
-                        ? new SearchProgress(progress, token) : null;
-                JSONObject result = MobileDanmuScript.run(context, method, input, deadline, token, early);
+                SearchProgress early =
+                        progress != null && "search".equals(method)
+                                ? new SearchProgress(progress, token)
+                                : null;
+                JSONObject result =
+                        MobileDanmuScript.run(context, method, input, deadline, token, early);
                 remaining(deadline, token);
                 if ("search".equals(method) && result.optBoolean("success"))
                     return early == null ? CATALOG.store(result) : early.complete(result);
@@ -146,7 +169,8 @@ final class MobileDanmuRuntime {
             try {
                 JSONObject group = new JSONObject(json);
                 JSONArray rows = group.getJSONArray("animes");
-                if (!group.optBoolean("success") || rows.length() == 0 || rows.length() > 60) return;
+                if (!group.optBoolean("success") || rows.length() == 0 || rows.length() > 60)
+                    return;
                 String origin = rows.getJSONObject(0).optString("source");
                 if (!direct(origin) || delivered.contains(origin)) return;
                 int episodeCount = 0;
@@ -187,12 +211,16 @@ final class MobileDanmuRuntime {
         try {
             if (url.startsWith("http://")) url = "https://" + url.substring(7);
             URI uri = URI.create(url);
-            if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null
+            if (!"https".equals(uri.getScheme())
+                    || uri.getRawUserInfo() != null
                     || uri.getPort() != -1 && uri.getPort() != 443) return null;
             String host = uri.getHost();
-            return "v.qq.com".equals(host) || "v.youku.com".equals(host)
-                    || "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
-                    ? url : null;
+            return "v.qq.com".equals(host)
+                            || "v.youku.com".equals(host)
+                            || "www.iqiyi.com".equals(host)
+                            || "www.bilibili.com".equals(host)
+                    ? url
+                    : null;
         } catch (IllegalArgumentException badUrl) {
             return null;
         }
@@ -209,7 +237,8 @@ final class MobileDanmuRuntime {
             return store(result, null);
         }
 
-        private synchronized JSONObject store(JSONObject result, Map<String, Long> ids) throws JSONException {
+        private synchronized JSONObject store(JSONObject result, Map<String, Long> ids)
+                throws JSONException {
             JSONArray rows = result.optJSONArray("animes");
             JSONArray published = new JSONArray();
             int added = 0;
@@ -227,8 +256,10 @@ final class MobileDanmuRuntime {
                 }
                 if (links.length() == 0) continue;
                 String origin = row.optString("source");
-                String key = ids != null && direct(origin) && !row.optString("animeId").isEmpty()
-                        ? origin + "/" + row.optString("animeId") : null;
+                String key =
+                        ids != null && direct(origin) && !row.optString("animeId").isEmpty()
+                                ? origin + "/" + row.optString("animeId")
+                                : null;
                 Long prior = key == null ? null : ids.get(key);
                 long id = prior == null ? ++nextId : prior;
                 row.put("animeId", id).put("episodeCount", links.length());

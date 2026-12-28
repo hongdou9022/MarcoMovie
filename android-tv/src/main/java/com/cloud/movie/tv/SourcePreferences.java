@@ -19,20 +19,30 @@ final class SourcePreferences {
     private static int samplePosition;
 
     private static String recentKey(Cms.Site site) {
-        return "recent_play_line." + java.util.UUID.nameUUIDFromBytes(
-                identity(site).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return "recent_play_line."
+                + java.util.UUID.nameUUIDFromBytes(
+                        identity(site).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private static String lineToken(Cms.Line line) {
         String name = PlaybackLineSelection.lineKey(line);
-        return name.isEmpty() ? "" : java.util.UUID.nameUUIDFromBytes(
-                name.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        return name.isEmpty()
+                ? ""
+                : java.util
+                        .UUID
+                        .nameUUIDFromBytes(name.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        .toString();
     }
 
     /** Save only after the active player advances. Never change an explicit in-session selection. */
     static void notePlayback(MainActivity a, Cms.Site site) {
-        if (a == null || a.privateMode || a.prefs == null || site == null
-                || "live".equals(site.key) || a.player == null || a.activeLine == null) return;
+        if (a == null
+                || a.privateMode
+                || a.prefs == null
+                || site == null
+                || "live".equals(site.key)
+                || a.player == null
+                || a.activeLine == null) return;
         try {
             if (!a.player.isPlaying()) return;
             String token = lineToken(a.activeLine);
@@ -40,7 +50,9 @@ final class SourcePreferences {
             String key = recentKey(site);
             String sample = key + token;
             int pos = a.player.getCurrentPosition();
-            if (samplePlayer.get() != a.player || !sample.equals(sampleKey) || pos < samplePosition) {
+            if (samplePlayer.get() != a.player
+                    || !sample.equals(sampleKey)
+                    || pos < samplePosition) {
                 samplePlayer = new java.lang.ref.WeakReference<Object>(a.player);
                 sampleKey = sample;
                 samplePosition = pos;
@@ -61,7 +73,8 @@ final class SourcePreferences {
     }
 
     static int recentLineIndex(MainActivity a, Cms.Site site, List<Cms.Line> lines) {
-        if (a == null || a.privateMode || a.prefs == null || site == null || lines == null) return -1;
+        if (a == null || a.privateMode || a.prefs == null || site == null || lines == null)
+            return -1;
         String token = a.prefs.getString(recentKey(site), "");
         if (token.isEmpty()) return -1;
         int found = -1;
@@ -226,7 +239,8 @@ final class SourcePreferences {
         boolean found = false;
         for (Cms.Episode episode : line.episodes) {
             if (episode == null || episode.url == null || episode.url.trim().isEmpty()) continue;
-            if (!Cms.isDirectStreamUrl(episode.url) || Cms.isNetdiskSharePage(episode.url)) return false;
+            if (!Cms.isDirectStreamUrl(episode.url) || Cms.isNetdiskSharePage(episode.url))
+                return false;
             found = true;
         }
         return found;

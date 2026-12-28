@@ -87,7 +87,8 @@ final class TvLanConfigBridge {
             String hostIp,
             int port,
             long durationMs) {
-        if (TvWebsiteSources.websiteOnly() || hostIp == null || hostIp.trim().isEmpty() || port < 0) return "";
+        if (TvWebsiteSources.websiteOnly() || hostIp == null || hostIp.trim().isEmpty() || port < 0)
+            return "";
         String cleanHost = hostIp.trim();
         long ttlMs = Math.max(10_000L, durationMs > 0 ? durationMs : DEFAULT_ARM_MS);
         activeApp = app;

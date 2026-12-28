@@ -581,7 +581,8 @@ final class TvLocalDriveScreen {
                     Cms.Site site = LocalMediaLibrary.localSite(item.driveLabel);
                     Cms.Video video = item.toCmsVideo();
                     a.open(
-                            new MainActivity.Screen(() -> TvDetailHost.watch(a, site, video, video)),
+                            new MainActivity.Screen(
+                                    () -> TvDetailHost.watch(a, site, video, video)),
                             true);
                 });
         return card;

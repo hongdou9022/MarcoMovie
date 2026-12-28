@@ -17,8 +17,13 @@ final class TvLiveWatchdog {
     private String deferredFailure;
     private boolean finished;
 
-    TvLiveWatchdog(MainActivity a, int ticket, long playbackId, Cms.Site site,
-            Cms.Video video, Cms.Episode episode) {
+    TvLiveWatchdog(
+            MainActivity a,
+            int ticket,
+            long playbackId,
+            Cms.Site site,
+            Cms.Video video,
+            Cms.Episode episode) {
         this.a = a;
         this.ticket = ticket;
         this.playbackId = playbackId;
@@ -31,7 +36,8 @@ final class TvLiveWatchdog {
         long now = SystemClock.elapsedRealtime();
         long elapsed = Math.max(0L, now - episode.media.optLong("_liveResolveStarted", now));
         episode.media.remove("_liveResolveStarted");
-        clock.start(now, Math.max(0L, LiveQualityPolicy.liveStartupTimeout(episode.media) - elapsed));
+        clock.start(
+                now, Math.max(0L, LiveQualityPolicy.liveStartupTimeout(episode.media) - elapsed));
         rearm(now);
     }
 
@@ -63,7 +69,8 @@ final class TvLiveWatchdog {
         cancelTimers();
         arm(startupTimeout, clock.startupDelay(now));
         arm(bufferTimeout, clock.bufferDelay(now));
-        if (episode.media.optBoolean("_liveReconnected")) arm(stableTimeout, clock.stableDelay(now));
+        if (episode.media.optBoolean("_liveReconnected"))
+            arm(stableTimeout, clock.stableDelay(now));
     }
 
     private void arm(Runnable timer, long delay) {
@@ -94,8 +101,13 @@ final class TvLiveWatchdog {
     }
 
     boolean isCurrent() {
-        return !finished && ticket == a.generation && playbackId == a.playbackSessionId
-                && a.current != null && a.current.player && !a.isFinishing() && !a.isDestroyed();
+        return !finished
+                && ticket == a.generation
+                && playbackId == a.playbackSessionId
+                && a.current != null
+                && a.current.player
+                && !a.isFinishing()
+                && !a.isDestroyed();
     }
 
     private void bufferExpired() {

@@ -14,9 +14,15 @@ final class TvLiveGuideLayout {
     static String safeName(String value, String fallback) {
         String name = value == null ? "" : value.trim();
         // A provider may use its signed URL as the name or the owner. Never echo it.
-        if (name.isEmpty() || name.length() > 128 || name.contains("://") || name.contains("@")
-                || name.contains("/") || name.contains("?") || name.contains("=")
-                || name.contains("%") || name.indexOf(92) >= 0) return fallback;
+        if (name.isEmpty()
+                || name.length() > 128
+                || name.contains("://")
+                || name.contains("@")
+                || name.contains("/")
+                || name.contains("?")
+                || name.contains("=")
+                || name.contains("%")
+                || name.indexOf(92) >= 0) return fallback;
         for (int i = 0; i < name.length(); i++) {
             if (Character.isISOControl(name.charAt(i))) return fallback;
         }
@@ -29,7 +35,8 @@ final class TvLiveGuideLayout {
 
         void remember(String group, String key) {
             if (group == null || key == null || key.isEmpty()) return;
-            if (keys.size() >= 128 && !keys.containsKey(group)) keys.remove(keys.keySet().iterator().next());
+            if (keys.size() >= 128 && !keys.containsKey(group))
+                keys.remove(keys.keySet().iterator().next());
             keys.put(group, key);
         }
 

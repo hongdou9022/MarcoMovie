@@ -20,8 +20,8 @@ final class SingleFlight<T> {
         protected void setException(Throwable error) {
             // Capture the owner's state before FutureTask wakes unrelated waiters.
             RequestScope scope = RequestScope.current();
-            ownerCancelled = Thread.currentThread().isInterrupted()
-                    || (scope != null && scope.cancelled);
+            ownerCancelled =
+                    Thread.currentThread().isInterrupted() || (scope != null && scope.cancelled);
             super.setException(error);
         }
     }
@@ -29,10 +29,10 @@ final class SingleFlight<T> {
     private static boolean cancelled(Flight<?> task, Throwable cause) {
         if (cause instanceof InterruptedException || cause instanceof CancellationException)
             return true;
-        if (!(cause instanceof InterruptedIOException) || cause instanceof SocketTimeoutException
+        if (!(cause instanceof InterruptedIOException)
+                || cause instanceof SocketTimeoutException
                 || cause.getCause() instanceof SocketTimeoutException
-                || cause.getCause() instanceof TimeoutException)
-            return false;
+                || cause.getCause() instanceof TimeoutException) return false;
         // Some transports surface a read deadline as a plain InterruptedIOException.
         String message = cause.getMessage();
         return cause.getCause() instanceof InterruptedException

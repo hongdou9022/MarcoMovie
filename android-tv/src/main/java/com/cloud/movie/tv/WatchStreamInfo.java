@@ -14,8 +14,11 @@ final class WatchStreamInfo {
 
     boolean update(MainActivity a, Cms.Site site) {
         long now = SystemClock.uptimeMillis();
-        if (owner == a.player && line == a.activeLine && episode == a.activeEpisode
-                && prepared == a.prepared && now < nextRead) return false;
+        if (owner == a.player
+                && line == a.activeLine
+                && episode == a.activeEpisode
+                && prepared == a.prepared
+                && now < nextRead) return false;
         owner = a.player;
         line = a.activeLine;
         episode = a.activeEpisode;
@@ -33,10 +36,15 @@ final class WatchStreamInfo {
                     width = owner.getVideoWidth();
                     height = owner.getVideoHeight();
                 }
-                resolution = WatchSpecs.resolution(width,height);
-                summary = WatchSpecs.summary(station, resolution, info.optString("video_mime"),
-                        info.optDouble("frame_rate", 0), info.optString("audio_language"),
-                        info.optInt("channels",info.optInt("audio_channels")));
+                resolution = WatchSpecs.resolution(width, height);
+                summary =
+                        WatchSpecs.summary(
+                                station,
+                                resolution,
+                                info.optString("video_mime"),
+                                info.optDouble("frame_rate", 0),
+                                info.optString("audio_language"),
+                                info.optInt("channels", info.optInt("audio_channels")));
                 if (!resolution.isEmpty()) nextRead = now + 8000;
             } catch (RuntimeException ignored) {
                 // A released engine can be replaced while a line change is pending.
@@ -45,5 +53,7 @@ final class WatchStreamInfo {
         return true;
     }
 
-    void invalidate() { nextRead = 0; }
+    void invalidate() {
+        nextRead = 0;
+    }
 }

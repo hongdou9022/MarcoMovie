@@ -73,7 +73,9 @@ final class TvRouteIoChecks {
         return TvRouteHistory.review(a, site, net).length();
     }
 
-    private static int best() { return SourcePreferences.lineIndex(a, site, video); }
+    private static int best() {
+        return SourcePreferences.lineIndex(a, site, video);
+    }
 
     private static void openReset() throws Exception {
         AppDialog.select = null;
@@ -92,7 +94,8 @@ final class TvRouteIoChecks {
     private static long searchCount() throws Exception {
         long[] n = {-1};
         TvSearchStats stats = new TvSearchStats(a);
-        TvSearchStats.background(() -> n[0] = stats.review(Collections.singletonList(site)).get(0).count());
+        TvSearchStats.background(
+                () -> n[0] = stats.review(Collections.singletonList(site)).get(0).count());
         flush();
         return n[0];
     }
@@ -112,16 +115,22 @@ final class TvRouteIoChecks {
         blocked();
         MoviePlayer uncertain = new MoviePlayer(300, 1080);
         sample(uncertain, 1);
-        check(best() == 0 && !new TvSearchStats(a).current(), "no connection assumed during startup");
+        check(
+                best() == 0 && !new TvSearchStats(a).current(),
+                "no connection assumed during startup");
         TvRouteScores.show(a);
         release();
         String wifi = TvRouteHistory.network(a);
         check(wifi != null, "initial connection");
-        check((a.receiver != null) == (Build.VERSION.SDK_INT == 23 || a.network.rejectCallback), "legacy or fallback receiver");
+        check(
+                (a.receiver != null) == (Build.VERSION.SDK_INT == 23 || a.network.rejectCallback),
+                "legacy or fallback receiver");
         TvRouteNetwork.start(a);
         sample(uncertain, 1);
         flush();
-        check(count(wifi) == 0 && a.network.registrations == 1, "no guessed frame or repeated listener");
+        check(
+                count(wifi) == 0 && a.network.registrations == 1,
+                "no guessed frame or repeated listener");
 
         MoviePlayer player = new MoviePlayer(300, 2160);
         Probe.hold("info");
@@ -129,7 +138,8 @@ final class TvRouteIoChecks {
         blocked();
         for (int i = 0; i < 100; i++) {
             sample(player, 1);
-            if (best() != 0 || !new TvSearchStats(a).current()) throw new AssertionError("blocked UI");
+            if (best() != 0 || !new TvSearchStats(a).current())
+                throw new AssertionError("blocked UI");
         }
         TvRouteScores.show(a);
         release();
@@ -142,22 +152,28 @@ final class TvRouteIoChecks {
         check(sites.get(0) == site, "measured site first");
 
         if (a.network.callback != null) {
-            a.network.callback.onAvailable(new Network("wifi-two")); // service still reports wifi-one
+            a.network.callback.onAvailable(
+                    new Network("wifi-two")); // service still reports wifi-one
             flush();
             boolean oldPublished = wifi.equals(TvRouteHistory.network(a));
             MoviePlayer uncertainSwitch = new MoviePlayer(400, 720);
             sample(uncertainSwitch, 1);
             flush();
-            System.out.println("early callback: A visible=" + oldPublished + ", A rows=" + count(wifi));
+            System.out.println(
+                    "early callback: A visible=" + oldPublished + ", A rows=" + count(wifi));
             if ("before".equals(args[1])) {
                 check(oldPublished && count(wifi) == 2, "reproduce mistaken assignment to A");
                 return;
             }
-            check(!oldPublished && TvRouteHistory.network(a) == null && count(wifi) == 1,
+            check(
+                    !oldPublished && TvRouteHistory.network(a) == null && count(wifi) == 1,
                     "callback B cannot re-publish or append to old A");
-            check(best() == 0 && !new TvSearchStats(a).current(), "unknown suppresses ranking and search");
+            check(
+                    best() == 0 && !new TvSearchStats(a).current(),
+                    "unknown suppresses ranking and search");
             a.network.callback.onLost(new Network("wifi-one"));
-            a.network.callback.onCapabilitiesChanged(new Network("wifi-one"), new NetworkCapabilities());
+            a.network.callback.onCapabilitiesChanged(
+                    new Network("wifi-one"), new NetworkCapabilities());
             flush();
             check(TvRouteHistory.network(a) == null, "late A events cannot cancel pending B");
             catchUp("wifi-two");
@@ -166,14 +182,21 @@ final class TvRouteIoChecks {
             sample(uncertainSwitch, 1);
             TvSearchStats valid = new TvSearchStats(a);
             a.network.callback.onLost(new Network("wifi-one"));
-            a.network.callback.onCapabilitiesChanged(new Network("wifi-one"), new NetworkCapabilities());
+            a.network.callback.onCapabilitiesChanged(
+                    new Network("wifi-one"), new NetworkCapabilities());
             flush();
-            check(valid.current() && count(b) == 0, "obsolete callbacks and uncertain frame ignored");
+            check(
+                    valid.current() && count(b) == 0,
+                    "obsolete callbacks and uncertain frame ignored");
             a.network.callback.onLost(new Network("wifi-two"));
             flush();
-            check(TvRouteHistory.network(a) == null && !valid.current(), "lost B cannot publish stale B");
+            check(
+                    TvRouteHistory.network(a) == null && !valid.current(),
+                    "lost B cannot publish stale B");
             catchUp("wifi-three");
-            check(!b.equals(TvRouteHistory.network(a)), "new default despite missing available notification");
+            check(
+                    !b.equals(TvRouteHistory.network(a)),
+                    "new default despite missing available notification");
             change("wifi-one");
             flush();
             TvSearchStats beforeRoundTrip = new TvSearchStats(a);
@@ -182,12 +205,15 @@ final class TvRouteIoChecks {
             blocked();
             change("wifi-one");
             release();
-            check(wifi.equals(TvRouteHistory.network(a)) && !beforeRoundTrip.current(),
+            check(
+                    wifi.equals(TvRouteHistory.network(a)) && !beforeRoundTrip.current(),
                     "quick switch back supersedes pending B but never revives pre-switch scopes");
             a.network.callback.onAvailable(new Network("wifi-two"));
             a.network.callback.onLost(new Network("wifi-two"));
             flush();
-            check(TvRouteHistory.network(a) == null, "unconfirmed B lost, stale A still cannot return");
+            check(
+                    TvRouteHistory.network(a) == null,
+                    "unconfirmed B lost, stale A still cannot return");
             a.network.connection = "wifi-two";
             a.network.callback.onLost(new Network("wifi-one"));
             flush();
@@ -197,20 +223,27 @@ final class TvRouteIoChecks {
             if (Build.VERSION.SDK_INT == 24) {
                 a.network.reads = new CountDownLatch(5);
                 a.network.callback.onAvailable(new Network("wifi-two"));
-                check(a.network.reads.await(5, TimeUnit.SECONDS), "initial read plus four bounded retries");
+                check(
+                        a.network.reads.await(5, TimeUnit.SECONDS),
+                        "initial read plus four bounded retries");
                 flush();
                 a.network.reads = new CountDownLatch(1);
                 for (int i = 0; i < 100; i++) {
-                    if (TvRouteHistory.network(a) != null) throw new AssertionError("old default after retry cap");
+                    if (TvRouteHistory.network(a) != null)
+                        throw new AssertionError("old default after retry cap");
                 }
-                check(!a.network.reads.await(2200, TimeUnit.MILLISECONDS), "no busy polling after retry cap");
+                check(
+                        !a.network.reads.await(2200, TimeUnit.MILLISECONDS),
+                        "no busy polling after retry cap");
                 a.network.reads = null;
                 a.network.connection = "wifi-two";
                 Probe.hold("info");
                 check(TvRouteHistory.network(a) == null, "demand restarts read without waiting");
                 blocked();
                 release();
-                check(b.equals(TvRouteHistory.network(a)), "recovered after an extended service delay");
+                check(
+                        b.equals(TvRouteHistory.network(a)),
+                        "recovered after an extended service delay");
                 change("wifi-one");
                 flush();
             }
@@ -225,7 +258,9 @@ final class TvRouteIoChecks {
         a.network.connection = "wifi-two"; // system switched, notification has not arrived
         release();
         String second = TvRouteHistory.network(a);
-        check(second != null && !wifi.equals(second) && best() == 0, "worker corrected stale connection");
+        check(
+                second != null && !wifi.equals(second) && best() == 0,
+                "worker corrected stale connection");
         check(count(wifi) == 1 && count(second) == 0, "no stall reassigned or appended");
         check(ranking.priority(site) == 50, "old selection invalidated");
 
@@ -237,20 +272,25 @@ final class TvRouteIoChecks {
         sample(new MoviePlayer(400, 720), 1);
         blocked();
         change("wifi-one");
-        check(TvRouteHistory.network(a) == null && !oldSearch.current(), "callback invalidates immediately");
+        check(
+                TvRouteHistory.network(a) == null && !oldSearch.current(),
+                "callback invalidates immediately");
         change("wifi-two");
         release();
         pending.pos = 1200;
         sample(pending, 1);
         flush();
-        check(!oldSearch.current() && count(second) == 0, "A-B-A revoked pending and queued observations");
+        check(
+                !oldSearch.current() && count(second) == 0,
+                "A-B-A revoked pending and queued observations");
 
         Probe.hold("info");
         sample(new MoviePlayer(300, 1080), 1);
         blocked();
         a.network.connection = "wifi-one"; // changed between network handle reads
         release();
-        check(wifi.equals(TvRouteHistory.network(a)) && count(wifi) == 1 && count(second) == 0,
+        check(
+                wifi.equals(TvRouteHistory.network(a)) && count(wifi) == 1 && count(second) == 0,
                 "torn read discarded, earlier buckets retained");
 
         TvSearchStats stats = new TvSearchStats(a);
@@ -283,7 +323,9 @@ final class TvRouteIoChecks {
         blocked();
         a.privateMode = true;
         release();
-        check(best() == 0 && !new TvSearchStats(a).current(), "private mode hides search and route");
+        check(
+                best() == 0 && !new TvSearchStats(a).current(),
+                "private mode hides search and route");
         a.privateMode = false;
         check(count(wifi) == 1, "privacy change revoked search");
         TvRouteHistory.searched(a, site, video, wifi, 321);
@@ -302,20 +344,30 @@ final class TvRouteIoChecks {
         flush();
         sample(player, 1);
         flush();
-        check(count(wifi) == 0 && best() == 0 && searchCount() == 1, "reset only VOD, no frame replay");
+        check(
+                count(wifi) == 0 && best() == 0 && searchCount() == 1,
+                "reset only VOD, no frame replay");
         player.routeSession++;
         sample(player, 0);
         flush();
-        check(!TvRouteHistory.prioritize(a, site, video, hd.episodes.get(0), video.lines).contains(hd),
+        check(
+                !TvRouteHistory.prioritize(a, site, video, hd.episodes.get(0), video.lines)
+                        .contains(hd),
                 "failed episode excluded from recovery");
         sample(player, 1);
         flush();
-        check(count(wifi) == 2 && TvRouteHistory.prioritize(a, site, video, hd.episodes.get(0), video.lines).contains(hd),
+        check(
+                count(wifi) == 2
+                        && TvRouteHistory.prioritize(
+                                        a, site, video, hd.episodes.get(0), video.lines)
+                                .contains(hd),
                 "retry on same preparation restores route");
 
         a.network.metered = true;
         if (a.receiver != null) change("wifi-one");
-        else a.network.callback.onCapabilitiesChanged(new Network("wifi-one"), new NetworkCapabilities());
+        else
+            a.network.callback.onCapabilitiesChanged(
+                    new Network("wifi-one"), new NetworkCapabilities());
         flush();
         check(!wifi.equals(TvRouteHistory.network(a)) && best() == 0, "metered bucket separate");
         a.network.offline = true;
@@ -333,6 +385,12 @@ final class TvRouteIoChecks {
         flush();
         check(TvRouteHistory.network(a) != null, "new event revives observations");
         check(Probe.calls.isEmpty(), "unexpected UI calls " + Probe.calls);
-        System.out.println("PASS CT90 SDK " + args[0] + " (" + passed + "), UI system/route store calls " + Probe.calls);
+        System.out.println(
+                "PASS CT90 SDK "
+                        + args[0]
+                        + " ("
+                        + passed
+                        + "), UI system/route store calls "
+                        + Probe.calls);
     }
 }

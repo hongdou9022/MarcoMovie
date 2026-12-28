@@ -106,18 +106,30 @@ final class MobileLibraryPage {
         boolean longDrive = classic && widthDp >= 100 + 122 * scale;
         List<MobileEditorialChrome.TopActionSpec> specs = new ArrayList<>(2);
         if (browse != null) {
-            specs.add(new MobileEditorialChrome.TopActionSpec(
-                    "library-cloud-drives", null, "我的云盘", icons ? MobileIcons.IC_FOLDER : 0,
-                    longDrive ? "云盘文件" : "云盘", false, browse));
+            specs.add(
+                    new MobileEditorialChrome.TopActionSpec(
+                            "library-cloud-drives",
+                            null,
+                            "我的云盘",
+                            icons ? MobileIcons.IC_FOLDER : 0,
+                            longDrive ? "云盘文件" : "云盘",
+                            false,
+                            browse));
         }
-        specs.add(new MobileEditorialChrome.TopActionSpec(
-                "library-cloud-sync", null, "同步，记录与同步", icons ? MobileIcons.IC_HISTORY : 0,
-                "同步", true, onRecords));
+        specs.add(
+                new MobileEditorialChrome.TopActionSpec(
+                        "library-cloud-sync",
+                        null,
+                        "同步，记录与同步",
+                        icons ? MobileIcons.IC_HISTORY : 0,
+                        "同步",
+                        true,
+                        onRecords));
         return specs;
     }
 
-    private static View classicAction(MainActivity a, MobileTheme.Palette p,
-            MobileEditorialChrome.TopActionSpec action) {
+    private static View classicAction(
+            MainActivity a, MobileTheme.Palette p, MobileEditorialChrome.TopActionSpec action) {
         LinearLayout pill = a.row();
         pill.setTag(action.rootTag);
         pill.setContentDescription(action.contentDesc);
@@ -128,10 +140,14 @@ final class MobileLibraryPage {
         pill.setFocusable(true);
         pill.setBackground(MobileTheme.cardBg(a, 999));
         if (!p.isDark) UiCompat.setElevation(pill, a.dp(2f));
-        int ink = action.accentHighlight ? MobileTheme.readableText(p.accent, p.bgCard) : p.textPrimary;
+        int ink =
+                action.accentHighlight
+                        ? MobileTheme.readableText(p.accent, p.bgCard)
+                        : p.textPrimary;
         TextView label = a.text(action.label, 12.5f, ink);
         if (action.iconId != 0) {
-            pill.addView(MobileIcons.create(a, action.iconId, 15f, ink),
+            pill.addView(
+                    MobileIcons.create(a, action.iconId, 15f, ink),
                     new LinearLayout.LayoutParams(a.dp(15), a.dp(15)));
             label.setPadding(a.dp(5), 0, 0, 0);
         }
@@ -218,11 +234,12 @@ final class MobileLibraryPage {
                     }
                 };
 
-        Runnable records = () -> {
-            if (!UiCompat.isAttached(listBody)) return;
-            // The projection may have already refreshed this tab before the manual reply.
-            MobileHistorySettings.showFromLibrary(a, shell::refreshVisibleLibrary);
-        };
+        Runnable records =
+                () -> {
+                    if (!UiCompat.isAttached(listBody)) return;
+                    // The projection may have already refreshed this tab before the manual reply.
+                    MobileHistorySettings.showFromLibrary(a, shell::refreshVisibleLibrary);
+                };
         final LinearLayout topRow = classicStyle ? a.row() : null;
         if (classicStyle) {
             topRow.setTag("library-classic-header");
@@ -233,21 +250,31 @@ final class MobileLibraryPage {
             page.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
             a.gap(page, 10);
         }
-        final float headerWidth = (stageW - 2 * padH) / a.getResources().getDisplayMetrics().density;
-        MobileDriveFiles.bind(a, page, browse -> {
-            List<MobileEditorialChrome.TopActionSpec> actions = buildLibraryTopActions(
-                    browse, records, classicStyle, headerWidth, a.getResources().getConfiguration().fontScale);
-            if (!classicStyle) {
-                shell.setLibraryTopActions(actions);
-                return;
-            }
-            if (topRow.getChildCount() > 1) topRow.removeViews(1, topRow.getChildCount() - 1);
-            for (int i = 0; i < actions.size(); i++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                if (i > 0) lp.leftMargin = a.dp(8);
-                topRow.addView(classicAction(a, p, actions.get(i)), lp);
-            }
-        });
+        final float headerWidth =
+                (stageW - 2 * padH) / a.getResources().getDisplayMetrics().density;
+        MobileDriveFiles.bind(
+                a,
+                page,
+                browse -> {
+                    List<MobileEditorialChrome.TopActionSpec> actions =
+                            buildLibraryTopActions(
+                                    browse,
+                                    records,
+                                    classicStyle,
+                                    headerWidth,
+                                    a.getResources().getConfiguration().fontScale);
+                    if (!classicStyle) {
+                        shell.setLibraryTopActions(actions);
+                        return;
+                    }
+                    if (topRow.getChildCount() > 1)
+                        topRow.removeViews(1, topRow.getChildCount() - 1);
+                    for (int i = 0; i < actions.size(); i++) {
+                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                        if (i > 0) lp.leftMargin = a.dp(8);
+                        topRow.addView(classicAction(a, p, actions.get(i)), lp);
+                    }
+                });
 
         LinearLayout segBar =
                 MobileSectionGroup.segmentedControl(
@@ -465,10 +492,7 @@ final class MobileLibraryPage {
             }
             MobileIcons.IconView ic =
                     MobileIcons.create(
-                            a,
-                            HISTORY_LAYOUT_ICONS[mode],
-                            14.5f,
-                            sel ? p.accent : p.textSecondary);
+                            a, HISTORY_LAYOUT_ICONS[mode], 14.5f, sel ? p.accent : p.textSecondary);
             ic.setStrokeWidthUnits(sel ? 2.1f : 1.8f);
             chip.addView(
                     ic, new FrameLayout.LayoutParams(a.dp(14.5f), a.dp(14.5f), Gravity.CENTER));
@@ -489,15 +513,15 @@ final class MobileLibraryPage {
         clearAll.setContentDescription("清空观看历史");
         clearAll.setBackground(MobileTheme.subtleBg(a, 999));
         MobileIcons.IconView trashIc = MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger);
-        clearAll.addView(
-                trashIc, new FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER));
+        clearAll.addView(trashIc, new FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER));
         MobileMotion.bindPress(clearAll, 0.90f);
         clearAll.setOnClickListener(
                 v ->
                         MobileBottomSheet.showConfirm(
                                 a,
                                 "清空观看历史？",
-                                a.privateMode ? "清空此空间的观看历史，收藏不受影响。"
+                                a.privateMode
+                                        ? "清空此空间的观看历史，收藏不受影响。"
                                         : MobileHistorySettings.CLEAR_NOTE,
                                 "清空全部",
                                 true,
@@ -858,9 +882,11 @@ final class MobileLibraryPage {
                     MobileIcons.IconView playIc =
                             MobileIcons.create(a, MobileIcons.IC_PLAY, 12.5f, Color.WHITE);
                     playOrb.addView(
-                            playIc, new FrameLayout.LayoutParams(a.dp(12.5f), a.dp(12.5f), Gravity.CENTER));
+                            playIc,
+                            new FrameLayout.LayoutParams(a.dp(12.5f), a.dp(12.5f), Gravity.CENTER));
                     FrameLayout.LayoutParams poLp =
-                            new FrameLayout.LayoutParams(a.dp(30), a.dp(30), Gravity.BOTTOM | Gravity.RIGHT);
+                            new FrameLayout.LayoutParams(
+                                    a.dp(30), a.dp(30), Gravity.BOTTOM | Gravity.RIGHT);
                     poLp.setMargins(0, 0, a.dp(8), a.dp(8));
                     artBox.addView(playOrb, poLp);
 
@@ -877,8 +903,7 @@ final class MobileLibraryPage {
                     LinearLayout subRow = a.row();
                     subRow.setPadding(0, a.dp(3), 0, a.dp(7));
                     String ago = formatRelativeWatchTime(e.updated, nowMs);
-                    TextView agoTv =
-                            a.text(ago.isEmpty() ? "近期观看" : ago, 10.5f, p.textSecondary);
+                    TextView agoTv = a.text(ago.isEmpty() ? "近期观看" : ago, 10.5f, p.textSecondary);
                     agoTv.setSingleLine(true);
                     subRow.addView(agoTv, new LinearLayout.LayoutParams(0, -2, 1f));
                     if (pct > 0) {
@@ -976,7 +1001,12 @@ final class MobileLibraryPage {
                             LinearLayout card = createGroupedListCard(a, p);
                             card.addView(
                                     buildTimelineHistoryRow(
-                                            a, p, list.get(i + c), rawItems, availableSites, reload),
+                                            a,
+                                            p,
+                                            list.get(i + c),
+                                            rawItems,
+                                            availableSites,
+                                            reload),
                                     new LinearLayout.LayoutParams(-1, -2));
                             row.addView(card, lp);
                         } else {
@@ -1044,8 +1074,7 @@ final class MobileLibraryPage {
         LinearLayout bot = a.row();
         bot.setGravity(Gravity.CENTER_VERTICAL);
         bot.setPadding(0, a.dp(5), 0, 0);
-        String epStr =
-                e.episode != null && !e.episode.trim().isEmpty() ? e.episode.trim() : "继续观看";
+        String epStr = e.episode != null && !e.episode.trim().isEmpty() ? e.episode.trim() : "继续观看";
         TextView epTv = a.text(epStr, 11f, p.textSecondary);
         epTv.setSingleLine(true);
         epTv.setMaxWidth(a.dp(106));
@@ -1067,14 +1096,23 @@ final class MobileLibraryPage {
         MobileTheme.Palette p = MobileTheme.of(a);
         final CloudSyncDialog.FavoriteRemoval action = new CloudSyncDialog.FavoriteRemoval(a);
         List<Favorites.Entry> favorites = Favorites.read(action.shown.visible);
-        TextView count = a.text(
-                "共 " + favorites.size() + " / " + Favorites.LIMIT + " 部收藏", 13f, p.textSecondary);
+        TextView count =
+                a.text(
+                        "共 " + favorites.size() + " / " + Favorites.LIMIT + " 部收藏",
+                        13f,
+                        p.textSecondary);
         count.setPadding(0, 0, 0, a.dp(12));
         parent.addView(count);
         if (favorites.isEmpty()) {
-            renderEmptyState(a, parent, MobileIcons.IC_HEART, p.danger, "暂无收藏影片",
+            renderEmptyState(
+                    a,
+                    parent,
+                    MobileIcons.IC_HEART,
+                    p.danger,
+                    "暂无收藏影片",
                     FAVORITE_GUIDE,
-                    "去发现影片", () -> MobileRootShell.openTab(a, MobileRootShell.TAB_HOME));
+                    "去发现影片",
+                    () -> MobileRootShell.openTab(a, MobileRootShell.TAB_HOME));
             return;
         }
         int columns = a.windowWidth() / a.getResources().getDisplayMetrics().density >= 600 ? 5 : 3;
@@ -1101,46 +1139,69 @@ final class MobileLibraryPage {
             label.setEllipsize(TextUtils.TruncateAt.END);
             label.setPadding(0, a.dp(6), 0, a.dp(10));
             card.addView(label);
-            card.setOnClickListener(v -> {
-                if (PersonalNetdiskBrowser.tryOpenPersonalCloudEntry(a, f.site, f.id)) return;
-                Cms.Site site = null;
-                if (a.config != null) for (Cms.Site candidate : a.config.sites)
-                    if (CloudTvManagedSites.matchesStored(candidate, f.site)) { site = candidate; break; }
-                if (site == null) {
-                    if (!ViewingLibrary.recoverFavorite(a, f)) MobileRootShell.openSearch(a, f.title);
-                    return;
-                }
-                MobilePosterTransition.openDetailFromCard(a, site, f.video(), pic, 10f, false);
-            });
-            card.setOnLongClickListener(v -> {
-                boolean pinned = ViewingLibrary.pinned(a, f.site, f.id);
-                new MobileWebsiteDialog(a).setTitle(f.title)
-                    .setItems(new String[]{pinned ? "取消置顶" : "置顶收藏", "取消收藏"}, (dialog, index) -> {
-                        if (index == 0) {
-                            ViewingLibrary.pin(a, f.site, f.id, reload);
-                        } else {
-                            MobileBottomSheet.showConfirm(a, "取消收藏影片？",
-                                "将把《" + f.title + "》移出收藏列表。", "取消收藏", true,
-                                () -> CloudSyncDialog.removeFavoriteWithTombstone(action, f.site, f.id, reload));
+            card.setOnClickListener(
+                    v -> {
+                        if (PersonalNetdiskBrowser.tryOpenPersonalCloudEntry(a, f.site, f.id))
+                            return;
+                        Cms.Site site = null;
+                        if (a.config != null)
+                            for (Cms.Site candidate : a.config.sites)
+                                if (CloudTvManagedSites.matchesStored(candidate, f.site)) {
+                                    site = candidate;
+                                    break;
+                                }
+                        if (site == null) {
+                            if (!ViewingLibrary.recoverFavorite(a, f))
+                                MobileRootShell.openSearch(a, f.title);
+                            return;
                         }
-                    }).setNegativeButton("返回", null).show();
-                return true;
-            });
+                        MobilePosterTransition.openDetailFromCard(
+                                a, site, f.video(), pic, 10f, false);
+                    });
+            card.setOnLongClickListener(
+                    v -> {
+                        boolean pinned = ViewingLibrary.pinned(a, f.site, f.id);
+                        new MobileWebsiteDialog(a)
+                                .setTitle(f.title)
+                                .setItems(
+                                        new String[] {pinned ? "取消置顶" : "置顶收藏", "取消收藏"},
+                                        (dialog, index) -> {
+                                            if (index == 0) {
+                                                ViewingLibrary.pin(a, f.site, f.id, reload);
+                                            } else {
+                                                MobileBottomSheet.showConfirm(
+                                                        a,
+                                                        "取消收藏影片？",
+                                                        "将把《" + f.title + "》移出收藏列表。",
+                                                        "取消收藏",
+                                                        true,
+                                                        () ->
+                                                                CloudSyncDialog
+                                                                        .removeFavoriteWithTombstone(
+                                                                                action, f.site,
+                                                                                f.id, reload));
+                                            }
+                                        })
+                                .setNegativeButton("返回", null)
+                                .show();
+                        return true;
+                    });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
             lp.setMargins(a.dp(4), 0, a.dp(4), a.dp(5));
             row.addView(card, lp);
         }
-        if (row != null) for (int n = favorites.size() % columns; n > 0 && n < columns; n++)
-            row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+        if (row != null)
+            for (int n = favorites.size() % columns; n > 0 && n < columns; n++)
+                row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
     }
 
     private static void renderFollowCalendar(final MainActivity a, final LinearLayout parent) {
         final MobileTheme.Palette p = MobileTheme.of(a);
         if (a.privateMode) {
-            parent.addView(a.text("退出隐私空间后可查看追剧",14,p.textSecondary));
+            parent.addView(a.text("退出隐私空间后可查看追剧", 14, p.textSecondary));
             return;
         }
-        final MobileSeries series=new MobileSeries(a);
+        final MobileSeries series = new MobileSeries(a);
         final String[] dayLabels = SeriesSchedule.DAYS;
         HorizontalScrollView dayHsv = new HorizontalScrollView(a);
         dayHsv.setHorizontalScrollBarEnabled(false);
@@ -1156,32 +1217,32 @@ final class MobileLibraryPage {
         final TextView status = a.text("正在获取本周放送排期…", 12, p.textSecondary);
         final TextView add = a.text("＋ 添加我的追剧排期", 14, p.accent);
         add.setGravity(Gravity.CENTER);
-        LinearLayout toolbar=a.row();
-        toolbar.addView(add,new LinearLayout.LayoutParams(0,a.dp(44),1));
-        TextView check=a.text("检查更新",14,p.accent);
+        LinearLayout toolbar = a.row();
+        toolbar.addView(add, new LinearLayout.LayoutParams(0, a.dp(44), 1));
+        TextView check = a.text("检查更新", 14, p.accent);
         check.setGravity(Gravity.CENTER);
-        toolbar.addView(check,new LinearLayout.LayoutParams(a.dp(96),a.dp(44)));
+        toolbar.addView(check, new LinearLayout.LayoutParams(a.dp(96), a.dp(44)));
         parent.addView(toolbar, 0, new LinearLayout.LayoutParams(-1, -2));
-        TextView progress=a.text("",12,p.textSecondary);
-        progress.setPadding(0,0,0,a.dp(10));
-        parent.addView(progress,1,new LinearLayout.LayoutParams(-1,-2));
+        TextView progress = a.text("", 12, p.textSecondary);
+        progress.setPadding(0, 0, 0, a.dp(10));
+        parent.addView(progress, 1, new LinearLayout.LayoutParams(-1, -2));
         parent.addView(status, new LinearLayout.LayoutParams(-1, -2));
-        final Runnable[] loadOnline=new Runnable[1];
-        final boolean[] loaded={false};
+        final Runnable[] loadOnline = new Runnable[1];
+        final boolean[] loaded = {false};
         final Runnable renderDay =
                 new Runnable() {
                     @Override
                     public void run() {
                         dayRow.removeAllViews();
                         if (!series.valid()) return;
-                        progress.setText(series.state()+"  ·  长按编辑");
-                        status.setVisibility(selectedWeekday==0?View.GONE:View.VISIBLE);
+                        progress.setText(series.state() + "  ·  长按编辑");
+                        status.setVisibility(selectedWeekday == 0 ? View.GONE : View.VISIBLE);
                         for (int d = 0; d <= 7; d++) {
                             final int dayNum = d;
                             boolean sel = (d == selectedWeekday);
                             TextView pill =
                                     a.text(
-                                            d==0?"我的追剧":dayLabels[d - 1],
+                                            d == 0 ? "我的追剧" : dayLabels[d - 1],
                                             12.5f,
                                             sel ? p.accent : p.textSecondary);
                             pill.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
@@ -1191,7 +1252,7 @@ final class MobileLibraryPage {
                             pill.setOnClickListener(
                                     v -> {
                                         selectedWeekday = dayNum;
-                                        if (dayNum!=0 && !loaded[0]) loadOnline[0].run();
+                                        if (dayNum != 0 && !loaded[0]) loadOnline[0].run();
                                         run();
                                     });
                             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -1203,13 +1264,20 @@ final class MobileLibraryPage {
                         LinearLayout groupCard = createGroupedListCard(a, p);
                         int shown = 0;
                         List<TrackingRatingService.CalendarEntry> all = new java.util.ArrayList<>();
-                        Map<String,Entry> personal=new LinkedHashMap<>();
-                        for (Entry e:series.store.list()) if (e.on(selectedWeekday)) {
-                            personal.put(e.title,e);
-                            all.add(new TrackingRatingService.CalendarEntry(selectedWeekday, e.title,
-                                    e.when()+" · "+series.status(e),series.artwork(e),0,"我的追剧"));
-                        }
-                        if (selectedWeekday!=0) all.addAll(entries);
+                        Map<String, Entry> personal = new LinkedHashMap<>();
+                        for (Entry e : series.store.list())
+                            if (e.on(selectedWeekday)) {
+                                personal.put(e.title, e);
+                                all.add(
+                                        new TrackingRatingService.CalendarEntry(
+                                                selectedWeekday,
+                                                e.title,
+                                                e.when() + " · " + series.status(e),
+                                                series.artwork(e),
+                                                0,
+                                                "我的追剧"));
+                            }
+                        if (selectedWeekday != 0) all.addAll(entries);
                         for (final TrackingRatingService.CalendarEntry ce : all) {
                             if (ce.weekday != selectedWeekday) continue;
                             if (shown > 0) addInsetDivider(a, groupCard, p, 74);
@@ -1219,14 +1287,18 @@ final class MobileLibraryPage {
                             row.setGravity(Gravity.CENTER_VERTICAL);
                             row.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
                             MobileSectionGroup.bindPressHighlight(row, p.bgPressed);
-                            Entry local="我的追剧".equals(ce.sourceBadge)?personal.get(ce.title):null;
-                            if (local!=null) {
+                            Entry local =
+                                    "我的追剧".equals(ce.sourceBadge) ? personal.get(ce.title) : null;
+                            if (local != null) {
                                 row.setOnClickListener(v -> series.open(local));
-                                row.setOnLongClickListener(v -> {
-                                    editSchedule(a,series,local,null,null,this);
-                                    return true;
-                                });
-                            } else row.setOnClickListener(v -> MobileRootShell.openSearch(a, ce.title));
+                                row.setOnLongClickListener(
+                                        v -> {
+                                            editSchedule(a, series, local, null, null, this);
+                                            return true;
+                                        });
+                            } else
+                                row.setOnClickListener(
+                                        v -> MobileRootShell.openSearch(a, ce.title));
                             ImageView pic = new ImageView(a);
                             pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
                             pic.setBackground(MobileTheme.subtleBg(a, 10));
@@ -1237,12 +1309,21 @@ final class MobileLibraryPage {
                             LinearLayout.LayoutParams pLp =
                                     new LinearLayout.LayoutParams(a.dp(50), a.dp(70));
                             pLp.rightMargin = a.dp(12);
-                            if (ce.posterUrl!=null && !ce.posterUrl.isEmpty()) row.addView(pic,pLp);
+                            if (ce.posterUrl != null && !ce.posterUrl.isEmpty())
+                                row.addView(pic, pLp);
                             else {
-                                TextView initial=a.text(ce.title.isEmpty()?"剧":ce.title.substring(0,ce.title.offsetByCodePoints(0,1)),22,p.accent);
+                                TextView initial =
+                                        a.text(
+                                                ce.title.isEmpty()
+                                                        ? "剧"
+                                                        : ce.title.substring(
+                                                                0,
+                                                                ce.title.offsetByCodePoints(0, 1)),
+                                                22,
+                                                p.accent);
                                 initial.setGravity(Gravity.CENTER);
-                                initial.setBackground(a.bg(p.accentSoft,10));
-                                row.addView(initial,pLp);
+                                initial.setBackground(a.bg(p.accentSoft, 10));
+                                row.addView(initial, pLp);
                             }
 
                             LinearLayout info = a.vertical();
@@ -1266,7 +1347,11 @@ final class MobileLibraryPage {
                             info.addView(sub);
                             row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
 
-                            TextView searchTag = a.text(local!=null && series.canPlay(local)?"播放":"搜源", 12f, p.textSecondary);
+                            TextView searchTag =
+                                    a.text(
+                                            local != null && series.canPlay(local) ? "播放" : "搜源",
+                                            12f,
+                                            p.textSecondary);
                             LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-2, -2);
                             stLp.leftMargin = a.dp(8);
                             stLp.rightMargin = a.dp(4);
@@ -1285,7 +1370,7 @@ final class MobileLibraryPage {
                                     itemsBox,
                                     MobileIcons.IC_STAR,
                                     p.accent,
-                                    selectedWeekday==0?"还没有在追的剧":"当天暂无追剧排期",
+                                    selectedWeekday == 0 ? "还没有在追的剧" : "当天暂无追剧排期",
                                     "可以添加自己追的剧，或切换星期查看放送安排",
                                     null,
                                     null);
@@ -1294,17 +1379,21 @@ final class MobileLibraryPage {
                         }
                     }
                 };
-        add.setOnClickListener(v -> editSchedule(a,series,null,null,null,renderDay));
-        check.setOnClickListener(v -> series.refresh(true,renderDay));
-        series.offerLegacyImport(parent,renderDay);
-        series.refresh(false,renderDay);
-        toolbar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-            public void onViewAttachedToWindow(View v){}
-            public void onViewDetachedFromWindow(View v){series.cancel();}
-        });
+        add.setOnClickListener(v -> editSchedule(a, series, null, null, null, renderDay));
+        check.setOnClickListener(v -> series.refresh(true, renderDay));
+        series.offerLegacyImport(parent, renderDay);
+        series.refresh(false, renderDay);
+        toolbar.addOnAttachStateChangeListener(
+                new View.OnAttachStateChangeListener() {
+                    public void onViewAttachedToWindow(View v) {}
+
+                    public void onViewDetachedFromWindow(View v) {
+                        series.cancel();
+                    }
+                });
         loadOnline[0] =
                 () -> {
-                    loaded[0]=true;
+                    loaded[0] = true;
                     status.setText("正在获取本周放送排期…");
                     status.setEnabled(false);
                     TrackingRatingService.fetchFollowCalendarAsync(
@@ -1320,125 +1409,165 @@ final class MobileLibraryPage {
                             });
                 };
         status.setOnClickListener(v -> loadOnline[0].run());
-        if (selectedWeekday!=0) loadOnline[0].run();
+        if (selectedWeekday != 0) loadOnline[0].run();
     }
 
-    static void editSchedule(MainActivity a, MobileSeries series, Entry existing,
-            Cms.Site site, Cms.Video video, Runnable refresh) {
+    static void editSchedule(
+            MainActivity a,
+            MobileSeries series,
+            Entry existing,
+            Cms.Site site,
+            Cms.Video video,
+            Runnable refresh) {
         if (!series.valid()) return;
-        MobileTheme.Palette p=MobileTheme.of(a);
-        LinearLayout fields=a.vertical();
+        MobileTheme.Palette p = MobileTheme.of(a);
+        LinearLayout fields = a.vertical();
         fields.setPadding(0, a.dp(10), 0, a.dp(16));
         MobileBottomSheet.SheetHandle[] sheet = new MobileBottomSheet.SheetHandle[1];
         android.widget.EditText title = new android.widget.EditText(a);
         TextView titleError = a.text("请输入剧名", 13, p.danger);
         titleError.setVisibility(View.GONE);
-        if (video==null) {
+        if (video == null) {
             title.setSingleLine(true);
             title.setTextColor(p.textPrimary);
             title.setHintTextColor(p.textSecondary);
             title.setHint("输入剧名或选择收藏");
-            List<String> favorites=new ArrayList<>();
-            for (Favorites.Entry f:Favorites.read(a.prefs.getString(Prefs.FAVORITES,"[]"))) favorites.add(f.title);
+            List<String> favorites = new ArrayList<>();
+            for (Favorites.Entry f : Favorites.read(a.prefs.getString(Prefs.FAVORITES, "[]")))
+                favorites.add(f.title);
             title.setText(existing == null ? "" : existing.title);
             title.setBackgroundTintList(android.content.res.ColorStateList.valueOf(p.accent));
             title.setMinimumHeight(a.dp(48));
             fields.addView(title, new LinearLayout.LayoutParams(-1, -2));
             fields.addView(titleError);
-            title.addTextChangedListener(new android.text.TextWatcher() {
-                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    if (s.length() > 0) titleError.setVisibility(View.GONE);
-                }
-                public void afterTextChanged(android.text.Editable s) {}
-            });
+            title.addTextChangedListener(
+                    new android.text.TextWatcher() {
+                        public void beforeTextChanged(
+                                CharSequence s, int start, int count, int after) {}
+
+                        public void onTextChanged(
+                                CharSequence s, int start, int before, int count) {
+                            if (s.length() > 0) titleError.setVisibility(View.GONE);
+                        }
+
+                        public void afterTextChanged(android.text.Editable s) {}
+                    });
             if (!favorites.isEmpty()) {
                 TextView pick = a.text("从收藏选择", 14, p.accent);
                 pick.setGravity(Gravity.CENTER);
-                pick.setOnClickListener(v -> {
-                    if (!series.valid() || !sheet[0].isActive()) return;
-                    String query = title.getText().toString().trim();
-                    if (existing != null && query.equals(existing.title)) query = "";
-                    List<String> matches = new ArrayList<>();
-                    for (String name : favorites) {
-                        if (name != null && name.contains(query)) matches.add(name);
-                    }
-                    String[] names = (matches.isEmpty() ? favorites : matches).toArray(new String[0]);
-                    new MobileWebsiteDialog(a).setTitle("从收藏选择")
-                            .setItems(names, (d, i) -> {
-                                if (!series.valid() || !sheet[0].isActive()) return;
-                                title.setText(names[i]);
-                                title.setSelection(title.length());
-                            }).setNegativeButton("取消", null).show();
-                });
+                pick.setOnClickListener(
+                        v -> {
+                            if (!series.valid() || !sheet[0].isActive()) return;
+                            String query = title.getText().toString().trim();
+                            if (existing != null && query.equals(existing.title)) query = "";
+                            List<String> matches = new ArrayList<>();
+                            for (String name : favorites) {
+                                if (name != null && name.contains(query)) matches.add(name);
+                            }
+                            String[] names =
+                                    (matches.isEmpty() ? favorites : matches)
+                                            .toArray(new String[0]);
+                            new MobileWebsiteDialog(a)
+                                    .setTitle("从收藏选择")
+                                    .setItems(
+                                            names,
+                                            (d, i) -> {
+                                                if (!series.valid() || !sheet[0].isActive()) return;
+                                                title.setText(names[i]);
+                                                title.setSelection(title.length());
+                                            })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        });
                 pick.setMinimumHeight(a.dp(48));
                 fields.addView(pick, new LinearLayout.LayoutParams(-1, -2));
             }
         }
-        String summary=video==null?"长按片单可编辑，播放时可关联片源":"《"+video.title+"》";
-        fields.addView(a.text(summary,15,p.textPrimary));
-        TextView hint=a.text("每周更新日可多选，留空则只加入片单",13,p.textSecondary);
-        hint.setPadding(0,a.dp(8),0,a.dp(12));
+        String summary = video == null ? "长按片单可编辑，播放时可关联片源" : "《" + video.title + "》";
+        fields.addView(a.text(summary, 15, p.textPrimary));
+        TextView hint = a.text("每周更新日可多选，留空则只加入片单", 13, p.textSecondary);
+        hint.setPadding(0, a.dp(8), 0, a.dp(12));
         fields.addView(hint);
-        int[] mask={existing!=null?existing.days:video==null && selectedWeekday>0?1<<(selectedWeekday-1):0};
-        LinearLayout week=null;
-        for(int i=0;i<7;i++) {
-            if (i%4==0) {week=a.row();fields.addView(week,new LinearLayout.LayoutParams(-1,-2));}
-            int bit=1<<i;
-            TextView day=a.text(SeriesSchedule.DAYS[i],14,p.textPrimary);
-            day.setGravity(Gravity.CENTER);
-            Runnable render=()->{
-                boolean on=(mask[0]&bit)!=0;
-                day.setSelected(on);
-                day.setTextColor(on?p.accentOnFill:p.textPrimary);
-                day.setBackground(a.bg(on?p.accent:p.bgCanvas,11));
-            };
-            render.run();
-            day.setOnClickListener(v->{mask[0]^=bit;render.run();});
-            day.setMinimumHeight(a.dp(48));
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
-            lp.setMargins(a.dp(3),a.dp(3),a.dp(3),a.dp(3));
-            week.addView(day,lp);
-        }
-        week.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));
-        TextView save=a.text(existing==null?"加入追剧":"保存排期",15,p.accentOnFill);
-        save.setGravity(Gravity.CENTER);
-        save.setBackground(a.bg(p.accent,14));
-        save.setOnClickListener(v->{
-            if (!sheet[0].isActive()) return;
-            String name=video==null?title.getText().toString().trim():video.title.trim();
-            if (name.isEmpty()) {
-                if (video == null) {
-                    titleError.setVisibility(View.VISIBLE);
-                    title.requestFocus();
-                } else a.toast("缺少剧名");
-                return;
+        int[] mask = {
+            existing != null
+                    ? existing.days
+                    : video == null && selectedWeekday > 0 ? 1 << (selectedWeekday - 1) : 0
+        };
+        LinearLayout week = null;
+        for (int i = 0; i < 7; i++) {
+            if (i % 4 == 0) {
+                week = a.row();
+                fields.addView(week, new LinearLayout.LayoutParams(-1, -2));
             }
-            if (!series.save(existing,name,mask[0],site,video)) return;
-            sheet[0].dismiss();
-            if (video==null) selectedWeekday=0;
-            refresh.run();
-        });
-        a.gap(fields,14);
-        save.setMinimumHeight(a.dp(48));
-        fields.addView(save,new LinearLayout.LayoutParams(-1,-2));
-        if (existing!=null) {
-            TextView remove=a.text("取消追剧",14,p.danger);
-            remove.setGravity(Gravity.CENTER);
-            remove.setOnClickListener(v -> {
-                if (!series.valid() || !sheet[0].isActive()) return;
-                MobileBottomSheet.showConfirm(a, "取消追剧？", "将《" + existing.title + "》移出追剧片单。",
-                        "取消追剧", true, () -> {
-                            if (!series.valid() || !sheet[0].isActive()) return;
-                            series.remove(existing);
-                            sheet[0].dismiss();
-                            refresh.run();
-                        });
-            });
-            remove.setMinimumHeight(a.dp(48));
-            fields.addView(remove,new LinearLayout.LayoutParams(-1,-2));
+            int bit = 1 << i;
+            TextView day = a.text(SeriesSchedule.DAYS[i], 14, p.textPrimary);
+            day.setGravity(Gravity.CENTER);
+            Runnable render =
+                    () -> {
+                        boolean on = (mask[0] & bit) != 0;
+                        day.setSelected(on);
+                        day.setTextColor(on ? p.accentOnFill : p.textPrimary);
+                        day.setBackground(a.bg(on ? p.accent : p.bgCanvas, 11));
+                    };
+            render.run();
+            day.setOnClickListener(
+                    v -> {
+                        mask[0] ^= bit;
+                        render.run();
+                    });
+            day.setMinimumHeight(a.dp(48));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.setMargins(a.dp(3), a.dp(3), a.dp(3), a.dp(3));
+            week.addView(day, lp);
         }
-        sheet[0] = MobileBottomSheet.showHandle(a, existing == null ? "加入追剧" : "管理追剧",
-                null, null, null, fields, true);
+        week.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView save = a.text(existing == null ? "加入追剧" : "保存排期", 15, p.accentOnFill);
+        save.setGravity(Gravity.CENTER);
+        save.setBackground(a.bg(p.accent, 14));
+        save.setOnClickListener(
+                v -> {
+                    if (!sheet[0].isActive()) return;
+                    String name =
+                            video == null ? title.getText().toString().trim() : video.title.trim();
+                    if (name.isEmpty()) {
+                        if (video == null) {
+                            titleError.setVisibility(View.VISIBLE);
+                            title.requestFocus();
+                        } else a.toast("缺少剧名");
+                        return;
+                    }
+                    if (!series.save(existing, name, mask[0], site, video)) return;
+                    sheet[0].dismiss();
+                    if (video == null) selectedWeekday = 0;
+                    refresh.run();
+                });
+        a.gap(fields, 14);
+        save.setMinimumHeight(a.dp(48));
+        fields.addView(save, new LinearLayout.LayoutParams(-1, -2));
+        if (existing != null) {
+            TextView remove = a.text("取消追剧", 14, p.danger);
+            remove.setGravity(Gravity.CENTER);
+            remove.setOnClickListener(
+                    v -> {
+                        if (!series.valid() || !sheet[0].isActive()) return;
+                        MobileBottomSheet.showConfirm(
+                                a,
+                                "取消追剧？",
+                                "将《" + existing.title + "》移出追剧片单。",
+                                "取消追剧",
+                                true,
+                                () -> {
+                                    if (!series.valid() || !sheet[0].isActive()) return;
+                                    series.remove(existing);
+                                    sheet[0].dismiss();
+                                    refresh.run();
+                                });
+                    });
+            remove.setMinimumHeight(a.dp(48));
+            fields.addView(remove, new LinearLayout.LayoutParams(-1, -2));
+        }
+        sheet[0] =
+                MobileBottomSheet.showHandle(
+                        a, existing == null ? "加入追剧" : "管理追剧", null, null, null, fields, true);
     }
 }

@@ -79,19 +79,29 @@ public final class R6NavLiveChecks {
     private static void testNavConfigAndHomeDock() throws Exception {
         List<TvNavConfig.Module> defs = TvNavConfig.defaultModules();
         check(defs.size() == 10, "TvNavConfig.defaultModules includes push and sources");
-        check(TvNavConfig.isDefault(defs)
+        check(
+                TvNavConfig.isDefault(defs)
                         && TvNavConfig.visibleModules(defs).size() == 9
-                        && !TvNavConfig.keysOf(TvNavConfig.visibleModules(defs)).contains("nav-accounts"),
+                        && !TvNavConfig.keysOf(TvNavConfig.visibleModules(defs))
+                                .contains("nav-accounts"),
                 "Home hides only the cloud tab by default");
         List<TvNavConfig.Module> enabled = TvNavConfig.setVisible(defs, "nav-accounts", true);
-        check(!TvNavConfig.isDefault(enabled)
-                        && TvNavConfig.visibleModules(TvNavConfig.parseJson(
-                                TvNavConfig.toJson(enabled))).size() == 10,
+        check(
+                !TvNavConfig.isDefault(enabled)
+                        && TvNavConfig.visibleModules(
+                                                TvNavConfig.parseJson(TvNavConfig.toJson(enabled)))
+                                        .size()
+                                == 10,
                 "Explicitly showing cloud is a saved choice");
-        check(TvNavConfig.visibleModules(TvNavConfig.parseJson(
-                "[{\"key\":\"nav-accounts\"}]")).size() == 9
-                && TvNavConfig.visibleModules(TvNavConfig.parseJson(
-                "[{\"key\":\"nav-accounts\",\"visible\":true}]")).size() == 10,
+        check(
+                TvNavConfig.visibleModules(TvNavConfig.parseJson("[{\"key\":\"nav-accounts\"}]"))
+                                        .size()
+                                == 9
+                        && TvNavConfig.visibleModules(
+                                                TvNavConfig.parseJson(
+                                                        "[{\"key\":\"nav-accounts\",\"visible\":true}]"))
+                                        .size()
+                                == 10,
                 "Legacy order-only data uses new defaults, explicit visibility survives");
         boolean hasSources = false;
         for (TvNavConfig.Module m : defs) {
@@ -114,16 +124,23 @@ public final class R6NavLiveChecks {
                 "TvNavConfig roundtrips custom order and nav-sources rename");
 
         List<TvNavConfig.Module> hidden = roundtrip;
-        for (TvNavConfig.Module m : roundtrip) hidden = TvNavConfig.setVisible(hidden, m.key, false);
+        for (TvNavConfig.Module m : roundtrip)
+            hidden = TvNavConfig.setVisible(hidden, m.key, false);
         hidden = TvNavConfig.parseJson(TvNavConfig.toJson(hidden));
         List<TvNavConfig.Module> fixed = TvNavConfig.visibleModules(hidden);
-        check(fixed.size() == 2 && "nav-home".equals(fixed.get(0).key)
+        check(
+                fixed.size() == 2
+                        && "nav-home".equals(fixed.get(0).key)
                         && "nav-settings".equals(fixed.get(1).key)
                         && TvNavConfig.tabPreview(hidden).contains("2/10")
                         && !TvNavConfig.tabPreview(hidden).contains("换片源"),
                 "Only Home and Settings stay fixed when optional tabs are hidden");
-        check(TvNavConfig.toJson(TvNavConfig.showAll(hidden)).equals(
-                        TvNavConfig.toJson(TvNavConfig.setVisible(roundtrip, "nav-accounts", true)))
+        check(
+                TvNavConfig.toJson(TvNavConfig.showAll(hidden))
+                                .equals(
+                                        TvNavConfig.toJson(
+                                                TvNavConfig.setVisible(
+                                                        roundtrip, "nav-accounts", true)))
                         && TvNavConfig.visibleModules(TvNavConfig.showAll(hidden)).size() == 10
                         && TvNavConfig.tabPreview(TvNavConfig.showAll(hidden)).contains("换片源"),
                 "Show all preserves custom names and order");

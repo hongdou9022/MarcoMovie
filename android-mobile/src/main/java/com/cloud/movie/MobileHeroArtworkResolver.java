@@ -28,7 +28,8 @@ final class MobileHeroArtworkResolver {
     static final int MEMORY_CACHE_MAX_BYTES = 24 * 1024 * 1024;
     static final int MEMORY_CACHE_LOW_RAM_BYTES = 4 * 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 14 * 1024 * 1024;
-    private static final int MAX_PIXELS_STANDARD = 4_608_000; // crisp 2.5K+ for tablets without halving
+    private static final int MAX_PIXELS_STANDARD =
+            4_608_000; // crisp 2.5K+ for tablets without halving
     private static final int MAX_PIXELS_LOW_RAM = 921_600;
     private static final long MAX_TRANSIENT_DECODE_PIXELS = 16_777_216L;
     private static final float LANDSCAPE_RATIO_THRESHOLD = 1.15f;
@@ -732,8 +733,7 @@ final class MobileHeroArtworkResolver {
         for (int i = 0; i < Math.min(10, results.length()); i++) {
             JSONObject item = results.optJSONObject(i);
             if (item == null) continue;
-            String mt =
-                    MobileClearLogoAudit.normalizeMediaType(item.optString("media_type", ""));
+            String mt = MobileClearLogoAudit.normalizeMediaType(item.optString("media_type", ""));
             if (mt.isEmpty()) {
                 if (item.has("first_air_date") || item.has("name")) mt = "tv";
                 else if (item.has("release_date") || item.has("title")) mt = "movie";
@@ -753,13 +753,7 @@ final class MobileHeroArtworkResolver {
             String candYear = candDate.length() >= 4 ? candDate.substring(0, 4) : "";
             int score =
                     MobileClearLogoAudit.scoreTmdbWorkMatch(
-                            req.title,
-                            req.year,
-                            req.mediaType,
-                            candTitle,
-                            candOrig,
-                            candYear,
-                            mt);
+                            req.title, req.year, req.mediaType, candTitle, candOrig, candYear, mt);
             if (score > bestScore) {
                 bestScore = score;
                 best = item;

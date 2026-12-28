@@ -84,39 +84,48 @@ final class PlaybackControls {
     private final WatchStreamInfo watchStream = new WatchStreamInfo();
 
     private void watchQuality() {
-        org.json.JSONArray qualities=resolved==null || resolved.media==null ? null
-                : resolved.media.optJSONArray("qualities");
-        boolean tracks=a.player!=null && a.prepared && a.player.trackLabels(2).size()>1;
-        if (tracks || (qualities!=null && qualities.length()>1)) chooseLine();
+        org.json.JSONArray qualities =
+                resolved == null || resolved.media == null
+                        ? null
+                        : resolved.media.optJSONArray("qualities");
+        boolean tracks = a.player != null && a.prepared && a.player.trackLabels(2).size() > 1;
+        if (tracks || (qualities != null && qualities.length() > 1)) chooseLine();
         else showPlaybackDetails(null);
     }
 
     private void updateWatchHeader() {
-        if (!modernTv || site==null || "live".equals(site.key) || a.playerChrome==null) return;
-        if (!watchStream.update(a,site)) return;
+        if (!modernTv || site == null || "live".equals(site.key) || a.playerChrome == null) return;
+        if (!watchStream.update(a, site)) return;
         a.playerChrome.setWatchInfo(watchStream.summary);
-        Button source=buttons.get(TvPlayerToolbarOrder.KEY_LINES);
-        if (source!=null) {
-            source.setContentDescription("切换线路 "+watchStream.station);
+        Button source = buttons.get(TvPlayerToolbarOrder.KEY_LINES);
+        if (source != null) {
+            source.setContentDescription("切换线路 " + watchStream.station);
             source.invalidate();
         }
-        Button quality=buttons.get(TvPlayerToolbarOrder.KEY_QUALITY);
-        if (quality!=null) {
-            quality.setContentDescription("画质与播放详情 "+watchStream.resolution);
+        Button quality = buttons.get(TvPlayerToolbarOrder.KEY_QUALITY);
+        if (quality != null) {
+            quality.setContentDescription("画质与播放详情 " + watchStream.resolution);
             quality.invalidate();
         }
     }
 
     private int watchButtonWidth(String key) {
         switch (key) {
-            case TvPlayerToolbarOrder.KEY_LINES: return 113;
-            case TvPlayerToolbarOrder.KEY_QUALITY: return 67;
-            case TvPlayerToolbarOrder.KEY_SPEED: return 57;
-            case TvPlayerToolbarOrder.KEY_EPISODES: return 68;
-            case TvPlayerToolbarOrder.KEY_PLAY_PAUSE: return 48;
-            default: return 43;
+            case TvPlayerToolbarOrder.KEY_LINES:
+                return 113;
+            case TvPlayerToolbarOrder.KEY_QUALITY:
+                return 67;
+            case TvPlayerToolbarOrder.KEY_SPEED:
+                return 57;
+            case TvPlayerToolbarOrder.KEY_EPISODES:
+                return 68;
+            case TvPlayerToolbarOrder.KEY_PLAY_PAUSE:
+                return 48;
+            default:
+                return 43;
         }
     }
+
     Button lastFocusedModernButton;
     String lastFocusedActionKey = "";
     private HorizontalScrollView classicDockScroller;
@@ -603,7 +612,7 @@ final class PlaybackControls {
     void recordUserSeek(int targetMs) {
         // Direct seeks supersede any completed remote burst after its final intent is saved.
         PlaybackController.flushSeekBatch(a);
-        ViewingLibrary.userSeek(a,targetMs);
+        ViewingLibrary.userSeek(a, targetMs);
         pendingUserSeek = true;
         updateSeekDisplay(targetMs);
     }
@@ -876,8 +885,8 @@ final class PlaybackControls {
         modernTv = a.isTvDevice() && a.prefs.getInt(Prefs.TV_PLAYER_STYLE, 0) == 0;
         site = s;
         video = v;
-        if (a.isTvDevice() && !a.privateMode && s!=null && !"live".equals(s.key))
-            new TvSeries(a).observed(s,v);
+        if (a.isTvDevice() && !a.privateMode && s != null && !"live".equals(s.key))
+            new TvSeries(a).observed(s, v);
         resolved = ep;
         danmuOwner =
                 a.activeDanmuContext != null
@@ -918,8 +927,9 @@ final class PlaybackControls {
         mountMediaOverlaysInZOrder(
                 a.playbackLayer, danmaku, new FrameLayout.LayoutParams(-1, -1), subtitle, caption);
         if (host.playerChrome != null) {
-            danmaku.viewport = new TvDanmuViewport(host.playerChrome.heading, host.playerChrome.dock,
-                    progress, subtitle);
+            danmaku.viewport =
+                    new TvDanmuViewport(
+                            host.playerChrome.heading, host.playerChrome.dock, progress, subtitle);
         }
         DanmuSettingsPanel.DanmuConfig initialDanmuCfg = playbackDanmuConfig();
         lastObservedDanmuServerSignature = danmuServerSignature(initialDanmuCfg);
@@ -1044,8 +1054,12 @@ final class PlaybackControls {
         timeline = new SeekBar(a);
         if (a.isTvDevice()) {
             TvHardwareCapability.Gate preview = TvHardwareCapability.probe(a).seekPreview;
-            seekPreviewPreference = new TvSeekPreviewPreference(
-                    a.prefs, this::setSeekPreviewEnabled, preview.supported, preview.marginal);
+            seekPreviewPreference =
+                    new TvSeekPreviewPreference(
+                            a.prefs,
+                            this::setSeekPreviewEnabled,
+                            preview.supported,
+                            preview.marginal);
         } else {
             seekPreviewPreference = null;
         }
@@ -1283,7 +1297,8 @@ final class PlaybackControls {
     private void populateTvToolbarButtons(
             LinearLayout row, String savedToolbarOrder, boolean live) {
         renderedTvToolbarOrder = savedToolbarOrder;
-        watchToolbar = modernTv && !live && TvPlayerToolbarOrder.isDefaultOrder(savedToolbarOrder,true);
+        watchToolbar =
+                modernTv && !live && TvPlayerToolbarOrder.isDefaultOrder(savedToolbarOrder, true);
         List<String> keys = TvPlayerToolbarOrder.resolveOrder(savedToolbarOrder, modernTv, live);
         for (String actionKey : keys) {
             addTvToolbarAction(row, actionKey, live);
@@ -1351,9 +1366,14 @@ final class PlaybackControls {
                         });
                 break;
             case TvPlayerToolbarOrder.KEY_PREV_EPISODE:
-                addModernIcon(row, "上一集", key, ICON_PREV, () -> {
-                    if (!step(-1)) a.toast("已经是第一集");
-                });
+                addModernIcon(
+                        row,
+                        "上一集",
+                        key,
+                        ICON_PREV,
+                        () -> {
+                            if (!step(-1)) a.toast("已经是第一集");
+                        });
                 break;
             case TvPlayerToolbarOrder.KEY_QUALITY:
                 addModernIcon(row, "画质", key, ICON_QUALITY, this::watchQuality);
@@ -1541,10 +1561,14 @@ final class PlaybackControls {
     }
 
     void showButtonTooltip(final Button anchor, final String key) {
-        if (watchToolbar && (TvPlayerToolbarOrder.KEY_PLAY_PAUSE.equals(key)
-                || TvPlayerToolbarOrder.KEY_NEXT_EPISODE.equals(key) || TvPlayerToolbarOrder.KEY_PREV_EPISODE.equals(key)
-                || TvPlayerToolbarOrder.KEY_SPEED.equals(key) || TvPlayerToolbarOrder.KEY_LINES.equals(key)
-                || TvPlayerToolbarOrder.KEY_QUALITY.equals(key) || TvPlayerToolbarOrder.KEY_EPISODES.equals(key))) {
+        if (watchToolbar
+                && (TvPlayerToolbarOrder.KEY_PLAY_PAUSE.equals(key)
+                        || TvPlayerToolbarOrder.KEY_NEXT_EPISODE.equals(key)
+                        || TvPlayerToolbarOrder.KEY_PREV_EPISODE.equals(key)
+                        || TvPlayerToolbarOrder.KEY_SPEED.equals(key)
+                        || TvPlayerToolbarOrder.KEY_LINES.equals(key)
+                        || TvPlayerToolbarOrder.KEY_QUALITY.equals(key)
+                        || TvPlayerToolbarOrder.KEY_EPISODES.equals(key))) {
             hideButtonTooltip(true);
             return;
         }
@@ -1925,7 +1949,10 @@ final class PlaybackControls {
         secBg.setColor(0x5affffff);
         secBg.setCornerRadius(barH * .5f);
         GradientDrawable progBg = new GradientDrawable();
-        progBg.setColor(a.playerChrome!=null && a.playerChrome.modernTv && !a.playerChrome.isLiveStream ? 0xff1496ff : 0xfff5f7fb);
+        progBg.setColor(
+                a.playerChrome != null && a.playerChrome.modernTv && !a.playerChrome.isLiveStream
+                        ? 0xff1496ff
+                        : 0xfff5f7fb);
         progBg.setCornerRadius(barH * .5f);
         Drawable[] layers =
                 new Drawable[] {
@@ -1991,9 +2018,9 @@ final class PlaybackControls {
 
     void focusPrimaryAction() {
         if (a.isTvDevice()) {
-            if (watchToolbar && lastFocusedModernButton==null) {
-                Button play=buttons.get(TvPlayerToolbarOrder.KEY_PLAY_PAUSE);
-                if (play!=null && play.requestFocus()) return;
+            if (watchToolbar && lastFocusedModernButton == null) {
+                Button play = buttons.get(TvPlayerToolbarOrder.KEY_PLAY_PAUSE);
+                if (play != null && play.requestFocus()) return;
             }
             if (lastFocusedModernButton != null
                     && lastFocusedModernButton.getVisibility() == View.VISIBLE) {
@@ -2144,7 +2171,7 @@ final class PlaybackControls {
                                 && a.activeLine.episodes.size() > 1);
         View prevFocused = a.getCurrentFocus();
         Button prevBtn = buttons.get(TvPlayerToolbarOrder.KEY_PREV_EPISODE);
-        if (prevBtn!=null) prevBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
+        if (prevBtn != null) prevBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
         Button nextBtn = buttons.get(TvPlayerToolbarOrder.KEY_NEXT_EPISODE);
         Button epBtn = buttons.get(TvPlayerToolbarOrder.KEY_EPISODES);
         Button linesBtn = buttons.get(TvPlayerToolbarOrder.KEY_LINES);
@@ -2156,10 +2183,8 @@ final class PlaybackControls {
         Button subBtn = buttons.get(TvPlayerToolbarOrder.KEY_SUBTITLES);
         Button audioBtn = buttons.get(TvPlayerToolbarOrder.KEY_AUDIO_TRACKS);
         Button epgBtn = buttons.get(TvPlayerToolbarOrder.KEY_EPG);
-        if (nextBtn!=null)
-            nextBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
-        if (epBtn!=null)
-            epBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
+        if (nextBtn != null) nextBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
+        if (epBtn != null) epBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
         if (linesBtn instanceof ModernIconButton)
             linesBtn.setVisibility(hasLinesCapability(live) ? View.VISIBLE : View.GONE);
         if (introBtn instanceof ModernIconButton)
@@ -2279,8 +2304,9 @@ final class PlaybackControls {
         }
         if (lastFocusedModernButton == null
                 || lastFocusedModernButton.getVisibility() != View.VISIBLE) {
-            Button primary=buttons.get(TvPlayerToolbarOrder.KEY_PLAY_PAUSE);
-            lastFocusedModernButton = watchToolbar && primary!=null && vis.contains(primary) ? primary : vis.get(0);
+            Button primary = buttons.get(TvPlayerToolbarOrder.KEY_PLAY_PAUSE);
+            lastFocusedModernButton =
+                    watchToolbar && primary != null && vis.contains(primary) ? primary : vis.get(0);
         }
         if (prevFocused instanceof ModernIconButton
                 && prevFocused.getVisibility() != View.VISIBLE) {
@@ -2412,9 +2438,9 @@ final class PlaybackControls {
                                 : new LinearLayout.LayoutParams(-2, d);
                 if (watchToolbar) {
                     if (TvPlayerToolbarOrder.KEY_LINES.equals(k)) {
-                        row.addView(new View(a), new LinearLayout.LayoutParams(0,1,1f));
+                        row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
                     }
-                    size.width=PlayerChrome.vp(a,watchButtonWidth(k));
+                    size.width = PlayerChrome.vp(a, watchButtonWidth(k));
                 }
                 int leftM = (modernTv && firstModern) ? 0 : mH;
                 size.setMargins(leftM, mV, mH, mV);
@@ -2440,7 +2466,8 @@ final class PlaybackControls {
                 classicDockScroller = hsv;
                 dockOverlay.addView(hsv, new LinearLayout.LayoutParams(-2, -2));
             } else {
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(watchToolbar ? -1 : -2, -2);
+                LinearLayout.LayoutParams rowLp =
+                        new LinearLayout.LayoutParams(watchToolbar ? -1 : -2, -2);
                 rowLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
                 dockOverlay.addView(row, rowLp);
             }
@@ -2483,8 +2510,17 @@ final class PlaybackControls {
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         int d = PlayerChrome.vp(a, 34);
-        final int radiusDp = watchToolbar ? Math.max(1,Math.round(PlayerChrome.vp(a,11)/a.getResources().getDisplayMetrics().density)) :
-                Math.max(12, Math.round((d * .5f) / a.getResources().getDisplayMetrics().density));
+        final int radiusDp =
+                watchToolbar
+                        ? Math.max(
+                                1,
+                                Math.round(
+                                        PlayerChrome.vp(a, 11)
+                                                / a.getResources().getDisplayMetrics().density))
+                        : Math.max(
+                                12,
+                                Math.round(
+                                        (d * .5f) / a.getResources().getDisplayMetrics().density));
         final int iconPadLeft = PlayerChrome.vp(a, 10);
         final int iconDrawDiam = PlayerChrome.vp(a, 18);
         final int pillPadLeft = iconPadLeft + iconDrawDiam + PlayerChrome.vp(a, 5);
@@ -2628,36 +2664,45 @@ final class PlaybackControls {
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
 
-            if (watchToolbar && (kind==ICON_LINES || kind==ICON_QUALITY || kind==ICON_SPEED || kind==ICON_EPISODES)) {
+            if (watchToolbar
+                    && (kind == ICON_LINES
+                            || kind == ICON_QUALITY
+                            || kind == ICON_SPEED
+                            || kind == ICON_EPISODES)) {
                 String value;
-                if (kind==ICON_LINES) value=(watchStream.station.isEmpty()?"换源":watchStream.station)+"  ›";
-                else if (kind==ICON_QUALITY) value=watchStream.resolution.isEmpty()?"画质":watchStream.resolution;
-                else if (kind==ICON_SPEED) value=effectivePlaybackSpeed()+"×";
-                else value="选集";
+                if (kind == ICON_LINES)
+                    value = (watchStream.station.isEmpty() ? "换源" : watchStream.station) + "  ›";
+                else if (kind == ICON_QUALITY)
+                    value = watchStream.resolution.isEmpty() ? "画质" : watchStream.resolution;
+                else if (kind == ICON_SPEED) value = effectivePlaybackSpeed() + "×";
+                else value = "选集";
                 p.setStyle(Paint.Style.FILL);
-                p.setTextSize(PlayerChrome.vp(a,15));
-                p.setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL));
+                p.setTextSize(PlayerChrome.vp(a, 15));
+                p.setTypeface(
+                        android.graphics.Typeface.create(
+                                "sans-serif-medium", android.graphics.Typeface.NORMAL));
                 p.setTextAlign(Paint.Align.CENTER);
-                float start=cx;
-                if (kind==ICON_EPISODES) {
-                    float cell=PlayerChrome.vp(a,5), gap=PlayerChrome.vp(a,3);
+                float start = cx;
+                if (kind == ICON_EPISODES) {
+                    float cell = PlayerChrome.vp(a, 5), gap = PlayerChrome.vp(a, 3);
                     p.setStyle(Paint.Style.STROKE);
-                    p.setStrokeWidth(Math.max(1f,PlayerChrome.modernUnit(a)*1.25f));
-                    for (int i=0;i<4;i++) {
-                        float left=cx-PlayerChrome.vp(a,24)+(i%2)*(cell+gap);
-                        float top=cy-cell-gap/2+(i/2)*(cell+gap);
-                        c.drawRoundRect(left,top,left+cell,top+cell,1f,1f,p);
+                    p.setStrokeWidth(Math.max(1f, PlayerChrome.modernUnit(a) * 1.25f));
+                    for (int i = 0; i < 4; i++) {
+                        float left = cx - PlayerChrome.vp(a, 24) + (i % 2) * (cell + gap);
+                        float top = cy - cell - gap / 2 + (i / 2) * (cell + gap);
+                        c.drawRoundRect(left, top, left + cell, top + cell, 1f, 1f, p);
                     }
                     p.setStyle(Paint.Style.FILL);
-                    start+=PlayerChrome.vp(a,9);
+                    start += PlayerChrome.vp(a, 9);
                 }
-                float space=w-PlayerChrome.vp(a,10);
-                if (p.measureText(value)>space) {
-                    int count=p.breakText(value,true,Math.max(1,space-p.measureText("…")),null);
-                    if (count>0 && Character.isHighSurrogate(value.charAt(count-1))) count--;
-                    value=value.substring(0,count)+"…";
+                float space = w - PlayerChrome.vp(a, 10);
+                if (p.measureText(value) > space) {
+                    int count =
+                            p.breakText(value, true, Math.max(1, space - p.measureText("…")), null);
+                    if (count > 0 && Character.isHighSurrogate(value.charAt(count - 1))) count--;
+                    value = value.substring(0, count) + "…";
                 }
-                c.drawText(value,start,cy-(p.ascent()+p.descent())/2,p);
+                c.drawText(value, start, cy - (p.ascent() + p.descent()) / 2, p);
                 return;
             }
             switch (kind) {
@@ -2682,7 +2727,10 @@ final class PlaybackControls {
                     break;
                 case ICON_PREV:
                 case ICON_NEXT:
-                    if (kind==ICON_PREV) { c.save(); c.scale(-1,1,cx,cy); }
+                    if (kind == ICON_PREV) {
+                        c.save();
+                        c.scale(-1, 1, cx, cy);
+                    }
                     p.setStyle(Paint.Style.FILL_AND_STROKE);
                     p.setStrokeWidth(Math.max(1.4f, r * .065f));
                     path.reset();
@@ -2694,7 +2742,7 @@ final class PlaybackControls {
                     p.setStyle(Paint.Style.FILL);
                     box.set(cx + r * .17f, cy - r * .27f, cx + r * .28f, cy + r * .27f);
                     c.drawRoundRect(box, r * .055f, r * .055f, p);
-                    if (kind==ICON_PREV) c.restore();
+                    if (kind == ICON_PREV) c.restore();
                     break;
                 case ICON_EPISODES:
                     {
@@ -2872,19 +2920,19 @@ final class PlaybackControls {
                     }
                 case ICON_DANMAKU:
                     if (watchToolbar) {
-                        boolean on=danmaku!=null && danmaku.enabled;
+                        boolean on = danmaku != null && danmaku.enabled;
                         p.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
-                        p.setStrokeWidth(r*.06f);
-                        box.set(cx-r*.42f,cy-r*.34f,cx+r*.42f,cy+r*.34f);
-                        c.drawRoundRect(box,r*.1f,r*.1f,p);
+                        p.setStrokeWidth(r * .06f);
+                        box.set(cx - r * .42f, cy - r * .34f, cx + r * .42f, cy + r * .34f);
+                        c.drawRoundRect(box, r * .1f, r * .1f, p);
                         p.setStyle(Paint.Style.FILL);
-                        p.setColor(on?cut:fg);
+                        p.setColor(on ? cut : fg);
                         p.setTextAlign(Paint.Align.CENTER);
-                        p.setTextSize(r*.53f);
-                        c.drawText("弹",cx,cy-(p.ascent()+p.descent())*.5f,p);
+                        p.setTextSize(r * .53f);
+                        c.drawText("弹", cx, cy - (p.ascent() + p.descent()) * .5f, p);
                         if (danmuStatus.isFailure()) {
                             p.setColor(0xffeb5361);
-                            c.drawCircle(cx+r*.39f,cy-r*.32f,r*.10f,p);
+                            c.drawCircle(cx + r * .39f, cy - r * .32f, r * .10f, p);
                         }
                         break;
                     }
@@ -2981,21 +3029,22 @@ final class PlaybackControls {
                 case ICON_MORE:
                     if (watchToolbar) {
                         p.setStyle(Paint.Style.STROKE);
-                        p.setStrokeWidth(r*.072f);
-                        c.drawCircle(cx,cy,r*.155f,p);
+                        p.setStrokeWidth(r * .072f);
+                        c.drawCircle(cx, cy, r * .155f, p);
                         path.reset();
-                        for (int i=0;i<32;i++) {
-                            double angle=Math.PI*2*i/32-Math.PI/8;
-                            float radius=r*(i%4==1 || i%4==2 ? .41f:.33f);
-                            float x=cx+(float)Math.cos(angle)*radius;
-                            float y=cy+(float)Math.sin(angle)*radius;
-                            if (i==0) path.moveTo(x,y); else path.lineTo(x,y);
+                        for (int i = 0; i < 32; i++) {
+                            double angle = Math.PI * 2 * i / 32 - Math.PI / 8;
+                            float radius = r * (i % 4 == 1 || i % 4 == 2 ? .41f : .33f);
+                            float x = cx + (float) Math.cos(angle) * radius;
+                            float y = cy + (float) Math.sin(angle) * radius;
+                            if (i == 0) path.moveTo(x, y);
+                            else path.lineTo(x, y);
                         }
                         path.close();
-                        c.drawPath(path,p);
+                        c.drawPath(path, p);
                         break;
                     }
-                    // Custom toolbars retain the original overflow glyph.
+                // Custom toolbars retain the original overflow glyph.
                 default:
                     {
                         p.setStyle(Paint.Style.FILL);
@@ -3421,8 +3470,8 @@ final class PlaybackControls {
     }
 
     private void editSeries() {
-        TvSeries series=new TvSeries(a);
-        TvSeriesPage.edit(a,series,series.followed(video),site,video,()->{});
+        TvSeries series = new TvSeries(a);
+        TvSeriesPage.edit(a, series, series.followed(video), site, video, () -> {});
     }
 
     void chooseEpisodes() {
@@ -3434,13 +3483,16 @@ final class PlaybackControls {
         Cms.Line line = video.lines.get(l);
         int total = line.episodes.size();
         int current = episodeIndex();
-        if (a.isTvDevice() && total==1 && !"live".equals(site.key)) {
+        if (a.isTvDevice() && total == 1 && !"live".equals(site.key)) {
             chooseLine();
             return;
         }
-        if (modernTv && total>0 && !"live".equals(site.key)
-                && TvHardwareCapability.isEffectiveEnabled(a,a.prefs,Prefs.TV_EPISODE_CARDS,true)) {
-            WatchEpisodePanel.open(this,line,current,this::restoreToolbarFocusAfterSubmenu);
+        if (modernTv
+                && total > 0
+                && !"live".equals(site.key)
+                && TvHardwareCapability.isEffectiveEnabled(
+                        a, a.prefs, Prefs.TV_EPISODE_CARDS, true)) {
+            WatchEpisodePanel.open(this, line, current, this::restoreToolbarFocusAfterSubmenu);
             return;
         }
         if (a.isTvDevice()
@@ -3945,7 +3997,8 @@ final class PlaybackControls {
         PlaybackController.finishAndFlushSeek(a);
         int position =
                 preserve && a.prepared && a.player != null
-                        ? displayPosition(a.player.getCurrentPosition()) : 0;
+                        ? displayPosition(a.player.getCurrentPosition())
+                        : 0;
         markSleepTimerInPlaceSwitch();
         if (a.activeLine != null && a.activeEpisode != null)
             a.changeEpisode(site, video, a.activeLine, a.activeEpisode, position);
@@ -4276,9 +4329,10 @@ final class PlaybackControls {
     }
 
     private void builtinFailed(boolean showFeedback) {
-        danmuStatus.markFailure(DanmuOwnership.SourceKind.BUILTIN,
-                new DanmuProvider.FailureInfo(DanmuProvider.FailureKind.NETWORK_ERROR,
-                        0, 0L, "弹幕源暂不可用"));
+        danmuStatus.markFailure(
+                DanmuOwnership.SourceKind.BUILTIN,
+                new DanmuProvider.FailureInfo(
+                        DanmuProvider.FailureKind.NETWORK_ERROR, 0, 0L, "弹幕源暂不可用"));
         if (showFeedback) a.toast("弹幕源暂不可用，可重试或手动选择其他来源");
         refreshDanmuBadgeIcon();
     }
@@ -4290,20 +4344,27 @@ final class PlaybackControls {
     }
 
     private boolean hasPersonalDanmuServer() {
-        return !DanmuSettingsPanel.loadConfig(a, true, danmuSeriesKey()).serverUrls.trim().isEmpty();
+        return !DanmuSettingsPanel.loadConfig(a, true, danmuSeriesKey())
+                .serverUrls
+                .trim()
+                .isEmpty();
     }
 
     private boolean compareDirectDanmu() {
         DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
-        if (localDanmuSelected || builtinBound() || !cfg.serverUrls.isEmpty() || !useBuiltin(cfg)
-                || danmaku.directWindowCount(currentDanmuWindow(cfg)) >= TvDanmuPlayback.DENSE_WINDOW) return false;
+        if (localDanmuSelected
+                || builtinBound()
+                || !cfg.serverUrls.isEmpty()
+                || !useBuiltin(cfg)
+                || danmaku.directWindowCount(currentDanmuWindow(cfg))
+                        >= TvDanmuPlayback.DENSE_WINDOW) return false;
         // Keep drawing the direct comments until a better exact match is ready.
         startBuiltinDanmu(cfg, false, true);
         return true;
     }
 
-    private void startBuiltinDanmu(DanmuSettingsPanel.DanmuConfig cfg, boolean showFeedback,
-                                   boolean compareDirect) {
+    private void startBuiltinDanmu(
+            DanmuSettingsPanel.DanmuConfig cfg, boolean showFeedback, boolean compareDirect) {
         final int session = ++danmuSessionSerial;
         final int serial = ++danmuLoadSerial;
         final DanmuOwnership.RequestContext owner = danmuOwner;
@@ -4316,72 +4377,106 @@ final class PlaybackControls {
         }
         lastObservedDanmuServerSignature = danmuServerSignature(cfg);
         long position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
-        danmuMatchToken = a.tvDanmu.attach(owner, site, video, a.activeLine, danmuEpisode(),
-                position, cfg.timeOffsetMs, (provider, best, failed) -> {
-                    if (session != danmuSessionSerial || serial != danmuLoadSerial
-                            || !isDanmuOwnerStillActive(owner)) return;
-                    danmuMatchToken = null;
-                    if (compareDirect) {
-                        DanmuSettingsPanel.DanmuConfig latest = playbackDanmuConfig();
-                        int window = currentDanmuWindow(latest);
-                        if (best == null || localDanmuSelected || builtinBound() || !danmakuLoaded
-                                || !shouldApplyAsyncMatchResult(cfg, latest)
-                                || !a.tvDanmu.richerThanDirect(window, danmaku.directWindowCount(window))) return;
-                        danmakuLoaded = false;
-                        danmuStatus.markLoading(kind);
-                    }
-                    if (best == null) {
-                        if (failed) builtinFailed(showFeedback);
-                        else {
-                            danmuStatus.markNoMatch();
-                            if (showFeedback) a.toast(builtinBound()
-                                    ? "本集绑定已失效，请重新手动选择" : "暂未匹配到本集，可手动搜索");
-                            refreshDanmuBadgeIcon();
-                        }
-                        return;
-                    }
-                    final String label = TvDanmuProvider.sourceName(best.sourceOrigin);
-                    final DanmuSegmentCache cache = new DanmuSegmentCache(provider);
-                    danmuSegmentCache = cache;
-                    activeDanmuCandidate = best;
-                    danmaku.attachSegmentCache(cache, new DanmakuView.SegmentEventListener() {
-                        private boolean active() {
-                            return session == danmuSessionSerial && serial == danmuLoadSerial
-                                    && danmuSegmentCache == cache && isDanmuOwnerStillActive(owner)
-                                    && builtinAvailable();
-                        }
-
-                        @Override public void onSessionReady(boolean segmented, int count) {
-                            // This source reports individual windows, never an episode total.
-                        }
-
-                        @Override public void onWindowReady(int window, int count) {
-                            a.ui.post(() -> {
-                                if (!active() || !cache.isCurrentWindow(window)) return;
-                                if (count > 0) {
-                                    DanmuOwnership.GLOBAL.markConfirmedDanmuMounted(owner);
-                                    danmuStatus.markLoaded(kind, -1, label, "");
-                                } else {
-                                    danmuStatus.markNoComments(kind, label, "");
+        danmuMatchToken =
+                a.tvDanmu.attach(
+                        owner,
+                        site,
+                        video,
+                        a.activeLine,
+                        danmuEpisode(),
+                        position,
+                        cfg.timeOffsetMs,
+                        (provider, best, failed) -> {
+                            if (session != danmuSessionSerial
+                                    || serial != danmuLoadSerial
+                                    || !isDanmuOwnerStillActive(owner)) return;
+                            danmuMatchToken = null;
+                            if (compareDirect) {
+                                DanmuSettingsPanel.DanmuConfig latest = playbackDanmuConfig();
+                                int window = currentDanmuWindow(latest);
+                                if (best == null
+                                        || localDanmuSelected
+                                        || builtinBound()
+                                        || !danmakuLoaded
+                                        || !shouldApplyAsyncMatchResult(cfg, latest)
+                                        || !a.tvDanmu.richerThanDirect(
+                                                window, danmaku.directWindowCount(window))) return;
+                                danmakuLoaded = false;
+                                danmuStatus.markLoading(kind);
+                            }
+                            if (best == null) {
+                                if (failed) builtinFailed(showFeedback);
+                                else {
+                                    danmuStatus.markNoMatch();
+                                    if (showFeedback)
+                                        a.toast(
+                                                builtinBound()
+                                                        ? "本集绑定已失效，请重新手动选择"
+                                                        : "暂未匹配到本集，可手动搜索");
+                                    refreshDanmuBadgeIcon();
                                 }
-                                refreshDanmuBadgeIcon();
-                            });
-                        }
+                                return;
+                            }
+                            final String label = TvDanmuProvider.sourceName(best.sourceOrigin);
+                            final DanmuSegmentCache cache = new DanmuSegmentCache(provider);
+                            danmuSegmentCache = cache;
+                            activeDanmuCandidate = best;
+                            danmaku.attachSegmentCache(
+                                    cache,
+                                    new DanmakuView.SegmentEventListener() {
+                                        private boolean active() {
+                                            return session == danmuSessionSerial
+                                                    && serial == danmuLoadSerial
+                                                    && danmuSegmentCache == cache
+                                                    && isDanmuOwnerStillActive(owner)
+                                                    && builtinAvailable();
+                                        }
 
-                        @Override public void onError(String stage, Throwable error, String message) {
-                            a.ui.post(() -> {
-                                if (active()) builtinFailed(false);
-                            });
-                        }
-                    });
-                    danmaku.enabled(true);
-                    cache.bindSession(best.boundEpisodeId);
-                    if (a.player != null && a.prepared) {
-                        danmaku.setPlaySpeed(a.player.getSpeed());
-                        cache.onPlaybackTick(a.player.getCurrentPosition(), a.player.isPlaying());
-                    }
-                    if (showFeedback) a.toast("本集弹幕已匹配 · " + label);
-                });
+                                        @Override
+                                        public void onSessionReady(boolean segmented, int count) {
+                                            // This source reports individual windows, never an
+                                            // episode total.
+                                        }
+
+                                        @Override
+                                        public void onWindowReady(int window, int count) {
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (!active()
+                                                                || !cache.isCurrentWindow(window))
+                                                            return;
+                                                        if (count > 0) {
+                                                            DanmuOwnership.GLOBAL
+                                                                    .markConfirmedDanmuMounted(
+                                                                            owner);
+                                                            danmuStatus.markLoaded(
+                                                                    kind, -1, label, "");
+                                                        } else {
+                                                            danmuStatus.markNoComments(
+                                                                    kind, label, "");
+                                                        }
+                                                        refreshDanmuBadgeIcon();
+                                                    });
+                                        }
+
+                                        @Override
+                                        public void onError(
+                                                String stage, Throwable error, String message) {
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (active()) builtinFailed(false);
+                                                    });
+                                        }
+                                    });
+                            danmaku.enabled(true);
+                            cache.bindSession(best.boundEpisodeId);
+                            if (a.player != null && a.prepared) {
+                                danmaku.setPlaySpeed(a.player.getSpeed());
+                                cache.onPlaybackTick(
+                                        a.player.getCurrentPosition(), a.player.isPlaying());
+                            }
+                            if (showFeedback) a.toast("本集弹幕已匹配 · " + label);
+                        });
         if (danmuMatchToken == null && !compareDirect) {
             danmuStatus.markNoMatch();
             if (showFeedback) a.toast("请手动输入节目名称搜索弹幕");
@@ -4703,12 +4798,15 @@ final class PlaybackControls {
         lastObservedDanmuServerSignature = nextSig;
         boolean active = danmuSegmentCache != null || danmuMatchToken != null;
         boolean builtin = useBuiltin(config);
-        if (builtin && active && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN) return;
+        if (builtin && active && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN)
+            return;
         if ((builtin && builtinBound()) || (hasPersonalDanmuServer() && !active)) {
             startSegmentedDanmuSession(config, false);
             return;
         }
-        if (!danmakuLoaded && !active && danmuStatus.state != DanmuOwnership.State.LOADING
+        if (!danmakuLoaded
+                && !active
+                && danmuStatus.state != DanmuOwnership.State.LOADING
                 && !collectResolvedDanmakuUrls().isEmpty()) {
             loadDanmakuCandidateChain(collectResolvedDanmakuUrls(), 0, false);
             return;
@@ -4883,7 +4981,8 @@ final class PlaybackControls {
     }
 
     private void refreshDanmuBadgeIcon() {
-        if (activeDialog != null) PlayerBubble.updateDanmuStatus(activeDialog, danmuStatus.statusHeadline());
+        if (activeDialog != null)
+            PlayerBubble.updateDanmuStatus(activeDialog, danmuStatus.statusHeadline());
         Button dmBtn = buttons.get(TvPlayerToolbarOrder.KEY_DANMAKU);
         if (dmBtn != null) dmBtn.invalidate();
     }
@@ -4924,7 +5023,8 @@ final class PlaybackControls {
                         epName,
                         epNum,
                         video != null && video.year != null && video.year.matches("[12][0-9]{3}")
-                                ? Integer.parseInt(video.year) : 0,
+                                ? Integer.parseInt(video.year)
+                                : 0,
                         (keyword, cand) -> {
                             if (!isDanmuOwnerStillActive(danmuOwner)) return;
                             if (builtin && !builtinAvailable()) return;
@@ -4946,9 +5046,12 @@ final class PlaybackControls {
                             if (activeDialog != d) return;
                             activeDialog = null;
                             dialogOpen = false;
-                            if (a.isFinishing() || a.isDestroyed() || !isDanmuOwnerStillActive(danmuOwner)) return;
+                            if (a.isFinishing()
+                                    || a.isDestroyed()
+                                    || !isDanmuOwnerStillActive(danmuOwner)) return;
                             a.scheduleHide();
-                            if (a.isTvDevice() && a.controlsVisible) restoreToolbarFocusAfterSubmenu();
+                            if (a.isTvDevice() && a.controlsVisible)
+                                restoreToolbarFocusAfterSubmenu();
                             if (!selectedRef[0] && onCancelBack != null) onCancelBack.run();
                         });
         if (dlg == null) return;
@@ -4996,13 +5099,16 @@ final class PlaybackControls {
 
     void danmaku(Runnable onCancelBack) {
         danmuStatus.episodeLabel = currentEpisodeDisplayLabel();
-        if (danmuSegmentCache != null && activeDanmuCandidate != null
+        if (danmuSegmentCache != null
+                && activeDanmuCandidate != null
                 && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN) {
             // A prefetched window can become current with no further network callback.
             int count = danmuSegmentCache.currentWindowCount();
             String provider = TvDanmuProvider.sourceName(activeDanmuCandidate.sourceOrigin);
-            if (count > 0) danmuStatus.markLoaded(DanmuOwnership.SourceKind.BUILTIN, -1, provider, "");
-            else if (count == 0) danmuStatus.markNoComments(DanmuOwnership.SourceKind.BUILTIN, provider, "");
+            if (count > 0)
+                danmuStatus.markLoaded(DanmuOwnership.SourceKind.BUILTIN, -1, provider, "");
+            else if (count == 0)
+                danmuStatus.markNoComments(DanmuOwnership.SourceKind.BUILTIN, provider, "");
         }
         String statusHeadline = danmuStatus.statusHeadline();
         DanmuSettingsPanel.DanmuConfig dmCur = playbackDanmuConfig();
@@ -5013,8 +5119,11 @@ final class PlaybackControls {
         rows.add(PlayerBubble.Row.item(0, currentlyShown ? "关闭弹幕…" : "开启弹幕…", currentlyShown));
         rows.add(PlayerBubble.Row.item(1, "重试本集弹幕", false));
         boolean hasBuiltin = builtinAvailable();
-        rows.add(PlayerBubble.Row.item(2, hasBuiltin && dmCur.serverUrls.isEmpty()
-                ? "手动搜索弹幕（内置平台）" : "手动搜索弹幕（自定义服务）", false));
+        rows.add(
+                PlayerBubble.Row.item(
+                        2,
+                        hasBuiltin && dmCur.serverUrls.isEmpty() ? "手动搜索弹幕（内置平台）" : "手动搜索弹幕（自定义服务）",
+                        false));
         rows.add(PlayerBubble.Row.item(3, "校正集数 / 更换匹配（本剧）", false));
         rows.add(PlayerBubble.Row.item(4, "导入本地弹幕文件（本集）", false));
         rows.add(
@@ -5026,8 +5135,7 @@ final class PlaybackControls {
                         "弹幕偏好（" + DanmuSettingsPanel.formatCompactStatus(dmCur) + " · 以后播放沿用）",
                         false));
 
-        if (builtinBound())
-            rows.add(PlayerBubble.Row.item(7, "解除本集内置弹幕绑定", false));
+        if (builtinBound()) rows.add(PlayerBubble.Row.item(7, "解除本集内置弹幕绑定", false));
         if (hasBuiltin && !dmCur.serverUrls.isEmpty())
             rows.add(PlayerBubble.Row.item(8, "手动搜索弹幕（内置平台）", false));
 
@@ -5084,7 +5192,9 @@ final class PlaybackControls {
                                 () -> {
                                     DanmuSettingsPanel.DanmuConfig refreshed =
                                             playbackDanmuConfig();
-                                    if (refreshed.enabled && (builtinAvailable() || !refreshed.serverUrls.isEmpty())) {
+                                    if (refreshed.enabled
+                                            && (builtinAvailable()
+                                                    || !refreshed.serverUrls.isEmpty())) {
                                         a.tvDanmu.cancel(danmuOwner);
                                         startSegmentedDanmuSession(refreshed, true);
                                     }
@@ -7512,7 +7622,7 @@ final class PlaybackControls {
             int tIdx = 0;
 
             // 1. 剧集与时间
-            if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+            if (a.activeLine != null && a.activeLine.episodes.size() > 1) {
                 final int tvPrevEpIdx = tIdx++;
                 epItems.add(
                         TvPlayerMoreSheet.Item.action(
@@ -7523,15 +7633,23 @@ final class PlaybackControls {
                                     if (!step(-1)) message("已经是第一集。", () -> more(tvPrevEpIdx));
                                 }));
             }
-            if (!a.privateMode && video!=null && video.title!=null && !"live".equals(site.key)) {
-                boolean following=new TvSeries(a).followed(video)!=null;
-                epItems.add(TvPlayerMoreSheet.Item.action(tIdx++,following?"管理追剧":"加入追剧",
-                        "每周排期与新集检查",this::editSeries));
+            if (!a.privateMode
+                    && video != null
+                    && video.title != null
+                    && !"live".equals(site.key)) {
+                boolean following = new TvSeries(a).followed(video) != null;
+                epItems.add(
+                        TvPlayerMoreSheet.Item.action(
+                                tIdx++,
+                                following ? "管理追剧" : "加入追剧",
+                                "每周排期与新集检查",
+                                this::editSeries));
             }
             TvPlayerMoreSheet.Item favoriteItem = null;
             if (favorite != null) {
-                favoriteItem = TvPlayerMoreSheet.Item.pendingAction(
-                        tIdx++, TvPlayerFavorite.LOADING, "请稍候", favorite);
+                favoriteItem =
+                        TvPlayerMoreSheet.Item.pendingAction(
+                                tIdx++, TvPlayerFavorite.LOADING, "请稍候", favorite);
                 epItems.add(favoriteItem);
             }
             final int tvRestartIdx = tIdx++;
@@ -7569,7 +7687,7 @@ final class PlaybackControls {
                             "以后播放沿用",
                             repeatLabels[repIdx],
                             () -> repeat(() -> more(tvRepeatIdx))));
-            if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+            if (a.activeLine != null && a.activeLine.episodes.size() > 1) {
                 final int tvAutoNextIdx = tIdx++;
                 epItems.add(
                         TvPlayerMoreSheet.Item.toggle(
@@ -7718,7 +7836,8 @@ final class PlaybackControls {
             final int tvSeekPrevIdx = tIdx++;
             TvHardwareCapability.Report moreHwReport = TvHardwareCapability.probe(a);
             TvHardwareCapability.Gate seekPrevGate = moreHwReport.seekPreview;
-            boolean seekPrevUnlocked = TvHardwareCapability.enforceGate(seekPrevGate, a.prefs, true);
+            boolean seekPrevUnlocked =
+                    TvHardwareCapability.enforceGate(seekPrevGate, a.prefs, true);
             if (!seekPrevUnlocked) {
                 uiItems.add(
                         TvPlayerMoreSheet.Item.disabledToggle(
@@ -7819,7 +7938,7 @@ final class PlaybackControls {
 
         // 1. 剧集与时间
         rows.add(PlayerBubble.Row.header("剧集与时间"));
-        if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+        if (a.activeLine != null && a.activeLine.episodes.size() > 1) {
             final int prevEpIdx = idx++;
             rows.add(PlayerBubble.Row.item(prevEpIdx, "上一集（本集）", false));
             actions.add(
@@ -7827,14 +7946,16 @@ final class PlaybackControls {
                         if (!step(-1)) message("已经是第一集。", () -> more(prevEpIdx));
                     });
         }
-        if (!a.privateMode && video!=null && video.title!=null && !"live".equals(site.key)) {
-            boolean following=new TvSeries(a).followed(video)!=null;
-            rows.add(PlayerBubble.Row.item(idx++,following?"管理追剧":"加入追剧",false));
+        if (!a.privateMode && video != null && video.title != null && !"live".equals(site.key)) {
+            boolean following = new TvSeries(a).followed(video) != null;
+            rows.add(PlayerBubble.Row.item(idx++, following ? "管理追剧" : "加入追剧", false));
             actions.add(this::editSeries);
         }
         final int favoriteRow = rows.size(), favoriteIndex = idx;
         if (favorite != null) {
-            rows.add(PlayerBubble.Row.itemWithKey(idx++, "favorite", TvPlayerFavorite.LOADING, false, false));
+            rows.add(
+                    PlayerBubble.Row.itemWithKey(
+                            idx++, "favorite", TvPlayerFavorite.LOADING, false, false));
             actions.add(favorite);
         }
         final int restartIdx = idx++;
@@ -7864,11 +7985,13 @@ final class PlaybackControls {
                         repeatIdx, "循环播放 · " + repeatLabels[repIdx] + "（以后播放沿用）", false));
         actions.add(() -> repeat(() -> more(repeatIdx)));
 
-        if (a.activeLine!=null && a.activeLine.episodes.size()>1) {
+        if (a.activeLine != null && a.activeLine.episodes.size() > 1) {
             final int autoNextIdx = idx++;
             rows.add(
                     PlayerBubble.Row.item(
-                            autoNextIdx, "自动下一集：" + (autoNext ? "开启" : "关闭") + "（以后播放沿用）", autoNext));
+                            autoNextIdx,
+                            "自动下一集：" + (autoNext ? "开启" : "关闭") + "（以后播放沿用）",
+                            autoNext));
             actions.add(
                     () -> {
                         boolean nextVal = !autoNext;
@@ -7985,14 +8108,21 @@ final class PlaybackControls {
                 initialFocusActionIndex >= 0 && initialFocusActionIndex < actions.size()
                         ? initialFocusActionIndex
                         : 0;
-        PlayerBubble.IntAction choose = i -> {
-            if (i >= 0 && i < actions.size()) actions.get(i).run();
-        };
+        PlayerBubble.IntAction choose =
+                i -> {
+                    if (i >= 0 && i < actions.size()) actions.get(i).run();
+                };
         showStructuredBubble("更多", "", rows, safeFocus, choose, "", true, null);
-        if (favorite != null) favorite.bind(activeDialog, (label, detail) -> {
-            rows.set(favoriteRow, PlayerBubble.Row.itemWithKey(favoriteIndex, "favorite", label, false, false));
-            updateStructuredBubble(activeDialog, "更多", "", rows, choose);
-        });
+        if (favorite != null)
+            favorite.bind(
+                    activeDialog,
+                    (label, detail) -> {
+                        rows.set(
+                                favoriteRow,
+                                PlayerBubble.Row.itemWithKey(
+                                        favoriteIndex, "favorite", label, false, false));
+                        updateStructuredBubble(activeDialog, "更多", "", rows, choose);
+                    });
     }
 
     void moreLiveSettings(int selected, Runnable onCancelBack) {
@@ -8126,7 +8256,7 @@ final class PlaybackControls {
 
     void updateLabels() {
         updateWatchHeader();
-        if (watchToolbar && buttons.get("speed")!=null) buttons.get("speed").invalidate();
+        if (watchToolbar && buttons.get("speed") != null) buttons.get("speed").invalidate();
         boolean classicPillTextChanged = false;
         float rate = effectivePlaybackSpeed();
         Button speedBtn = buttons.get("speed");
@@ -8244,10 +8374,13 @@ final class PlaybackControls {
         }
         DanmuSettingsPanel.DanmuConfig currentConfig = playbackDanmuConfig();
         if (currentConfig.enabled && hasPersonalDanmuServer()) return;
-        if (danmuSegmentCache != null && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN) {
+        if (danmuSegmentCache != null
+                && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN) {
             int window = currentDanmuWindow(currentConfig);
-            if (a.tvDanmu.dense(danmuOwner, window) || (danmuSegmentCache.isCurrentWindow(window)
-                    && danmuSegmentCache.currentWindowCount() >= TvDanmuPlayback.DENSE_WINDOW)) return;
+            if (a.tvDanmu.dense(danmuOwner, window)
+                    || (danmuSegmentCache.isCurrentWindow(window)
+                            && danmuSegmentCache.currentWindowCount()
+                                    >= TvDanmuPlayback.DENSE_WINDOW)) return;
         }
         String candidate = rawUrl.trim();
         if (candidate.startsWith("[") || candidate.startsWith("{")) {
@@ -8292,8 +8425,8 @@ final class PlaybackControls {
                             } else {
                                 danmuStatus.markNoComments(
                                         DanmuOwnership.SourceKind.PLUGIN_PUSH, "", "");
-                            DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
-                            if (useBuiltin(cfg)) startSegmentedDanmuSession(cfg, false);
+                                DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
+                                if (useBuiltin(cfg)) startSegmentedDanmuSession(cfg, false);
                             }
                         }
 
@@ -8311,8 +8444,9 @@ final class PlaybackControls {
                                             message));
                             if (!a.isLive() && !a.isCast()) {
                                 DanmuSettingsPanel.DanmuConfig dmCfg = playbackDanmuConfig();
-                                if (useBuiltin(dmCfg) || ((dmCfg.enabled || shouldAutoLoadBundledDanmaku())
-                                        && !dmCfg.serverUrls.isEmpty())) {
+                                if (useBuiltin(dmCfg)
+                                        || ((dmCfg.enabled || shouldAutoLoadBundledDanmaku())
+                                                && !dmCfg.serverUrls.isEmpty())) {
                                     startSegmentedDanmuSession(withEnabledDanmu(dmCfg), false);
                                 }
                             }
@@ -8389,8 +8523,9 @@ final class PlaybackControls {
             if (!a.isLive() && !a.isCast()) {
                 DanmuSettingsPanel.DanmuConfig dmCfg = playbackDanmuConfig();
                 danmaku.applyConfig(dmCfg);
-                if (useBuiltin(dmCfg) || ((dmCfg.enabled || shouldAutoLoadBundledDanmaku())
-                        && !dmCfg.serverUrls.isEmpty())) {
+                if (useBuiltin(dmCfg)
+                        || ((dmCfg.enabled || shouldAutoLoadBundledDanmaku())
+                                && !dmCfg.serverUrls.isEmpty())) {
                     startSegmentedDanmuSession(withEnabledDanmu(dmCfg), showUserError);
                     return;
                 }
@@ -8723,8 +8858,11 @@ final class PlaybackControls {
                 loadDanmakuCandidateChain(dmCandidates, 0, false);
             } else if (!danmakuLoaded && !a.isLive() && !a.isCast()) {
                 boolean hasSubDanmuServer = !collectSubscriptionDanmuServers().isEmpty();
-                if (useBuiltin(dmCfg) || (!dmCfg.serverUrls.isEmpty()
-                        && (dmCfg.enabled || (hasSubDanmuServer && shouldAutoLoadBundledDanmaku())))) {
+                if (useBuiltin(dmCfg)
+                        || (!dmCfg.serverUrls.isEmpty()
+                                && (dmCfg.enabled
+                                        || (hasSubDanmuServer
+                                                && shouldAutoLoadBundledDanmaku())))) {
                     startSegmentedDanmuSession(withEnabledDanmu(dmCfg), false);
                 }
             }

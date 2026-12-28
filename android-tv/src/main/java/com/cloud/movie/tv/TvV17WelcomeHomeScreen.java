@@ -128,7 +128,12 @@ final class TvV17WelcomeHomeScreen {
         a.gap(heroCard, 12);
 
         // Lead copy
-        String lead=CloudTvTvStation.of(a).name().isEmpty()?(a.cloudCatalogLabel.isEmpty()?"使用大会员账号登录后，已启用的线路将自动出现在首页。":a.cloudCatalogLabel):(a.cloudCatalogLabel.isEmpty()?"等待网站发布，或手动刷新。":a.cloudCatalogLabel);
+        String lead =
+                CloudTvTvStation.of(a).name().isEmpty()
+                        ? (a.cloudCatalogLabel.isEmpty()
+                                ? "使用大会员账号登录后，已启用的线路将自动出现在首页。"
+                                : a.cloudCatalogLabel)
+                        : (a.cloudCatalogLabel.isEmpty() ? "等待网站发布，或手动刷新。" : a.cloudCatalogLabel);
         TextView subtitle = a.text(lead, 14f, 0xb8ebebf5);
         subtitle.setLineSpacing(a.dp(5), 1f);
         heroCard.addView(subtitle);
@@ -140,10 +145,23 @@ final class TvV17WelcomeHomeScreen {
         primaryRow.setClipChildren(false);
         primaryRow.setClipToPadding(false);
 
-        final boolean signed=!CloudTvTvStation.of(a).name().isEmpty();
-        final View firstPrimary=buildActionPill(signed?"刷新网站订阅":"登录后获取订阅","primary",true,()->{if(signed)CloudTvTvReceiver.refresh(a,true);else CloudTvTvReceiver.show(a);});
-        addPill(primaryRow,firstPrimary,false);
-        if(signed)addPill(primaryRow,buildActionPill("账号与设备","welcome-account",false,()->CloudTvTvReceiver.show(a)),true);
+        final boolean signed = !CloudTvTvStation.of(a).name().isEmpty();
+        final View firstPrimary =
+                buildActionPill(
+                        signed ? "刷新网站订阅" : "登录后获取订阅",
+                        "primary",
+                        true,
+                        () -> {
+                            if (signed) CloudTvTvReceiver.refresh(a, true);
+                            else CloudTvTvReceiver.show(a);
+                        });
+        addPill(primaryRow, firstPrimary, false);
+        if (signed)
+            addPill(
+                    primaryRow,
+                    buildActionPill(
+                            "账号与设备", "welcome-account", false, () -> CloudTvTvReceiver.show(a)),
+                    true);
         heroCard.addView(primaryRow, new LinearLayout.LayoutParams(-1, -2));
         a.gap(heroCard, 12);
 

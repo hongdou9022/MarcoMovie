@@ -194,7 +194,8 @@ final class UpdateScreen {
         heroMetaSubtitle =
                 a.text(
                         (tv ? "Android TV 端" : "Android 手机端")
-                                + " · " + UpdatePolicy.channelLabel(updates.channel()),
+                                + " · "
+                                + UpdatePolicy.channelLabel(updates.channel()),
                         12.5f,
                         tv ? 0xff9ca3af : p.textSecondary);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
@@ -621,7 +622,6 @@ final class UpdateScreen {
             modeValueView.setText(
                     tv ? (modeName(updates.mode()) + "  ›") : modeName(updates.mode()));
         }
-
     }
 
     static CharSequence buildStyledNotes(String rawNotes) {
@@ -1047,9 +1047,10 @@ final class UpdateScreen {
                                     if (error instanceof UpdateManager.PackageStateUnavailable)
                                         updates.message = error.getMessage();
                                     else
-                                        updates.message = updates.ready()
-                                                ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
-                                                : "安装包校验失败，请重新下载";
+                                        updates.message =
+                                                updates.ready()
+                                                        ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
+                                                        : "安装包校验失败，请重新下载";
                                     refresh();
                                     a.notice("保存到本机下载目录失败：" + a.message(error));
                                 });
@@ -1171,8 +1172,10 @@ final class UpdateScreen {
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
-                                    updates.message = error instanceof UpdateManager.PackageStateUnavailable
-                                            ? error.getMessage() : "安装包校验失败，请重新下载";
+                                    updates.message =
+                                            error instanceof UpdateManager.PackageStateUnavailable
+                                                    ? error.getMessage()
+                                                    : "安装包校验失败，请重新下载";
                                     refresh();
                                 });
                     }

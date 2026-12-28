@@ -360,16 +360,16 @@ final class AlistAccounts {
                                                                     cfg -> {
                                                                         JSONObject siteJson =
                                                                                 toSiteJson(cfg);
-                                                                        MobilePersonalMedia.site(Cms
-                                                                                                .parseConfig(
-                                                                                                        new JSONObject()
+                                                                        MobilePersonalMedia.site(
+                                                                                Cms.parseConfig(
+                                                                                        new JSONObject()
+                                                                                                .put(
+                                                                                                        "sites",
+                                                                                                        new JSONArray()
                                                                                                                 .put(
-                                                                                                                        "sites",
-                                                                                                                        new JSONArray()
-                                                                                                                                .put(
-                                                                                                                                        siteJson))
-                                                                                                                .toString(),
-                                                                                                        ""));
+                                                                                                                        siteJson))
+                                                                                                .toString(),
+                                                                                        ""));
                                                                     },
                                                                     candidate,
                                                                     existing);
@@ -604,8 +604,18 @@ final class AlistAccounts {
     private static void openMountInApp(MainActivity a, AlistEngine.MountConfig mount) {
         if (a == null || mount == null) return;
         Cms.Site target;
-        try{target=MobilePersonalMedia.site(Cms.parseConfig(new JSONObject().put("sites",new JSONArray().put(toSiteJson(mount))).toString(),""));}
-        catch(Exception invalid){a.toast("无法打开个人媒体库");return;}
+        try {
+            target =
+                    MobilePersonalMedia.site(
+                            Cms.parseConfig(
+                                    new JSONObject()
+                                            .put("sites", new JSONArray().put(toSiteJson(mount)))
+                                            .toString(),
+                                    ""));
+        } catch (Exception invalid) {
+            a.toast("无法打开个人媒体库");
+            return;
+        }
         if (target != null) {
             final Cms.Site chosen = target;
             // Personal libraries never select or replace a website line.
@@ -623,7 +633,11 @@ final class AlistAccounts {
     }
 
     private static void removeMountFromActiveConfig(MainActivity a, AlistEngine.MountConfig mount) {
-        if (MobileWebsiteSources.websiteOnly() || a == null || mount == null || a.config == null || a.config.sites == null) return;
+        if (MobileWebsiteSources.websiteOnly()
+                || a == null
+                || mount == null
+                || a.config == null
+                || a.config.sites == null) return;
         boolean removed = false;
         for (Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
             Cms.Site s = it.next();

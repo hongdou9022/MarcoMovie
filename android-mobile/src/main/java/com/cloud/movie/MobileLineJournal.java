@@ -19,19 +19,29 @@ import org.json.JSONObject;
 /** Private, passive VOD observations. No probing, raw identifiers or cloud writes. */
 final class MobileLineJournal {
     private static final java.util.concurrent.ScheduledExecutorService IO =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "route-observations"); t.setDaemon(true); return t;
-            });
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "route-observations");
+                        t.setDaemon(true);
+                        return t;
+                    });
     private static final Map<MoviePlayer, Observation> sampled = new WeakHashMap<>();
 
     private static final class Observation {
         final String mark, network;
         int last = -1;
         boolean success, stall, discarded;
-        Observation(String mark, String network) { this.mark = mark; this.network = network; }
-        boolean duplicate(int outcome) {
-            return discarded || (outcome == 1 ? success && last != 0 : outcome == 2 ? stall : last == 0);
+
+        Observation(String mark, String network) {
+            this.mark = mark;
+            this.network = network;
         }
+
+        boolean duplicate(int outcome) {
+            return discarded
+                    || (outcome == 1 ? success && last != 0 : outcome == 2 ? stall : last == 0);
+        }
+
         void claim(int outcome) {
             last = outcome;
             if (outcome == 1) success = true;
@@ -40,7 +50,10 @@ final class MobileLineJournal {
     }
 
     // All disk writes, eviction scans, review and reset share one platform-owned queue.
-    static java.util.concurrent.Future<?> background(Runnable action) { return IO.submit(action); }
+    static java.util.concurrent.Future<?> background(Runnable action) {
+        return IO.submit(action);
+    }
+
     static void retryConnection(Runnable action, long delayMs) {
         IO.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
@@ -58,7 +71,8 @@ final class MobileLineJournal {
                     int count = android.provider.Settings.Global.getInt(resolver, "boot_count", -1);
                     if (count >= 0) return boot = "boot:" + count;
                 }
-            } catch (RuntimeException unavailable) { }
+            } catch (RuntimeException unavailable) {
+            }
             // Old/locked-down systems cannot prove a boot identity: use process-only buckets.
             return boot = "process:" + java.util.UUID.randomUUID();
         }
@@ -66,26 +80,36 @@ final class MobileLineJournal {
 
     interface Scope {
         String current();
+
         boolean verify(String net);
+
         boolean owns(String site);
     }
 
     private static volatile Scope scope;
     private static volatile Map<String, ?> routes = Collections.emptyMap();
 
-    static void attach(Scope value) { scope = value; }
+    static void attach(Scope value) {
+        scope = value;
+    }
 
     // getAll returns a copy. Only IO replaces it, including after eviction and manual reset.
-    static void publish(SharedPreferences p) { routes = p.getAll(); }
+    static void publish(SharedPreferences p) {
+        routes = p.getAll();
+    }
 
     static String network(MainActivity a) {
         Scope active = scope;
         if (active != null) return active.current();
         // Standalone callers without an Activity lifecycle have no connection observer.
         try {
-            return readNetwork((ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE),
-                    a.getContentResolver(), null);
-        } catch (RuntimeException unavailable) { return null; }
+            return readNetwork(
+                    (ConnectivityManager) a.getSystemService(Context.CONNECTIVITY_SERVICE),
+                    a.getContentResolver(),
+                    null);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     // Writer/review queues only. UI, search dispatch and scoring use the snapshot above.
@@ -101,24 +125,32 @@ final class MobileLineJournal {
     }
 
     // A handover between the separate Binder reads cannot yield a hybrid bucket.
-    static String readNetwork(ConnectivityManager m, android.content.ContentResolver resolver, Network announced) {
+    static String readNetwork(
+            ConnectivityManager m, android.content.ContentResolver resolver, Network announced) {
         try {
             if (m == null) return null;
             Network before = android.os.Build.VERSION.SDK_INT >= 23 ? m.getActiveNetwork() : null;
-            if (announced != null && (before == null || !announced.toString().equals(before.toString()))) return null;
+            if (announced != null
+                    && (before == null || !announced.toString().equals(before.toString())))
+                return null;
             NetworkInfo n = m.getActiveNetworkInfo();
             if (n == null || !n.isConnected()) return null;
             boolean metered = m.isActiveNetworkMetered();
             String connection;
             if (android.os.Build.VERSION.SDK_INT >= 23) {
                 Network active = m.getActiveNetwork();
-                if (before == null || active == null || !before.toString().equals(active.toString())) return null;
+                if (before == null
+                        || active == null
+                        || !before.toString().equals(active.toString())) return null;
                 connection = active.toString();
             } else {
                 connection = n.getExtraInfo();
-                if (connection == null || connection.isEmpty() || "<unknown ssid>".equals(connection)) return null;
+                if (connection == null
+                        || connection.isEmpty()
+                        || "<unknown ssid>".equals(connection)) return null;
             }
-            return LibraryWire.label(bootScope(resolver) + ":" + n.getType() + ":" + metered + ":" + connection);
+            return LibraryWire.label(
+                    bootScope(resolver) + ":" + n.getType() + ":" + metered + ":" + connection);
         } catch (Exception | LinkageError unavailable) {
             return null;
         }
@@ -127,8 +159,12 @@ final class MobileLineJournal {
     // CloudTV keys already include the account owner. Local observations work with
     // both library versions and when viewing-history sync is off.
     private static boolean eligible(MainActivity a, String site) {
-        return a != null && !a.privateMode && site != null && !site.isEmpty()
-                && !"live".equals(site) && !MobileDownloads.DOWNLOAD_SITE_KEY.equals(site)
+        return a != null
+                && !a.privateMode
+                && site != null
+                && !site.isEmpty()
+                && !"live".equals(site)
+                && !MobileDownloads.DOWNLOAD_SITE_KEY.equals(site)
                 && (scope == null || scope.owns(site));
     }
 
@@ -147,8 +183,8 @@ final class MobileLineJournal {
     // A promoted duplicate can use prior observations on this account and network.
     // Never copy samples between keys or change the active plugin grant.
     private static JSONArray samples(Map<String, ?> data, Cms.Site site, String net, String line) {
-        JSONArray rows = load(data, line == null
-                ? siteKey(site.key, net) : key(site.key, line, net));
+        JSONArray rows =
+                load(data, line == null ? siteKey(site.key, net) : key(site.key, line, net));
         java.util.Set<String> seen = new java.util.HashSet<>();
         seen.add(site.key);
         int split = site.key.indexOf("@ct_");
@@ -177,50 +213,94 @@ final class MobileLineJournal {
     private static JSONArray load(Map<String, ?> data, String key) {
         Object raw = data.get(key);
         if (raw instanceof String) {
-            try { return new JSONArray((String) raw); }
-            catch (org.json.JSONException invalid) { }
+            try {
+                return new JSONArray((String) raw);
+            } catch (org.json.JSONException invalid) {
+            }
         }
         return new JSONArray();
     }
 
-    private static void enqueue(MainActivity a, String site, String net, String route, long now, JSONArray row) {
-        background(() -> {
-            try {
-                // The callback can lag a handover. Verify the original token against the OS
-                // on the writer, never assign the sample to whichever network is active now.
-                if (!verify(a, net) || !eligible(a, site)) return;
-                SharedPreferences p = prefs(a);
-                String source = siteKey(site, net);
-                PlaybackRouteStats.save(p, route == null ? source : key(site, route, net), source, now, row);
-                if (scope != null) publish(p);
-            } catch (RuntimeException ignored) { }
-        });
+    private static void enqueue(
+            MainActivity a, String site, String net, String route, long now, JSONArray row) {
+        background(
+                () -> {
+                    try {
+                        // The callback can lag a handover. Verify the original token against the OS
+                        // on the writer, never assign the sample to whichever network is active
+                        // now.
+                        if (!verify(a, net) || !eligible(a, site)) return;
+                        SharedPreferences p = prefs(a);
+                        String source = siteKey(site, net);
+                        PlaybackRouteStats.save(
+                                p,
+                                route == null ? source : key(site, route, net),
+                                source,
+                                now,
+                                row);
+                        if (scope != null) publish(p);
+                    } catch (RuntimeException ignored) {
+                    }
+                });
     }
 
-    static double score(double success, double fluency, double frame, double bandwidth, double website, double title) {
+    static double score(
+            double success,
+            double fluency,
+            double frame,
+            double bandwidth,
+            double website,
+            double title) {
         return PlaybackRouteStats.score(success, fluency, frame, bandwidth, website, title);
     }
 
-    static void unresolved(MainActivity a, Cms.Site site, Cms.Video video, Cms.Line line,
-            Cms.Episode episode, String startedNetwork) {
+    static void unresolved(
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video video,
+            Cms.Line line,
+            Cms.Episode episode,
+            String startedNetwork) {
         if (site != null && video != null && episode != null && startedNetwork != null) {
             record(a, null, site.key, video.id, line, episode.name, 0, startedNetwork);
         }
     }
 
     // 0 = exhausted playback attempt, 1 = playing, 2 = prolonged buffering.
-    static void observe(MainActivity a, MoviePlayer player, String site, String vod,
-            Cms.Line line, String episode, int outcome) {
+    static void observe(
+            MainActivity a,
+            MoviePlayer player,
+            String site,
+            String vod,
+            Cms.Line line,
+            String episode,
+            int outcome) {
         record(a, player, site, vod, line, episode, outcome, null);
     }
 
-    private static void record(MainActivity a, MoviePlayer player, String site, String vod,
-            Cms.Line line, String episode, int outcome, String startedNetwork) {
-        if (!eligible(a, site) || (player == null && outcome != 0) || line == null || vod == null) return;
+    private static void record(
+            MainActivity a,
+            MoviePlayer player,
+            String site,
+            String vod,
+            Cms.Line line,
+            String episode,
+            int outcome,
+            String startedNetwork) {
+        if (!eligible(a, site) || (player == null && outcome != 0) || line == null || vod == null)
+            return;
         try {
             String route = PlaybackLineSelection.lineKey(line);
-            String mark = site + '\t' + vod + '\t' + route + '\t' + episode + '#'
-                    + (player == null ? 0 : player.getRouteSessionId());
+            String mark =
+                    site
+                            + '\t'
+                            + vod
+                            + '\t'
+                            + route
+                            + '\t'
+                            + episode
+                            + '#'
+                            + (player == null ? 0 : player.getRouteSessionId());
             Observation session = null;
             if (player != null) {
                 synchronized (sampled) {
@@ -230,25 +310,30 @@ final class MobileLineJournal {
                 }
             }
             if (session == null) {
-                Observation fresh = new Observation(mark, startedNetwork == null ? network(a) : startedNetwork);
+                Observation fresh =
+                        new Observation(mark, startedNetwork == null ? network(a) : startedNetwork);
                 if (player == null) session = fresh;
-                else synchronized (sampled) {
-                    session = sampled.get(player);
-                    if (session == null || !session.mark.equals(mark)) {
-                        session = fresh;
-                        sampled.put(player, session);
+                else
+                    synchronized (sampled) {
+                        session = sampled.get(player);
+                        if (session == null || !session.mark.equals(mark)) {
+                            session = fresh;
+                            sampled.put(player, session);
+                        }
                     }
-                }
             }
             synchronized (sampled) {
                 if (session.duplicate(outcome) || session.network == null) return;
             }
             long delay = player == null ? -1 : player.getFirstFrameMs();
-            if (outcome == 1 && (delay < 0 || !player.isPlaying()
-                    || player.getCurrentPosition() < 1000)) return;
+            if (outcome == 1
+                    && (delay < 0 || !player.isPlaying() || player.getCurrentPosition() < 1000))
+                return;
             String net = session.network;
             if (!net.equals(network(a))) {
-                synchronized (sampled) { session.discarded = true; }
+                synchronized (sampled) {
+                    session.discarded = true;
+                }
                 return;
             }
             synchronized (sampled) {
@@ -258,9 +343,17 @@ final class MobileLineJournal {
             int throughput = -1, pixels = 0;
             if (outcome == 1) {
                 JSONObject d = player.decoderDiagnostics();
-                long rate = d.optLong("bandwidth_estimate_bps"), bitrate = d.optLong("video_bitrate");
+                long rate = d.optLong("bandwidth_estimate_bps"),
+                        bitrate = d.optLong("video_bitrate");
                 if (rate > 0 && bitrate > 0) {
-                    throughput = (int) (100 * Math.min(1, rate / (Math.max(.25, player.getSpeed()) * bitrate)));
+                    throughput =
+                            (int)
+                                    (100
+                                            * Math.min(
+                                                    1,
+                                                    rate
+                                                            / (Math.max(.25, player.getSpeed())
+                                                                    * bitrate)));
                 }
                 int width = d.optInt("width"), height = d.optInt("height");
                 if (width <= 0 || height <= 0) {
@@ -270,9 +363,17 @@ final class MobileLineJournal {
                 if (width > 0 && height > 0) pixels = Math.min(width, height);
             }
             long now = System.currentTimeMillis();
-            JSONArray row = new JSONArray().put(now).put(outcome).put(delay).put(throughput)
-                    .put(LibraryWire.label(vod)).put(LibraryWire.label(vod + "\n" + episode))
-                    .put(pixels).put(-1).put(displayLine(line));
+            JSONArray row =
+                    new JSONArray()
+                            .put(now)
+                            .put(outcome)
+                            .put(delay)
+                            .put(throughput)
+                            .put(LibraryWire.label(vod))
+                            .put(LibraryWire.label(vod + "\n" + episode))
+                            .put(pixels)
+                            .put(-1)
+                            .put(displayLine(line));
             enqueue(a, site, net, route, now, row);
         } catch (Exception ignored) {
             // A released decoder or unavailable preferences cannot break playback.
@@ -286,14 +387,29 @@ final class MobileLineJournal {
     }
 
     // Completed, matching searches only. Cancellation/empty results are not playback failures.
-    static void searched(MainActivity a, Cms.Site site, Cms.Video video, String net, long elapsedMs) {
-        if (site == null || video == null || !eligible(a, site.key) || net == null
-                || !net.equals(network(a)) || elapsedMs < 0) return;
+    static void searched(
+            MainActivity a, Cms.Site site, Cms.Video video, String net, long elapsedMs) {
+        if (site == null
+                || video == null
+                || !eligible(a, site.key)
+                || net == null
+                || !net.equals(network(a))
+                || elapsedMs < 0) return;
         try {
             long now = System.currentTimeMillis();
-            JSONArray row = new JSONArray().put(now).put(3).put(-1).put(-1).put(LibraryWire.label(video.id)).put("").put(0).put(elapsedMs);
+            JSONArray row =
+                    new JSONArray()
+                            .put(now)
+                            .put(3)
+                            .put(-1)
+                            .put(-1)
+                            .put(LibraryWire.label(video.id))
+                            .put("")
+                            .put(0)
+                            .put(elapsedMs);
             enqueue(a, site.key, net, null, now, row);
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+        }
     }
 
     static JSONArray review(MainActivity a, Cms.Site site, String net) {
@@ -309,18 +425,23 @@ final class MobileLineJournal {
         int split = site.key.indexOf("@ct_");
         if (split > 3 && site.key.startsWith("ct@")) {
             String owner = site.key.substring(0, split + 1);
-            for (String alias : site.alternateKeys) prefixes.add(prefix(owner + alias, net) + "line.");
+            for (String alias : site.alternateKeys)
+                prefixes.add(prefix(owner + alias, net) + "line.");
         }
         Map<String, JSONArray> histories = new java.util.TreeMap<>();
         Map<String, ?> data = snapshot(a);
         for (String id : data.keySet()) {
-            for (String prefix : prefixes) if (id.startsWith(prefix)) {
-                String line = id.substring(prefix.length());
-                JSONArray prior = histories.get(line), rows = PlaybackRouteStats.active(
-                        load(data, id), System.currentTimeMillis());
-                histories.put(line, prior == null ? rows : PlaybackRouteStats.merge(prior, rows));
-                break;
-            }
+            for (String prefix : prefixes)
+                if (id.startsWith(prefix)) {
+                    String line = id.substring(prefix.length());
+                    JSONArray prior = histories.get(line),
+                            rows =
+                                    PlaybackRouteStats.active(
+                                            load(data, id), System.currentTimeMillis());
+                    histories.put(
+                            line, prior == null ? rows : PlaybackRouteStats.merge(prior, rows));
+                    break;
+                }
         }
         for (JSONArray rows : histories.values()) {
             String name = "已采样线路";
@@ -329,9 +450,12 @@ final class MobileLineJournal {
                 if (last != null) name = last.optString(8, name);
             }
             JSONObject summary = PlaybackRouteStats.summary(rows, System.currentTimeMillis());
-            if (summary.optInt("wins") + summary.optInt("failures") + summary.optInt("stalls") == 0) continue;
-            try { result.put(new JSONObject().put("name", name).put("samples", rows)); }
-            catch (Exception ignored) { }
+            if (summary.optInt("wins") + summary.optInt("failures") + summary.optInt("stalls") == 0)
+                continue;
+            try {
+                result.put(new JSONObject().put("name", name).put("samples", rows));
+            } catch (Exception ignored) {
+            }
         }
         return result;
     }
@@ -350,7 +474,11 @@ final class MobileLineJournal {
             SharedPreferences p = prefs(a);
             SharedPreferences.Editor edit = p.edit();
             for (String key : p.getAll().keySet()) {
-                for (String prefix : prefixes) if (key.startsWith(prefix)) { edit.remove(key); break; }
+                for (String prefix : prefixes)
+                    if (key.startsWith(prefix)) {
+                        edit.remove(key);
+                        break;
+                    }
             }
             edit.apply();
             if (scope != null) publish(p);
@@ -384,7 +512,12 @@ final class MobileLineJournal {
                     value = 101;
                 } else {
                     JSONArray rows = samples(snapshot(host), site, net, null);
-                    value = (int) Math.round(100 * PlaybackRouteStats.expected(rows, now, null, null));
+                    value =
+                            (int)
+                                    Math.round(
+                                            100
+                                                    * PlaybackRouteStats.expected(
+                                                            rows, now, null, null));
                 }
             } catch (RuntimeException ignored) {
                 // Fall back to the configured source order.
@@ -394,7 +527,10 @@ final class MobileLineJournal {
         }
 
         void prioritize(List<Cms.Site> sites) {
-            if (sites != null && sites.size() > 1 && net != null && (scope == null || net.equals(scope.current()))) {
+            if (sites != null
+                    && sites.size() > 1
+                    && net != null
+                    && (scope == null || net.equals(scope.current()))) {
                 Collections.sort(sites, (x, y) -> Integer.compare(scoreFor(y), scoreFor(x)));
             }
         }
@@ -402,8 +538,13 @@ final class MobileLineJournal {
 
     /** Stable ties retain the previous order. During recovery skip routes in cooldown.
      * During initial selection retain them as a last resort, so a site stays playable. */
-    static List<Cms.Line> ranked(MainActivity a, Cms.Site site, Cms.Video vod, Cms.Line failed,
-            Cms.Episode episode, List<Cms.Line> all) {
+    static List<Cms.Line> ranked(
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video vod,
+            Cms.Line failed,
+            Cms.Episode episode,
+            List<Cms.Line> all) {
         List<Cms.Line> order = new ArrayList<>();
         if (all == null || all.isEmpty()) return order;
         int start = failed == null ? -1 : all.indexOf(failed);
@@ -419,15 +560,20 @@ final class MobileLineJournal {
             long now = System.currentTimeMillis();
             Map<String, ?> data = snapshot(a);
             Map<Cms.Line, Double> scores = new HashMap<>();
-            for (Iterator<Cms.Line> it = order.iterator(); it.hasNext();) {
+            for (Iterator<Cms.Line> it = order.iterator(); it.hasNext(); ) {
                 Cms.Line line = it.next();
                 JSONArray rows = samples(data, site, net, PlaybackLineSelection.lineKey(line));
                 // Automatic starts target each candidate's actual first episode. Bookmarks and
                 // explicit selections are resolved by the host before this default-only path.
                 // Observations use the local label. EP04 and 第04集 can be the same selection.
-                Cms.Episode target = episode == null ? line.episodes.get(0)
-                        : rows.length() == 0 ? null : PlaybackLineSelection.matching(line, episode);
-                String targetEpisode = target == null ? ep : LibraryWire.label(vod.id + "\n" + target.name);
+                Cms.Episode target =
+                        episode == null
+                                ? line.episodes.get(0)
+                                : rows.length() == 0
+                                        ? null
+                                        : PlaybackLineSelection.matching(line, episode);
+                String targetEpisode =
+                        target == null ? ep : LibraryWire.label(vod.id + "\n" + target.name);
                 double value = PlaybackRouteStats.expected(rows, now, film, targetEpisode);
                 if (value < 0 && failed != null) it.remove();
                 else scores.put(line, value);

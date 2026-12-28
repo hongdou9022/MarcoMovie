@@ -130,8 +130,8 @@ final class TvPairNotes {
     }
 
     /** Prune all owners of a retired grant in the same edit as the pairing change. */
-    static void removeObsolete(SharedPreferences prefs, SharedPreferences.Editor edit,
-            List<PairedClient> clients) {
+    static void removeObsolete(
+            SharedPreferences prefs, SharedPreferences.Editor edit, List<PairedClient> clients) {
         for (String key : prefs.getAll().keySet()) {
             if (!key.startsWith(PREFIX)) continue;
             boolean keep = false;

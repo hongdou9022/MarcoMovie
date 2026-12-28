@@ -33,11 +33,17 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         manager = new MarcoRemoteManager(a);
     }
 
-    public Map<String,Object> getStatePayload() { return Collections.emptyMap(); }
-    public Map<String,Object> execute(String type, Map<String,Object> data, long deadline) {
+    public Map<String, Object> getStatePayload() {
+        return Collections.emptyMap();
+    }
+
+    public Map<String, Object> execute(String type, Map<String, Object> data, long deadline) {
         throw new AssertionError("unexpected remote command");
     }
-    public void clientRevoked(String id) { CloudTvLanBridge.revoke(a, id); }
+
+    public void clientRevoked(String id) {
+        CloudTvLanBridge.revoke(a, id);
+    }
 
     void check(boolean ok, String reason) {
         if (!ok) throw new AssertionError(reason);
@@ -45,9 +51,21 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
     }
 
     void start() throws Exception {
-        manager.server = new MarcoRemoteServer("00000000-0000-4000-8000-000000333333",
-                "marcomovie", "test", "android-tv", MarcoRemoteCert.createEphemeral("CT76"),
-                this, manager.credentialStore, (id, name, timeout) -> true, null, 0, 0, 0, 0);
+        manager.server =
+                new MarcoRemoteServer(
+                        "00000000-0000-4000-8000-000000333333",
+                        "marcomovie",
+                        "test",
+                        "android-tv",
+                        MarcoRemoteCert.createEphemeral("CT76"),
+                        this,
+                        manager.credentialStore,
+                        (id, name, timeout) -> true,
+                        null,
+                        0,
+                        0,
+                        0,
+                        0);
         manager.server.start(InetAddress.getByName("127.0.0.1"), 0);
     }
 
@@ -59,7 +77,8 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
     SSLSocket connect(String id, String credential, boolean allowed) throws Exception {
         MarcoRemoteServer s = manager.server;
         SSLSocket sock = connectPinned("127.0.0.1", s.getPort(), s.getFingerprintSha256());
-        MarcoRemoteCodec.writeFrame(sock.getOutputStream(), authHelloFrame(id, credential, "同名手机", "android"));
+        MarcoRemoteCodec.writeFrame(
+                sock.getOutputStream(), authHelloFrame(id, credential, "同名手机", "android"));
         String type = (String) MarcoRemoteCodec.readFrame(sock.getInputStream()).get("type");
         check((allowed ? "hello.ack" : "auth.rejected").equals(type), "credential result");
         if (allowed) MarcoRemoteCodec.readFrame(sock.getInputStream());
@@ -84,16 +103,22 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         check(n.save(one, "  \u3000") && n.read(one).isEmpty(), "clear");
         check(n.read(two).equals("书房") && n.label(one).equals("111111 · 同名手机"), "clear isolated");
         check(n.save(one, "妈\n妈\u202e") && n.read(one).equals("妈 妈"), "single line");
-        check(TvPairNotes.clean("12345678901234567890123😀", 24).length() == 23, "no split surrogate");
+        check(
+                TvPairNotes.clean("12345678901234567890123😀", 24).length() == 23,
+                "no split surrogate");
         a.prefs.fail = true;
         check(!n.save(one, "丢失") && n.read(one).equals("妈 妈"), "failed commit rolled back");
         a.prefs.fail = false;
-        check(grants.equals(a.prefs.getString(MarcoRemoteManager.KEY_CLIENTS_JSON, "")), "unchanged grants");
+        check(
+                grants.equals(a.prefs.getString(MarcoRemoteManager.KEY_CLIENTS_JSON, "")),
+                "unchanged grants");
         check(station.calls.isEmpty() && a.links.getAll().isEmpty(), "no network or link mutation");
         check(!cloud(n, A).contains("妈 妈"), "unlinked cloud row uses tail only");
         CloudTvLanBridge.issue(a, A, station.service());
         CloudTvLanBridge.issue(a, B, station.service());
-        check(cloud(n, A).equals(n.label(one)) && cloud(n, B).equals(n.label(two)), "linked cloud labels");
+        check(
+                cloud(n, A).equals(n.label(one)) && cloud(n, B).equals(n.label(two)),
+                "linked cloud labels");
 
         String firstScope = station.accountScope();
         a.prefs.during = () -> station.change("one", "other");
@@ -101,7 +126,8 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         TvPairNotes other = manager.pairNotes();
         check(!n.save(one, "过期") && n.read(one).isEmpty(), "stale dialog");
         check(other.read(one).isEmpty() && other.save(one, "另一账号"), "other owner");
-        check(CloudTvLanBridge.phoneLabel(a, other, firstScope, A).equals("手机 · 111111"),
+        check(
+                CloudTvLanBridge.phoneLabel(a, other, firstScope, A).equals("手机 · 111111"),
                 "stale cloud response does not borrow the new account label");
         station.change("two", "first");
         TvPairNotes site = manager.pairNotes();
@@ -109,7 +135,9 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         station.change("one", "first");
         check(!n.canEdit() && manager.pairNotes().read(one).equals("妈 妈"), "return to first owner");
         a.privateMode = true;
-        check(!manager.pairNotes().save(one, "私有") && manager.pairNotes().read(one).isEmpty(), "blocked scope");
+        check(
+                !manager.pairNotes().save(one, "私有") && manager.pairNotes().read(one).isEmpty(),
+                "blocked scope");
         a.privateMode = false;
         station.change("one", "");
         check(!manager.pairNotes().save(one, "匿名"), "no shared signed-out namespace");
@@ -124,14 +152,17 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         a.prefs.during = () -> manager.revokeClient(A);
         check(!n.save(one, "不应复活") && n.find(A) == null, "revocation wins");
         check(!n.save(one, "旧弹窗") && n.read(one).isEmpty(), "retired grant cannot write");
-        check(a.cancels == 1 && CloudTvLanBridge.hasPending(a, station.gen), "queued and push cancelled");
+        check(
+                a.cancels == 1 && CloudTvLanBridge.hasPending(a, station.gen),
+                "queued and push cancelled");
         try {
             CloudTvLanBridge.flush(a, station.gen);
             throw new AssertionError("offline flush succeeded");
         } catch (IOException expected) {
             check(CloudTvLanBridge.hasPending(a, station.gen), "offline retry retained");
         }
-        check(!a.prefs.getAll().toString().contains("另一") && n.read(n.find(B)).equals("书房"),
+        check(
+                !a.prefs.getAll().toString().contains("另一") && n.read(n.find(B)).equals("书房"),
                 "all owners of A removed, B kept");
         check(cloud(n, A).equals("手机 · 111111"), "no stale cloud alias");
     }
@@ -139,7 +170,9 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
     void reconnect() throws Exception {
         check(CloudTvLanBridge.hasPending(a, station.gen), "restart keeps pending revoke");
         station.change("one", "other");
-        check(CloudTvLanBridge.flush(a, station.gen) && station.calls.isEmpty(), "no cross-owner delete");
+        check(
+                CloudTvLanBridge.flush(a, station.gen) && station.calls.isEmpty(),
+                "no cross-owner delete");
         start();
         String old = pair(A);
         TvPairNotes n = manager.pairNotes();
@@ -149,8 +182,12 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         try (SSLSocket live = connect(A, old, true)) {
             String fresh = pair(A);
             check(live.getInputStream().read() == -1, "same ID pairing terminates previous lease");
-            check(!n.paired(prior) && !n.save(prior, "过期") && n.read(n.find(A)).isEmpty(), "new grant");
-            check(CloudTvLanBridge.hasPending(a, station.gen), "replacement retires previous cloud link");
+            check(
+                    !n.paired(prior) && !n.save(prior, "过期") && n.read(n.find(A)).isEmpty(),
+                    "new grant");
+            check(
+                    CloudTvLanBridge.hasPending(a, station.gen),
+                    "replacement retires previous cloud link");
             connect(A, old, false).close();
             connect(A, fresh, true).close();
             manager.revokeClient(A);
@@ -161,33 +198,53 @@ public final class TvPairNotesChecks implements MarcoRemoteServer.CommandHandler
         check(CloudTvLanBridge.hasPending(a, station.gen), "first owner still pending");
         station.calls.clear();
         pair(A);
-        check(manager.pairNotes().read(manager.pairNotes().find(A)).isEmpty(), "no inherited first note");
+        check(
+                manager.pairNotes().read(manager.pairNotes().find(A)).isEmpty(),
+                "no inherited first note");
         CloudTvLanBridge.issue(a, A, station.service());
-        check(station.calls.size() == 2 && station.calls.get(0).equals("DELETE lan-pairs/" + A)
-                && station.calls.get(1).equals("POST lan-pair-tickets"), "delete before relinking");
+        check(
+                station.calls.size() == 2
+                        && station.calls.get(0).equals("DELETE lan-pairs/" + A)
+                        && station.calls.get(1).equals("POST lan-pair-tickets"),
+                "delete before relinking");
         check(!CloudTvLanBridge.hasPending(a, station.gen), "retry settled");
         check(cloud(manager.pairNotes(), B).contains("书房"), "B untouched");
         manager.revokeAllClients();
-        check(manager.listPairedClients().isEmpty() && !a.prefs.getAll().toString().contains("书房"),
+        check(
+                manager.listPairedClients().isEmpty()
+                        && !a.prefs.getAll().toString().contains("书房"),
                 "clear all removes notes");
 
         // The old JSON has no localPairId. A later pairing with the same ID must not reuse it.
         manager.server.stop();
         manager.server = null;
-        JSONObject legacy = new JSONObject().put("clientId", A).put("clientName", "旧手机")
-                .put("credentialSha256", MarcoRemoteCodec.sha256Hex("fixture")).put("pairedAtEpochSec", 1);
-        a.prefs.edit().putString(MarcoRemoteManager.KEY_CLIENTS_JSON, new JSONArray().put(legacy).toString()).apply();
+        JSONObject legacy =
+                new JSONObject()
+                        .put("clientId", A)
+                        .put("clientName", "旧手机")
+                        .put("credentialSha256", MarcoRemoteCodec.sha256Hex("fixture"))
+                        .put("pairedAtEpochSec", 1);
+        a.prefs
+                .edit()
+                .putString(
+                        MarcoRemoteManager.KEY_CLIENTS_JSON, new JSONArray().put(legacy).toString())
+                .apply();
         TvPairNotes upgraded = manager.pairNotes();
-        check(upgraded.save(upgraded.find(A), "旧记录") && upgraded.read(upgraded.find(A)).equals("旧记录"),
+        check(
+                upgraded.save(upgraded.find(A), "旧记录")
+                        && upgraded.read(upgraded.find(A)).equals("旧记录"),
                 "legacy record readable");
         start();
         pair(A);
         check(upgraded.read(upgraded.find(A)).isEmpty(), "legacy replacement");
         String other = "00000000-0000-4000-9000-000000111111";
         pair(other);
-        check(!upgraded.label(upgraded.find(A)).equals(upgraded.label(upgraded.find(other))),
+        check(
+                !upgraded.label(upgraded.find(A)).equals(upgraded.label(upgraded.find(other))),
                 "same name and suffix show different identifiers");
-        check(upgraded.save(upgraded.find(other), "同尾号") && upgraded.read(upgraded.find(A)).isEmpty(),
+        check(
+                upgraded.save(upgraded.find(other), "同尾号")
+                        && upgraded.read(upgraded.find(A)).isEmpty(),
                 "matching suffix is not an identity");
     }
 
@@ -209,21 +266,29 @@ final class MainActivity {
     final SharedPreferences prefs, links;
     boolean privateMode, foreground = true;
     int cancels;
+
     MainActivity(Path work) throws Exception {
         prefs = new SharedPreferences(work.resolve("remote"));
         links = new SharedPreferences(work.resolve("links"));
     }
+
     SharedPreferences getSharedPreferences(String name, int mode) {
         if (name.equals("cloudtv_tv_lan_links")) return links;
         if (name.equals("marco_remote_v1")) return prefs;
         throw new AssertionError(name);
     }
-    void runOnUiThread(Runnable job) { job.run(); }
+
+    void runOnUiThread(Runnable job) {
+        job.run();
+    }
+
     void toast(String message) {}
 }
 
 final class CloudTvTvReceiver {
-    static void cancelForPairRevocation(MainActivity a) { a.cancels++; }
+    static void cancelForPairRevocation(MainActivity a) {
+        a.cancels++;
+    }
 }
 
 final class CloudTvTvStation {
@@ -231,25 +296,54 @@ final class CloudTvTvStation {
     int gen = 1;
     boolean offline;
     final List<String> calls = new ArrayList<>();
-    static CloudTvTvStation of(MainActivity a) { return a.station; }
-    void change(String origin, String owner) { site = origin; user = owner; gen++; }
-    long generation() { return gen; }
+
+    static CloudTvTvStation of(MainActivity a) {
+        return a.station;
+    }
+
+    void change(String origin, String owner) {
+        site = origin;
+        user = owner;
+        gen++;
+    }
+
+    long generation() {
+        return gen;
+    }
+
     String accountScope() {
         if (user.isEmpty()) throw new IllegalStateException();
         return MarcoRemoteCodec.sha256Hex(site + "\n" + user);
     }
-    static String checkedOrigin(String value) { return value; }
-    String service() { return site; }
-    void assertGeneration(long expected) { if (gen != expected) throw new IllegalStateException(); }
-    CloudTvTvStation api(long g, String path, String method, JSONObject body, Object unused) throws IOException {
+
+    static String checkedOrigin(String value) {
+        return value;
+    }
+
+    String service() {
+        return site;
+    }
+
+    void assertGeneration(long expected) {
+        if (gen != expected) throw new IllegalStateException();
+    }
+
+    CloudTvTvStation api(long g, String path, String method, JSONObject body, Object unused)
+            throws IOException {
         assertGeneration(g);
         if (offline) throw new IOException();
-        if (body != null && (body.length() != 1 || !body.has("clientId"))) throw new AssertionError("extra data");
+        if (body != null && (body.length() != 1 || !body.has("clientId")))
+            throw new AssertionError("extra data");
         calls.add(method + " " + path);
         return this;
     }
+
     void ok() {}
+
     JSONObject object() {
-        return new JSONObject().put("expiresAt", Long.MAX_VALUE).put("code", "fixture").put("tvId", "fixture");
+        return new JSONObject()
+                .put("expiresAt", Long.MAX_VALUE)
+                .put("code", "fixture")
+                .put("tvId", "fixture");
     }
 }

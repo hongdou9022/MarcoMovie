@@ -16,14 +16,15 @@ final class MobileDriveSearch {
         "quark", "uc", "baidu", "ali", "115", "189", "139", "123", "thunder", "pikpak", "guangya"
     };
     private static final int ANY = (1 << DRIVES.length) - 1;
-    private static final Pattern PROVIDER = Pattern.compile(
-            "夸克|夸父|quark|kuake|qkpan|qk4k|优汐|优视|優視|神马网盘|uctv|ucpan|ucdrive|uc4k|ucsearch|"
-                    + "百度|百盘|摆渡|baidu|bdpan|bdwp|阿里|阿狸|阿雲|阿盤|阿盘|alipan|aliyun|"
-                    + "天翼|tianyi|移动云|移动网盘|移动原画|和彩云|迅雷|xunlei|thunder|pikpak|光鸭|guangya|"
-                    + "pan(?:115|189|139|123)|(?<![a-z0-9])(?:115|189|139|123)(?=pan|网盘|云|盘|原画|超清)|"
-                    + "(?<![a-z0-9])(?:qk|uc|ali)(?![a-z0-9])");
-    private static final Pattern BADGE = Pattern.compile(
-            "[【\\[（(「┃|]([^】\\]）)」┃|]{1,36})(?:[】\\]）)」]|$)");
+    private static final Pattern PROVIDER =
+            Pattern.compile(
+                    "夸克|夸父|quark|kuake|qkpan|qk4k|优汐|优视|優視|神马网盘|uctv|ucpan|ucdrive|uc4k|ucsearch|"
+                            + "百度|百盘|摆渡|baidu|bdpan|bdwp|阿里|阿狸|阿雲|阿盤|阿盘|alipan|aliyun|"
+                            + "天翼|tianyi|移动云|移动网盘|移动原画|和彩云|迅雷|xunlei|thunder|pikpak|光鸭|guangya|"
+                            + "pan(?:115|189|139|123)|(?<![a-z0-9])(?:115|189|139|123)(?=pan|网盘|云|盘|原画|超清)|"
+                            + "(?<![a-z0-9])(?:qk|uc|ali)(?![a-z0-9])");
+    private static final Pattern BADGE =
+            Pattern.compile("[【\\[（(「┃|]([^】\\]）)」┃|]{1,36})(?:[】\\]）)」]|$)");
     private static final Pattern DIRECT = Pattern.compile("直链|直连播放|秒播|免登|免授权|非网盘");
     private static final Pattern CLOUD = Pattern.compile("网盘|云盘|盘搜|搜盘|四盘|多盘|盘源");
     private final Configured configured;
@@ -109,8 +110,13 @@ final class MobileDriveSearch {
             if (mask != 0) return mask;
         }
         // Aggregator names alone (e.g. 二小) are not reliable evidence of a cloud drive.
-        return site.isNetdiskSite() || api.contains("mogg") || api.contains("muou")
-                || name.contains("玩偶") || name.contains("木偶") ? ANY : 0;
+        return site.isNetdiskSite()
+                        || api.contains("mogg")
+                        || api.contains("muou")
+                        || name.contains("玩偶")
+                        || name.contains("木偶")
+                ? ANY
+                : 0;
     }
 
     private boolean visible(int siteMask, Cms.Video video) {
@@ -122,7 +128,8 @@ final class MobileDriveSearch {
             if (NetdiskStore.hasExplicitDirectMediaUrl(line)) return true;
             int urls = 0;
             for (Cms.Episode episode : line.episodes) {
-                if (episode == null || episode.url == null || !episode.url.contains("://")) continue;
+                if (episode == null || episode.url == null || !episode.url.contains("://"))
+                    continue;
                 urls |= share(episode.url);
                 if (urls == ANY) break;
             }
@@ -159,9 +166,12 @@ final class MobileDriveSearch {
 
     List<Cms.Video> filter(Cms.Site site, List<Cms.Video> videos) {
         if (videos == null || videos.isEmpty()) return videos;
-        if (site != null && site.api != null && (site.api.startsWith("alist://")
-                || site.api.startsWith("emby://") || site.api.startsWith("jellyfin://")
-                || site.api.startsWith("plex://"))) return videos;
+        if (site != null
+                && site.api != null
+                && (site.api.startsWith("alist://")
+                        || site.api.startsWith("emby://")
+                        || site.api.startsWith("jellyfin://")
+                        || site.api.startsWith("plex://"))) return videos;
         int siteMask = siteProviders(site);
         List<Cms.Video> kept = null;
         for (int i = 0; i < videos.size(); i++) {

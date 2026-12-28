@@ -41,16 +41,26 @@ final class DanmuViewport {
         int edge = origin + layer.getHeight();
         float gap = 2f * density;
         if (shown(heading)) {
-            top = Math.max(top, windowY(heading) - heading.getTranslationY()
-                    + heading.getHeight() - origin + gap);
+            top =
+                    Math.max(
+                            top,
+                            windowY(heading)
+                                    - heading.getTranslationY()
+                                    + heading.getHeight()
+                                    - origin
+                                    + gap);
         }
-        bottom = Math.max(bottom, Math.max(lowerInset(dock, edge), lowerInset(progress, edge)) + gap);
+        bottom =
+                Math.max(
+                        bottom, Math.max(lowerInset(dock, edge), lowerInset(progress, edge)) + gap);
         if (text || bitmap) {
             View target = text ? captions.delegate : captions;
             float height = target.getHeight() - target.getPaddingBottom();
             // Same anchor and fractional size as SubtitleOverlayView, with two lines of room.
-            float fraction = .02f + captions.getSubtitleBottomDp() / 650f
-                    + 2.6f * captions.getSubtitleSizeValue() / 1000f;
+            float fraction =
+                    .02f
+                            + captions.getSubtitleBottomDp() / 650f
+                            + 2.6f * captions.getSubtitleSizeValue() / 1000f;
             bottom = Math.max(bottom, edge - windowY(target) - height * (1f - fraction) + gap);
         }
     }

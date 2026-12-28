@@ -130,9 +130,11 @@ final class ImmersivePoster extends FrameLayout {
 
         // HTML thumbnails and subject IDs also contain digits. Only read a labelled year.
         static String searchCardYear(String body) {
-            Matcher fields = Pattern.compile(
-                    "<(?:span|div|p)\\b[^>]*class=[\"'](?:subject-info|subject-abstract|subject-year)[\"'][^>]*>([^<]{1,256})<",
-                    Pattern.CASE_INSENSITIVE).matcher(body);
+            Matcher fields =
+                    Pattern.compile(
+                                    "<(?:span|div|p)\\b[^>]*class=[\"'](?:subject-info|subject-abstract|subject-year)[\"'][^>]*>([^<]{1,256})<",
+                                    Pattern.CASE_INSENSITIVE)
+                            .matcher(body);
             return fields.find() ? extractFourDigitYear(fields.group(1)) : "";
         }
 
@@ -615,11 +617,13 @@ final class ImmersivePoster extends FrameLayout {
     }
 
     private static final class BackdropTitle {
-        static final Pattern QUALITY = Pattern.compile(
-                "(?i)\\b(2160p|1080p|720p|4k|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|mp4|mkv|x264|x265|hevc|h264|h265)\\b");
+        static final Pattern QUALITY =
+                Pattern.compile(
+                        "(?i)\\b(2160p|1080p|720p|4k|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|mp4|mkv|x264|x265|hevc|h264|h265)\\b");
         // Unlike strict matching, keep the bracketed format itself for backdrop queries.
-        static final Pattern BRACKETS = Pattern.compile(
-                "【(?![^】]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
+        static final Pattern BRACKETS =
+                Pattern.compile(
+                        "【(?![^】]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
         static final Pattern SPACES = Pattern.compile("\\s{2,}");
     }
 
@@ -1281,12 +1285,14 @@ final class ImmersivePoster extends FrameLayout {
     }
 
     private static final class RatingText {
-        static final Pattern DOUBAN = Pattern.compile(
-                "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
-                Pattern.CASE_INSENSITIVE);
-        static final Pattern RT = Pattern.compile(
-                "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n，。；！？]{0,8}|Tomatometer[^0-9%\\n]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
-                Pattern.CASE_INSENSITIVE);
+        static final Pattern DOUBAN =
+                Pattern.compile(
+                        "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
+                        Pattern.CASE_INSENSITIVE);
+        static final Pattern RT =
+                Pattern.compile(
+                        "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n，。；！？]{0,8}|Tomatometer[^0-9%\\n]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
+                        Pattern.CASE_INSENSITIVE);
     }
 
     static double extractDoubanScoreFromText(String text) {
@@ -1535,8 +1541,10 @@ final class ImmersivePoster extends FrameLayout {
                             if (item == null) continue;
                             String itemUrl = item.optString("url", "");
                             String itemType = item.optString("type", "");
-                            if (itemUrl.contains("book.douban.com/") || itemUrl.contains("music.douban.com/")
-                                    || "book".equalsIgnoreCase(itemType) || "music".equalsIgnoreCase(itemType)
+                            if (itemUrl.contains("book.douban.com/")
+                                    || itemUrl.contains("music.douban.com/")
+                                    || "book".equalsIgnoreCase(itemType)
+                                    || "music".equalsIgnoreCase(itemType)
                                     || itemUrl.contains("/celebrity/")
                                     || itemUrl.contains("/personage/")
                                     || "celebrity".equalsIgnoreCase(itemType)) {
@@ -1564,8 +1572,12 @@ final class ImmersivePoster extends FrameLayout {
                             if (!exactTitleMatch && !baseTitleMatch) {
                                 continue;
                             }
-                            if (!DoubanMeta.matchesRelease(cleanYear, item.optString("year"))) continue;
-                            int score = targetYear > 0 ? (exactTitleMatch ? EXACT_DATED_TITLE : 75) : (exactTitleMatch ? 45 : 32);
+                            if (!DoubanMeta.matchesRelease(cleanYear, item.optString("year")))
+                                continue;
+                            int score =
+                                    targetYear > 0
+                                            ? (exactTitleMatch ? EXACT_DATED_TITLE : 75)
+                                            : (exactTitleMatch ? 45 : 32);
                             boolean isTv = !item.optString("episode", "").trim().isEmpty();
                             results.add(
                                     new DoubanCandidate(
@@ -1629,8 +1641,9 @@ final class ImmersivePoster extends FrameLayout {
                                     && !normTarget.equals(normSubAlt)) {
                                 continue;
                             }
-                            if (targetYear > 0 && !DoubanMeta.matchesRelease(
-                                    cleanYear, DoubanMeta.searchCardYear(body))) continue;
+                            if (targetYear > 0
+                                    && !DoubanMeta.matchesRelease(
+                                            cleanYear, DoubanMeta.searchCardYear(body))) continue;
                             boolean hasDefaultImg = body.contains("default");
                             boolean unreleased = body.contains("尚未");
                             String imgUrl = "";
@@ -1763,7 +1776,8 @@ final class ImmersivePoster extends FrameLayout {
                         JSONObject obj = new JSONObject(rexxarJson);
                         DoubanMeta parsedMeta =
                                 extractDoubanMetaFromRexxar(obj, "tv".equals(kind) || cand.isTv);
-                        if (parsedMeta != null && DoubanMeta.conflicts(year, parsedMeta.year)) continue;
+                        if (parsedMeta != null && DoubanMeta.conflicts(year, parsedMeta.year))
+                            continue;
                         if (parsedMeta != null && parsedMeta.hasAny()) {
                             DOUBAN_META_CACHE.put(
                                     normTarget + "#" + extractFourDigitYear(year), parsedMeta);
@@ -2080,7 +2094,8 @@ final class ImmersivePoster extends FrameLayout {
                         java.util.List<DoubanCandidate> cands =
                                 findVerifiedDoubanSubjects(cleanTitle, cleanYear);
                         for (DoubanCandidate c : cands) {
-                            if (!resolvedDoubanId.isEmpty() && !resolvedDoubanId.equals(c.id)) continue;
+                            if (!resolvedDoubanId.isEmpty() && !resolvedDoubanId.equals(c.id))
+                                continue;
                             if (englishTitle.isEmpty() && !c.subTitle.isEmpty()) {
                                 englishTitle = c.subTitle;
                             }
@@ -2096,7 +2111,8 @@ final class ImmersivePoster extends FrameLayout {
                         if (needRexxar && !cands.isEmpty()) {
                             for (int i = 0; i < Math.min(2, cands.size()); i++) {
                                 DoubanCandidate cand = cands.get(i);
-                                if (!resolvedDoubanId.isEmpty() && !resolvedDoubanId.equals(cand.id)) continue;
+                                if (!resolvedDoubanId.isEmpty()
+                                        && !resolvedDoubanId.equals(cand.id)) continue;
                                 String[] kinds =
                                         (cand.isTv || likelyTvSeries)
                                                 ? new String[] {"tv", "movie"}
@@ -2109,10 +2125,15 @@ final class ImmersivePoster extends FrameLayout {
                                         DoubanMeta dm =
                                                 extractDoubanMetaFromRexxar(
                                                         obj, "tv".equals(kind) || cand.isTv);
-                                        if (dm != null && DoubanMeta.conflicts(cleanYear, dm.year)) continue;
-                                        // Backfill identity only after the detail independently confirms the year.
-                                        if (resolvedDoubanId.isEmpty() && targetYear > 0 && dm != null
-                                                && cleanYear.equals(dm.year) && cands.size() == 1
+                                        if (dm != null && DoubanMeta.conflicts(cleanYear, dm.year))
+                                            continue;
+                                        // Backfill identity only after the detail independently
+                                        // confirms the year.
+                                        if (resolvedDoubanId.isEmpty()
+                                                && targetYear > 0
+                                                && dm != null
+                                                && cleanYear.equals(dm.year)
+                                                && cands.size() == 1
                                                 && cand.score == EXACT_DATED_TITLE) {
                                             String cid = WatchHistory.sanitizeDoubanId(cand.id);
                                             if (!cid.isEmpty()) {
@@ -2662,8 +2683,10 @@ final class ImmersivePoster extends FrameLayout {
                                 if (subjectJson == null || !subjectJson.trim().startsWith("{")) {
                                     continue;
                                 }
-                                if (DoubanMeta.conflicts(cleanYear,
-                                        new JSONObject(subjectJson).optString("year", ""))) continue;
+                                if (DoubanMeta.conflicts(
+                                        cleanYear,
+                                        new JSONObject(subjectJson).optString("year", "")))
+                                    continue;
                                 String base =
                                         "https://m.douban.com/rexxar/api/v2/"
                                                 + kind

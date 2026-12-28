@@ -158,7 +158,10 @@ public final class DandanplayProvider implements DanmuProvider {
         this.minRequestIntervalMs = Math.max(0L, minRequestIntervalMs);
         this.segmentWorkers =
                 new ThreadPoolExecutor(
-                        this.maxConcurrency, this.maxConcurrency, 15L, TimeUnit.SECONDS,
+                        this.maxConcurrency,
+                        this.maxConcurrency,
+                        15L,
+                        TimeUnit.SECONDS,
                         new LinkedBlockingQueue<>(),
                         task -> {
                             Thread thread = new Thread(task, "Danmu-segment");
@@ -1020,11 +1023,12 @@ public final class DandanplayProvider implements DanmuProvider {
 
     // Only the ID participates in eviction, including the tie-break for hash collisions.
     // With a monotonically tightening cutoff, a later copy cannot resurrect an evicted ID.
-    private static final Comparator<String> MERGE_ORDER = (a, b) -> {
-        int ah = Integer.rotateLeft(a.hashCode() * 0x9e3779b9, 11);
-        int bh = Integer.rotateLeft(b.hashCode() * 0x9e3779b9, 11);
-        return ah == bh ? a.compareTo(b) : Integer.compare(ah, bh);
-    };
+    private static final Comparator<String> MERGE_ORDER =
+            (a, b) -> {
+                int ah = Integer.rotateLeft(a.hashCode() * 0x9e3779b9, 11);
+                int bh = Integer.rotateLeft(b.hashCode() * 0x9e3779b9, 11);
+                return ah == bh ? a.compareTo(b) : Integer.compare(ah, bh);
+            };
 
     /**
      * Resolve conflicts before allocating time slots. A later copy must not hide the
@@ -1051,7 +1055,8 @@ public final class DandanplayProvider implements DanmuProvider {
         }
 
         private static boolean earlier(DanmuItem item, int rank, RankedComment old) {
-            return old == null || item.timeMs < old.item.timeMs
+            return old == null
+                    || item.timeMs < old.item.timeMs
                     || (item.timeMs == old.item.timeMs && rank < old.part);
         }
 
@@ -1060,8 +1065,10 @@ public final class DandanplayProvider implements DanmuProvider {
             RankedComment head = second[pair], tail = second[pair + 1];
             int left = head == null ? -1 : ITEM_ORDER.compare(row, head.item);
             int right = tail == null ? 1 : ITEM_ORDER.compare(row, tail.item);
-            if (left < 0 || (left == 0 && rank < head.part)) second[pair] = new RankedComment(row, rank);
-            if (right > 0 || (right == 0 && rank < tail.part)) second[pair + 1] = new RankedComment(row, rank);
+            if (left < 0 || (left == 0 && rank < head.part))
+                second[pair] = new RankedComment(row, rank);
+            if (right > 0 || (right == 0 && rank < tail.part))
+                second[pair + 1] = new RankedComment(row, rank);
         }
 
         private void track(DanmuItem row, int rank) {
@@ -1109,7 +1116,8 @@ public final class DandanplayProvider implements DanmuProvider {
             boolean keep = false;
             for (int i = 0; i < 4; i++, hash += step) {
                 int pos = (hash * 0x9e3779b9) >>> 12;
-                if (record && (minima[pos] == 0 || stamp < minima[pos])) minima[pos] = (short) stamp;
+                if (record && (minima[pos] == 0 || stamp < minima[pos]))
+                    minima[pos] = (short) stamp;
                 if (stamp == minima[pos]) keep = true;
             }
             return keep;
@@ -1117,7 +1125,8 @@ public final class DandanplayProvider implements DanmuProvider {
 
         private void reduce(DanmuItem row, int rank) {
             earliest(row, true);
-            if (reserve.size() == RESERVE && MERGE_ORDER.compare(row.id, reserve.lastKey()) > 0) return;
+            if (reserve.size() == RESERVE && MERGE_ORDER.compare(row.id, reserve.lastKey()) > 0)
+                return;
             RankedComment old = reserve.get(row.id);
             if (!earlier(row, rank, old)) return;
             if (old == null && reserve.size() == RESERVE) reserve.pollLastEntry();
@@ -1131,7 +1140,8 @@ public final class DandanplayProvider implements DanmuProvider {
                     for (RankedComment candidate : second) {
                         if (candidate == null) continue;
                         DanmuItem row = candidate.item;
-                        if (earliest(row, false) && earlier(row, candidate.part, unique.get(row.id))) {
+                        if (earliest(row, false)
+                                && earlier(row, candidate.part, unique.get(row.id))) {
                             unique.put(row.id, candidate);
                         }
                     }
@@ -1203,7 +1213,8 @@ public final class DandanplayProvider implements DanmuProvider {
         private synchronized void finished(Segment segment) {
             if (running.get(segment.url) != segment) return;
             running.remove(segment.url);
-            if (segment.items != null && segment.error == null
+            if (segment.items != null
+                    && segment.error == null
                     && segment.items.size() <= MAX_FULL_EPISODE_ITEMS) {
                 cached.put(segment.url, segment);
                 retainedItems += segment.items.size();
@@ -1227,7 +1238,8 @@ public final class DandanplayProvider implements DanmuProvider {
             segment.request.cancel();
         }
 
-        List<DanmuItem> window(Map<String, Integer> urls, long start, long end, CancellationToken token)
+        List<DanmuItem> window(
+                Map<String, Integer> urls, long start, long end, CancellationToken token)
                 throws IOException {
             BlockingQueue<String> ready = new LinkedBlockingQueue<>();
             Runnable wake = () -> ready.offer(""); // Never a valid segment URL.
@@ -1269,7 +1281,8 @@ public final class DandanplayProvider implements DanmuProvider {
 
     private static List<DanmuItem> sliceWindow(
             List<DanmuItem> sortedComments, long windowStartMs, long windowEndMs) {
-        return sampleSeconds(windowRange(sortedComments, windowStartMs, windowEndMs), MAX_WINDOW_ITEMS);
+        return sampleSeconds(
+                windowRange(sortedComments, windowStartMs, windowEndMs), MAX_WINDOW_ITEMS);
     }
 
     private static List<DanmuItem> windowRange(
@@ -1663,8 +1676,10 @@ public final class DandanplayProvider implements DanmuProvider {
                         timeMs = Math.round(o.optDouble("time", o.optDouble("t", 0.0)) * 1000.0);
                     }
                     int mode = normalizeMode(o.optInt("mode", 1));
-                    int color = DanmakuData.parseColorValue(
-                            o.isNull("color") ? o.opt("rgbColor") : o.opt("color"), 0xFFFFFF);
+                    int color =
+                            DanmakuData.parseColorValue(
+                                    o.isNull("color") ? o.opt("rgbColor") : o.opt("color"),
+                                    0xFFFFFF);
                     String text = o.optString("m", o.optString("text", o.optString("content", "")));
                     if (o.has("p")) {
                         String pStr = o.optString("p", "");
@@ -1751,7 +1766,7 @@ public final class DandanplayProvider implements DanmuProvider {
         if (cap <= 0) return Collections.emptyList();
         int protectedRows = 0;
         int smallest = rows.size();
-        for (int i = 0; i < rows.size();) {
+        for (int i = 0; i < rows.size(); ) {
             int end = secondEnd(rows, i);
             protectedRows += Math.min(2, end - i);
             smallest = Math.min(smallest, end - i);
@@ -1759,8 +1774,10 @@ public final class DandanplayProvider implements DanmuProvider {
         }
         // Preserve existing lane timing on uniformly busy windows. At least one
         // full stride fits in every occupied second and there are no tied bursts.
-        if (cap == MAX_WINDOW_ITEMS && smallest >= cap / (WINDOW_DURATION_MS / 1000)
-                && (long) smallest * (cap - 1) >= rows.size() - 1 && distinctTimes(rows)) {
+        if (cap == MAX_WINDOW_ITEMS
+                && smallest >= cap / (WINDOW_DURATION_MS / 1000)
+                && (long) smallest * (cap - 1) >= rows.size() - 1
+                && distinctTimes(rows)) {
             return DanmuSegmentCache.boundWindowItems(rows);
         }
         List<DanmuItem> result = new ArrayList<>(cap);
@@ -1770,7 +1787,7 @@ public final class DandanplayProvider implements DanmuProvider {
         } else {
             int available = rows.size() - protectedRows;
             int remaining = cap - protectedRows;
-            for (int i = 0; i < rows.size();) {
+            for (int i = 0; i < rows.size(); ) {
                 int end = secondEnd(rows, i);
                 int extra = Math.max(0, end - i - 2);
                 int share = available == 0 ? 0 : (int) ((long) remaining * extra / available);
@@ -1797,7 +1814,8 @@ public final class DandanplayProvider implements DanmuProvider {
         return from;
     }
 
-    private static void appendSample(List<DanmuItem> out, List<DanmuItem> rows, int from, int end, int n) {
+    private static void appendSample(
+            List<DanmuItem> out, List<DanmuItem> rows, int from, int end, int n) {
         // When one timestamp contains almost the entire burst, keep the isolated
         // times around it. An index-only stride could skip their sole representative.
         int groups = 1;

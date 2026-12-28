@@ -134,17 +134,17 @@ final class TvLiveLiquidGlass extends Drawable {
 
         // Layer 1 (optical smoked crystal membrane):
         // Rich ~66-80% neutral obsidian crystal veil — preserves ~20-34% live video translucency
-        // and crisp Liquid Glass curvature while delivering ~9:1 text contrast over bright TV scenes.
+        // and crisp Liquid Glass curvature while delivering ~9:1 text contrast over bright TV
+        // scenes.
         int[] crystalStops =
                 compactPill
                         ? new int[] {0xb00e1118, 0xbe090c12, 0xc806080c}
                         : new int[] {0xa80e1118, 0xb60a0d13, 0xc207090e, 0xcc05070b};
         float[] crystalPos =
-                compactPill
-                        ? new float[] {0f, 0.45f, 1f}
-                        : new float[] {0f, 0.35f, 0.72f, 1f};
+                compactPill ? new float[] {0f, 0.45f, 1f} : new float[] {0f, 0.35f, 0.72f, 1f};
         fillPaint.setShader(
-                new LinearGradient(0f, 0f, 0f, fh, crystalStops, crystalPos, Shader.TileMode.CLAMP));
+                new LinearGradient(
+                        0f, 0f, 0f, fh, crystalStops, crystalPos, Shader.TileMode.CLAMP));
 
         // Layer 2: Crisp curved top water-meniscus reflection
         sheenPaint.setShader(

@@ -370,8 +370,13 @@ final class TvDetailHost {
 
                             public void favorite() {
                                 if (!valid.get()) return;
-                                DetailScreen.toggleFavorite(a, site, activeVideo[0],
-                                        selected -> { if (valid.get()) holder[0].setFavorite(selected); });
+                                DetailScreen.toggleFavorite(
+                                        a,
+                                        site,
+                                        activeVideo[0],
+                                        selected -> {
+                                            if (valid.get()) holder[0].setFavorite(selected);
+                                        });
                             }
 
                             public void synopsis() {
@@ -733,8 +738,13 @@ final class TvDetailHost {
                                     a.toast("正在匹配可播放片源，稍后即可收藏");
                                     return;
                                 }
-                                DetailScreen.toggleFavorite(a, activeSite[0], activeVideo[0],
-                                        selected -> { if (valid.get()) holder[0].setFavorite(selected); });
+                                DetailScreen.toggleFavorite(
+                                        a,
+                                        activeSite[0],
+                                        activeVideo[0],
+                                        selected -> {
+                                            if (valid.get()) holder[0].setFavorite(selected);
+                                        });
                             }
 
                             public void synopsis() {
@@ -945,7 +955,8 @@ final class TvDetailHost {
                                     (site, q) -> {
                                         SourceEngine eng =
                                                 SourceController.engine(a, site, context);
-                                        return MobileDriveSearch.listing(a, site, eng.search(q, 1)).videos;
+                                        return MobileDriveSearch.listing(a, site, eng.search(q, 1))
+                                                .videos;
                                     },
                                     (site, videos, outcome) ->
                                             a.ui.post(
@@ -1022,7 +1033,9 @@ final class TvDetailHost {
                     int bestScore = 39;
                     try {
                         SourceEngine eng = SourceController.engine(a, primarySource, context);
-                        List<Cms.Video> videos = MobileDriveSearch.listing(a, primarySource, eng.search(query, 1)).videos;
+                        List<Cms.Video> videos =
+                                MobileDriveSearch.listing(a, primarySource, eng.search(query, 1))
+                                        .videos;
                         if (videos != null) {
                             for (Cms.Video cand : videos) {
                                 int sc = TvCuratedHome.scoreSourceMatch(curated, cand);

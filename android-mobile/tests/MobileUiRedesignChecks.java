@@ -177,9 +177,7 @@ public final class MobileUiRedesignChecks {
 
         // Static contracts: MobileTheme, styles.xml, AndroidManifest.xml
         String themeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileTheme.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileTheme.java");
         check(
                 !themeSrc.toLowerCase(java.util.Locale.ROOT).contains("0b1311"),
                 "Pillar 1 static: MobileTheme.java contains zero #0b1311 swamp green");
@@ -235,9 +233,7 @@ public final class MobileUiRedesignChecks {
                 "Pillar 2 static: MobileBottomSheet tags decorView, backdrop, and sheet with DRAWER_TAG");
 
         String widgetsSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/UiWidgets.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/UiWidgets.java");
         int pickerIdx = widgetsSrc.indexOf("static void showDrawerPicker(");
         String pickerBody =
                 pickerIdx >= 0
@@ -378,7 +374,8 @@ public final class MobileUiRedesignChecks {
             subPages.add(e.subPage);
         }
         check(
-                subPages.size() == 8 && subPages.contains(MobileSettingsIndex.SUB_ACCOUNT)
+                subPages.size() == 8
+                        && subPages.contains(MobileSettingsIndex.SUB_ACCOUNT)
                         && subPages.contains(MobileSettingsIndex.SUB_SOURCES)
                         && subPages.contains(MobileSettingsIndex.SUB_APPEARANCE)
                         && subPages.contains(MobileSettingsIndex.SUB_PLAYBACK)
@@ -437,10 +434,16 @@ public final class MobileUiRedesignChecks {
                         "ms-danmaku-def"),
                 "Pillar 4: MobileSettingsIndex.search(\"弹幕\") matches danmaku sub-page");
         check(
-                hasHit(MobileSettingsIndex.search("账号与设备"), MobileSettingsIndex.SUB_ACCOUNT, "ms-account"),
+                hasHit(
+                        MobileSettingsIndex.search("账号与设备"),
+                        MobileSettingsIndex.SUB_ACCOUNT,
+                        "ms-account"),
                 "Pillar 4: Account is independent");
-        for (String retired : new String[]{"网站观影同步", "配对电视", "隐私空间", "备份与恢复", "新手引导", "DLNA", "AI 实验室"}) {
-            check(MobileSettingsIndex.search(retired).isEmpty(), "Pillar 4: retired entry " + retired);
+        for (String retired :
+                new String[] {"网站观影同步", "配对电视", "隐私空间", "备份与恢复", "新手引导", "DLNA", "AI 实验室"}) {
+            check(
+                    MobileSettingsIndex.search(retired).isEmpty(),
+                    "Pillar 4: retired entry " + retired);
         }
         List<MobileSettingsIndex.Entry> webDavHits = MobileSettingsIndex.search("WebDAV");
         check(
@@ -448,13 +451,16 @@ public final class MobileUiRedesignChecks {
                         && hasHit(webDavHits, MobileSettingsIndex.SUB_SERVICES, "ms-alist"),
                 "Pillar 4: WebDAV search hides retired viewing sync and retains independent AList mounts");
         check(
-                hasHit(MobileSettingsIndex.search("检查软件更新"), MobileSettingsIndex.SUB_STORAGE, "ms-updates"),
+                hasHit(
+                        MobileSettingsIndex.search("检查软件更新"),
+                        MobileSettingsIndex.SUB_STORAGE,
+                        "ms-updates"),
                 "Pillar 4: About includes software updates");
         check(
                 hasHit(
-                        MobileSettingsIndex.search("片源"),
-                        MobileSettingsIndex.SUB_SOURCES,
-                        "ms-search-sidebar")
+                                MobileSettingsIndex.search("片源"),
+                                MobileSettingsIndex.SUB_SOURCES,
+                                "ms-search-sidebar")
                         && MobileSettingsIndex.search("搜索片源分组").isEmpty(),
                 "Pillar 4: source search finds the results sidebar and excludes retired group restrictions");
 
@@ -465,16 +471,13 @@ public final class MobileUiRedesignChecks {
                         "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         String searchSrc =
                 readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
+                        root, "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
         String librarySrc =
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobileLibraryPage.java");
         String shellSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
 
         check(
                 !settingsSrc.contains("\uD83D\uDD0D") && !searchSrc.contains("\uD83D\uDD0D"),
@@ -689,19 +692,17 @@ public final class MobileUiRedesignChecks {
                                 == -1,
                 "PlayerChrome.resolveEpisodeIndexInLine resolves exact, clone, URL, unique name and rejects stale/ambiguous matches");
         String chromeCode =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String controlsCode =
                 readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java");
+                        root, "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java");
         String overlayCode =
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         check(
-                !chromeCode.contains("resolveActiveEpisodeTitle(\n                                                    a, site, video, episode, 0)")
+                !chromeCode.contains(
+                                "resolveActiveEpisodeTitle(\n                                                    a, site, video, episode, 0)")
                         && chromeCode.contains(
                                 "resolveEpisodeIndexInLine(a.activeLine, video, episode, a.activeEpisode)")
                         && chromeCode.contains(
@@ -743,9 +744,7 @@ public final class MobileUiRedesignChecks {
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         String chromeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String inlineSrc =
                 readUtf8(
                         root,
@@ -1911,9 +1910,10 @@ public final class MobileUiRedesignChecks {
                 "Pillar 8 polish guard: Home hydrates cold-start disk snapshot + Hero disk cache immediately and refreshes silently in background");
 
         // 6. A playable card routes straight through openListing with no poster expansion.
-        String cardEntry = posterTransSrc.substring(
-                posterTransSrc.indexOf("static void openDetailFromCard("),
-                posterTransSrc.indexOf("static boolean tryAnimatedBack("));
+        String cardEntry =
+                posterTransSrc.substring(
+                        posterTransSrc.indexOf("static void openDetailFromCard("),
+                        posterTransSrc.indexOf("static boolean tryAnimatedBack("));
         int cancel = cardEntry.indexOf("cancelActive(a);");
         int reset = cardEntry.indexOf("clearSavedState(a);");
         int open = cardEntry.indexOf("a.openListing(site, video);");
@@ -1922,7 +1922,9 @@ public final class MobileUiRedesignChecks {
                         && Math.abs(MobilePosterTransition.interpolatePosterCropAnchorY(1f) - 0.24f)
                                 < 0.001f
                         && posterTransSrc.contains("resetPressScale(")
-                        && cancel >= 0 && reset > cancel && open > reset
+                        && cancel >= 0
+                        && reset > cancel
+                        && open > reset
                         && !cardEntry.contains("new DualMorphStageView(")
                         && !cardEntry.contains("a.post(")
                         && !posterTransSrc.contains("lowerSheet.setVisibility(View.INVISIBLE)"),
@@ -2203,10 +2205,14 @@ public final class MobileUiRedesignChecks {
         }
         check(
                 !hasContactRow
-                        && hasHit(MobileSettingsIndex.search("版本"),
-                                MobileSettingsIndex.SUB_STORAGE, "ms-version")
-                        && hasHit(MobileSettingsIndex.search("更新"),
-                                MobileSettingsIndex.SUB_STORAGE, "ms-updates")
+                        && hasHit(
+                                MobileSettingsIndex.search("版本"),
+                                MobileSettingsIndex.SUB_STORAGE,
+                                "ms-version")
+                        && hasHit(
+                                MobileSettingsIndex.search("更新"),
+                                MobileSettingsIndex.SUB_STORAGE,
+                                "ms-updates")
                         && Prefs.KEYS.length == 46,
                 "Pillar 9: Settings keeps version and update search without obsolete author/donation entries");
 
@@ -2220,7 +2226,8 @@ public final class MobileUiRedesignChecks {
                 !mainSrc.contains("MobileAuthorNotice.")
                         && mainSrc.contains("UpdateManager.get(this).consumeNotice()")
                         && mainSrc.contains("RemoteNoticeManager.isAnyDialogShowing()")
-                        && mainSrc.contains("RemoteNoticeManager.get(this).onActivityDestroyed(this)")
+                        && mainSrc.contains(
+                                "RemoteNoticeManager.get(this).onActivityDestroyed(this)")
                         && !crashSrc.contains("MobileAuthorNotice.maybeShowFirstLaunch("),
                 "Pillar 9: startup keeps updates and remote notices without an author popup");
         check(
@@ -2658,37 +2665,24 @@ public final class MobileUiRedesignChecks {
                 "R4 P2-2: releasing outside short Dock menu viewport or over clipped invisible row never executes action");
 
         String livePageSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
         String settingsSrc =
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
         String shellSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
         String homeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         String sourceCtrlSrc =
                 readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
+                        root, "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
         String dlnaSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/DlnaCastClient.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/DlnaCastClient.java");
         String liveCtrlSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/LiveController.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/LiveController.java");
         String sourcePickerSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
         String liveQualitySrc =
                 readUtf8(
                         root,
@@ -3254,25 +3248,30 @@ public final class MobileUiRedesignChecks {
                         && MobileBottomSheet.boundedWidth(48, 32, 520) == 36
                         && MobileBottomSheet.boundedWidth(-1, 48, 520) == 0,
                 "Dialog width respects measured cutout, split-screen and landscape bounds");
-        check(MobileSectionGroup.stackValue(158, 90, 86, 10)
+        check(
+                MobileSectionGroup.stackValue(158, 90, 86, 10)
                         && !MobileSectionGroup.stackValue(186, 90, 86, 10)
                         && MobileSectionGroup.stackValue(186, 90.2f, 86, 10),
                 "CT-64: narrow columns and font changes stack before clipping titles");
-        check(MobileBottomSheet.legacyImeBottom(48, 48) == 0
+        check(
+                MobileBottomSheet.legacyImeBottom(48, 48) == 0
                         && MobileBottomSheet.legacyImeBottom(0, 48) == 0
                         && MobileBottomSheet.legacyImeBottom(260, 48) == 260
                         && MobileBottomSheet.legacyImeBottom(260, 0) == 260,
                 "CT-64: legacy IME inset covers navigation too");
-        for (int width : new int[]{800, 320, 560, 559, 800}) {
+        for (int width : new int[] {800, 320, 560, 559, 800}) {
             boolean card = MobileBottomSheet.shouldUseCenteredSheetCard(width, 640, 1f);
             check(card == (width >= 560), "CT-64: width-only resize " + width);
-            for (int ime : new int[]{0, 260, 0}) {
-                for (int nav : new int[]{0, 48}) {
+            for (int ime : new int[] {0, 260, 0}) {
+                for (int nav : new int[] {0, 48}) {
                     int margin = MobileBottomSheet.bottomMargin(card, nav, ime, 16);
                     int padding = MobileBottomSheet.bottomPadding(card, nav, ime, 16);
-                    check(margin == (card && ime == 0 ? nav + 16 : 0)
-                                    && margin + padding + ime == Math.max(ime, nav) + 16
-                                            + (card && ime == 0 ? 16 : 0),
+                    check(
+                            margin == (card && ime == 0 ? nav + 16 : 0)
+                                    && margin + padding + ime
+                                            == Math.max(ime, nav)
+                                                    + 16
+                                                    + (card && ime == 0 ? 16 : 0),
                             "CT-64: one keyboard or navigation inset, no stale card gap");
                 }
             }
@@ -3654,9 +3653,7 @@ public final class MobileUiRedesignChecks {
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/PlaybackController.java");
         String chromeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String gestureSrc =
                 readUtf8(
                         root,
@@ -3730,9 +3727,7 @@ public final class MobileUiRedesignChecks {
 
         // 3. Legacy TV popup overhaul & decluttered mobile Settings verification
         String accountSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         String settingsSrc =
                 readUtf8(
                         root,
@@ -3786,9 +3781,7 @@ public final class MobileUiRedesignChecks {
                 MobileCuratedDiscovery.parseBilibiliPgcRankJson(
                         biliJson, MobileCuratedDiscovery.ID_HOT_ANIME);
         String mobileHomeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         String mobileCuratedSecSrc =
                 readUtf8(
                         root,
@@ -3818,25 +3811,17 @@ public final class MobileUiRedesignChecks {
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/NetdiskCookieSync.java");
         String playerChromeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String overlaySrc =
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobilePlayerOverlay.java");
         String shellSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileRootShell.java");
         String liveSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileLivePage.java");
         String imgSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/ImageLoader.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/ImageLoader.java");
         String wallSrc =
                 readUtf8(
                         root,
@@ -4500,16 +4485,24 @@ public final class MobileUiRedesignChecks {
         String mobileDir = "android-mobile/src/main/java/com/cloud/movie/";
         String settings = readUtf8(root, mobileDir + "MobileSettingsScreen.java");
         String account = readUtf8(root, mobileDir + "MobileAccountPage.java");
-        String metadataPanel = account.substring(account.indexOf("} else if (section == MEDIA) {"),
-                account.indexOf("} else if (section == DEVICES || section == REVOKE) devices();"));
-        check(hasHit(MobileSettingsIndex.search("TMDB"), MobileSettingsIndex.SUB_SERVICES,
-                        "ms-web-metadata")
+        String metadataPanel =
+                account.substring(
+                        account.indexOf("} else if (section == MEDIA) {"),
+                        account.indexOf(
+                                "} else if (section == DEVICES || section == REVOKE) devices();"));
+        check(
+                hasHit(
+                                MobileSettingsIndex.search("TMDB"),
+                                MobileSettingsIndex.SUB_SERVICES,
+                                "ms-web-metadata")
                         && settings.contains("MobileAccountPage.openMedia(a)")
                         && settings.contains("\"ms-web-metadata\"")
-                        && metadataPanel.contains("MobileWebsiteMetadata value = session.metadata()")
+                        && metadataPanel.contains(
+                                "MobileWebsiteMetadata value = session.metadata()")
                         && metadataPanel.contains("mode(value.tmdbMode),PURPLE,null)")
                         && metadataPanel.contains("mode(value.listMode),PURPLE,null)")
-                        && metadataPanel.contains("MobileRatingBadges.settingsSummary(a),BLUE,null)")
+                        && metadataPanel.contains(
+                                "MobileRatingBadges.settingsSummary(a),BLUE,null)")
                         && metadataPanel.contains("网站管理员统一配置，所有账号共用")
                         && !metadataPanel.contains("当前账号的网站设置")
                         && metadataPanel.contains("刷新网站设置")
@@ -4518,16 +4511,20 @@ public final class MobileUiRedesignChecks {
                         && !metadataPanel.contains("toggle("),
                 "Wave16 Ratings: read-only website TMDB, MDBList and rating status with a refresh action");
         String badgePolicy = readUtf8(root, mobileDir + "MobileRatingBadges.java");
-        check(badgePolicy.contains("MobileAccountPage.openMedia(a, onSettingsChanged)")
+        check(
+                badgePolicy.contains("MobileAccountPage.openMedia(a, onSettingsChanged)")
                         && badgePolicy.contains("查看评分配置")
                         && badgePolicy.contains("网站管理员配置 TMDB")
                         && badgePolicy.contains("网站管理员配置 MDBList")
                         && !badgePolicy.contains("请在网站配置")
                         && badgePolicy.contains("TmdbService.website(a)")
                         && !badgePolicy.contains("Prefs.DETAIL_RATING_")
-                        && !readUtf8(root, mobileDir + "TmdbService.java").contains("Prefs.SECRET_TMDB_API_KEY")
-                        && !readUtf8(root, mobileDir + "TrackingRatingService.java").contains("Prefs.SECRET_MDBLIST_API_KEY")
-                        && readUtf8(root, mobileDir + "MobileDetailScreen.java").contains("MobileAccountPage.openMedia("),
+                        && !readUtf8(root, mobileDir + "TmdbService.java")
+                                .contains("Prefs.SECRET_TMDB_API_KEY")
+                        && !readUtf8(root, mobileDir + "TrackingRatingService.java")
+                                .contains("Prefs.SECRET_MDBLIST_API_KEY")
+                        && readUtf8(root, mobileDir + "MobileDetailScreen.java")
+                                .contains("MobileAccountPage.openMedia("),
                 "Wave16 Ratings: details and service lookups use only the website settings");
 
         // 5. Netdisk Logout Completeness: recursive JSON scrub + plaintext delete +
@@ -4673,9 +4670,7 @@ public final class MobileUiRedesignChecks {
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/MobileRatingBadges.java");
         String acctSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         String syncSrc =
                 readUtf8(
                         root,

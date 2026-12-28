@@ -47,7 +47,8 @@ public final class TvClickToPlayCrashHardeningChecks {
         String src = readTvSource("com/cloud/movie/tv/DecoderRenderersFactory.java");
         check(
                 src.contains("shouldForceAsyncMediaCodecQueueing(Build.VERSION.SDK_INT)")
-                        && !src.contains("if (Build.VERSION.SDK_INT >= 26) {\n            // Offload"),
+                        && !src.contains(
+                                "if (Build.VERSION.SDK_INT >= 26) {\n            // Offload"),
                 "DecoderRenderersFactory gates forceEnableMediaCodecAsynchronousQueueing via API 31+ helper");
     }
 
@@ -59,7 +60,8 @@ public final class TvClickToPlayCrashHardeningChecks {
                     return true;
                 };
 
-        // Default engine=0, decoder=0, output=0 with no MPV fallback: MUST NOT touch MpvPlayer.isAvailable()
+        // Default engine=0, decoder=0, output=0 with no MPV fallback: MUST NOT touch
+        // MpvPlayer.isAvailable()
         check(
                 !PlaybackController.shouldSelectAutoMpv(false, false, false, false, probe)
                         && probes.get() == 0,
@@ -92,7 +94,8 @@ public final class TvClickToPlayCrashHardeningChecks {
         check(
                 ctrlSrc.contains("shouldSelectAutoMpv(")
                         && ctrlSrc.contains("shouldUseMpvEngine(")
-                        && !ctrlSrc.contains("&& MpvPlayer.isAvailable()\n                        && (ep.media.optBoolean"),
+                        && !ctrlSrc.contains(
+                                "&& MpvPlayer.isAvailable()\n                        && (ep.media.optBoolean"),
                 "PlaybackController routes playerPage and PLAYER_INIT MPV checks through lazy helpers");
     }
 
@@ -173,8 +176,11 @@ public final class TvClickToPlayCrashHardeningChecks {
                 "FfmpegAudioRenderer checks MimeTypes.isAudio and codec table before dlopen(libffmpegJNI.so) with exact return codes");
 
         String transitionSrc = readTvSource("com/cloud/movie/tv/PlayerTransitionHelper.java");
-        int restoreBeforeIdx = transitionSrc.indexOf("if (detailLayer != null && promoteDetailLayer)");
-        int completeIdx = transitionSrc.indexOf("if (onComplete != null) onComplete.run();", restoreBeforeIdx);
+        int restoreBeforeIdx =
+                transitionSrc.indexOf("if (detailLayer != null && promoteDetailLayer)");
+        int completeIdx =
+                transitionSrc.indexOf(
+                        "if (onComplete != null) onComplete.run();", restoreBeforeIdx);
         check(
                 restoreBeforeIdx > 0 && completeIdx > restoreBeforeIdx,
                 "PlayerTransitionHelper releases LAYER_TYPE_HARDWARE FBO before onComplete launches playerPage");
@@ -209,11 +215,35 @@ public final class TvClickToPlayCrashHardeningChecks {
 
         // 2. Fresh relaunch PID 9001 transitions through STARTUP and HOME_READY before harvest
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dir, CrashReportStore.ExitPhase.STARTUP, 9001, crashTs + 2000L, -1, -1, 0, 136, "0.7.24");
+                dir,
+                CrashReportStore.ExitPhase.STARTUP,
+                9001,
+                crashTs + 2000L,
+                -1,
+                -1,
+                0,
+                136,
+                "0.7.24");
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dir, CrashReportStore.ExitPhase.HOME_READY, 9001, crashTs + 3000L, -1, -1, 0, 136, "0.7.24");
+                dir,
+                CrashReportStore.ExitPhase.HOME_READY,
+                9001,
+                crashTs + 3000L,
+                -1,
+                -1,
+                0,
+                136,
+                "0.7.24");
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dir, CrashReportStore.ExitPhase.PLAYER_RELEASE, 9001, crashTs + 3500L, -1, -1, 0, 136, "0.7.24");
+                dir,
+                CrashReportStore.ExitPhase.PLAYER_RELEASE,
+                9001,
+                crashTs + 3500L,
+                -1,
+                -1,
+                0,
+                136,
+                "0.7.24");
         check(
                 CrashReportStore.phaseBreadcrumbFile(dir).isFile(),
                 "Fresh PID startup or release must never clobber a prior crashed PID breadcrumb");
@@ -225,7 +255,8 @@ public final class TvClickToPlayCrashHardeningChecks {
                 !CrashReportStore.collectPreApi30Breadcrumb(dir, 4242, crashTs + 4000L, samePidTpl),
                 "Active PID does not harvest its own PLAYER_OPENING breadcrumb");
 
-        // 4. Relaunched PID 9001 on upgraded 0.7.25 (137) harvests 0.7.24 (136) breadcrumb and preserves original version
+        // 4. Relaunched PID 9001 on upgraded 0.7.25 (137) harvests 0.7.24 (136) breadcrumb and
+        // preserves original version
         CrashReportStore.CrashReport tpl = new CrashReportStore.CrashReport();
         tpl.appVersion = "0.7.25";
         tpl.appVersionCode = 137;
@@ -252,15 +283,33 @@ public final class TvClickToPlayCrashHardeningChecks {
                         && !harvested.stackTrace.contains("https://"),
                 "Harvested report preserves original version 0.7.24 (136), KIND_NATIVE details, and zero URLs");
 
-        // 4b. Early relaunch play click before startup prompt harvests prior PID instead of clobbering it
+        // 4b. Early relaunch play click before startup prompt harvests prior PID instead of
+        // clobbering it
         File earlyDir = new File(tempRoot, "crash_early_relaunch");
         earlyDir.mkdirs();
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                earlyDir, CrashReportStore.ExitPhase.PLAYER_OPENING, 3100, crashTs, 0, 0, 0, 136, "0.7.24");
+                earlyDir,
+                CrashReportStore.ExitPhase.PLAYER_OPENING,
+                3100,
+                crashTs,
+                0,
+                0,
+                0,
+                136,
+                "0.7.24");
         CrashReportStore.CrashReport earlyTpl = new CrashReportStore.CrashReport();
         earlyTpl.sdkInt = 28;
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                earlyDir, CrashReportStore.ExitPhase.PLAYER_OPENING, 3200, crashTs + 2000L, 0, 0, 0, 136, "0.7.24", earlyTpl);
+                earlyDir,
+                CrashReportStore.ExitPhase.PLAYER_OPENING,
+                3200,
+                crashTs + 2000L,
+                0,
+                0,
+                0,
+                136,
+                "0.7.24",
+                earlyTpl);
         List<CrashReportStore.CrashReport> earlyHarvested = CrashReportStore.loadReports(earlyDir);
         check(
                 earlyHarvested.size() == 1
@@ -277,14 +326,32 @@ public final class TvClickToPlayCrashHardeningChecks {
 
         // 5. Second harvest returns false (idempotent)
         check(
-                !CrashReportStore.collectPreApi30Breadcrumb(dir, 9001, crashTs + 6000L, new CrashReportStore.CrashReport()),
+                !CrashReportStore.collectPreApi30Breadcrumb(
+                        dir, 9001, crashTs + 6000L, new CrashReportStore.CrashReport()),
                 "Repeated harvest does not duplicate report");
 
-        // 6. Clean PLAYER_OPENING -> PLAYER_PREPARED clears same-PID breadcrumb (zero false positives)
+        // 6. Clean PLAYER_OPENING -> PLAYER_PREPARED clears same-PID breadcrumb (zero false
+        // positives)
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dir, CrashReportStore.ExitPhase.PLAYER_OPENING, 5000, crashTs + 20_000L, 0, 0, 0, 136, "0.7.24");
+                dir,
+                CrashReportStore.ExitPhase.PLAYER_OPENING,
+                5000,
+                crashTs + 20_000L,
+                0,
+                0,
+                0,
+                136,
+                "0.7.24");
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dir, CrashReportStore.ExitPhase.PLAYER_PREPARED, 5000, crashTs + 20_500L, 0, 0, 0, 136, "0.7.24");
+                dir,
+                CrashReportStore.ExitPhase.PLAYER_PREPARED,
+                5000,
+                crashTs + 20_500L,
+                0,
+                0,
+                0,
+                136,
+                "0.7.24");
         check(
                 !CrashReportStore.phaseBreadcrumbFile(dir).exists(),
                 "Clean PLAYER_PREPARED removes same-PID breadcrumb");
@@ -300,7 +367,15 @@ public final class TvClickToPlayCrashHardeningChecks {
         javaRep.summary = "existing java crash";
         CrashReportStore.saveReport(dedupeDir, javaRep);
         CrashReportStore.updatePreApi30PhaseBreadcrumb(
-                dedupeDir, CrashReportStore.ExitPhase.PLAYER_OPENING, 7777, javaTs - 1000L, 0, 0, 0, 136, "0.7.24");
+                dedupeDir,
+                CrashReportStore.ExitPhase.PLAYER_OPENING,
+                7777,
+                javaTs - 1000L,
+                0,
+                0,
+                0,
+                136,
+                "0.7.24");
         check(
                 !CrashReportStore.collectPreApi30Breadcrumb(
                         dedupeDir, 8888, javaTs + 2000L, new CrashReportStore.CrashReport()),
@@ -330,7 +405,8 @@ public final class TvClickToPlayCrashHardeningChecks {
 
         String liveSrc = readTvSource("com/cloud/movie/tv/TvV17LiveScreen.java");
         check(
-                liveSrc.contains("LiveCatalog.Source source = activeSource();\n        if (source == null) return;"),
+                liveSrc.contains(
+                        "LiveCatalog.Source source = activeSource();\n        if (source == null) return;"),
                 "TvV17LiveScreen.play() guards null activeSource before rememberReturnFocus");
 
         String ctrlSrc = readTvSource("com/cloud/movie/tv/PlaybackController.java");
@@ -340,10 +416,12 @@ public final class TvClickToPlayCrashHardeningChecks {
         check(
                 ctrlSrc.contains("catch (Throwable attachErr)")
                         && mpSrc.contains("catch (Throwable error)")
-                        && mainSrc.contains("Never allow OOM or reflection failure during classification"),
+                        && mainSrc.contains(
+                                "Never allow OOM or reflection failure during classification"),
                 "PlaybackController uiAttach, MoviePlayer startExoPrepare, and MainActivity crash guard contain Throwable/OOM safely");
 
-        check(crashSrc.contains("activity != null && activity.privateMode"),
+        check(
+                crashSrc.contains("activity != null && activity.privateMode"),
                 "Minimal crash fallback retains its privacy guard");
     }
 
@@ -352,7 +430,8 @@ public final class TvClickToPlayCrashHardeningChecks {
         Class<?> unsafe = Class.forName("sun.misc.Unsafe");
         Field field = unsafe.getDeclaredField("theUnsafe");
         field.setAccessible(true);
-        return type.cast(unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
+        return type.cast(
+                unsafe.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
@@ -380,7 +459,8 @@ public final class TvClickToPlayCrashHardeningChecks {
             dir = a.getFilesDir();
         }
 
-        @Override public void release() {
+        @Override
+        public void release() {
             releases++;
             // A slow native release must not delay submission of the cleanup.
             try {
@@ -388,11 +468,15 @@ public final class TvClickToPlayCrashHardeningChecks {
             } catch (Exception error) {
                 throw new AssertionError(error);
             }
-            check(!CrashReportStore.phaseBreadcrumbFile(dir).exists(),
+            check(
+                    !CrashReportStore.phaseBreadcrumbFile(dir).exists(),
                     dir.getName() + " clears the marker before native release completes");
         }
 
-        @Override public void pause() { pauses++; }
+        @Override
+        public void pause() {
+            pauses++;
+        }
     }
 
     private static MainActivity opening(File root, String name) throws Exception {
@@ -407,7 +491,9 @@ public final class TvClickToPlayCrashHardeningChecks {
         a.playbackSessionId = 1;
         CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_OPENING);
         drainExitStates();
-        check(CrashReportStore.phaseBreadcrumbFile(dir).isFile(), name + " starts with PLAYER_OPENING");
+        check(
+                CrashReportStore.phaseBreadcrumbFile(dir).isFile(),
+                name + " starts with PLAYER_OPENING");
         return a;
     }
 
@@ -426,9 +512,11 @@ public final class TvClickToPlayCrashHardeningChecks {
         drainExitStates();
         File dir = a.getFilesDir();
         boolean leftover = CrashReportStore.phaseBreadcrumbFile(dir).exists();
-        boolean reported = CrashReportStore.collectPreApi30Breadcrumb(
-                dir, 9001, System.currentTimeMillis(), new CrashReportStore.CrashReport());
-        check(!leftover && !reported && CrashReportStore.loadReports(dir).isEmpty(),
+        boolean reported =
+                CrashReportStore.collectPreApi30Breadcrumb(
+                        dir, 9001, System.currentTimeMillis(), new CrashReportStore.CrashReport());
+        check(
+                !leftover && !reported && CrashReportStore.loadReports(dir).isEmpty(),
                 dir.getName() + " left marker=" + leftover + ", reported on restart=" + reported);
     }
 
@@ -439,7 +527,8 @@ public final class TvClickToPlayCrashHardeningChecks {
             TestPlayer retiring = attached ? new TestPlayer(release) : null;
             release.player = retiring;
             release.releasePlayer();
-            check(release.player == null && (retiring == null || retiring.releases == 1),
+            check(
+                    release.player == null && (retiring == null || retiring.releases == 1),
                     "releasePlayer detaches the opening player" + suffix);
             checkCleanExit(release);
 
@@ -449,10 +538,12 @@ public final class TvClickToPlayCrashHardeningChecks {
             vod.playerChrome.setTerminalError("fixture");
             check(vod.playerChrome.terminalError, "Terminal error is visible" + suffix);
             CharSequence description = vod.playerChrome.state.getContentDescription();
-            check(description != null && description.length() > 0,
+            check(
+                    description != null && description.length() > 0,
                     "Opening state has an accessibility description" + suffix);
             vod.playerChrome.update();
-            check(description.equals(vod.playerChrome.state.getContentDescription()),
+            check(
+                    description.equals(vod.playerChrome.state.getContentDescription()),
                     "Repeated error rendering preserves the description" + suffix);
             checkCleanExit(vod);
 
@@ -460,7 +551,8 @@ public final class TvClickToPlayCrashHardeningChecks {
             TestPlayer failed = attached ? new TestPlayer(live) : null;
             live.player = failed;
             PlaybackController.showLivePlaybackFailure(live, "fixture");
-            check(live.player == null && (failed == null || failed.releases == 1),
+            check(
+                    live.player == null && (failed == null || failed.releases == 1),
                     "Live failure releases the opening player" + suffix);
             checkCleanExit(live);
 
@@ -469,19 +561,20 @@ public final class TvClickToPlayCrashHardeningChecks {
             TestPlayer paused = attached ? new TestPlayer(stop) : null;
             stop.player = paused;
             stop.onStop();
-            check(!stop.foreground && (paused == null || paused.pauses == 1),
+            check(
+                    !stop.foreground && (paused == null || paused.pauses == 1),
                     "onStop pauses without a second release" + suffix);
             checkCleanExit(stop);
         }
 
         MainActivity queued = opening(root, "queued-release");
         CountDownLatch gate = new CountDownLatch(1);
-        Future<Boolean> blocked =
-                exitStates().submit(() -> gate.await(5, TimeUnit.SECONDS));
+        Future<Boolean> blocked = exitStates().submit(() -> gate.await(5, TimeUnit.SECONDS));
         try {
             CrashReportStore.notePlayerState(queued, CrashReportStore.ExitPhase.PLAYER_OPENING);
             PlaybackController.releasePlayer(queued, true);
-            check(CrashReportStore.phaseBreadcrumbFile(queued.getFilesDir()).isFile(),
+            check(
+                    CrashReportStore.phaseBreadcrumbFile(queued.getFilesDir()).isFile(),
                     "Pending release does not block the UI on disk I/O");
         } finally {
             gate.countDown();
@@ -511,8 +604,12 @@ public final class TvClickToPlayCrashHardeningChecks {
             a.foreground = true;
             CrashReportStore.notePlayerState(a, CrashReportStore.ExitPhase.PLAYER_OPENING);
             drainExitStates();
-            check(CrashReportStore.collectPreApi30Breadcrumb(
-                            a.getFilesDir(), 9001, System.currentTimeMillis(), new CrashReportStore.CrashReport())
+            check(
+                    CrashReportStore.collectPreApi30Breadcrumb(
+                                    a.getFilesDir(),
+                                    9001,
+                                    System.currentTimeMillis(),
+                                    new CrashReportStore.CrashReport())
                             && CrashReportStore.loadReports(a.getFilesDir()).size() == 1,
                     "Foreground opening after " + site.key + " stop is still recorded");
         }

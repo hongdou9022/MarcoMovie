@@ -293,8 +293,10 @@ public final class ReworkR6ToR12Checks {
 
         // Subsequent intentional re-favorite via toggleFavoriteWithTombstoneSync succeeds
         boolean refaved =
-                WatchHistory.callOnStorageExecutor(() ->
-                        CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, "site", v, 2000L));
+                WatchHistory.callOnStorageExecutor(
+                        () ->
+                                CloudSyncDialog.toggleFavoriteWithTombstoneSync(
+                                        prefs, false, "site", v, 2000L));
         check(
                 refaved
                         && Favorites.contains(prefs.getString(Prefs.FAVORITES, "[]"), "site", "v")
@@ -304,13 +306,17 @@ public final class ReworkR6ToR12Checks {
         CloudSyncDialog.removeFavoriteWithTombstoneSync(prefs, false, "site", "v", 2000L);
         CloudSyncDialog.removeFavoriteWithTombstoneSync(prefs, false, "site", "v", 500L);
         String afterSkew = prefs.getString(Prefs.SYNC_TOMBSTONES, "");
-        check(CloudSync.Tombstones.read(afterSkew).get("fav:site\nv") > 2000L,
+        check(
+                CloudSync.Tombstones.read(afterSkew).get("fav:site\nv") > 2000L,
                 "R6: duplicate delete with an older clock cannot weaken removal");
-        for (String site : new String[]{"ct@owner@source", "ct_legacy"}) {
-            WatchHistory.callOnStorageExecutor(() ->
-                    CloudSyncDialog.toggleFavoriteWithTombstoneSync(prefs, false, site, v, 4000L));
+        for (String site : new String[] {"ct@owner@source", "ct_legacy"}) {
+            WatchHistory.callOnStorageExecutor(
+                    () ->
+                            CloudSyncDialog.toggleFavoriteWithTombstoneSync(
+                                    prefs, false, site, v, 4000L));
             CloudSyncDialog.removeFavoriteWithTombstoneSync(prefs, false, site, "v", 5000L);
-            check(afterSkew.equals(prefs.getString(Prefs.SYNC_TOMBSTONES, "")),
+            check(
+                    afterSkew.equals(prefs.getString(Prefs.SYNC_TOMBSTONES, "")),
                     "R6: account and unattributed favorites never write LAN markers");
         }
 
@@ -1286,52 +1292,72 @@ public final class ReworkR6ToR12Checks {
     private static void testManagedStartupSelection(File srcRoot) throws Exception {
         String owner = new String(new char[64]).replace('\0', 'a');
         String a = "ct@" + owner + "@ct_a", b = "ct@" + owner + "@ct_b";
-        Cms.Config cfg = Cms.parseConfig(
-                "{\"sites\":[{\"key\":\"ct_a\",\"name\":\"A\",\"type\":1,\"api\":\"https://a.invalid/\"},"
-                        + "{\"key\":\"ct_b\",\"name\":\"B\",\"type\":1,\"api\":\"https://b.invalid/\"}]}",
-                "https://fixture.invalid/sub.json");
-        check(b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, b, a)),
+        Cms.Config cfg =
+                Cms.parseConfig(
+                        "{\"sites\":[{\"key\":\"ct_a\",\"name\":\"A\",\"type\":1,\"api\":\"https://a.invalid/\"},"
+                                + "{\"key\":\"ct_b\",\"name\":\"B\",\"type\":1,\"api\":\"https://b.invalid/\"}]}",
+                        "https://fixture.invalid/sub.json");
+        check(
+                b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, b, a)),
                 "R12 website: preserve healthy selection B after delayed crash in A");
-        check(b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, a)),
+        check(
+                b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, a)),
                 "R12 website: stored selection A cannot restore failed A");
-        check(b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, "", a)),
+        check(
+                b.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, "", a)),
                 "R12 website: empty selection skips failed first site");
-        check(a.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, "ct@other@ct_a")),
+        check(
+                a.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, "ct@other@ct_a")),
                 "R12 website: another account cannot suppress a site");
         // The live website catalogue has a separate account-owned selection. A legacy
         // pointer can remain on disk but must not override recovery or a healthy restart.
-        for (String failed : new String[]{a, b}) {
+        for (String failed : new String[] {a, b}) {
             String healthy = failed.equals(a) ? b : a;
             MapPrefs prefs = new MapPrefs();
-            prefs.edit().putString(Prefs.LOADING_SITE, failed)
+            prefs.edit()
+                    .putString(Prefs.LOADING_SITE, failed)
                     .putString(Prefs.CONFIRMED_CRASH_SITE, failed)
                     .putString(Prefs.SELECTED_SITE, failed)
-                    .putString(Prefs.PREFERRED_SITE, failed + "\nbad").apply();
+                    .putString(Prefs.PREFERRED_SITE, failed + "\nbad")
+                    .apply();
             MainActivity.clearRecoveredCrashSite(prefs);
             String skip = prefs.getString(Prefs.RECOVERED_SKIP_SITE, "");
             String healed = MobileWebsiteSources.startupSelection(cfg, owner, 1, failed, skip);
-            check(failed.equals(skip) && healthy.equals(healed)
+            check(
+                    failed.equals(skip)
+                            && healthy.equals(healed)
                             && prefs.getString(Prefs.SELECTED_SITE, "").isEmpty()
                             && prefs.getString(Prefs.PREFERRED_SITE, "").isEmpty(),
                     "R12 website: failed preferred site is skipped despite a stale website selection");
-            check(healthy.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, healed, "")),
+            check(
+                    healthy.equals(
+                            MobileWebsiteSources.startupSelection(cfg, owner, 1, healed, "")),
                     "R12 website: healthy selection survives the next cold start");
         }
-        String home = new String(Files.readAllBytes(new File(srcRoot, "MobileHomePage.java").toPath()),
-                StandardCharsets.UTF_8);
-        String root = new String(Files.readAllBytes(new File(srcRoot, "MobileRootShell.java").toPath()),
-                StandardCharsets.UTF_8);
-        check(home.contains("renderCrashRecoveryEmpty(") && home.contains("切换片源 / 管理线路")
-                        && home.contains("手动重试该片源") && root.contains("MobileWebsiteSources.selected(a)")
+        String home =
+                new String(
+                        Files.readAllBytes(new File(srcRoot, "MobileHomePage.java").toPath()),
+                        StandardCharsets.UTF_8);
+        String root =
+                new String(
+                        Files.readAllBytes(new File(srcRoot, "MobileRootShell.java").toPath()),
+                        StandardCharsets.UTF_8);
+        check(
+                home.contains("renderCrashRecoveryEmpty(")
+                        && home.contains("切换片源 / 管理线路")
+                        && home.contains("手动重试该片源")
+                        && root.contains("MobileWebsiteSources.selected(a)")
                         && root.contains("if(MobileWebsiteSources.websiteOnly())"),
                 "R12 website: homepage uses managed selection and exposes switch/retry controls");
         cfg.sites.remove(1);
-        check(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, a).isEmpty()
+        check(
+                MobileWebsiteSources.startupSelection(cfg, owner, 1, a, a).isEmpty()
                         && MobileWebsiteSources.startupSelection(cfg, owner, 1, "", a).isEmpty()
                         && a.equals(MobileWebsiteSources.retrySite(cfg, a))
                         && MobileWebsiteSources.retrySite(cfg, b).isEmpty(),
                 "R12 website: no automatic retry or stale source when the last usable site failed");
-        check(a.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, "")),
+        check(
+                a.equals(MobileWebsiteSources.startupSelection(cfg, owner, 1, a, "")),
                 "R12 website: manual retry restores selected site");
     }
 
@@ -1586,10 +1612,7 @@ public final class ReworkR6ToR12Checks {
             settingsErr.setStackTrace(
                     new StackTraceElement[] {
                         new StackTraceElement(
-                                "com.cloud.movie.SettingsScreen",
-                                "draw",
-                                "SettingsScreen.java",
-                                10)
+                                "com.cloud.movie.SettingsScreen", "draw", "SettingsScreen.java", 10)
                     });
             AtomicBoolean delegated = new AtomicBoolean(false);
             Thread.UncaughtExceptionHandler prev = (t, e) -> delegated.set(true);
@@ -1693,10 +1716,7 @@ public final class ReworkR6ToR12Checks {
             engineErr.setStackTrace(
                     new StackTraceElement[] {
                         new StackTraceElement(
-                                "com.cloud.movie.HttpT4Engine",
-                                "home",
-                                "HttpT4Engine.java",
-                                42)
+                                "com.cloud.movie.HttpT4Engine", "home", "HttpT4Engine.java", 42)
                     });
             fatalHandler.invoke(
                     null, Thread.currentThread(), prev, Thread.currentThread(), engineErr);
@@ -1841,8 +1861,12 @@ public final class ReworkR6ToR12Checks {
             // The remaining original fixture enters the retired local-source picker and heals
             // ConfigStore pointers. The website-only build resolves the account catalogue here.
             if (MobileWebsiteSources.websiteOnly()) {
-                check("B".equals(supersededPrefs.getString(Prefs.SELECTED_SITE, ""))
-                                && "".equals(supersededPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, "")),
+                check(
+                        "B".equals(supersededPrefs.getString(Prefs.SELECTED_SITE, ""))
+                                && ""
+                                        .equals(
+                                                supersededPrefs.getString(
+                                                        Prefs.CONFIRMED_CRASH_SITE, "")),
                         "R12 website: late fault clears only the failed marker");
                 testManagedStartupSelection(srcRoot);
                 testCrashResetWiring(srcRoot, prefs);

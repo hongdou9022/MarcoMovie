@@ -220,13 +220,17 @@ public final class SystemPlayer extends MoviePlayer {
                         String text = new String(data.getData(), StandardCharsets.UTF_8);
                         owner.caption(plainCaption(text));
                         if (owner.released) return;
-                        owner.clearCaption = new Runnable() {
-                            @Override public void run() {
-                                if (owner.clearCaption == this && !owner.released && owner.prepared)
-                                    owner.caption("");
-                            }
-                        };
-                        owner.main.postDelayed(owner.clearCaption, Math.max(100, data.getDurationUs() / 1000));
+                        owner.clearCaption =
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (owner.clearCaption == this
+                                                && !owner.released
+                                                && owner.prepared) owner.caption("");
+                                    }
+                                };
+                        owner.main.postDelayed(
+                                owner.clearCaption, Math.max(100, data.getDurationUs() / 1000));
                     },
                     owner.main);
         }
@@ -688,7 +692,9 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     /** Identifies a new prepare even when the player, film and episode are reused. */
-    public long getRouteSessionId() { return prepareStarted; }
+    public long getRouteSessionId() {
+        return prepareStarted;
+    }
 
     @Override
     public long getFirstFrameMs() {
@@ -1061,15 +1067,23 @@ public final class SystemPlayer extends MoviePlayer {
 
     // A single options array can request many tracks. Keep file/network reads off the UI
     // thread and let an outgoing player surrender its waiting slots immediately.
-    private static final ThreadPoolExecutor SUBTITLE_READS = new ThreadPoolExecutor(
-            2, 2, 25, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32), r -> {
-                Thread t = new Thread(r, "system-subtitle-load");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ThreadPoolExecutor SUBTITLE_READS =
+            new ThreadPoolExecutor(
+                    2,
+                    2,
+                    25,
+                    TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(32),
+                    r -> {
+                        Thread t = new Thread(r, "system-subtitle-load");
+                        t.setDaemon(true);
+                        return t;
+                    });
+
     static {
         SUBTITLE_READS.allowCoreThreadTimeOut(true);
     }
+
     private final List<FutureTask<Void>> subtitleLoads = new ArrayList<>();
 
     private synchronized void queueSubtitle(Runnable load) {
@@ -1102,68 +1116,64 @@ public final class SystemPlayer extends MoviePlayer {
                     return null;
                 });
         queueSubtitle(
-                        () -> {
-                            if (released) return;
-                            File file = null;
-                            boolean posted = false;
-                            try {
-                                file =
-                                        File.createTempFile(
-                                                "movie-subtitle-", ".srt", context.getCacheDir());
-                                try (InputStream in = subtitleInput(uri);
-                                        OutputStream out = new FileOutputStream(file)) {
-                                    byte[] buffer = new byte[8192];
-                                    int total = 0, n;
-                                    while ((n = in.read(buffer)) != -1) {
-                                        if (released)
-                                            throw new InterruptedIOException("Player released");
-                                        total += n;
-                                        if (total > 2 * 1024 * 1024)
-                                            throw new IOException("字幕文件超过2MiB");
-                                        out.write(buffer, 0, n);
-                                    }
-                                }
-                                final File ready = file;
-                                posted =
-                                        main.post(
-                                                () -> {
-                                                    if (released || !prepared) {
-                                                        ready.delete();
-                                                        return;
-                                                    }
-                                                    try {
-                                                        int before =
-                                                                nativePlayer.getTrackInfo().length;
-                                                        nativePlayer.addTimedTextSource(
-                                                                ready.getAbsolutePath(),
-                                                                MediaPlayer
-                                                                        .MEDIA_MIMETYPE_TEXT_SUBRIP);
-                                                        captionFiles.add(ready);
-                                                        MediaPlayer.TrackInfo[] tracks =
-                                                                nativePlayer.getTrackInfo();
-                                                        for (int i = before; i < tracks.length; i++)
-                                                            if (tracks[i].getTrackType()
-                                                                    == MediaPlayer.TrackInfo
-                                                                            .MEDIA_TRACK_TYPE_TIMEDTEXT) {
-                                                                externalTracks.add(i);
-                                                                nativePlayer.selectTrack(i);
-                                                                break;
-                                                            }
-                                                    } catch (Exception unsupported) {
-                                                        ready.delete();
-                                                        lastError =
-                                                                "外挂SRT字幕加载失败："
-                                                                        + unsupported
-                                                                                .getClass()
-                                                                                .getSimpleName();
-                                                    }
-                                                });
-                            } catch (Exception error) {
-                                lastError = "外挂SRT字幕读取失败：" + error.getClass().getSimpleName();
-                            } finally {
-                                if (!posted && file != null) file.delete();
+                () -> {
+                    if (released) return;
+                    File file = null;
+                    boolean posted = false;
+                    try {
+                        file =
+                                File.createTempFile(
+                                        "movie-subtitle-", ".srt", context.getCacheDir());
+                        try (InputStream in = subtitleInput(uri);
+                                OutputStream out = new FileOutputStream(file)) {
+                            byte[] buffer = new byte[8192];
+                            int total = 0, n;
+                            while ((n = in.read(buffer)) != -1) {
+                                if (released) throw new InterruptedIOException("Player released");
+                                total += n;
+                                if (total > 2 * 1024 * 1024) throw new IOException("字幕文件超过2MiB");
+                                out.write(buffer, 0, n);
                             }
-                        });
+                        }
+                        final File ready = file;
+                        posted =
+                                main.post(
+                                        () -> {
+                                            if (released || !prepared) {
+                                                ready.delete();
+                                                return;
+                                            }
+                                            try {
+                                                int before = nativePlayer.getTrackInfo().length;
+                                                nativePlayer.addTimedTextSource(
+                                                        ready.getAbsolutePath(),
+                                                        MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP);
+                                                captionFiles.add(ready);
+                                                MediaPlayer.TrackInfo[] tracks =
+                                                        nativePlayer.getTrackInfo();
+                                                for (int i = before; i < tracks.length; i++)
+                                                    if (tracks[i].getTrackType()
+                                                            == MediaPlayer.TrackInfo
+                                                                    .MEDIA_TRACK_TYPE_TIMEDTEXT) {
+                                                        externalTracks.add(i);
+                                                        nativePlayer.selectTrack(i);
+                                                        break;
+                                                    }
+                                            } catch (Exception unsupported) {
+                                                ready.delete();
+                                                lastError =
+                                                        "外挂SRT字幕加载失败："
+                                                                + unsupported
+                                                                        .getClass()
+                                                                        .getSimpleName();
+                                            }
+                                        });
+                    } catch (Exception error) {
+                        lastError = "外挂SRT字幕读取失败：" + error.getClass().getSimpleName();
+                    } finally {
+                        if (!posted && file != null) file.delete();
+                    }
+                });
     }
 
     private InputStream subtitleInput(Uri uri) throws IOException {
@@ -1324,17 +1334,18 @@ public final class SystemPlayer extends MoviePlayer {
                     } catch (RuntimeException failure) {
                         AppLog.w("SystemPlayer", "Native callback detachment failed", failure);
                     }
-                    if (retiring != null) RELEASE_WORKER.execute(
-                            () -> {
-                                try {
-                                    retiring.release();
-                                } catch (RuntimeException failure) {
-                                    AppLog.w(
-                                            "SystemPlayer",
-                                            "Native player release failed",
-                                            failure);
-                                }
-                            });
+                    if (retiring != null)
+                        RELEASE_WORKER.execute(
+                                () -> {
+                                    try {
+                                        retiring.release();
+                                    } catch (RuntimeException failure) {
+                                        AppLog.w(
+                                                "SystemPlayer",
+                                                "Native player release failed",
+                                                failure);
+                                    }
+                                });
                     if (audio != null && focusHeld) audio.abandonAudioFocus(focusChange);
                     focusHeld = false;
                     // Pending mounts own temporary files. Let them see released and clean up.

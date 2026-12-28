@@ -170,8 +170,9 @@ public final class MobileCatPawImportChecks {
 
     private static String verifiedFixture(Context context, String address) throws Exception {
         CheckedScript script = CheckedScript.read(address);
-        java.lang.reflect.Method install = SourceController.class.getDeclaredMethod(
-                "installOrWrapCheckedScript", Context.class, CheckedScript.class);
+        java.lang.reflect.Method install =
+                SourceController.class.getDeclaredMethod(
+                        "installOrWrapCheckedScript", Context.class, CheckedScript.class);
         install.setAccessible(true);
         return (String) install.invoke(null, context, script);
     }
@@ -198,13 +199,14 @@ public final class MobileCatPawImportChecks {
 
     public static void main(String[] args) throws Exception {
         check(CheckedScript.isBundle(BUNDLE), "classic factory bundle");
-        check(CheckedScript.isBundle(
-                        "module['ex' + 'ports'] = {['st'+'art']: f, ['stop']: g};"),
+        check(
+                CheckedScript.isBundle("module['ex' + 'ports'] = {['st'+'art']: f, ['stop']: g};"),
                 "bracketed lifecycle exports");
-        check(CheckedScript.isBundle(
-                        "const catServerFactory = {}; module.exports['start'] = f;"),
+        check(
+                CheckedScript.isBundle("const catServerFactory = {}; module.exports['start'] = f;"),
                 "factory and bracket start");
-        check(!CheckedScript.isBundle("module.exports = {start:f}; const stop = g;")
+        check(
+                !CheckedScript.isBundle("module.exports = {start:f}; const stop = g;")
                         && !CheckedScript.isBundle("module.exports = {restart:f,stop:g};")
                         && !CheckedScript.isBundle("module.exports = {nested:{start:f,stop:g}};")
                         && !CheckedScript.isBundle(RULE),
@@ -249,7 +251,8 @@ public final class MobileCatPawImportChecks {
             SourceController.fetchImport(context, scriptUrl);
             throw new AssertionError("website-only CloudTV accepted a direct subscription");
         } catch (IOException expected) {
-            check(calls.isEmpty() && expected.getMessage().contains("登录网站"),
+            check(
+                    calls.isEmpty() && expected.getMessage().contains("登录网站"),
                     "direct subscription blocked before network access");
         }
         String config = verifiedFixture(context, scriptUrl);
@@ -266,7 +269,8 @@ public final class MobileCatPawImportChecks {
                 parsed.sites.size() == 1
                         && parsed.sites.get(0).api.equals("catpaw://" + hash + "/api/video"),
                 "mobile import produces local CatPaw route");
-        check("paw_fixture".equals(parsed.sites.get(0).key),
+        check(
+                "paw_fixture".equals(parsed.sites.get(0).key),
                 "existing CatPaw station keeps the favorite lookup key");
         check(
                 parsed.danmakuUrls.contains("https://dm.example.test/api?url={url}")
@@ -291,8 +295,10 @@ public final class MobileCatPawImportChecks {
 
         // index.config.js resolves companion index.js.md5 (JSON digest format)
         check(CheckedScript.isConfigJs(BASE + "/cfg/index.config.js"), "isConfigJs matches");
-        String companionCfg = verifiedFixture(context,
-                CheckedScript.companionBundleCandidates(BASE + "/cfg/index.config.js")[0]);
+        String companionCfg =
+                verifiedFixture(
+                        context,
+                        CheckedScript.companionBundleCandidates(BASE + "/cfg/index.config.js")[0]);
         check(
                 Cms.parseConfig(companionCfg, "")
                         .sites
@@ -302,7 +308,8 @@ public final class MobileCatPawImportChecks {
                 "index.config.js resolves companion bundle via JSON digest");
 
         // Direct unauthenticated index.js CatPaw bundle (without .md5)
-        String directCfg = new CatPawHost(context).install(Cms.fetchImport(BASE + "/direct/index.js"));
+        String directCfg =
+                new CatPawHost(context).install(Cms.fetchImport(BASE + "/direct/index.js"));
         check(
                 Cms.parseConfig(directCfg, "")
                         .sites

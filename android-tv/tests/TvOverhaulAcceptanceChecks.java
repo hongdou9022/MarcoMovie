@@ -163,7 +163,8 @@ public final class TvOverhaulAcceptanceChecks {
                         && homeSrc.contains("scheduleHeroPreview(")
                         && (homeSrc.contains("sampleHeroBottomEdge(")
                                 || (homeSrc.contains("peekBottomEdgeColors(")
-                                        && posterSrc.contains("HomeAmbient.sampleHeroBottomEdge("))),
+                                        && posterSrc.contains(
+                                                "HomeAmbient.sampleHeroBottomEdge("))),
                 "HomeScreen uses DST_IN hardware stage, narrow 0.48w left scrim, zero opaque #ff0b0e14 bottom fill, zero clearToPlaceholder, and 180ms card-to-hero linkage");
         check(
                 ambientSrc.contains("wanted = null;")
@@ -583,10 +584,14 @@ public final class TvOverhaulAcceptanceChecks {
                         && homeSrc.contains(
                                 "int logoMaxH = fullBleedTvHero ? (compactHero ? 54 : 96) : 54;"),
                 "Home Hero displays larger 480x96dp ClearLogo bounds");
-        String heroClick = homeSrc.substring(
-                homeSrc.indexOf("playBtn.setOnClickListener("), homeSrc.indexOf("playBtn.setOnKeyListener("));
-        String openCard = homeSrc.substring(
-                homeSrc.indexOf("private void openCuratedCard("), homeSrc.indexOf("private void renderCuratedSection("));
+        String heroClick =
+                homeSrc.substring(
+                        homeSrc.indexOf("playBtn.setOnClickListener("),
+                        homeSrc.indexOf("playBtn.setOnKeyListener("));
+        String openCard =
+                homeSrc.substring(
+                        homeSrc.indexOf("private void openCuratedCard("),
+                        homeSrc.indexOf("private void renderCuratedSection("));
         check(
                 homeSrc.contains("playBtn = a.text(\"播放\"")
                         && !homeSrc.contains("立即观看")
@@ -595,10 +600,14 @@ public final class TvOverhaulAcceptanceChecks {
                         && openCard.contains("TvDetailHost.openCurated("),
                 "Home Hero Play and curated cards enter the same playback route");
         String detailHost = readTvSrc("TvDetailHost.java");
-        String curatedRoute = detailHost.substring(
-                detailHost.indexOf("static void openCurated("), detailHost.indexOf("private static boolean isHeavyRuntimeSite("));
-        String watch = detailHost.substring(
-                detailHost.indexOf("static void watch("), detailHost.indexOf("private static final Object SESSION_CACHE_LOCK"));
+        String curatedRoute =
+                detailHost.substring(
+                        detailHost.indexOf("static void openCurated("),
+                        detailHost.indexOf("private static boolean isHeavyRuntimeSite("));
+        String watch =
+                detailHost.substring(
+                        detailHost.indexOf("static void watch("),
+                        detailHost.indexOf("private static final Object SESSION_CACHE_LOCK"));
         check(
                 curatedRoute.contains("() -> watch(a, TvCuratedHome.curatedSite(), curated, null)")
                         && !curatedRoute.contains("new TvV17DetailScreen(")
@@ -1233,20 +1242,25 @@ public final class TvOverhaulAcceptanceChecks {
                                 "updateColumn.addView(rightCard, new LinearLayout.LayoutParams(-1, -2));")
                         && updateSrc.contains(
                                 "updateColumn.addView(bottomStrip, new LinearLayout.LayoutParams(-1, -2));")
-                        && updateSrc.contains("primaryBtn.setNextFocusRightId(secondaryActionBtn.getId());")
-                        && updateSrc.contains("primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId());")
-                        && updateSrc.contains("viewAllNotesBtn.setNextFocusDownId(modeRow.getId());")
+                        && updateSrc.contains(
+                                "primaryBtn.setNextFocusRightId(secondaryActionBtn.getId());")
+                        && updateSrc.contains(
+                                "primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId());")
+                        && updateSrc.contains(
+                                "viewAllNotesBtn.setNextFocusDownId(modeRow.getId());")
                         && updateSrc.contains("modeRow.setNextFocusDownId(installRow.getId());")
                         && !updateSrc.contains("sponsorEntry")
                         && updateSrc.contains("a.tvInitialFocus = primaryBtn;")
-                        && updateSrc.contains("viewAllNotesBtn.setNextFocusUpId(primaryBtn.getId());")
+                        && updateSrc.contains(
+                                "viewAllNotesBtn.setNextFocusUpId(primaryBtn.getId());")
                         && updateSrc.contains(
                                 "leftCard.addView(leftActionRow, new LinearLayout.LayoutParams(-1, a.dp(46)));")
                         && updateSrc.contains(
                                 "rightCard.addView(viewAllNotesBtn, new LinearLayout.LayoutParams(-1, a.dp(46)));")
                         && updateSrc.contains("setActionHeight(leftActionRow, height);")
                         && updateSrc.contains("setActionHeight(tvNotes, height);")
-                        && updateSrc.contains("updateColumn.addOnLayoutChangeListener(alignActionSlots);")
+                        && updateSrc.contains(
+                                "updateColumn.addOnLayoutChangeListener(alignActionSlots);")
                         && updateSrc.contains("viewAllNotesBtn.setSingleLine(false);"),
                 "UpdateScreen aligns both action slots at their common 46dp minimum or larger wrapped height");
         check(

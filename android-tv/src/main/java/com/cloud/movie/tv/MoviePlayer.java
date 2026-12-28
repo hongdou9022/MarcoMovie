@@ -273,15 +273,16 @@ public class MoviePlayer {
         return failedOwnedSegment;
     }
 
-
     boolean takeSegmentRenewal() {
-        return segmentRecovery.take(lastHttpStatus, failedOwnedSegment, android.os.SystemClock.elapsedRealtime());
+        return segmentRecovery.take(
+                lastHttpStatus, failedOwnedSegment, android.os.SystemClock.elapsedRealtime());
     }
 
     private boolean ownsMediaSegment(android.net.Uri address) {
         if (address == null || hlsPlayback == null || !address.isHierarchical()) return false;
         try {
-            return hlsPlayback.ownsSegment(address.toString(), Integer.parseInt(address.getQueryParameter("t")));
+            return hlsPlayback.ownsSegment(
+                    address.toString(), Integer.parseInt(address.getQueryParameter("t")));
         } catch (NumberFormatException invalidTarget) {
             return false;
         }
@@ -297,8 +298,11 @@ public class MoviePlayer {
     }
 
     boolean atHlsResume(int positionMs) {
-        return resumeSource != null && resumeSource.accepted && resumeSource.targetMs == positionMs
-                && exo != null && !released
+        return resumeSource != null
+                && resumeSource.accepted
+                && resumeSource.targetMs == positionMs
+                && exo != null
+                && !released
                 && Math.abs(exo.getCurrentPosition() - positionMs) < 1000L;
     }
 
@@ -315,24 +319,32 @@ public class MoviePlayer {
 
         @Override
         protected void onChildSourceInfoRefreshed(Timeline timeline) {
-            Timeline.Window window = timeline.getWindowCount() == 1
-                    ? timeline.getWindow(0, new Timeline.Window()) : null;
-            accepted = window != null && !window.isPlaceholder && !window.isDynamic
-                    && window.isSeekable && !window.isLive() && window.getDurationMs() > 0
-                    && targetMs < window.getDurationMs() - 1000L;
+            Timeline.Window window =
+                    timeline.getWindowCount() == 1
+                            ? timeline.getWindow(0, new Timeline.Window())
+                            : null;
+            accepted =
+                    window != null
+                            && !window.isPlaceholder
+                            && !window.isDynamic
+                            && window.isSeekable
+                            && !window.isLive()
+                            && window.getDurationMs() > 0
+                            && targetMs < window.getDurationMs() - 1000L;
             if (!accepted) {
                 refreshSourceInfo(timeline);
                 return;
             }
             long startUs = targetMs * 1000L;
-            refreshSourceInfo(new ForwardingTimeline(timeline) {
-                @Override
-                public Window getWindow(int index, Window out, long projectionUs) {
-                    Window result = super.getWindow(index, out, projectionUs);
-                    result.defaultPositionUs = startUs;
-                    return result;
-                }
-            });
+            refreshSourceInfo(
+                    new ForwardingTimeline(timeline) {
+                        @Override
+                        public Window getWindow(int index, Window out, long projectionUs) {
+                            Window result = super.getWindow(index, out, projectionUs);
+                            result.defaultPositionUs = startUs;
+                            return result;
+                        }
+                    });
         }
     }
 
@@ -442,8 +454,15 @@ public class MoviePlayer {
     }
 
     private int lastHttpStatus, lastErrorTrack, libraryRetryAfterSeconds;
-    public int libraryHttpStatus(){return lastHttpStatus;}
-    public int libraryRetryDelay(){return libraryRetryAfterSeconds;}
+
+    public int libraryHttpStatus() {
+        return lastHttpStatus;
+    }
+
+    public int libraryRetryDelay() {
+        return libraryRetryAfterSeconds;
+    }
+
     private volatile boolean lastTlsError;
     private volatile Surface currentSurface;
     private volatile boolean firstFrameRenderedOnCurrentSurface;
@@ -491,8 +510,8 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                            if (!released && listener == videoOutputListener)
-                                listener.onFileOpened(MoviePlayer.this);
+                        if (!released && listener == videoOutputListener)
+                            listener.onFileOpened(MoviePlayer.this);
                     });
         }
     }
@@ -503,8 +522,8 @@ public class MoviePlayer {
         if (listener != null) {
             main.post(
                     () -> {
-                            if (!released && listener == videoOutputListener)
-                                listener.onVideoTrackPresence(MoviePlayer.this, hasVideo);
+                        if (!released && listener == videoOutputListener)
+                            listener.onVideoTrackPresence(MoviePlayer.this, hasVideo);
                     });
         }
     }
@@ -673,27 +692,42 @@ public class MoviePlayer {
     private boolean stuckPlaying;
 
     private void observeAudioUnderrun(long now, long positionMs, long bufferedMs) {
-        if (released || android.os.Build.VERSION.SDK_INT > 25 || ijkMode || dv5GlToneMap
-                || !readySent || !loadControl.progressiveVod || !exo.getPlayWhenReady()
+        if (released
+                || android.os.Build.VERSION.SDK_INT > 25
+                || ijkMode
+                || dv5GlToneMap
+                || !readySent
+                || !loadControl.progressiveVod
+                || !exo.getPlayWhenReady()
                 || exo.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE
-                || exo.getPlaybackParameters().speed != 1f || exo.getPlayerError() != null
-                || isSeekInFlight() || bufferedMs < 3000 || positionMs < 0) {
+                || exo.getPlaybackParameters().speed != 1f
+                || exo.getPlayerError() != null
+                || isSeekInFlight()
+                || bufferedMs < 3000
+                || positionMs < 0) {
             bufferedUnderruns = 0;
             return;
         }
         androidx.media3.common.Format video = exo.getVideoFormat();
         androidx.media3.common.Format audio = exo.getAudioFormat();
-        if (video == null || audio == null || hdrVideo || dolbyVisionTrackDetected
+        if (video == null
+                || audio == null
+                || hdrVideo
+                || dolbyVisionTrackDetected
                 || !MimeTypes.VIDEO_MP4.equals(video.containerMimeType)
                 || !MimeTypes.VIDEO_H264.equals(video.sampleMimeType)
                 || !MimeTypes.AUDIO_AAC.equals(audio.sampleMimeType)
-                || video.drmInitData != null || audio.drmInitData != null
-                || video.cryptoType != C.CRYPTO_TYPE_NONE || audio.cryptoType != C.CRYPTO_TYPE_NONE) {
+                || video.drmInitData != null
+                || audio.drmInitData != null
+                || video.cryptoType != C.CRYPTO_TYPE_NONE
+                || audio.cryptoType != C.CRYPTO_TYPE_NONE) {
             bufferedUnderruns = 0;
             return;
         }
-        if (bufferedUnderruns == 0 || positionMs < underrunStartMs
-                || positionMs - underrunStartMs > 5000 || now - lastUnderrunAt > 5000) {
+        if (bufferedUnderruns == 0
+                || positionMs < underrunStartMs
+                || positionMs - underrunStartMs > 5000
+                || now - lastUnderrunAt > 5000) {
             firstUnderrunAt = now;
             audioRebuffers = 0;
             minBufferedMs = bufferedMs;
@@ -708,18 +742,26 @@ public class MoviePlayer {
     // Alternating READY and BUFFERING resets Media3's stuck-playing timer. Require
     // sustained underruns and repeated rebuffers with ample media at normal speed.
     boolean hasSustainedAudioUnderruns() {
-        return bufferedUnderruns >= 8 && audioRebuffers >= 8 && minBufferedMs >= 10_000
+        return bufferedUnderruns >= 8
+                && audioRebuffers >= 8
+                && minBufferedMs >= 10_000
                 && lastUnderrunAt - firstUnderrunAt >= 20_000;
     }
 
     boolean hasBufferedAudioStall(int positionMs, boolean failed) {
-        if (released || positionMs < underrunStartMs || positionMs - underrunStartMs > 5000
-                || lastTlsError || lastHttpStatus != 0) return false;
+        if (released
+                || positionMs < underrunStartMs
+                || positionMs - underrunStartMs > 5000
+                || lastTlsError
+                || lastHttpStatus != 0) return false;
         if (failed) return stuckPlaying && bufferedUnderruns >= 3 && minBufferedMs >= 3000;
-        return hasSustainedAudioUnderruns() && SystemClock.elapsedRealtime() - lastUnderrunAt <= 3000
-                && exo.getPlayerError() == null && exo.getPlayWhenReady()
+        return hasSustainedAudioUnderruns()
+                && SystemClock.elapsedRealtime() - lastUnderrunAt <= 3000
+                && exo.getPlayerError() == null
+                && exo.getPlayWhenReady()
                 && exo.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
-                && exo.getPlaybackParameters().speed == 1f && exo.getTotalBufferedDuration() >= 10_000
+                && exo.getPlaybackParameters().speed == 1f
+                && exo.getTotalBufferedDuration() >= 10_000
                 && (exo.getPlaybackState() == Player.STATE_READY
                         || exo.getPlaybackState() == Player.STATE_BUFFERING);
     }
@@ -936,9 +978,14 @@ public class MoviePlayer {
                                 }
 
                                 @Override
-                                public void onAudioUnderrun(EventTime time, int bufferSize,
-                                        long bufferSizeMs, long elapsedSinceLastFeedMs) {
-                                    observeAudioUnderrun(time.realtimeMs, time.currentPlaybackPositionMs,
+                                public void onAudioUnderrun(
+                                        EventTime time,
+                                        int bufferSize,
+                                        long bufferSizeMs,
+                                        long elapsedSinceLastFeedMs) {
+                                    observeAudioUnderrun(
+                                            time.realtimeMs,
+                                            time.currentPlaybackPositionMs,
                                             time.totalBufferedDurationMs);
                                 }
 
@@ -1027,8 +1074,11 @@ public class MoviePlayer {
                             new Player.Listener() {
                                 @Override
                                 public void onIsPlayingChanged(boolean isPlaying) {
-                                    if (!released && (hlsPlayback != null || directHlsPolicy != null)) {
-                                        segmentRecovery.playing(isPlaying, android.os.SystemClock.elapsedRealtime());
+                                    if (!released
+                                            && (hlsPlayback != null || directHlsPolicy != null)) {
+                                        segmentRecovery.playing(
+                                                isPlaying,
+                                                android.os.SystemClock.elapsedRealtime());
                                     }
                                 }
 
@@ -1063,7 +1113,10 @@ public class MoviePlayer {
                                     if (released) return;
                                     if (state == Player.STATE_BUFFERING && readySent) {
                                         if (bufferedUnderruns > 0 && !bufferingActive) {
-                                            minBufferedMs = Math.min(minBufferedMs, exo.getTotalBufferedDuration());
+                                            minBufferedMs =
+                                                    Math.min(
+                                                            minBufferedMs,
+                                                            exo.getTotalBufferedDuration());
                                             audioRebuffers++;
                                         }
                                         notifyBufferingChanged(true, -1);
@@ -1294,14 +1347,19 @@ public class MoviePlayer {
                                                                             .rendererFormat
                                                                             .sampleMimeType))
                                                     : C.TRACK_TYPE_UNKNOWN;
-                                    lastHttpStatus = 0;libraryRetryAfterSeconds=0;
+                                    lastHttpStatus = 0;
+                                    libraryRetryAfterSeconds = 0;
                                     failedOwnedSegment = false;
                                     lastTlsError = PlaybackFailure.isTlsError(error);
                                     lastStuckPlayer = isStuckPlayerCause(error);
-                                    stuckPlaying = error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
-                                            && error.getCause() instanceof StuckPlayerException
-                                            && ((StuckPlayerException) error.getCause()).stuckType
-                                                    == StuckPlayerException.STUCK_PLAYING_NO_PROGRESS;
+                                    stuckPlaying =
+                                            error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+                                                    && error.getCause()
+                                                            instanceof StuckPlayerException
+                                                    && ((StuckPlayerException) error.getCause())
+                                                                    .stuckType
+                                                            == StuckPlayerException
+                                                                    .STUCK_PLAYING_NO_PROGRESS;
                                     for (Throwable cause = error;
                                             cause != null;
                                             cause = cause.getCause())
@@ -1315,12 +1373,29 @@ public class MoviePlayer {
                                                                     cause)
                                                             .responseCode;
                                             if (lastHttpStatus == 403 || lastHttpStatus == 404) {
-                                                failedOwnedSegment = hlsPlayback != null
-                                                        ? ownsMediaSegment(((androidx.media3.datasource.HttpDataSource
-                                                                .InvalidResponseCodeException) cause).dataSpec.uri)
-                                                        : directHlsPolicy != null && directHlsPolicy.failedSegment(cause);
+                                                failedOwnedSegment =
+                                                        hlsPlayback != null
+                                                                ? ownsMediaSegment(
+                                                                        ((androidx.media3.datasource
+                                                                                                .HttpDataSource
+                                                                                                .InvalidResponseCodeException)
+                                                                                        cause)
+                                                                                .dataSpec
+                                                                                .uri)
+                                                                : directHlsPolicy != null
+                                                                        && directHlsPolicy
+                                                                                .failedSegment(
+                                                                                        cause);
                                             }
-                                            if(lastHttpStatus==429)libraryRetryAfterSeconds=TvPlaybackRecovery.retrySeconds(((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)cause).headerFields,System.currentTimeMillis());
+                                            if (lastHttpStatus == 429)
+                                                libraryRetryAfterSeconds =
+                                                        TvPlaybackRecovery.retrySeconds(
+                                                                ((androidx.media3.datasource
+                                                                                        .HttpDataSource
+                                                                                        .InvalidResponseCodeException)
+                                                                                cause)
+                                                                        .headerFields,
+                                                                System.currentTimeMillis());
                                             break;
                                         }
                                     AppLog.w(
@@ -1730,7 +1805,13 @@ public class MoviePlayer {
                     // first would fetch and rewrite the same master playlist twice.
                     if (hlsPlayback != null) {
                         ambiguousMediaName = false;
-                        startExoPrepare(address, requestHeaders, scope, MimeTypes.APPLICATION_M3U8, false, ticket);
+                        startExoPrepare(
+                                address,
+                                requestHeaders,
+                                scope,
+                                MimeTypes.APPLICATION_M3U8,
+                                false,
+                                ticket);
                         return null;
                     }
                     String fullLower = address.toString().toLowerCase(Locale.ROOT);
@@ -1765,9 +1846,10 @@ public class MoviePlayer {
                                             || fullLower.contains("/hls/"));
                     // Route opaque script responses through the same cancellable worker as
                     // other ambiguous media. A display name like "episode.mp4" can hide an MPD.
-                    boolean scriptProxy = ProxyAddress.isLoopbackHost(address.getHost())
-                            && MediaContentProbe.loopbackRoute(fullLower)
-                                    == MediaContentProbe.LoopbackRoute.SCRIPT;
+                    boolean scriptProxy =
+                            ProxyAddress.isLoopbackHost(address.getHost())
+                                    && MediaContentProbe.loopbackRoute(fullLower)
+                                            == MediaContentProbe.LoopbackRoute.SCRIPT;
                     boolean knownContainer =
                             !scriptProxy
                                     && !hintedHls
@@ -2056,8 +2138,10 @@ public class MoviePlayer {
                     wrapDisguisedMp3Extractors(extractors, subtitleParsers);
             ResilientLoadErrorPolicy loadErrors =
                     new ResilientLoadErrorPolicy(liveStream, startupState);
-            if (!liveStream && hlsPlayback == null
-                    && Util.inferContentTypeForUriAndMimeType(address, resolvedMime) == C.CONTENT_TYPE_HLS
+            if (!liveStream
+                    && hlsPlayback == null
+                    && Util.inferContentTypeForUriAndMimeType(address, resolvedMime)
+                            == C.CONTENT_TYPE_HLS
                     && !ProxyAddress.isInProcessMediaProxy(address.toString())) {
                 directHlsPolicy = loadErrors;
             }
@@ -2101,7 +2185,9 @@ public class MoviePlayer {
             }
             exo.setTrackSelectionParameters(paramBuilder.build());
             MediaSource source = playbackSource(address);
-            if (hlsPlayback != null && pendingHlsResume > 0 && !options.has("_al14OriginDurationMs")) {
+            if (hlsPlayback != null
+                    && pendingHlsResume > 0
+                    && !options.has("_al14OriginDurationMs")) {
                 resumeSource = new ResumeSource(source, pendingHlsResume);
                 source = resumeSource;
             }
@@ -2383,9 +2469,13 @@ public class MoviePlayer {
     // During a rebuffer there is no output, but pause must still cancel automatic resume.
     boolean isRebufferingWithPlayIntent() {
         return onMain(
-                () -> !released && readySent && exo != null
-                        && exo.getPlaybackState() == Player.STATE_BUFFERING
-                        && exo.getPlayerError() == null && exo.getPlayWhenReady());
+                () ->
+                        !released
+                                && readySent
+                                && exo != null
+                                && exo.getPlaybackState() == Player.STATE_BUFFERING
+                                && exo.getPlayerError() == null
+                                && exo.getPlayWhenReady());
     }
 
     public int getCurrentPosition() {
@@ -2698,7 +2788,8 @@ public class MoviePlayer {
                     }
                     info.put("first_frame_ms", firstFrameMs);
                     if (af != null)
-                        info.put("audio_mime", af.sampleMimeType).put("channels", af.channelCount)
+                        info.put("audio_mime", af.sampleMimeType)
+                                .put("channels", af.channelCount)
                                 .put("audio_language", af.language != null ? af.language : "");
                     androidx.media3.exoplayer.DecoderCounters vc = exo.getVideoDecoderCounters(),
                             ac = exo.getAudioDecoderCounters();
@@ -3020,7 +3111,9 @@ public class MoviePlayer {
     }
 
     /** Identifies a new prepare even when the player, film and episode are reused. */
-    public long getRouteSessionId() { return prepareStarted; }
+    public long getRouteSessionId() {
+        return prepareStarted;
+    }
 
     public long getFirstFrameMs() {
         return firstFrameMs;
@@ -3539,22 +3632,29 @@ public class MoviePlayer {
         // Match this exact failed HLS media chunk. A key, manifest, subtitle
         // or initialization range may fail on the same host as the video.
         static boolean mediaChunk(int type, int track) {
-            return type == C.DATA_TYPE_MEDIA && (track == C.TRACK_TYPE_DEFAULT
-                    || track == C.TRACK_TYPE_VIDEO || track == C.TRACK_TYPE_AUDIO);
+            return type == C.DATA_TYPE_MEDIA
+                    && (track == C.TRACK_TYPE_DEFAULT
+                            || track == C.TRACK_TYPE_VIDEO
+                            || track == C.TRACK_TYPE_AUDIO);
         }
 
         private static boolean sameMediaRequest(LoadErrorInfo info) {
-            if (info.mediaLoadData == null || info.loadEventInfo == null
-                    || !mediaChunk(info.mediaLoadData.dataType, info.mediaLoadData.trackType)) return false;
+            if (info.mediaLoadData == null
+                    || info.loadEventInfo == null
+                    || !mediaChunk(info.mediaLoadData.dataType, info.mediaLoadData.trackType))
+                return false;
             androidx.media3.datasource.DataSpec load = info.loadEventInfo.dataSpec;
             androidx.media3.datasource.DataSpec failed =
                     ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
-                            info.exception).dataSpec;
-            return load != null && failed != null && load.uri.equals(failed.uri)
-                    && load.position == failed.position && load.length == failed.length
+                                    info.exception)
+                            .dataSpec;
+            return load != null
+                    && failed != null
+                    && load.uri.equals(failed.uri)
+                    && load.position == failed.position
+                    && load.length == failed.length
                     && !ProxyAddress.isInProcessMediaProxy(failed.uri.toString());
         }
-
 
         ResilientLoadErrorPolicy(boolean live) {
             this(live, null);
@@ -4010,7 +4110,7 @@ public class MoviePlayer {
             reqHeaders.put(HEADER_CHUNKED_CLIENT, "1");
             // OkHttpDataSource derives Range from DataSpec.position. Supplying it
             // twice makes strict origins reject otherwise valid resume requests.
-            for (java.util.Iterator<String> it = reqHeaders.keySet().iterator(); it.hasNext();) {
+            for (java.util.Iterator<String> it = reqHeaders.keySet().iterator(); it.hasNext(); ) {
                 if ("Range".equalsIgnoreCase(it.next())) it.remove();
             }
             if (offset == 0L) reqHeaders.put("Range", "bytes=0-");

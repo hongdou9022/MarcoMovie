@@ -426,8 +426,8 @@ final class TvUcTvOpenApi {
         return refreshToken(refreshToken, deviceId, TOKEN_EXCHANGE_URL);
     }
 
-    private static TokenBundle refreshToken(String refreshToken, String deviceId, String exchangeUrl)
-            throws IOException {
+    private static TokenBundle refreshToken(
+            String refreshToken, String deviceId, String exchangeUrl) throws IOException {
         String cleanRefresh = refreshToken == null ? "" : refreshToken.trim();
         if (cleanRefresh.isEmpty()) {
             throw new IOException("缺少 UC TV 刷新令牌");
@@ -463,11 +463,13 @@ final class TvUcTvOpenApi {
         return requestTvFile(method, fid, rawGrantedUcTv, null);
     }
 
-    static JSONObject requestTvFile(String method, String fid, String rawGrantedUcTv,
-            Map<String,TokenBundle> website) throws IOException {
+    static JSONObject requestTvFile(
+            String method, String fid, String rawGrantedUcTv, Map<String, TokenBundle> website)
+            throws IOException {
         if (fid == null || fid.trim().isEmpty() || rawGrantedUcTv == null) return null;
-        Map<String,TokenBundle> cache = website == null ? REFRESHED_CACHE : website;
-        String exchange = website == null ? TOKEN_EXCHANGE_URL : "https://api.extscreen.com/ucdrive/token";
+        Map<String, TokenBundle> cache = website == null ? REFRESHED_CACHE : website;
+        String exchange =
+                website == null ? TOKEN_EXCHANGE_URL : "https://api.extscreen.com/ucdrive/token";
         String cacheKey = hexDigest("SHA-256", rawGrantedUcTv.trim());
         TokenBundle current = cache.get(cacheKey);
         if (current == null) {
@@ -493,9 +495,7 @@ final class TvUcTvOpenApi {
                     cache.put(cacheKey, current);
                     didRefresh = true;
                 } catch (IOException refreshErr) {
-                    AppLog.w(
-                            "CloudPlayback",
-                            "UC TV token initial refresh failed");
+                    AppLog.w("CloudPlayback", "UC TV token initial refresh failed");
                 }
             }
         }

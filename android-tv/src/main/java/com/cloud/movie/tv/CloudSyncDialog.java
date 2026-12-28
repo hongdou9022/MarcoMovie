@@ -173,7 +173,8 @@ final class CloudSyncDialog {
     /** Collects non-private subscriptions from {@link ConfigLibrary} and active config. */
     static List<CloudSync.SubscriptionItem> collectPublicSubscriptions(MainActivity a) {
         List<CloudSync.SubscriptionItem> out = new ArrayList<>();
-        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null) return out;
+        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null)
+            return out;
         try {
             ConfigLibrary library = ConfigLibrary.forWebsiteClient(a.configStore.directory);
             if (a.config != null
@@ -200,9 +201,12 @@ final class CloudSyncDialog {
                     AppLog.w("CloudSync", "identity active config failed", e);
                 }
             }
-            TvMultiSourceStore.State switches = a.multiSourceStore.ensureMigrated(library,
-                    a.config == null ? "" : a.config.raw, a.configOrigin,
-                    a.prefs.getString(Prefs.SELECTED_SITE, ""));
+            TvMultiSourceStore.State switches =
+                    a.multiSourceStore.ensureMigrated(
+                            library,
+                            a.config == null ? "" : a.config.raw,
+                            a.configOrigin,
+                            a.prefs.getString(Prefs.SELECTED_SITE, ""));
             String currentSelectedSite = a.prefs.getString(Prefs.SELECTED_SITE, "");
             for (ConfigLibrary.Entry entry : library.entries()) {
                 if (ConfigLibrary.isLocalFileOrigin(entry.origin)) {
@@ -214,7 +218,8 @@ final class CloudSyncDialog {
                             entry.id.equals(activeId) && !currentSelectedSite.isEmpty()
                                     ? currentSelectedSite
                                     : entry.selected;
-                    CloudSync.SubscriptionItem item = subscriptionForSync(switches, entry, raw, sel);
+                    CloudSync.SubscriptionItem item =
+                            subscriptionForSync(switches, entry, raw, sel);
                     if (item != null) out.add(item);
                 } catch (Exception e) {
                     AppLog.w("CloudSync", "collectPublicSubscriptions entry failed", e);
@@ -226,12 +231,17 @@ final class CloudSyncDialog {
         return out;
     }
 
-    private static CloudSync.SubscriptionItem subscriptionForSync(TvMultiSourceStore.State state,
-            ConfigLibrary.Entry entry, String raw, String selected) throws Exception {
+    private static CloudSync.SubscriptionItem subscriptionForSync(
+            TvMultiSourceStore.State state, ConfigLibrary.Entry entry, String raw, String selected)
+            throws Exception {
         TvMultiSourceStore.SubscriptionRecord record = state.findByLibraryEntryId(entry.id);
         if (record == null && !entry.origin.isEmpty()) record = state.findByOrigin(entry.origin);
-        return CloudSync.SubscriptionItem.create(entry.name, entry.origin, raw,
-                record == null || record.enabled, selected,
+        return CloudSync.SubscriptionItem.create(
+                entry.name,
+                entry.origin,
+                raw,
+                record == null || record.enabled,
+                selected,
                 record == null ? entry.updated : Math.max(entry.updated, record.lastUpdated));
     }
 
@@ -253,7 +263,8 @@ final class CloudSyncDialog {
                             (entry.selected == null || entry.selected.isEmpty())
                                     ? currentSelectedSite
                                     : entry.selected;
-                    CloudSync.SubscriptionItem item = subscriptionForSync(switches, entry, raw, sel);
+                    CloudSync.SubscriptionItem item =
+                            subscriptionForSync(switches, entry, raw, sel);
                     if (item != null) out.add(item);
                 } catch (Exception e) {
                     AppLog.w("CloudSync", "collectPublicSubscriptionsFromDisk entry failed", e);
@@ -265,13 +276,18 @@ final class CloudSyncDialog {
         return out;
     }
 
-    private static void persistMergedSubscriptionsToLibrary(File filesDir,
-            List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson) throws Exception {
+    private static void persistMergedSubscriptionsToLibrary(
+            File filesDir, List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson)
+            throws Exception {
         storeMergedSubscriptions(null, filesDir, mergedSubs, tombstonesJson);
     }
 
-    private static void storeMergedSubscriptions(MainActivity a, File filesDir,
-            List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson) throws Exception {
+    private static void storeMergedSubscriptions(
+            MainActivity a,
+            File filesDir,
+            List<CloudSync.SubscriptionItem> mergedSubs,
+            String tombstonesJson)
+            throws Exception {
         ConfigLibrary library = ConfigLibrary.forWebsiteClient(filesDir);
         TvMultiSourceStore store = new TvMultiSourceStore(filesDir);
         CloudSync.Tombstones tombs = CloudSync.Tombstones.read(tombstonesJson);
@@ -288,21 +304,30 @@ final class CloudSyncDialog {
                 if (raw.isEmpty()) continue;
                 String id = ConfigLibrary.identity(origin, raw);
                 keepIds.add(id);
-                TvMultiSourceStore.SubscriptionRecord current = store.readState().findByLibraryEntryId(id);
+                TvMultiSourceStore.SubscriptionRecord current =
+                        store.readState().findByLibraryEntryId(id);
                 if (current != null && current.lastUpdated > sub.updatedAt) continue;
                 Cms.Config parsed = Cms.parseConfig(raw, origin);
-                String name = sub.name.isEmpty() || "我的订阅".equals(sub.name) || "备份订阅".equals(sub.name)
-                        ? SourceController.configName(parsed) : sub.name;
-                ConfigLibrary.Entry saved = library.remember(raw, origin, name, sub.selectedSiteKey, sub.updatedAt);
+                String name =
+                        sub.name.isEmpty() || "我的订阅".equals(sub.name) || "备份订阅".equals(sub.name)
+                                ? SourceController.configName(parsed)
+                                : sub.name;
+                ConfigLibrary.Entry saved =
+                        library.remember(raw, origin, name, sub.selectedSiteKey, sub.updatedAt);
                 store.applySyncedSubscription(saved, sub.enabled, sub.updatedAt);
             } catch (Exception failure) {
                 AppLog.w("CloudSync", "Could not apply synced subscription", failure);
             }
         }
         for (ConfigLibrary.Entry existing : library.entries()) {
-            if (ConfigLibrary.isLocalFileOrigin(existing.origin) || keepIds.contains(existing.id)) continue;
-            TvMultiSourceStore.SubscriptionRecord record = store.readState().findByLibraryEntryId(existing.id);
-            long updated = record == null ? existing.updated : Math.max(record.lastUpdated, existing.updated);
+            if (ConfigLibrary.isLocalFileOrigin(existing.origin) || keepIds.contains(existing.id))
+                continue;
+            TvMultiSourceStore.SubscriptionRecord record =
+                    store.readState().findByLibraryEntryId(existing.id);
+            long updated =
+                    record == null
+                            ? existing.updated
+                            : Math.max(record.lastUpdated, existing.updated);
             if (tombs.get("sub:" + existing.id) >= updated) {
                 if (record == null) library.remove(existing.id);
                 else store.deleteSubscription(library, record.id);
@@ -310,26 +335,36 @@ final class CloudSyncDialog {
         }
     }
 
-    private static boolean applyMergedSubscriptions(MainActivity a, List<CloudSync.SubscriptionItem> mergedSubs,
-            String tombstonesJson) throws Exception {
-        if (!isSyncSubscriptionsEnabled(a) || a == null || a.privateMode || a.configStore == null || mergedSubs == null) return false;
+    private static boolean applyMergedSubscriptions(
+            MainActivity a, List<CloudSync.SubscriptionItem> mergedSubs, String tombstonesJson)
+            throws Exception {
+        if (!isSyncSubscriptionsEnabled(a)
+                || a == null
+                || a.privateMode
+                || a.configStore == null
+                || mergedSubs == null) return false;
         File dir = a.configStore.directory;
         long previousRevision = a.multiSourceStore.currentRevision();
         storeMergedSubscriptions(a, dir, mergedSubs, tombstonesJson);
         if (previousRevision == a.multiSourceStore.currentRevision()
-                && TvMultiSourceStore.isEffectiveRuntimeConfig(a.config, a.configOrigin)) return true;
-        TvMultiSourceStore.EffectiveBuild built = a.multiSourceStore.buildEffectiveConfig(
-                ConfigLibrary.forWebsiteClient(dir), a.prefs.getString(Prefs.PREFERRED_SITE, ""),
-                (cfg, site) -> SourceController.available(a, cfg, site));
-        runOnMainSync(a, () -> {
-            if (a.privateMode || a.isFinishing() || a.isDestroyed()) return;
-            a.deferBackgroundHomeAction(
-                    "cloud_sync_subs",
-                    () -> {
-                        if (!a.privateMode && !a.isFinishing() && !a.isDestroyed())
-                            a.applyMultiSourceEffectiveBuild(built, false, 0, 0, "");
-                    });
-        });
+                && TvMultiSourceStore.isEffectiveRuntimeConfig(a.config, a.configOrigin))
+            return true;
+        TvMultiSourceStore.EffectiveBuild built =
+                a.multiSourceStore.buildEffectiveConfig(
+                        ConfigLibrary.forWebsiteClient(dir),
+                        a.prefs.getString(Prefs.PREFERRED_SITE, ""),
+                        (cfg, site) -> SourceController.available(a, cfg, site));
+        runOnMainSync(
+                a,
+                () -> {
+                    if (a.privateMode || a.isFinishing() || a.isDestroyed()) return;
+                    a.deferBackgroundHomeAction(
+                            "cloud_sync_subs",
+                            () -> {
+                                if (!a.privateMode && !a.isFinishing() && !a.isDestroyed())
+                                    a.applyMultiSourceEffectiveBuild(built, false, 0, 0, "");
+                            });
+                });
         return true;
     }
 
@@ -419,7 +454,8 @@ final class CloudSyncDialog {
                 });
         final boolean syncSubs = syncFlags[0];
         final boolean syncHist = syncFlags[1];
-        final SharedPreferences prefs = TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
+        final SharedPreferences prefs =
+                TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         CloudSync.MergeResult res = null;
         final int maxSubEpochRetries = syncSubs ? 3 : 0;
         for (int attempt = 0; attempt <= maxSubEpochRetries; attempt++) {
@@ -466,7 +502,8 @@ final class CloudSyncDialog {
         final boolean syncHist = syncFlags[1];
         final List<CloudSync.SubscriptionItem> localSubs =
                 syncSubs ? collectPublicSubscriptions(a) : null;
-        final SharedPreferences prefs = TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
+        final SharedPreferences prefs =
+                TvScopedLibrary.forLan(a, a.getSharedPreferences(Prefs.FILE, 0));
         final String[] snap =
                 WatchHistory.callOnStorageExecutor(
                         () ->
@@ -510,7 +547,9 @@ final class CloudSyncDialog {
 
     static ConfigTransferServer.BindHandler lanBindHandler(
             final MainActivity a, final Runnable onBound) {
-        return (method, bindKey, requestBody) -> { throw new IOException("WebDAV 绑定已停用"); };
+        return (method, bindKey, requestBody) -> {
+            throw new IOException("WebDAV 绑定已停用");
+        };
     }
 
     private static boolean isValidHttpUrl(String rawUrl) {
@@ -686,7 +725,10 @@ final class CloudSyncDialog {
     /** Opens the Multi-Device Cloud & LAN Sync configuration dialog. */
     static void show(final MainActivity a, final Runnable onUpdated) {
         if (a == null || a.isDestroyed() || a.isFinishing()) return;
-        if (a.privateMode) { a.toast("隐私空间数据仅保存在本机"); return; }
+        if (a.privateMode) {
+            a.toast("隐私空间数据仅保存在本机");
+            return;
+        }
         ViewingLibrary.show(a, onUpdated);
     }
 

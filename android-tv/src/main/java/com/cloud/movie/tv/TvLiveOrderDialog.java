@@ -52,7 +52,8 @@ final class TvLiveOrderDialog {
 
         ImageView qrImg = new ImageView(a);
         int qrPx = a.dp(172);
-        GradientDrawable qrFrame = TvLiveStyle.rounded(a, TvLiveStyle.FOCUS, TvLiveStyle.ROW_RADIUS);
+        GradientDrawable qrFrame =
+                TvLiveStyle.rounded(a, TvLiveStyle.FOCUS, TvLiveStyle.ROW_RADIUS);
         qrImg.setBackground(qrFrame);
         qrImg.setPadding(a.dp(8), a.dp(8), a.dp(8), a.dp(8));
         root.addView(qrImg, new LinearLayout.LayoutParams(qrPx, qrPx));
@@ -126,7 +127,8 @@ final class TvLiveOrderDialog {
         }
 
         Dialog qrDlg =
-                new AppDialog.Builder(a).live()
+                new AppDialog.Builder(a)
+                        .live()
                         .setTitle("手机扫码排台 · " + groupName)
                         .setView(root)
                         .setPositiveButton("完成", null)

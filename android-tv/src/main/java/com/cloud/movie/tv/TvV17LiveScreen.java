@@ -179,7 +179,6 @@ final class TvV17LiveScreen {
         CACHED("缓存中没有直播频道", "联网后请选择「刷新网站线路」。"),
         EMPTY("网站暂无直播频道", "网站启用直播源后，请选择「刷新网站线路」。"),
         DISABLED("本机已停用全部直播源", "请在「订阅自带直播源」中启用所需的直播源并保存。");
-
         final String title, detail;
 
         EmptyState(String title, String detail) {
@@ -208,26 +207,38 @@ final class TvV17LiveScreen {
         CloudTvTvStation station = CloudTvTvStation.of(a);
         if (station.name().isEmpty()) {
             return station.generation() == CloudTvTvReceiver.expiredGeneration
-                    ? EmptyState.EXPIRED : EmptyState.GUEST;
+                    ? EmptyState.EXPIRED
+                    : EmptyState.GUEST;
         }
         if (!a.prefs.getStringSet(Prefs.TV_DISABLED_LIVE_FEEDS, Collections.emptySet()).isEmpty()
                 && !LiveController.subscriptionFeeds(a).isEmpty()) return EmptyState.DISABLED;
         Publication current = publications.get(a);
-        if (current == null || current.generation != station.generation()) return EmptyState.UNKNOWN;
+        if (current == null || current.generation != station.generation())
+            return EmptyState.UNKNOWN;
         return current.state;
     }
 
-    static void subscriptionResult(MainActivity a, long generation, CloudTvTvStation.Library results,
-            boolean denied, boolean same) {
+    static void subscriptionResult(
+            MainActivity a,
+            long generation,
+            CloudTvTvStation.Library results,
+            boolean denied,
+            boolean same) {
         if (generation != CloudTvTvStation.of(a).generation()) return;
         if (results != null && !results.noLiveFeeds) {
             publications.remove(a);
             return;
         }
-        EmptyState next = denied ? EmptyState.DENIED : results == null ? EmptyState.UNAVAILABLE
-                : results.suffix.isEmpty() ? EmptyState.EMPTY : EmptyState.CACHED;
+        EmptyState next =
+                denied
+                        ? EmptyState.DENIED
+                        : results == null
+                                ? EmptyState.UNAVAILABLE
+                                : results.suffix.isEmpty() ? EmptyState.EMPTY : EmptyState.CACHED;
         Publication previous = publications.put(a, new Publication(generation, next));
-        if (same && a.current != null && a.current.liveScreen
+        if (same
+                && a.current != null
+                && a.current.liveScreen
                 && (previous == null || previous.generation != generation || previous.state != next)
                 && LiveController.sourcesFor(a).isEmpty()) a.refresh();
     }
@@ -243,13 +254,15 @@ final class TvV17LiveScreen {
         context = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
         String websiteKey = a.current == null ? null : a.current.websiteLiveKey;
         if (a.current != null) a.current.websiteLiveKey = null;
-        sources = websiteKey == null ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a);
+        sources =
+                websiteKey == null ? LiveController.sourcesFor(a) : LiveController.rawSourcesFor(a);
         int requestedIndex = LiveCatalog.findSourceIndex(sources, websiteKey);
         pendingReturnFocus = websiteKey == null ? peekReturnFocus() : null;
         firstCatalog = true;
         LiveLineMemory memory = LiveController.lineMemory(a);
         boolean autoPlayWanted =
-                websiteKey == null && autoPlayIntent != null
+                websiteKey == null
+                        && autoPlayIntent != null
                         && autoPlayIntent.isActive(a.generation)
                         && !a.privateMode
                         && memory.autoPlayLastChannel();
@@ -284,7 +297,8 @@ final class TvV17LiveScreen {
                                 sources,
                                 a.privateMode
                                         ? ""
-                                        : LivePreferences.channelState(a).getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
+                                        : LivePreferences.channelState(a)
+                                                .getString(Prefs.LIVE_LAST_SOURCE_URL, ""));
             }
         }
         pageRoot = a.root;
@@ -657,13 +671,23 @@ final class TvV17LiveScreen {
                         this::chooseSource);
             } else {
                 if (empty == EmptyState.DISABLED) {
-                    addMessagePill(buttons, "订阅自带直播源", null, "v17-live-feeds", this::showSubscriptions);
+                    addMessagePill(
+                            buttons, "订阅自带直播源", null, "v17-live-feeds", this::showSubscriptions);
                 } else {
-                    addMessagePill(buttons, "网站账号与线路", null, "v17-live-account", () -> TvWebsiteSources.account(a));
+                    addMessagePill(
+                            buttons,
+                            "网站账号与线路",
+                            null,
+                            "v17-live-account",
+                            () -> TvWebsiteSources.account(a));
                 }
                 if (empty != EmptyState.GUEST && empty != EmptyState.EXPIRED) {
-                    addMessagePill(buttons, "刷新网站线路", TvLiveGlyphs.Icon.REFRESH,
-                            "v17-live-website-refresh", () -> CloudTvTvReceiver.refresh(a, true));
+                    addMessagePill(
+                            buttons,
+                            "刷新网站线路",
+                            TvLiveGlyphs.Icon.REFRESH,
+                            "v17-live-website-refresh",
+                            () -> CloudTvTvReceiver.refresh(a, true));
                 }
             }
             View target = buttons.getChildAt(0);
@@ -795,7 +819,8 @@ final class TvV17LiveScreen {
         if (shouldResolveRemembered && source != null && !a.privateMode) {
             LiveLineMemory memory = LiveController.lineMemory(a);
             legacyKey = memory.lastChannel(source.playbackKey());
-            if (source.subscription == null && legacyKey.isEmpty()
+            if (source.subscription == null
+                    && legacyKey.isEmpty()
                     && !source.selectionKey().equals(source.legacySelectionKey()))
                 legacyKey = memory.lastChannel(source.legacySelectionKey());
         }
@@ -1003,11 +1028,20 @@ final class TvV17LiveScreen {
         Throwable cause = error;
         for (int i = 0; i < 6 && cause != null; i++, cause = cause.getCause()) {
             String type = cause.getClass().getName();
-            trace.append(' ').append(type.startsWith("java.") || type.startsWith("javax.")
-                    || type.startsWith("android.") || type.startsWith("org.json.") ? type : "external");
+            trace.append(' ')
+                    .append(
+                            type.startsWith("java.")
+                                            || type.startsWith("javax.")
+                                            || type.startsWith("android.")
+                                            || type.startsWith("org.json.")
+                                    ? type
+                                    : "external");
             for (StackTraceElement frame : cause.getStackTrace()) {
                 if (frame.getClassName().startsWith("com.cloud.movie.tv.")) {
-                    trace.append(' ').append(frame.getClassName()).append(':').append(frame.getLineNumber());
+                    trace.append(' ')
+                            .append(frame.getClassName())
+                            .append(':')
+                            .append(frame.getLineNumber());
                     break;
                 }
             }
@@ -1024,7 +1058,10 @@ final class TvV17LiveScreen {
         adapter.flushOrder();
         resetReorder();
         if (!a.privateMode) {
-            LivePreferences.channelState(a).edit().putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey()).apply();
+            LivePreferences.channelState(a)
+                    .edit()
+                    .putString(Prefs.LIVE_LAST_SOURCE_URL, source.selectionKey())
+                    .apply();
         }
         final int serial = ++loadSerial;
         final int expectedGen = a.generation;
@@ -1069,7 +1106,8 @@ final class TvV17LiveScreen {
                 () -> {
                     try {
                         LiveController.CatalogRefresh result =
-                                LiveController.loadCatalogKeepingSnapshot(a, source, frozenSnap, force);
+                                LiveController.loadCatalogKeepingSnapshot(
+                                        a, source, frozenSnap, force);
                         PreparedCatalog prepared = prepareCatalogOffUi(result.catalog, prepInput);
                         a.ui.post(
                                 () -> {
@@ -1093,7 +1131,8 @@ final class TvV17LiveScreen {
                                             || !active()
                                             || a.generation != expectedGen
                                             || !frozenSnap.equals(
-                                                    LiveController.snapshotConfig(a, source))) return;
+                                                    LiveController.snapshotConfig(a, source)))
+                                        return;
                                     loading = false;
                                     failure = liveLoadFailure(error);
                                     updateHeaderStatus();
@@ -1175,8 +1214,12 @@ final class TvV17LiveScreen {
         else if (!failure.isEmpty()) headerStatus.setText(rawCatalog == null ? "加载失败" : failure);
         else if (rawCatalog == null) headerStatus.setText(source == null ? "" : "正在读取频道");
         else if (searchQuery.isEmpty() && rawCatalog.missingSources > 0)
-            headerStatus.setText("可用 " + rawCatalog.channelCount() + " 台 · "
-                    + rawCatalog.missingSources + " 个源未加载");
+            headerStatus.setText(
+                    "可用 "
+                            + rawCatalog.channelCount()
+                            + " 台 · "
+                            + rawCatalog.missingSources
+                            + " 个源未加载");
         else if (searchQuery.isEmpty()) {
             headerStatus.setText(
                     "共 "
@@ -1664,11 +1707,15 @@ final class TvV17LiveScreen {
             list.add(i);
         }
         LinearLayout list = a.vertical();
-        AppDialog dialog = new AppDialog.Builder(a).live().setTitle("直播源").setView(list)
-                .setNegativeButton("取消", null)
-                .setNeutralButton("刷新当前源", (d, which) -> loadActiveSource(true))
-                .setPositiveButton("网站账号", (d, which) -> CloudTvTvReceiver.show(a))
-                .create();
+        AppDialog dialog =
+                new AppDialog.Builder(a)
+                        .live()
+                        .setTitle("直播源")
+                        .setView(list)
+                        .setNegativeButton("取消", null)
+                        .setNeutralButton("刷新当前源", (d, which) -> loadActiveSource(true))
+                        .setPositiveButton("网站账号", (d, which) -> CloudTvTvReceiver.show(a))
+                        .create();
         TvLivePill selected = null;
         if (a.config != null) {
             TvLivePill manage =

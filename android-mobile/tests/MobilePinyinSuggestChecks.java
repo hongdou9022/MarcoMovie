@@ -167,7 +167,8 @@ public final class MobilePinyinSuggestChecks {
         PhoneticSearchIndex mixed = master.newSession(true);
         mixed.learn("JOJO");
         mixed.learn("JOJO 特别篇");
-        check("JOJO".equals(mixed.suggestTitles("jojo", 8, true).get(0))
+        check(
+                "JOJO".equals(mixed.suggestTitles("jojo", 8, true).get(0))
                         && mixed.searchTerms("JOJO").contains("JOJO"),
                 "literal English title remains selectable");
         check(mixed.searchTerms("2012").contains("2012"), "numeric literal retained");

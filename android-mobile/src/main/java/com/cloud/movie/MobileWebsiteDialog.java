@@ -39,14 +39,32 @@ final class MobileWebsiteDialog {
         palette = MobileTheme.of(a);
         generation = CloudTvSession.get(a).generation();
         privateMode = a.privateMode;
-        context = new ContextThemeWrapper(a, palette.isDark
-                ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
+        context =
+                new ContextThemeWrapper(
+                        a,
+                        palette.isDark
+                                ? android.R.style.Theme_Material
+                                : android.R.style.Theme_Material_Light);
     }
 
-    Context getContext() { return context; }
-    MobileWebsiteDialog setTitle(String text) { title = text; return this; }
-    MobileWebsiteDialog setMessage(String text) { message = text; return this; }
-    MobileWebsiteDialog setView(View view) { form = view; return this; }
+    Context getContext() {
+        return context;
+    }
+
+    MobileWebsiteDialog setTitle(String text) {
+        title = text;
+        return this;
+    }
+
+    MobileWebsiteDialog setMessage(String text) {
+        message = text;
+        return this;
+    }
+
+    MobileWebsiteDialog setView(View view) {
+        form = view;
+        return this;
+    }
 
     MobileWebsiteDialog setItems(String[] labels, DialogInterface.OnClickListener listener) {
         items = labels;
@@ -54,8 +72,8 @@ final class MobileWebsiteDialog {
         return this;
     }
 
-    MobileWebsiteDialog setSingleChoiceItems(String[] labels, int current,
-            DialogInterface.OnClickListener listener) {
+    MobileWebsiteDialog setSingleChoiceItems(
+            String[] labels, int current, DialogInterface.OnClickListener listener) {
         singleChoice = true;
         selected = current;
         return setItems(labels, listener);
@@ -93,8 +111,11 @@ final class MobileWebsiteDialog {
     }
 
     private boolean current() {
-        return !a.isFinishing() && !a.isDestroyed() && !a.switchingPrivacy
-                && a.privateMode == privateMode && CloudTvSession.get(a).generation() == generation;
+        return !a.isFinishing()
+                && !a.isDestroyed()
+                && !a.switchingPrivacy
+                && a.privateMode == privateMode
+                && CloudTvSession.get(a).generation() == generation;
     }
 
     boolean isShowing() {
@@ -106,7 +127,10 @@ final class MobileWebsiteDialog {
     }
 
     private void choose(int which, DialogInterface.OnClickListener listener, boolean close) {
-        if (!isShowing()) { dismiss(); return; }
+        if (!isShowing()) {
+            dismiss();
+            return;
+        }
         // Ordinary actions consume the sheet immediately. A single-choice picker stays
         // open until its owner accepts a valid source and calls dialog.dismiss().
         if (close) dismiss();
@@ -116,12 +140,14 @@ final class MobileWebsiteDialog {
     private Button action(String label, int which, DialogInterface.OnClickListener listener) {
         if (label == null || label.isEmpty()) return null;
         boolean primary = which == DialogInterface.BUTTON_POSITIVE;
-        Button button = new Button(context) {
-            @Override public void setEnabled(boolean enabled) {
-                super.setEnabled(enabled);
-                setAlpha(enabled ? 1f : 0.45f);
-            }
-        };
+        Button button =
+                new Button(context) {
+                    @Override
+                    public void setEnabled(boolean enabled) {
+                        super.setEnabled(enabled);
+                        setAlpha(enabled ? 1f : 0.45f);
+                    }
+                };
         button.setAllCaps(false);
         button.setText(label);
         button.setTextSize(15f);
@@ -162,32 +188,56 @@ final class MobileWebsiteDialog {
         list.setPadding(0, a.dp(2), 0, a.dp(4));
         list.setVerticalScrollBarEnabled(false);
         list.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        list.setDivider(new InsetDrawable(new ColorDrawable(palette.hairline), a.dp(14), 0, a.dp(14), 0));
+        list.setDivider(
+                new InsetDrawable(new ColorDrawable(palette.hairline), a.dp(14), 0, a.dp(14), 0));
         list.setDividerHeight(MobileTheme.hairlinePx(a));
         list.setItemsCanFocus(true);
         if (footer.getChildCount() > 0) {
             footer.setPadding(0, a.dp(12), 0, 0);
             list.addFooterView(footer, null, false);
         }
-        list.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return items.length; }
-            @Override public String getItem(int index) { return items[index]; }
-            @Override public long getItemId(int index) { return index; }
-            @Override public int getViewTypeCount() { return 2; }
-            @Override public int getItemViewType(int index) { return index == selected ? 1 : 0; }
+        list.setAdapter(
+                new BaseAdapter() {
+                    @Override
+                    public int getCount() {
+                        return items.length;
+                    }
 
-            @Override public View getView(int index, View recycled, ViewGroup parent) {
-                LinearLayout row = (LinearLayout) recycled;
-                if (row == null) {
-                    row = MobileBottomSheet.pickerRow(a, palette, getItem(index), index == selected, true);
-                    row.setFocusable(true);
-                } else {
-                    ((TextView) row.getChildAt(0)).setText(getItem(index));
-                }
-                row.setOnClickListener(v -> choose(index, onItem, !singleChoice));
-                return row;
-            }
-        });
+                    @Override
+                    public String getItem(int index) {
+                        return items[index];
+                    }
+
+                    @Override
+                    public long getItemId(int index) {
+                        return index;
+                    }
+
+                    @Override
+                    public int getViewTypeCount() {
+                        return 2;
+                    }
+
+                    @Override
+                    public int getItemViewType(int index) {
+                        return index == selected ? 1 : 0;
+                    }
+
+                    @Override
+                    public View getView(int index, View recycled, ViewGroup parent) {
+                        LinearLayout row = (LinearLayout) recycled;
+                        if (row == null) {
+                            row =
+                                    MobileBottomSheet.pickerRow(
+                                            a, palette, getItem(index), index == selected, true);
+                            row.setFocusable(true);
+                        } else {
+                            ((TextView) row.getChildAt(0)).setText(getItem(index));
+                        }
+                        row.setOnClickListener(v -> choose(index, onItem, !singleChoice));
+                        return row;
+                    }
+                });
         if (selected >= 0 && selected < items.length) list.setSelection(selected);
         return list;
     }
@@ -213,7 +263,8 @@ final class MobileWebsiteDialog {
         if (handle.dialog() == null) return this;
         // Back, drag, close and scrim cancel synchronously, before a pending result
         // can win the exit animation. Programmatic exits only notify onDismiss.
-        if (onCancel != null) handle.setOnUserDismissInitiated(() -> onCancel.onCancel(handle.dialog()));
+        if (onCancel != null)
+            handle.setOnUserDismissInitiated(() -> onCancel.onCancel(handle.dialog()));
         if (onDismiss != null) handle.dialog().setOnDismissListener(onDismiss);
         return this;
     }

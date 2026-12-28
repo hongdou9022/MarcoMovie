@@ -167,8 +167,7 @@ final class PersonalNetdiskBrowser {
                         ? NetdiskStore.DRIVE_UC_TV
                         : (extended ? driveKey : NetdiskStore.normalizeDriveKey(driveKey));
         if (provider.isEmpty() || MobileWebsiteDriveAccess.readOnly(a, provider)) return;
-        final String name =
-                ucTv ? "UC TV 多端加速" : NetdiskCookieSync.displayNameForDrive(provider);
+        final String name = ucTv ? "UC TV 多端加速" : NetdiskCookieSync.displayNameForDrive(provider);
 
         final MobileTheme.Palette p = MobileTheme.of(a);
         final NetdiskAuthService authService = new NetdiskAuthService();
@@ -256,7 +255,8 @@ final class PersonalNetdiskBrowser {
                                                     if (a.isFinishing()
                                                             || closed.get()
                                                             || seq != attemptSeq.get()) return;
-                                                    if (MobileWebsiteDriveAccess.readOnly(a, provider)) return;
+                                                    if (MobileWebsiteDriveAccess.readOnly(
+                                                            a, provider)) return;
                                                     boolean saved =
                                                             ucTv
                                                                     ? NetdiskStore.setUcTvRawToken(
@@ -289,15 +289,15 @@ final class PersonalNetdiskBrowser {
                                                         handleBox[0].dismiss();
                                                     final boolean offerUcSecondQr =
                                                             NetdiskStore.DRIVE_UC.equals(provider)
-                                                                    && !MobileWebsiteDriveAccess.managed(a, "uc_tv")
+                                                                    && !MobileWebsiteDriveAccess
+                                                                            .managed(a, "uc_tv")
                                                                     && !NetdiskStore
                                                                             .hasUcTvCredential(a);
                                                     a.toast(
                                                             ucTv
                                                                     ? "已保存 TV 加速凭据，需配合普通 UC 使用"
                                                                     : (syncAfterLogin
-                                                                            ? name
-                                                                                    + "登录成功，正在同步至片源"
+                                                                            ? name + "登录成功，正在同步至片源"
                                                                             : name
                                                                                     + "登录成功，可在云盘中心同步至片源"));
                                                     Runnable afterPrimarySync =
@@ -877,8 +877,8 @@ final class PersonalNetdiskBrowser {
                             (drives, order, remoteAddr) -> {
                                 for (String drive : drives.keySet()) {
                                     if (MobileWebsiteDriveAccess.managed(a, drive))
-                                        return new NetdiskConfigWebServer.SubmissionResult(false,
-                                                "网站管理的网盘只能在网站修改", null);
+                                        return new NetdiskConfigWebServer.SubmissionResult(
+                                                false, "网站管理的网盘只能在网站修改", null);
                                 }
                                 ConfigCenterBridge.SyncReport rep =
                                         ConfigCenterBridge.applyUserSubmission(
@@ -1077,9 +1077,11 @@ final class PersonalNetdiskBrowser {
             final MainActivity a, final String provider, final List<FolderBreadcrumb> stack) {
         a.applyMobileSystemBars(false);
         final MobileTheme.Palette p = MobileTheme.of(a);
-        final PersonalNetdiskLibrary library = new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
+        final PersonalNetdiskLibrary library =
+                new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
         final BrowserPagingState state = new BrowserPagingState();
-        final Map<PersonalNetdiskLibrary.CloudItem, MobileIcons.IconView> hearts = new LinkedHashMap<>();
+        final Map<PersonalNetdiskLibrary.CloudItem, MobileIcons.IconView> hearts =
+                new LinkedHashMap<>();
         final AtomicInteger loadSeq = new AtomicInteger(0);
 
         FrameLayout root = new MainActivity.GlassFreezeFrameLayout(a, a.glassFreezeController);
@@ -1326,7 +1328,8 @@ final class PersonalNetdiskBrowser {
 
                     LinearLayout card = a.vertical();
                     card.setBackground(MobileTheme.cardBg(a, 16));
-                    final java.util.Set<String> favorites = Favorites.keys(a.prefs.getString(Prefs.FAVORITES, "[]"));
+                    final java.util.Set<String> favorites =
+                            Favorites.keys(a.prefs.getString(Prefs.FAVORITES, "[]"));
                     for (int i = 0; i < state.items.size(); i++) {
                         final PersonalNetdiskLibrary.CloudItem item = state.items.get(i);
                         if (i > 0) {
@@ -1381,23 +1384,44 @@ final class PersonalNetdiskBrowser {
                             boolean isFav = favorites.contains(key);
                             FrameLayout favBtn = new FrameLayout(a);
                             favBtn.setBackground(MobileTheme.subtleBg(a, 999));
-                            MobileIcons.IconView heart = MobileIcons.create(a,
-                                    isFav ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART,
-                                    15f, isFav ? p.danger : p.textSecondary);
+                            MobileIcons.IconView heart =
+                                    MobileIcons.create(
+                                            a,
+                                            isFav
+                                                    ? MobileIcons.IC_HEART_FILLED
+                                                    : MobileIcons.IC_HEART,
+                                            15f,
+                                            isFav ? p.danger : p.textSecondary);
                             hearts.put(item, heart);
-                            favBtn.addView(heart, new FrameLayout.LayoutParams(a.dp(15), a.dp(15), Gravity.CENTER));
+                            favBtn.addView(
+                                    heart,
+                                    new FrameLayout.LayoutParams(
+                                            a.dp(15), a.dp(15), Gravity.CENTER));
                             MobileMotion.bindPress(favBtn, 0.90f);
-                            favBtn.setOnClickListener(v -> {
-                                if (!provider.equals(item.provider) || hearts.get(item) != heart) return;
-                                CloudSyncDialog.togglePersonalFavorite(a, item,
-                                        () -> hearts.containsKey(item) && stack.get(stack.size() - 1) == cur, selected -> {
-                                    // Pagination may have re-bound the same file while the writer was busy.
-                                    MobileIcons.IconView current = hearts.get(item);
-                                    current.setIcon(selected ? MobileIcons.IC_HEART_FILLED : MobileIcons.IC_HEART);
-                                    current.setTint(selected ? p.danger : p.textSecondary);
-                                    a.toast(selected ? "已收藏（绑定当前网盘账号）" : "已取消收藏");
-                                });
-                            });
+                            favBtn.setOnClickListener(
+                                    v -> {
+                                        if (!provider.equals(item.provider)
+                                                || hearts.get(item) != heart) return;
+                                        CloudSyncDialog.togglePersonalFavorite(
+                                                a,
+                                                item,
+                                                () ->
+                                                        hearts.containsKey(item)
+                                                                && stack.get(stack.size() - 1)
+                                                                        == cur,
+                                                selected -> {
+                                                    // Pagination may have re-bound the same file
+                                                    // while the writer was busy.
+                                                    MobileIcons.IconView current = hearts.get(item);
+                                                    current.setIcon(
+                                                            selected
+                                                                    ? MobileIcons.IC_HEART_FILLED
+                                                                    : MobileIcons.IC_HEART);
+                                                    current.setTint(
+                                                            selected ? p.danger : p.textSecondary);
+                                                    a.toast(selected ? "已收藏（绑定当前网盘账号）" : "已取消收藏");
+                                                });
+                                    });
                             LinearLayout.LayoutParams flp =
                                     new LinearLayout.LayoutParams(a.dp(32), a.dp(32));
                             flp.leftMargin = a.dp(8);
@@ -1424,10 +1448,7 @@ final class PersonalNetdiskBrowser {
 
                     if (state.hasMore && state.loading) {
                         TextView loadingMoreTv =
-                                a.text(
-                                        "正在加载第 " + (state.page + 1) + " 页…",
-                                        12f,
-                                        p.textTertiary);
+                                a.text("正在加载第 " + (state.page + 1) + " 页…", 12f, p.textTertiary);
                         loadingMoreTv.setGravity(Gravity.CENTER);
                         loadingMoreTv.setPadding(0, a.dp(12), 0, a.dp(8));
                         listBody.addView(loadingMoreTv, new LinearLayout.LayoutParams(-1, -2));
@@ -1474,7 +1495,9 @@ final class PersonalNetdiskBrowser {
         a.worker.execute(
                 () -> {
                     try {
-                        PersonalNetdiskLibrary lib = new PersonalNetdiskLibrary(NetdiskStore.personalStore(a), null, null);
+                        PersonalNetdiskLibrary lib =
+                                new PersonalNetdiskLibrary(
+                                        NetdiskStore.personalStore(a), null, null);
                         final PersonalNetdiskLibrary.ResolvedMedia resolved = lib.resolveFile(item);
 
                         final Cms.Site site =

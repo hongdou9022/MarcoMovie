@@ -930,8 +930,7 @@ public final class PlayerGestureChecks {
                 readSourceFile(
                         "android-mobile/src/main/java/com/cloud/movie/TouchPlayerGesture.java");
         String chromeSrc =
-                readSourceFile(
-                        "android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
+                readSourceFile("android-mobile/src/main/java/com/cloud/movie/PlayerChrome.java");
         String controlsSrc =
                 readSourceFile(
                         "android-mobile/src/main/java/com/cloud/movie/PlaybackControls.java");

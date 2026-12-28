@@ -55,29 +55,47 @@ final class FavoritesScreen {
         this.a = a;
     }
 
-
     /** Bind artwork only after the card enters the visible viewport. */
-    static void posterWhenVisible(final MainActivity a, final String address, final ImageView image) {
+    static void posterWhenVisible(
+            final MainActivity a, final String address, final ImageView image) {
         posterWhenVisible(a, address, "", "", image);
     }
 
-    static void posterWhenVisible(final MainActivity a, final String address, final String site, final String id, final ImageView image) {
+    static void posterWhenVisible(
+            final MainActivity a,
+            final String address,
+            final String site,
+            final String id,
+            final ImageView image) {
         if ((address == null || address.isEmpty()) && !LibraryPoster.managed(a, site, id)) return;
-        final class VisiblePoster implements View.OnAttachStateChangeListener,
-                ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnScrollChangedListener {
+        final class VisiblePoster
+                implements View.OnAttachStateChangeListener,
+                        ViewTreeObserver.OnGlobalLayoutListener,
+                        ViewTreeObserver.OnScrollChangedListener {
             ViewTreeObserver observer;
             boolean loaded;
             final android.graphics.Rect bounds = new android.graphics.Rect();
+
             void check() {
-                if (loaded || !image.isShown() || image.getWindowVisibility() != View.VISIBLE
-                        || !image.getGlobalVisibleRect(bounds) || bounds.isEmpty()) return;
+                if (loaded
+                        || !image.isShown()
+                        || image.getWindowVisibility() != View.VISIBLE
+                        || !image.getGlobalVisibleRect(bounds)
+                        || bounds.isEmpty()) return;
                 loaded = true;
                 detach();
                 image.removeOnAttachStateChangeListener(this);
                 if (address != null && !address.isEmpty()) a.poster(address, image);
                 else LibraryPoster.load(a, site, id, image);
-                LibraryPoster.fallback(a, site, id, image, () -> image.getDrawable() == null, image::setImageBitmap);
+                LibraryPoster.fallback(
+                        a,
+                        site,
+                        id,
+                        image,
+                        () -> image.getDrawable() == null,
+                        image::setImageBitmap);
             }
+
             void detach() {
                 if (observer != null && observer.isAlive()) {
                     observer.removeOnGlobalLayoutListener(this);
@@ -85,6 +103,7 @@ final class FavoritesScreen {
                 }
                 observer = null;
             }
+
             public void onViewAttachedToWindow(View v) {
                 if (loaded) return;
                 observer = v.getViewTreeObserver();
@@ -92,9 +111,18 @@ final class FavoritesScreen {
                 observer.addOnScrollChangedListener(this);
                 v.post(this::check);
             }
-            public void onViewDetachedFromWindow(View v) { detach(); }
-            public void onGlobalLayout() { check(); }
-            public void onScrollChanged() { check(); }
+
+            public void onViewDetachedFromWindow(View v) {
+                detach();
+            }
+
+            public void onGlobalLayout() {
+                check();
+            }
+
+            public void onScrollChanged() {
+                check();
+            }
         }
         VisiblePoster listener = new VisiblePoster();
         image.addOnAttachStateChangeListener(listener);
@@ -128,8 +156,7 @@ final class FavoritesScreen {
         heading.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView countPill =
-                a.text(entries.size() + " / " + Favorites.LIMIT, 12, 0xccebebf5);
+        TextView countPill = a.text(entries.size() + " / " + Favorites.LIMIT, 12, 0xccebebf5);
         countPill.setTypeface(null, Typeface.BOLD);
         countPill.setSingleLine(true);
         countPill.setEllipsize(TextUtils.TruncateAt.END);
@@ -428,7 +455,9 @@ final class FavoritesScreen {
             }
         }
         Cms.Site found = null;
-        if (a.config != null) for (Cms.Site s : a.config.sites) if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
+        if (a.config != null)
+            for (Cms.Site s : a.config.sites)
+                if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
         if (found == null || !a.available(found)) {
             if (a.config != null && e.title != null && !e.title.trim().isEmpty()) {
                 if (!a.isTvDevice()) {
@@ -471,70 +500,97 @@ final class FavoritesScreen {
         }
 
         boolean current() {
-            return !a.privateMode && a.current == screen && a.generation == page && a.prefs == prefs
-                    && account == CloudTvTvStation.of(a).generation() && restoreEpoch == WatchHistory.restoreEpoch()
-                    && !a.isFinishing() && !a.isDestroyed();
+            return !a.privateMode
+                    && a.current == screen
+                    && a.generation == page
+                    && a.prefs == prefs
+                    && account == CloudTvTvStation.of(a).generation()
+                    && restoreEpoch == WatchHistory.restoreEpoch()
+                    && !a.isFinishing()
+                    && !a.isDestroyed();
         }
     }
 
     static void removeFavorite(FavoriteRemoval action, String site, String id, Runnable reload) {
         if (!action.current()) return;
         MainActivity a = action.a;
-        WatchHistory.STORAGE_EXECUTOR.execute(() -> {
-            if (!action.current()) return;
-            try {
-                synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
+        WatchHistory.STORAGE_EXECUTOR.execute(
+                () -> {
                     if (!action.current()) return;
-                    TvScopedLibrary.FavoriteSnapshot latest = TvScopedLibrary.favoriteSnapshot(action.prefs);
-                    String next = action.shown.replacedWithSameContent(latest) ? null
-                            : Favorites.removeShown(action.shown.visible, latest.visible, site, id);
-                    if (next == null) {
-                        a.ui.post(() -> {
+                    try {
+                        synchronized (a.getSharedPreferences(Prefs.FILE, 0)) {
                             if (!action.current()) return;
-                            a.toast("收藏已变化，请重新选择");
-                            reload.run();
-                        });
+                            TvScopedLibrary.FavoriteSnapshot latest =
+                                    TvScopedLibrary.favoriteSnapshot(action.prefs);
+                            String next =
+                                    action.shown.replacedWithSameContent(latest)
+                                            ? null
+                                            : Favorites.removeShown(
+                                                    action.shown.visible, latest.visible, site, id);
+                            if (next == null) {
+                                a.ui.post(
+                                        () -> {
+                                            if (!action.current()) return;
+                                            a.toast("收藏已变化，请重新选择");
+                                            reload.run();
+                                        });
+                                return;
+                            }
+                            if (!action.current()) return;
+                            if (TvLanRemoval.publicKey(site)) {
+                                TvLanRemoval.delete(
+                                        a.getSharedPreferences(Prefs.FILE, 0),
+                                        true,
+                                        java.util.Collections.singleton(site + "\n" + id),
+                                        System.currentTimeMillis(),
+                                        action::current);
+                            } else if (!WorkerPreferences.persist(
+                                            action.prefs.edit().putString(Prefs.FAVORITES, next))
+                                    || Favorites.contains(
+                                            action.prefs.getString(Prefs.FAVORITES, "[]"),
+                                            site,
+                                            id)) {
+                                throw new java.io.IOException();
+                            }
+                        }
+                    } catch (Exception failed) {
+                        a.ui.post(
+                                () -> {
+                                    if (action.current()) a.toast("取消收藏未能保存，请稍后重试");
+                                });
                         return;
                     }
-                    if (!action.current()) return;
-                    if (TvLanRemoval.publicKey(site)) {
-                        TvLanRemoval.delete(a.getSharedPreferences(Prefs.FILE, 0), true,
-                                java.util.Collections.singleton(site + "\n" + id),
-                                System.currentTimeMillis(), action::current);
-                    } else if (!WorkerPreferences.persist(action.prefs.edit().putString(Prefs.FAVORITES, next))
-                            || Favorites.contains(action.prefs.getString(Prefs.FAVORITES, "[]"), site, id)) {
-                        throw new java.io.IOException();
-                    }
-                }
-            } catch (Exception failed) {
-                a.ui.post(() -> {
-                    if (action.current()) a.toast("取消收藏未能保存，请稍后重试");
+                    a.ui.post(
+                            () -> {
+                                if (!action.current()) return;
+                                if (!TvLanRemoval.publicKey(site))
+                                    CloudSyncDialog.onFavoriteToggled(a, site, id, false);
+                                reload.run();
+                            });
                 });
-                return;
-            }
-            a.ui.post(() -> {
-                if (!action.current()) return;
-                if (!TvLanRemoval.publicKey(site)) CloudSyncDialog.onFavoriteToggled(a, site, id, false);
-                reload.run();
-            });
-        });
     }
 
     void manage(Favorites.Entry e, FavoriteRemoval action) {
         new AppDialog.Builder(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
+                        new String[] {
+                            "打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"
+                        },
                         (d, n) -> {
                             if (n == 0) open(e);
-                            else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
-                            else if (TvLanRemoval.publicKey(e.site)) {
+                            else if (n == 1) {
+                                ViewingLibrary.pin(a, e.site, e.id, a::refresh);
+                            } else if (TvLanRemoval.publicKey(e.site)) {
                                 new AppDialog.Builder(a)
                                         .setTitle("取消收藏？")
                                         .setMessage("从本机移除此收藏。下次局域网同步也会取消该收藏，不影响网站账号。")
                                         .setNegativeButton("取消", null)
-                                        .setPositiveButton("移除", (dialog, which) ->
-                                                removeFavorite(action, e.site, e.id, a::refresh))
+                                        .setPositiveButton(
+                                                "移除",
+                                                (dialog, which) ->
+                                                        removeFavorite(
+                                                                action, e.site, e.id, a::refresh))
                                         .show();
                             } else removeFavorite(action, e.site, e.id, a::refresh);
                         })

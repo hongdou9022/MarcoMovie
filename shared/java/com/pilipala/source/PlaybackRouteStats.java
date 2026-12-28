@@ -22,9 +22,19 @@ public final class PlaybackRouteStats {
         return Math.max(0, Math.min(1, value));
     }
 
-    public static double score(double success, double fluency, double frame, double bandwidth, double website, double title) {
-        return .30 * unit(success) + .25 * unit(fluency) + .15 * unit(frame)
-                + .10 * unit(bandwidth) + .10 * unit(website) + .10 * unit(title);
+    public static double score(
+            double success,
+            double fluency,
+            double frame,
+            double bandwidth,
+            double website,
+            double title) {
+        return .30 * unit(success)
+                + .25 * unit(fluency)
+                + .15 * unit(frame)
+                + .10 * unit(bandwidth)
+                + .10 * unit(website)
+                + .10 * unit(title);
     }
 
     public static JSONArray load(SharedPreferences p, String k) {
@@ -47,8 +57,9 @@ public final class PlaybackRouteStats {
         JSONArray result = new JSONArray();
         int a = 0, b = 0;
         while (a < left.length() || b < right.length()) {
-            boolean takeLeft = b == right.length() || (a < left.length()
-                    && recordedAt(left, a) <= recordedAt(right, b));
+            boolean takeLeft =
+                    b == right.length()
+                            || (a < left.length() && recordedAt(left, a) <= recordedAt(right, b));
             result.put(takeLeft ? left.opt(a++) : right.opt(b++));
         }
         return active(result, System.currentTimeMillis());
@@ -77,12 +88,15 @@ public final class PlaybackRouteStats {
         return kept;
     }
 
-    public static synchronized void save(SharedPreferences p, String route, String site,
-            long now, Object row) {
+    public static synchronized void save(
+            SharedPreferences p, String route, String site, long now, Object row) {
         SharedPreferences.Editor edit = p.edit();
         Map<String, ?> existing = p.getAll();
-        int overflow = existing.size() + (p.contains(route) ? 0 : 1)
-                + (route.equals(site) || p.contains(site) ? 0 : 1) - MAX_KEYS;
+        int overflow =
+                existing.size()
+                        + (p.contains(route) ? 0 : 1)
+                        + (route.equals(site) || p.contains(site) ? 0 : 1)
+                        - MAX_KEYS;
         if (overflow > 0) {
             ArrayList<String> keys = new ArrayList<>(existing.keySet());
             keys.remove(route);
@@ -92,11 +106,14 @@ public final class PlaybackRouteStats {
                 JSONArray history = load(p, k);
                 stamps.put(k, recordedAt(history, history.length() - 1));
             }
-            Collections.sort(keys, new Comparator<String>() {
-                @Override public int compare(String left, String right) {
-                    return stamps.get(left).compareTo(stamps.get(right));
-                }
-            });
+            Collections.sort(
+                    keys,
+                    new Comparator<String>() {
+                        @Override
+                        public int compare(String left, String right) {
+                            return stamps.get(left).compareTo(stamps.get(right));
+                        }
+                    });
             for (int i = 0; i < overflow; i++) edit.remove(keys.get(i));
         }
         edit.putString(route, append(p, route, now, row).toString());
@@ -123,7 +140,12 @@ public final class PlaybackRouteStats {
             if (outcome == 3) {
                 long delay = tv != null ? tv.optLong("search", -1) : r.optLong(7, -1);
                 if (delay >= 0) {
-                    search += searchWeight * unit(1 - Math.log(Math.max(100, delay) / 100.) / Math.log(100));
+                    search +=
+                            searchWeight
+                                    * unit(
+                                            1
+                                                    - Math.log(Math.max(100, delay) / 100.)
+                                                            / Math.log(100));
                     searches += searchWeight;
                     searchWeight *= DECAY;
                 }
@@ -131,29 +153,41 @@ public final class PlaybackRouteStats {
             }
             if (outcome < 0 || outcome > 2) continue;
             // An actual later success ends the failure streak. Search and buffering do not.
-            boolean sameFilm = film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4));
-            boolean sameEpisode = sameFilm && episode != null
-                    && episode.equals(tv != null ? tv.optString("e") : r.optString(5));
+            boolean sameFilm =
+                    film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4));
+            boolean sameEpisode =
+                    sameFilm
+                            && episode != null
+                            && episode.equals(tv != null ? tv.optString("e") : r.optString(5));
             double relevance = film == null ? 1 : (sameEpisode ? 2 : sameFilm ? 1 : .35);
             double measuredWeight = weight * relevance;
             if (outcome == 1) {
                 recovered = true;
                 wins += measuredWeight;
-                if (film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4))) title = Math.max(title, .5 + weight / 2);
+                if (film != null && film.equals(tv != null ? tv.optString("f") : r.optString(4)))
+                    title = Math.max(title, .5 + weight / 2);
                 long delay = tv != null ? tv.optLong("startup", -1) : r.optLong(2, -1);
                 if (delay >= 0) {
                     // Same logarithmic startup curve as Old's SiteScoreStore.
-                    frame += measuredWeight * unit(1 - Math.log(Math.max(300, delay) / 300.) / Math.log(8000. / 300));
+                    frame +=
+                            measuredWeight
+                                    * unit(
+                                            1
+                                                    - Math.log(Math.max(300, delay) / 300.)
+                                                            / Math.log(8000. / 300));
                     frames += measuredWeight;
                 }
-                double throughput = tv != null ? tv.optDouble("delivery", -1) : r.optInt(3, -1) / 100.;
+                double throughput =
+                        tv != null ? tv.optDouble("delivery", -1) : r.optInt(3, -1) / 100.;
                 if (throughput >= 0) {
                     rate += measuredWeight * unit(throughput);
                     rates += measuredWeight;
                 }
                 int pixels = tv != null ? tv.optInt("pixels") : r.optInt(6);
                 if (pixels > 0) {
-                    resolution += measuredWeight * unit(Math.log(Math.max(360, pixels) / 360.) / Math.log(6));
+                    resolution +=
+                            measuredWeight
+                                    * unit(Math.log(Math.max(360, pixels) / 360.) / Math.log(6));
                     sizes += measuredWeight;
                 }
             } else if (outcome == 2) {
@@ -162,15 +196,24 @@ public final class PlaybackRouteStats {
                 losses += measuredWeight;
                 if (!recovered && age < 900_000) {
                     recentFailures++;
-                    if (episode != null && (recentFailures >= 2 || (age < 600_000 && sameEpisode))) return -1;
+                    if (episode != null && (recentFailures >= 2 || (age < 600_000 && sameEpisode)))
+                        return -1;
                 }
             }
             weight *= DECAY;
         }
         if (wins + losses + stalls == 0) return searches == 2 ? .5 : .45 + .10 * search / searches;
         // Reuse the old six-factor reliability policy and reserve 25% for decoded resolution.
-        double value = .75 * score((wins + 1) / (wins + losses + 2), (wins + 1) / (wins + stalls + 2),
-                frame / frames, rate / rates, .5, title) + .25 * resolution / sizes;
+        double value =
+                .75
+                                * score(
+                                        (wins + 1) / (wins + losses + 2),
+                                        (wins + 1) / (wins + stalls + 2),
+                                        frame / frames,
+                                        rate / rates,
+                                        .5,
+                                        title)
+                        + .25 * resolution / sizes;
         // Search is a small tie-breaker; repeated failures must also demote site-level starts.
         return unit(.95 * value + .05 * search / searches - .08 * Math.min(3, recentFailures));
     }
@@ -193,21 +236,33 @@ public final class PlaybackRouteStats {
                 wins++;
                 long delay = tv != null ? tv.optLong("startup", -1) : r.optLong(2, -1);
                 int size = tv != null ? tv.optInt("pixels") : r.optInt(6);
-                if (delay >= 0) { startup += delay; frames++; }
-                if (size > 0) { pixels += size; sizes++; }
+                if (delay >= 0) {
+                    startup += delay;
+                    frames++;
+                }
+                if (size > 0) {
+                    pixels += size;
+                    sizes++;
+                }
             } else if (kind == 3) {
                 long delay = tv != null ? tv.optLong("search", -1) : r.optLong(7, -1);
-                if (delay >= 0) { search += delay; searches++; }
+                if (delay >= 0) {
+                    search += delay;
+                    searches++;
+                }
             }
         }
         try {
             result.put("score", Math.round(100 * expected(rows, now, null, null)))
-                    .put("wins", wins).put("failures", failures).put("stalls", stalls)
-                    .put("searches", searches).put("startupMs", frames == 0 ? -1 : startup / frames)
+                    .put("wins", wins)
+                    .put("failures", failures)
+                    .put("stalls", stalls)
+                    .put("searches", searches)
+                    .put("startupMs", frames == 0 ? -1 : startup / frames)
                     .put("searchMs", searches == 0 ? -1 : search / searches)
                     .put("pixels", sizes == 0 ? -1 : pixels / sizes);
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+        }
         return result;
     }
-
 }

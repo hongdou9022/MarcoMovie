@@ -941,8 +941,7 @@ public final class MediaDiskCache {
                         meta.rangeSupported = false;
                         return meta;
                     }
-                    int expectedFirstLen =
-                            (int) Math.min((long) BLOCK_SIZE, meta.contentLength);
+                    int expectedFirstLen = (int) Math.min((long) BLOCK_SIZE, meta.contentLength);
                     if (maxBytes > 0
                             && expectedFirstLen > 0
                             && firstBlock.length == expectedFirstLen) {

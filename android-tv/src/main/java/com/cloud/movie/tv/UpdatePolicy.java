@@ -14,7 +14,8 @@ import java.util.zip.ZipFile;
 final class UpdatePolicy {
     static final long MAX_APK = 128L * 1024 * 1024;
     private static final String REPO = "hongdou9022/MarcoMovie";
-    private static final String FEED = "https://raw.githubusercontent.com/" + REPO + "/cloudtv/updates/";
+    private static final String FEED =
+            "https://raw.githubusercontent.com/" + REPO + "/cloudtv/updates/";
     private static final String RELEASE = "https://github.com/" + REPO + "/releases/download/";
 
     static String platform(boolean mobile) {
@@ -36,18 +37,29 @@ final class UpdatePolicy {
     static String[] feeds(String channel, boolean mobile) {
         if (!"stable".equals(channel) && !"preview".equals(channel))
             throw new IllegalArgumentException("channel");
-        return new String[] { FEED + platform(mobile) + "-" + channel + ".json" };
+        return new String[] {FEED + platform(mobile) + "-" + channel + ".json"};
     }
 
     static String artifact(String version, boolean mobile, String abi) {
         if (!"arm64-v8a".equals(abi) && !"armeabi-v7a".equals(abi))
             throw new IllegalArgumentException("Unknown ABI");
-        if (version == null || version.length() > 48
-                || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?") || version.contains(".."))
-            throw new IllegalArgumentException("version");
+        if (version == null
+                || version.length() > 48
+                || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
+                || version.contains("..")) throw new IllegalArgumentException("version");
         String platform = platform(mobile);
-        return RELEASE + "cloudtv-" + platform + "-v" + version
-                + "/MarcoMovie-" + version + "-" + platform + "-" + abi + ".apk";
+        return RELEASE
+                + "cloudtv-"
+                + platform
+                + "-v"
+                + version
+                + "/MarcoMovie-"
+                + version
+                + "-"
+                + platform
+                + "-"
+                + abi
+                + ".apk";
     }
 
     static boolean editionUrl(String url, String version, boolean mobile) {
@@ -58,12 +70,16 @@ final class UpdatePolicy {
     static boolean transferUrl(String value) {
         try {
             URI u = new URI(value);
-            if (!"https".equals(u.getScheme()) || u.getUserInfo() != null || u.getPort() != -1
-                    || u.getFragment() != null || !u.normalize().equals(u)) return false;
+            if (!"https".equals(u.getScheme())
+                    || u.getUserInfo() != null
+                    || u.getPort() != -1
+                    || u.getFragment() != null
+                    || !u.normalize().equals(u)) return false;
             String h = u.getHost();
             if ("release-assets.githubusercontent.com".equals(h)
                     || "objects.githubusercontent.com".equals(h)) return true;
-            return u.getQuery() == null && u.getRawPath().equals(u.getPath())
+            return u.getQuery() == null
+                    && u.getRawPath().equals(u.getPath())
                     && (value.startsWith(FEED) || value.startsWith(RELEASE));
         } catch (Exception invalid) {
             return false;
@@ -93,7 +109,8 @@ final class UpdatePolicy {
             String channel,
             boolean mobile) {
         // The updater reserves MAX_VALUE for an unreadable installed version.
-        if (code <= 0 || code == Integer.MAX_VALUE
+        if (code <= 0
+                || code == Integer.MAX_VALUE
                 || version == null
                 || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
                 || version.length() > 48
@@ -128,9 +145,14 @@ final class UpdatePolicy {
                     in.readFully(header);
                 }
                 // Little-endian ELF class and e_machine (EM_AARCH64 or EM_ARM).
-                if (header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F'
-                        || header[4] != (arm64 ? 2 : 1) || header[5] != 1
-                        || (header[18] & 255) != (arm64 ? 183 : 40) || header[19] != 0)
+                if (header[0] != 0x7f
+                        || header[1] != 'E'
+                        || header[2] != 'L'
+                        || header[3] != 'F'
+                        || header[4] != (arm64 ? 2 : 1)
+                        || header[5] != 1
+                        || (header[18] & 255) != (arm64 ? 183 : 40)
+                        || header[19] != 0)
                     throw new IOException("wrong native library architecture");
                 found = true;
             }

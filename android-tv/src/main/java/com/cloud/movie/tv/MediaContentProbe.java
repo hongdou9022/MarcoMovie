@@ -14,22 +14,29 @@ final class MediaContentProbe {
     static final String BINARY = "application/octet-stream";
     static final int MAX_BYTES = 512, BUDGET_MS = 3000;
 
-    enum LoopbackRoute { OTHER, NETDISK, SCRIPT }
+    enum LoopbackRoute {
+        OTHER,
+        NETDISK,
+        SCRIPT
+    }
 
     // Only the actual proxy action determines whether a request may be a binary drive stream.
     // Filenames and nested URLs in arbitrary parameters are not evidence of a provider.
-    private static final java.util.regex.Pattern DRIVE_ACTION = java.util.regex.Pattern.compile(
-            "(?:quark|uc(?:tv|drive|pan|disk)?|baidu|ali(?:yun|pan|drive)?|pan|115|189|123|139|"
-                    + "pikpak|xunlei|cloud|webdav)(?:play|proxy|drive|pan|disk|video|file|push|tv|[-_].*)?",
-            java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern DRIVE_ACTION =
+            java.util.regex.Pattern.compile(
+                    "(?:quark|uc(?:tv|drive|pan|disk)?|baidu|ali(?:yun|pan|drive)?|pan|115|189|123|139|"
+                            + "pikpak|xunlei|cloud|webdav)(?:play|proxy|drive|pan|disk|video|file|push|tv|[-_].*)?",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
 
     static LoopbackRoute loopbackRoute(String url) {
         if (url == null || !url.contains("/proxy")) return LoopbackRoute.OTHER;
         try {
             java.net.URI uri = new java.net.URI(url);
-            if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+            if (!("http".equalsIgnoreCase(uri.getScheme())
+                            || "https".equalsIgnoreCase(uri.getScheme()))
                     || !ProxyAddress.isLoopbackHost(uri.getHost())
-                    || !"/proxy".equals(uri.getRawPath()) || uri.getRawUserInfo() != null) {
+                    || !"/proxy".equals(uri.getRawPath())
+                    || uri.getRawUserInfo() != null) {
                 return LoopbackRoute.OTHER;
             }
             String query = uri.getRawQuery();

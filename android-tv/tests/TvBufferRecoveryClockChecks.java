@@ -2,6 +2,7 @@ package com.cloud.movie.tv;
 
 public final class TvBufferRecoveryClockChecks {
     private static int checks;
+
     private static void check(boolean condition, String label) {
         if (!condition) throw new AssertionError(label);
         checks++;

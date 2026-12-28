@@ -309,7 +309,16 @@ final class MobileCuratedWallScreen {
             final List<Cms.Video> items,
             final boolean hasUserSources,
             final int entranceStyle) {
-        open(a, curatedSite, title, subtitle, accentColor, items, hasUserSources, entranceStyle, null);
+        open(
+                a,
+                curatedSite,
+                title,
+                subtitle,
+                accentColor,
+                items,
+                hasUserSources,
+                entranceStyle,
+                null);
     }
 
     static void open(
@@ -393,8 +402,7 @@ final class MobileCuratedWallScreen {
         final int effectiveWallW = Math.min(screenW, maxWallPx);
         final float effectiveWallDp = effectiveWallW / Math.max(1f, density);
         final int cols = MobileLargeScreenPolicy.curatedWallColumns(effectiveWallDp);
-        final int baseHorizPad =
-                a.dp(MobileLargeScreenPolicy.curatedHorizontalPaddingDp(widthDp));
+        final int baseHorizPad = a.dp(MobileLargeScreenPolicy.curatedHorizontalPaddingDp(widthDp));
         final int extraSide = Math.max(0, (screenW - maxWallPx) / 2);
         final int horizPad = Math.max(baseHorizPad, extraSide);
         final int gapPx = a.dp(widthDp >= 700f ? 14 : 11);
@@ -612,9 +620,7 @@ final class MobileCuratedWallScreen {
                     a,
                     moduleId,
                     () -> {
-                        if (a.isFinishing()
-                                || a.generation != wallTicket
-                                || a.root != wallRoot) {
+                        if (a.isFinishing() || a.generation != wallTicket || a.root != wallRoot) {
                             return;
                         }
                         List<Cms.Video> latest = MobileCuratedDiscovery.peekById(a, moduleId);

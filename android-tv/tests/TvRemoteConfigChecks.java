@@ -200,7 +200,6 @@ public final class TvRemoteConfigChecks {
                         savedSettings.set(body);
                         return new JSONObject().put("ok", true).put("message", "settings_saved");
                     }
-
                 };
 
         try (TvRemoteConfigServer server = new TvRemoteConfigServer("127.0.0.1", delegate)) {
@@ -215,8 +214,10 @@ public final class TvRemoteConfigChecks {
                     htmlResp.startsWith("HTTP/1.1 200 OK")
                             && html.contains("Marco Movie 电视控制台")
                             && html.contains("导航栏")
-                            && !html.contains("多仓管理") && !html.contains("subUrlsInput")
-                            && !html.contains("编辑线路信息") && !html.contains("pane-sites")
+                            && !html.contains("多仓管理")
+                            && !html.contains("subUrlsInput")
+                            && !html.contains("编辑线路信息")
+                            && !html.contains("pane-sites")
                             && html.contains("缓存与清理")
                             && html.contains("全部设置")
                             && html.contains("自动清理策略")
@@ -275,11 +276,18 @@ public final class TvRemoteConfigChecks {
                             okOrigin,
                             "same-origin");
             check(
-                    subsCalls.get()==0 && sitesCalls.get()==0 && verifyCalls.get()==0 && cleanCalls.get()==1
-                    && "website_managed".equals(new JSONObject(bodyOf(subsResp)).optString("error"))
-                    && "website_managed".equals(new JSONObject(bodyOf(sitesResp)).optString("error"))
-                    && "website_managed".equals(new JSONObject(bodyOf(verifyResp)).optString("error"))
-                    && verifyStatusResp.startsWith("HTTP/1.1 403") && new JSONObject(bodyOf(cleanResp)).optBoolean("ok"),
+                    subsCalls.get() == 0
+                            && sitesCalls.get() == 0
+                            && verifyCalls.get() == 0
+                            && cleanCalls.get() == 1
+                            && "website_managed"
+                                    .equals(new JSONObject(bodyOf(subsResp)).optString("error"))
+                            && "website_managed"
+                                    .equals(new JSONObject(bodyOf(sitesResp)).optString("error"))
+                            && "website_managed"
+                                    .equals(new JSONObject(bodyOf(verifyResp)).optString("error"))
+                            && verifyStatusResp.startsWith("HTTP/1.1 403")
+                            && new JSONObject(bodyOf(cleanResp)).optBoolean("ok"),
                     "CT-09: no remote subscription/site writes or verify data, independent cache cleanup still succeeds");
 
             // 5. POST /api/settings & /api/tmdb/test
@@ -301,7 +309,8 @@ public final class TvRemoteConfigChecks {
                     new JSONObject(bodyOf(setResp)).optBoolean("ok")
                             && savedSettings.get().optInt("player_engine") == 3
                             && !savedSettings.get().has("tmdb_api_key")
-                            && "website_managed".equals(new JSONObject(bodyOf(tmdbResp)).optString("error")),
+                            && "website_managed"
+                                    .equals(new JSONObject(bodyOf(tmdbResp)).optString("error")),
                     "LAN settings keep playback controls and reject TMDB editing and tests");
 
             // 6. Security guards: CSRF cross-site, bad Origin, wrong token

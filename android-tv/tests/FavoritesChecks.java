@@ -34,8 +34,13 @@ public final class FavoritesChecks {
             data = Favorites.toggle(data, "alpha", video);
         }
         check(Favorites.read(data).size() == 500, "Bounded collection");
-        check(Favorites.read(data).get(0).id.equals("id498"), "Full collection rejects new entries");
-        check(Favorites.contains(data, "beta", "one") && !Favorites.contains(data, "alpha", "id499"), "Never evict oldest at quota");
+        check(
+                Favorites.read(data).get(0).id.equals("id498"),
+                "Full collection rejects new entries");
+        check(
+                Favorites.contains(data, "beta", "one")
+                        && !Favorites.contains(data, "alpha", "id499"),
+                "Never evict oldest at quota");
 
         String skips = VideoSkipStore.writeSkip("[]", "siteA", "vod-1", true, 88, 1000L);
         skips = VideoSkipStore.writeSkip(skips, "siteA", "vod-1", false, 95, 1001L);

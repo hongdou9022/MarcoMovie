@@ -40,7 +40,11 @@ public final class Cms {
             new ConcurrentHashMap<>();
     private static final ThreadPoolExecutor DOH_EXECUTOR =
             new ThreadPoolExecutor(
-                    4, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(64),
+                    4,
+                    4,
+                    30L,
+                    TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<Runnable>(64),
                     r -> {
                         Thread t = new Thread(r, "cms-doh");
                         t.setDaemon(true);
@@ -939,8 +943,7 @@ public final class Cms {
             return false;
         String cleanOrigin =
                 origin == null ? "" : origin.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
-        if (text != null
-                && (text.contains("__JS_SPIDER__") || text.contains("__jsEvalReturn"))) {
+        if (text != null && (text.contains("__JS_SPIDER__") || text.contains("__jsEvalReturn"))) {
             return false;
         }
         if (cleanOrigin.endsWith(".py")) return true;
@@ -1537,7 +1540,8 @@ public final class Cms {
             String[] candidates = new String[] {api, extStr};
             for (String cand : candidates) {
                 if (cand.isEmpty()) continue;
-                String[] segs = cand.contains("$$$") ? cand.split("\\$\\$\\$", -1) : new String[] {cand};
+                String[] segs =
+                        cand.contains("$$$") ? cand.split("\\$\\$\\$", -1) : new String[] {cand};
                 for (String seg : segs) {
                     String s = seg.trim();
                     if (!isHttp(s)) continue;
@@ -1600,8 +1604,8 @@ public final class Cms {
             JSONObject extObj = (JSONObject) rawExt;
             for (String field :
                     new String[] {
-                        "json", "url", "rule", "site", "file", "token", "config", "api",
-                        "danmaku", "danmu", "ext"
+                        "json", "url", "rule", "site", "file", "token", "config", "api", "danmaku",
+                        "danmu", "ext"
                     }) {
                 String val = optSafeString(extObj, field, null);
                 if (val == null) continue;
@@ -2314,7 +2318,8 @@ public final class Cms {
 
     private static boolean isTlsValidationFailure(Throwable err) {
         for (int i = 0; err != null && i < 10; i++, err = err.getCause()) {
-            if (err instanceof SSLPeerUnverifiedException || err instanceof SSLHandshakeException
+            if (err instanceof SSLPeerUnverifiedException
+                    || err instanceof SSLHandshakeException
                     || err instanceof java.security.cert.CertificateException
                     || err instanceof java.security.cert.CertPathValidatorException) return true;
         }
@@ -2479,8 +2484,9 @@ public final class Cms {
                         ? dohRaceSubmitWaitMsOverride
                         : Math.min(connectTimeoutMs, 1500L);
         final long submitDeadlineNs =
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
-                        Math.min(waitBudgetMs, RequestScope.remainingBudgetMs()));
+                System.nanoTime()
+                        + TimeUnit.MILLISECONDS.toNanos(
+                                Math.min(waitBudgetMs, RequestScope.remainingBudgetMs()));
 
         DohRaceOutcome fallbackHtmlOr403 = null;
         NonRetryableFetchException firstFatal = null;
@@ -2589,7 +2595,8 @@ public final class Cms {
                 if (parentScope != null) parentScope.check();
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 Future<DohRaceOutcome> done =
-                        completedQueue.poll(RequestScope.remainingBudgetMs(), TimeUnit.MILLISECONDS);
+                        completedQueue.poll(
+                                RequestScope.remainingBudgetMs(), TimeUnit.MILLISECONDS);
                 if (done == null) throw new SocketTimeoutException("Request deadline exceeded");
                 if (parentScope != null) parentScope.check();
                 DohRaceOutcome out = extractRaceOutcome(done, parentScope);
@@ -3003,12 +3010,14 @@ public final class Cms {
                             || err instanceof SocketTimeoutException
                             || (err instanceof HttpStatusException
                                     && ((HttpStatusException) err).status >= 500);
-            if (retryableProxyFailure && !bodyWritten[0]
+            if (retryableProxyFailure
+                    && !bodyWritten[0]
                     && !Thread.currentThread().isInterrupted()
                     && (RequestScope.current() == null || !RequestScope.current().cancelled)) {
                 String unwrapped = unwrapLocalProxyForwardUrl(address);
                 if (unwrapped != null && !unwrapped.equals(address)) {
-                    return fetchInternalCore(unwrapped, headers, form, defaultUa, rejectHtml, bodyWritten);
+                    return fetchInternalCore(
+                            unwrapped, headers, form, defaultUa, rejectHtml, bodyWritten);
                 }
             }
             throw err;
@@ -3640,7 +3649,8 @@ public final class Cms {
                 }
                 return responseBody;
             } catch (IOException failure) {
-                if (!(failure instanceof NonRetryableFetchException) && isTlsValidationFailure(failure)) {
+                if (!(failure instanceof NonRetryableFetchException)
+                        && isTlsValidationFailure(failure)) {
                     throw new NonRetryableFetchException(failure);
                 }
                 throw failure;
@@ -3743,7 +3753,9 @@ public final class Cms {
     }
 
     private static List<InetAddress> resolveViaDoh(
-            String hostname, String[] endpoints, ConcurrentHashMap<String, DohCacheEntry> cache,
+            String hostname,
+            String[] endpoints,
+            ConcurrentHashMap<String, DohCacheEntry> cache,
             long deadline) {
         if (hostname == null || resolverStopped(deadline)) return Collections.emptyList();
         final String asciiHost;
@@ -3768,10 +3780,18 @@ public final class Cms {
         try {
             for (String endpoint : endpoints) {
                 if (resolverStopped(deadline)) break;
-                FutureTask<DohQueryResult> task = new FutureTask<DohQueryResult>(
-                        () -> lookup.call(() -> queryDohEndpoint(endpoint, asciiHost, deadline))) {
-                    @Override protected void done() { done.offer(this); }
-                };
+                FutureTask<DohQueryResult> task =
+                        new FutureTask<DohQueryResult>(
+                                () ->
+                                        lookup.call(
+                                                () ->
+                                                        queryDohEndpoint(
+                                                                endpoint, asciiHost, deadline))) {
+                            @Override
+                            protected void done() {
+                                done.offer(this);
+                            }
+                        };
                 try {
                     DOH_EXECUTOR.execute(task);
                     tasks.add(task);
@@ -3781,22 +3801,28 @@ public final class Cms {
             }
             int pending = tasks.size();
             while (pending > 0 && !resolverStopped(deadline)) {
-                long wait = Math.min(deadline - System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(50));
+                long wait =
+                        Math.min(deadline - System.nanoTime(), TimeUnit.MILLISECONDS.toNanos(50));
                 FutureTask<DohQueryResult> finished = done.poll(wait, TimeUnit.NANOSECONDS);
                 if (finished == null) continue;
                 pending--;
                 try {
                     DohQueryResult res = finished.get();
-                    if (res == null || res.addresses.isEmpty() || resolverStopped(deadline)) continue;
-                    long ttlMs = Math.max(
-                            MIN_DOH_TTL_MS, Math.min(MAX_DOH_TTL_MS, res.ttlSeconds * 1000L));
+                    if (res == null || res.addresses.isEmpty() || resolverStopped(deadline))
+                        continue;
+                    long ttlMs =
+                            Math.max(
+                                    MIN_DOH_TTL_MS,
+                                    Math.min(MAX_DOH_TTL_MS, res.ttlSeconds * 1000L));
                     if (cache.size() >= MAX_DOH_CACHE_ENTRIES) {
                         if (cache == DOH_CACHE) evictDohCache(System.currentTimeMillis());
                         else cache.clear();
                     }
                     List<InetAddress> result =
                             Collections.unmodifiableList(new ArrayList<>(res.addresses));
-                    cache.put(asciiHost, new DohCacheEntry(result, System.currentTimeMillis() + ttlMs));
+                    cache.put(
+                            asciiHost,
+                            new DohCacheEntry(result, System.currentTimeMillis() + ttlMs));
                     return result;
                 } catch (ExecutionException ignored) {
                 }
@@ -3890,7 +3916,8 @@ public final class Cms {
         String encoded = encodeBase64UrlNoPad(wireQuery);
         String urlStr = endpoint + (endpoint.contains("?") ? "&dns=" : "?dns=") + encoded;
         boolean allowLoopback = isLoopbackEndpoint(endpoint);
-        int timeout = (int) Math.min(3500, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
+        int timeout =
+                (int) Math.min(3500, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
         if (timeout <= 0) return null;
         HttpURLConnection conn = openHttpConnection(new URL(urlStr), allowLoopback);
         conn.setConnectTimeout(timeout);
@@ -4283,10 +4310,12 @@ public final class Cms {
         String series = optSafeString(j, "tmdb_series_id", "").trim();
         String movie = optSafeString(j, "tmdb_movie_id", "").trim();
         String generic = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", "")).trim();
-        if ("tv".equalsIgnoreCase(typedTmdb) && series.isEmpty()) series=generic;
-        if ("movie".equalsIgnoreCase(typedTmdb) && movie.isEmpty()) movie=generic;
-        if (!"movie".equalsIgnoreCase(typedTmdb) && series.matches("[1-9][0-9]{0,9}")) v.tmdbSeriesId=series;
-        if (!"tv".equalsIgnoreCase(typedTmdb) && movie.matches("[1-9][0-9]{0,9}")) v.tmdbMovieId=movie;
+        if ("tv".equalsIgnoreCase(typedTmdb) && series.isEmpty()) series = generic;
+        if ("movie".equalsIgnoreCase(typedTmdb) && movie.isEmpty()) movie = generic;
+        if (!"movie".equalsIgnoreCase(typedTmdb) && series.matches("[1-9][0-9]{0,9}"))
+            v.tmdbSeriesId = series;
+        if (!"tv".equalsIgnoreCase(typedTmdb) && movie.matches("[1-9][0-9]{0,9}"))
+            v.tmdbMovieId = movie;
         v.description =
                 optSafeString(j, "vod_content", "")
                         .replaceAll("<[^>]*>", " ")

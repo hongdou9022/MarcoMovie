@@ -189,9 +189,7 @@ final class LivePreferences {
         for (LiveCatalog.Group g : catalog.groups) {
             if (g == null || g.name == null || g.channels == null || g.channels.isEmpty()) continue;
             String gName = g.name.trim();
-            if (gName.isEmpty()
-                    || effective.containsKey(gName)
-                    || resets.contains(gName)) {
+            if (gName.isEmpty() || effective.containsKey(gName) || resets.contains(gName)) {
                 continue;
             }
             List<String> legacy = rawOrders.get(gName);
@@ -223,8 +221,7 @@ final class LivePreferences {
         saveGroupOrders(ctx, orders, false);
     }
 
-    static void saveGroupOrders(
-            Context ctx, Map<String, List<String>> orders, boolean mergedMode) {
+    static void saveGroupOrders(Context ctx, Map<String, List<String>> orders, boolean mergedMode) {
         if (ctx == null) return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences(ORDER_PREF_FILE, Context.MODE_PRIVATE);
@@ -438,7 +435,8 @@ final class LivePreferences {
 
     static SharedPreferences channelState(MainActivity a) {
         Cms.Config cfg = a.config;
-        return cfg == null || cfg.liveOwner.isEmpty() ? a.prefs
+        return cfg == null || cfg.liveOwner.isEmpty()
+                ? a.prefs
                 : a.getSharedPreferences("cloudtv_tv_live_" + cfg.liveOwner, Context.MODE_PRIVATE);
     }
 
@@ -449,10 +447,16 @@ final class LivePreferences {
     }
 
     static boolean toggleFavorite(MainActivity a, LiveCatalog.Channel channel) {
-        if (a == null || a.prefs == null || channel == null || !LiveController.activeAccount(a, a.config)) return false;
+        if (a == null
+                || a.prefs == null
+                || channel == null
+                || !LiveController.activeAccount(a, a.config)) return false;
         Set<String> cur = loadFavorites(a);
         Set<String> next = toggleFavoriteChannel(cur, channel);
-        channelState(a).edit().putString(Prefs.LIVE_FAVORITE_CHANNELS, serializeStringSet(next)).apply();
+        channelState(a)
+                .edit()
+                .putString(Prefs.LIVE_FAVORITE_CHANNELS, serializeStringSet(next))
+                .apply();
         return isFavorite(next, channel);
     }
 
@@ -498,9 +502,14 @@ final class LivePreferences {
     }
 
     static List<LiveCatalog.Group> buildDisplayGroups(
-            LiveCatalog.Catalog raw, Set<String> favorites, Set<String> blockedGroups,
-            String searchQuery, Map<String, List<String>> groupOrders, LiveEpgService.Guide guide) {
-        return LiveSession.buildDisplayGroups(raw, favorites, blockedGroups, searchQuery, groupOrders, guide);
+            LiveCatalog.Catalog raw,
+            Set<String> favorites,
+            Set<String> blockedGroups,
+            String searchQuery,
+            Map<String, List<String>> groupOrders,
+            LiveEpgService.Guide guide) {
+        return LiveSession.buildDisplayGroups(
+                raw, favorites, blockedGroups, searchQuery, groupOrders, guide);
     }
 
     static LiveSession openSession(

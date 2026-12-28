@@ -2,6 +2,7 @@ package com.cloud.movie.tv;
 
 public final class TvSeekBatchChecks {
     private static int checks;
+
     private static void check(boolean value, String description) {
         if (!value) throw new AssertionError(description);
         checks++;
@@ -26,7 +27,8 @@ public final class TvSeekBatchChecks {
         check(batch.take(player, 1) == -1, "no duplicate dispatch");
 
         for (int i = 0; i < 6; i++)
-            check(batch.relative(player, 1, 60000, 10000, 600000) == 70000 + i * 10000,
+            check(
+                    batch.relative(player, 1, 60000, 10000, 600000) == 70000 + i * 10000,
                     "phone deltas accumulate before decoder moves");
         check(batch.relative(player, 1, 60000, -20000, 600000) == 100000, "direction reversal");
         check(batch.take(player, 1) == 100000, "one final phone seek");
@@ -38,7 +40,8 @@ public final class TvSeekBatchChecks {
         batch.offer(player, 1, gesture.target, 600000);
         int heldTarget = gesture.target;
         gesture.cancel();
-        check(batch.relative(player, 1, 90000, 10000, 600000) == heldTarget + 10000,
+        check(
+                batch.relative(player, 1, 90000, 10000, 600000) == heldTarget + 10000,
                 "phone delta follows held-key target");
         check(batch.take(other, 2) == -1, "late flush cannot seek a different player");
         check(batch.take(player, 1) == -1, "stale ownership discarded");

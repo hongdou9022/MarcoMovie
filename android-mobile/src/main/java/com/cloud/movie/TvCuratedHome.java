@@ -329,7 +329,8 @@ final class TvCuratedHome {
     private static final class TitleMatch {
         static final Pattern BRACKETS = Pattern.compile("[\\[(（【][^\\])）】]{0,18}[\\])）】]");
         static final Pattern QUALITY =
-                Pattern.compile("(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
+                Pattern.compile(
+                        "(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
         static final Pattern PUNCTUATION = Pattern.compile("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+");
     }
 

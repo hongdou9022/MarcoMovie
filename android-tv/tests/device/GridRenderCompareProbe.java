@@ -163,7 +163,6 @@ public final class GridRenderCompareProbe extends Instrumentation {
         try {
             Context context = getTargetContext();
             if (!isolatedTarget
-
                     || !context.getSharedPreferences("movie", 0).getAll().isEmpty()
                     || !context.getSharedPreferences("movie-private", 0).getAll().isEmpty()
                     || new File(context.getFilesDir(), "config.json").exists())

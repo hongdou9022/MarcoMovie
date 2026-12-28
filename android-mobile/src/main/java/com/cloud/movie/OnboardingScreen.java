@@ -345,9 +345,7 @@ public final class OnboardingScreen extends FrameLayout {
     /** Pure-JVM concise editorial act headlines. */
     static String[] actTitles(boolean zh) {
         if (zh) {
-            return new String[] {
-                "登录网站，获取线路", "轻点海报看演示", "经典悬浮快捷菜单", "手势控制播放", "选择外观"
-            };
+            return new String[] {"登录网站，获取线路", "轻点海报看演示", "经典悬浮快捷菜单", "手势控制播放", "选择外观"};
         }
         return new String[] {
             "Your website catalog",
@@ -450,25 +448,35 @@ public final class OnboardingScreen extends FrameLayout {
         this.rootCol = new LinearLayout(context);
         rootCol.setOrientation(LinearLayout.VERTICAL);
         rootCol.setPadding(dp(22), dp(14), dp(22), dp(20));
-        viewport = new ScrollView(context) {
-            @Override protected void onMeasure(int w, int h) {
-                // Fill tall windows via the existing stage weight, without a second text pass.
-                int room = Math.max(0, MeasureSpec.getSize(h) - getPaddingTop() - getPaddingBottom());
-                if (rootCol.getMinimumHeight() != room) rootCol.setMinimumHeight(room);
-                super.onMeasure(w, h);
-            }
+        viewport =
+                new ScrollView(context) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        // Fill tall windows via the existing stage weight, without a second text
+                        // pass.
+                        int room =
+                                Math.max(
+                                        0,
+                                        MeasureSpec.getSize(h)
+                                                - getPaddingTop()
+                                                - getPaddingBottom());
+                        if (rootCol.getMinimumHeight() != room) rootCol.setMinimumHeight(room);
+                        super.onMeasure(w, h);
+                    }
 
-            @Override protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                requestApplyInsets();
-            }
-        };
+                    @Override
+                    protected void onAttachedToWindow() {
+                        super.onAttachedToWindow();
+                        requestApplyInsets();
+                    }
+                };
         viewport.setPadding(0, topInset, 0, bottomInset);
-        viewport.setOnApplyWindowInsetsListener((v, insets) -> {
-            Rect bars = UiCompat.systemBarInsets(insets);
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return insets;
-        });
+        viewport.setOnApplyWindowInsetsListener(
+                (v, insets) -> {
+                    Rect bars = UiCompat.systemBarInsets(insets);
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                    return insets;
+                });
         viewport.addView(rootCol, new LayoutParams(-1, -2));
         addView(viewport, new LayoutParams(-1, -1));
 
@@ -618,11 +626,13 @@ public final class OnboardingScreen extends FrameLayout {
             setGravity(Gravity.CENTER_VERTICAL);
         }
 
-        @Override protected void onMeasure(int w, int h) {
+        @Override
+        protected void onMeasure(int w, int h) {
             TextView first = (TextView) getChildAt(0);
             TextView last = (TextView) getChildAt(1);
-            boolean stack = first.getVisibility() != GONE
-                    && labelWidth(first) + gap + labelWidth(last) > MeasureSpec.getSize(w);
+            boolean stack =
+                    first.getVisibility() != GONE
+                            && labelWidth(first) + gap + labelWidth(last) > MeasureSpec.getSize(w);
             setOrientation(stack ? VERTICAL : HORIZONTAL);
             LayoutParams start = (LayoutParams) first.getLayoutParams();
             start.rightMargin = stack ? 0 : gap;
@@ -637,7 +647,8 @@ public final class OnboardingScreen extends FrameLayout {
         }
 
         private static int labelWidth(TextView label) {
-            return label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
+            return label.getCompoundPaddingLeft()
+                    + label.getCompoundPaddingRight()
                     + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
         }
     }
@@ -930,9 +941,7 @@ public final class OnboardingScreen extends FrameLayout {
 
         prevBtn.setVisibility(controller.isFirstAct() ? View.GONE : View.VISIBLE);
         nextBtn.setText(
-                controller.isLastAct()
-                        ? (zh ? "开始使用" : "Get Started")
-                        : (zh ? "继续" : "Continue"));
+                controller.isLastAct() ? (zh ? "开始使用" : "Get Started") : (zh ? "继续" : "Continue"));
 
         // Mount interactive 120fps linear vector showcase for this act
         if (activeCanvas != null) {
@@ -1201,7 +1210,11 @@ public final class OnboardingScreen extends FrameLayout {
                 {"Switch source", "Manage sources", "Back to top"},
                 {"Guide settings", "Refresh channels"},
                 {"Watch history", "Favorites", "Downloads"},
-                {dark ? "Use light mode" : "Use dark mode", "Use floating pill", "Playback & quality"}
+                {
+                    dark ? "Use light mode" : "Use dark mode",
+                    "Use floating pill",
+                    "Playback & quality"
+                }
             };
         }
 
@@ -1327,7 +1340,9 @@ public final class OnboardingScreen extends FrameLayout {
             float y = ev.getY();
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return false;
-            if (action == MotionEvent.ACTION_DOWN && (act == 2 || act == 3) && getParent() != null) {
+            if (action == MotionEvent.ACTION_DOWN
+                    && (act == 2 || act == 3)
+                    && getParent() != null) {
                 getParent().requestDisallowInterceptTouchEvent(true);
             }
 
@@ -1513,9 +1528,10 @@ public final class OnboardingScreen extends FrameLayout {
 
             text.setTextSize(dp(11.5f));
             text.setColor(blendColors(p.textSecondary, p.accent, sourceAnim));
-            String status = sourceConnected
-                    ? (zh ? "演示 · 线路已载入" : "Demo · Catalog loaded")
-                    : (zh ? "CloudTV · 网站订阅" : "CloudTV · Website");
+            String status =
+                    sourceConnected
+                            ? (zh ? "演示 · 线路已载入" : "Demo · Catalog loaded")
+                            : (zh ? "CloudTV · 网站订阅" : "CloudTV · Website");
             fitText(status, pillW - dp(16));
             canvas.drawText(status, cx, pillY + dp(4), text);
 
@@ -1782,8 +1798,7 @@ public final class OnboardingScreen extends FrameLayout {
                 }
             }
 
-            drawInteractiveHintChip(
-                    canvas, w, h, zh ? "按住图标上滑预览" : "Hold a tab and slide up");
+            drawInteractiveHintChip(canvas, w, h, zh ? "按住图标上滑预览" : "Hold a tab and slide up");
         }
 
         private void drawAct4GesturePlayer(Canvas canvas, int w, int h) {
@@ -1847,10 +1862,7 @@ public final class OnboardingScreen extends FrameLayout {
             canvas.drawText(speedStr, cX, cY + dp(4.5f), text);
 
             drawInteractiveHintChip(
-                    canvas,
-                    w,
-                    h,
-                    zh ? "两侧上下滑 · 按住中间加速" : "Slide the sides · Hold for 2×");
+                    canvas, w, h, zh ? "两侧上下滑 · 按住中间加速" : "Slide the sides · Hold for 2×");
         }
 
         private void drawSideMeter(

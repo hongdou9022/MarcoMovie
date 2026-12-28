@@ -156,93 +156,151 @@ public final class TvUxOptimizationChecks {
         String settings = readJavaSource("SettingsScreen.java");
         int categories = settings.indexOf("private void renderTvCategoryRows(");
         int header = settings.indexOf("private void renderTvRightHeader(", categories);
-        String activeRows = categories >= 0 && header > categories ? settings.substring(categories, header) : "";
+        String activeRows =
+                categories >= 0 && header > categories
+                        ? settings.substring(categories, header)
+                        : "";
         String accountPage = readJavaSource("TvAccountPage.java");
         int remoteCategories = 0;
         for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
             if (spec.title.contains("遥控")) remoteCategories++;
         }
-        check("播放设置".equals(TvSettingsRegistry.specAt(TvSettingsRegistry.IDX_PLAYBACK).title)
+        check(
+                "播放设置".equals(TvSettingsRegistry.specAt(TvSettingsRegistry.IDX_PLAYBACK).title)
                         && remoteCategories == 1
-                        && "外观与遥控".equals(TvSettingsRegistry.specAt(
-                                TvSettingsRegistry.IDX_APPEARANCE_REMOTE).title),
+                        && "外观与遥控"
+                                .equals(
+                                        TvSettingsRegistry.specAt(
+                                                        TvSettingsRegistry.IDX_APPEARANCE_REMOTE)
+                                                .title),
                 "Only Appearance and Remote claims remote settings in the TV category rail");
-        check(TvSettingsRegistry.CAT_PLAYBACK.equals(
+        check(
+                TvSettingsRegistry.CAT_PLAYBACK.equals(
                                 TvSettingsRegistry.categoryIdForRowTag("setting-route-scores"))
                         && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
                                 TvSettingsRegistry.categoryIdForRowTag("settings-marco-remote"))
                         && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
-                                TvSettingsRegistry.categoryIdForRowTag("setting-" + Prefs.TV_FOCUS_SOUND)),
+                                TvSettingsRegistry.categoryIdForRowTag(
+                                        "setting-" + Prefs.TV_FOCUS_SOUND)),
                 "TV playback and remote direct entries resolve to their sole stable categories");
         int remoteStart = settings.indexOf("private void tvAppearanceRemoteRows()");
-        int remoteEnd = settings.indexOf("private static final String[] TV_PLAYBACK_APPEARANCE_RESET_KEYS", remoteStart);
+        int remoteEnd =
+                settings.indexOf(
+                        "private static final String[] TV_PLAYBACK_APPEARANCE_RESET_KEYS",
+                        remoteStart);
         String appearance = settings.substring(remoteStart, remoteEnd);
         int feedback = appearance.indexOf("tvSectionHeader(\"遥控与反馈\")");
         int homeAppearance = appearance.indexOf("tvSectionHeader(\"首页与外观\")");
         int remote = appearance.indexOf("settings-marco-remote");
         int sound = appearance.indexOf("Prefs.TV_FOCUS_SOUND");
-        check(feedback >= 0 && remote > feedback && sound > remote && homeAppearance > sound
+        check(
+                feedback >= 0
+                        && remote > feedback
+                        && sound > remote
+                        && homeAppearance > sound
                         && remote == appearance.lastIndexOf("settings-marco-remote")
                         && sound == appearance.lastIndexOf("Prefs.TV_FOCUS_SOUND"),
                 "Phone remote and persistent focus sound share one visible remote section");
-        String subtitle = settings.substring(settings.indexOf("private void tvSubtitleDanmuRows()"),
-                settings.indexOf("private void tvHomeTabRows()"));
-        String media = settings.substring(settings.indexOf("private void tvMediaRows()"),
-                settings.indexOf("private void tvPlaybackRows()"));
-        check(subtitle.contains("setting-danmu-panel") && subtitle.contains("屏蔽规则")
+        String subtitle =
+                settings.substring(
+                        settings.indexOf("private void tvSubtitleDanmuRows()"),
+                        settings.indexOf("private void tvHomeTabRows()"));
+        String media =
+                settings.substring(
+                        settings.indexOf("private void tvMediaRows()"),
+                        settings.indexOf("private void tvPlaybackRows()"));
+        check(
+                subtitle.contains("setting-danmu-panel")
+                        && subtitle.contains("屏蔽规则")
                         && subtitle.indexOf("this::openDanmuPanelFromSettings") >= 0
                         && subtitle.indexOf("this::openDanmuPanelFromSettings")
                                 == subtitle.lastIndexOf("this::openDanmuPanelFromSettings")
-                        && media.contains("settings-cloudtv-media") && media.contains("TvAccountPage.openMedia(a)")
+                        && media.contains("settings-cloudtv-media")
+                        && media.contains("TvAccountPage.openMedia(a)")
                         && !appearance.contains("TvAccountPage.openMedia(a)"),
                 "CT-64: one remote destination per identical panel with summaries preserved");
-        for (String old : new String[]{"setting-danmu-display", "setting-danmu-style", "setting-danmu-filter",
-                "setting-tmdb-artwork", "settings-tmdb-artwork"}) {
+        for (String old :
+                new String[] {
+                    "setting-danmu-display",
+                    "setting-danmu-style",
+                    "setting-danmu-filter",
+                    "setting-tmdb-artwork",
+                    "settings-tmdb-artwork"
+                }) {
             boolean danmu = old.startsWith("setting-danmu-");
             String target = danmu ? "setting-danmu-panel" : "settings-cloudtv-media";
-            check(target.equals(TvSettingsRegistry.canonicalRowTag(old))
+            check(
+                    target.equals(TvSettingsRegistry.canonicalRowTag(old))
                             && SettingsScreen.resolveTvCategoryIndex(old) == (danmu ? 2 : 6)
                             && TvSettingsRegistry.resolveNearestVisibleRowIndex(
-                                    Arrays.asList("first", target, "last"), old, 0) == 1,
+                                            Arrays.asList("first", target, "last"), old, 0)
+                                    == 1,
                     "CT-64: old row routes to its remaining control: " + old);
         }
-        for (String tag : new String[]{"tv-bg-mode:1", "tv-glow-strength:75", "tv-glow-preset:2",
-                "tv-glow-custom-tuner", "tv-home-section:hot_movies"}) {
-            check(SettingsScreen.resolveTvCategoryIndex(tag) == TvSettingsRegistry.IDX_APPEARANCE_REMOTE,
+        for (String tag :
+                new String[] {
+                    "tv-bg-mode:1",
+                    "tv-glow-strength:75",
+                    "tv-glow-preset:2",
+                    "tv-glow-custom-tuner",
+                    "tv-home-section:hot_movies"
+                }) {
+            check(
+                    SettingsScreen.resolveTvCategoryIndex(tag)
+                            == TvSettingsRegistry.IDX_APPEARANCE_REMOTE,
                     "CT-64: grid row maps to appearance: " + tag);
         }
-        String playback = settings.substring(settings.indexOf("private void tvPlaybackRows()"),
-                settings.indexOf("private void openDanmuPanelFromSettings()"));
-        check(playback.contains("setting-route-scores") && !playback.contains("settings-marco-remote")
+        String playback =
+                settings.substring(
+                        settings.indexOf("private void tvPlaybackRows()"),
+                        settings.indexOf("private void openDanmuPanelFromSettings()"));
+        check(
+                playback.contains("setting-route-scores")
+                        && !playback.contains("settings-marco-remote")
                         && !playback.contains("Prefs.TV_FOCUS_SOUND"),
                 "Playback contains route scores but no duplicate remote controls");
-        check(activeRows.contains("case TV_CAT_HOME_TABS:") && activeRows.contains("tvHomeTabRows();")
+        check(
+                activeRows.contains("case TV_CAT_HOME_TABS:")
+                        && activeRows.contains("tvHomeTabRows();")
                         && settings.contains("TvNavConfig.isAlwaysVisible(tab.key)")
                         && settings.contains("TvNavConfig.setVisible(")
                         && settings.contains("TvNavConfig.showAll("),
                 "TV tab visibility is directly available in the settings rail");
         for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
-            check(TvSettingsRegistry.specAt(spec.index) == spec
-                            && spec.id.equals(TvSettingsRegistry.resolveInitialHomeEntryCategory(spec.id)),
+            check(
+                    TvSettingsRegistry.specAt(spec.index) == spec
+                            && spec.id.equals(
+                                    TvSettingsRegistry.resolveInitialHomeEntryCategory(spec.id)),
                     "Category IDs and DPAD positions roundtrip: " + spec.id);
         }
-        check(activeRows.contains("settings-cloudtv-account") && activeRows.contains("CloudTvTvReceiver.show(a)")
-                        && !activeRows.contains("settings-import") && !activeRows.contains("settings-cloud-sync")
-                        && readJavaSource("CloudTvTvReceiver.java").contains("TvAccountPage.open(a)")
+        check(
+                activeRows.contains("settings-cloudtv-account")
+                        && activeRows.contains("CloudTvTvReceiver.show(a)")
+                        && !activeRows.contains("settings-import")
+                        && !activeRows.contains("settings-cloud-sync")
+                        && readJavaSource("CloudTvTvReceiver.java")
+                                .contains("TvAccountPage.open(a)")
                         && accountPage.contains("TvWebsiteSources.activate(")
                         && accountPage.contains("CloudTvTvReceiver.refreshAccount(")
-                        && accountPage.contains("登录设备") && !accountPage.contains("配对手机"),
+                        && accountPage.contains("登录设备")
+                        && !accountPage.contains("配对手机"),
                 "TV account entry opens subscription selection, refresh and devices without legacy pairing");
 
-        List<String> remoteTags = Arrays.asList(
-                "settings-marco-remote", "setting-" + Prefs.TV_FOCUS_SOUND,
-                "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY);
-        check(TvSettingsRegistry.resolveNearestVisibleRowIndex(
-                                remoteTags, "setting-" + Prefs.TV_FOCUS_SOUND, 24) == 1
+        List<String> remoteTags =
+                Arrays.asList(
+                        "settings-marco-remote",
+                        "setting-" + Prefs.TV_FOCUS_SOUND,
+                        "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY);
+        check(
+                TvSettingsRegistry.resolveNearestVisibleRowIndex(
+                                        remoteTags, "setting-" + Prefs.TV_FOCUS_SOUND, 24)
+                                == 1
                         && TvSettingsRegistry.resolveNearestVisibleRowIndex(
-                                remoteTags, "settings-marco-remote", 24) == 0
+                                        remoteTags, "settings-marco-remote", 24)
+                                == 0
                         && TvSettingsRegistry.resolveNearestVisibleRowIndex(
-                                remoteTags.subList(1, 3), "settings-marco-remote", 0) == 0,
+                                        remoteTags.subList(1, 3), "settings-marco-remote", 0)
+                                == 0,
                 "Remote row focus returns by stable tag after grouping changes its index");
         List<String> visibleTags =
                 Arrays.asList("settings-history", "settings-backup", "settings-restore");
@@ -895,8 +953,7 @@ public final class TvUxOptimizationChecks {
 
     private static String readJavaSource(String fileName) throws Exception {
         java.nio.file.Path path =
-                java.nio.file.Paths.get(
-                        "android-tv/src/main/java/com/cloud/movie/tv", fileName);
+                java.nio.file.Paths.get("android-tv/src/main/java/com/cloud/movie/tv", fileName);
         return new String(java.nio.file.Files.readAllBytes(path), StandardCharsets.UTF_8)
                 .replace("\r\n", "\n");
     }
@@ -1283,8 +1340,7 @@ public final class TvUxOptimizationChecks {
 
         // 1. Key direction mapping: UP -> previous (-1), DOWN -> next (+1)
         check(
-                com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller.directionForKeyCode(
-                                        19)
+                com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller.directionForKeyCode(19)
                                 == -1
                         && com.cloud.movie.tv.hud.EpisodeHoldSwitchOverlay.Controller
                                         .directionForKeyCode(20)
@@ -1769,14 +1825,22 @@ public final class TvUxOptimizationChecks {
         started[0] = true;
         int data = androidx.media3.common.C.DATA_TYPE_MEDIA;
         int video = androidx.media3.common.C.TRACK_TYPE_VIDEO;
-        check(MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, video)
-                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_AUDIO)
-                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_DEFAULT),
+        check(
+                MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, video)
+                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                data, androidx.media3.common.C.TRACK_TYPE_AUDIO)
+                        && MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                data, androidx.media3.common.C.TRACK_TYPE_DEFAULT),
                 "HLS media recovery accepts video, audio and combined chunks");
-        check(!MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(data, androidx.media3.common.C.TRACK_TYPE_TEXT)
-                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_MANIFEST, video)
-                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_DRM, video)
-                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(androidx.media3.common.C.DATA_TYPE_MEDIA_INITIALIZATION, video),
+        check(
+                !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                data, androidx.media3.common.C.TRACK_TYPE_TEXT)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                androidx.media3.common.C.DATA_TYPE_MANIFEST, video)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                androidx.media3.common.C.DATA_TYPE_DRM, video)
+                        && !MoviePlayer.ResilientLoadErrorPolicy.mediaChunk(
+                                androidx.media3.common.C.DATA_TYPE_MEDIA_INITIALIZATION, video),
                 "subtitle, manifest, DRM and initialization failures cannot trigger segment renewal");
         for (boolean live : new boolean[] {false, true}) {
             MoviePlayer.ResilientLoadErrorPolicy policy =
@@ -3073,38 +3137,41 @@ public final class TvUxOptimizationChecks {
         List<String> defClassic = TvPlayerToolbarOrder.resolveOrder(null, false);
         check(
                 defModern.equals(
-                        Arrays.asList(
-                                TvPlayerToolbarOrder.KEY_PREV_EPISODE,
-                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
-                                TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
-                                TvPlayerToolbarOrder.KEY_DANMAKU,
-                                TvPlayerToolbarOrder.KEY_SUBTITLES,
-                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
-                                TvPlayerToolbarOrder.KEY_LINES,
-                                TvPlayerToolbarOrder.KEY_QUALITY,
-                                TvPlayerToolbarOrder.KEY_SPEED,
-                                TvPlayerToolbarOrder.KEY_EPISODES,
-                                TvPlayerToolbarOrder.KEY_MORE))
-                        && defModern.equals(TvPlayerToolbarOrder.visibleOrderForSession("", true, false, true)),
+                                Arrays.asList(
+                                        TvPlayerToolbarOrder.KEY_PREV_EPISODE,
+                                        TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
+                                        TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
+                                        TvPlayerToolbarOrder.KEY_DANMAKU,
+                                        TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                        TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
+                                        TvPlayerToolbarOrder.KEY_LINES,
+                                        TvPlayerToolbarOrder.KEY_QUALITY,
+                                        TvPlayerToolbarOrder.KEY_SPEED,
+                                        TvPlayerToolbarOrder.KEY_EPISODES,
+                                        TvPlayerToolbarOrder.KEY_MORE))
+                        && defModern.equals(
+                                TvPlayerToolbarOrder.visibleOrderForSession("", true, false, true)),
                 "Modern VOD series shows all 11 CT-11 controls in order");
-        String previousLayout = "play-pause,next-episode,episodes,lines,tracks,danmaku,speed,"
-                + "aspect,skip-intro-tool,decoder,sleep_timer,more";
+        String previousLayout =
+                "play-pause,next-episode,episodes,lines,tracks,danmaku,speed,"
+                        + "aspect,skip-intro-tool,decoder,sleep_timer,more";
         check(
                 previousLayout.equals(Prefs.sanitizeTvToolbarOrder(previousLayout))
-                        && TvPlayerToolbarOrder.resolveOrder(previousLayout, true).equals(
-                        Arrays.asList(
-                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
-                                TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
-                                TvPlayerToolbarOrder.KEY_EPISODES,
-                                TvPlayerToolbarOrder.KEY_LINES,
-                                TvPlayerToolbarOrder.KEY_TRACKS,
-                                TvPlayerToolbarOrder.KEY_DANMAKU,
-                                TvPlayerToolbarOrder.KEY_SPEED,
-                                TvPlayerToolbarOrder.KEY_ASPECT,
-                                TvPlayerToolbarOrder.KEY_SKIP_INTRO,
-                                TvPlayerToolbarOrder.KEY_DECODER,
-                                TvPlayerToolbarOrder.KEY_SLEEP_TIMER,
-                                TvPlayerToolbarOrder.KEY_MORE)),
+                        && TvPlayerToolbarOrder.resolveOrder(previousLayout, true)
+                                .equals(
+                                        Arrays.asList(
+                                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
+                                                TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
+                                                TvPlayerToolbarOrder.KEY_EPISODES,
+                                                TvPlayerToolbarOrder.KEY_LINES,
+                                                TvPlayerToolbarOrder.KEY_TRACKS,
+                                                TvPlayerToolbarOrder.KEY_DANMAKU,
+                                                TvPlayerToolbarOrder.KEY_SPEED,
+                                                TvPlayerToolbarOrder.KEY_ASPECT,
+                                                TvPlayerToolbarOrder.KEY_SKIP_INTRO,
+                                                TvPlayerToolbarOrder.KEY_DECODER,
+                                                TvPlayerToolbarOrder.KEY_SLEEP_TIMER,
+                                                TvPlayerToolbarOrder.KEY_MORE)),
                 "Saved 12-button Modern VOD layout keeps aspect/skip/decoder/sleep");
         check(
                 defClassic.equals(
@@ -3122,27 +3189,30 @@ public final class TvUxOptimizationChecks {
         List<String> singleClassic =
                 TvPlayerToolbarOrder.visibleOrderForSession("", false, false, false);
         check(
-                singleModern.equals(Arrays.asList(
-                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
-                                TvPlayerToolbarOrder.KEY_DANMAKU,
-                                TvPlayerToolbarOrder.KEY_SUBTITLES,
-                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
-                                TvPlayerToolbarOrder.KEY_LINES,
-                                TvPlayerToolbarOrder.KEY_QUALITY,
-                                TvPlayerToolbarOrder.KEY_SPEED,
-                                TvPlayerToolbarOrder.KEY_MORE))
-                        && TvPlayerToolbarOrder.visibleOrderForSession(previousLayout, true, false, false).equals(
+                singleModern.equals(
                                 Arrays.asList(
                                         TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
-                                        TvPlayerToolbarOrder.KEY_LINES,
-                                        TvPlayerToolbarOrder.KEY_TRACKS,
                                         TvPlayerToolbarOrder.KEY_DANMAKU,
+                                        TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                        TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
+                                        TvPlayerToolbarOrder.KEY_LINES,
+                                        TvPlayerToolbarOrder.KEY_QUALITY,
                                         TvPlayerToolbarOrder.KEY_SPEED,
-                                        TvPlayerToolbarOrder.KEY_ASPECT,
-                                        TvPlayerToolbarOrder.KEY_SKIP_INTRO,
-                                        TvPlayerToolbarOrder.KEY_DECODER,
-                                        TvPlayerToolbarOrder.KEY_SLEEP_TIMER,
                                         TvPlayerToolbarOrder.KEY_MORE))
+                        && TvPlayerToolbarOrder.visibleOrderForSession(
+                                        previousLayout, true, false, false)
+                                .equals(
+                                        Arrays.asList(
+                                                TvPlayerToolbarOrder.KEY_PLAY_PAUSE,
+                                                TvPlayerToolbarOrder.KEY_LINES,
+                                                TvPlayerToolbarOrder.KEY_TRACKS,
+                                                TvPlayerToolbarOrder.KEY_DANMAKU,
+                                                TvPlayerToolbarOrder.KEY_SPEED,
+                                                TvPlayerToolbarOrder.KEY_ASPECT,
+                                                TvPlayerToolbarOrder.KEY_SKIP_INTRO,
+                                                TvPlayerToolbarOrder.KEY_DECODER,
+                                                TvPlayerToolbarOrder.KEY_SLEEP_TIMER,
+                                                TvPlayerToolbarOrder.KEY_MORE))
                         && singleClassic.equals(
                                 Arrays.asList(
                                         TvPlayerToolbarOrder.KEY_LINES,
@@ -3197,18 +3267,26 @@ public final class TvUxOptimizationChecks {
 
         // 3. Move + merge + cross-style preservation + restore to default
         List<String> modernEdited = TvPlayerToolbarOrder.defaultOrder(true);
-        check(TvPlayerToolbarOrder.moveItem(modernEdited, 9, -9)
+        check(
+                TvPlayerToolbarOrder.moveItem(modernEdited, 9, -9)
                         && TvPlayerToolbarOrder.KEY_EPISODES.equals(modernEdited.get(0))
                         && TvPlayerToolbarOrder.KEY_PREV_EPISODE.equals(modernEdited.get(1)),
                 "CT-11 can move the episode picker ahead of previous episode");
         String modernSaved = TvPlayerToolbarOrder.mergeEditedOrder("", modernEdited, true);
-        check(modernSaved.equals(Prefs.sanitizeTvToolbarOrder(modernSaved))
+        check(
+                modernSaved.equals(Prefs.sanitizeTvToolbarOrder(modernSaved))
                         && modernEdited.equals(TvPlayerToolbarOrder.resolveOrder(modernSaved, true))
-                        && TvPlayerToolbarOrder.resolveOrder(modernSaved, false).equals(Arrays.asList(
-                                TvPlayerToolbarOrder.KEY_EPISODES, TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
-                                TvPlayerToolbarOrder.KEY_DANMAKU, TvPlayerToolbarOrder.KEY_SUBTITLES,
-                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS, TvPlayerToolbarOrder.KEY_LINES,
-                                TvPlayerToolbarOrder.KEY_SPEED, TvPlayerToolbarOrder.KEY_MORE)),
+                        && TvPlayerToolbarOrder.resolveOrder(modernSaved, false)
+                                .equals(
+                                        Arrays.asList(
+                                                TvPlayerToolbarOrder.KEY_EPISODES,
+                                                        TvPlayerToolbarOrder.KEY_NEXT_EPISODE,
+                                                TvPlayerToolbarOrder.KEY_DANMAKU,
+                                                        TvPlayerToolbarOrder.KEY_SUBTITLES,
+                                                TvPlayerToolbarOrder.KEY_AUDIO_TRACKS,
+                                                        TvPlayerToolbarOrder.KEY_LINES,
+                                                TvPlayerToolbarOrder.KEY_SPEED,
+                                                        TvPlayerToolbarOrder.KEY_MORE)),
                 "CT-11 custom order round-trips and projects to exactly the shared Classic controls");
         List<String> edited = TvPlayerToolbarOrder.resolveOrder(previousLayout, true);
         check(

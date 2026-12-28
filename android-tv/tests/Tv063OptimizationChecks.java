@@ -92,8 +92,7 @@ public final class Tv063OptimizationChecks {
                 "取消下载".equals(UpdateScreen.resolvePrimaryButtonLabel(true, false, "0.6.3", true)),
                 "Item1 TV primary button label switches to '取消下载' while busy");
 
-        String updateSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
+        String updateSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
         check(
                 updateSrc.contains("showTvLayout()")
                         && updateSrc.contains("showFullReleaseNotesDialog")
@@ -105,8 +104,7 @@ public final class Tv063OptimizationChecks {
     private static void checkItem2SettingsFocus() throws Exception {
         String settingsSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         check(
                 settingsSrc.contains("a.tvInitialFocus = tvActiveCategoryButton"),
                 "Item2 SettingsScreen declares left primary category button as tvInitialFocus");
@@ -128,8 +126,7 @@ public final class Tv063OptimizationChecks {
                         == DialogInterface.BUTTON_POSITIVE,
                 "Item3 AppDialog defaults focus to BUTTON_POSITIVE when message is non-scrollable");
 
-        String updateSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
+        String updateSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
         check(
                 updateSrc.contains(".setPositiveButton(\"确认安装\"")
                         && updateSrc.contains(
@@ -316,8 +313,7 @@ public final class Tv063OptimizationChecks {
 
         String controlsSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
-        String chromeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
+        String chromeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         check(
                 controlsSrc.contains("ICON_DECODER = 11")
                         && (controlsSrc.contains("addClassicToolbarAction")
@@ -478,10 +474,8 @@ public final class Tv063OptimizationChecks {
                         true, false, true, false, true, 0f, 520, 220, 24),
                 "Item8 GlassworkSurface retry count is strictly bounded (max 24)");
 
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
-        String dialogSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/AppDialog.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String dialogSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/AppDialog.java");
         check(
                 mainSrc.contains("if (exitBtn != null) {\n            exitBtn.requestFocus();")
                         || mainSrc.contains("exitBtn.requestFocus();"),
@@ -517,11 +511,9 @@ public final class Tv063OptimizationChecks {
 
         String loadingSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackLoading.java");
-        String chromeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
+        String chromeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
-        String exoSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
+        String exoSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         check(
                 loadingSrc.contains("NetworkSpeedMonitor")
                         && chromeSrc.contains("loadingSpeedMonitor")

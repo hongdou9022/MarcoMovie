@@ -358,11 +358,14 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
     @Override
     protected AudioSink buildAudioSink(
             Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
-        boolean allowPassthrough = TvHardwareCapability.allowPassthrough(
-                context.getSharedPreferences(Prefs.FILE, 0)
-                        .getBoolean(Prefs.TV_MPV_PASSTHROUGH, false),
-                audioEffectProcessor == null ? 0 : audioEffectProcessor.getAudioEffect(),
-                audioEffectProcessor == null ? 0 : audioEffectProcessor.getLoudnessBoostDb());
+        boolean allowPassthrough =
+                TvHardwareCapability.allowPassthrough(
+                        context.getSharedPreferences(Prefs.FILE, 0)
+                                .getBoolean(Prefs.TV_MPV_PASSTHROUGH, false),
+                        audioEffectProcessor == null ? 0 : audioEffectProcessor.getAudioEffect(),
+                        audioEffectProcessor == null
+                                ? 0
+                                : audioEffectProcessor.getLoudnessBoostDb());
         AudioProcessor diag = diagnosticAudioProcessor;
         if (audioEffectProcessor == null && diag == null && !allowPassthrough) {
             return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
@@ -478,7 +481,8 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         int result = super.supportsFormat(wrapForFormat(selector, format), format);
                         if (deferred != null) {
                             deferred.setPlatformHandledFormat(
-                                    RendererCapabilities.getFormatSupport(result) == C.FORMAT_HANDLED
+                                    RendererCapabilities.getFormatSupport(result)
+                                                    == C.FORMAT_HANDLED
                                             ? format
                                             : null);
                         }
@@ -512,7 +516,8 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         boolean lowRam = false;
         try {
             android.app.ActivityManager am =
-                    (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                    (android.app.ActivityManager)
+                            context.getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
                 memClassMb = am.getMemoryClass();
                 lowRam = am.isLowRamDevice();

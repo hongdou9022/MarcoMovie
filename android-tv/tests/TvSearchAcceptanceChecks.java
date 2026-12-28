@@ -91,7 +91,9 @@ public final class TvSearchAcceptanceChecks {
         String key = store.id(config, first);
         Set<String> skipped = Collections.singleton(key);
         check(key.matches("[0-9a-f]{64}"), "check identities omit raw source data");
-        check(!store.id(config, second).equals(key), "same-name sources retain distinct identities");
+        check(
+                !store.id(config, second).equals(key),
+                "same-name sources retain distinct identities");
         check(
                 store.included(config, both, skipped).equals(both),
                 "all enabled sources remain searchable in configured order despite old skip state");
@@ -101,7 +103,7 @@ public final class TvSearchAcceptanceChecks {
                 "an old skip cannot exclude even a single enabled source");
         check(
                 store.included(config, Arrays.asList(second, first), skipped)
-                        .equals(Arrays.asList(second, first))
+                                .equals(Arrays.asList(second, first))
                         && store.included(config, both, Collections.emptySet()).equals(both),
                 "source order is preserved independently of old skip state");
         Cms.Config other = new Cms.Config();
@@ -181,7 +183,8 @@ public final class TvSearchAcceptanceChecks {
             check(
                     done.await(4, TimeUnit.SECONDS)
                             && called.size() == 2
-                            && new HashSet<>(called).equals(new HashSet<>(Arrays.asList(first.key, second.key))),
+                            && new HashSet<>(called)
+                                    .equals(new HashSet<>(Arrays.asList(first.key, second.key))),
                     "the search worker invokes both distinct same-name sources despite old skip state");
         }
     }
@@ -421,7 +424,8 @@ public final class TvSearchAcceptanceChecks {
         check.recordSearchTiming(fast, SearchCoordinator.Outcome.RESULT, 25L, 101L);
         if (!check.prioritizeSearch(config, false, 0, declared, "", 102L)
                 .equals(Arrays.asList(fast, unknown, slow)))
-            throw new AssertionError("recent responsive source dispatches first without deleting slow ones");
+            throw new AssertionError(
+                    "recent responsive source dispatches first without deleting slow ones");
         if (!check.prioritizeSearch(config, false, 0, declared, "unknown", 103L)
                 .equals(Arrays.asList(unknown, fast, slow)))
             throw new AssertionError("explicit focus takes precedence over recent latency");

@@ -7,8 +7,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** The Mine shortcut is a file picker. Account setup stays in Settings. */
-final class MobileDriveFiles implements View.OnAttachStateChangeListener,
-        SharedPreferences.OnSharedPreferenceChangeListener {
+final class MobileDriveFiles
+        implements View.OnAttachStateChangeListener,
+                SharedPreferences.OnSharedPreferenceChangeListener {
     interface Header {
         void render(Runnable browse);
     }
@@ -29,7 +30,8 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
         }
     }
 
-    static List<Entry> entries(NetdiskStore.KeyValueStore store, List<AlistEngine.MountConfig> mounts) {
+    static List<Entry> entries(
+            NetdiskStore.KeyValueStore store, List<AlistEngine.MountConfig> mounts) {
         List<Entry> result = new ArrayList<>();
         // Only personal-library credentials can list folders. Plugin grants and UC TV alone cannot.
         for (String key : NetdiskStore.getOrder(store)) {
@@ -70,13 +72,15 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
         changed = () -> a.ui.post(update);
     }
 
-    @Override public void onViewAttachedToWindow(View view) {
+    @Override
+    public void onViewAttachedToWindow(View view) {
         NetdiskStore.addListener(changed);
         mounts.registerOnSharedPreferenceChangeListener(this);
         refresh();
     }
 
-    @Override public void onViewDetachedFromWindow(View view) {
+    @Override
+    public void onViewDetachedFromWindow(View view) {
         request++;
         NetdiskStore.removeListener(changed);
         mounts.unregisterOnSharedPreferenceChangeListener(this);
@@ -84,7 +88,8 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
         dismiss();
     }
 
-    @Override public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
+    @Override
+    public void onSharedPreferenceChanged(SharedPreferences prefs, String key) {
         if (key == null || AlistAccounts.KEY_MOUNTS.equals(key)) changed.run();
     }
 
@@ -94,8 +99,12 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
     }
 
     private boolean current() {
-        return UiCompat.isAttached(page) && !a.isFinishing() && !a.isDestroyed() && !a.privateMode
-                && !a.switchingPrivacy && generation == CloudTvSession.get(a).generation()
+        return UiCompat.isAttached(page)
+                && !a.isFinishing()
+                && !a.isDestroyed()
+                && !a.privateMode
+                && !a.switchingPrivacy
+                && generation == CloudTvSession.get(a).generation()
                 && revision == NetdiskStore.revision();
     }
 
@@ -111,12 +120,15 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
             return;
         }
         // Vault reads can decrypt cold credentials. Never do this in a tab swipe/layout callback.
-        a.worker.execute(() -> {
-            List<Entry> next = entries(NetdiskStore.personalStore(a), AlistAccounts.list(a));
-            a.ui.post(() -> {
-                if (ticket == request && current()) publish(next);
-            });
-        });
+        a.worker.execute(
+                () -> {
+                    List<Entry> next =
+                            entries(NetdiskStore.personalStore(a), AlistAccounts.list(a));
+                    a.ui.post(
+                            () -> {
+                                if (ticket == request && current()) publish(next);
+                            });
+                });
     }
 
     private void publish(List<Entry> next) {
@@ -127,19 +139,29 @@ final class MobileDriveFiles implements View.OnAttachStateChangeListener,
     }
 
     private void show() {
-        if (published != request || !current() || rows.isEmpty()
-                || MobileRootShell.activeTab != MobileRootShell.TAB_LIBRARY)
-            return;
+        if (published != request
+                || !current()
+                || rows.isEmpty()
+                || MobileRootShell.activeTab != MobileRootShell.TAB_LIBRARY) return;
         if (picker != null && picker.isShowing()) return;
         List<Entry> visible = rows;
         int ticket = request;
         String[] labels = new String[visible.size()];
         for (int i = 0; i < labels.length; i++) labels[i] = visible.get(i).title;
-        picker = new MobileWebsiteDialog(a).setTitle("我的云盘").setItems(labels, (dialog, which) -> {
-            if (ticket == request && current() && visible == rows
-                    && MobileRootShell.activeTab == MobileRootShell.TAB_LIBRARY) {
-                visible.get(which).open(a);
-            }
-        }).show();
+        picker =
+                new MobileWebsiteDialog(a)
+                        .setTitle("我的云盘")
+                        .setItems(
+                                labels,
+                                (dialog, which) -> {
+                                    if (ticket == request
+                                            && current()
+                                            && visible == rows
+                                            && MobileRootShell.activeTab
+                                                    == MobileRootShell.TAB_LIBRARY) {
+                                        visible.get(which).open(a);
+                                    }
+                                })
+                        .show();
     }
 }

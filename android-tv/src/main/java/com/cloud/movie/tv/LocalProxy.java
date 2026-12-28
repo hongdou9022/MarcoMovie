@@ -18,9 +18,17 @@ public final class LocalProxy implements Closeable {
     final Application app;
     volatile Cms.Config config;
     final ServerSocket server;
-    interface DriveReader { String take(String grant, int port); }
+
+    interface DriveReader {
+        String take(String grant, int port);
+    }
+
     volatile DriveReader websiteDrives;
-    interface WebsitePlayer { Object[] resolve(String ticket, String range) throws IOException; }
+
+    interface WebsitePlayer {
+        Object[] resolve(String ticket, String range) throws IOException;
+    }
+
     volatile WebsitePlayer websitePlayer;
     final String token = UUID.randomUUID().toString().replace("-", "");
     final ThreadPoolExecutor requests = createRequestExecutor();
@@ -809,10 +817,13 @@ public final class LocalProxy implements Closeable {
         if (isWebsiteDrive) {
             DriveReader reader = websiteDrives;
             int port = server.getLocalPort();
-            if (reader == null || !"GET".equals(method) || query == null
+            if (reader == null
+                    || !"GET".equals(method)
+                    || query == null
                     || !query.matches("grant=[0-9a-f-]{36}")
                     || !("127.0.0.1:" + port).equals(headers.get("host"))
-                    || headers.containsKey("origin") || headers.containsKey("referer")
+                    || headers.containsKey("origin")
+                    || headers.containsKey("referer")
                     || headers.containsKey("sec-fetch-site")) {
                 simple(out, 403, "Forbidden");
                 return false;
@@ -823,9 +834,12 @@ public final class LocalProxy implements Closeable {
                 return false;
             }
             byte[] data = value.getBytes("UTF-8");
-            out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
-                    + "Cache-Control: no-store\r\nContent-Length: " + data.length
-                    + "\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+            out.write(
+                    ("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                                    + "Cache-Control: no-store\r\nContent-Length: "
+                                    + data.length
+                                    + "\r\nConnection: close\r\n\r\n")
+                            .getBytes("US-ASCII"));
             out.write(data);
             out.flush();
             return false;
@@ -927,14 +941,20 @@ public final class LocalProxy implements Closeable {
         }
         boolean privatePlayback = isProxyRoute && "website-play".equals(queryParams.get("do"));
         WebsitePlayer player = websitePlayer;
-        if (privatePlayback && (player == null || duplicateQuery || query == null
-                || !query.matches("do=website-play&ticket=[0-9a-f-]{36}&_mm_token=[a-f0-9]{32}")
-                || !("127.0.0.1:" + server.getLocalPort()).equals(headers.get("host"))
-                || headers.containsKey("origin") || headers.containsKey("sec-fetch-site"))) {
+        if (privatePlayback
+                && (player == null
+                        || duplicateQuery
+                        || query == null
+                        || !query.matches(
+                                "do=website-play&ticket=[0-9a-f-]{36}&_mm_token=[a-f0-9]{32}")
+                        || !("127.0.0.1:" + server.getLocalPort()).equals(headers.get("host"))
+                        || headers.containsKey("origin")
+                        || headers.containsKey("sec-fetch-site"))) {
             simple(out, 403, "Forbidden");
             return false;
         }
-        boolean requireToken = privatePlayback || isJs || isHlsRoute || isDiskCacheRoute || isLocalContentRoute;
+        boolean requireToken =
+                privatePlayback || isJs || isHlsRoute || isDiskCacheRoute || isLocalContentRoute;
         if (!ProxyAddress.isAllowedRequest(
                 headers.get("host"),
                 headers.get("origin"),
@@ -1074,8 +1094,12 @@ public final class LocalProxy implements Closeable {
             resolveParams = cleanDanmuParams;
         }
         try {
-            response = privatePlayback ? player.resolve(queryParams.get("ticket"), headers.get("range"))
-                    : isJs ? scripts.resolve(params) : sources.resolve(app, config, resolveParams);
+            response =
+                    privatePlayback
+                            ? player.resolve(queryParams.get("ticket"), headers.get("range"))
+                            : isJs
+                                    ? scripts.resolve(params)
+                                    : sources.resolve(app, config, resolveParams);
         } catch (Throwable e) {
             if (!privatePlayback) AppLog.w("LocalProxy", "source proxy failed", e);
             simple(out, 502, "Source proxy failed");
@@ -1307,11 +1331,12 @@ public final class LocalProxy implements Closeable {
                         headers.put("Range", nextRange);
                         params.put("Range", nextRange);
                         params.put("request-headers", new JSONObject(headers).toString());
-                        Object[] nextResp = privatePlayback
-                                ? player.resolve(queryParams.get("ticket"), nextRange)
-                                : isJs
-                                        ? scripts.resolve(params)
-                                        : sources.resolve(app, config, params);
+                        Object[] nextResp =
+                                privatePlayback
+                                        ? player.resolve(queryParams.get("ticket"), nextRange)
+                                        : isJs
+                                                ? scripts.resolve(params)
+                                                : sources.resolve(app, config, params);
                         if (nextResp == null
                                 || nextResp.length < 3
                                 || !(nextResp[0] instanceof Number)) {
@@ -1501,14 +1526,18 @@ public final class LocalProxy implements Closeable {
     private static final class HlsResponse extends java.io.FilterOutputStream {
         boolean started;
 
-        HlsResponse(OutputStream stream) { super(stream); }
+        HlsResponse(OutputStream stream) {
+            super(stream);
+        }
 
-        @Override public void write(int b) throws IOException {
+        @Override
+        public void write(int b) throws IOException {
             started = true;
             out.write(b);
         }
 
-        @Override public void write(byte[] buf, int off, int len) throws IOException {
+        @Override
+        public void write(byte[] buf, int off, int len) throws IOException {
             if (len > 0) started = true;
             out.write(buf, off, len);
         }

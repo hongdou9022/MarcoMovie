@@ -73,7 +73,9 @@ final class CuratedSourceRace {
     }
 
     interface StreamListener {
-        default int playbackPriority(Cms.Site site) { return 50; }
+        default int playbackPriority(Cms.Site site) {
+            return 50;
+        }
 
         void onMatch(Match match, boolean isFirst);
 
@@ -111,17 +113,25 @@ final class CuratedSourceRace {
         }
 
         long nextWait(long remaining) {
-            return ready.isEmpty() ? remaining : Math.min(remaining, Math.max(0, until - System.nanoTime()));
+            return ready.isEmpty()
+                    ? remaining
+                    : Math.min(remaining, Math.max(0, until - System.nanoTime()));
         }
 
         boolean flush() {
             if (ready.isEmpty()) return false;
             // Never let a weak title match beat an already available strong one on playback score.
-            Collections.sort(ready, (x, y) -> {
-                int confidence = Boolean.compare(y.score >= SCORE_HIGH, x.score >= SCORE_HIGH);
-                return confidence != 0 ? confidence : Integer.compare(
-                        listener.playbackPriority(y.site), listener.playbackPriority(x.site));
-            });
+            Collections.sort(
+                    ready,
+                    (x, y) -> {
+                        int confidence =
+                                Boolean.compare(y.score >= SCORE_HIGH, x.score >= SCORE_HIGH);
+                        return confidence != 0
+                                ? confidence
+                                : Integer.compare(
+                                        listener.playbackPriority(y.site),
+                                        listener.playbackPriority(x.site));
+                    });
             for (Match m : ready) {
                 listener.onMatch(m, !sent);
                 sent = true;
@@ -496,7 +506,8 @@ final class CuratedSourceRace {
                                     if (pending <= 0) break;
                                     long remNs = deadline - System.nanoTime();
                                     if (remNs <= 0L) break;
-                                    Future<Match> done = queue.poll(first.nextWait(remNs), TimeUnit.NANOSECONDS);
+                                    Future<Match> done =
+                                            queue.poll(first.nextWait(remNs), TimeUnit.NANOSECONDS);
                                     if (done == null) {
                                         if (!handle.isCancelled() && first.flush()) continue;
                                         break;
@@ -553,13 +564,23 @@ final class CuratedSourceRace {
         int of(Cms.Site site);
     }
 
-    static Match find(List<Cms.Site> sites, ExecutorService executor, Probe probe, long timeoutMs,
+    static Match find(
+            List<Cms.Site> sites,
+            ExecutorService executor,
+            Probe probe,
+            long timeoutMs,
             Priority priority) {
         return find(sites, executor, probe, timeoutMs, GRACE_HIGH_MS, GRACE_GOOD_MS, priority);
     }
 
-    private static Match find(List<Cms.Site> sites, ExecutorService executor, Probe probe, long timeoutMs,
-            long graceHighMs, long graceGoodMs, Priority priority) {
+    private static Match find(
+            List<Cms.Site> sites,
+            ExecutorService executor,
+            Probe probe,
+            long timeoutMs,
+            long graceHighMs,
+            long graceGoodMs,
+            Priority priority) {
         if (sites == null || sites.isEmpty()) return null;
         ExecutorCompletionService<Match> queue = new ExecutorCompletionService<>(executor);
         List<RequestScope> scopes = new ArrayList<>();
@@ -600,9 +621,14 @@ final class CuratedSourceRace {
                         best = result;
                         if (best.score >= SCORE_IMMEDIATE) {
                             // Pre-fetch uses the same ordered sites as streaming. Do not let a
-                            // quicker low-rated response lock out a preferred source for the cache TTL.
-                            if (priority == null || priority.of(best.site) >= priority.of(sites.get(0))) break;
-                            deadline = Math.min(deadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(180));
+                            // quicker low-rated response lock out a preferred source for the cache
+                            // TTL.
+                            if (priority == null
+                                    || priority.of(best.site) >= priority.of(sites.get(0))) break;
+                            deadline =
+                                    Math.min(
+                                            deadline,
+                                            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(180));
                         }
                         long graceMs =
                                 best.score >= SCORE_HIGH

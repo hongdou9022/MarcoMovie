@@ -28,8 +28,14 @@ final class MobileHistoryRecovery {
     private Cms.Episode targetEpisode;
     Runnable startupDeadline;
 
-    MobileHistoryRecovery(WatchHistory.Entry entry, Object config, boolean privateMode,
-            long engineEpoch, long account, int page, long now) {
+    MobileHistoryRecovery(
+            WatchHistory.Entry entry,
+            Object config,
+            boolean privateMode,
+            long engineEpoch,
+            long account,
+            int page,
+            long now) {
         bookmark = WatchHistory.cloneEntry(entry);
         this.config = config;
         this.privateMode = privateMode;
@@ -39,7 +45,9 @@ final class MobileHistoryRecovery {
         started = now;
     }
 
-    long remaining(long now) { return Math.max(0L, TOTAL_MS - Math.max(0L, now - started)); }
+    long remaining(long now) {
+        return Math.max(0L, TOTAL_MS - Math.max(0L, now - started));
+    }
 
     boolean takeDetail(long now) {
         if (remaining(now) == 0 || remoteDetails >= MAX_DETAILS) return false;
@@ -48,8 +56,11 @@ final class MobileHistoryRecovery {
     }
 
     boolean current(Object config, boolean privateMode, long engineEpoch, long account, int page) {
-        return this.config == config && this.privateMode == privateMode
-                && this.engineEpoch == engineEpoch && this.account == account && this.page == page;
+        return this.config == config
+                && this.privateMode == privateMode
+                && this.engineEpoch == engineEpoch
+                && this.account == account
+                && this.page == page;
     }
 
     static boolean sameWork(WatchHistory.Entry old, Cms.Video candidate) {
@@ -60,34 +71,53 @@ final class MobileHistoryRecovery {
         return matchesWork(old, candidate, true);
     }
 
-    private static boolean matchesWork(WatchHistory.Entry old, Cms.Video candidate, boolean listing) {
+    private static boolean matchesWork(
+            WatchHistory.Entry old, Cms.Video candidate, boolean listing) {
         if (candidate == null || old == null) return false;
         String year = WatchHistory.sanitizeMediaYear(old.mediaYear);
         String candidateYear = WatchHistory.sanitizeMediaYear(candidate.year);
-        if (!year.isEmpty() && !candidateYear.isEmpty() && !year.equals(candidateYear)) return false;
-        if (old.doubanId != null && !old.doubanId.isEmpty() && candidate.doubanId != null
-                && !candidate.doubanId.isEmpty() && !old.doubanId.equals(candidate.doubanId)) return false;
+        if (!year.isEmpty() && !candidateYear.isEmpty() && !year.equals(candidateYear))
+            return false;
+        if (old.doubanId != null
+                && !old.doubanId.isEmpty()
+                && candidate.doubanId != null
+                && !candidate.doubanId.isEmpty()
+                && !old.doubanId.equals(candidate.doubanId)) return false;
         String typed = old.tmdbKey == null ? "" : old.tmdbKey;
         String series = candidate.tmdbSeriesId == null ? "" : candidate.tmdbSeriesId;
         String movie = candidate.tmdbMovieId == null ? "" : candidate.tmdbMovieId;
-        if (typed.startsWith("tv:") && (!movie.isEmpty() || !series.isEmpty() && !typed.equals("tv:" + series))) return false;
-        if (typed.startsWith("movie:") && (!series.isEmpty() || !movie.isEmpty() && !typed.equals("movie:" + movie))) return false;
-        String title = HistoryResumeMatcher.normalizeTitle(HistoryResumeMatcher.cleanSearchTitle(old.title));
+        if (typed.startsWith("tv:")
+                && (!movie.isEmpty() || !series.isEmpty() && !typed.equals("tv:" + series)))
+            return false;
+        if (typed.startsWith("movie:")
+                && (!series.isEmpty() || !movie.isEmpty() && !typed.equals("movie:" + movie)))
+            return false;
+        String title =
+                HistoryResumeMatcher.normalizeTitle(
+                        HistoryResumeMatcher.cleanSearchTitle(old.title));
         String name = HistoryResumeMatcher.cleanSearchTitle(candidate.title);
         if (title.isEmpty()) return false;
         if (title.equals(HistoryResumeMatcher.normalizeTitle(name))) return true;
         // Only a listing may present the known release year as a parenthesized suffix.
         if (!listing || year.isEmpty()) return false;
         if (!name.endsWith("（" + year + "）") && !name.endsWith("(" + year + ")")) return false;
-        return title.equals(HistoryResumeMatcher.normalizeTitle(name.substring(0, name.length() - year.length() - 2)));
+        return title.equals(
+                HistoryResumeMatcher.normalizeTitle(
+                        name.substring(0, name.length() - year.length() - 2)));
     }
 
     boolean visit(String site, String id) {
         return checked.add(site + "\n" + id);
     }
 
-    boolean arm(String site, Cms.Video video, Cms.Line line, Cms.Episode episode, int page,
-            int resume, long now) {
+    boolean arm(
+            String site,
+            Cms.Video video,
+            Cms.Line line,
+            Cms.Episode episode,
+            int page,
+            int resume,
+            long now) {
         if (remaining(now) == 0 || atStartLimit() || !attempted.add(site + "\n" + video.id))
             return false;
         targetVideo = video;
@@ -103,7 +133,9 @@ final class MobileHistoryRecovery {
         return attempted.contains(site + "\n" + id);
     }
 
-    boolean atStartLimit() { return attempted.size() >= MAX_STARTS; }
+    boolean atStartLimit() {
+        return attempted.size() >= MAX_STARTS;
+    }
 
     boolean acceptsDuration(long duration) {
         return (duration <= 0 || bookmark.resume() < duration)
@@ -112,12 +144,16 @@ final class MobileHistoryRecovery {
 
     String outcome(long now, boolean limited) {
         if (remaining(now) == 0) return "自动查找已满 30 秒";
-        if (limited) return atStartLimit() ? "已尝试启动 " + MAX_STARTS + " 个候选"
-                : "已达到 " + MAX_DETAILS + " 次详情请求上限";
+        if (limited)
+            return atStartLimit()
+                    ? "已尝试启动 " + MAX_STARTS + " 个候选"
+                    : "已达到 " + MAX_DETAILS + " 次详情请求上限";
         return "未找到可直接续播的备用源";
     }
 
-    void enterPage(int page) { this.page = page; }
+    void enterPage(int page) {
+        this.page = page;
+    }
 
     boolean owns(String site, Cms.Video video) {
         return targetSite != null && targetSite.equals(site) && targetVideo == video;
@@ -127,18 +163,21 @@ final class MobileHistoryRecovery {
         if (!owns(site, video) || !video.lines.contains(targetLine)) return null;
         int index = targetLine.episodes.indexOf(targetEpisode);
         if (index < 0) return null;
-        return new MobileDetailScreen.PrimaryPlayAction(false, targetEpisode.name, targetLine,
-                targetEpisode, index, position);
+        return new MobileDetailScreen.PrimaryPlayAction(
+                false, targetEpisode.name, targetLine, targetEpisode, index, position);
     }
 
     // A decoder retry may replace the line object within the current video.
     boolean followLine(String site, Cms.Video video, Cms.Line line, Cms.Episode episode) {
         if (!owns(site, video)) return false;
         if (pending(site, line, episode)) return true;
-        if (line == null || line == targetLine || !video.lines.contains(line)
-                || PlaybackLineSelection.sibling(line, targetLine, targetEpisode) != episode) return false;
-        HistoryResumeMatcher.EpisodeMatch match = HistoryResumeMatcher.matchEpisodeOnSpecificLine(
-                video, line, bookmark, true);
+        if (line == null
+                || line == targetLine
+                || !video.lines.contains(line)
+                || PlaybackLineSelection.sibling(line, targetLine, targetEpisode) != episode)
+            return false;
+        HistoryResumeMatcher.EpisodeMatch match =
+                HistoryResumeMatcher.matchEpisodeOnSpecificLine(video, line, bookmark, true);
         if (match == null || match.episode != episode) return false;
         targetLine = line;
         targetEpisode = episode;
@@ -151,12 +190,15 @@ final class MobileHistoryRecovery {
             if (episode.media == null) episode.media = new org.json.JSONObject();
             episode.media.put("_al14TransferAnchorMs", bookmark.resume());
             episode.media.put("_al14OriginDurationMs", bookmark.duration);
-        } catch (org.json.JSONException ignored) {}
+        } catch (org.json.JSONException ignored) {
+        }
     }
 
     boolean pending(String site, Cms.Line line, Cms.Episode episode) {
-        return targetSite != null && targetSite.equals(site)
-                && targetLine == line && targetEpisode == episode;
+        return targetSite != null
+                && targetSite.equals(site)
+                && targetLine == line
+                && targetEpisode == episode;
     }
 
     boolean reject(String site, Cms.Line line, Cms.Episode episode) {

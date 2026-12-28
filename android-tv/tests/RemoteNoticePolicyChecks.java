@@ -52,11 +52,11 @@ public final class RemoteNoticePolicyChecks {
         // old versions
         String manifest =
                 "{\"schema\":1,\"enabled\":true,\"notices\":["
-                    + "{\"id\":\"ann-1\",\"blocking\":false,\"platforms\":[\"all\"],\"title\":\"公告\",\"message\":\"欢迎\"},"
-                    + "{\"id\":\"force-tv\",\"blocking\":true,\"kind\":\"force_upgrade\",\"platforms\":[\"android-tv\"],\"minSupportedVersion\":\"0.7.26\","
-                    + "\"title\":\"请升级\",\"message\":\"旧版本不可用\",\"primaryActionLabel\":\"立即更新\",\"primaryActionType\":\"update\","
-                    + "\"primaryActionUrl\":\"https://marcotv.wlj9919.top/movie/\",\"secondaryActionLabel\":\"官网\",\"secondaryActionUrl\":\"https://marco.pilipala9919.com/movie/\"}"
-                    + "]}";
+                        + "{\"id\":\"ann-1\",\"blocking\":false,\"platforms\":[\"all\"],\"title\":\"公告\",\"message\":\"欢迎\"},"
+                        + "{\"id\":\"force-tv\",\"blocking\":true,\"kind\":\"force_upgrade\",\"platforms\":[\"android-tv\"],\"minSupportedVersion\":\"0.7.26\","
+                        + "\"title\":\"请升级\",\"message\":\"旧版本不可用\",\"primaryActionLabel\":\"立即更新\",\"primaryActionType\":\"update\","
+                        + "\"primaryActionUrl\":\"https://marcotv.wlj9919.top/movie/\",\"secondaryActionLabel\":\"官网\",\"secondaryActionUrl\":\"https://marco.pilipala9919.com/movie/\"}"
+                        + "]}";
         Evaluation oldTv =
                 RemoteNoticePolicy.evaluateManifest(
                         manifest, "android-tv", "0.7.25", 137, Collections.<String>emptySet(), now);
@@ -145,11 +145,11 @@ public final class RemoteNoticePolicyChecks {
         // date-only UTC)
         String expManifest =
                 "{\"schema\":1,\"enabled\":true,\"notices\":["
-                    + "{\"id\":\"expired-z\",\"blocking\":true,\"expiresAt\":\"2025-12-31T23:59:59z\",\"title\":\"old\",\"message\":\"old\"},"
-                    + "{\"id\":\"expired-frac\",\"blocking\":true,\"expiresAt\":\"2025-12-31T23:59:59.5Z\",\"title\":\"old2\",\"message\":\"old2\"},"
-                    + "{\"id\":\"expired-date\",\"blocking\":true,\"expiresAt\":\"2025-12-31\",\"title\":\"old3\",\"message\":\"old3\"},"
-                    + "{\"id\":\"active-micro\",\"blocking\":true,\"expiresAt\":\"2026-01-01T00:00:00.123456Z\",\"title\":\"live\",\"message\":\"live\"}"
-                    + "]}";
+                        + "{\"id\":\"expired-z\",\"blocking\":true,\"expiresAt\":\"2025-12-31T23:59:59z\",\"title\":\"old\",\"message\":\"old\"},"
+                        + "{\"id\":\"expired-frac\",\"blocking\":true,\"expiresAt\":\"2025-12-31T23:59:59.5Z\",\"title\":\"old2\",\"message\":\"old2\"},"
+                        + "{\"id\":\"expired-date\",\"blocking\":true,\"expiresAt\":\"2025-12-31\",\"title\":\"old3\",\"message\":\"old3\"},"
+                        + "{\"id\":\"active-micro\",\"blocking\":true,\"expiresAt\":\"2026-01-01T00:00:00.123456Z\",\"title\":\"live\",\"message\":\"live\"}"
+                        + "]}";
         Evaluation expEval =
                 RemoteNoticePolicy.evaluateManifest(
                         expManifest,
@@ -164,8 +164,8 @@ public final class RemoteNoticePolicyChecks {
 
         String tzManifest =
                 "{\"schema\":1,\"enabled\":true,\"notices\":["
-                    + "{\"id\":\"active-tz\",\"blocking\":true,\"expiresAt\":\"2026-01-01T08:00:01+08:00\",\"title\":\"live\",\"message\":\"live\"}"
-                    + "]}";
+                        + "{\"id\":\"active-tz\",\"blocking\":true,\"expiresAt\":\"2026-01-01T08:00:01+08:00\",\"title\":\"live\",\"message\":\"live\"}"
+                        + "]}";
         Evaluation tzEval =
                 RemoteNoticePolicy.evaluateManifest(
                         tzManifest,
@@ -180,8 +180,8 @@ public final class RemoteNoticePolicyChecks {
 
         String dateOnlyManifest =
                 "{\"schema\":1,\"enabled\":true,\"notices\":["
-                    + "{\"id\":\"date-only\",\"blocking\":true,\"expiresAt\":\"2026-01-01\",\"title\":\"live\",\"message\":\"live\"}"
-                    + "]}";
+                        + "{\"id\":\"date-only\",\"blocking\":true,\"expiresAt\":\"2026-01-01\",\"title\":\"live\",\"message\":\"live\"}"
+                        + "]}";
         Evaluation dateOnlyActive =
                 RemoteNoticePolicy.evaluateManifest(
                         dateOnlyManifest,
@@ -208,8 +208,8 @@ public final class RemoteNoticePolicyChecks {
 
         String malformedExp =
                 "{\"schema\":1,\"enabled\":true,\"notices\":["
-                    + "{\"id\":\"naive\",\"blocking\":true,\"expiresAt\":\"2025-12-31T12:00:00\",\"title\":\"live\",\"message\":\"live\"}"
-                    + "]}";
+                        + "{\"id\":\"naive\",\"blocking\":true,\"expiresAt\":\"2025-12-31T12:00:00\",\"title\":\"live\",\"message\":\"live\"}"
+                        + "]}";
         check(
                 RemoteNoticePolicy.evaluateManifest(
                                         malformedExp,

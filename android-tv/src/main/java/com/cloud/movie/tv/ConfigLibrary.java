@@ -578,11 +578,24 @@ final class ConfigLibrary {
     final File directory;
 
     private final boolean dormant;
-    ConfigLibrary(File configDirectory) { this(configDirectory,false); }
-    private ConfigLibrary(File configDirectory,boolean dormant) { this.dormant=dormant;directory=new File(configDirectory,"subscriptions"); }
+
+    ConfigLibrary(File configDirectory) {
+        this(configDirectory, false);
+    }
+
+    private ConfigLibrary(File configDirectory, boolean dormant) {
+        this.dormant = dormant;
+        directory = new File(configDirectory, "subscriptions");
+    }
+
     /** Client UI and background callbacks cannot enumerate or mutate the archival subscription store. */
-    static ConfigLibrary forWebsiteClient(File dir) {return new ConfigLibrary(dir,true);}
-    private void requireArchiveWriter() throws IOException {if(dormant)throw new IOException("历史订阅只保留，不参与网站订阅");}
+    static ConfigLibrary forWebsiteClient(File dir) {
+        return new ConfigLibrary(dir, true);
+    }
+
+    private void requireArchiveWriter() throws IOException {
+        if (dormant) throw new IOException("历史订阅只保留，不参与网站订阅");
+    }
 
     static String hash(String value) throws Exception {
         return hashBytes(value.getBytes(StandardCharsets.UTF_8));
@@ -629,7 +642,7 @@ final class ConfigLibrary {
     }
 
     List<Entry> entries() throws Exception {
-        if(dormant)return Collections.emptyList();
+        if (dormant) return Collections.emptyList();
         synchronized (LOCK) {
             JSONArray items = index();
             List<Entry> out = new ArrayList<>();
@@ -1367,7 +1380,7 @@ final class ConfigLibrary {
     }
 
     File contentFile(Entry entry) {
-        if(dormant)throw new IllegalStateException("历史订阅不参与网站目录");
+        if (dormant) throw new IllegalStateException("历史订阅不参与网站目录");
         return content(entry);
     }
 

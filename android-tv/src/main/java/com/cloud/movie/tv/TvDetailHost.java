@@ -37,26 +37,42 @@ final class TvDetailHost {
     private static final int SESSION_CACHE_MAX_ENTRIES = 8;
 
     /** The optional details view and the direct player share source discovery and its identity rules. */
-    static abstract class SourceView {
+    abstract static class SourceView {
         abstract int getActiveInlineLineIndex();
+
         abstract void setPreSearchStatus(String message);
+
         abstract void setLoadingStatus(String message);
+
         abstract void setSourceLoading(String message);
+
         abstract void setSourceFailure(String message);
+
         abstract void updateSourceCandidates(List<SourceCandidate> candidates);
-        abstract void bindResolvedVideo(Cms.Site site, Cms.Video video, WatchHistory.Entry bookmark,
-                boolean favorite, String playLabel, String episodes, String file, String history);
+
+        abstract void bindResolvedVideo(
+                Cms.Site site,
+                Cms.Video video,
+                WatchHistory.Entry bookmark,
+                boolean favorite,
+                String playLabel,
+                String episodes,
+                String file,
+                String history);
     }
 
-    private static WatchHistory.Entry watchBookmark(MainActivity a,Cms.Site site,Cms.Video video) {
-        WatchHistory.Entry bookmark = findBookmark(a,site,video);
-        return bookmark != null ? bookmark : resolveHistoryFallbackBookmark(null,a.historyFallbackBookmark,site,video);
+    private static WatchHistory.Entry watchBookmark(
+            MainActivity a, Cms.Site site, Cms.Video video) {
+        WatchHistory.Entry bookmark = findBookmark(a, site, video);
+        return bookmark != null
+                ? bookmark
+                : resolveHistoryFallbackBookmark(null, a.historyFallbackBookmark, site, video);
     }
 
     static void watch(MainActivity a, Cms.Site site, Cms.Video listing, Cms.Video ready) {
         if (a == null || listing == null || site == null) return;
-        if (a.redirectListing(site,listing)) return;
-        if (!TvCuratedHome.isCuratedSite(site) && !CloudTvManagedSites.playable(a,site)) {
+        if (a.redirectListing(site, listing)) return;
+        if (!TvCuratedHome.isCuratedSite(site) && !CloudTvManagedSites.playable(a, site)) {
             a.toast("该节目来源不在当前账号目录中");
             return;
         }
@@ -66,9 +82,14 @@ final class TvDetailHost {
         if (screen == null) return;
         screen.directWatch = true;
         int generation = a.generation;
-        TvSearchContext context = new TvSearchContext(a.config,a.privateMode,a.engineEpoch);
-        Valid valid = () -> a.current == screen && generation == a.generation && !a.isFinishing()
-                && !a.isDestroyed() && context.matches(a.config,a.privateMode,a.engineEpoch);
+        TvSearchContext context = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+        Valid valid =
+                () ->
+                        a.current == screen
+                                && generation == a.generation
+                                && !a.isFinishing()
+                                && !a.isDestroyed()
+                                && context.matches(a.config, a.privateMode, a.engineEpoch);
         Cms.Site[] source = {site};
         Cms.Video[] data = {ready == null ? listing : ready};
         WatchHistory.Entry[] bookmark = {null};
@@ -76,137 +97,216 @@ final class TvDetailHost {
         boolean[] recovered = {false}, started = {false};
         PreSearchSession session = new PreSearchSession(1);
         String query = listing.title == null ? "" : listing.title.trim();
-        TvWatchStage stage = new TvWatchStage(a,query,valid,session::cancel);
-        stage.search = () -> {
-            if (!valid.get()) return;
-            ++serial[0];
-            session.cancel();
-            TvDetailAllSourceSearchDialog.show(a, query, (selected,video) -> {
-                if (valid.get()) a.open(new MainActivity.Screen(() -> a.detail(selected,video)),false);
-            });
-        };
-        stage.retry = () -> {
-            if (valid.get()) {
-                session.cancel();
-                a.clearPlaybackLoading();
-                a.cancelPageRequests();
-                watch(a,site,listing,null);
-            }
-        };
-        stage.attach(firstPaint,Cms.hasReadyLines(data[0]));
-        Runnable start = () -> {
-            if (started[0] || !valid.get()) return;
-            Cms.Site selected = source[0];
-            Cms.Video video = data[0];
-            if (TvCuratedHome.isCuratedSite(selected) || !CloudTvManagedSites.playable(a,selected)
-                    || !Cms.hasReadyLines(video)) {
-                stage.setSourceFailure("未找到可播放线路，请重新选择片源");
-                return;
-            }
-            WatchHistory.Entry saved = bookmark[0];
-            int[] selection = selectionFor(a, selected, video, saved,
-                    screen.selection,a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
-            int index = readyLineIndex(video.lines,selection[0]);
-            Cms.Line line = index < 0 ? null : video.lines.get(index);
-            boolean manual = screen.selection != null && screen.selection.selected;
-            HistoryResumeMatcher.EpisodeMatch match = saved == null ? null
-                    : HistoryResumeMatcher.matchHistoryEpisode(video, saved);
-            if (!manual && saved != null && match == null) {
-                if (a.historyFallbackBookmark != null && !a.historyFallbackInFlight
-                        && CatalogScreen.hasAlternativeHistorySources(a, selected.key)) {
-                    a.historyFallbackBookmark = null;
-                    CatalogScreen.resumeHistoryFromAlternativeSources(a, saved, selected.key,
-                            "原片源未匹配到上次观看的剧集", true);
-                    return;
-                }
-                stage.setSourceFailure("未匹配到上次观看的剧集，请重新选集");
-                stage.select = () -> showEpisodesDialog(a,selected,video,index,selection[1],null);
-                stage.offerEpisodes();
-                return;
-            }
-            if (!manual && match != null) line = match.line;
-            Cms.Episode episode = !manual && match != null ? match.episode
-                    : line == null ? null : resolveActiveEpisode(line, saved);
-            if (episode == null) { stage.setSourceFailure("没有可播放的剧集");return; }
-            started[0] = true;
-            stage.setSourceLoading("正在解析播放地址…");
-            stage.showSource(selected.name,episode.name);
-            markDetailResolved(a,video.title,selected,video);
-            if (match != null && match.line == line && match.episode == episode) {
-                if (saved.site!=null && !TvMultiSourceStore.siteMatchesHistoryKey(a,selected,saved.site)) {
-                    a.resumeAt=saved.resume();
-                    a.resolvePlayer(selected,video,line,episode);
-                } else a.playBookmark(selected,video,saved);
-            } else a.resolvePlayer(selected,video,line,episode);
-        };
+        TvWatchStage stage = new TvWatchStage(a, query, valid, session::cancel);
+        stage.search =
+                () -> {
+                    if (!valid.get()) return;
+                    ++serial[0];
+                    session.cancel();
+                    TvDetailAllSourceSearchDialog.show(
+                            a,
+                            query,
+                            (selected, video) -> {
+                                if (valid.get())
+                                    a.open(
+                                            new MainActivity.Screen(
+                                                    () -> a.detail(selected, video)),
+                                            false);
+                            });
+                };
+        stage.retry =
+                () -> {
+                    if (valid.get()) {
+                        session.cancel();
+                        a.clearPlaybackLoading();
+                        a.cancelPageRequests();
+                        watch(a, site, listing, null);
+                    }
+                };
+        stage.attach(firstPaint, Cms.hasReadyLines(data[0]));
+        Runnable start =
+                () -> {
+                    if (started[0] || !valid.get()) return;
+                    Cms.Site selected = source[0];
+                    Cms.Video video = data[0];
+                    if (TvCuratedHome.isCuratedSite(selected)
+                            || !CloudTvManagedSites.playable(a, selected)
+                            || !Cms.hasReadyLines(video)) {
+                        stage.setSourceFailure("未找到可播放线路，请重新选择片源");
+                        return;
+                    }
+                    WatchHistory.Entry saved = bookmark[0];
+                    int[] selection =
+                            selectionFor(
+                                    a,
+                                    selected,
+                                    video,
+                                    saved,
+                                    screen.selection,
+                                    a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
+                    int index = readyLineIndex(video.lines, selection[0]);
+                    Cms.Line line = index < 0 ? null : video.lines.get(index);
+                    boolean manual = screen.selection != null && screen.selection.selected;
+                    HistoryResumeMatcher.EpisodeMatch match =
+                            saved == null
+                                    ? null
+                                    : HistoryResumeMatcher.matchHistoryEpisode(video, saved);
+                    if (!manual && saved != null && match == null) {
+                        if (a.historyFallbackBookmark != null
+                                && !a.historyFallbackInFlight
+                                && CatalogScreen.hasAlternativeHistorySources(a, selected.key)) {
+                            a.historyFallbackBookmark = null;
+                            CatalogScreen.resumeHistoryFromAlternativeSources(
+                                    a, saved, selected.key, "原片源未匹配到上次观看的剧集", true);
+                            return;
+                        }
+                        stage.setSourceFailure("未匹配到上次观看的剧集，请重新选集");
+                        stage.select =
+                                () ->
+                                        showEpisodesDialog(
+                                                a, selected, video, index, selection[1], null);
+                        stage.offerEpisodes();
+                        return;
+                    }
+                    if (!manual && match != null) line = match.line;
+                    Cms.Episode episode =
+                            !manual && match != null
+                                    ? match.episode
+                                    : line == null ? null : resolveActiveEpisode(line, saved);
+                    if (episode == null) {
+                        stage.setSourceFailure("没有可播放的剧集");
+                        return;
+                    }
+                    started[0] = true;
+                    stage.setSourceLoading("正在解析播放地址…");
+                    stage.showSource(selected.name, episode.name);
+                    markDetailResolved(a, video.title, selected, video);
+                    if (match != null && match.line == line && match.episode == episode) {
+                        if (saved.site != null
+                                && !TvMultiSourceStore.siteMatchesHistoryKey(
+                                        a, selected, saved.site)) {
+                            a.resumeAt = saved.resume();
+                            a.resolvePlayer(selected, video, line, episode);
+                        } else a.playBookmark(selected, video, saved);
+                    } else a.resolvePlayer(selected, video, line, episode);
+                };
         if (TvCuratedHome.isCuratedSite(site)) {
-            if (query.isEmpty()) {stage.setSourceFailure("缺少节目名称");return;}
+            if (query.isEmpty()) {
+                stage.setSourceFailure("缺少节目名称");
+                return;
+            }
             if (collectUserSearchableSites(a).isEmpty()) {
                 stage.setSourceFailure("当前账号没有可用的点播线路");
                 return;
             }
             stage.setSourceLoading("正在匹配可播放的线路…");
-            startConcurrentPreSearch(a,stage,valid,context,listing,query,session,source,data,
-                    bookmark,screen,true,new boolean[]{false},serial,start);
+            startConcurrentPreSearch(
+                    a,
+                    stage,
+                    valid,
+                    context,
+                    listing,
+                    query,
+                    session,
+                    source,
+                    data,
+                    bookmark,
+                    screen,
+                    true,
+                    new boolean[] {false},
+                    serial,
+                    start);
             return;
         }
 
-        stage.showSource(site.name,"");
-        mergeListingFallback(data[0],listing);
-        PlaybackController.clearMismatchedHistoryMigration(a,site,data[0]);
-        bookmark[0] = watchBookmark(a,site,data[0]);
-        final WatchResumeGate resume = ViewingLibrary.beforeResume(a,bookmark[0]);
+        stage.showSource(site.name, "");
+        mergeListingFallback(data[0], listing);
+        PlaybackController.clearMismatchedHistoryMigration(a, site, data[0]);
+        bookmark[0] = watchBookmark(a, site, data[0]);
+        final WatchResumeGate resume = ViewingLibrary.beforeResume(a, bookmark[0]);
         final int expected = serial[0];
         final MainActivity.Done<Cms.Video>[] deliver = new MainActivity.Done[1];
-        Runnable fail = () -> {
-            if (!valid.get() || serial[0]!=expected || started[0]) return;
-            WatchHistory.Entry last = bookmark[0];
-            if (last!=null && !a.historyFallbackInFlight && CatalogScreen.hasAlternativeHistorySources(a,site.key)) {
-                a.historyFallbackBookmark=null;
-                CatalogScreen.resumeHistoryFromAlternativeSources(a,last,site.key,"原片源暂无可播放线路",true);
-            } else stage.setSourceFailure("未找到可播放线路，请重试或切换片源");
-        };
-        Runnable recover = () -> {
-            if (!valid.get() || serial[0]!=expected || started[0]) return;
-            if (bookmark[0]==null || recovered[0] || !site.searchable) {fail.run();return;}
-            recovered[0]=true;
-            tryRecoverSameSiteHistoryDetail(a,site,bookmark[0],context,valid,serial,expected,
-                    listing,stage,bookmark,deliver[0],fail);
-        };
-        deliver[0] = resolved -> {
-            if (!valid.get() || serial[0]!=expected || started[0]) return;
-            if (resolved==null || !Cms.hasReadyLines(resolved)) {recover.run();return;}
-            mergeListingFallback(resolved,listing);
-            SeriesScrapeStore.OverrideRecord override=SeriesScrapeStore.load(a,site.key,resolved.id,resolved.title);
-            if (override!=null) TvSeriesScrapeDialog.applyOverrideToVideo(resolved,override);
-            Runnable readyToPlay = () -> {
-                if (!valid.get() || serial[0]!=expected || started[0]) return;
-                data[0]=resolved;
-                WatchHistory.Entry saved=watchBookmark(a,site,resolved);
-                if (saved!=null || !recovered[0]) bookmark[0]=saved;
-                start.run();
-            };
-            if (resume==null || !resume.defer(readyToPlay)) readyToPlay.run();
-        };
+        Runnable fail =
+                () -> {
+                    if (!valid.get() || serial[0] != expected || started[0]) return;
+                    WatchHistory.Entry last = bookmark[0];
+                    if (last != null
+                            && !a.historyFallbackInFlight
+                            && CatalogScreen.hasAlternativeHistorySources(a, site.key)) {
+                        a.historyFallbackBookmark = null;
+                        CatalogScreen.resumeHistoryFromAlternativeSources(
+                                a, last, site.key, "原片源暂无可播放线路", true);
+                    } else stage.setSourceFailure("未找到可播放线路，请重试或切换片源");
+                };
+        Runnable recover =
+                () -> {
+                    if (!valid.get() || serial[0] != expected || started[0]) return;
+                    if (bookmark[0] == null || recovered[0] || !site.searchable) {
+                        fail.run();
+                        return;
+                    }
+                    recovered[0] = true;
+                    tryRecoverSameSiteHistoryDetail(
+                            a,
+                            site,
+                            bookmark[0],
+                            context,
+                            valid,
+                            serial,
+                            expected,
+                            listing,
+                            stage,
+                            bookmark,
+                            deliver[0],
+                            fail);
+                };
+        deliver[0] =
+                resolved -> {
+                    if (!valid.get() || serial[0] != expected || started[0]) return;
+                    if (resolved == null || !Cms.hasReadyLines(resolved)) {
+                        recover.run();
+                        return;
+                    }
+                    mergeListingFallback(resolved, listing);
+                    SeriesScrapeStore.OverrideRecord override =
+                            SeriesScrapeStore.load(a, site.key, resolved.id, resolved.title);
+                    if (override != null)
+                        TvSeriesScrapeDialog.applyOverrideToVideo(resolved, override);
+                    Runnable readyToPlay =
+                            () -> {
+                                if (!valid.get() || serial[0] != expected || started[0]) return;
+                                data[0] = resolved;
+                                WatchHistory.Entry saved = watchBookmark(a, site, resolved);
+                                if (saved != null || !recovered[0]) bookmark[0] = saved;
+                                start.run();
+                            };
+                    if (resume == null || !resume.defer(readyToPlay)) readyToPlay.run();
+                };
         stage.setSourceLoading("正在获取播放线路…");
         if (Cms.hasReadyLines(data[0])) {
-            try {deliver[0].accept(data[0]);}
-            catch (Exception failed) {stage.setSourceFailure("无法打开本集，请重试或切换线路");}
-        } else if (bookmark[0]!=null && site.searchable && isGenericPlaceholderVodId(listing.id)) {
+            try {
+                deliver[0].accept(data[0]);
+            } catch (Exception failed) {
+                stage.setSourceFailure("无法打开本集，请重试或切换线路");
+            }
+        } else if (bookmark[0] != null
+                && site.searchable
+                && isGenericPlaceholderVodId(listing.id)) {
             recover.run();
         } else {
-            boolean fresh=a.historyFallbackBookmark!=null;
-            if (fresh && listing.id!=null && !listing.id.trim().isEmpty()) {
-                String key=a.engineEpoch+":"+site.key.length()+":"+site.key+listing.id;
-                if (!shouldPreserveFreshSessionDetailCache(site,a.detailCache.hasFreshNetwork(key))) {
+            boolean fresh = a.historyFallbackBookmark != null;
+            if (fresh && listing.id != null && !listing.id.trim().isEmpty()) {
+                String key = a.engineEpoch + ":" + site.key.length() + ":" + site.key + listing.id;
+                if (!shouldPreserveFreshSessionDetailCache(
+                        site, a.detailCache.hasFreshNetwork(key))) {
                     a.detailCache.remove(key);
-                    SourceController.invalidateDetailDiskCache(a,site,listing.id);
+                    SourceController.invalidateDetailDiskCache(a, site, listing.id);
                 }
             }
-            SourceController.loadDetail(a,site,listing.id,deliver[0],error->recover.run(),false,fresh);
+            SourceController.loadDetail(
+                    a, site, listing.id, deliver[0], error -> recover.run(), false, fresh);
         }
     }
-
 
     interface Valid {
         boolean get();
@@ -649,8 +749,8 @@ final class TvDetailHost {
         }
 
         // Some aggregators only identify a provider when the detail returns.
-        synchronized boolean hideUnconfigured(MainActivity a, SourceCandidate candidate,
-                Cms.Video detail) {
+        synchronized boolean hideUnconfigured(
+                MainActivity a, SourceCandidate candidate, Cms.Video detail) {
             if (new TvDriveSearch(candidate.site, TvDriveSearch.current(a), null).test(detail))
                 return false;
             candidate.resolvedDetail = detail;
@@ -719,13 +819,20 @@ final class TvDetailHost {
         return false;
     }
 
-    static int[] selectionFor(MainActivity a, Cms.Site site, Cms.Video video,
-            WatchHistory.Entry bookmark, EpisodeSelection saved, boolean descending) {
+    static int[] selectionFor(
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video video,
+            WatchHistory.Entry bookmark,
+            EpisodeSelection saved,
+            boolean descending) {
         if (bookmark != null || (saved != null && saved.selected) || !hasPlayableLines(video)) {
             String pref = a.prefs == null ? "" : a.prefs.getString(Prefs.PREFERRED_LINE, "");
             return initialSelection(video, bookmark, pref, saved, descending);
         }
-        return new int[]{readyLineIndex(video.lines, SourcePreferences.lineIndex(a, site, video)), 0};
+        return new int[] {
+            readyLineIndex(video.lines, SourcePreferences.lineIndex(a, site, video)), 0
+        };
     }
 
     static int[] initialSelection(
@@ -1060,14 +1167,15 @@ final class TvDetailHost {
         String tmdbKey = TvCrossSourceHistoryMerger.resolveTmdbKey(a, site, video);
         String doubanId = TvCrossSourceHistoryMerger.resolveDoubanId(a, site, video);
         String year = WatchHistory.sanitizeMediaYear(video.year);
-        TvCrossSourceHistoryMerger.BookmarkMatchResult result = TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
-                ViewingLibrary.resumeHistory(a, site, video, a.watchHistory()),
-                site,
-                video,
-                tmdbKey,
-                doubanId,
-                year,
-                TvCrossSourceHistoryMerger.isEnabled(a));
+        TvCrossSourceHistoryMerger.BookmarkMatchResult result =
+                TvCrossSourceHistoryMerger.findBestBookmarkForVideo(
+                        ViewingLibrary.resumeHistory(a, site, video, a.watchHistory()),
+                        site,
+                        video,
+                        tmdbKey,
+                        doubanId,
+                        year,
+                        TvCrossSourceHistoryMerger.isEnabled(a));
         if (result != null) ViewingLibrary.bindEpisode(site, video, result.bookmark);
         return result;
     }
@@ -1229,7 +1337,11 @@ final class TvDetailHost {
             return;
         }
         int[] selection =
-                selectionFor(a, site, video, bookmark,
+                selectionFor(
+                        a,
+                        site,
+                        video,
+                        bookmark,
                         screen.selection,
                         a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
         showEpisodesDialog(
@@ -1241,7 +1353,11 @@ final class TvDetailHost {
                 () -> {
                     if (!hasPlayableLines(video)) return;
                     int[] updated =
-                            selectionFor(a, site, video, bookmark,
+                            selectionFor(
+                                    a,
+                                    site,
+                                    video,
+                                    bookmark,
                                     screen.selection,
                                     a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
                     Cms.Line activeLine = video.lines.get(updated[0]);
@@ -1285,7 +1401,11 @@ final class TvDetailHost {
         final Cms.Video v = activeVideo[0];
         int[] sel =
                 hasPlayableLines(v)
-                        ? selectionFor(a, s, v, activeBookmark[0],
+                        ? selectionFor(
+                                a,
+                                s,
+                                v,
+                                activeBookmark[0],
                                 screen.selection,
                                 a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                         : new int[] {0, 0};
@@ -1455,7 +1575,9 @@ final class TvDetailHost {
 
                     // Align line + episode cleanly with the previously selected line/episode
                     int targetLineIdx =
-                            readyLineIndex(loaded.lines, SourcePreferences.lineIndex(a, cand.site, loaded));
+                            readyLineIndex(
+                                    loaded.lines,
+                                    SourcePreferences.lineIndex(a, cand.site, loaded));
                     boolean descending = a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false);
                     if (bm != null) {
                         int[] bmSel = selectionFor(a, cand.site, loaded, bm, null, descending);
@@ -1512,7 +1634,7 @@ final class TvDetailHost {
                             fileCap,
                             histCap);
                     if (ui instanceof TvV17DetailScreen)
-                        bindSeasonPopupDiscovery(a,cand.site,loaded,(TvV17DetailScreen)ui);
+                        bindSeasonPopupDiscovery(a, cand.site, loaded, (TvV17DetailScreen) ui);
                     if (onBoundCallback != null) onBoundCallback.run();
                 };
 
@@ -1608,7 +1730,8 @@ final class TvDetailHost {
                         bindFirstPlayable ? allSources.size() : INLINE_PRE_SEARCH_MAX_SOURCES);
         final TvRouteHistory.Sites playScores = new TvRouteHistory.Sites(a);
         if (bindFirstPlayable) playScores.prioritize(orderedSites);
-        final int bestPriority = orderedSites.isEmpty() ? 50 : playScores.priority(orderedSites.get(0));
+        final int bestPriority =
+                orderedSites.isEmpty() ? 50 : playScores.priority(orderedSites.get(0));
         final boolean[] waitStarted = {false}, waitEnded = {false};
         final int firstBatchSize = Math.min(INLINE_PRE_SEARCH_MAX_SOURCES, orderedSites.size());
         final List<Cms.Site> targetSites = orderedSites.subList(0, firstBatchSize);
@@ -1668,25 +1791,33 @@ final class TvDetailHost {
                         if (c == null || c.site == null || c.site.key == null) continue;
                         if (failedBindKeys.contains(c.key())) continue;
                         boolean ready = Cms.hasReadyLines(c.effectiveVideo());
-                        boolean currentReady = nextCand != null && Cms.hasReadyLines(nextCand.effectiveVideo());
-                        if (nextCand == null || (ready && !currentReady)
-                                || (ready == currentReady && c.matchScore == nextCand.matchScore
-                                        && playScores.priority(c.site) > playScores.priority(nextCand.site))) {
+                        boolean currentReady =
+                                nextCand != null && Cms.hasReadyLines(nextCand.effectiveVideo());
+                        if (nextCand == null
+                                || (ready && !currentReady)
+                                || (ready == currentReady
+                                        && c.matchScore == nextCand.matchScore
+                                        && playScores.priority(c.site)
+                                                > playScores.priority(nextCand.site))) {
                             nextCand = c;
                         }
                     }
                     if (nextCand != null) {
                         // Other probes keep running. Never delay an equally good first match,
                         // or replace a selection made during this short automatic-start window.
-                        if (!waitEnded[0] && playScores.priority(nextCand.site) < bestPriority
+                        if (!waitEnded[0]
+                                && playScores.priority(nextCand.site) < bestPriority
                                 && session.completedCount < session.totalPlanned) {
                             if (!waitStarted[0]) {
                                 waitStarted[0] = true;
                                 int expected = activeSourceRequestSerial[0];
-                                a.ui.postDelayed(() -> {
-                                    waitEnded[0] = true;
-                                    if (expected == activeSourceRequestSerial[0]) tryAutoBindNextRef[0].run();
-                                }, 180L);
+                                a.ui.postDelayed(
+                                        () -> {
+                                            waitEnded[0] = true;
+                                            if (expected == activeSourceRequestSerial[0])
+                                                tryAutoBindNextRef[0].run();
+                                        },
+                                        180L);
                             }
                             return;
                         }
@@ -1772,9 +1903,12 @@ final class TvDetailHost {
                         session.latencyBySiteKey.put(site.key, elapsedMs);
                     }
                     RequestScope.checkCurrent();
-                    if (!session.cancelled.get() && context.matches(a.config, a.privateMode, a.engineEpoch)
-                            && res != null && !res.isEmpty()) {
-                        TvRouteHistory.searched(a, site, res.get(0), network.networkIfCurrent(a), elapsedMs);
+                    if (!session.cancelled.get()
+                            && context.matches(a.config, a.privateMode, a.engineEpoch)
+                            && res != null
+                            && !res.isEmpty()) {
+                        TvRouteHistory.searched(
+                                a, site, res.get(0), network.networkIfCurrent(a), elapsedMs);
                     }
                     return res;
                 };
@@ -1978,7 +2112,8 @@ final class TvDetailHost {
         }
         a.worker.execute(
                 () -> {
-                    final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
+                    final ConfigLibrary lib =
+                            ConfigLibrary.forWebsiteClient(a.configStore.directory);
                     final List<TvMultiSourceStore.WarehouseOption> options =
                             a.multiSourceStore.listSwitchableWarehouses(lib, a.config);
                     a.ui.post(
@@ -2295,44 +2430,69 @@ final class TvDetailHost {
             Cms.Video ready,
             String verifiedBackdrop,
             String verifiedLogoUrl) {
-        show(a,site,listing,ready,verifiedBackdrop,verifiedLogoUrl,null,null,0);
+        show(a, site, listing, ready, verifiedBackdrop, verifiedLogoUrl, null, null, 0);
     }
 
-    static void showPush(MainActivity a,Cms.Site site,Cms.Video video,
-            Cms.Line line,Cms.Episode episode,int position) {
-        show(a,site,video,video,null,null,line,episode,position);
+    static void showPush(
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video video,
+            Cms.Line line,
+            Cms.Episode episode,
+            int position) {
+        show(a, site, video, video, null, null, line, episode, position);
     }
 
-    private static Cms.Episode pushedEpisodeFor(MainActivity a,MainActivity.Screen screen,
-            Cms.Line line,Cms.Line requestedLine,Cms.Episode requestedEpisode) {
-        if (screen==null || line==null || requestedLine==null || requestedEpisode==null
-                || !Objects.equals(line.name,requestedLine.name)
-                || !Objects.equals(screen.selection.line,line.name)) return null;
-        Cms.Episode found=null;
-        for (int i=0;i<line.episodes.size();i++) {
-            Cms.Episode e=line.episodes.get(i);
-            if (e==null || !Objects.equals(e.name,requestedEpisode.name)) continue;
-            if (found!=null) return null;
-            boolean descending=a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false);
-            if (EpisodeSelection.pageFor(i,line.episodes.size(),descending)!=screen.selection.page) return null;
-            found=e;
+    private static Cms.Episode pushedEpisodeFor(
+            MainActivity a,
+            MainActivity.Screen screen,
+            Cms.Line line,
+            Cms.Line requestedLine,
+            Cms.Episode requestedEpisode) {
+        if (screen == null
+                || line == null
+                || requestedLine == null
+                || requestedEpisode == null
+                || !Objects.equals(line.name, requestedLine.name)
+                || !Objects.equals(screen.selection.line, line.name)) return null;
+        Cms.Episode found = null;
+        for (int i = 0; i < line.episodes.size(); i++) {
+            Cms.Episode e = line.episodes.get(i);
+            if (e == null || !Objects.equals(e.name, requestedEpisode.name)) continue;
+            if (found != null) return null;
+            boolean descending = a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false);
+            if (EpisodeSelection.pageFor(i, line.episodes.size(), descending)
+                    != screen.selection.page) return null;
+            found = e;
         }
         return found;
     }
 
     private static void show(
-            MainActivity a,Cms.Site site,Cms.Video listing,Cms.Video ready,
-            String verifiedBackdrop,String verifiedLogoUrl,
-            Cms.Line pushedLine,Cms.Episode pushedEpisode,int pushedPosition) {
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video listing,
+            Cms.Video ready,
+            String verifiedBackdrop,
+            String verifiedLogoUrl,
+            Cms.Line pushedLine,
+            Cms.Episode pushedEpisode,
+            int pushedPosition) {
         final long paintStart = TvEpisodeFirstPaint.start();
         a.renderPage(listing.title == null ? "详情" : listing.title, "");
         final MainActivity.Screen screen = a.current;
         if (screen != null && pushedLine != null) {
-            int index=pushedLine.episodes.indexOf(pushedEpisode);
-            int page=EpisodeSelection.pageFor(Math.max(0,index),pushedLine.episodes.size(),
-                    a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false));
-            screen.selection.select(pushedLine.name,page,pushedLine.episodes.size());
-            if (index>=0) {screen.episodeFocus=index;screen.episodeFocusLine=pushedLine.name;}
+            int index = pushedLine.episodes.indexOf(pushedEpisode);
+            int page =
+                    EpisodeSelection.pageFor(
+                            Math.max(0, index),
+                            pushedLine.episodes.size(),
+                            a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));
+            screen.selection.select(pushedLine.name, page, pushedLine.episodes.size());
+            if (index >= 0) {
+                screen.episodeFocus = index;
+                screen.episodeFocusLine = pushedLine.name;
+            }
         }
         final int ticket = a.generation;
         final TvSearchContext[] contextRef = {
@@ -2369,13 +2529,19 @@ final class TvDetailHost {
 
         int[] initSel =
                 initiallyPlayable
-                        ? selectionFor(a, site, initialVideo, activeBookmark[0],
+                        ? selectionFor(
+                                a,
+                                site,
+                                initialVideo,
+                                activeBookmark[0],
                                 screen.selection,
                                 a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                         : new int[] {0, 0};
         Cms.Line initLine = initiallyPlayable ? initialVideo.lines.get(initSel[0]) : null;
-        Cms.Episode initEp = pushedEpisode != null && initLine == pushedLine
-                ? pushedEpisode : resolveActiveEpisode(initLine, activeBookmark[0]);
+        Cms.Episode initEp =
+                pushedEpisode != null && initLine == pushedLine
+                        ? pushedEpisode
+                        : resolveActiveEpisode(initLine, activeBookmark[0]);
         String initFileCaption = TvV17DetailScreen.formatEpisodeFileCaption(initLine, initEp);
         String initHistoryCaption =
                 formatHistoryCaption(a, activeBookmark[0], initFileCaption, initBmRes);
@@ -2438,18 +2604,26 @@ final class TvDetailHost {
                                 }
                                 WatchHistory.Entry bm = activeBookmark[0];
                                 int[] sel =
-                                        selectionFor(a, s, v, bm,
+                                        selectionFor(
+                                                a,
+                                                s,
+                                                v,
+                                                bm,
                                                 screen.selection,
                                                 a.prefs.getBoolean(
                                                         Prefs.EPISODES_DESCENDING, false));
                                 Cms.Line line = v.lines.get(sel[0]);
-                                Cms.Episode pushed = s == site && Objects.equals(v.id, initialVideo.id)
-                                        ? pushedEpisodeFor(a,screen,line,pushedLine,pushedEpisode) : null;
-                                Cms.Episode ep = pushed != null ? pushed : resolveActiveEpisode(line, bm);
+                                Cms.Episode pushed =
+                                        s == site && Objects.equals(v.id, initialVideo.id)
+                                                ? pushedEpisodeFor(
+                                                        a, screen, line, pushedLine, pushedEpisode)
+                                                : null;
+                                Cms.Episode ep =
+                                        pushed != null ? pushed : resolveActiveEpisode(line, bm);
                                 if (ep == null) return;
                                 if (pushed != null) {
-                                    a.resumeAt=pushedPosition>0?pushedPosition:-1;
-                                    a.resolvePlayer(s,v,line,ep);
+                                    a.resumeAt = pushedPosition > 0 ? pushedPosition : -1;
+                                    a.resolvePlayer(s, v, line, ep);
                                     return;
                                 }
                                 HistoryResumeMatcher.EpisodeMatch match =
@@ -2704,19 +2878,35 @@ final class TvDetailHost {
                     boolean playable = hasPlayableLines(resolved);
                     int[] sel =
                             playable
-                                    ? selectionFor(a, site, resolved, bm,
+                                    ? selectionFor(
+                                            a,
+                                            site,
+                                            resolved,
+                                            bm,
                                             screen.selection,
                                             a.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false))
                                     : new int[] {0, 0};
                     Cms.Line activeLine = playable ? resolved.lines.get(sel[0]) : null;
-                    Cms.Episode selectedPush = pushedEpisodeFor(a, screen, activeLine, pushedLine, pushedEpisode);
-                    Cms.Episode activeEpisode = selectedPush != null ? selectedPush : resolveActiveEpisode(activeLine, bm);
+                    Cms.Episode selectedPush =
+                            pushedEpisodeFor(a, screen, activeLine, pushedLine, pushedEpisode);
+                    Cms.Episode activeEpisode =
+                            selectedPush != null
+                                    ? selectedPush
+                                    : resolveActiveEpisode(activeLine, bm);
                     String fileCap =
                             TvV17DetailScreen.formatEpisodeFileCaption(activeLine, activeEpisode);
-                    String histCap = selectedPush == null ? formatHistoryCaption(a, bm, fileCap, resolvedBmRes)
-                            : "手机推送 · " + selectedPush.name + (pushedPosition > 0
-                                    ? String.format(java.util.Locale.ROOT, " · %02d:%02d", pushedPosition / 60000,
-                                            pushedPosition / 1000 % 60) : "");
+                    String histCap =
+                            selectedPush == null
+                                    ? formatHistoryCaption(a, bm, fileCap, resolvedBmRes)
+                                    : "手机推送 · "
+                                            + selectedPush.name
+                                            + (pushedPosition > 0
+                                                    ? String.format(
+                                                            java.util.Locale.ROOT,
+                                                            " · %02d:%02d",
+                                                            pushedPosition / 60000,
+                                                            pushedPosition / 1000 % 60)
+                                                    : "");
                     if (Cms.hasReadyLines(resolved)) {
                         sessionRef[0].upsert(
                                 new SourceCandidate(site, resolved, resolved, 1000, 0L));
@@ -3073,8 +3263,7 @@ final class TvDetailHost {
             return;
         }
         a.open(
-                new MainActivity.Screen(
-                        () -> watch(a, TvCuratedHome.curatedSite(), curated, null)),
+                new MainActivity.Screen(() -> watch(a, TvCuratedHome.curatedSite(), curated, null)),
                 pushHistory);
     }
 
@@ -3311,7 +3500,11 @@ final class TvDetailHost {
                                 }
                                 WatchHistory.Entry bm = activeBookmark[0];
                                 int[] sel =
-                                        selectionFor(a, s, v, bm,
+                                        selectionFor(
+                                                a,
+                                                s,
+                                                v,
+                                                bm,
                                                 screen.selection,
                                                 a.prefs.getBoolean(
                                                         Prefs.EPISODES_DESCENDING, false));

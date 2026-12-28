@@ -54,9 +54,10 @@ public final class LiveEpgService {
     private static final Map<String, Long> FAILED_AT_MS = new HashMap<>();
     private static final Map<String, Object> refreshOwners = new HashMap<>();
 
-    private static final Pattern XMLTV_TIME = Pattern.compile(
-            "(?i)(\\d{4})[-/]?(\\d{2})[-/]?(\\d{2})[T ]?(\\d{2}):?(\\d{2})(?::?(\\d{2}))?"
-                    + "(?:\\s*(Z|UTC|GMT|([+-])(\\d{2}):?(\\d{2})))?");
+    private static final Pattern XMLTV_TIME =
+            Pattern.compile(
+                    "(?i)(\\d{4})[-/]?(\\d{2})[-/]?(\\d{2})[T ]?(\\d{2}):?(\\d{2})(?::?(\\d{2}))?"
+                            + "(?:\\s*(Z|UTC|GMT|([+-])(\\d{2}):?(\\d{2})))?");
     private static final Pattern CATCHUP_TOKEN = Pattern.compile("\\$\\{\\(([be])\\)([^}]+)\\}");
 
     public static final class Program {
@@ -91,9 +92,10 @@ public final class LiveEpgService {
 
     private static final Pattern CENTRAL_CHANNEL =
             Pattern.compile("^(?:中央|央视|央視)(?:第)?([一二三四五六七八九十]+|[0-9]{1,2})(?![0-9])(?:套|台)?(.*)$");
-    private static final List<String> CENTRAL_NUMBERS = java.util.Arrays.asList(
-            "", "一", "二", "三", "四", "五", "六", "七", "八", "九",
-            "十", "十一", "十二", "十三", "十四", "十五", "十六", "十七");
+    private static final List<String> CENTRAL_NUMBERS =
+            java.util.Arrays.asList(
+                    "", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三", "十四",
+                    "十五", "十六", "十七");
 
     public static final class Guide {
         private int rows, outside, kept;
@@ -105,8 +107,14 @@ public final class LiveEpgService {
         }
 
         private void report() {
-            GuideState state = !isEmpty() ? GuideState.PARSED : rows == 0 ? GuideState.EMPTY
-                    : outside == rows ? GuideState.OUTSIDE_WINDOW : GuideState.INVALID_ROWS;
+            GuideState state =
+                    !isEmpty()
+                            ? GuideState.PARSED
+                            : rows == 0
+                                    ? GuideState.EMPTY
+                                    : outside == rows
+                                            ? GuideState.OUTSIDE_WINDOW
+                                            : GuideState.INVALID_ROWS;
             Trace.guide(state, 0, rows, kept, channelCount(), 0, 0, 0);
         }
 
@@ -150,7 +158,8 @@ public final class LiveEpgService {
             if (tvgId != null && !tvgId.trim().isEmpty()) {
                 String key = tvgId.trim().toLowerCase(Locale.ROOT);
                 List<Program> direct = byChannelId.get(key);
-                if (direct != null && !direct.isEmpty() && matches(key, tvgName, channelName)) return direct;
+                if (direct != null && !direct.isEmpty() && matches(key, tvgName, channelName))
+                    return direct;
             }
             for (String candidate : new String[] {tvgName, channelName, tvgId}) {
                 if (candidate == null || candidate.trim().isEmpty()) continue;
@@ -158,7 +167,8 @@ public final class LiveEpgService {
                 if (ids == null) continue;
                 for (String id : ids) {
                     List<Program> list = byChannelId.get(id);
-                    if (list != null && !list.isEmpty() && matches(id, tvgName, channelName)) return list;
+                    if (list != null && !list.isEmpty() && matches(id, tvgName, channelName))
+                        return list;
                 }
             }
             return Collections.emptyList();
@@ -211,7 +221,9 @@ public final class LiveEpgService {
         }
 
         void addAlias(String channelId, String displayName) {
-            if (channelId == null || channelId.trim().isEmpty() || displayName == null
+            if (channelId == null
+                    || channelId.trim().isEmpty()
+                    || displayName == null
                     || displayName.trim().isEmpty()) return;
             String id = channelId.trim().toLowerCase(Locale.ROOT);
             Set<String> names = namesById.get(id);
@@ -251,6 +263,7 @@ public final class LiveEpgService {
 
     private static final class GuideError extends IOException {
         final GuideState state;
+
         GuideError(GuideState state, Throwable cause) {
             super(message(state), cause);
             this.state = state;
@@ -258,7 +271,8 @@ public final class LiveEpgService {
     }
 
     static String failureMessage(Exception failure) {
-        return message(failure instanceof GuideError ? ((GuideError) failure).state : GuideState.FAILED);
+        return message(
+                failure instanceof GuideError ? ((GuideError) failure).state : GuideState.FAILED);
     }
 
     private static String message(GuideState state) {
@@ -285,7 +299,8 @@ public final class LiveEpgService {
 
     static List<String> guideUrls(LiveCatalog.Catalog catalog, String userEpgUrl) {
         String spec = userEpgUrl == null ? "" : userEpgUrl.trim();
-        if (spec.isEmpty() && catalog != null) spec = LiveCatalog.guideSpec(catalog.options, catalog.origin);
+        if (spec.isEmpty() && catalog != null)
+            spec = LiveCatalog.guideSpec(catalog.options, catalog.origin);
         List<String> urls = new ArrayList<>();
         // A literal comma may be part of a path or channel query. Only an absolute
         // mirror starts a new URL here. Relative catalogue entries were resolved earlier.
@@ -302,20 +317,33 @@ public final class LiveEpgService {
 
     static void reportMissing(LiveCatalog.Catalog catalog, String configured) {
         if (!Trace.enabled()) return;
-        boolean declared = (configured != null && !configured.trim().isEmpty())
-                || (catalog != null && !LiveCatalog.guideSpec(catalog.options, catalog.origin).isEmpty());
-        Trace.guide(declared ? GuideState.UNSUPPORTED : GuideState.UNCONFIGURED, 0, 0, 0, 0, 0, 0, 0);
+        boolean declared =
+                (configured != null && !configured.trim().isEmpty())
+                        || (catalog != null
+                                && !LiveCatalog.guideSpec(catalog.options, catalog.origin)
+                                        .isEmpty());
+        Trace.guide(
+                declared ? GuideState.UNSUPPORTED : GuideState.UNCONFIGURED, 0, 0, 0, 0, 0, 0, 0);
     }
 
     static boolean covers(Guide guide, LiveCatalog.Channel channel) {
-        return guide != null && !guide.isEmpty() && (channel == null
-                || !guide.programsFor(channel.id, channel.options.get("tvg-name"), channel.name).isEmpty());
+        return guide != null
+                && !guide.isEmpty()
+                && (channel == null
+                        || !guide.programsFor(
+                                        channel.id, channel.options.get("tvg-name"), channel.name)
+                                .isEmpty());
     }
 
     // A successful but unrelated guide cannot answer the active channel. Try the remaining
     // declarations in order, keeping each mirror's independent cache and failure cooldown.
-    static Guide loadGuide(List<String> urls, LiveCatalog.Channel channel, boolean refresh,
-            boolean background, long nowMs) throws Exception {
+    static Guide loadGuide(
+            List<String> urls,
+            LiveCatalog.Channel channel,
+            boolean refresh,
+            boolean background,
+            long nowMs)
+            throws Exception {
         long deadline = guideDeadline();
         Guide first = null;
         int refused = 0, invalid = 0;
@@ -326,21 +354,45 @@ public final class LiveEpgService {
             try {
                 Guide guide = refresh ? null : peekCached(url, nowMs);
                 if (guide != null) {
-                    Trace.guide(GuideState.CACHE, 1, guide.rows, guide.kept, guide.channelCount(), 0, 0, 0);
+                    Trace.guide(
+                            GuideState.CACHE,
+                            1,
+                            guide.rows,
+                            guide.kept,
+                            guide.channelCount(),
+                            0,
+                            0,
+                            0);
                 } else {
                     if (!refresh && background && isRecentlyFailed(url, nowMs)) {
                         Trace.guide(GuideState.COOLDOWN, 1, 0, 0, 0, 0, 0, 0);
                         throw new IOException("EPG 近期请求失败，跳过重复重试");
                     }
-                    if (System.nanoTime() >= deadline) throw new java.net.SocketTimeoutException("节目单请求超时");
+                    if (System.nanoTime() >= deadline)
+                        throw new java.net.SocketTimeoutException("节目单请求超时");
                     guide = refresh(url, nowMs, deadline, channel);
                 }
                 boolean matched = covers(guide, channel);
                 if (channel != null && !guide.isEmpty()) {
-                    boolean current = matched && guide.currentProgram(channel.id,
-                            channel.options.get("tvg-name"), channel.name, nowMs) != null;
-                    Trace.guide(!matched ? GuideState.UNMATCHED : current ? GuideState.CURRENT : GuideState.NO_CURRENT,
-                            1, guide.rows, guide.kept, guide.channelCount(), 1, matched ? 1 : 0, current ? 1 : 0);
+                    boolean current =
+                            matched
+                                    && guide.currentProgram(
+                                                    channel.id,
+                                                    channel.options.get("tvg-name"),
+                                                    channel.name,
+                                                    nowMs)
+                                            != null;
+                    Trace.guide(
+                            !matched
+                                    ? GuideState.UNMATCHED
+                                    : current ? GuideState.CURRENT : GuideState.NO_CURRENT,
+                            1,
+                            guide.rows,
+                            guide.kept,
+                            guide.channelCount(),
+                            1,
+                            matched ? 1 : 0,
+                            current ? 1 : 0);
                 }
                 if (matched) return guide;
                 if (first == null || first.isEmpty()) first = guide;
@@ -355,8 +407,10 @@ public final class LiveEpgService {
             }
         }
         if (first != null) return first;
-        GuideState state = refused > 0 ? (refused == urls.size() ? GuideState.REFUSED : GuideState.PARTIAL)
-                : invalid > 0 ? GuideState.FORMAT : GuideState.FAILED;
+        GuideState state =
+                refused > 0
+                        ? (refused == urls.size() ? GuideState.REFUSED : GuideState.PARTIAL)
+                        : invalid > 0 ? GuideState.FORMAT : GuideState.FAILED;
         Trace.guide(state, urls.size(), 0, 0, 0, 0, 0, 0);
         throw new GuideError(state, failure);
     }
@@ -441,7 +495,8 @@ public final class LiveEpgService {
         return refresh(epgUrl, nowMs, guideDeadline(), null);
     }
 
-    private static Guide refresh(String epgUrl, long nowMs, long deadline, LiveCatalog.Channel requested)
+    private static Guide refresh(
+            String epgUrl, long nowMs, long deadline, LiveCatalog.Channel requested)
             throws Exception {
         if (epgUrl == null || !Cms.isHttp(epgUrl.trim())) {
             throw new IOException("EPG 节目单地址无效");
@@ -481,7 +536,8 @@ public final class LiveEpgService {
         }
     }
 
-    private static Guide downloadGuide(String urlStr, long nowMs, long deadline) throws IOException {
+    private static Guide downloadGuide(String urlStr, long nowMs, long deadline)
+            throws IOException {
         URL next = new URL(urlStr);
         boolean retried = false;
         for (int hop = 0; hop < 5; hop++) {
@@ -505,7 +561,11 @@ public final class LiveEpgService {
                 int status = tx.status = conn.getResponseCode();
                 if (status < 0) throw new java.io.EOFException("未收到节目单响应");
                 tx.stage = Stage.HTTP;
-                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                if (status == 301
+                        || status == 302
+                        || status == 303
+                        || status == 307
+                        || status == 308) {
                     String loc = conn.getHeaderField("Location");
                     if (loc == null) throw new IOException("EPG 重定向缺少目标地址");
                     next = new URL(next, loc);
@@ -515,12 +575,19 @@ public final class LiveEpgService {
                     continue;
                 }
                 if (status == 401 || status == 403) throw new GuideError(GuideState.REFUSED, null);
-                if (status < 200 || status >= 300) throw new IOException("EPG 请求失败（HTTP " + status + "）");
+                if (status < 200 || status >= 300)
+                    throw new IOException("EPG 请求失败（HTTP " + status + "）");
                 byte[] body = tx.read(conn, MAX_COMPRESSED_BYTES);
                 String coding = conn.getContentEncoding();
-                boolean httpGzip = "gzip".equalsIgnoreCase(coding) || "x-gzip".equalsIgnoreCase(coding);
-                if (coding != null && !coding.trim().isEmpty() && !"identity".equalsIgnoreCase(coding)
-                        && (!httpGzip || body.length < 2 || (body[0] & 255) != 31 || (body[1] & 255) != 139)) {
+                boolean httpGzip =
+                        "gzip".equalsIgnoreCase(coding) || "x-gzip".equalsIgnoreCase(coding);
+                if (coding != null
+                        && !coding.trim().isEmpty()
+                        && !"identity".equalsIgnoreCase(coding)
+                        && (!httpGzip
+                                || body.length < 2
+                                || (body[0] & 255) != 31
+                                || (body[1] & 255) != 139)) {
                     tx.stage = Stage.HTTP_GZIP;
                     throw new GuideError(GuideState.FORMAT, null);
                 }
@@ -534,9 +601,12 @@ public final class LiveEpgService {
                 tx.report(failure);
                 RequestScope.checkCurrent();
                 if (failure instanceof GuideError) throw failure;
-                if (failure instanceof java.io.InterruptedIOException && tx.stage != Stage.STATUS
+                if (failure instanceof java.io.InterruptedIOException
+                        && tx.stage != Stage.STATUS
                         && tx.stage != Stage.BODY) throw failure;
-                if (tx.stage == Stage.FORMAT || tx.stage == Stage.HTTP_GZIP || tx.stage == Stage.FILE_GZIP)
+                if (tx.stage == Stage.FORMAT
+                        || tx.stage == Stage.HTTP_GZIP
+                        || tx.stage == Stage.FILE_GZIP)
                     throw new GuideError(GuideState.FORMAT, failure);
                 if (retried || !tx.recoverable(Transfer.fault(failure))) throw failure;
                 retried = true;
@@ -560,8 +630,12 @@ public final class LiveEpgService {
         if (tx != null) tx.stage = Stage.FORMAT;
         if (rawBytes == null || rawBytes.length == 0) throw new IOException("EPG 节目单为空");
         byte[] payload = rawBytes;
-        for (int layer = 0; layer < 2 && payload.length >= 2
-                && (payload[0] & 255) == 31 && (payload[1] & 255) == 139; layer++) {
+        for (int layer = 0;
+                layer < 2
+                        && payload.length >= 2
+                        && (payload[0] & 255) == 31
+                        && (payload[1] & 255) == 139;
+                layer++) {
             if (tx != null) {
                 tx.stage = layer == 0 && httpGzip ? Stage.HTTP_GZIP : Stage.FILE_GZIP;
                 tx.layers++;
@@ -589,7 +663,8 @@ public final class LiveEpgService {
     public static Guide parseXmltvString(String xml, long nowMs) throws IOException {
         if (xml == null || xml.isEmpty()) throw new IOException("EPG 节目单为空");
         if (xml.length() > MAX_XML_BYTES) throw new IOException("EPG XML 超过大小限制");
-        return parseXmltvInput(new InputSource(new StringReader(xml.replaceFirst("^\\uFEFF", ""))), nowMs);
+        return parseXmltvInput(
+                new InputSource(new StringReader(xml.replaceFirst("^\\uFEFF", ""))), nowMs);
     }
 
     private static Guide parseXmltvInput(InputSource input, long nowMs) throws IOException {
@@ -649,8 +724,10 @@ public final class LiveEpgService {
                 stopMs = parseXmltvTime(stop);
                 if (!stop.isEmpty() && stopMs <= startMs) programmeChannel = "";
                 title = desc = "";
-            } else if (depth == 3 && ((!channelId.isEmpty() && "display-name".equals(name))
-                    || (!programmeChannel.isEmpty() && ("title".equals(name) || "desc".equals(name))))) {
+            } else if (depth == 3
+                    && ((!channelId.isEmpty() && "display-name".equals(name))
+                            || (!programmeChannel.isEmpty()
+                                    && ("title".equals(name) || "desc".equals(name))))) {
                 text = new StringBuilder();
                 textTag = name;
             }
@@ -707,7 +784,8 @@ public final class LiveEpgService {
                 Program cur = guide.currentProgram(ch.id, tvgName, ch.name, nowMs);
                 if (diagnostics) {
                     checked++;
-                    if (cur != null || !guide.programsFor(ch.id, tvgName, ch.name).isEmpty()) covered++;
+                    if (cur != null || !guide.programsFor(ch.id, tvgName, ch.name).isEmpty())
+                        covered++;
                 }
                 if (cur != null && !cur.title.isEmpty()) {
                     ch.options.put("epg", cur.title + " (" + cur.timeRangeLabel() + ")");
@@ -719,9 +797,18 @@ public final class LiveEpgService {
                 }
             }
         }
-        if (diagnostics) Trace.guide(covered == 0 ? GuideState.UNMATCHED : matched == 0
-                ? GuideState.NO_CURRENT : GuideState.CURRENT, 0, guide.rows, guide.kept,
-                guide.channelCount(), checked, covered, matched);
+        if (diagnostics)
+            Trace.guide(
+                    covered == 0
+                            ? GuideState.UNMATCHED
+                            : matched == 0 ? GuideState.NO_CURRENT : GuideState.CURRENT,
+                    0,
+                    guide.rows,
+                    guide.kept,
+                    guide.channelCount(),
+                    checked,
+                    covered,
+                    matched);
         return matched;
     }
 
@@ -777,7 +864,8 @@ public final class LiveEpgService {
         return days == 0 ? 7 : days;
     }
 
-    private static String replayOption(LiveCatalog.Channel channel, LiveCatalog.Stream stream, String key) {
+    private static String replayOption(
+            LiveCatalog.Channel channel, LiveCatalog.Stream stream, String key) {
         String value = LiveQualityPolicy.optionIgnoreCase(stream.options, key);
         return value.isEmpty() ? LiveQualityPolicy.optionIgnoreCase(channel.options, key) : value;
     }
@@ -786,7 +874,8 @@ public final class LiveEpgService {
         String mode = replayOption(channel, stream, "catchup");
         if ("none".equalsIgnoreCase(mode) || "off".equalsIgnoreCase(mode)) return 0;
         if (replayOption(channel, stream, "catchup-source").isEmpty()
-                && !"shift".equalsIgnoreCase(mode) && !"flussonic".equalsIgnoreCase(mode)) return 0;
+                && !"shift".equalsIgnoreCase(mode)
+                && !"flussonic".equalsIgnoreCase(mode)) return 0;
         try {
             int days = Integer.parseInt(replayOption(channel, stream, "catchup-days"));
             return Math.max(1, Math.min(14, days));
@@ -805,10 +894,13 @@ public final class LiveEpgService {
         }
     }
 
-    static Replay resolveReplay(LiveCatalog.Channel channel, int preferred, String udpxy,
-            Program programme, long now) {
-        if (channel == null || programme == null || programme.startMs <= 0
-                || programme.stopMs <= programme.startMs || programme.stopMs > now) return null;
+    static Replay resolveReplay(
+            LiveCatalog.Channel channel, int preferred, String udpxy, Program programme, long now) {
+        if (channel == null
+                || programme == null
+                || programme.startMs <= 0
+                || programme.stopMs <= programme.startMs
+                || programme.stopMs > now) return null;
         int count = channel.streams.size();
         for (int i = -1; i < count; i++) {
             if (i >= 0 && i == preferred) continue;
@@ -819,8 +911,14 @@ public final class LiveEpgService {
             if (days == 0 || now - programme.startMs > days * 86400000L) continue;
             String base = LiveQualityPolicy.rewriteMulticastUrl(stream.url, udpxy);
             if (!Cms.isHttp(base)) continue;
-            String url = buildCatchupUrl(base, replayOption(channel, stream, "catchup"),
-                    replayOption(channel, stream, "catchup-source"), programme.startMs, programme.stopMs, null);
+            String url =
+                    buildCatchupUrl(
+                            base,
+                            replayOption(channel, stream, "catchup"),
+                            replayOption(channel, stream, "catchup-source"),
+                            programme.startMs,
+                            programme.stopMs,
+                            null);
             if (Cms.isHttp(url)) return new Replay(stream, url);
         }
         return null;
@@ -868,7 +966,8 @@ public final class LiveEpgService {
             return "";
         }
         if (rendered.contains("{") || rendered.contains("}")) return "";
-        if (rendered.startsWith("&") && !baseUrl.contains("?")) rendered = "?" + rendered.substring(1);
+        if (rendered.startsWith("&") && !baseUrl.contains("?"))
+            rendered = "?" + rendered.substring(1);
         if ("append".equals(mode)
                 || (mode.isEmpty() && (rendered.startsWith("?") || rendered.startsWith("&")))) {
             if (rendered.startsWith("?") && baseUrl.contains("?")) {

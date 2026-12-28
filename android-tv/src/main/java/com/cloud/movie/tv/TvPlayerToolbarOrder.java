@@ -45,10 +45,19 @@ final class TvPlayerToolbarOrder {
      * Tracks · Danmu · Speed · Aspect · SkipIntro · Decoder · SleepTimer · More.
      */
     private static final List<String> DEFAULT_MODERN_ORDER =
-            Collections.unmodifiableList(Arrays.asList(
-                    KEY_PREV_EPISODE, KEY_PLAY_PAUSE, KEY_NEXT_EPISODE,
-                    KEY_DANMAKU, KEY_SUBTITLES, KEY_AUDIO_TRACKS,
-                    KEY_LINES, KEY_QUALITY, KEY_SPEED, KEY_EPISODES, KEY_MORE));
+            Collections.unmodifiableList(
+                    Arrays.asList(
+                            KEY_PREV_EPISODE,
+                            KEY_PLAY_PAUSE,
+                            KEY_NEXT_EPISODE,
+                            KEY_DANMAKU,
+                            KEY_SUBTITLES,
+                            KEY_AUDIO_TRACKS,
+                            KEY_LINES,
+                            KEY_QUALITY,
+                            KEY_SPEED,
+                            KEY_EPISODES,
+                            KEY_MORE));
 
     /**
      * Classic TV VOD default (7 items), grouped visually as:
@@ -290,7 +299,8 @@ final class TvPlayerToolbarOrder {
             }
             return 2;
         }
-        if (KEY_PLAY_PAUSE.equals(key) || KEY_PREV_EPISODE.equals(key)
+        if (KEY_PLAY_PAUSE.equals(key)
+                || KEY_PREV_EPISODE.equals(key)
                 || KEY_EPISODES.equals(key)
                 || KEY_NEXT_EPISODE.equals(key)) {
             return 0;
@@ -330,7 +340,9 @@ final class TvPlayerToolbarOrder {
         if (live || multiEpisode) return base;
         List<String> filtered = new ArrayList<>(base.size());
         for (String key : base) {
-            if (KEY_PREV_EPISODE.equals(key) || KEY_NEXT_EPISODE.equals(key) || KEY_EPISODES.equals(key)) continue;
+            if (KEY_PREV_EPISODE.equals(key)
+                    || KEY_NEXT_EPISODE.equals(key)
+                    || KEY_EPISODES.equals(key)) continue;
             filtered.add(key);
         }
         return filtered;

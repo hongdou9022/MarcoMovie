@@ -602,7 +602,8 @@ public final class TvEpisodeMetadataChecks {
         TvPublicEpisodeCache maze =
                 new TvPublicEpisodeCache(
                         directory, () -> true, mazeShow, Collections.<String>emptyList(), 1, 1);
-        TvEpisodeMetadata restoredMaze = maze.remembered(false, "zh-CN", TvPublicEpisodeCache.FRESH);
+        TvEpisodeMetadata restoredMaze =
+                maze.remembered(false, "zh-CN", TvPublicEpisodeCache.FRESH);
         expect(
                 restoredMaze.overview.equals("英文简介 · Real episode one")
                         && restoredMaze.stillUrl.endsWith("/1/2.jpg"),
@@ -715,30 +716,49 @@ public final class TvEpisodeMetadataChecks {
         String[] plots = {"简体剧情", "繁體劇情", "English episode plot"};
         if (seed) {
             for (int i = 0; i < languages.length; i++)
-                cache.save("tmdb", languages[i], "732", 2,
+                cache.save(
+                        "tmdb",
+                        languages[i],
+                        "732",
+                        2,
                         TvEpisodeMetadata.EMPTY.fill("", plots[i], ""));
             return;
         }
         for (int i = 0; i < languages.length; i++)
-            expect(cache.remembered(true, languages[i], TvPublicEpisodeCache.FRESH)
-                            .overview.equals(plots[i]),
-                    "website language " + languages[i] + " survives fresh JVM without another script");
-        expect(cache.remembered(false, "zh-TW", TvPublicEpisodeCache.FRESH)
+            expect(
+                    cache.remembered(true, languages[i], TvPublicEpisodeCache.FRESH)
+                            .overview
+                            .equals(plots[i]),
+                    "website language "
+                            + languages[i]
+                            + " survives fresh JVM without another script");
+        expect(
+                cache.remembered(false, "zh-TW", TvPublicEpisodeCache.FRESH)
                         == TvEpisodeMetadata.EMPTY,
                 "disabled TMDB cannot restore any configured language");
         // A partial traditional row may use an English image, but never a simplified plot.
-        cache.save("tmdb", "en-US", "732", 2,
-                TvEpisodeMetadata.EMPTY.fill("", "English episode plot",
+        cache.save(
+                "tmdb",
+                "en-US",
+                "732",
+                2,
+                TvEpisodeMetadata.EMPTY.fill(
+                        "",
+                        "English episode plot",
                         "https://image.tmdb.org/t/p/w300/language.jpg"));
-        TvEpisodeMetadata traditional =
-                cache.remembered(true, "zh-TW", TvPublicEpisodeCache.FRESH);
-        expect(traditional.overview.equals("繁體劇情")
+        TvEpisodeMetadata traditional = cache.remembered(true, "zh-TW", TvPublicEpisodeCache.FRESH);
+        expect(
+                traditional.overview.equals("繁體劇情")
                         && traditional.stillUrl.endsWith("/language.jpg"),
                 "selected language keeps its text and fills only missing English artwork");
-        cache.save("tmdb", "ja-JP", "732", 2,
+        cache.save(
+                "tmdb",
+                "ja-JP",
+                "732",
+                2,
                 TvEpisodeMetadata.EMPTY.fill("", "unsupported language", ""));
-        expect(cache.read("tmdb", "ja-JP", TvPublicEpisodeCache.FRESH)
-                        == TvEpisodeMetadata.EMPTY,
+        expect(
+                cache.read("tmdb", "ja-JP", TvPublicEpisodeCache.FRESH) == TvEpisodeMetadata.EMPTY,
                 "unsupported website language does not create a cache record");
     }
 
@@ -749,22 +769,30 @@ public final class TvEpisodeMetadataChecks {
             return;
         }
         for (String language : Arrays.asList("zh-CN", "zh-TW", "en-US")) {
-            okhttp3.HttpUrl search = TvEpisodeMetadata.tmdbPublicWebUrl(
-                    "search/tv", "同名剧 & title", language);
-            okhttp3.HttpUrl season = TvEpisodeMetadata.tmdbPublicWebUrl(
-                    "tv/732/season/2", null, language);
-            expect(language.equals(search.queryParameter("language"))
+            okhttp3.HttpUrl search =
+                    TvEpisodeMetadata.tmdbPublicWebUrl("search/tv", "同名剧 & title", language);
+            okhttp3.HttpUrl season =
+                    TvEpisodeMetadata.tmdbPublicWebUrl("tv/732/season/2", null, language);
+            expect(
+                    language.equals(search.queryParameter("language"))
                             && language.equals(season.queryParameter("language"))
                             && "同名剧 & title".equals(search.queryParameter("query"))
                             && season.queryParameter("query") == null,
                     "public TMDB search and season preserve selected language " + language);
-            expect(TvEpisodeMetadata.tmdbPublicWebRequest(search).header("Accept-Language")
-                            .startsWith(language + ",")
+            expect(
+                    TvEpisodeMetadata.tmdbPublicWebRequest(search)
+                                    .header("Accept-Language")
+                                    .startsWith(language + ",")
                             && TvEpisodeMetadata.tmdbPublicWebRequest(season).url().equals(season),
                     "public TMDB request header agrees with selected language " + language);
-            expect(!search.toString().equals(TvEpisodeMetadata.tmdbPublicWebUrl(
-                            "search/tv", "同名剧 & title",
-                            "zh-CN".equals(language) ? "en-US" : "zh-CN").toString()),
+            expect(
+                    !search.toString()
+                            .equals(
+                                    TvEpisodeMetadata.tmdbPublicWebUrl(
+                                                    "search/tv",
+                                                    "同名剧 & title",
+                                                    "zh-CN".equals(language) ? "en-US" : "zh-CN")
+                                            .toString()),
                     "public TMDB cache URL isolates " + language);
         }
         watchedEpisodeIdentity();

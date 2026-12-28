@@ -2089,7 +2089,6 @@ final class MobileShell {
         card.addView(logo, new LinearLayout.LayoutParams(a.dp(64), a.dp(64)));
         a.gap(card, 12);
 
-
         TextView heading = a.text("把今晚，留给好故事。", 23, MainActivity.WHITE);
         heading.setTypeface(null, Typeface.BOLD);
         heading.setGravity(Gravity.CENTER);
@@ -2179,7 +2178,8 @@ final class MobileShell {
     // TAB 1: MOBILE SEARCH (System Soft Keyboard + Multi-Site Live Results)
     // =========================================================================
     private void renderSearchTab() {
-        if (cachedSearchPrivate != a.privateMode || cachedEngineEpoch != a.engineEpoch
+        if (cachedSearchPrivate != a.privateMode
+                || cachedEngineEpoch != a.engineEpoch
                 || cachedDriveRevision != TvDriveSearch.localRevision()) clearSearchSession();
         cachedSearchPrivate = a.privateMode;
         cachedDriveRevision = TvDriveSearch.localRevision();
@@ -3052,7 +3052,8 @@ final class MobileShell {
 
         final int[] activeSrcIdx = {
             LivePreferences.resolveInitialSourceIndex(
-                    sources, LivePreferences.channelState(a).getString(Prefs.LIVE_LAST_SOURCE_URL, ""))
+                    sources,
+                    LivePreferences.channelState(a).getString(Prefs.LIVE_LAST_SOURCE_URL, ""))
         };
         final int[] activeGroupIdx = {0};
         final LiveCatalog.Catalog[] activeCatalog = {null};
@@ -3893,8 +3894,11 @@ final class MobileShell {
     private static void commitLoadingSite(MainActivity a, String siteKey) {
         if (a == null || a.prefs == null) return;
         if (!WorkerPreferences.persist(
-                a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
-                && siteKey != null && !siteKey.isEmpty()) {
+                        a.prefs
+                                .edit()
+                                .putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
+                && siteKey != null
+                && !siteKey.isEmpty()) {
             throw new IllegalStateException("无法保存片源恢复标记，请重试");
         }
     }
@@ -4114,7 +4118,8 @@ final class MobileShell {
         static int kindForSetting(String key, String title) {
             String k = key == null ? "" : key;
             String t = title == null ? "" : title;
-            if (k.equals("settings-home-tabs") || k.equals("setting-tv-home-tabs-shortcut")) return ICON_GRID_COLS;
+            if (k.equals("settings-home-tabs") || k.equals("setting-tv-home-tabs-shortcut"))
+                return ICON_GRID_COLS;
             if (k.equals("settings-account")) return ICON_PROFILE_TAB;
             if (k.equals("settings-media")) return ICON_HERO_CARD;
             if (k.equals("settings-lan")) return ICON_LINK_CODE;
@@ -4324,12 +4329,19 @@ final class MobileShell {
                     break;
                 case ICON_PROFILE_TAB:
                     c.drawCircle(cx, cy - a.dp(4), a.dp(4), paint);
-                    c.drawArc(new RectF(cx - a.dp(8), cy + a.dp(3), cx + a.dp(8), cy + a.dp(14)),
-                            180, 180, false, paint);
+                    c.drawArc(
+                            new RectF(cx - a.dp(8), cy + a.dp(3), cx + a.dp(8), cy + a.dp(14)),
+                            180,
+                            180,
+                            false,
+                            paint);
                     break;
                 case ICON_CAST_TAB:
-                    c.drawRoundRect(new RectF(cx - a.dp(9), cy - a.dp(7), cx + a.dp(9), cy + a.dp(4)),
-                            a.dp(2), a.dp(2), paint);
+                    c.drawRoundRect(
+                            new RectF(cx - a.dp(9), cy - a.dp(7), cx + a.dp(9), cy + a.dp(4)),
+                            a.dp(2),
+                            a.dp(2),
+                            paint);
                     c.drawLine(cx - a.dp(5), cy + a.dp(8), cx + a.dp(5), cy + a.dp(8), paint);
                     break;
                 case ICON_PUSH_TAB:

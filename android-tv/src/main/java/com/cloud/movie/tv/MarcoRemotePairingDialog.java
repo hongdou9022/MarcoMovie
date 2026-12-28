@@ -323,8 +323,11 @@ final class MarcoRemotePairingDialog {
             panel.addView(empty);
         } else {
             for (PairedClient c : clients) {
-                Button row = a.navButton(rowLabel(notes, c), "marco-remote-device-" + c.localPairId,
-                        () -> showDeviceMenu(notes, c));
+                Button row =
+                        a.navButton(
+                                rowLabel(notes, c),
+                                "marco-remote-device-" + c.localPairId,
+                                () -> showDeviceMenu(notes, c));
                 row.setSingleLine(false);
                 row.setMaxLines(2);
                 row.setEllipsize(TextUtils.TruncateAt.END);
@@ -380,9 +383,10 @@ final class MarcoRemotePairingDialog {
 
     private void showDeviceAction(AppDialog.Builder builder) {
         AppDialog dialog = builder.create();
-        dialog.setOnDismissListener(d -> {
-            if (deviceAction == dialog) deviceAction = null;
-        });
+        dialog.setOnDismissListener(
+                d -> {
+                    if (deviceAction == dialog) deviceAction = null;
+                });
         deviceAction = dialog;
         dialog.show();
     }
@@ -393,15 +397,18 @@ final class MarcoRemotePairingDialog {
             confirmRevokeSingle(notes, client);
             return;
         }
-        showDeviceAction(new AppDialog.Builder(a)
-                .setTitle("管理已配对手机")
-                .setMessage(notes.label(client))
-                .setItems(new String[] {"编辑本机备注", "撤销授权"}, (d, index) -> {
-                    if (!validSelection(notes, client)) return;
-                    if (index == 0) editNote(notes, client);
-                    else confirmRevokeSingle(notes, client);
-                })
-                .setNegativeButton("返回", null));
+        showDeviceAction(
+                new AppDialog.Builder(a)
+                        .setTitle("管理已配对手机")
+                        .setMessage(notes.label(client))
+                        .setItems(
+                                new String[] {"编辑本机备注", "撤销授权"},
+                                (d, index) -> {
+                                    if (!validSelection(notes, client)) return;
+                                    if (index == 0) editNote(notes, client);
+                                    else confirmRevokeSingle(notes, client);
+                                })
+                        .setNegativeButton("返回", null));
     }
 
     private void editNote(TvPairNotes notes, PairedClient client) {
@@ -417,14 +424,20 @@ final class MarcoRemotePairingDialog {
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(TvPairNotes.LIMIT)});
         input.setText(notes.read(client));
         input.setSelection(input.length());
-        AppDialog.Builder editor = new AppDialog.Builder(a)
-                .setTitle("编辑本机备注")
-                .setMessage("尾号 " + notes.identifier(client) + " · 原名："
-                        + TvPairNotes.clean(client.clientName, 64)
-                        + "\n仅在本机当前网站和账号下显示，留空保存可清空备注。")
-                .setView(input)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> saveNote(notes, client, input.getText().toString()));
+        AppDialog.Builder editor =
+                new AppDialog.Builder(a)
+                        .setTitle("编辑本机备注")
+                        .setMessage(
+                                "尾号 "
+                                        + notes.identifier(client)
+                                        + " · 原名："
+                                        + TvPairNotes.clean(client.clientName, 64)
+                                        + "\n仅在本机当前网站和账号下显示，留空保存可清空备注。")
+                        .setView(input)
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton(
+                                "保存",
+                                (d, w) -> saveNote(notes, client, input.getText().toString()));
         if (input.length() != 0) {
             editor.setNeutralButton("清空备注", (d, w) -> saveNote(notes, client, ""));
         }
@@ -435,55 +448,73 @@ final class MarcoRemotePairingDialog {
         if (savingNote || !validSelection(notes, client)) return;
         AppDialog list = devicesDialog;
         savingNote = true;
-        a.worker.execute(() -> {
-            boolean saved = notes.save(client, input);
-            a.ui.post(() -> {
-                savingNote = false;
-                if (devicesDialog != list || !isShowing(list) || !validSelection(notes, client)) return;
-                if (!saved) {
-                    a.toast("备注保存失败，请重试");
-                    return;
-                }
-                Button row = list.getWindow().getDecorView().findViewWithTag(
-                        "marco-remote-device-" + client.localPairId);
-                if (row != null) row.setText(rowLabel(notes, client));
-                a.toast(notes.read(client).isEmpty() ? "已清空本机备注" : "已保存本机备注");
-            });
-        });
+        a.worker.execute(
+                () -> {
+                    boolean saved = notes.save(client, input);
+                    a.ui.post(
+                            () -> {
+                                savingNote = false;
+                                if (devicesDialog != list
+                                        || !isShowing(list)
+                                        || !validSelection(notes, client)) return;
+                                if (!saved) {
+                                    a.toast("备注保存失败，请重试");
+                                    return;
+                                }
+                                Button row =
+                                        list.getWindow()
+                                                .getDecorView()
+                                                .findViewWithTag(
+                                                        "marco-remote-device-"
+                                                                + client.localPairId);
+                                if (row != null) row.setText(rowLabel(notes, client));
+                                a.toast(notes.read(client).isEmpty() ? "已清空本机备注" : "已保存本机备注");
+                            });
+                });
     }
 
     private void confirmRevokeSingle(TvPairNotes notes, PairedClient client) {
-        showDeviceAction(new AppDialog.Builder(a)
-                .setTitle("撤销手机授权")
-                .setMessage("确定撤销「" + notes.label(client)
-                        + "」的遥控权限吗？该手机将立即断开，备注会清除，需重新扫码配对。")
-                .setPositiveButton("确认撤销", (d, w) -> {
-                    if (!validSelection(notes, client)) return;
-                    manager.revokeClient(client.clientId);
-                    a.toast("已撤销手机授权");
-                    showPairedDevicesDialog();
-                })
-                .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
-                .setNegativeButton("取消", null));
+        showDeviceAction(
+                new AppDialog.Builder(a)
+                        .setTitle("撤销手机授权")
+                        .setMessage(
+                                "确定撤销「" + notes.label(client) + "」的遥控权限吗？该手机将立即断开，备注会清除，需重新扫码配对。")
+                        .setPositiveButton(
+                                "确认撤销",
+                                (d, w) -> {
+                                    if (!validSelection(notes, client)) return;
+                                    manager.revokeClient(client.clientId);
+                                    a.toast("已撤销手机授权");
+                                    showPairedDevicesDialog();
+                                })
+                        .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
+                        .setNegativeButton("取消", null));
     }
 
     private void confirmRevokeAll(TvPairNotes notes, List<PairedClient> clients) {
-        showDeviceAction(new AppDialog.Builder(a)
-                .setTitle("清空全部已配对手机")
-                .setMessage("确定清空全部已配对手机及其备注吗？所有手机将立即失去连接权限，需重新扫码。")
-                .setPositiveButton("全部清空", (d, w) -> {
-                    if (!notes.current() || !a.foreground || a.isFinishing() || a.isDestroyed()) return;
-                    for (PairedClient c : clients) if (!validSelection(notes, c)) return;
-                    if (clients.size() != manager.listPairedClients().size()) {
-                        showPairedDevicesDialog();
-                        return;
-                    }
-                    manager.revokeAllClients();
-                    a.toast("已清空全部已配对手机");
-                    showPairedDevicesDialog();
-                })
-                .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
-                .setNegativeButton("取消", null));
+        showDeviceAction(
+                new AppDialog.Builder(a)
+                        .setTitle("清空全部已配对手机")
+                        .setMessage("确定清空全部已配对手机及其备注吗？所有手机将立即失去连接权限，需重新扫码。")
+                        .setPositiveButton(
+                                "全部清空",
+                                (d, w) -> {
+                                    if (!notes.current()
+                                            || !a.foreground
+                                            || a.isFinishing()
+                                            || a.isDestroyed()) return;
+                                    for (PairedClient c : clients)
+                                        if (!validSelection(notes, c)) return;
+                                    if (clients.size() != manager.listPairedClients().size()) {
+                                        showPairedDevicesDialog();
+                                        return;
+                                    }
+                                    manager.revokeAllClients();
+                                    a.toast("已清空全部已配对手机");
+                                    showPairedDevicesDialog();
+                                })
+                        .setDefaultFocusButton(DialogInterface.BUTTON_NEGATIVE)
+                        .setNegativeButton("取消", null));
     }
 
     /**

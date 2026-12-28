@@ -56,7 +56,6 @@ final class TvRemoteConfigServer implements Closeable {
         JSONObject handleCleanAction(JSONObject body) throws Exception;
 
         JSONObject handleSettingsSave(JSONObject body) throws Exception;
-
     }
 
     private final ServerSocket socket;
@@ -187,8 +186,21 @@ final class TvRemoteConfigServer implements Closeable {
             if ("GET".equals(method) && (base + "/api/state").equals(path)) {
                 try {
                     JSONObject st = delegate != null ? delegate.buildStateJson() : new JSONObject();
-                    for(String key:new String[]{"subs","sites","removedSites","currentSiteName","verify","config","depots"})st.remove(key);
-                    JSONObject settings=st.optJSONObject("settings");if(settings!=null){settings.remove("subscription_auto_update");settings.remove("webdav_sync_subs");}
+                    for (String key :
+                            new String[] {
+                                "subs",
+                                "sites",
+                                "removedSites",
+                                "currentSiteName",
+                                "verify",
+                                "config",
+                                "depots"
+                            }) st.remove(key);
+                    JSONObject settings = st.optJSONObject("settings");
+                    if (settings != null) {
+                        settings.remove("subscription_auto_update");
+                        settings.remove("webdav_sync_subs");
+                    }
                     writeJson(out, 200, wrapOk(st));
                 } catch (Throwable err) {
                     String msg = err.getMessage();
@@ -203,7 +215,7 @@ final class TvRemoteConfigServer implements Closeable {
                 return;
             }
             if ("GET".equals(method) && (base + "/api/verify/status").equals(path)) {
-                writeJson(out,403,"{\"ok\":false,\"error\":\"website_managed\"}");
+                writeJson(out, 403, "{\"ok\":false,\"error\":\"website_managed\"}");
                 return;
             }
             if ("POST".equals(method) && path.startsWith(base + "/api/")) {
@@ -272,9 +284,15 @@ final class TvRemoteConfigServer implements Closeable {
     }
 
     private JSONObject dispatchPost(String route, JSONObject req) throws Exception {
-        if ("subs".equals(route)||"sites".equals(route)||"verify".equals(route)) return new JSONObject().put("ok",false).put("error","website_managed");
-        if ("clean".equals(route) && !java.util.Arrays.asList("caches","cachePolicy","searchHistory","resetSettings").contains(req.optString("action")))return new JSONObject().put("ok",false).put("error","website_managed");
-        if ("tmdb/test".equals(route)) return new JSONObject().put("ok", false).put("error", "website_managed");
+        if ("subs".equals(route) || "sites".equals(route) || "verify".equals(route))
+            return new JSONObject().put("ok", false).put("error", "website_managed");
+        if ("clean".equals(route)
+                && !java.util.Arrays.asList(
+                                "caches", "cachePolicy", "searchHistory", "resetSettings")
+                        .contains(req.optString("action")))
+            return new JSONObject().put("ok", false).put("error", "website_managed");
+        if ("tmdb/test".equals(route))
+            return new JSONObject().put("ok", false).put("error", "website_managed");
         if ("settings".equals(route)) {
             req.remove("subscription_auto_update");
             req.remove("webdav_sync_subs");
@@ -482,7 +500,8 @@ final class TvRemoteConfigServer implements Closeable {
                 .append(
                         "<div class='btns' style='margin-top:10px'><button class='btn pri' id='btnSaveNav'>保存导航配置</button><button class='btn' id='btnResetNav'>恢复默认导航</button></div>")
                 .append("</div></section>")
-                .append("<section class='pane' id='pane-health'><div class='card'><div class='cttl'>缓存与清理</div>")
+                .append(
+                        "<section class='pane' id='pane-health'><div class='card'><div class='cttl'>缓存与清理</div>")
                 .append(
                         "<div class='frow'><div><div class='flbl'>缓存占用与手动清理</div><div class='fdesc' id='cacheDesc'>计算中…</div></div><button class='btn acc sm' id='btnCleanCache'>立即清理全部缓存</button></div>")
                 .append(

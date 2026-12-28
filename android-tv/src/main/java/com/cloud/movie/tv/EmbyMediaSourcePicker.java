@@ -55,7 +55,8 @@ final class EmbyMediaSourcePicker {
     private static final Pattern EDITION_HDTV =
             Pattern.compile("(?i)(?:^|[^a-z0-9])hdtv(?=$|[^a-z0-9])");
     private static final Pattern INNER_EXT =
-            Pattern.compile("(?i)\\.(mkv|mp4|m4v|ts|m2ts|mov|webm|avi|iso|flv|wmv|rmvb)(?:\\.strm)?$");
+            Pattern.compile(
+                    "(?i)\\.(mkv|mp4|m4v|ts|m2ts|mov|webm|avi|iso|flv|wmv|rmvb)(?:\\.strm)?$");
     private static final Pattern SEASON_EP_ALLOW_ZERO =
             Pattern.compile(
                     "(?i)(?:^|[^a-z0-9])s0*(\\d{1,2})\\s*[._\\-\\s]*e(?:p)?\\.?\\s*0*(\\d{1,4})(?:$|[^a-z0-9])");
@@ -192,8 +193,7 @@ final class EmbyMediaSourcePicker {
     }
 
     static String formatEpisodeLabel(JSONObject item) {
-        String label =
-                sanitizeDelimiterToken(item != null ? item.optString("Name", "正片") : "正片");
+        String label = sanitizeDelimiterToken(item != null ? item.optString("Name", "正片") : "正片");
         if (label.isEmpty()) label = "正片";
         if (item != null && item.has("ParentIndexNumber") && item.has("IndexNumber")) {
             int season = item.optInt("ParentIndexNumber", -1);
@@ -215,7 +215,11 @@ final class EmbyMediaSourcePicker {
             encodedSource = URLEncoder.encode(cleanSource, "UTF-8");
         } catch (Exception ignored) {
         }
-        return cleanBase + "/Videos/" + cleanItem + "/stream?Static=true&MediaSourceId=" + encodedSource;
+        return cleanBase
+                + "/Videos/"
+                + cleanItem
+                + "/stream?Static=true&MediaSourceId="
+                + encodedSource;
     }
 
     /** Extracts all playable MediaSources of an Emby item/episode with rich parameter metadata. */
@@ -291,7 +295,8 @@ final class EmbyMediaSourcePicker {
         List<SourceVariant> variants = new ArrayList<>(chosen.size());
         JSONArray itemStreams = chosen.size() == 1 ? item.optJSONArray("MediaStreams") : null;
         for (int i = 0; i < chosen.size(); i++) {
-            variants.add(parseSourceVariant(itemId, itemTitle, chosen.get(i), itemStreams, baseUrl));
+            variants.add(
+                    parseSourceVariant(itemId, itemTitle, chosen.get(i), itemStreams, baseUrl));
         }
         assignVariantDisplayLabels(variants);
         return variants;
@@ -383,7 +388,8 @@ final class EmbyMediaSourcePicker {
         int score = st.optBoolean("IsDefault", false) ? 200 : 100;
         String codec = st.optString("Codec", "").trim().toLowerCase(Locale.ROOT);
         String profile = st.optString("Profile", "").trim().toLowerCase(Locale.ROOT);
-        String title = st.optString("DisplayTitle", st.optString("Title", "")).toLowerCase(Locale.ROOT);
+        String title =
+                st.optString("DisplayTitle", st.optString("Title", "")).toLowerCase(Locale.ROOT);
         if (profile.contains("atmos") || title.contains("atmos")) score += 60;
         if (profile.contains("dts:x") || title.contains("dts:x")) score += 55;
         if ("truehd".equals(codec) || "mlp".equals(codec)) score += 50;
@@ -429,7 +435,10 @@ final class EmbyMediaSourcePicker {
                     videoStream.optString("VideoRangeType", "").trim().toUpperCase(Locale.ROOT);
             String range = videoStream.optString("VideoRange", "").trim().toUpperCase(Locale.ROOT);
             String extSub =
-                    videoStream.optString("ExtendedVideoSubType", "").trim().toUpperCase(Locale.ROOT);
+                    videoStream
+                            .optString("ExtendedVideoSubType", "")
+                            .trim()
+                            .toUpperCase(Locale.ROOT);
             String extType =
                     videoStream.optString("ExtendedVideoType", "").trim().toUpperCase(Locale.ROOT);
             String transfer =
@@ -532,11 +541,17 @@ final class EmbyMediaSourcePicker {
         }
         if (textProbe != null && !textProbe.isEmpty()) {
             String u = textProbe.toUpperCase(Locale.ROOT);
-            if (u.contains("HEVC") || u.contains("H265") || u.contains("H.265") || u.contains("X265")) {
+            if (u.contains("HEVC")
+                    || u.contains("H265")
+                    || u.contains("H.265")
+                    || u.contains("X265")) {
                 return "HEVC";
             }
             if (u.matches(".*(?:^|[^A-Z0-9])AV1(?:$|[^A-Z0-9]).*")) return "AV1";
-            if (u.contains("H264") || u.contains("H.264") || u.contains("X264") || u.matches(".*(?:^|[^A-Z0-9])AVC(?:$|[^A-Z0-9]).*")) {
+            if (u.contains("H264")
+                    || u.contains("H.264")
+                    || u.contains("X264")
+                    || u.matches(".*(?:^|[^A-Z0-9])AVC(?:$|[^A-Z0-9]).*")) {
                 return "H264";
             }
             if (u.contains("VP9")) return "VP9";
@@ -638,7 +653,9 @@ final class EmbyMediaSourcePicker {
         }
         if (audioStream != null) {
             String title =
-                    (audioStream.optString("Title", "") + " " + audioStream.optString("DisplayTitle", ""))
+                    (audioStream.optString("Title", "")
+                                    + " "
+                                    + audioStream.optString("DisplayTitle", ""))
                             .toLowerCase(Locale.ROOT);
             if (title.contains("cantonese") || title.contains("粤语") || title.contains("粵語")) {
                 return "粤语";
@@ -685,7 +702,8 @@ final class EmbyMediaSourcePicker {
         if (lastSlash <= 0) return "";
         String parentPath = norm.substring(0, lastSlash);
         int prevSlash = parentPath.lastIndexOf('/');
-        String folder = prevSlash >= 0 ? parentPath.substring(prevSlash + 1).trim() : parentPath.trim();
+        String folder =
+                prevSlash >= 0 ? parentPath.substring(prevSlash + 1).trim() : parentPath.trim();
         if (folder.isEmpty() || folder.length() > 36) return "";
         String lower = folder.toLowerCase(Locale.ROOT);
         if (lower.matches("^season\\s*\\d{1,2}$")
@@ -694,7 +712,9 @@ final class EmbyMediaSourcePicker {
                 || "specials".equals(lower)) {
             return "";
         }
-        if (itemTitle != null && !itemTitle.isEmpty() && lower.equals(itemTitle.toLowerCase(Locale.ROOT))) {
+        if (itemTitle != null
+                && !itemTitle.isEmpty()
+                && lower.equals(itemTitle.toLowerCase(Locale.ROOT))) {
             return "";
         }
         return sanitizeDelimiterToken(folder);

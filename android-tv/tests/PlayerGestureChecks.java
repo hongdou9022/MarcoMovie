@@ -913,11 +913,9 @@ public final class PlayerGestureChecks {
                 readSourceFile(
                         "android-tv/src/main/java/com/cloud/movie/tv/TouchPlayerGesture.java");
         String chromeSrc =
-                readSourceFile(
-                        "android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
+                readSourceFile("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         String controlsSrc =
-                readSourceFile(
-                        "android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
+                readSourceFile("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
         check(
                 touchSrc.contains("setMotionEventSplittingEnabled(false)")
                         && touchSrc.contains("disableMotionEventSplitting(activity.root)")

@@ -198,13 +198,15 @@ final class TvV17MineScreen {
                             a.open(
                                     new MainActivity.Screen(() -> new TvLocalDriveScreen(a).show()),
                                     true)),
-            driveEntries == 0 ? null : buildActionTile(
-                    ICON_CLOUD,
-                    0xff34d399,
-                    "我的网盘",
-                    driveEntries + " 个已连接",
-                    "mine-accounts",
-                    () -> TvPersonalDrives.show(a)),
+            driveEntries == 0
+                    ? null
+                    : buildActionTile(
+                            ICON_CLOUD,
+                            0xff34d399,
+                            "我的网盘",
+                            driveEntries + " 个已连接",
+                            "mine-accounts",
+                            () -> TvPersonalDrives.show(a)),
             buildActionTile(
                     ICON_CAST,
                     0xff38bdf8,
@@ -525,7 +527,8 @@ final class TvV17MineScreen {
         return card;
     }
 
-    private void renderFavoritesShelf(List<Favorites.Entry> favorites, FavoritesScreen.FavoriteRemoval action) {
+    private void renderFavoritesShelf(
+            List<Favorites.Entry> favorites, FavoritesScreen.FavoriteRemoval action) {
         renderSectionHeader(
                 "我的收藏",
                 favorites.isEmpty() ? "" : favorites.size() + " 部",
@@ -592,7 +595,9 @@ final class TvV17MineScreen {
     }
 
     private LinearLayout buildFavoriteCard(
-            final Favorites.Entry entry, final FavoritesScreen handler, FavoritesScreen.FavoriteRemoval action) {
+            final Favorites.Entry entry,
+            final FavoritesScreen handler,
+            FavoritesScreen.FavoriteRemoval action) {
         LinearLayout card = a.vertical();
         card.setTag("mine-favorite:" + entry.key());
         card.setFocusable(true);

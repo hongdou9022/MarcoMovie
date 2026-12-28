@@ -6,8 +6,8 @@ import java.util.*;
 
 /** Normalizes playback metadata returned by a source, without persisting signed URLs. */
 final class MediaOptions {
-    private static final java.util.regex.Pattern PAGE = java.util.regex.Pattern.compile(
-            "(?i)^<(?:!doctype\\s+html|html|head|body)(?:\\s|>|$)");
+    private static final java.util.regex.Pattern PAGE =
+            java.util.regex.Pattern.compile("(?i)^<(?:!doctype\\s+html|html|head|body)(?:\\s|>|$)");
 
     // Only inspect the returned address. A VIP line, a query string or an HTTP page
     // awaiting the configured parser does not identify a proprietary transport.
@@ -18,11 +18,9 @@ final class MediaOptions {
         if (value.regionMatches(true, 0, "tvbox-xg:", 0, 9)
                 || value.regionMatches(true, 0, "xgplay:", 0, 7))
             return "此剧集使用电视暂不支持的专有播放协议，请切换到普通视频线路";
-        if (value.regionMatches(true, 0, "ftp://", 0, 6))
-            return "此剧集使用电视暂不支持的 FTP 地址，请切换线路";
+        if (value.regionMatches(true, 0, "ftp://", 0, 6)) return "此剧集使用电视暂不支持的 FTP 地址，请切换线路";
         if (value.startsWith("<"))
-            return PAGE.matcher(value).find() ? "剧集返回了网页，请切换线路或稍后重试"
-                    : "剧集返回的数据不是播放地址，请切换线路";
+            return PAGE.matcher(value).find() ? "剧集返回了网页，请切换线路或稍后重试" : "剧集返回的数据不是播放地址，请切换线路";
         return null;
     }
 

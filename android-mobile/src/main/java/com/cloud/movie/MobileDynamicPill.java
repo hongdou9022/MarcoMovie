@@ -178,7 +178,8 @@ final class MobileDynamicPill {
         float uy = len > 0.001f ? (dirY / len) : -1f;
         float apexX = ux * Math.max(1f, apexRadiusXPx);
         float apexY = uy * Math.max(1f, apexRadiusYPx);
-        float startRot = Math.max(-10f, Math.min(10f, (startDxPx / Math.max(1f, apexRadiusXPx)) * 8f));
+        float startRot =
+                Math.max(-10f, Math.min(10f, (startDxPx / Math.max(1f, apexRadiusXPx)) * 8f));
         float peakRot = Math.max(-10f, Math.min(10f, ux * 9.5f));
         final float split = 0.44f;
         if (p <= split) {
@@ -201,13 +202,16 @@ final class MobileDynamicPill {
 
     /** Convenience vertical overload preserved for pure-JVM regression checks. */
     static CardTuckSample computeCardTuckSample(
-            float progress,
-            float startDyPx,
-            int swipeDir,
-            float apexDistPx,
-            float rearOffsetPx) {
+            float progress, float startDyPx, int swipeDir, float apexDistPx, float rearOffsetPx) {
         return computeCardTuckSample360(
-                progress, 0f, startDyPx, 0f, swipeDir < 0 ? -1f : 1f, apexDistPx, apexDistPx, rearOffsetPx);
+                progress,
+                0f,
+                startDyPx,
+                0f,
+                swipeDir < 0 ? -1f : 1f,
+                apexDistPx,
+                apexDistPx,
+                rearOffsetPx);
     }
 
     private static float lerp(float a, float b, float t) {
@@ -510,7 +514,13 @@ final class MobileDynamicPill {
 
             rimPaint.setShader(
                     new LinearGradient(
-                            0f, b.top, 0f, b.bottom, rimTopColor, rimBotColor, Shader.TileMode.CLAMP));
+                            0f,
+                            b.top,
+                            0f,
+                            b.bottom,
+                            rimTopColor,
+                            rimBotColor,
+                            Shader.TileMode.CLAMP));
 
             catchlightPaint.setShader(
                     new LinearGradient(
@@ -606,10 +616,22 @@ final class MobileDynamicPill {
                 int topTint = blendWhite(accentColor, 0.22f);
                 fillPaint.setShader(
                         new LinearGradient(
-                                0f, b.top, 0f, b.bottom, topTint, accentColor, Shader.TileMode.CLAMP));
+                                0f,
+                                b.top,
+                                0f,
+                                b.bottom,
+                                topTint,
+                                accentColor,
+                                Shader.TileMode.CLAMP));
                 rimPaint.setShader(
                         new LinearGradient(
-                                0f, b.top, 0f, b.bottom, 0x70FFFFFF, 0x18FFFFFF, Shader.TileMode.CLAMP));
+                                0f,
+                                b.top,
+                                0f,
+                                b.bottom,
+                                0x70FFFFFF,
+                                0x18FFFFFF,
+                                Shader.TileMode.CLAMP));
             } else {
                 fillPaint.setShader(
                         new LinearGradient(
@@ -740,17 +762,24 @@ final class MobileDynamicPill {
             float radiusPx = a.dp(adaptive.dynamicPillHeightDp * 0.5f);
             float elev = a.dp(p.isDark ? 16f : 12f);
 
-            hostStage = new FrameLayout(a) {
-                @Override protected void onMeasure(int w, int h) {
-                    // The stage already excludes lateral system bars and can resize in place.
-                    int available = MeasureSpec.getSize(w);
-                    int margin = a.dp(adaptive.widthDp >= 600f ? 22 : 16);
-                    int preferred = Math.max(a.dp(276), available) - 2 * margin;
-                    pillBody.getLayoutParams().width =
-                            Math.min(available, Math.min(preferred, a.dp(adaptive.dynamicPillMaxWidthDp)));
-                    super.onMeasure(w, h);
-                }
-            };
+            hostStage =
+                    new FrameLayout(a) {
+                        @Override
+                        protected void onMeasure(int w, int h) {
+                            // The stage already excludes lateral system bars and can resize in
+                            // place.
+                            int available = MeasureSpec.getSize(w);
+                            int margin = a.dp(adaptive.widthDp >= 600f ? 22 : 16);
+                            int preferred = Math.max(a.dp(276), available) - 2 * margin;
+                            pillBody.getLayoutParams().width =
+                                    Math.min(
+                                            available,
+                                            Math.min(
+                                                    preferred,
+                                                    a.dp(adaptive.dynamicPillMaxWidthDp)));
+                            super.onMeasure(w, h);
+                        }
+                    };
             hostStage.setTag("mobile-bottom-dock");
             hostStage.setClipChildren(false);
             hostStage.setClipToPadding(false);
@@ -784,7 +813,8 @@ final class MobileDynamicPill {
             divLp.rightMargin = a.dp(8);
             pillBody.addView(divider, divLp);
 
-            // 3. Sculpted frosted glass Search & Settings circular medallions (0ms tap + long-press)
+            // 3. Sculpted frosted glass Search & Settings circular medallions (0ms tap +
+            // long-press)
             int btnSize = a.dp(adaptive.dynamicPillHeightDp <= 58 ? 38 : 42);
             searchBtn = new FrameLayout(a);
             searchBtn.setTag("mobile-nav-search");
@@ -819,34 +849,38 @@ final class MobileDynamicPill {
             }
             pillBody.addView(settingsBtn, new LinearLayout.LayoutParams(btnSize, btnSize));
 
-            hostStage.addView(
-                    pillBody, new FrameLayout.LayoutParams(-1, pillH, Gravity.CENTER));
+            hostStage.addView(pillBody, new FrameLayout.LayoutParams(-1, pillH, Gravity.CENTER));
 
-            hostStage.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                private SharedPreferences observed;
-                private final SharedPreferences.OnSharedPreferenceChangeListener listener =
-                        (prefs, key) -> {
-                            if (prefs != observed || prefs != a.prefs) return;
-                            if (key == null || Prefs.WATCH_HISTORY.equals(key)
-                                    || Prefs.HISTORY_CROSS_SOURCE_MERGE.equals(key)) {
-                                // The commit notification can precede the revision increment.
-                                bindResumeCardIfChanged(true);
-                            }
-                        };
+            hostStage.addOnAttachStateChangeListener(
+                    new View.OnAttachStateChangeListener() {
+                        private SharedPreferences observed;
+                        private final SharedPreferences.OnSharedPreferenceChangeListener listener =
+                                (prefs, key) -> {
+                                    if (prefs != observed || prefs != a.prefs) return;
+                                    if (key == null
+                                            || Prefs.WATCH_HISTORY.equals(key)
+                                            || Prefs.HISTORY_CROSS_SOURCE_MERGE.equals(key)) {
+                                        // The commit notification can precede the revision
+                                        // increment.
+                                        bindResumeCardIfChanged(true);
+                                    }
+                                };
 
-                @Override
-                public void onViewAttachedToWindow(View v) {
-                    observed = a.prefs;
-                    if (observed != null) observed.registerOnSharedPreferenceChangeListener(listener);
-                    bindResumeCardIfChanged(false);
-                }
+                        @Override
+                        public void onViewAttachedToWindow(View v) {
+                            observed = a.prefs;
+                            if (observed != null)
+                                observed.registerOnSharedPreferenceChangeListener(listener);
+                            bindResumeCardIfChanged(false);
+                        }
 
-                @Override
-                public void onViewDetachedFromWindow(View v) {
-                    if (observed != null) observed.unregisterOnSharedPreferenceChangeListener(listener);
-                    observed = null;
-                }
-            });
+                        @Override
+                        public void onViewDetachedFromWindow(View v) {
+                            if (observed != null)
+                                observed.unregisterOnSharedPreferenceChangeListener(listener);
+                            observed = null;
+                        }
+                    });
             refreshState(false);
         }
 
@@ -950,15 +984,13 @@ final class MobileDynamicPill {
             brandWordmarkView.setClickable(false);
             brandWordmarkView.setFocusable(false);
             brandStage.addView(
-                    brandWordmarkView,
-                    new FrameLayout.LayoutParams(-2, a.dp(30), Gravity.CENTER));
+                    brandWordmarkView, new FrameLayout.LayoutParams(-2, a.dp(30), Gravity.CENTER));
 
-            brandHintView =
-                    new EdgeFadeHintView(
-                            a, "点击回到首页顶部", dark ? 0xFFBBD0EE : 0xFF52637A);
+            brandHintView = new EdgeFadeHintView(a, "点击回到首页顶部", dark ? 0xFFBBD0EE : 0xFF52637A);
             brandHintView.setTag("pill-brand-top-hint");
             FrameLayout.LayoutParams bhLp =
-                    new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                    new FrameLayout.LayoutParams(
+                            -2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             bhLp.bottomMargin = a.dp(3.5f);
             brandStage.addView(brandHintView, bhLp);
 
@@ -1168,7 +1200,8 @@ final class MobileDynamicPill {
             cardViews[SLOT_CLOUD] = cloudCard;
             cardTapActions[SLOT_CLOUD] = () -> a.ui.post(() -> AccountPanel.show(a));
 
-            // Card 4: Favorites / Watchlist Quick Entry (Light: Amber-Ivory Ceramic / Dark: Warm Bronze)
+            // Card 4: Favorites / Watchlist Quick Entry (Light: Amber-Ivory Ceramic / Dark: Warm
+            // Bronze)
             LinearLayout favCard =
                     createTactileCardShell(
                             dark,
@@ -1196,11 +1229,7 @@ final class MobileDynamicPill {
             favTitleView.setIncludeFontPadding(false);
             favTitleView.setEllipsize(TextUtils.TruncateAt.END);
             fCol.addView(favTitleView);
-            favSubView =
-                    a.text(
-                            "轻点管理想看影片与常追剧集",
-                            10f,
-                            dark ? 0xD0FEF3C7 : 0xFF7A5620);
+            favSubView = a.text("轻点管理想看影片与常追剧集", 10f, dark ? 0xD0FEF3C7 : 0xFF7A5620);
             favSubView.setSingleLine(true);
             favSubView.setIncludeFontPadding(false);
             favSubView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1225,7 +1254,8 @@ final class MobileDynamicPill {
         private void openFavoritesQuickSheet() {
             if (a.isFinishing()) return;
             List<Favorites.Entry> favs =
-                    Favorites.read(a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]");
+                    Favorites.read(
+                            a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]");
             if (favs.isEmpty()) {
                 MobileRootShell.librarySubTab = 1;
                 shell.switchTab(MobileRootShell.TAB_LIBRARY);
@@ -1329,8 +1359,7 @@ final class MobileDynamicPill {
                 list.addView(moreBtn, new LinearLayout.LayoutParams(-1, -2));
             }
             handleRef[0] =
-                    MobileBottomSheet.showCustom(
-                            a, "追剧收藏（" + favs.size() + " 部）", list, null);
+                    MobileBottomSheet.showCustom(a, "追剧收藏（" + favs.size() + " 部）", list, null);
         }
 
         private void bindResumeCardIfChanged(boolean notified) {
@@ -1341,7 +1370,8 @@ final class MobileDynamicPill {
                 List<WatchHistory.Entry> history =
                         CrossSourceHistoryMerger.collapseForDisplay(
                                 ViewingLibrary.continuing(a, a.watchHistory()),
-                                sites, CrossSourceHistoryMerger.isEnabled(a));
+                                sites,
+                                CrossSourceHistoryMerger.isEnabled(a));
                 cachedLatestHistory =
                         (history != null && !history.isEmpty()) ? history.get(0) : null;
                 if (cachedLatestHistory == null) {
@@ -1392,15 +1422,17 @@ final class MobileDynamicPill {
             }
         }
 
-        static boolean needsResumeUpdate(long boundRevision, long currentRevision, boolean notified) {
+        static boolean needsResumeUpdate(
+                long boundRevision, long currentRevision, boolean notified) {
             return notified || boundRevision != currentRevision;
         }
 
         private void bindLiveCardDataIfChanged() {
             bindResumeCardIfChanged(false);
-            String siteKey = shell.activeSite != null && shell.activeSite.key != null
-                    ? shell.activeSite.key
-                    : "";
+            String siteKey =
+                    shell.activeSite != null && shell.activeSite.key != null
+                            ? shell.activeSite.key
+                            : "";
             int totalSites = a.config != null && a.config.sites != null ? a.config.sites.size() : 0;
             NetdiskStore.KeyValueStore personal = NetdiskStore.personalStore(a);
             int drives = NetdiskStore.loggedInCount(personal);
@@ -1423,7 +1455,9 @@ final class MobileDynamicPill {
                         totalSites > 0 ? String.format(Locale.US, "%d 站", totalSites) : "换源");
             }
 
-            if (drives != lastBoundDriveCount || ucTvReady != lastBoundUcTvReady || ucLoggedIn != lastBoundUcLoggedIn) {
+            if (drives != lastBoundDriveCount
+                    || ucTvReady != lastBoundUcTvReady
+                    || ucLoggedIn != lastBoundUcLoggedIn) {
                 lastBoundDriveCount = drives;
                 lastBoundUcTvReady = ucTvReady;
                 lastBoundUcLoggedIn = ucLoggedIn;
@@ -1450,8 +1484,7 @@ final class MobileDynamicPill {
                     favTitleView.setText("追剧收藏");
                     String latestName =
                             first != null && first.title != null ? first.title.trim() : "";
-                    favSubView.setText(
-                            latestName.isEmpty() ? "轻点查看已收藏影片" : ("最近：" + latestName));
+                    favSubView.setText(latestName.isEmpty() ? "轻点查看已收藏影片" : ("最近：" + latestName));
                     favCountBadge.setText(cachedFavorites.size() + " 部");
                 }
             }
@@ -1799,13 +1832,7 @@ final class MobileDynamicPill {
 
                             CardTuckSample out =
                                     computeCardTuckSample360(
-                                            t,
-                                            startDx,
-                                            startDy,
-                                            dirX,
-                                            dirY,
-                                            apexRX,
-                                            apexRY,
+                                            t, startDx, startDy, dirX, dirY, apexRX, apexRY,
                                             peek2Y);
 
                             float inT = lerp(startFrac, 1f, riseEase);

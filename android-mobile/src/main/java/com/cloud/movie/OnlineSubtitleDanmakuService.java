@@ -440,9 +440,7 @@ final class OnlineSubtitleDanmakuService {
     static SubtitleSelectionToken beginSubtitleSelection(
             int playbackGeneration, String episodeIdentity) {
         return new SubtitleSelectionToken(
-                selectionId.incrementAndGet(),
-                playbackGeneration,
-                episodeIdentity);
+                selectionId.incrementAndGet(), playbackGeneration, episodeIdentity);
     }
 
     static boolean isSelectionStillActive(SubtitleSelectionToken token, PlaybackStateProbe probe) {
@@ -455,9 +453,7 @@ final class OnlineSubtitleDanmakuService {
     }
 
     /** Downloads and attaches the selected online subtitle when playback still matches. */
-    static void downloadAndAttachSubtitleAsync(
-            final MainActivity a,
-            final SubtitleCandidate cand) {
+    static void downloadAndAttachSubtitleAsync(final MainActivity a, final SubtitleCandidate cand) {
         if (a == null || cand == null) return;
         // Bind selection session, playback generation, and episode identity SYNCHRONOUSLY at tap
         // time BEFORE submitting background work so subtitle-off / track-switch / episode-switch /
@@ -602,7 +598,8 @@ final class OnlineSubtitleDanmakuService {
                                     if (!isSelectionStillActive(selection, stateProbe)) return;
                                     if (a.player instanceof SystemPlayer
                                             && !"application/x-subrip".equals(stagedMime)) {
-                                        a.notice("系统播放器仅支持外挂 SRT 字幕；请切换 Media3 或 MPV 播放 ASS/VTT 字幕。");
+                                        a.notice(
+                                                "系统播放器仅支持外挂 SRT 字幕；请切换 Media3 或 MPV 播放 ASS/VTT 字幕。");
                                         return;
                                     }
                                     if (a.playbackControls != null) {
@@ -1111,13 +1108,9 @@ final class OnlineSubtitleDanmakuService {
                 && (bytes[1] & 0xFF) == 0xBB
                 && (bytes[2] & 0xFF) == 0xBF) {
             raw = new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
-        } else if (bytes.length >= 2
-                && (bytes[0] & 0xFF) == 0xFF
-                && (bytes[1] & 0xFF) == 0xFE) {
+        } else if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
             raw = new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
-        } else if (bytes.length >= 2
-                && (bytes[0] & 0xFF) == 0xFE
-                && (bytes[1] & 0xFF) == 0xFF) {
+        } else if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF) {
             raw = new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16BE);
         } else {
             Charset bomlessUtf16 = detectBomlessUtf16(bytes);
@@ -1274,9 +1267,7 @@ final class OnlineSubtitleDanmakuService {
                 isolatedWestern++;
             }
         }
-        return isolatedWestern > 0
-                && cjkHighHighPairs == 0
-                && asciiLetters >= isolatedWestern * 4;
+        return isolatedWestern > 0 && cjkHighHighPairs == 0 && asciiLetters >= isolatedWestern * 4;
     }
 
     private static Charset detectBomlessUtf16(byte[] bytes) {

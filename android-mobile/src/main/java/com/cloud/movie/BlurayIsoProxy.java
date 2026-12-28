@@ -381,9 +381,7 @@ final class BlurayIsoProxy implements Closeable {
                 }
                 for (int i = start; i < p.length(); i++) {
                     char c = p.charAt(i);
-                    boolean ok =
-                            (c >= '0' && c <= '9')
-                                    || (hex && c >= 'a' && c <= 'f');
+                    boolean ok = (c >= '0' && c <= '9') || (hex && c >= 'a' && c <= 'f');
                     if (!ok) {
                         allNumericOrHex = false;
                         break;
@@ -393,7 +391,8 @@ final class BlurayIsoProxy implements Closeable {
             }
             if (allNumericOrHex) {
                 if (parts.length != 4) {
-                    // Reject shorthand IPv4 / integer IP literals (e.g. 127.1, 2130706433, 0x7f000001).
+                    // Reject shorthand IPv4 / integer IP literals (e.g. 127.1, 2130706433,
+                    // 0x7f000001).
                     return true;
                 }
                 int[] octets = new int[4];
@@ -476,8 +475,7 @@ final class BlurayIsoProxy implements Closeable {
         }
 
         private static boolean isBaiduHost(String host) {
-            return host != null
-                    && (host.endsWith(".baidu.com") || host.endsWith(".baidupcs.com"));
+            return host != null && (host.endsWith(".baidu.com") || host.endsWith(".baidupcs.com"));
         }
 
         private static String filterScopedVendorCookie(String targetHost, String rawCookie) {
@@ -532,8 +530,7 @@ final class BlurayIsoProxy implements Closeable {
                             && targetHost.endsWith(".quark.cn"))
                     || ((initHost.endsWith(".uc.cn") || allowPrivateOrigin)
                             && targetHost.endsWith(".uc.cn"))
-                    || ((isBaiduHost(initHost) || allowPrivateOrigin)
-                            && isBaiduHost(targetHost));
+                    || ((isBaiduHost(initHost) || allowPrivateOrigin) && isBaiduHost(targetHost));
         }
 
         private void applyHeaders(
@@ -670,8 +667,7 @@ final class BlurayIsoProxy implements Closeable {
                 conn.setConnectTimeout(connectTimeoutMs);
                 conn.setReadTimeout(readTimeoutMs);
                 conn.setRequestMethod("GET");
-                applyHeaders(
-                        conn, current, range, forceQuarkUa, crossedOrigin, leftVendorCloud);
+                applyHeaders(conn, current, range, forceQuarkUa, crossedOrigin, leftVendorCloud);
                 int status;
                 try {
                     status = conn.getResponseCode();
@@ -782,11 +778,7 @@ final class BlurayIsoProxy implements Closeable {
         }
 
         byte[] readAt(
-                long offset,
-                int length,
-                int connectTimeoutMs,
-                int readTimeoutMs,
-                int maxSubReqs)
+                long offset, int length, int connectTimeoutMs, int readTimeoutMs, int maxSubReqs)
                 throws IOException {
             if (closed || offset < 0L || length <= 0) return new byte[0];
             if (totalLength >= 0L && offset >= totalLength) return new byte[0];
@@ -907,7 +899,8 @@ final class BlurayIsoProxy implements Closeable {
                             promisedChunkLen = cr[1] - cr[0] + 1L;
                         }
                     } else if (cursor > MAX_HTTP_200_SKIP_BYTES) {
-                        throw new IOException("ISO stream upstream ignored Range header (HTTP 200)");
+                        throw new IOException(
+                                "ISO stream upstream ignored Range header (HTTP 200)");
                     }
                     captureTotalLength(conn, status);
                     long streamedThisConn = 0L;

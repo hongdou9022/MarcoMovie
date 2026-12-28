@@ -107,66 +107,117 @@ public final class TvPlaybackMultiSourceChecks {
         original.url = "https://fixture.test/entry";
         original.media.put("_al14TransferAnchorMs", 76000);
         String stream = "https://fixture.test/v.m3u8?refer=tvbox-xg:sample";
-        for (String address : new String[]{stream, "https://fixture.test/media?id=4", "file:///fixture.mp4",
-                "content://fixture/a", "rtsp://fixture.test/a", "rtmp://fixture.test/a", "udp://fixture.test:1234"}) {
+        for (String address :
+                new String[] {
+                    stream,
+                    "https://fixture.test/media?id=4",
+                    "file:///fixture.mp4",
+                    "content://fixture/a",
+                    "rtsp://fixture.test/a",
+                    "rtmp://fixture.test/a",
+                    "udp://fixture.test:1234"
+                }) {
             PlayerFixture fixture = new PlayerFixture(address);
-            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            JSONObject result =
+                    new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
             Cms.Episode resolved = PlaybackController.pluginEpisode(source, original, result);
-            check(address.equals(resolved.url) && fixture.calls == 1
-                    && resolved.media.getInt("_al14TransferAnchorMs") == 76000, "supported route");
+            check(
+                    address.equals(resolved.url)
+                            && fixture.calls == 1
+                            && resolved.media.getInt("_al14TransferAnchorMs") == 76000,
+                    "supported route");
         }
-        String[][] cases = {{"tvbox-xg:fixture", "协议"}, {"XgPlay://fixture", "协议"},
-                {"\ufeff <HTML lang='zh'>fixture", "网页"}, {"<!doctype html><title>fixture", "网页"},
-                {"ftp://fixture/a", "FTP"}, {"<error>fixture</error>", "数据"},
-                {"<header>fixture</header>", "数据"}};
+        String[][] cases = {
+            {"tvbox-xg:fixture", "协议"},
+            {"XgPlay://fixture", "协议"},
+            {"\ufeff <HTML lang='zh'>fixture", "网页"},
+            {"<!doctype html><title>fixture", "网页"},
+            {"ftp://fixture/a", "FTP"},
+            {"<error>fixture</error>", "数据"},
+            {"<header>fixture</header>", "数据"}
+        };
         for (String[] sample : cases) {
             String raw = sample[0], kind = sample[1];
             PlayerFixture fixture = new PlayerFixture(raw);
-            JSONObject result = new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
-            check(fixture.calls == 1 && result.getString("url").isEmpty()
-                    && result.getString("msg").contains(kind) && !result.toString().contains("fixture"),
+            JSONObject result =
+                    new JSONObject(CspEngine.resolveSpiderPlayer(fixture, "VIP", original.url));
+            check(
+                    fixture.calls == 1
+                            && result.getString("url").isEmpty()
+                            && result.getString("msg").contains(kind)
+                            && !result.toString().contains("fixture"),
                     "raw result is not a message, player input or direct fallback");
-            for (Object value : new Object[]{raw, new JSONArray().put(raw),
-                    new JSONArray().put("原画").put(raw), new JSONObject().put("url", raw)}) {
+            for (Object value :
+                    new Object[] {
+                        raw,
+                        new JSONArray().put(raw),
+                        new JSONArray().put("原画").put(raw),
+                        new JSONObject().put("url", raw)
+                    }) {
                 try {
-                    PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", value).put("jx", 1));
+                    PlaybackController.pluginEpisode(
+                            source, original, new JSONObject().put("url", value).put("jx", 1));
                     throw new AssertionError("invalid address accepted");
                 } catch (IOException rejected) {
                     String hint = SourceController.message(rejected);
-                    check(hint.contains("切换") && hint.contains(kind) && !hint.contains("fixture"),
+                    check(
+                            hint.contains("切换") && hint.contains(kind) && !hint.contains("fixture"),
                             "safe parser failure");
                 }
             }
-            for (JSONArray choices : new JSONArray[]{
-                    new JSONArray().put(raw).put(stream),
-                    new JSONArray().put("原画").put(raw).put("高清").put(stream),
-                    new JSONArray().put(new JSONObject().put("url", raw)).put(new JSONObject().put("url", stream))}) {
-                Cms.Episode selected = PlaybackController.pluginEpisode(source, original, new JSONObject().put("url", choices));
-                check(stream.equals(selected.url) && selected.media.getJSONArray("qualities").length() == 1,
+            for (JSONArray choices :
+                    new JSONArray[] {
+                        new JSONArray().put(raw).put(stream),
+                        new JSONArray().put("原画").put(raw).put("高清").put(stream),
+                        new JSONArray()
+                                .put(new JSONObject().put("url", raw))
+                                .put(new JSONObject().put("url", stream))
+                    }) {
+                Cms.Episode selected =
+                        PlaybackController.pluginEpisode(
+                                source, original, new JSONObject().put("url", choices));
+                check(
+                        stream.equals(selected.url)
+                                && selected.media.getJSONArray("qualities").length() == 1,
                         "retain ordinary alternative");
             }
         }
         source.name = "奶酪┃秒播";
         PlayerFixture ordinary = new PlayerFixture("https://fixture.test/dyttm3u8/index.m3u8");
-        JSONObject hls = new JSONObject(CspEngine.resolveSpiderPlayer(ordinary, "dyttm3u8", original.url));
-        check(PlaybackController.pluginEpisode(source, original, hls).url.endsWith("/index.m3u8"),
+        JSONObject hls =
+                new JSONObject(CspEngine.resolveSpiderPlayer(ordinary, "dyttm3u8", original.url));
+        check(
+                PlaybackController.pluginEpisode(source, original, hls).url.endsWith("/index.m3u8"),
                 "ordinary playlist without a VIP line");
         source.name = "文采┃秒播";
-        String catalog = com.pilipala.source.PluginResponse.formatFailure(
-                new IOException(new org.json.JSONException("Value <html>fixture")));
-        check(catalog.contains("网页") && !catalog.contains("协议") && !catalog.contains("fixture"),
+        String catalog =
+                com.pilipala.source.PluginResponse.formatFailure(
+                        new IOException(new org.json.JSONException("Value <html>fixture")));
+        check(
+                catalog.contains("网页") && !catalog.contains("协议") && !catalog.contains("fixture"),
                 "catalog failure before a player is involved");
         String page = "https://fixture.test/player.html";
-        check(page.equals(PlaybackController.pluginEpisode(source, original,
-                new JSONObject().put("url", page).put("parse", 1)).url), "parser still receives a page URL");
-        check(original.media.getInt("_al14TransferAnchorMs") == 76000 && original.url.endsWith("/entry"),
+        check(
+                page.equals(
+                        PlaybackController.pluginEpisode(
+                                        source,
+                                        original,
+                                        new JSONObject().put("url", page).put("parse", 1))
+                                .url),
+                "parser still receives a page URL");
+        check(
+                original.media.getInt("_al14TransferAnchorMs") == 76000
+                        && original.url.endsWith("/entry"),
                 "original resume and input held");
-        check(!PlaybackFailure.retryableAsIo(2003) && PlaybackFailure.retryableAsIo(2002),
+        check(
+                !PlaybackFailure.retryableAsIo(2003) && PlaybackFailure.retryableAsIo(2002),
                 "wrong content type does not mark the proxy unreachable");
-        check(PlaybackFailure.message(2003, 0).contains("内容类型")
-                && PlaybackFailure.message(2003, 0, true).contains("TLS")
-                && PlaybackFailure.startReason(3002, 0).contains("媒体")
-                && !PlaybackFailure.startReason(3002, 0).contains("网页"), "media response vs TLS and decoder");
+        check(
+                PlaybackFailure.message(2003, 0).contains("内容类型")
+                        && PlaybackFailure.message(2003, 0, true).contains("TLS")
+                        && PlaybackFailure.startReason(3002, 0).contains("媒体")
+                        && !PlaybackFailure.startReason(3002, 0).contains("网页"),
+                "media response vs TLS and decoder");
     }
 
     private static void testSpiderShareResponse() throws Exception {
@@ -425,10 +476,13 @@ public final class TvPlaybackMultiSourceChecks {
         List<String> observed = new ArrayList<>();
         NetworkSpeedMonitor monitor =
                 new NetworkSpeedMonitor(
-                        new TvUidTraffic(task -> {
-                            throw new java.util.concurrent.RejectedExecutionException();
-                        }, new android.os.Handler(android.os.Looper.getMainLooper())),
-                        fakeEngineRate::get, (bps, formatted) -> observed.add(formatted));
+                        new TvUidTraffic(
+                                task -> {
+                                    throw new java.util.concurrent.RejectedExecutionException();
+                                },
+                                new android.os.Handler(android.os.Looper.getMainLooper())),
+                        fakeEngineRate::get,
+                        (bps, formatted) -> observed.add(formatted));
         monitor.start();
         check(
                 observed.size() == 1 && "实时网速 0 KB/s".equals(observed.get(0)),
@@ -4377,8 +4431,10 @@ public final class TvPlaybackMultiSourceChecks {
         // Old registry tags can resolve a category without rendering corresponding rows.
         Path tvSrc = Paths.get("android-tv/src/main/java/com/cloud/movie/tv");
         String settings = Files.readString(tvSrc.resolve("SettingsScreen.java"));
-        String about = settings.substring(
-                settings.indexOf("private void tvDataSyncRows()"), settings.indexOf("void decoders()"));
+        String about =
+                settings.substring(
+                        settings.indexOf("private void tvDataSyncRows()"),
+                        settings.indexOf("void decoders()"));
         String update = Files.readString(tvSrc.resolve("UpdateScreen.java"));
         check(
                 TvSettingsRegistry.CAT_DATA_SYNC.equals(
@@ -4386,7 +4442,8 @@ public final class TvPlaybackMultiSourceChecks {
                         && about.contains("tvUpdateControls();")
                         && !about.contains("TvOfficialNotice.")
                         && !about.contains("backupRows();")
-                        && !Files.readString(tvSrc.resolve("MainActivity.java")).contains("TvOfficialNotice.")
+                        && !Files.readString(tvSrc.resolve("MainActivity.java"))
+                                .contains("TvOfficialNotice.")
                         && !update.contains("TvOfficialNotice.")
                         && !update.contains("sponsorEntry"),
                 "CloudTV TV retains updates but removes startup, contact and sponsorship actions");
@@ -5225,8 +5282,10 @@ public final class TvPlaybackMultiSourceChecks {
             line.episodes.add(episode);
             video.lines.add(line);
         }
-        PlaybackController.PlayerProbeBudget remaining = new PlaybackController.PlayerProbeBudget(2);
-        check(remaining.takeBackup(site, "backup3", "movie", false)
+        PlaybackController.PlayerProbeBudget remaining =
+                new PlaybackController.PlayerProbeBudget(2);
+        check(
+                remaining.takeBackup(site, "backup3", "movie", false)
                         && !remaining.hasBackup(false),
                 "TV parser and decoder failures share the same three-backup limit");
 
@@ -5358,31 +5417,52 @@ public final class TvPlaybackMultiSourceChecks {
         File prefsFile = new File(dir, "prefs.json");
         activity.prefs = makeFileBackedPrefs(prefsFile, null);
         ConfigLibrary archive = new ConfigLibrary(dir);
-        String oldRaw = "{\"sites\":[{\"key\":\"old\",\"type\":1,\"api\":\"https://old.invalid/api\"}]}";
-        String incomingRaw = "{\"sites\":[{\"key\":\"new\",\"type\":1,\"api\":\"https://new.invalid/api\"}]}";
-        ConfigLibrary.Entry old = archive.remember(oldRaw, "https://old.invalid/config", "old", "", 1L);
+        String oldRaw =
+                "{\"sites\":[{\"key\":\"old\",\"type\":1,\"api\":\"https://old.invalid/api\"}]}";
+        String incomingRaw =
+                "{\"sites\":[{\"key\":\"new\",\"type\":1,\"api\":\"https://new.invalid/api\"}]}";
+        ConfigLibrary.Entry old =
+                archive.remember(oldRaw, "https://old.invalid/config", "old", "", 1L);
         File configFile = new File(dir, "config.json");
         Files.write(configFile.toPath(), oldRaw.getBytes(StandardCharsets.UTF_8));
         String before = activity.multiSourceStore.readState().toJson().toString();
-        org.json.JSONObject incoming = new org.json.JSONObject()
-                .put("name", "new").put("url", "https://new.invalid/config")
-                .put("rawContent", incomingRaw).put("enabled", true);
+        org.json.JSONObject incoming =
+                new org.json.JSONObject()
+                        .put("name", "new")
+                        .put("url", "https://new.invalid/config")
+                        .put("rawContent", incomingRaw)
+                        .put("enabled", true);
         org.json.JSONArray subscriptions = new org.json.JSONArray().put(incoming);
-        org.json.JSONObject settings = new org.json.JSONObject()
-                .put(Prefs.REDUCED, true).put("saved_subscriptions", subscriptions);
+        org.json.JSONObject settings =
+                new org.json.JSONObject()
+                        .put(Prefs.REDUCED, true)
+                        .put("saved_subscriptions", subscriptions);
         SettingsScreen.BackupRestorePlan plan =
-                new SettingsScreen.BackupRestorePlan("https://new.invalid/config", incomingRaw,
-                        null, settings, subscriptions, null);
+                new SettingsScreen.BackupRestorePlan(
+                        "https://new.invalid/config",
+                        incomingRaw,
+                        null,
+                        settings,
+                        subscriptions,
+                        null);
         SettingsScreen.commitBackupRestoreOnWorker(activity, plan);
-        check(activity.prefs.getBoolean(Prefs.REDUCED, false),
+        check(
+                activity.prefs.getBoolean(Prefs.REDUCED, false),
                 "website restore applies allowed preferences");
-        check(archive.entries().size() == 1 && archive.entries().get(0).id.equals(old.id)
+        check(
+                archive.entries().size() == 1
+                        && archive.entries().get(0).id.equals(old.id)
                         && archive.raw(old).equals(oldRaw),
                 "website restore preserves the existing archive and rejects incoming subscriptions");
-        check(before.equals(activity.multiSourceStore.readState().toJson().toString()),
+        check(
+                before.equals(activity.multiSourceStore.readState().toJson().toString()),
                 "website restore does not activate or change multi-source subscriptions");
-        check(activity.config == null
-                        && oldRaw.equals(new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8)),
+        check(
+                activity.config == null
+                        && oldRaw.equals(
+                                new String(
+                                        Files.readAllBytes(configFile.toPath()),
+                                        StandardCharsets.UTF_8)),
                 "website restore does not activate the incoming configuration");
         System.out.println("PASS website-only production backup restore");
     }
@@ -5390,10 +5470,16 @@ public final class TvPlaybackMultiSourceChecks {
     private static final class FailedDecoder extends MoviePlayer {
         int releases;
         MainActivity host;
-        FailedDecoder() { super(null, false); }
-        @Override public void release() {
+
+        FailedDecoder() {
+            super(null, false);
+        }
+
+        @Override
+        public void release() {
             releases++;
-            if (host.player == this || host.prepared || host.playing) throw new AssertionError("decoder still owned");
+            if (host.player == this || host.prepared || host.playing)
+                throw new AssertionError("decoder still owned");
             throw new IllegalStateException("fixture: codec teardown failed");
         }
     }
@@ -5409,27 +5495,44 @@ public final class TvPlaybackMultiSourceChecks {
         FailedDecoder next = (FailedDecoder) allocate.invoke(allocator, FailedDecoder.class);
         old.host = next.host = a;
         TvDanmuPlayback playback = new TvDanmuPlayback(a);
-        for (String name : new String[]{"seekGesture", "tvDanmu", "seekBatch", "ui"}) {
+        for (String name : new String[] {"seekGesture", "tvDanmu", "seekBatch", "ui"}) {
             java.lang.reflect.Field f = MainActivity.class.getDeclaredField(name);
             f.setAccessible(true);
-            f.set(a, name.equals("seekGesture") ? new SeekGesture()
-                    : name.equals("seekBatch") ? new TvSeekBatch()
-                    : name.equals("ui") ? new android.os.Handler(android.os.Looper.getMainLooper()) : playback);
+            f.set(
+                    a,
+                    name.equals("seekGesture")
+                            ? new SeekGesture()
+                            : name.equals("seekBatch")
+                                    ? new TvSeekBatch()
+                                    : name.equals("ui")
+                                            ? new android.os.Handler(
+                                                    android.os.Looper.getMainLooper())
+                                            : playback);
         }
-        java.lang.reflect.Method fail = PlaybackController.class.getDeclaredMethod("releaseFailedVod",
-                MainActivity.class, MoviePlayer.class);
+        java.lang.reflect.Method fail =
+                PlaybackController.class.getDeclaredMethod(
+                        "releaseFailedVod", MainActivity.class, MoviePlayer.class);
         fail.setAccessible(true);
-        a.player = old; a.prepared = a.playing = true;
+        a.player = old;
+        a.prepared = a.playing = true;
         Cms.Episode original = a.activeEpisode = new Cms.Episode();
         try {
             fail.invoke(null, a, old);
-            check(old.releases == 1 && a.player == null && !a.prepared && !a.playing
-                    && a.activeEpisode == original, "Terminal VOD failure detaches decoder but preserves retry identity");
+            check(
+                    old.releases == 1
+                            && a.player == null
+                            && !a.prepared
+                            && !a.playing
+                            && a.activeEpisode == original,
+                    "Terminal VOD failure detaches decoder but preserves retry identity");
             a.player = next;
             fail.invoke(null, a, old);
-            check(a.player == next && next.releases == 0 && old.releases == 1,
+            check(
+                    a.player == next && next.releases == 0 && old.releases == 1,
                     "Stale failure does not release the replacement decoder");
-        } finally { playback.close(); }
+        } finally {
+            playback.close();
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -5464,30 +5567,49 @@ public final class TvPlaybackMultiSourceChecks {
         File syncDir = new File(tmpRoot, "synced-switches");
         ConfigLibrary library = new ConfigLibrary(syncDir);
         TvMultiSourceStore switches = new TvMultiSourceStore(syncDir);
-        String raw = "{\"sites\":[{\"key\":\"a\",\"type\":1,\"api\":\"https://fixture.invalid/api\"}]}";
-        ConfigLibrary.Entry first = library.remember(raw, "https://first.invalid/config", "A", "", 100L);
-        ConfigLibrary.Entry second = library.remember(raw, "https://second.invalid/config", "B", "", 200L);
+        String raw =
+                "{\"sites\":[{\"key\":\"a\",\"type\":1,\"api\":\"https://fixture.invalid/api\"}]}";
+        ConfigLibrary.Entry first =
+                library.remember(raw, "https://first.invalid/config", "A", "", 100L);
+        ConfigLibrary.Entry second =
+                library.remember(raw, "https://second.invalid/config", "B", "", 200L);
         switches.applySyncedSubscription(first, true, 100L);
         switches.applySyncedSubscription(second, false, 200L);
-        java.lang.reflect.Method export = CloudSyncDialog.class.getDeclaredMethod("subscriptionForSync",
-                TvMultiSourceStore.State.class, ConfigLibrary.Entry.class, String.class, String.class);
+        java.lang.reflect.Method export =
+                CloudSyncDialog.class.getDeclaredMethod(
+                        "subscriptionForSync",
+                        TvMultiSourceStore.State.class,
+                        ConfigLibrary.Entry.class,
+                        String.class,
+                        String.class);
         export.setAccessible(true);
         java.util.List<CloudSync.SubscriptionItem> payload = new java.util.ArrayList<>();
         for (ConfigLibrary.Entry entry : library.entries()) {
-            payload.add((CloudSync.SubscriptionItem) export.invoke(null, switches.readState(), entry, library.raw(entry), ""));
+            payload.add(
+                    (CloudSync.SubscriptionItem)
+                            export.invoke(
+                                    null, switches.readState(), entry, library.raw(entry), ""));
         }
         File peerDir = new File(tmpRoot, "synced-peer");
-        java.lang.reflect.Method receive = CloudSyncDialog.class.getDeclaredMethod("persistMergedSubscriptionsToLibrary",
-                File.class, java.util.List.class, String.class);
+        java.lang.reflect.Method receive =
+                CloudSyncDialog.class.getDeclaredMethod(
+                        "persistMergedSubscriptionsToLibrary",
+                        File.class,
+                        java.util.List.class,
+                        String.class);
         receive.setAccessible(true);
         receive.invoke(null, peerDir, payload, "{}");
         check(!first.id.equals(second.id), "legacy subscriptions retain distinct identities");
-        check(payload.size() == 2 && payload.get(0).enabled && !payload.get(1).enabled,
+        check(
+                payload.size() == 2 && payload.get(0).enabled && !payload.get(1).enabled,
                 "legacy fixture preserves independently enabled and disabled subscriptions");
-        check(!CloudSyncDialog.isSyncSubscriptionsEnabled(null),
+        check(
+                !CloudSyncDialog.isSyncSubscriptionsEnabled(null),
                 "website-owned subscriptions cannot be enabled through WebDAV sync");
         ConfigLibrary websiteLibrary = ConfigLibrary.forWebsiteClient(syncDir);
-        check(websiteLibrary.entries().isEmpty(), "website client cannot enumerate legacy subscriptions");
+        check(
+                websiteLibrary.entries().isEmpty(),
+                "website client cannot enumerate legacy subscriptions");
         try {
             websiteLibrary.remember(raw, "https://third.invalid/config", "C", "", 300L);
             throw new AssertionError("website client accepted a manual subscription");
@@ -5496,18 +5618,23 @@ public final class TvPlaybackMultiSourceChecks {
         }
         TvMultiSourceStore peer = new TvMultiSourceStore(peerDir);
         TvMultiSourceStore.State received = peer.readState();
-        check(received.findByLibraryEntryId(first.id) == null
+        check(
+                received.findByLibraryEntryId(first.id) == null
                         && received.findByLibraryEntryId(second.id) == null
                         && ConfigLibrary.forWebsiteClient(peerDir).entries().isEmpty(),
                 "legacy sync payload cannot restore enabled or disabled manual subscriptions");
         receive.invoke(null, peerDir, payload, "{}");
-        check(peer.readState().findByLibraryEntryId(first.id) == null
+        check(
+                peer.readState().findByLibraryEntryId(first.id) == null
                         && peer.readState().findByLibraryEntryId(second.id) == null,
                 "repeating legacy sync cannot restore manual subscriptions");
         java.util.List<ConfigLibrary.Entry> archived = library.entries();
-        check(archived.size() == 2 && archived.get(0).id.equals(first.id)
+        check(
+                archived.size() == 2
+                        && archived.get(0).id.equals(first.id)
                         && archived.get(1).id.equals(second.id)
-                        && library.raw(first).equals(raw) && library.raw(second).equals(raw),
+                        && library.raw(first).equals(raw)
+                        && library.raw(second).equals(raw),
                 "website-only policy preserves the distinct legacy archive and its order");
         testR7ReworkContracts();
         testNetdiskSharePages();

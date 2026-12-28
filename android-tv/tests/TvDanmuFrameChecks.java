@@ -12,8 +12,13 @@ public final class TvDanmuFrameChecks {
     private static int now, animations;
     private static boolean playing, dirty;
 
-    public static void invalidate() { dirty = true; }
-    public static void animation() { animations++; }
+    public static void invalidate() {
+        dirty = true;
+    }
+
+    public static void animation() {
+        animations++;
+    }
 
     public static boolean post(Runnable action, long delay) {
         queue.computeIfAbsent(now + (int) delay, k -> new ArrayList<>()).add(action);
@@ -54,25 +59,34 @@ public final class TvDanmuFrameChecks {
     }
 
     public static void main(String[] args) {
-        DanmakuView.Clock clock = new DanmakuView.Clock() {
-            public int position() { return now; }
-            public boolean playing() { return playing; }
-        };
+        DanmakuView.Clock clock =
+                new DanmakuView.Clock() {
+                    public int position() {
+                        return now;
+                    }
+
+                    public boolean playing() {
+                        return playing;
+                    }
+                };
         try (DanmakuView view = new DanmakuView(null, clock)) {
             view.layout(0, 0, 1920, 1080);
             view.dispatchAttachedToWindow();
-            view.setLegacyItems(Collections.singletonList(
-                    new DanmuProvider.DanmuItem("first", 0, 5, 0xffffff, "首条")));
+            view.setLegacyItems(
+                    Collections.singletonList(
+                            new DanmuProvider.DanmuItem("first", 0, 5, 0xffffff, "首条")));
             view.enabled(true);
             draw(view);
             until(view, 100);
             view.onSeekSettled(100);
             draw(view);
             until(view, 600);
-            System.out.printf("TV frames %s pausedDraws=%s pending=%d%n",
+            System.out.printf(
+                    "TV frames %s pausedDraws=%s pending=%d%n",
                     args.length == 0 ? "current" : args[0], draws, pending());
             if (args.length != 0) return;
-            check(draws.equals(Arrays.asList(0, 100, 250, 500)) && pending() == 1,
+            check(
+                    draws.equals(Arrays.asList(0, 100, 250, 500)) && pending() == 1,
                     "seek must not start a second paused chain");
             for (int i = 0; i < 100; i++) {
                 view.onSeekSettled(now);
@@ -99,8 +113,9 @@ public final class TvDanmuFrameChecks {
             check(pending() == 1, "reattach can schedule");
             view.clearAll();
             check(pending() == 0, "clear removes poll");
-            view.setLegacyItems(Collections.singletonList(
-                    new DanmuProvider.DanmuItem("second", 0, 5, 0xffffff, "换集")));
+            view.setLegacyItems(
+                    Collections.singletonList(
+                            new DanmuProvider.DanmuItem("second", 0, 5, 0xffffff, "换集")));
             view.invalidate();
             draw(view);
             check(pending() == 1, "new episode can schedule");

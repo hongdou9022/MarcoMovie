@@ -27,6 +27,7 @@ import java.util.concurrent.ThreadPoolExecutor;
  */
 final class ImageLoader {
     private static final PosterFailureCooldown PUBLIC_ART_MISSES = new PosterFailureCooldown();
+
     private static final class InFlightEntry {
         final int ticket;
         final java.util.List<ImageView> waiters = new java.util.ArrayList<>(2);
@@ -118,8 +119,11 @@ final class ImageLoader {
             final boolean isPrivateSite,
             final boolean allowSyncDiskHit,
             final BitmapCallback onBitmapReady) {
-        if (a == null || video == null || image == null || a.isTerminating() || a.artwork.isShutdown())
-            return;
+        if (a == null
+                || video == null
+                || image == null
+                || a.isTerminating()
+                || a.artwork.isShutdown()) return;
         final String rawAddress = normalizeArtworkAddress(video.poster);
         final String heroTag =
                 "hero-hd|" + rawAddress + "|" + (video.title == null ? "" : video.title);
@@ -349,7 +353,8 @@ final class ImageLoader {
             if (TmdbService.isConfigured(a)) {
                 found = queryTmdbHdPosterUrl(a, cleanTitle);
             }
-            // 2. Douban Rexxar / Subject Suggest -> upgraded l_ratio_poster (zero API key, 1080p+ official)
+            // 2. Douban Rexxar / Subject Suggest -> upgraded l_ratio_poster (zero API key, 1080p+
+            // official)
             if (found.isEmpty()) {
                 found = queryDoubanRexxarPosterUrl(cleanTitle, year);
             }
@@ -619,9 +624,7 @@ final class ImageLoader {
                     TitlePosterWaiter w = list.get(i);
                     MainActivity act = w.activityRef.get();
                     boolean deadAct =
-                            act == null
-                                    || act.isTerminating()
-                                    || (activityTerminating && act == a);
+                            act == null || act.isTerminating() || (activityTerminating && act == a);
                     if (deadAct || w.imageRef.get() == null) {
                         list.remove(i);
                     }
@@ -704,8 +707,11 @@ final class ImageLoader {
             final boolean compact,
             final int maxWidthPx,
             final int maxHeightPx) {
-        if (a == null || video == null || image == null || a.isTerminating() || a.artwork.isShutdown())
-            return;
+        if (a == null
+                || video == null
+                || image == null
+                || a.isTerminating()
+                || a.artwork.isShutdown()) return;
         String current = video.poster == null ? "" : video.poster.trim();
         if (Cms.isHttp(current) || current.startsWith("catpaw://")) {
             if (compact) {
@@ -716,7 +722,8 @@ final class ImageLoader {
             return;
         }
         final String cleanTitle =
-                SeasonParser.stripSeriesEditionSuffix(video.title == null ? "" : video.title).trim();
+                SeasonParser.stripSeriesEditionSuffix(video.title == null ? "" : video.title)
+                        .trim();
         if (cleanTitle.isEmpty()) {
             image.setImageDrawable(null);
             return;
@@ -741,7 +748,8 @@ final class ImageLoader {
         image.setImageDrawable(null);
         if (a.privateMode) return;
         final TitlePosterWaiter waiter =
-                new TitlePosterWaiter(a, video, image, pendingTag, compact, maxWidthPx, maxHeightPx);
+                new TitlePosterWaiter(
+                        a, video, image, pendingTag, compact, maxWidthPx, maxHeightPx);
         final boolean leader;
         synchronized (TITLE_POSTER_WAITERS) {
             java.util.List<TitlePosterWaiter> list = TITLE_POSTER_WAITERS.get(cacheKey);
@@ -764,7 +772,8 @@ final class ImageLoader {
                         try {
                             if (resolved == null || resolved.isEmpty()) {
                                 MainActivity leadAct = waiter.activityRef.get();
-                                // Prefer TMDB first when configured (fast & unthrottled via Global DoH)
+                                // Prefer TMDB first when configured (fast & unthrottled via Global
+                                // DoH)
                                 if (leadAct != null && TmdbService.isAllowedForArtwork(leadAct)) {
                                     resolved = queryTmdbHdPosterUrl(leadAct, cleanTitle);
                                     if ((resolved == null || resolved.isEmpty())
@@ -1268,10 +1277,12 @@ final class ImageLoader {
             if (cached != null) return cached;
             String missKey = null;
             if (!a.privateMode && source.headers.isEmpty()) {
-                // URLs can contain signed query parameters: keep only a digest in this bounded cache.
+                // URLs can contain signed query parameters: keep only a digest in this bounded
+                // cache.
                 missKey = CloudTvSession.get(a).generation() + ":" + LibraryWire.label(candidate);
             }
-            if (PUBLIC_ART_MISSES.cooling(missKey, android.os.SystemClock.elapsedRealtime())) continue;
+            if (PUBLIC_ART_MISSES.cooling(missKey, android.os.SystemClock.elapsedRealtime()))
+                continue;
             if (candidate.contains("image.tmdb.org/")) {
                 byte[] dohBytes =
                         TmdbService.fetchImageBytesWithDoh(
@@ -1558,8 +1569,7 @@ final class ImageLoader {
                     veilColor = Color.argb(veilAlpha, 0, 0, 0);
                 } else {
                     MobileTheme.Palette p = a.mobilePalette();
-                    veilColor =
-                            MobileTheme.withAlpha(p.isDark ? 0x0A0B0E : p.bgCanvas, veilAlpha);
+                    veilColor = MobileTheme.withAlpha(p.isDark ? 0x0A0B0E : p.bgCanvas, veilAlpha);
                 }
                 canvas.drawColor(veilColor);
             }

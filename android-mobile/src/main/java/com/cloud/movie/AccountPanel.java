@@ -223,8 +223,11 @@ final class AccountPanel {
         } else if (accountLabel.contains("优汐")
                 || accountLabel.toUpperCase(Locale.ROOT).contains("UC")) {
             String compact = accountLabel.toUpperCase(Locale.ROOT).replaceAll("[\\s_-]", "");
-            if (compact.contains("UCTV") || compact.contains("UCTOKEN") || compact.contains("优汐TV")
-                    || compact.contains("多端加速") || compact.contains("双端加速")) return null;
+            if (compact.contains("UCTV")
+                    || compact.contains("UCTOKEN")
+                    || compact.contains("优汐TV")
+                    || compact.contains("多端加速")
+                    || compact.contains("双端加速")) return null;
             key = "uc";
         } else if (accountLabel.contains("嘟嘟") || accountLabel.contains("百度")) {
             key = "baidu";
@@ -291,8 +294,10 @@ final class AccountPanel {
 
     // A personal website login does not authorize any third-party player by itself.
     static boolean isDriveReadyForLine(MainActivity a, Cms.Site site, String drive) {
-        if (a == null || drive == null || drive.isEmpty() || NetdiskStore.DRIVE_UC_TV.equals(drive)) return false;
-        if (MobileWebsiteDriveAccess.managed(a, drive)) return MobileWebsiteDriveAccess.allowed(a, site, drive);
+        if (a == null || drive == null || drive.isEmpty() || NetdiskStore.DRIVE_UC_TV.equals(drive))
+            return false;
+        if (MobileWebsiteDriveAccess.managed(a, drive))
+            return MobileWebsiteDriveAccess.allowed(a, site, drive);
         return isDriveLoggedIn(a, drive);
     }
 
@@ -335,7 +340,8 @@ final class AccountPanel {
                 || BiliPlayback.hasSessionMarker(NetdiskCookieSync.readTextFile(file, 16384));
     }
 
-    private static boolean hasNonEmptyCookieFile(MainActivity a, String driveKey, long loggedOutAt) {
+    private static boolean hasNonEmptyCookieFile(
+            MainActivity a, String driveKey, long loggedOutAt) {
         try {
             File[] roots = {
                 a.getCacheDir(),
@@ -355,7 +361,13 @@ final class AccountPanel {
                 case "uc":
                     names =
                             new String[] {
-                                "uc.txt", ".uc", "uc_cookie.txt", "uc_cookie", "ucck.txt", "ucpan.txt", "uccookie.txt"
+                                "uc.txt",
+                                ".uc",
+                                "uc_cookie.txt",
+                                "uc_cookie",
+                                "ucck.txt",
+                                "ucpan.txt",
+                                "uccookie.txt"
                             };
                     break;
                 case "baidu":
@@ -757,18 +769,27 @@ final class AccountPanel {
         row.addView(switchBtn, sLp);
         banner.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView hint = a.text("网站已配置的网盘在此只读，其他网盘仍可本机授权。网站凭证仅供当前账号使用，需单独授权给兼容插件。", 11.5f, p.textSecondary);
+        TextView hint =
+                a.text("网站已配置的网盘在此只读，其他网盘仍可本机授权。网站凭证仅供当前账号使用，需单独授权给兼容插件。", 11.5f, p.textSecondary);
         hint.setLineSpacing(a.dp(2), 1f);
         hint.setPadding(0, a.dp(6), 0, a.dp(10));
         banner.addView(hint, new LinearLayout.LayoutParams(-1, -2));
 
         if (!a.privateMode) {
             boolean signed = !CloudTvSession.get(a).username().isEmpty();
-            View refresh = buildIosCapsuleButton(a, ICON_REFRESH, signed ? "刷新网站网盘设置" : "登录网站同步网盘",
-                    false, false, () -> {
-                        if (signed) CloudTvMobilePanel.refreshSetting(a, CloudTvMobilePanel.Setting.DRIVES, null);
-                        else CloudTvMobilePanel.show(a);
-                    });
+            View refresh =
+                    buildIosCapsuleButton(
+                            a,
+                            ICON_REFRESH,
+                            signed ? "刷新网站网盘设置" : "登录网站同步网盘",
+                            false,
+                            false,
+                            () -> {
+                                if (signed)
+                                    CloudTvMobilePanel.refreshSetting(
+                                            a, CloudTvMobilePanel.Setting.DRIVES, null);
+                                else CloudTvMobilePanel.show(a);
+                            });
             banner.addView(refresh, new LinearLayout.LayoutParams(-1, a.dp(36)));
             a.gap(banner, 8);
         }
@@ -777,15 +798,14 @@ final class AccountPanel {
         for (String drive : local.keySet()) {
             if (!MobileWebsiteDriveAccess.managed(a, drive)) readyCount++;
         }
-        boolean ucTvReady = local.containsKey("uc")
-                && !MobileWebsiteDriveAccess.managed(a, "uc")
-                && !MobileWebsiteDriveAccess.managed(a, "uc_tv") && NetdiskStore.hasUcTvCredential(a);
+        boolean ucTvReady =
+                local.containsKey("uc")
+                        && !MobileWebsiteDriveAccess.managed(a, "uc")
+                        && !MobileWebsiteDriveAccess.managed(a, "uc_tv")
+                        && NetdiskStore.hasUcTvCredential(a);
         String syncLabel =
                 readyCount > 0
-                        ? ("同步本机账号到订阅源· "
-                                + readyCount
-                                + " 盘就绪"
-                                + (ucTvReady ? " + UC多端加速" : ""))
+                        ? ("同步本机账号到订阅源· " + readyCount + " 盘就绪" + (ucTvReady ? " + UC多端加速" : ""))
                         : "同步本机账号到订阅源";
         final LinearLayout syncAllBtn = a.row();
         syncAllBtn.setTag("netdisk-sync-all-sources");
@@ -828,8 +848,7 @@ final class AccountPanel {
                                     syncTv.setText(syncLabel);
                                     a.toast("账号已保存在本机，导入片源后可再同步");
                                 } else {
-                                    syncTv.setText(
-                                            "同步本机账号到订阅源· " + report.driveCount + " 盘就绪");
+                                    syncTv.setText("同步本机账号到订阅源· " + report.driveCount + " 盘就绪");
                                     String msg =
                                             "已同步 "
                                                     + report.driveCount
@@ -908,8 +927,10 @@ final class AccountPanel {
         final MobileTheme.Palette p = MobileTheme.of(a);
         final boolean isUc = NetdiskStore.DRIVE_UC.equals(drive.key);
         final boolean managed = MobileWebsiteDriveAccess.managed(a, drive.key);
-        final boolean managedTv = isUc && MobileWebsiteDriveAccess.managed(a, NetdiskStore.DRIVE_UC_TV);
-        final boolean ucWebLogged = isUc && (managed || NetdiskStore.isLoggedIn(a, NetdiskStore.DRIVE_UC));
+        final boolean managedTv =
+                isUc && MobileWebsiteDriveAccess.managed(a, NetdiskStore.DRIVE_UC_TV);
+        final boolean ucWebLogged =
+                isUc && (managed || NetdiskStore.isLoggedIn(a, NetdiskStore.DRIVE_UC));
         final boolean ucTvLogged = isUc && (managedTv || NetdiskStore.hasUcTvCredential(a));
         final boolean loggedIn = isDriveLoggedIn(a, drive.key);
         final boolean core = NetdiskCookieSync.isCoreDrive(drive.key);
@@ -1070,22 +1091,43 @@ final class AccountPanel {
         if (managed) {
             LinearLayout actions = a.row();
             if (core) {
-                View files = buildIosCapsuleButton(a, ICON_CLOUD, "我的文件", true, false,
-                        () -> PersonalNetdiskBrowser.openDriveFiles(a, drive.key));
+                View files =
+                        buildIosCapsuleButton(
+                                a,
+                                ICON_CLOUD,
+                                "我的文件",
+                                true,
+                                false,
+                                () -> PersonalNetdiskBrowser.openDriveFiles(a, drive.key));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, a.dp(36), 1f);
                 lp.rightMargin = a.dp(8);
                 actions.addView(files, lp);
             }
-            View grant = buildIosCapsuleButton(a, ICON_PENCIL, "线路授权", false, false,
-                    () -> MobileWebsiteDriveAccess.chooseSite(a, drive.key));
+            View grant =
+                    buildIosCapsuleButton(
+                            a,
+                            ICON_PENCIL,
+                            "线路授权",
+                            false,
+                            false,
+                            () -> MobileWebsiteDriveAccess.chooseSite(a, drive.key));
             actions.addView(grant, new LinearLayout.LayoutParams(0, a.dp(36), 1f));
             tile.addView(actions, new LinearLayout.LayoutParams(-1, -2));
             if (isUc && !managedTv) {
                 a.gap(tile, 8);
-                tile.addView(buildIosCapsuleButton(a, ICON_QR,
-                        ucTvLogged ? "重扫本机 TV 加速码" : "本机授权 UC TV 加速", false, false,
-                        () -> PersonalNetdiskBrowser.showQrLoginSheet(a, NetdiskStore.DRIVE_UC_TV,
-                                AccountPanel::refreshActivePage)), new LinearLayout.LayoutParams(-1, a.dp(36)));
+                tile.addView(
+                        buildIosCapsuleButton(
+                                a,
+                                ICON_QR,
+                                ucTvLogged ? "重扫本机 TV 加速码" : "本机授权 UC TV 加速",
+                                false,
+                                false,
+                                () ->
+                                        PersonalNetdiskBrowser.showQrLoginSheet(
+                                                a,
+                                                NetdiskStore.DRIVE_UC_TV,
+                                                AccountPanel::refreshActivePage)),
+                        new LinearLayout.LayoutParams(-1, a.dp(36)));
             }
             return tile;
         }
@@ -1126,7 +1168,8 @@ final class AccountPanel {
                                             true,
                                             AccountPanel::refreshActivePage));
             tvScanBtn.setTag("netdisk-uc-tv-qr");
-            if (!managedTv) ucQrRow.addView(tvScanBtn, new LinearLayout.LayoutParams(0, a.dp(36), 1f));
+            if (!managedTv)
+                ucQrRow.addView(tvScanBtn, new LinearLayout.LayoutParams(0, a.dp(36), 1f));
             tile.addView(ucQrRow, new LinearLayout.LayoutParams(-1, -2));
 
             // UC Row 2: My Files (when web logged in) + Manual Credential Config
@@ -1643,7 +1686,9 @@ final class AccountPanel {
                                         ICON_CLOUD,
                                         ok ? p.success : p.textSecondary,
                                         d.tvAlias,
-                                        MobileWebsiteDriveAccess.managed(a, d.key) ? "网站管理 · 线路授权" : ok ? "已配置 · 点击编辑或同步" : "未配置",
+                                        MobileWebsiteDriveAccess.managed(a, d.key)
+                                                ? "网站管理 · 线路授权"
+                                                : ok ? "已配置 · 点击编辑或同步" : "未配置",
                                         () -> {
                                             if (handleRef[0] != null) handleRef[0].dismiss();
                                             showMobileExtendedDriveSheet(a, d, targetSite);

@@ -478,10 +478,7 @@ final class CrashReportStore {
                 if (filesDir == null) return;
                 CrashReport base = createBaseReport(activity, KIND_NATIVE);
                 collectPreApi30Breadcrumb(
-                        filesDir,
-                        android.os.Process.myPid(),
-                        System.currentTimeMillis(),
-                        base);
+                        filesDir, android.os.Process.myPid(), System.currentTimeMillis(), base);
             }
         } catch (Throwable ignored) {
         }
@@ -507,8 +504,16 @@ final class CrashReportStore {
             int versionCode,
             String versionName) {
         updatePreApi30PhaseBreadcrumb(
-                filesDir, phase, currentPid, nowMs, engine, decoder, output, versionCode,
-                versionName, null);
+                filesDir,
+                phase,
+                currentPid,
+                nowMs,
+                engine,
+                decoder,
+                output,
+                versionCode,
+                versionName,
+                null);
     }
 
     static synchronized void updatePreApi30PhaseBreadcrumb(
@@ -640,7 +645,8 @@ final class CrashReportStore {
         template.screen = "上次播放启动阶段进程异常终止";
         template.playbackSnapshot =
                 "engine=" + engine + ", decoder=" + decoder + ", output=" + output;
-        String stateDesc = describeExitState(encodeExitState(ExitPhase.PLAYER_OPENING, engine, decoder));
+        String stateDesc =
+                describeExitState(encodeExitState(ExitPhase.PLAYER_OPENING, engine, decoder));
         template.summary =
                 "播放启动阶段异常终止 (API "
                         + template.sdkInt
@@ -666,7 +672,13 @@ final class CrashReportStore {
         return true;
     }
 
-    enum ExitPhase { STARTUP, PLAYER_OPENING, PLAYER_PREPARED, PLAYER_RELEASE, HOME_READY }
+    enum ExitPhase {
+        STARTUP,
+        PLAYER_OPENING,
+        PLAYER_PREPARED,
+        PLAYER_RELEASE,
+        HOME_READY
+    }
 
     private static final java.util.concurrent.atomic.AtomicInteger exitStateSerial =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -680,7 +692,10 @@ final class CrashReportStore {
 
     static void notePlayerState(MainActivity activity, ExitPhase phase) {
         if (activity == null || activity.prefs == null) return;
-        noteExitState(activity, phase, activity.prefs.getInt(Prefs.PLAYER_ENGINE, 0),
+        noteExitState(
+                activity,
+                phase,
+                activity.prefs.getInt(Prefs.PLAYER_ENGINE, 0),
                 activity.prefs.getInt(Prefs.DECODER_MODE, 0));
     }
 
@@ -698,7 +713,8 @@ final class CrashReportStore {
             final int output =
                     activity.prefs != null ? activity.prefs.getInt(Prefs.VIDEO_OUTPUT, 0) : 0;
             final ExitPhase effectivePhase = isPrivate ? ExitPhase.HOME_READY : phase;
-            // A retained mini-player or cast session can finish init after onStop cleared its marker.
+            // A retained mini-player or cast session can finish init after onStop cleared its
+            // marker.
             // Sample foreground on the caller thread, before queuing the disk write.
             if (effectivePhase == ExitPhase.PLAYER_OPENING && !activity.foreground) return;
             final Context appContext = activity.getApplicationContext();
@@ -744,9 +760,11 @@ final class CrashReportStore {
         }
         final byte[] state = activity.privateMode ? null : encodeExitState(phase, engine, decoder);
         final int serial = exitStateSerial.incrementAndGet();
-        EXIT_STATE_POOL.execute(() -> {
-            if (serial == exitStateSerial.get()) Api30ExitReasonHelper.updateState(activity, state, serial);
-        });
+        EXIT_STATE_POOL.execute(
+                () -> {
+                    if (serial == exitStateSerial.get())
+                        Api30ExitReasonHelper.updateState(activity, state, serial);
+                });
     }
 
     private static CrashReport createMinimalBaseReport(
@@ -776,14 +794,24 @@ final class CrashReportStore {
     }
 
     static byte[] encodeExitState(ExitPhase phase, int engine, int decoder) {
-        return new byte[] {'M', 'M', 1, (byte) phase.ordinal(),
-                (byte) (engine >= 0 && engine <= 3 ? engine : -1),
-                (byte) (decoder >= 0 && decoder <= 2 ? decoder : -1)};
+        return new byte[] {
+            'M',
+            'M',
+            1,
+            (byte) phase.ordinal(),
+            (byte) (engine >= 0 && engine <= 3 ? engine : -1),
+            (byte) (decoder >= 0 && decoder <= 2 ? decoder : -1)
+        };
     }
 
     static String describeExitState(byte[] state) {
-        if (state == null || state.length != 6 || state[0] != 'M' || state[1] != 'M'
-                || state[2] != 1 || state[3] < 0 || state[3] >= ExitPhase.values().length) return "";
+        if (state == null
+                || state.length != 6
+                || state[0] != 'M'
+                || state[1] != 'M'
+                || state[2] != 1
+                || state[3] < 0
+                || state[3] >= ExitPhase.values().length) return "";
         String[] engines = {"Exo", "System", "IJK", "MPV"};
         String[] decoders = {"Auto", "Hardware", "Software preferred"};
         StringBuilder out = new StringBuilder(ExitPhase.values()[state[3]].name());
@@ -829,7 +857,8 @@ final class CrashReportStore {
         static synchronized void updateState(Context context, byte[] state, int serial) {
             if (serial != exitStateSerial.get() || Arrays.equals(writtenState, state)) return;
             try {
-                ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                ActivityManager am =
+                        (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
                 if (am != null) {
                     am.setProcessStateSummary(state);
                     writtenState = state;
@@ -909,12 +938,14 @@ final class CrashReportStore {
                     } catch (Exception unavailable) {
                         // Some television firmware supplies an exit reason without a trace.
                     }
-                    r.stackTrace += frames.isEmpty()
-                            ? "\nMain thread: no Java frames available from Android"
-                            : "\nMain thread:" + frames;
+                    r.stackTrace +=
+                            frames.isEmpty()
+                                    ? "\nMain thread: no Java frames available from Android"
+                                    : "\nMain thread:" + frames;
                 }
-                r.fingerprint = computeFingerprint(
-                        kind, "reason_" + reason + "_sig_" + info.getStatus(), frames);
+                r.fingerprint =
+                        computeFingerprint(
+                                kind, "reason_" + reason + "_sig_" + info.getStatus(), frames);
                 saveReport(filesDir, r);
                 existing.add(r);
             }
