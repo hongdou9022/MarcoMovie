@@ -384,7 +384,7 @@ final class V16SourceHeroKuaiyingHudAndDolbyTests: XCTestCase {
                         "sites": [
                             [
                                 "key": "wogg_main",
-                                "name": "玩偶主力",
+                                "name": "猫爪主力",
                                 "type": 4,
                                 "api": "\(activeBase)/\(bundleHash)/api/spider/wogg/1",
                                 "searchable": 1,
@@ -468,7 +468,7 @@ final class V16SourceHeroKuaiyingHudAndDolbyTests: XCTestCase {
             storage: storage
         )
         XCTAssertEqual(fetched.config.sites.count, 2)
-        let woggSite = try XCTUnwrap(fetched.config.sites.first { $0.name == "玩偶主力" })
+        let woggSite = try XCTUnwrap(fetched.config.sites.first { $0.name == "猫爪主力" })
         XCTAssertEqual(woggSite.key, "paw_wogg_main", "Installed CatPaw site keys must have paw_ prefix")
         XCTAssertEqual(woggSite.type, 4)
         XCTAssertEqual(woggSite.api, "catpaw://\(bundleHash)/api/spider/wogg/1")

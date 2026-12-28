@@ -3644,11 +3644,11 @@ public final class DanmuService: @unchecked Sendable {
     private static func extractJsonCommentList(from root: Any) -> [Any]? {
         if let arr = root as? [Any] { return arr }
         guard let map = root as? [String: Any] else { return nil }
-        for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage"] {
+        for key in ["comments", "danmuku", "danmaku", "danmu", "data", "list", "items", "barrage", "barrage_list", "elems"] {
             if let arr = map[key] as? [Any] { return arr }
         }
         if let inner = map["data"] as? [String: Any] {
-            for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage"] {
+            for key in ["comments", "danmuku", "danmaku", "danmu", "list", "items", "barrage", "barrage_list", "elems"] {
                 if let arr = inner[key] as? [Any] { return arr }
             }
         }

@@ -2,11 +2,15 @@ import XCTest
 @testable import MarcoIOSCore
 
 final class CloudTVLibraryTests: XCTestCase {
+    private struct MissingEditError: Error {}
     private let site = "sub::cloudtv-managed:a::ct_one"
     private func play(_ episode: String = "第02集", _ position: Int = 18000) throws -> CloudTVEdit {
         let item = WatchHistoryItem(site:site, id:"42", title:"示例", episode:episode,
                                     position:position, duration:100000)
-        return try XCTUnwrap(CloudTVEdit.make(.play, site:site, vod:"42", title:item.title, owner:"a", item:item))
+        guard let edit = CloudTVEdit.make(.play, site:site, vod:"42", title:item.title, owner:"a", item:item) else {
+            throw MissingEditError()
+        }
+        return edit
     }
 
     func testDatesSpecialsAndExplicitSourceCoordinates() throws {
