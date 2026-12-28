@@ -1209,21 +1209,12 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
     text = _patch_replace_once(text, sync_pan_anchor, sync_pan_replacement, "host.cjs syncPanConfigToState 11-drive")
 
     # 4b. Main thread: extend standard media proxy route whitelist for /imageProxy and /lrcproxy
+    # Keep the shared host’s Unicode spider matching and segment validation intact.
     std_proxy_anchor = r"""  function isStandardProxyPath(pathname) {
-    const m = /^\/(?:api\/)?proxy(?:\/(.*))?$/.exec(pathname);
-    if (m) return m[1] === undefined || isSafeProxyTail(m[1]);
-    const apiSpider = /^\/api\/spider\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/proxy(?:\/(.*))?$/.exec(pathname);
-    if (!apiSpider || apiSpider[1] === '.' || apiSpider[1] === '..' || apiSpider[2] === '.' || apiSpider[2] === '..') return false;
-    return apiSpider[3] === undefined || isSafeProxyTail(apiSpider[3]);
-  }"""
+    const m = /^\/(?:api\/)?proxy(?:\/(.*))?$/.exec(pathname);"""
     std_proxy_replacement = r"""  function isStandardProxyPath(pathname) {
     if (isAdminOrInternalPath(pathname)) return false;
-    const m = /^\/(?:api\/)?(?:proxy|imageProxy|lrcproxy)(?:\/(.*))?$/.exec(pathname);
-    if (m) return m[1] === undefined || isSafeProxyTail(m[1]);
-    const apiSpider = /^\/api\/spider\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/proxy(?:\/(.*))?$/.exec(pathname);
-    if (!apiSpider || apiSpider[1] === '.' || apiSpider[1] === '..' || apiSpider[2] === '.' || apiSpider[2] === '..') return false;
-    return apiSpider[3] === undefined || isSafeProxyTail(apiSpider[3]);
-  }"""
+    const m = /^\/(?:api\/)?(?:proxy|imageProxy|lrcproxy)(?:\/(.*))?$/.exec(pathname);"""
     text = _patch_replace_once(
         text,
         std_proxy_anchor,
@@ -1290,78 +1281,24 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
     text = _patch_replace_once(text, whitelist_anchor, whitelist_replacement, "host.cjs direct endpoint whitelist")
 
     # 6b. Main thread: enhance GET /t4 fallback (/config & /full-config) to aggregate video/pan/music/sites
-    t4_fallback_anchor = r"""          if (t4Resp.status === 404) {
-            let cfgResp = await requestBackend(backend, 'GET', '/config');
-            if (cfgResp.status !== 200) cfgResp = await requestBackend(backend, 'GET', '/full-config');
-            if (cfgResp.status === 200) {
-              const cfg = JSON.parse(cfgResp.text);
-              const rawSites = Array.isArray(cfg?.video?.sites)
-                ? cfg.video.sites
-                : (Array.isArray(cfg?.sites) ? cfg.sites : null);
-              if (rawSites) {
-                const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
-                const sites = rawSites
-                  .filter(s => s && typeof s === 'object' && typeof s.api === 'string' && s.api.startsWith('/spider/') && !skipKeys.has(s.key))
-                  .map(s => {
-                    const isDouban = s.key === 'nodejs_douban' || /\/douban\//i.test(s.api);
-                    return {
-                      ...s,
-                      type: 4,
-                      searchable: isDouban ? 0 : (s.searchable ?? 1),
-                      quickSearch: isDouban ? 0 : (s.quickSearch ?? 1),
-                      api: `${publicBase}/api${s.api}`,
-                    };
-                  });
-                if (sites.length > 0 && !res.destroyed) {
-                  return respond(res, 200, { sites });
-                }
-              }
-            }
-          }"""
-    t4_fallback_replacement = r"""          if (t4Resp.status === 404) {
-            const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
-            const extractT4Sites = (cfgText) => {
-              const cfg = JSON.parse(cfgText);
-              const rawSites = collectConfigSites(cfg);
-              const seen = new Set();
-              const out = [];
-              for (const s of rawSites) {
-                if (!s || typeof s !== 'object' || typeof s.api !== 'string' || !s.api.startsWith('/spider/') || skipKeys.has(s.key)) {
-                  continue;
-                }
-                const dedupId = (typeof s.key === 'string' && s.key.trim()) ? s.key.trim() : s.api.trim();
-                if (seen.has(dedupId)) continue;
-                seen.add(dedupId);
-                const isDouban = s.key === 'nodejs_douban' || /\/douban\//i.test(s.api);
-                out.push({
-                  ...s,
-                  type: 4,
-                  searchable: isDouban ? 0 : (s.searchable ?? 1),
-                  quickSearch: isDouban ? 0 : (s.quickSearch ?? 1),
-                  api: `${publicBase}/api${s.api}`,
-                });
-              }
-              return out;
-            };
-            let sites = [];
-            for (const cfgPath of ['/config', '/full-config']) {
-              const cfgResp = await requestBackend(backend, 'GET', cfgPath);
-              if (cfgResp.status === 200) {
-                try {
-                  sites = extractT4Sites(cfgResp.text);
-                } catch (_) {}
-                if (sites.length > 0) break;
-              }
-            }
-            if (sites.length > 0 && !res.destroyed) {
-              return respond(res, 200, { sites });
-            }
-          }"""
+    # Keep the shared host's empty-T4 fallback, encoded API and extra fields.
     text = _patch_replace_once(
         text,
-        t4_fallback_anchor,
-        t4_fallback_replacement,
+        """              const rawSites = Array.isArray(cfg?.video?.sites)
+                ? cfg.video.sites
+                : (Array.isArray(cfg?.sites) ? cfg.sites : null);""",
+        """              const rawSites = collectConfigSites(cfg);
+              const seen = new Set();""",
         "host.cjs /t4 multi-category config aggregation",
+    )
+    text = _patch_replace_once(
+        text,
+        "                if (!encodedApi) continue;",
+        """                if (!encodedApi) continue;
+                const dedupId = (typeof s.key === 'string' && s.key.trim()) ? s.key.trim() : s.api.trim();
+                if (seen.has(dedupId)) continue;
+                seen.add(dedupId);""",
+        "host.cjs /t4 deduplicate validated sites",
     )
 
     # 7. Main thread: replace 3-drive loop in GET /api/spider/... with 11-drive syncInstancePanIfNeeded

@@ -1852,17 +1852,20 @@ async function start(cfg = DEFAULT_CFG) {
   const server = global.catServerFactory((req, res) => {
     const u = new URL('http://127.0.0.1' + req.url);
     if (req.method === 'GET' && u.pathname === '/t4') {
-      res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'no_t4' }));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ sites: [] }));
       return;
     }
     if (req.method === 'GET' && u.pathname === '/config') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({
+        parses: [{ name: 'fixture' }],
         video: {
+          danmuApi: 'fixture-danmu',
           sites: [
             { key: 'nodejs_douban', name: 'Douban', api: '/spider/douban/0' },
             { key: 'vod_main', name: 'MainVod', api: '/spider/vod_main/0' },
+            { key: '中文站', name: '中文站', api: '/spider/中文站/0' },
             { key: 'nodejs_baseset', name: 'BaseSet', api: '/spider/baseset/0' },
             { key: 'non_spider', name: 'NonSpider', api: '/website' },
             { key: 'cfg_probe', name: 'CfgProbe', api: '/spider/cfg_probe/0', ext: { activeCfg, startArgCount, startArgType } }
@@ -1995,10 +1998,14 @@ module.exports = { start };
     const keysA = t4JsonA.sites.map(s => s.key || s.name);
     assert.deepEqual(
       keysA,
-      ['nodejs_douban', 'vod_main', 'cfg_probe', 'pan_quark', 'music_lrc', 'KeylessFirst'],
+      ['nodejs_douban', 'vod_main', '中文站', 'cfg_probe', 'pan_quark', 'music_lrc', 'KeylessFirst'],
       'Sites must preserve video->pan->music order, deduplicate key/api, and strip admin/non-spider entries'
     );
 
+    assert.equal(t4JsonA.sites.find(s => s.key === '中文站').api,
+      publicBaseA + '/api/spider/' + encodeURIComponent('中文站') + '/0');
+    assert.equal(t4JsonA.danmuApi, 'fixture-danmu');
+    assert.equal(t4JsonA.parses[0].name, 'fixture');
     const doubanSite = t4JsonA.sites.find(s => s.key === 'nodejs_douban');
     assert.equal(doubanSite.type, 4);
     assert.equal(doubanSite.searchable, 0);
@@ -2148,7 +2155,7 @@ module.exports = { start };
         self.assertTrue(res["ok"])
         self.assertEqual(
             res["testASites"],
-            ["nodejs_douban", "vod_main", "cfg_probe", "pan_quark", "music_lrc", "KeylessFirst"],
+            ["nodejs_douban", "vod_main", "中文站", "cfg_probe", "pan_quark", "music_lrc", "KeylessFirst"],
         )
         self.assertEqual(res["testBFlag"], "from_companion")
         self.assertEqual(res["testCKeys"], ["fc_video", "fc_pan", "fc_music", "fc_top"])
