@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'models.dart';
 
 import 'catpaw_host.dart';
@@ -12,6 +13,31 @@ String searchSourceNotice(Object error) {
     }
     if (error.code == 'drpy_source_unavailable') {
       return '原站连接失败，当前片源暂时不可用';
+    }
+    if (Platform.isWindows) {
+      switch (error.code) {
+        case 'drpy_crypto_invalid':
+          return '此片源的加密协议暂不兼容，请更换片源';
+        case 'drpy_source_response':
+          return '无法识别片源返回的响应，请更换片源';
+        case 'drpy_http_timeout':
+        case 'drpy_execution_timeout':
+          return '片源请求超时，请稍后重试';
+        case 'drpy_http_connection_failed':
+          return '无法连接片源服务器，请稍后重试';
+      }
+    }
+  }
+  if (Platform.isWindows && error is GuardBootstrapException) {
+    switch (error.code) {
+      case 'guard_artifact_unsupported':
+        return 'Windows 暂不支持此插件版本，请更换片源';
+      case 'guard_artifact_integrity':
+        return '插件文件校验失败，请刷新片源目录后重试';
+      case 'guard_artifact_invalid':
+        return '无法识别插件文件，请刷新片源目录后重试';
+      case 'bootstrap_timeout':
+        return '插件解析超时，请稍后重试';
     }
   }
   if (error is TimeoutException) return '请求超时，请稍后重试';

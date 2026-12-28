@@ -115,6 +115,8 @@ class CmsClient {
     }
   }
   final http.Client? _http;
+  @visibleForTesting
+  Directory? debugPluginCacheDirectory;
   final Duration timeout;
   final CatPawHost _scriptHost;
   final PythonSourceHost _pythonHost;
@@ -122,8 +124,17 @@ class CmsClient {
   final Expando<Future<String>> _t4Extensions = Expando<Future<String>>();
   late final DrpySource _drpy = DrpySource(host: _scriptHost,
       read: (url, headers) => _getText(url, headers: headers));
-  late final GuardSource _guard = GuardSource(host: _scriptHost, drpy: _drpy,
-      read: _getPluginArtifactBytes);
+  late final GuardSource _guard = Platform.isWindows
+      ? GuardSource.withArtifactReader(
+          host: _scriptHost,
+          drpy: _drpy,
+          read: (url, headers, expected, cancel) => runZoned(
+                () => _getPluginArtifact(url, headers,
+                    guard: true, expectedMd5: expected),
+                zoneValues: {_cancelKey: cancel, _lifetimeCancelKey: null},
+              ))
+      : GuardSource(
+          host: _scriptHost, drpy: _drpy, read: _getPluginArtifactBytes);
   late final WoggSource _wogg = WoggSource(
       read: (url, headers) => _getText(url, headers: headers),
       readBytes: _getPluginArtifactBytes,
@@ -134,21 +145,33 @@ class CmsClient {
   Future<Uint8List> _getPluginArtifactBytes(
     String url,
     Map<String, String> headers,
-  ) async {
-    if (_http != null ||
-        kIsWeb ||
-        Platform.environment.containsKey('FLUTTER_TEST')) {
-      return _getBytes(
-        url,
-        headers: headers,
-        byteLimit: GuardSource.maxArtifactBytes,
-      );
+  ) async =>
+      (await _getPluginArtifact(url, headers)).bytes;
+
+  Future<GuardArtifact> _getPluginArtifact(
+    String url,
+    Map<String, String> headers, {
+    bool guard = false,
+    String? expectedMd5,
+  }) async {
+    Future<Uint8List> download() => _getBytes(
+          url,
+          headers: headers,
+          byteLimit: GuardSource.maxArtifactBytes,
+          requireFullArtifact: guard,
+        );
+    if (debugPluginCacheDirectory == null &&
+        (_http != null ||
+            kIsWeb ||
+            Platform.environment.containsKey('FLUTTER_TEST'))) {
+      return GuardArtifact(await download());
     }
-    File? cacheFile;
-    File? metaFile;
+    final File cacheFile;
+    final File metaFile;
     try {
-      final support = await getApplicationSupportDirectory();
-      final dir = Directory('${support.path}/plugin_jar_cache');
+      final dir = debugPluginCacheDirectory ??
+          Directory(
+              '${(await getApplicationSupportDirectory()).path}/plugin_jar_cache');
       await dir.create(recursive: true);
       final sortedHeaders = headers.entries.toList()
         ..sort((a, b) => a.key.compareTo(b.key));
@@ -157,100 +180,104 @@ class CmsClient {
             utf8.encode(
               jsonEncode([
                 url,
-                [for (final e in sortedHeaders) [e.key, e.value]],
+                [
+                  for (final e in sortedHeaders) [e.key, e.value]
+                ],
               ]),
             ),
           )
           .toString();
       cacheFile = File('${dir.path}/$cacheKey.jar');
       metaFile = File('${dir.path}/$cacheKey.json');
-      if (await cacheFile.exists() && await metaFile.exists()) {
-        final len = await cacheFile.length();
-        if (len > 0 && len <= GuardSource.maxArtifactBytes) {
-          final meta = jsonDecode(await metaFile.readAsString());
-          if (meta is Map &&
-              meta['sha256'] is String &&
-              meta['ts'] is int &&
-              DateTime.now().millisecondsSinceEpoch - (meta['ts'] as int) <=
-                  24 * 3600 * 1000) {
-            final diskBytes = await cacheFile.readAsBytes();
-            if (sha256.convert(diskBytes).toString() == meta['sha256']) {
-              return diskBytes;
-            }
-          }
-        }
-      }
     } catch (_) {
-      cacheFile = null;
-      metaFile = null;
+      return GuardArtifact(await download());
     }
+
+    Future<Uint8List?> cached({required bool stale}) async {
+      try {
+        if (!await cacheFile.exists() || !await metaFile.exists()) return null;
+        final len = await cacheFile.length();
+        if (len <= 0 || len > GuardSource.maxArtifactBytes) return null;
+        final meta = jsonDecode(await metaFile.readAsString());
+        if (meta is! Map || meta['sha256'] is! String || meta['ts'] is! int) {
+          return null;
+        }
+        final age = DateTime.now().millisecondsSinceEpoch - (meta['ts'] as int);
+        if (!stale && (age < 0 || age > const Duration(days: 1).inMilliseconds)) {
+          return null;
+        }
+        // Older clients persisted any 2xx body before bootstrap. Refresh an
+        // unpinned legacy entry first. Offline it still has to pass bootstrap.
+        if (guard && expectedMd5 == null && meta['guard'] != true && !stale) {
+          return null;
+        }
+        final bytes = await cacheFile.readAsBytes();
+        if (bytes.length != len ||
+            sha256.convert(bytes).toString() != meta['sha256'] ||
+            (expectedMd5 != null &&
+                md5.convert(bytes).toString() != expectedMd5)) {
+          return null;
+        }
+        return bytes;
+      } catch (_) {
+        return null; // Missing or damaged metadata must not disable a repair.
+      }
+    }
+
+    final fresh = await cached(stale: false);
+    if (fresh != null) return GuardArtifact(fresh);
+    final Uint8List downloaded;
     try {
-      final downloaded = await _getBytes(
-        url,
-        headers: headers,
-        byteLimit: GuardSource.maxArtifactBytes,
-      );
-      final targetCacheFile = cacheFile;
-      final targetMetaFile = metaFile;
-      if (targetCacheFile != null &&
-          targetMetaFile != null &&
-          downloaded.isNotEmpty) {
-        unawaited(() async {
-          try {
-            final tmp = File(
-              '${targetCacheFile.path}.tmp-${DateTime.now().microsecondsSinceEpoch}',
-            );
-            await tmp.writeAsBytes(downloaded, flush: true);
-            await tmp.rename(targetCacheFile.path);
-            await targetMetaFile.writeAsString(
-              jsonEncode({
-                'sha256': sha256.convert(downloaded).toString(),
-                'ts': DateTime.now().millisecondsSinceEpoch,
-              }),
-              flush: true,
-            );
-            final entries = await targetCacheFile.parent
-                .list()
-                .where((e) => e is File && e.path.endsWith('.jar'))
-                .cast<File>()
-                .toList();
-            if (entries.length > 8) {
-              final stats = <(File, DateTime)>[];
-              for (final f in entries) {
-                stats.add((f, (await f.stat()).modified));
-              }
-              stats.sort((a, b) => a.$2.compareTo(b.$2));
-              for (final (old, _) in stats.take(stats.length - 8)) {
-                try {
-                  await old.delete();
-                  final m = File(
-                    '${old.path.substring(0, old.path.length - 4)}.json',
-                  );
-                  if (await m.exists()) await m.delete();
-                } catch (_) {}
-              }
-            }
-          } catch (_) {}
-        }());
-      }
-      return downloaded;
-    } catch (error) {
-      if (cacheFile != null && metaFile != null) {
-        try {
-          if (await cacheFile.exists() && await metaFile.exists()) {
-            final meta = jsonDecode(await metaFile.readAsString());
-            final diskBytes = await cacheFile.readAsBytes();
-            if (meta is Map &&
-                diskBytes.isNotEmpty &&
-                diskBytes.length <= GuardSource.maxArtifactBytes &&
-                sha256.convert(diskBytes).toString() == meta['sha256']) {
-              return diskBytes;
-            }
-          }
-        } catch (_) {}
-      }
+      downloaded = await download();
+    } catch (_) {
+      if (_sourceCancelled()) rethrow;
+      final fallback = await cached(stale: true);
+      if (fallback != null) return GuardArtifact(fallback);
       rethrow;
     }
+
+    Future<void> persist() async {
+      try {
+        final tmp = File(
+          '${cacheFile.path}.tmp-${DateTime.now().microsecondsSinceEpoch}',
+        );
+        await tmp.writeAsBytes(downloaded, flush: true);
+        await tmp.rename(cacheFile.path);
+        await metaFile.writeAsString(
+          jsonEncode({
+            'sha256': sha256.convert(downloaded).toString(),
+            'ts': DateTime.now().millisecondsSinceEpoch,
+            if (guard) 'guard': true,
+          }),
+          flush: true,
+        );
+        final entries = await cacheFile.parent
+            .list()
+            .where((e) => e is File && e.path.endsWith('.jar'))
+            .cast<File>()
+            .toList();
+        if (entries.length > 8) {
+          final stats = <(File, DateTime)>[];
+          for (final f in entries) {
+            stats.add((f, (await f.stat()).modified));
+          }
+          stats.sort((a, b) => a.$2.compareTo(b.$2));
+          for (final (old, _) in stats.take(stats.length - 8)) {
+            try {
+              await old.delete();
+              final m = File(
+                '${old.path.substring(0, old.path.length - 4)}.json',
+              );
+              if (await m.exists()) await m.delete();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (guard) return GuardArtifact(downloaded, persist: persist);
+    if (downloaded.isNotEmpty) unawaited(persist());
+    return GuardArtifact(downloaded);
   }
 
   bool Function() get _sourceCancelled {
@@ -546,6 +573,7 @@ class CmsClient {
     int byteLimit = maxResponseBytes,
     Map<String, String>? form,
     bool requireFullList = false,
+    bool requireFullArtifact = false,
     bool allowLocalVirtualFile = false,
     void Function(Uri, Map<String, String>)? onResponse,
   }) async {
@@ -715,10 +743,11 @@ class CmsClient {
         }
         data.add(bytes);
       }
-      if (requireFullList && (response.statusCode==206 || response.headers.containsKey('content-range') ||
-          response.contentLength!=null&&response.headers['content-encoding']==null&&
-              response.contentLength!=data.length)){
-        throw const HttpException('直播列表不完整');
+      if ((requireFullList || requireFullArtifact) &&
+          (response.statusCode == 206 || response.headers.containsKey('content-range') ||
+              response.contentLength != null && response.headers['content-encoding'] == null &&
+                  response.contentLength != data.length)) {
+        throw HttpException(requireFullArtifact ? '插件包不完整' : '直播列表不完整');
       }
       onResponse?.call(current, Map<String, String>.of(requestHeaders));
       return data.takeBytes();

@@ -9,15 +9,43 @@ import 'csp_bridge.dart';
 import 'drpy_source.dart';
 import 'models.dart';
 
+/// A download can serve several adapters. Publish it to the disk cache only
+/// once, after a caller has checked the declaration and bootstrapped a rule.
+class GuardArtifact {
+  GuardArtifact(this.bytes, {Future<void> Function()? persist})
+    : _persist = persist;
+
+  final Uint8List bytes;
+  final Future<void> Function()? _persist;
+  Future<void>? _saved;
+
+  Future<void>? _accept() {
+    final save = _persist;
+    return save == null ? null : _saved ??= save();
+  }
+}
+
+class _ArtifactRead {
+  final cancellation = Completer<void>();
+  late final Future<GuardArtifact> result;
+  int users = 0;
+}
+
 /// Ports only explicitly reviewed plugin versions. Plugin bytes are treated as
 /// data; the local bootstrap never executes the imported Android implementation.
 class GuardSource {
   static const maxArtifactBytes = 16 * 1024 * 1024;
   final CatPawHost host;
   final DrpySource drpy;
-  final Future<Uint8List> Function(String, Map<String, String>) read;
+  final Future<GuardArtifact> Function(
+    String url,
+    Map<String, String> headers,
+    String? expectedMd5,
+    Completer<void> cancellation,
+  )
+  read;
   final _cache = <String, ({String rule, String origin, DateTime expires})>{};
-  final _inFlightReads = <String, Future<Uint8List>>{};
+  final _inFlightReads = <String, _ArtifactRead>{};
   final _inFlightBootstraps =
       <
         String,
@@ -28,7 +56,80 @@ class GuardSource {
         })
       >{};
 
-  GuardSource({required this.host, required this.drpy, required this.read});
+  GuardSource({
+    required this.host,
+    required this.drpy,
+    required Future<Uint8List> Function(String, Map<String, String>) read,
+  }) : read = ((url, headers, _, __) async =>
+           GuardArtifact(await read(url, headers)));
+
+  GuardSource.withArtifactReader({
+    required this.host,
+    required this.drpy,
+    required this.read,
+  });
+
+  Future<Map<String, dynamic>> _bootstrap(
+    String address,
+    Map<String, String> headers,
+    String? expected,
+    String adapter,
+    String? extension,
+    Completer<void> cancellation,
+  ) async {
+    // Each site has its own bootstrap and each bootstrap can have multiple
+    // waiters. The HTTP request lives until the last bootstrap stops using it.
+    final key = jsonEncode([address, headers, expected]);
+    final pending = _inFlightReads.putIfAbsent(key, () {
+      final task = _ArtifactRead();
+      task.result = () async {
+        final artifact = await read(
+          address,
+          headers,
+          expected,
+          task.cancellation,
+        );
+        if (task.cancellation.isCompleted) throw const FormatException('搜索已取消');
+        final bytes = artifact.bytes;
+        if (bytes.isEmpty || bytes.length > maxArtifactBytes) {
+          throw const FormatException('插件包为空或超过 16 MB');
+        }
+        // All users of this read requested the same digest. Hash the shared
+        // bytes once before passing them to any adapter.
+        if (expected != null && md5.convert(bytes).toString() != expected) {
+          throw const GuardBootstrapException(
+            'guard_artifact_integrity',
+            '插件摘要校验失败，请刷新原订阅后重试',
+          );
+        }
+        return artifact;
+      }();
+      return task;
+    });
+    pending.users++;
+    try {
+      final artifact = await Future.any([
+        pending.result,
+        cancellation.future.then<GuardArtifact>(
+          (_) => throw const FormatException('搜索已取消'),
+        ),
+      ]);
+      if (cancellation.isCompleted) throw const FormatException('搜索已取消');
+      final generated = await host.bootstrapGuard(
+        artifact.bytes,
+        adapter: adapter,
+        extension: extension,
+        cancellation: cancellation,
+      );
+      if (!cancellation.isCompleted) await artifact._accept();
+      return generated;
+    } finally {
+      if (--pending.users == 0) {
+        _inFlightReads.remove(key);
+        pending.cancellation.complete();
+      }
+    }
+  }
 
   static bool supports(CmsSite site) =>
       CspBridge.guardAdapterFor(site) != null &&
@@ -181,7 +282,7 @@ class GuardSource {
     if (item == null || DateTime.now().isAfter(item.expires)) {
       checkCancelled();
       var entry = _inFlightBootstraps[key];
-      if (entry == null) {
+      if (entry == null || entry.sharedCancel.isCompleted) {
         final sharedCancel = Completer<void>();
         var waiters = 0;
         int adjust(int delta) => waiters += delta;
@@ -191,35 +292,13 @@ class GuardSource {
           int Function(int delta) adjustWaiters,
         }) created;
         final future = () async {
-          final readKey = jsonEncode([address, site.headers]);
-          var pendingRead = _inFlightReads[readKey];
-          if (pendingRead == null) {
-            pendingRead = Future<Uint8List>.sync(
-              () => read(address, site.headers),
-            );
-            _inFlightReads[readKey] = pendingRead;
-            pendingRead.whenComplete(() {
-              if (identical(_inFlightReads[readKey], pendingRead)) {
-                _inFlightReads.remove(readKey);
-              }
-            }).ignore();
-          }
-          final bytes = await pendingRead;
-          if (sharedCancel.isCompleted) {
-            throw const FormatException('搜索已取消');
-          }
-          if (bytes.isEmpty || bytes.length > maxArtifactBytes) {
-            throw const FormatException('插件包为空或超过 16 MB');
-          }
-          if (expected != null &&
-              md5.convert(bytes).toString() != expected.toLowerCase()) {
-            throw const FormatException('插件摘要校验失败，请刷新原订阅后重试');
-          }
-          final generated = await host.bootstrapGuard(
-            bytes,
-            adapter: adapter,
-            extension: forwardedExtension,
-            cancellation: sharedCancel,
+          final generated = await _bootstrap(
+            address,
+            site.headers,
+            expected?.toLowerCase(),
+            adapter,
+            forwardedExtension,
+            sharedCancel,
           );
           if (sharedCancel.isCompleted) {
             throw const FormatException('搜索已取消');
