@@ -21,9 +21,9 @@ def replace(old, new):
     engine = engine.replace(old, new)
 
 
-# Use only the four direct providers and 360. The native host enforces its own allowlist.
-replace('SOURCE_ORDER:"douban,360,renren,hanjutv"', 'SOURCE_ORDER:"tencent,iqiyi,youku,bilibili,360"')
-replace('sourceOrder:["douban","360","renren","hanjutv"]', 'sourceOrder:["tencent","iqiyi","youku","bilibili","360"]')
+# Use only the five direct providers and 360. The native host enforces its own allowlist.
+replace('SOURCE_ORDER:"douban,360,renren,hanjutv"', 'SOURCE_ORDER:"tencent,iqiyi,youku,bilibili,imgo,360"')
+replace('sourceOrder:["douban","360","renren","hanjutv"]', 'sourceOrder:["tencent","iqiyi","youku","bilibili","imgo","360"]')
 replace('VOD_REQUEST_TIMEOUT:"10000"', 'VOD_REQUEST_TIMEOUT:"3000"')
 replace('TENCENT_CONCURRENCY:"8"', 'TENCENT_CONCURRENCY:"3"')
 replace('try{return await n()}finally{Tx()}', 'return await n()')
@@ -35,6 +35,30 @@ engine, trimmed = re.subn(r',H38:"[^"]+",H42:"[^"]+",Uk:"[^"]+",Cookie:"[^"]+"',
 if trimmed != 1:
     raise ValueError("Unexpected Tencent search headers")
 replace('https://www.bilibili.com${t}', 'https://www.bilibili.com/${t.replace(/^[/]+/,"")}')
+# Keep the upstream anonymous search, episode titles, sorting and comment converter.
+# The mobile client only requests fixed minute windows. Discard the old whole-video
+# download and dynamic CDN discovery code rather than accepting a server-selected URL.
+mango = engine.index('var rr=class extends te{')
+start = engine.index('let e=[],r="",i=0,s=1;for(;i<s;)', mango)
+stop = engine.index('let a=/^(.*?)(抢先(看|版)', start)
+replace(engine[start:stop], 'let e=await ctMobileMangoCatalogue(t);')
+replace('let a=/^(.*?)(抢先(看|版)', 'let a=/^(.*?)(抢[先鲜]')
+# A regular subtitle can contain e.g. 翻篇. Only exclude explicit special editions.
+replace('陪看(记)?|.{3,}篇|影评', '陪看(记)?|特别篇|先导篇|影评')
+start = engine.index('async _getMovieEpisode(t){', mango)
+stop = engine.index('_processVarietyEpisodes(t){', start)
+replace(engine[start:stop], '''async _getMovieEpisode(t){
+const rows=await ctMobileMangoCatalogue(t,true);
+return rows.find(row=>String(row.isIntact)==="1")||null;
+}''')
+start = engine.index('async getEpisodeDanmu(t){', mango)
+stop = engine.index('formatComments(t){', start)
+replace(engine[start:stop], 'async getEpisodeDanmu(){throw Error("Mango requires a playback window")}')
+replace('if(u.type==="mediaRebirthV2")for(let l of u.data){if(l.source&&l.source!=="imgo"||!l.clipId)continue;',
+        '''if(u&&(u.type==="mediaRebirthV2"||u.type==="mediaRebirthV3")&&Array.isArray(u.data))
+for(let l of u.data){
+if(!l||l.source&&l.source!=="imgo"||!ctMobileMangoId(l.clipId)||typeof l.title!=="string"||
+c.some(item=>item.mediaId===String(l.clipId)))continue;''')
 enabled = {
     "omni.invalid", "github.com",
     "api.so.360kan.com", "api.web.360kan.com",
@@ -42,6 +66,7 @@ enabled = {
     "www.iqiyi.com", "pcw-api.iq.com", "pcw-api.iqiyi.com", "mesh.if.iqiyi.com", "cmts.iqiyi.com",
     "www.bilibili.com", "api.bilibili.com", "app.bilibili.com",
     "www.youku.com", "openapi.youku.com", "search.youku.com", "v.youku.com", "acs.youku.com",
+    "mobileso.bz.mgtv.com", "pcweb.api.mgtv.com", "www.mgtv.com", "galaxy.bz.mgtv.com",
 }
 
 
@@ -57,7 +82,7 @@ engine = re.sub(r'https?://(\$\{[^}]+\}|[A-Za-z0-9.:-]+)', allowed_url, engine)
 replace('D=await Promise.allSettled(M.map(x=>x.promise))',
         '''D=await Promise.allSettled(M.map(x=>Promise.race([x.promise,new Promise((_,reject)=>
 setTimeout(()=>reject(Error("timeout")),globalThis.__ctSearchMs))]).then(()=>{
-if(!["tencent","iqiyi","youku","bilibili"].includes(x.key)||typeof globalThis.DanmakuHost.group!=="function"||
+if(!["tencent","iqiyi","youku","bilibili","imgo"].includes(x.key)||typeof globalThis.DanmakuHost.group!=="function"||
 !x.animes.length||x.animes.length>60)return;
 try{
 const animes=ctSnapshot(x.animes,x.detailStore);

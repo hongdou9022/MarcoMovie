@@ -24,6 +24,68 @@ function ctMobileBiliTitle(name, extra) {
     return (label + " " + suffix).trim();
 }
 
+function ctMobileMangoId(value) {
+    return (typeof value === "string" || Number.isSafeInteger(value)) && /^[1-9]\d{0,17}$/.test(value);
+}
+
+// The first page is the newest month. Keep each collection (including special
+// editions) separate and keep t2 and t1 together even when dates are repeated.
+async function ctMobileMangoCatalogue(cid, movie = false) {
+    if (!ctMobileMangoId(cid)) return [];
+    async function page(month) {
+        const reply = await $("https://pcweb.api.mgtv.com/variety/showlist?allowedRC=1&collection_id=" +
+            cid + "&month=" + month + "&page=1&_support=10000000",
+            {headers: {Referer: "https://www.mgtv.com/"}});
+        const body = reply.data, data = body && body.data;
+        if (!data || !Array.isArray(data.list) || (body.code != null && Number(body.code) !== 200) ||
+            (data.cur && data.cur.cid && String(data.cur.cid) !== cid)) throw Error("Invalid Mango catalogue");
+        return data;
+    }
+    const first = await page("");
+    const tabs = !movie && Array.isArray(first.tab_m) ? first.tab_m : [];
+    const months = new Set(tabs.slice(0, 12).map(tab => String(tab && tab.m))
+        .filter(month => /^(?:19|20)\d{2}(?:0[1-9]|1[0-2])$/.test(month)));
+    if (tabs.length) months.delete(String(tabs[0] && tabs[0].m));
+    const rest = await Promise.all(Array.from(months, page));
+    const seen = new Set(), rows = [];
+    for (const data of [first, ...rest]) {
+        for (const row of data.list) {
+            if (!row || String(row.src_clip_id) !== cid || !ctMobileMangoId(row.video_id) ||
+                String(row.isnew) === "2" || seen.has(String(row.video_id))) continue;
+            seen.add(String(row.video_id));
+            rows.push(row);
+        }
+    }
+    return rows;
+}
+
+// The public feed uses absolute millisecond offsets, one minute per request.
+// Construct only the intersecting minute(s), with no full-video or CDN lookup.
+function ctMobileMangoParts(url, startMs, endMs) {
+    const page = /^https:\/\/www\.mgtv\.com\/b\/([1-9]\d{0,17})\/([1-9]\d{0,17})\.html$/.exec(url);
+    if (!page || endMs > 86400000) return [];
+    const parts = [];
+    for (let ms = Math.floor(startMs / 60000) * 60000; ms < endMs; ms += 60000) {
+        parts.push({type: "imgo", segment_start: ms / 1000, segment_end: ms / 1000 + 60,
+            url: "https://galaxy.bz.mgtv.com/rdbarrage?vid=" + page[2] + "&cid=" + page[1] + "&time=" + ms});
+    }
+    return parts;
+}
+
+async function ctMobileMangoMinute(part) {
+    const reply = await $(part.url);
+    const body = reply.data, data = body && body.data;
+    const until = part.segment_end * 1000;
+    if (!data || (body.status != null && String(body.status) !== "0") ||
+        (data.interval != null && Number(data.interval) !== 60) ||
+        (data.next != null && Number(data.next) !== until)) throw Error("Invalid Mango segment");
+    // A confirmed empty minute has items:null. A missing/malformed response is retryable.
+    if (data.items === null && Number(data.interval) === 60 && Number(data.next) === until) return [];
+    if (!Array.isArray(data.items)) throw Error("Invalid Mango items");
+    return data.items.filter(row => row && typeof row.content === "string" && row.content.trim() &&
+        /^\d+$/.test(row.time) && Number(row.time) >= until - 60000 && Number(row.time) < until);
+}
+
 // 360's search can contain a full list of episode links without any ordinals.
 // Limit the extra work to one exact mobile search result and two detail pages.
 // None of these details replace a page URL or participate in a direct provider's preview.
@@ -159,11 +221,13 @@ async function ctPlaybackWindow(params) {
         const host = new URL(url).hostname;
         const source = host === "www.iqiyi.com" ? yc :
                        host === "www.bilibili.com" ? or :
+                       host === "www.mgtv.com" ? bc :
                        host === "v.youku.com" ? gc : null;
         if (!source || url.includes("/combine?") || Nt(url).offset) return fail;
         const tvId = source === yc && typeof params.ctTvId === "string" &&
             /^[1-9]\d{0,17}$/.test(params.ctTvId) ? params.ctTvId : null;
-        const manifest = tvId ? await source.getEpisodeDanmuSegments(url, tvId)
+        const manifest = source === bc ? {segmentList: ctMobileMangoParts(url, startMs, endMs)}
+                       : tvId ? await source.getEpisodeDanmuSegments(url, tvId)
                               : await source.getEpisodeDanmuSegments(url);
         const all = manifest && manifest.segmentList;
         if (!Array.isArray(all) || !all.length || all.length > 2000) return fail;
@@ -176,7 +240,8 @@ async function ctPlaybackWindow(params) {
         }
         if (parts.length > 2) return fail;
         const data = await Promise.all(parts.map(async p => {
-            const raw = await source.getEpisodeSegmentDanmu(p, {throwOnError: true});
+            const raw = source === bc ? await ctMobileMangoMinute(p)
+                                     : await source.getEpisodeSegmentDanmu(p, {throwOnError: true});
             if (!Array.isArray(raw)) throw Error("Invalid segment");
             return Fi(source.formatComments(raw), p.type, 3);
         }));

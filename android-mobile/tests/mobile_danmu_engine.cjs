@@ -186,6 +186,106 @@ async function mobileCaptions() {
         ["第1话 星空", "第2话 繁星 繁星", "第3话"]);
 }
 
+async function mobileMango() {
+    const requests = [], groups = [];
+    const show = {clipId: 321, title: keyword, source: "", desc: ["类型: 综艺 / 2026"]};
+    const item = (id, date, title) => ({src_clip_id: "321", video_id: id, t2: date, t1: title});
+    const current = item(50, "2026-11-05", "第4期上：翻篇");
+    const prior = [item(40, "2026-10-29", "第3期下：乙"), item(30, "2026-10-29", "第3期上：甲"),
+        item(21, "2026-10-22", "抢鲜版 第2期"), item(22, "2026-10-22", "第2期 加更版"),
+        item(20, "2026-10-22", "第2期"), item(10, "2026-10-22", "第1期"),
+        {...current, video_id: "50"}, {...current, video_id: 51, isnew: 2},
+        {...current, video_id: 52, src_clip_id: 654}, {...current, video_id: "1&vid=2"}];
+    let minute;
+    const local = vm.createContext({__ctSearchMs: 1100, DanmakuHost: {
+        group(json) {groups.push(JSON.parse(json));},
+        request(id, url) {
+            const u = new URL(url);
+            const key = u.hostname + u.pathname;
+            const args = u.searchParams;
+            let body = {code: 0, data: {}};
+            if (u.hostname.endsWith(".mgtv.com")) requests.push(u);
+            if (key === "mobileso.bz.mgtv.com/aphone/search/rebirth/v2") {
+                body = {code: 200, data: {contents: [
+                    {type: "mediaRebirthV2", data: [show, {...show, clipId: "321"},
+                        {...show, clipId: "321&month=x"}, {...show, source: "other", clipId: 123}]},
+                    {type: "mediaRebirthV3", data: [{...show, clipId: "654", title: keyword + " 沉浸版"}]}
+                ]}};
+            } else if (key === "pcweb.api.mgtv.com/variety/showlist") {
+                const clip = args.get("collection_id");
+                const list = clip === "654" ? [{...current, src_clip_id: 654, video_id: "60"}]
+                    : args.get("month") === "" ? [current] : prior;
+                const tab_m = clip === "654" ? [] : ["202611", "202610", "202610", "202613",
+                    "202609&collection_id=654"].map(m => ({m}));
+                body = {code: 200, data: {cur: {cid: clip}, list, tab_m}};
+            } else if (key === "galaxy.bz.mgtv.com/rdbarrage") {
+                body = minute(Number(args.get("time")));
+            }
+            setImmediate(() => local.__dmHttpComplete(id, JSON.stringify({status: 200,
+                headers: {"content-type": "application/json"}, bodyText: JSON.stringify(body)})));
+        },
+        timer(id, ms) {waits.set(id, setTimeout(() => local.__dmTimerFire(id), ms));},
+        clearTimer(id) {clearTimeout(waits.get(id));},
+        abort() {}, log() {}, randomBytes(n) {return Buffer.alloc(n).toString("base64");}
+    }}, {codeGeneration: {strings: false, wasm: false}});
+    vm.runInContext(script.toString("utf8"), local, {timeout: 2000, filename: "engine.js"});
+    const engine = local.OmniDanmakuEngine;
+    const result = await engine.search({keyword});
+    assert.equal(requests.length, 4);
+    assert.ok(requests.every(u => u.protocol === "https:"));
+    assert.equal(requests[0].searchParams.get("q"), keyword);
+    assert.equal(requests[0].searchParams.get("userId"), "0");
+    assert.equal(requests[0].searchParams.get("ticket"), "");
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].animes.length, 2);
+    const mango = result.animes.filter(row => row.source === "imgo");
+    assert.deepEqual(groups[0].animes, JSON.parse(JSON.stringify(mango)));
+    const episodes = mango.find(row => row.bangumiId === "321").__episodes;
+    const other = mango.find(row => row.bangumiId === "654");
+    assert.ok(other.animeTitle.includes("沉浸版"));
+    assert.deepEqual(Array.from(other.__episodes, row => row.url), ["https://www.mgtv.com/b/654/60.html"]);
+    assert.deepEqual(Array.from(episodes, row => row.episodeTitle), [
+        "【imgo】 2026-10-22 第1期", "【imgo】 2026-10-22 第2期",
+        "【imgo】 2026-10-29 第3期上：甲", "【imgo】 2026-10-29 第3期下：乙",
+        "【imgo】 2026-11-05 第4期上：翻篇"
+    ]);
+    assert.deepEqual(Array.from(episodes, row => row.url),
+        [10, 20, 30, 40, 50].map(id => "https://www.mgtv.com/b/321/" + id + ".html"));
+
+    requests.length = 0;
+    const url = episodes[2].url;
+    const window = (startMs, page = url) => engine.window({url: page, startMs, endMs: startMs + 30000});
+    for (const bad of [url + "?v=1", url + "#1", url.replace("https:", "http:"),
+        url.replace("321", "000"), url.replace("/b/", "/video/")]) {
+        assert.equal((await window(0, bad)).success, false);
+    }
+    assert.equal(requests.length, 0);
+    minute = ms => ({status: 0, data: {interval: 60, next: ms + 60000, items: [
+        null, {time: "bad", content: "invalid"}, {time: ms + 60000, content: "outside"},
+        {time: ms, content: "start", v2_position: 1}, {time: String(ms + 59999), content: "end"}
+    ]}});
+    const one = await window(90000);
+    assert.equal(one.success, true);
+    assert.equal(one.rangeStartMs, 60000);
+    assert.equal(one.rangeEndMs, 120000);
+    assert.deepEqual(Array.from(one.comments, c => [c.time, c.mode]), [[60, 2], [119.999, 0]]);
+    assert.deepEqual(requests.map(u => u.hostname + u.pathname + u.search),
+        ["galaxy.bz.mgtv.com/rdbarrage?vid=30&cid=321&time=60000"]);
+    requests.length = 0;
+    const split = await window(45000);
+    assert.ok(split.success && !("rangeStartMs" in split));
+    assert.deepEqual(Array.from(split.comments, c => c.time), [59.999, 60]);
+    assert.deepEqual(requests.map(u => u.searchParams.get("time")), ["0", "60000"]);
+    minute = ms => ({status: 0, data: {interval: 60, next: ms + 60000, items: null}});
+    const empty = await window(30000);
+    assert.ok(empty.success && !empty.comments.length);
+    for (const broken of [{status: 1, data: {items: []}}, {status: 0, data: {}},
+        {status: 0, data: {next: 120000, interval: 60, items: null}}]) {
+        minute = () => broken;
+        assert.equal((await window(0)).success, false);
+    }
+}
+
 async function nativeWindow() {
     const text = Buffer.from("离线分片");
     const row = [16, ...varint(360250), 24, 1, 40, ...varint(0xffffff), 58, text.length, ...text];
@@ -357,7 +457,7 @@ async function check() {
     assert.ok(!("episodeNumber" in episodes[1]));
     assert.equal(episodes[0].url, "https://v.qq.com/x/cover/tvfixture/v0123456789.html");
     assert.ok(requests.has("pbaccess.video.qq.com"));
-    for (const domain of ["youku.com", "iqiyi.com", "bilibili.com", "360kan.com"]) {
+    for (const domain of ["youku.com", "iqiyi.com", "bilibili.com", "360kan.com", "mgtv.com"]) {
         assert.ok([...requests].some(host => host.endsWith("." + domain)), domain);
     }
     const full = await context.OmniDanmakuEngine.comments({url: episodes[0].url});
@@ -387,6 +487,7 @@ async function check() {
     waits.clear();
     await mobileCaptions();
     await mobileCatalogue();
+    await mobileMango();
 }
 const watchdog = setTimeout(() => {throw Error("engine timeout")}, 10000);
 check().then(() => console.log("Mobile danmu engine mock passed"))

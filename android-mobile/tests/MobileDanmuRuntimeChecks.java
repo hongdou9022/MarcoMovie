@@ -41,6 +41,13 @@ public final class MobileDanmuRuntimeChecks {
     }
 
     private static void windows() throws Exception {
+        String mango = "https://www.mgtv.com/b/12345/67890.html";
+        check(MobileDanmuRuntime.supportsWindow(mango));
+        for (String invalid : Arrays.asList(mango.replace("https:", "http:"),
+                mango.replace("www.", "api."), mango.replace("/b/", "/video/"),
+                mango.replace("12345", "0"), mango.replace("67890", "%36"),
+                mango + "?id=1", mango + "#part", mango + "@5", mango + "/more"))
+            check(!MobileDanmuRuntime.supportsWindow(invalid));
         check(MobileDanmuRuntime.supportsWindow(URL));
         check(MobileDanmuRuntime.supportsWindow("https://v.qq.com/x/page/q0123456789.html"));
         check(MobileDanmuRuntime.supportsWindow("https://v.qq.com/a?vid=q0123456789"));
@@ -256,15 +263,20 @@ public final class MobileDanmuRuntimeChecks {
         multi.emit(mixed.toString());
         check(callbacks.get() == 2);
         java.util.Set<Long> ids = new java.util.HashSet<>();
-        for (String site : Arrays.asList("bilibili", "iqiyi", "youku", "tencent")) {
+        for (String site : Arrays.asList("bilibili", "iqiyi", "youku", "tencent", "imgo")) {
             JSONObject data = group(site, "sample");
+            if (site.equals("imgo")) {
+                data.getJSONArray("animes").getJSONObject(0).getJSONArray("__episodes")
+                        .getJSONObject(0).put("url", "https://www.mgtv.com/b/12345/67890.html")
+                        .put("episodeTitle", "【imgo】 2026-10-29 第3期下");
+            }
             multi.emit(data.toString());
             multi.emit(data.toString());
             long earlyId = early.get().getJSONArray("animes").getJSONObject(0).getLong("animeId");
             check(ids.add(earlyId));
             check(multi.complete(data).getJSONArray("animes").getJSONObject(0).getLong("animeId") == earlyId);
         }
-        check(callbacks.get() == 6);
+        check(callbacks.get() == 7);
     }
 
     private static void segmentErrors() throws Exception {
@@ -307,8 +319,23 @@ public final class MobileDanmuRuntimeChecks {
     }
 
     private static void networkPolicy() throws Exception {
+        for (String allowed : Arrays.asList("https://mobileso.bz.mgtv.com/aphone/search/rebirth/v2?q=fixture",
+                "https://pcweb.api.mgtv.com/variety/showlist?collection_id=12345",
+                "https://galaxy.bz.mgtv.com/rdbarrage?vid=67890&cid=12345&time=60000")) {
+            JSONObject input = new JSONObject().put("headers", new JSONObject().put("Authorization", "reject")
+                    .put("Cookie", "reject"));
+            Request get = MobileDanmuHttp.create(allowed, input, 1000).request();
+            check("GET".equals(get.method()) && get.header("Cookie") == null && get.header("Authorization") == null);
+            try {
+                MobileDanmuHttp.create(allowed, input.put("method", "POST"), 1000);
+                throw new AssertionError();
+            } catch (IOException expected) {}
+        }
         for (String denied : Arrays.asList("https://localhost/a", "https://api.bilibili.com.invalid/",
                 "http://v.qq.com/", "https://a@v.qq.com/", "https://v.qq.com:3443/",
+                "https://www.mgtv.com/b/12345/67890.html", "https://pcweb.api.mgtv.com/video/info",
+                "https://galaxy.bz.mgtv.com/getctlbarrage", "https://galaxy.bz.mgtv.com/rdbarrage/extra",
+                "https://mobileso.bz.mgtv.com/variety/showlist", "https://mgtv.invalid/rdbarrage",
                 "https://127.0.0.1/", "https://log.mmstat.com/")) {
             try {
                 MobileDanmuHttp.create(denied, new JSONObject(), 1000);

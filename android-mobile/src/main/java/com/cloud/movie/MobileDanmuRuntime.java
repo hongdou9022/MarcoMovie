@@ -33,12 +33,12 @@ final class MobileDanmuRuntime {
         if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$")) return false;
         String host = URI.create(safe).getHost();
         return "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
-                || "v.youku.com".equals(host);
+                || "v.youku.com".equals(host) || "www.mgtv.com".equals(host);
     }
 
     private static boolean direct(String origin) {
         return "tencent".equals(origin) || "iqiyi".equals(origin)
-                || "bilibili".equals(origin) || "youku".equals(origin);
+                || "bilibili".equals(origin) || "youku".equals(origin) || "imgo".equals(origin);
     }
 
     // 360 escapes the padding in /video?vid=...%3D%3D. Youku's metadata GET decodes it,
@@ -87,6 +87,8 @@ final class MobileDanmuRuntime {
             } else if ("comments".equals(method) || "window".equals(method)) {
                 String url = episodeUrl(params.optString("url", ""));
                 if (url == null) throw new IOException("不支持的弹幕来源");
+                if ("comments".equals(method) && "www.mgtv.com".equals(URI.create(url).getHost()))
+                    throw new IOException("芒果TV 弹幕仅支持按分段加载");
                 MobileDanmuHttp.requireAvailable(url);
                 if ("window".equals(method)) {
                     long start = params.optLong("startMs", -1);
@@ -185,11 +187,18 @@ final class MobileDanmuRuntime {
     private static String episodeUrl(String url) {
         if (url == null || url.length() > 4096) return null;
         try {
-            if (url.startsWith("http://")) url = "https://" + url.substring(7);
+            boolean upgraded = url.startsWith("http://");
+            if (upgraded) url = "https://" + url.substring(7);
             URI uri = URI.create(url);
             if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null
                     || uri.getPort() != -1 && uri.getPort() != 443) return null;
             String host = uri.getHost();
+            // A Mango page only identifies a collection and video. Never fetch the page.
+            if ("www.mgtv.com".equals(host)) {
+                if (upgraded || !host.equals(uri.getRawAuthority()) || uri.getRawQuery() != null
+                        || uri.getRawFragment() != null) return null;
+                return uri.getRawPath().matches("/b/[1-9][0-9]{0,17}/[1-9][0-9]{0,17}\\.html") ? url : null;
+            }
             return "v.qq.com".equals(host) || "v.youku.com".equals(host)
                     || "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
                     ? url : null;
