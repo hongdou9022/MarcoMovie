@@ -109,5 +109,28 @@ final class CT51InterfaceTests: XCTestCase {
         page.tableView(page.tableView,didSelectRowAt:day)
         XCTAssertEqual(page.tableView(page.tableView,cellForRowAt:day).accessoryType,.none)
     }
+
+    @MainActor
+    func testChangedAuthorizationClosesTheDirectoryBeforeTheFirstRequest() throws {
+        let access = CloudTVDriveAccess.local(.quark, isPrivate: false)
+        let page = NetdiskAndMediaBrowserViewController(
+            mode: .personalNetdisk(provider: .quark, folderId: "fixture", title: "夹具目录"),
+            access: access)
+        CloudTVScope.shared.localDrivesChanged()
+        page.loadViewIfNeeded()
+        func collection(_ view: UIView) -> UICollectionView? {
+            if let found = view as? UICollectionView { return found }
+            for child in view.subviews {
+                if let found = collection(child) { return found }
+            }
+            return nil
+        }
+        let list = try XCTUnwrap(collection(page.view))
+        XCTAssertEqual(page.collectionView(list, numberOfItemsInSection: 0), 0)
+        XCTAssertEqual((list.backgroundView as? UILabel)?.text, "网盘授权已变更，请返回重新打开目录")
+        XCTAssertFalse((page.navigationItem.rightBarButtonItems ?? []).contains {
+            $0.accessibilityIdentifier == "marco.media_browser.mount_folder_button"
+        })
+    }
 }
 #endif

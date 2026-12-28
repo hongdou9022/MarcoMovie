@@ -3223,7 +3223,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 let epIdx = self.targetPlaybackEpisodeIndex()
                 if line.episodes.indices.contains(epIdx) {
                     let hist = self.matchingWatchHistory()
-                    let resumeMs: Int64 = (hist?.index == epIdx)
+                    let historyIndex = hist.flatMap { row in
+                        self.activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix)
+                            ? CloudTVEpisode.index(row.episode, in: line.episodes) : row.index
+                    }
+                    let resumeMs: Int64 = historyIndex == epIdx
                         ? max(Int64(max(0, hist?.resumePosition ?? 0)), carryPosMs)
                         : carryPosMs
                     self.startMiniPlaybackForEpisode(
@@ -3890,6 +3894,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
         )
     }
 
+    private func stopStaleMiniRequest() {
+        isWaitingForPlaceholderExpansion = false
+        sharedPlaybackSession.isBuffering = false
+        miniLoadingSpinner.stopAnimating()
+        showMiniPlaybackErrorOverlay(title: "播放信息已变更", message: "请重新选择片源或剧集。", showNetdiskLogin: false)
+    }
+
     private func startMiniPlaybackForEpisode(
         line: CmsLine,
         lineIndex: Int,
@@ -3927,6 +3938,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let targetVideo = effectiveVideoForDisplay
         let linesAtRequest = video.lines
         let driveRevision = CloudTVScope.shared.driveRevision
+        let driveDependent = line.isNetdiskLine || CloudTVDriveAccess.provider(for: targetSite.key) != nil
         let liveMode = isLiveRoomDetail
         routeObservation.begin(site: targetSite, video:targetVideo, line:line, episode:episode, live:liveMode)
         let cmsClient = store.cmsClient
@@ -3976,10 +3988,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         throw MarcoError.invalidFormat("网盘分享暂未展开出可播放视频文件")
                     }
                     await MainActor.run { [weak self] in
-                        guard let self = self,
-                              !self.isSessionHandedOffToFullscreen,
-                              self.video.lines.indices.contains(lineIndex)
-                        else { return }
+                        guard let self, !Task.isCancelled, !self.isSessionHandedOffToFullscreen,
+                              self.activeSite.key == targetSite.key, self.video.id == targetVideo.id else { return }
+                        guard driveRevision == CloudTVScope.shared.driveRevision,
+                              CloudTVScope.shared.accepts(targetSite.subscriptionId),
+                              self.video.lines.indices.contains(lineIndex),
+                              self.video.lines[lineIndex] == line else {
+                            self.stopStaleMiniRequest()
+                            return
+                        }
                         self.isWaitingForPlaceholderExpansion = false
                         self.video.lines[lineIndex].episodes = expandedEpisodes
                         self.sourceDetailCache[self.activeSourceId] = self.video
@@ -4199,9 +4216,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
                 let adopted: Bool = await MainActor.run { [weak self] in
                     guard let self = self, !Task.isCancelled, !self.isSessionHandedOffToFullscreen,
-                          self.activeSite.key == targetSite.key, self.video.id == targetVideo.id,
-                          CloudTVScope.shared.accepts(targetSite.subscriptionId),
-                          driveRevision == CloudTVScope.shared.driveRevision else { return false }
+                          self.activeSite.key == targetSite.key, self.video.id == targetVideo.id else { return false }
+                    guard CloudTVScope.shared.accepts(targetSite.subscriptionId),
+                          !driveDependent || driveRevision == CloudTVScope.shared.driveRevision else {
+                        self.stopStaleMiniRequest()
+                        return false
+                    }
                     let session = self.sharedPlaybackSession
                     let activePrevHeaderSid = session.activeHeaderProxySessionId ?? previousHeaderSid
                     let activePrevRangeRid = session.activeRangeProxyResourceId ?? previousRangeRid
@@ -4317,7 +4337,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     }
                 }
                 await MainActor.run { [weak self] in
-                    guard let self = self, !self.isSessionHandedOffToFullscreen else { return }
+                    guard let self, !Task.isCancelled, !self.isSessionHandedOffToFullscreen,
+                          self.activeSite.key == targetSite.key, self.video.id == targetVideo.id else { return }
+                    guard CloudTVScope.shared.accepts(targetSite.subscriptionId),
+                          !driveDependent || driveRevision == CloudTVScope.shared.driveRevision else {
+                        self.stopStaleMiniRequest()
+                        return
+                    }
                     self.isWaitingForPlaceholderExpansion = false
                     self.sharedPlaybackSession.isBuffering = false
                     self.miniLoadingSpinner.stopAnimating()
@@ -4776,11 +4802,27 @@ public final class SplitMiniPlayerViewController: UIViewController,
             showAlert(title: "暂无可播放线路", message: "当前片源未返回有效的播放线路，可展开路由栏切换「片源」或「仓库」。")
             return
         }
-        let targetEpIdx = targetPlaybackEpisodeIndex()
+        guard CloudTVScope.shared.accepts(activeSite.subscriptionId) else { return }
+        let playing = playingIndexInCurrentLine()
+        let targetEpIdx = playing ?? targetPlaybackEpisodeIndex()
+        guard line.episodes.indices.contains(targetEpIdx) else { return }
         let hist = matchingWatchHistory()
         let startMs: Int
-        if sharedPlaybackSession.isStreamLoaded && sharedPlaybackSession.currentEpisodeIndex == targetEpIdx {
+        if let playing {
             startMs = Int(max(0, sharedPlaybackSession.currentPositionMs))
+            let session = sharedPlaybackSession
+            let loaded = session.currentContext.lines[session.currentLineIndex].episodes[session.currentEpisodeIndex]
+            if loaded.url == line.episodes[playing].url {
+                // Only a reordering. Let the full-screen controller adopt the existing stream.
+                session.loadedStreamKey = MarcoSharedPlaybackSession.makeStreamKey(
+                    siteKey: activeSite.key, lineIndex: selectedLineIndex, episodeIndex: playing, episodeUrl: loaded.url)
+            }
+        } else if activeSite.subscriptionId.hasPrefix(CloudTVScope.prefix) {
+            if let hist, CloudTVEpisode.index(hist.episode, in: line.episodes) == targetEpIdx {
+                startMs = max(0, hist.resumePosition)
+            } else {
+                startMs = 0
+            }
         } else if let hist = hist, hist.index == targetEpIdx {
             startMs = max(0, hist.resumePosition)
         } else {
@@ -4866,7 +4908,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             selectedLineIndex = 0
         }
         rebuildEpisodeOrderingForCurrentLine()
-        focusEpisodeIndex(returnedSession.currentEpisodeIndex)
+        focusEpisodeIndex(playingIndexInCurrentLine() ?? returnedSession.currentEpisodeIndex)
 
         attachSharedSessionToMiniPlayer()
         if siteChanged || videoChanged {
