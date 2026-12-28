@@ -1133,7 +1133,7 @@ final class SettingsScreen {
             link("片库视图", "浏览已连接的媒体库或订阅片源", "settings-library-view",
                     () -> TvMediaLibraryPicker.chooseView(a));
         }
-        link("网盘与账号", "查看网站凭证、管理本机授权与顺序", "settings-accounts",
+        link("网盘与账号", "管理网站与本机授权，支持文件浏览的网盘会显示在「我的」", "settings-accounts",
                 () -> AccountPanel.show(a, null));
         link("挂载 AList 网盘 / 媒体库", AlistAccounts.statusSummary(a),
                 "settings-alist-mount", () -> AlistAccounts.openManager(a, a::refresh));

@@ -82,6 +82,8 @@ final class MobileShell {
     static int cachedSiteFilterScrollX = 0;
     static SearchCoordinator activeSearchCoordinator;
     static boolean cachedSearchPrivate;
+    private static long cachedDriveRevision;
+    private static int cachedEngineEpoch;
 
     static void clearSearchSession() {
         if (activeSearchCoordinator != null) activeSearchCoordinator.close();
@@ -2177,8 +2179,11 @@ final class MobileShell {
     // TAB 1: MOBILE SEARCH (System Soft Keyboard + Multi-Site Live Results)
     // =========================================================================
     private void renderSearchTab() {
-        if (cachedSearchPrivate != a.privateMode) clearSearchSession();
+        if (cachedSearchPrivate != a.privateMode || cachedEngineEpoch != a.engineEpoch
+                || cachedDriveRevision != TvDriveSearch.localRevision()) clearSearchSession();
         cachedSearchPrivate = a.privateMode;
+        cachedDriveRevision = TvDriveSearch.localRevision();
+        cachedEngineEpoch = a.engineEpoch;
         LinearLayout page = a.vertical();
         page.setPadding(a.dp(16), statusBarHeight() + a.dp(10), a.dp(16), 0);
         contentContainer.addView(page, new FrameLayout.LayoutParams(-1, -1));
@@ -2759,6 +2764,7 @@ final class MobileShell {
                                                                                     .search(
                                                                                             term,
                                                                                             1));
+                                                            TvDriveSearch.filter(a, site, l.videos);
                                                             for (Cms.Video v : l.videos) {
                                                                 if (v.action == null
                                                                         || v.action.isEmpty()) {

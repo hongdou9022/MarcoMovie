@@ -53,6 +53,15 @@ final class TvNavConfig {
         return "nav-home".equals(key) || "nav-settings".equals(key);
     }
 
+    private static boolean defaultVisible(String key) {
+        return !"nav-accounts".equals(key);
+    }
+
+    private static boolean visible(String key, Map<String, Boolean> choices) {
+        Boolean saved = choices == null ? null : choices.get(key);
+        return saved == null ? defaultVisible(key) : saved;
+    }
+
     private static final String[] CANONICAL_KEYS = {
         "nav-home",
         "nav-sources",
@@ -93,7 +102,8 @@ final class TvNavConfig {
                             CANONICAL_KEYS[i],
                             CANONICAL_LABELS[i],
                             CANONICAL_LABELS[i],
-                            CANONICAL_ICONS[i]));
+                            CANONICAL_ICONS[i],
+                            defaultVisible(CANONICAL_KEYS[i])));
         }
         return out;
     }
@@ -139,10 +149,7 @@ final class TvNavConfig {
                 String k = CANONICAL_KEYS[idx];
                 String def = CANONICAL_LABELS[idx];
                 String lbl = customLabels != null ? sanitizeLabel(customLabels.get(k), def) : def;
-                boolean vis =
-                        isAlwaysVisible(k)
-                                || customVisibility == null
-                                || !Boolean.FALSE.equals(customVisibility.get(k));
+                boolean vis = visible(k, customVisibility);
                 out.add(new Module(k, lbl, def, CANONICAL_ICONS[idx], vis));
             }
         }
@@ -151,10 +158,7 @@ final class TvNavConfig {
                 String k = CANONICAL_KEYS[i];
                 String def = CANONICAL_LABELS[i];
                 String lbl = customLabels != null ? sanitizeLabel(customLabels.get(k), def) : def;
-                boolean vis =
-                        isAlwaysVisible(k)
-                                || customVisibility == null
-                                || !Boolean.FALSE.equals(customVisibility.get(k));
+                boolean vis = visible(k, customVisibility);
                 out.add(new Module(k, lbl, def, CANONICAL_ICONS[i], vis));
             }
         }
@@ -233,7 +237,7 @@ final class TvNavConfig {
                 out.add(m);
             }
         }
-        return out.isEmpty() ? defaultModules() : out;
+        return out.isEmpty() ? visibleModules(defaultModules()) : out;
     }
 
     static boolean isDefault(List<Module> modules) {
@@ -242,7 +246,7 @@ final class TvNavConfig {
             Module m = modules.get(i);
             if (!CANONICAL_KEYS[i].equals(m.key)
                     || !CANONICAL_LABELS[i].equals(m.label)
-                    || !m.visible) {
+                    || m.visible != defaultVisible(m.key)) {
                 return false;
             }
         }
@@ -311,7 +315,7 @@ final class TvNavConfig {
                     labels.put(k, lbl);
                 }
                 if (item.has("visible") && !vis.containsKey(k)) {
-                    vis.put(k, item.optBoolean("visible", true));
+                    vis.put(k, item.optBoolean("visible", defaultVisible(k)));
                 }
             }
             return normalize(keys, labels, vis);

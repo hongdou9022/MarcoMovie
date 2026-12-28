@@ -1885,6 +1885,13 @@ final class PlaybackController {
             }
         }
         a.tvDanmu.warm(resolveDanmuCtx, s, v, line, ep, a.resumeAt);
+        // A personal file has already resolved to an account-bound local stream. Never
+        // forward the private lease to a source plugin or a website parser.
+        if ("cloudlib://quark".equals(s.api) || "cloudlib://uc".equals(s.api)) {
+            if (TvCloudShareResolver.isActiveLeaseUrl(ep.url)) openPlayer(a, s, v, ep);
+            else failInPlaceSwitch(a, "网盘播放地址已过期，请返回目录重新打开");
+            return;
+        }
         if (s.supported()) {
             String rewrittenEpUrl = LocalProxy.rewrite(ep.url);
             if (directCmsStream(s, rewrittenEpUrl)) {

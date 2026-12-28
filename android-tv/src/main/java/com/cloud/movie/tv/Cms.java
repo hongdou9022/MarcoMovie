@@ -398,6 +398,8 @@ public final class Cms {
         public final List<String> embyItemOrder = new ArrayList<>();
         public final List<Line> lines = new ArrayList<>();
         boolean hasPendingLinkNotice;
+        // Some search pages only advertise providers, without episode URLs until detail.
+        String searchPlayFrom = "";
     }
 
     static String scoreText(Video v) {
@@ -3962,6 +3964,7 @@ public final class Cms {
         String rawFrom = optSafeString(j, "vod_play_from", "");
         String rawUrl = optSafeString(j, "vod_play_url", "");
         v.hasPendingLinkNotice = pendingLinkNotice(rawFrom);
+        if (rawUrl.isEmpty()) v.searchPlayFrom = rawFrom;
         if (!rawUrl.isEmpty()) {
             parsePlayLines(v, rawFrom.split("\\$\\$\\$", -1), rawUrl.split("\\$\\$\\$", -1));
         }

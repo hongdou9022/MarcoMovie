@@ -48,11 +48,15 @@ for name in ['SettingsScreen', 'TvSettingsRegistry']:
 
 mocks = {
     'android/os/SystemClock': 'public class SystemClock {public static long elapsedRealtime(){return System.nanoTime()/1000000;}}',
-    'android/content/Context': 'public class Context {public static final int MODE_PRIVATE=0;}',
+    'android/content/Context': 'public class Context {public static final int MODE_PRIVATE=0; public SharedPreferences getSharedPreferences(String p,int mode){return new SharedPreferences();}}',
     'android/content/DialogInterface': 'public interface DialogInterface {int BUTTON_NEGATIVE=-2;}',
     'android/content/SharedPreferences': '''
 import java.util.*;
 public class SharedPreferences {
+    public interface OnSharedPreferenceChangeListener {
+        void onSharedPreferenceChanged(SharedPreferences store, String key);
+    }
+    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
     Map<String,String> rows=new HashMap<>();
     public Map<String,?> getAll(){return new HashMap<>(rows);}
     public String getString(String k,String d){return rows.getOrDefault(k,d);}
@@ -82,7 +86,16 @@ import java.util.concurrent.atomic.*;
 import com.cloud.movie.tv.SearchCoordinator.Outcome;
 import android.content.SharedPreferences;
 
+// Run the production search matcher against an empty synthetic drive profile.
+class NetdiskCookieSync {
+    static final String KEY_CRED_PREFIX="drive_", VAULT_PREF_NAME="drive_fixture";
+    static Map<String,String> readVaultMap(android.content.Context context){return Collections.emptyMap();}
+    static boolean isValidCredentialForDrive(String key,String value){return false;}
+}
+class TvWebsiteDrives { boolean has(String key){return false;} }
+class TvWebsiteDriveAccess { static TvWebsiteDrives profile(MainActivity a){return new TvWebsiteDrives();} }
 class MainActivity {
+    android.content.Context getApplicationContext(){return new android.content.Context();}
     boolean privateMode,foreground=true;
     int generation, engineEpoch=1;
     boolean isTvDevice(){return true;}
@@ -525,7 +538,7 @@ with tempfile.TemporaryDirectory(dir=build, prefix='ct75-') as tmp:
     (work / 'TvCheck.java').write_text(harness, 'utf8')
     jar = ensure_json_jar()
     classes = ('Cms RequestScope SourceEngine HttpT4Engine LibraryWire SearchCoordinator SearchVariants '
-               'TvSearchContext TvSearchPages TvSearchMatcher TvTitleNormalizer TvNativeSearchPage TvSearchBudget TvSearchPageSlot TvSourceCheck TvSearchStats TvSearchStatsDialog')
+               'TvDriveSearch TvSearchContext TvSearchPages TvSearchMatcher TvTitleNormalizer TvNativeSearchPage TvSearchBudget TvSearchPageSlot TvSourceCheck TvSearchStats TvSearchStatsDialog')
     sources = [src / (name + '.java') for name in classes.split()]
     subprocess.run([jdk / 'javac', '-encoding', 'UTF-8', '--release', '8', '-cp', jar, '-d', work,
                     shared / 'Json.java', shared / 'Warehouse.java', *sources, *work.rglob('*.java')], check=True)

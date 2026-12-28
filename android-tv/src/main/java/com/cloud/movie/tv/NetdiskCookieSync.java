@@ -40,7 +40,7 @@ final class NetdiskCookieSync {
     static volatile WebsiteOwnership website = (site, drive) -> false;
     private static final String WEX_PREFS = "NewWexFnw_preferences";
     static final String[] EXTRA_WEX_PREFS = {"AiWex_preferences", "AiWex", "WexFnw_preferences"};
-    private static final String KEY_CRED_PREFIX = "cred_";
+    static final String KEY_CRED_PREFIX = "cred_";
     private static final String KEY_TS_PREFIX = "ts_";
     private static final String KEY_QUARK_ST_VAL = "quark_st_val";
     private static final String KEY_QUARK_ST_COOKIE_SHA = "quark_st_cookie_sha";
@@ -468,16 +468,20 @@ final class NetdiskCookieSync {
     }
 
     static boolean hasVaultCredential(Context ctx, String driveKey) {
-        if (ctx == null || driveKey == null || driveKey.trim().isEmpty()) return false;
+        return vaultCredential(ctx, driveKey) != null;
+    }
+
+    static String vaultCredential(Context ctx, String driveKey) {
+        if (ctx == null || driveKey == null || driveKey.trim().isEmpty()) return null;
         try {
             SharedPreferences sp =
                     ctx.getApplicationContext()
                             .getSharedPreferences(VAULT_PREF_NAME, Context.MODE_PRIVATE);
             String val =
                     sp.getString(KEY_CRED_PREFIX + driveKey.trim().toLowerCase(Locale.ROOT), "");
-            return isValidCredentialForDrive(driveKey, val);
+            return isValidCredentialForDrive(driveKey, val) ? val.trim() : null;
         } catch (Throwable ignored) {
-            return false;
+            return null;
         }
     }
 

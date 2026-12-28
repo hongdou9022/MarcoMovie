@@ -93,7 +93,11 @@ final class TvNativeCheckClient implements AutoCloseable {
     static Cms.Listing fetchPage(
             MainActivity activity, TvSearchContext scope, Cms.Site site, String term, int page)
             throws Exception {
-        return fetchPage(activity, scope, site, term, page, null);
+        // Detail, player switcher and card search use this overload. The global search
+        // uses the overload below with a ranked predicate to preserve raw page boundaries.
+        Cms.Listing listing = fetchPage(activity, scope, site, term, page, null);
+        TvDriveSearch.filter(activity, site, listing.videos);
+        return listing;
     }
 
     static Cms.Listing fetchPage(MainActivity activity, TvSearchContext scope, Cms.Site site,

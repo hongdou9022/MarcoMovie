@@ -79,8 +79,8 @@ public final class TvRemoteConfigChecks {
     private static void testNavVisibilityConfig() {
         List<TvNavConfig.Module> defs = TvNavConfig.defaultModules();
         check(
-                defs.size() == 10 && TvNavConfig.visibleModules(defs).size() == 10,
-                "TvNavConfig defaults include push");
+                defs.size() == 10 && TvNavConfig.visibleModules(defs).size() == 9,
+                "TvNavConfig defaults include push and hide the cloud tab");
 
         // Hide cast & live, attempt to hide locked nav-home & nav-settings
         List<TvNavConfig.Module> mod = TvNavConfig.setVisible(defs, "nav-cast", false);
@@ -90,7 +90,7 @@ public final class TvRemoteConfigChecks {
 
         List<TvNavConfig.Module> visible = TvNavConfig.visibleModules(mod);
         check(
-                visible.size() == 8 && !TvNavConfig.isDefault(mod),
+                visible.size() == 7 && !TvNavConfig.isDefault(mod),
                 "TvNavConfig hides optional modules while keeping nav-home & nav-settings locked visible");
 
         String json = TvNavConfig.toJson(mod);
@@ -106,7 +106,7 @@ public final class TvRemoteConfigChecks {
         }
         check(
                 roundtrip.size() == 10
-                        && rtVisible.size() == 8
+                        && rtVisible.size() == 7
                         && castHidden
                         && homeVisible
                         && settingsVisible,
@@ -241,7 +241,7 @@ public final class TvRemoteConfigChecks {
             check(
                     new JSONObject(bodyOf(navResp)).optBoolean("ok")
                             && navMode.get() == 1
-                            && TvNavConfig.visibleModules(navState.get()).size() == 9,
+                            && TvNavConfig.visibleModules(navState.get()).size() == 8,
                     "POST /api/nav updates nav mode, rename, and module visibility");
 
             // 4. POST /api/subs, /api/sites, /api/verify, GET /api/verify/status, POST /api/clean

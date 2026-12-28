@@ -99,6 +99,13 @@ public class CatalogEmptyPageCheck {
       return "detail".equals(raw)?detail:category;
     }
   }
+  static class TvDriveSearch {
+    static int calls;
+    static void filter(MainActivity a,Cms.Site site,List<Cms.Video> hits){
+        calls++;
+        hits.removeIf(v -> "unconfigured-drive".equals(v.id));
+    }
+  }
   static class SourceEngine {
     int categoryPage=-1,searchPage=-1,detailCalls;String categoryId,searchTerm;
     String categoryRaw="category";
@@ -192,7 +199,8 @@ public class CatalogEmptyPageCheck {
     a=new MainActivity();a.engine.categoryRaw="fail";
     videos(a,new Cms.Site(),"folder-id","Folder title",1,null);
     check(a.openedDetail==folderDetail,"category error still allows playable folder detail fallback");
-    System.out.println("PASS "+assertions+" actual TV catalog/paging/folder checks");
+    check(TvDriveSearch.calls>0,"single-site search applies the drive policy");
+  System.out.println("PASS "+assertions+" actual TV catalog/paging/folder checks");
   }
 }
 '''

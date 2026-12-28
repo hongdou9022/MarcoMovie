@@ -285,6 +285,8 @@ final class CatalogScreen {
                         }
                     }
                     if (categoryErr != null) throw categoryErr;
+                    if (search != null && listing != null)
+                        TvDriveSearch.filter(a, s, listing.videos);
                     return new Object[] {listing, null};
                 },
                 payload -> {
