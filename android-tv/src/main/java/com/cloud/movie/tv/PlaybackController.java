@@ -6394,15 +6394,17 @@ final class PlaybackController {
                 action = PlaybackOutputState.WatchdogAction.REPORT_STALLED;
             }
             // A settled overlay would run the same full chrome update again below.
-            if (a.playerChrome != null
-                    && (a.playerChrome.loading
-                            || a.playerChrome.waitingForFirstFrame
-                            || a.playerChrome.buffering
-                            || a.playerChrome.terminalError
-                            || action != PlaybackOutputState.WatchdogAction.NONE
-                            || outputState.resolveOverlayMode(mpvVoOk)
-                                    != PlaybackOutputState.UiOverlayMode.READY_CLEAN)) {
-                syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+            if (a.playerChrome != null) {
+                PlayerChrome chrome = a.playerChrome;
+                PlaybackOutputState.UiOverlayMode mode = outputState.resolveOverlayMode(mpvVoOk);
+                boolean settled = chrome.buffering
+                        ? a.isTvDevice() && !chrome.isLiveStream
+                                && mode == PlaybackOutputState.UiOverlayMode.PLAYBACK_BUFFERING
+                        : mode == PlaybackOutputState.UiOverlayMode.READY_CLEAN;
+                if (!settled || chrome.loading || chrome.waitingForFirstFrame || chrome.terminalError
+                        || action != PlaybackOutputState.WatchdogAction.NONE) {
+                    syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+                }
             }
             if (action == PlaybackOutputState.WatchdogAction.REPORT_STALLED) {
                 AppLog.w(
