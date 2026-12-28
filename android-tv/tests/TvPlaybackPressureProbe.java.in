@@ -173,7 +173,7 @@ class Pressure extends Probe {
         }
         void apply(){writes++;}
     }
-    static class Prefs {static final String TV_SEEK_PREVIEW="preview";}
+    static class Prefs {static final String TV_SEEK_PREVIEW="preview", TV_MPV_PASSTHROUGH="passthrough";}
     static class Context {
         SharedPreferences prefs=new SharedPreferences();
         boolean isTvDevice(){return true;}
@@ -190,6 +190,10 @@ class Pressure extends Probe {
         static Report report=new Report();
         static int calls;
         static Report probe(Context a){calls++;return report;}
+        static Report probe(Context a, boolean includeAudio) {
+            check(!includeAudio, "seek preview must not trigger an audio route probe");
+            return probe(a);
+        }
         static boolean isBorderlineOverrideEnabled(SharedPreferences prefs){return prefs.override;}
         // GATES
     }

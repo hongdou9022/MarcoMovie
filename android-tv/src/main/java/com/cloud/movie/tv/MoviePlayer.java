@@ -1763,8 +1763,14 @@ public class MoviePlayer {
                                             || fullLower.contains("type=m3u8")
                                             || fullLower.contains("format=m3u8")
                                             || fullLower.contains("/hls/"));
+                    // Route opaque script responses through the same cancellable worker as
+                    // other ambiguous media. A display name like "episode.mp4" can hide an MPD.
+                    boolean scriptProxy = ProxyAddress.isLoopbackHost(address.getHost())
+                            && MediaContentProbe.loopbackRoute(fullLower)
+                                    == MediaContentProbe.LoopbackRoute.SCRIPT;
                     boolean knownContainer =
-                            !hintedHls
+                            !scriptProxy
+                                    && !hintedHls
                                     && !explicitDash
                                     && !detectKnownContainer(epName, address).isEmpty();
                     boolean cloudOrLocalProxy =
@@ -2165,8 +2171,11 @@ public class MoviePlayer {
     private static boolean isCloudDriveOrLocalProxyHost(String host, String fullLower) {
         if (fullLower == null || fullLower.isEmpty()) return false;
         if (fullLower.contains("m3u8") || fullLower.contains(".mpd")) return false;
-        if (("127.0.0.1".equals(host) || "localhost".equals(host))
-                && (fullLower.contains("/proxy") || fullLower.contains("/bluray/"))) {
+        if (ProxyAddress.isLoopbackHost(host)
+                && (MediaContentProbe.loopbackRoute(fullLower)
+                                == MediaContentProbe.LoopbackRoute.NETDISK
+                        || ProxyAddress.isInProcessMediaProxy(fullLower)
+                        || fullLower.contains("/bluray/"))) {
             return true;
         }
         return host.contains("quark.cn")

@@ -48,6 +48,40 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   /** The default input buffer size. */
   private static final int DEFAULT_INPUT_BUFFER_SIZE = 960 * 6;
 
+  @Nullable private volatile Format platformHandledFormat;
+
+  /**
+   * In extension mode ON the platform renderer is queried first. Never assume a MIME alone means
+   * the device has a working decoder (e.g. a missing FLAC codec or an unsupported AAC profile).
+   */
+  public void setPlatformHandledFormat(@Nullable Format format) {
+    platformHandledFormat = format;
+  }
+
+  public static boolean canDeferForPlatform(Format format, @Nullable Format handledFormat) {
+    return format == handledFormat && isStandardPlatformAudio(format);
+  }
+
+  public static boolean isStandardPlatformAudio(Format format) {
+    return format.channelCount > 0
+        && format.channelCount <= 2
+        && format.cryptoType == C.CRYPTO_TYPE_NONE
+        && format.drmInitData == null
+        && isStandardPlatformAudioMime(format.sampleMimeType);
+  }
+
+  private static boolean isStandardPlatformAudioMime(@Nullable String mimeType) {
+    if (mimeType == null) return false;
+    return MimeTypes.AUDIO_AAC.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG_L1.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG_L2.equals(mimeType)
+        || MimeTypes.AUDIO_OPUS.equals(mimeType)
+        || MimeTypes.AUDIO_VORBIS.equals(mimeType)
+        || MimeTypes.AUDIO_FLAC.equals(mimeType)
+        || MimeTypes.AUDIO_RAW.equals(mimeType);
+  }
+
   public FfmpegAudioRenderer() {
     this(/* eventHandler= */ null, /* eventListener= */ null);
   }
@@ -95,8 +129,12 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     String mimeType = Assertions.checkNotNull(format.sampleMimeType);
     if (!MimeTypes.isAudio(mimeType)) {
       return C.FORMAT_UNSUPPORTED_TYPE;
-    } else if (FfmpegLibrary.getCodecName(mimeType) == null
-        || !FfmpegLibrary.isAvailable()
+    } else if (FfmpegLibrary.getCodecName(mimeType) == null) {
+      return C.FORMAT_UNSUPPORTED_SUBTYPE;
+    } else if (canDeferForPlatform(format, platformHandledFormat)
+        && !FfmpegLibrary.isLoaded()) {
+      return C.FORMAT_UNSUPPORTED_SUBTYPE;
+    } else if (!FfmpegLibrary.isAvailable()
         || !FfmpegLibrary.supportsFormat(mimeType)
         || (!sinkSupportsFormat(format, C.ENCODING_PCM_16BIT)
             && !sinkSupportsFormat(format, C.ENCODING_PCM_FLOAT))) {

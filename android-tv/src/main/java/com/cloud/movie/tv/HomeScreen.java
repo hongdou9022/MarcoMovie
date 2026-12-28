@@ -222,6 +222,13 @@ final class HomeScreen {
         State(String key) {
             site = key;
         }
+
+        boolean canRenderCategory(Snapshot current, String id) {
+            if (current == null || id == null) return false;
+            return id.isEmpty()
+                    ? !current.recommendationsPending
+                    : selectedFilters.isEmpty() && categoryCache.containsKey(id);
+        }
     }
 
     HomeScreen(MainActivity activity, Cms.Site selected) {
@@ -5868,10 +5875,7 @@ final class HomeScreen {
     }
 
     static boolean canRenderCachedCategory(State state, Snapshot snapshot) {
-        return state.category.isEmpty()
-                ? !snapshot.recommendationsPending
-                : state.selectedFilters.isEmpty()
-                        && state.categoryCache.containsKey(state.category);
+        return state.canRenderCategory(snapshot, state.category);
     }
 
     void reloadCurrentCategory() {
@@ -6131,6 +6135,13 @@ final class HomeScreen {
         }
     }
 
+    // D-pad repeats can arrive 150–300 ms apart. Reduced motion skips animation,
+    // but must not issue a network request for each tab crossed.
+    static long categoryFocusDebounceMs(boolean cached, boolean reduced) {
+        if (!cached) return 360L;
+        return reduced ? 0L : 50L;
+    }
+
     void addTab(String label, String id, int index) {
         TextView button =
                 pill(
@@ -6141,7 +6152,7 @@ final class HomeScreen {
                                 a.ui.removeCallbacks(pendingTabSwitch);
                                 pendingTabSwitch = null;
                             }
-                            choose(id, true);
+                            if (ensureCurrentLibrary()) choose(id, true);
                         });
         tabIds.put(button, id);
         button.setOnFocusChangeListener(
@@ -6157,19 +6168,23 @@ final class HomeScreen {
                         pendingTabSwitch = null;
                     }
                     if (!id.equals(state.category)) {
-                        if (a.reduced) {
-                            choose(id, true);
+                        long delayMs = categoryFocusDebounceMs(
+                                state.canRenderCategory(snapshot, id), a.reduced);
+                        if (delayMs == 0L) {
+                            if (ensureCurrentLibrary()) choose(id, true);
                         } else {
                             pendingTabSwitch =
                                     () -> {
                                         pendingTabSwitch = null;
                                         if (button.hasFocus()
-                                                && active()
-                                                && !id.equals(state.category)) {
+                                                && id.equals(tabIds.get(button))
+                                                && !hasModalDialogOpen()
+                                                && !id.equals(state.category)
+                                                && ensureCurrentLibrary()) {
                                             choose(id, true);
                                         }
                                     };
-                            a.ui.postDelayed(pendingTabSwitch, 110);
+                            a.ui.postDelayed(pendingTabSwitch, delayMs);
                         }
                     }
                 });

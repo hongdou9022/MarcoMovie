@@ -1,0 +1,181 @@
+import java.util.*;
+
+public class TvWebViewTabProbe {
+    static int checks;
+    static void check(boolean ok, String reason) {
+        if (!ok) throw new AssertionError(reason);
+        checks++;
+    }
+
+    // Android stands in for the package manager and WebView only. No native rendering.
+    static class Build { static class VERSION { static int SDK_INT; } }
+    static class PackageInfo {
+        boolean enabled = true;
+        PackageInfo applicationInfo = this;
+        String versionName;
+        PackageInfo(String version) { versionName = version; }
+    }
+    static class PackageManager extends HashMap<String, PackageInfo> {
+        static class NameNotFoundException extends Exception {}
+        boolean denied;
+        PackageInfo getPackageInfo(String name, int flags) throws NameNotFoundException {
+            if (denied) throw new SecurityException();
+            if (!containsKey(name)) throw new NameNotFoundException();
+            return get(name);
+        }
+    }
+    static class Context {
+        PackageManager pm = new PackageManager();
+        PackageManager getPackageManager() { return pm; }
+    }
+    static class Activity extends Context {}
+    static class MainActivity extends Activity {
+        static MainActivity activeActivity;
+        Context app;
+        boolean destroyed;
+        Context getApplication() { return app; }
+        boolean isFinishing() { return false; }
+        boolean isDestroyed() { return destroyed; }
+    }
+    static class View { static final int LAYER_TYPE_SOFTWARE = 1; }
+    static class ViewGroup { void removeView(WebView web) { web.parent = null; } }
+    static class WebView {
+        static boolean broken;
+        static int attempts;
+        final Context context;
+        int layer;
+        ViewGroup parent = new ViewGroup();
+        boolean destroyed;
+        WebView(Context context) {
+            attempts++;
+            if (broken) throw new UnsatisfiedLinkError();
+            this.context = context;
+        }
+        void setLayerType(int layer, Object paint) { this.layer = layer; }
+        Object getParent() { return parent; }
+        void destroy() { check(parent == null, "detach before destroy"); destroyed = true; }
+    }
+    static // COMPAT
+
+    static void web() {
+        Context app = new Context();
+        Build.VERSION.SDK_INT = 23;
+        app.pm.put("com.android.chrome", new PackageInfo("120.1"));
+        check(!TvWebViewCompat.supportsJsFallback(app), "Marshmallow Chrome is not a provider");
+        PackageInfo system = new PackageInfo(" 70.0.1 ");
+        app.pm.put("com.android.webview", system);
+        check(TvWebViewCompat.supportsJsFallback(app), "70 boundary");
+        Build.VERSION.SDK_INT = 24;
+        system.versionName = "69.0";
+        check(!TvWebViewCompat.supportsJsFallback(app), "new Chrome cannot mask old WebView");
+        MainActivity owner = MainActivity.activeActivity = new MainActivity();
+        owner.app = app;
+        WebView sniff = TvWebViewCompat.create(app);
+        check(sniff.layer == 1 && sniff.context == owner, "sniffing remains available");
+        TvWebViewCompat.destroy(sniff);
+        check(sniff.destroyed, "destroyed");
+        Build.VERSION.SDK_INT = 25;
+        owner.destroyed = true;
+        check(TvWebViewCompat.create(app).context == app, "ignore destroyed activity");
+        system.enabled = false;
+        check(TvWebViewCompat.supportsJsFallback(app), "Nougat Chrome with disabled system package");
+        system.enabled = true;
+        for (String bad : new String[]{null, "", "0", "abc", "12beta", "12345678"}) {
+            system.versionName = bad;
+            check(!TvWebViewCompat.supportsJsFallback(app), "unknown version " + bad);
+        }
+        app.pm.denied = true;
+        check(!TvWebViewCompat.supportsJsFallback(app), "provider query failed");
+        Build.VERSION.SDK_INT = 26;
+        check(TvWebViewCompat.supportsJsFallback(app), "new API bypasses legacy checks");
+        check(TvWebViewCompat.create(app).layer == 0, "new API retains normal rendering");
+        Build.VERSION.SDK_INT = 23;
+        app.pm.denied = false;
+        system.versionName = "98";
+        WebView.broken = true;
+        try { TvWebViewCompat.create(app); throw new AssertionError(); }
+        catch (UnsatisfiedLinkError expected) {}
+        int attempts = WebView.attempts;
+        try { TvWebViewCompat.create(app); throw new AssertionError(); }
+        catch (IllegalStateException expected) {}
+        check(WebView.attempts == attempts && !TvWebViewCompat.supportsJsFallback(app),
+                "broken provider not retried in this process");
+    }
+
+    static class Cms { static class Listing {} static class Category {} static class Video {} }
+    static class TextView {
+        Runnable click;
+        boolean focused;
+        interface Listener { void onFocus(TextView button, boolean focused); }
+        Listener listener;
+        boolean hasFocus() { return focused; }
+        void focus(boolean focused) { this.focused = focused; listener.onFocus(this, focused); }
+        void setOnFocusChangeListener(Listener listener) { this.listener = listener; }
+    }
+    final TvWebViewTabProbe a = this, ui = this, filters = this, selection = this;
+    boolean reduced, buildingTabs, applyingFilters, modal, stale;
+    final Map<TextView, String> tabIds = new HashMap<>();
+    final List<TextView> buttons = new ArrayList<>();
+    final State state = new State("account-a/site");
+    final Snapshot snapshot = new Snapshot(null, null, "", 1);
+    Runnable pendingTabSwitch, task;
+    long due;
+    int loads;
+    boolean active() { return true; }
+    boolean ensureCurrentLibrary() { return !stale; }
+    boolean hasModalDialogOpen() { return modal; }
+    boolean isTvDevice() { return true; }
+    void select(TextView b) {}
+    void invalidate() {}
+    void styleTab(TextView b) {}
+    void scrollCategoryIntoView(TextView b) {}
+    void addTabView(TextView b) { buttons.add(b); }
+    TextView pill(String label, String tag, Runnable click) {
+        TextView b = new TextView(); b.click = click; return b;
+    }
+    void choose(String id, boolean user) { state.category = id; loads++; }
+    void removeCallbacks(Runnable action) { if (action == task) task = null; }
+    void postDelayed(Runnable action, long delay) {
+        check(task == null, "cancel prior tab first"); task = action; due = delay;
+    }
+    void tick(long ms) {
+        if (task == null || (due -= ms) > 0) return;
+        Runnable action = task; task = null; action.run();
+    }
+    // HOME
+
+    void tabs(boolean reduced) {
+        this.reduced = reduced;
+        for (String id : new String[]{"a", "b", "c", ""}) addTab(id, id, buttons.size());
+        TextView first = buttons.get(0), second = buttons.get(1), cached = buttons.get(2);
+        first.focus(true); tick(255); first.focus(false); second.focus(true); tick(359);
+        check(loads == 0, "uncached sweep");
+        tick(1);
+        check(loads == 1 && state.category.equals("b"), "settled tab only");
+        first.focus(true); first.click.run(); tick(500);
+        check(loads == 2 && state.category.equals("a") && task == null, "explicit click wins");
+        state.categoryCache.put("c", new Cms.Listing());
+        state.selectedFilters.put("area", "asia");
+        cached.focus(true);
+        check(due == 360 && task != null, "filtered tab cannot reuse a baseline");
+        cached.focus(false); tick(360); state.selectedFilters.clear();
+        check(loads == 2 && !new State("other/site").canRenderCategory(snapshot, "c"),
+                "focus loss and account isolation");
+        cached.focus(true);
+        if (!reduced) { tick(49); check(loads == 2, "cached short delay"); tick(1); }
+        check(loads == 3 && state.category.equals("c"), "cached tab");
+        snapshot.recommendationsPending = true;
+        buttons.get(3).focus(true); tick(100); modal = true; tick(300);
+        check(loads == 3, "dialog blocks pending recommendation");
+        modal = false; first.focus(true); stale = true; tick(360);
+        check(loads == 3, "stale library");
+        stale = false; second.focus(true); tabIds.clear(); tick(360);
+        check(loads == 3, "replaced tab bar");
+    }
+    public static void main(String[] args) {
+        web();
+        new TvWebViewTabProbe().tabs(false);
+        new TvWebViewTabProbe().tabs(true);
+        System.out.println("PASS " + checks + " simulated TV WebView / category checks");
+    }
+}
