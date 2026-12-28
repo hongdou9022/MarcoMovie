@@ -2367,6 +2367,18 @@ public class MoviePlayer {
         return onMain(() -> !released && exo != null && exo.isPlaying());
     }
 
+    boolean isStandardMedia3() {
+        return getClass() == MoviePlayer.class && !ijkMode && !dv5GlToneMap;
+    }
+
+    // During a rebuffer there is no output, but pause must still cancel automatic resume.
+    boolean isRebufferingWithPlayIntent() {
+        return onMain(
+                () -> !released && readySent && exo != null
+                        && exo.getPlaybackState() == Player.STATE_BUFFERING
+                        && exo.getPlayerError() == null && exo.getPlayWhenReady());
+    }
+
     public int getCurrentPosition() {
         return onMain(() -> released || exo == null ? 0 : milliseconds(exo.getCurrentPosition()));
     }

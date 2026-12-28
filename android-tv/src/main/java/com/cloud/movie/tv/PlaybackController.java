@@ -6455,24 +6455,49 @@ final class PlaybackController {
     }
 
     static void togglePlayback(MainActivity a) {
+        requestPlayback(a, null);
+    }
+
+    private static boolean isMedia3Vod(MainActivity a) {
+        if (!a.player.isStandardMedia3()) return false;
+        return a.playbackControls == null || a.playbackControls.site == null
+                || (!a.isLive() && !a.isCast());
+    }
+
+    static void handleMediaPlaybackKey(MainActivity a, int key) {
+        if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            togglePlayback(a);
+        } else if (key == KeyEvent.KEYCODE_MEDIA_PLAY || key == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            if (a.player == null || !a.prepared) return;
+            boolean play = key == KeyEvent.KEYCODE_MEDIA_PLAY;
+            if (isMedia3Vod(a)) requestPlayback(a, play);
+            else if (play != a.playing) togglePlayback(a);
+        }
+    }
+
+    // A null target toggles. Decide only once, after any pending seek has reached the player.
+    static void requestPlayback(MainActivity a, Boolean play) {
         if (a.player == null || !a.prepared) return;
         finishAndFlushSeek(a);
-        if (a.embyReporter == null
-                && a.playbackControls != null
-                && a.playbackControls.site != null
-                && a.playbackControls.site.api != null
-                && a.playbackControls.site.api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)) {
-            a.resumeAt = -1;
-            resolvePlayer(
-                    a,
-                    a.playbackControls.site,
-                    a.playbackControls.video,
-                    a.activeLine,
-                    a.activeEpisode);
-            return;
-        }
         try {
-            if (a.player.isPlaying()) {
+            boolean wantsPlayback =
+                    a.player.isPlaying() || (isMedia3Vod(a) && a.player.isRebufferingWithPlayIntent());
+            if (play != null && play == wantsPlayback) return;
+            if (a.embyReporter == null
+                    && a.playbackControls != null
+                    && a.playbackControls.site != null
+                    && a.playbackControls.site.api != null
+                    && a.playbackControls.site.api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)) {
+                a.resumeAt = -1;
+                resolvePlayer(
+                        a,
+                        a.playbackControls.site,
+                        a.playbackControls.video,
+                        a.activeLine,
+                        a.activeEpisode);
+                return;
+            }
+            if (wantsPlayback) {
                 observePendingHistoryMigration(a);
                 a.player.pause();
                 a.playing = false;
@@ -6510,7 +6535,7 @@ final class PlaybackController {
             if (a.embyReporter != null)
                 a.embyReporter.update(a.player.getCurrentPosition(), !a.playing);
         } catch (Exception error) {
-            AppLog.w("PlaybackController", "togglePlayback failed", error);
+            AppLog.w("PlaybackController", "requestPlayback failed", error);
         }
     }
 
@@ -7728,9 +7753,7 @@ final class PlaybackController {
                 || key == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (down && event.getRepeatCount() == 0) {
                 boolean wasVisible = a.controlsVisible;
-                if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                        || (key == KeyEvent.KEYCODE_MEDIA_PLAY && !a.playing)
-                        || (key == KeyEvent.KEYCODE_MEDIA_PAUSE && a.playing)) togglePlayback(a);
+                handleMediaPlaybackKey(a, key);
                 if (shouldShowHudOnPauseToggle(a.isTvDevice(), wasVisible, a.playing)) {
                     showControls(a, true);
                 } else {
