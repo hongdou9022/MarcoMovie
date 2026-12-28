@@ -168,6 +168,17 @@ def build_mobile_python_runtime(module_dir: Path, abis=ABIS):
     return native_libs, assets_root
 
 
+def verify_mobile_python_stamp(archive, abis):
+    """Check the staged version against Mobile's own packaged archives and scripts."""
+    try:
+        seed = build_python_android.packaged_runtime_seed(archive, abis)
+        stamp = build_python_android.packaged_source_stamp(archive, seed)
+    except (RuntimeError, SyntaxError) as exc:
+        raise ValueError(f'Invalid Mobile Python runtime: {exc}') from exc
+    if archive.read('assets/python-native/runtime-version.txt') != stamp:
+        raise ValueError('Mobile Python runtime version differs from packaged assets')
+
+
 def verify_mobile_python_apk(apk: Path, abis=None):
     """Verify selected ABI CPython bridges (bare DT_NEEDED) and all lib-dynload extension assets."""
     selected = tuple(abis) if abis is not None else tuple(ABIS)
@@ -251,6 +262,7 @@ def verify_mobile_python_apk(apk: Path, abis=None):
                         raise ValueError(
                             f'ARM64 Python extension is not 16 KB page-aligned: {dynload_member}!{so_name}'
                         )
+        verify_mobile_python_stamp(archive, selected)
 
 
 def verify_mobile_apk_signature(apk: Path, idsig: Path | None = None, *, expected_signer: str = ''):
@@ -494,6 +506,7 @@ def build_one_abi(abi):
     )
 
     with zipfile.ZipFile(BUILD / 'resources-mobile.apk') as source, zipfile.ZipFile(BUILD / 'unsigned-mobile.apk', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as dest:
+        verify_mobile_python_stamp(source, ABIS)
         for entry in source.infolist():
             dest.writestr(entry, source.read(entry.filename))
         for dex in (BUILD / 'dex').glob('*.dex'):
