@@ -649,9 +649,9 @@ public final class CatPawHost {
             JSONObject site = sites.optJSONObject(i);
             if (site == null || !site.optString("api").startsWith("catpaw://" + hash + "/api/"))
                 continue;
-            site.put(
-                    "key",
-                    "paw_" + site.optString("key", new URI(site.getString("api")).getPath()));
+            String rawKey = site.optString("key", "");
+            if (rawKey.isEmpty()) rawKey = new URI(site.getString("api")).getPath();
+            site.put("key", "paw_" + rawKey);
             site.put("type", 4);
             valid.put(site);
         }
