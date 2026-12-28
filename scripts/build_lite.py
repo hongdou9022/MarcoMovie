@@ -134,7 +134,7 @@ def build():
  cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)',signature)
  signer=cert.group(1).lower() if cert else ''
  expected=os.environ.get('MARCOMOVIE_EXPECTED_SIGNER_SHA256',RELEASE_SIGNER_SHA256 if os.environ.get('MARCOMOVIE_RELEASE')=='1' else '').strip().lower()
- if expected and signer!=expected:raise RuntimeError('Lite APK signer certificate mismatch')
+ if expected and signer!=expected:raise RuntimeError(f'Lite APK signer certificate mismatch: got {signer!r}, expected {expected!r}')
  run(exe(SDK,'zipalign'),'-c','4',apk)
  sha=hashlib.sha256(apk.read_bytes()).hexdigest()
  apk.with_suffix('.apk.sha256').write_text(sha+'  '+apk.name+'\n')
