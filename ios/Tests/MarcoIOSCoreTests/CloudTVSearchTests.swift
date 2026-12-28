@@ -154,4 +154,20 @@ final class CloudTVSearchTests: XCTestCase {
             XCTAssertEqual(CloudTVDriveFilter.filter([video], site: site, available: [provider.rawValue]), [video])
         }
     }
+
+    func testOfflineTitlesMatchInitialsFullPinyinMixedAndAliases() async {
+        for (query, title) in [("LL  DQ", "流浪地球"), ("zl2", "战狼2"), ("liulangdiqiu", "流浪地球"), ("lldiqiu", "流浪地球"), ("xpq", "流浪地球"),
+                               ("ttnkh", "泰坦尼克号"), ("tdnh", "泰坦尼克号"), ("zhz", "甄嬛传"),
+                               ("qingyn", "庆余年"), ("guanghuan", "光环"), ("nezha", "哪吒之魔童降世"),
+                               ("cj1995", "肖申克的救赎"), ("fl4", "复仇者联盟4：终局之战")] {
+            let values = await CloudTVTitleIndex.shared.suggestions(query)
+            XCTAssertEqual(values.first, title, query)
+            XCTAssertEqual(Set(values).count, values.count)
+            XCTAssertLessThanOrEqual(values.count, 6)
+        }
+        for query in [" ", "x", String(repeating: "a", count: 193)] {
+            let values = await CloudTVTitleIndex.shared.suggestions(query)
+            XCTAssertTrue(values.isEmpty)
+        }
+    }
 }

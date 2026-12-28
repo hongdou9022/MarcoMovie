@@ -36,7 +36,7 @@ let resourcesReadmeExists = FileManager.default.fileExists(
         .path
 )
 
-var coreResources: [Resource] = []
+var coreResources: [Resource] = [.copy("Resources/title-phrases.txt")]
 if jsHostExists {
     coreResources.append(.copy("Resources/js-host"))
 }

@@ -6422,6 +6422,13 @@ def generate_xcodeproj(
             "sourceTree": "<group>",
         },
     )
+    titles = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "title-phrases.txt"
+    titles_fref = put(
+        _pbx_id("fref:title-phrases"),
+        {"isa": "PBXFileReference", "lastKnownFileType": "text", "name": titles.name,
+         "path": rel_to_runner(titles), "sourceTree": "<group>"},
+    )
+    titles_bfile = put(_pbx_id("bfile:title-phrases"), {"isa": "PBXBuildFile", "fileRef": titles_fref})
     ui_spec_root = IOS_UI_SPEC_DST_DIR
     ui_spec_fref = put(
         _pbx_id("fref:ui-spec"),
@@ -6453,7 +6460,7 @@ def generate_xcodeproj(
     ui_spec_bfile = put(_pbx_id("bfile:ui-spec"), {"isa": "PBXBuildFile", "fileRef": ui_spec_fref})
     media_badges_bfile = put(_pbx_id("bfile:media_badges"), {"isa": "PBXBuildFile", "fileRef": media_badges_fref})
 
-    app_resource_bfiles = [assets_bfile, launch_bfile, jshost_bfile, catpaw_bfile]
+    app_resource_bfiles = [assets_bfile, launch_bfile, jshost_bfile, catpaw_bfile, titles_bfile]
     if shaders_root.is_dir():
         app_resource_bfiles.append(shaders_bfile)
     if ui_spec_root.is_dir():
@@ -6595,7 +6602,7 @@ def generate_xcodeproj(
         _pbx_id("grp:MarcoMovieIOS"),
         {
             "isa": "PBXGroup",
-            "children": app_frefs + [assets_fref, launch_fref, jshost_fref, catpaw_fref, shaders_fref, ui_spec_fref, media_badges_fref, info_fref],
+            "children": app_frefs + [assets_fref, launch_fref, jshost_fref, catpaw_fref, shaders_fref, titles_fref, ui_spec_fref, media_badges_fref, info_fref],
             "name": "MarcoMovieIOS",
             "sourceTree": "<group>",
         },

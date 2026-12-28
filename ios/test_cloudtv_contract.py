@@ -15,6 +15,21 @@ APP = IOS / "Sources/MarcoMovieIOS"
 
 
 class CloudTVContractTests(unittest.TestCase):
+    def test_offline_title_bundle_matches_mobile(self):
+        titles = CORE / "Resources/title-phrases.txt"
+        source = ROOT / "android-mobile/src/main/assets/search/title-phrases.txt"
+        self.assertEqual(titles.read_text("utf-8"), source.read_text("utf-8"))
+        rows = [line.split("\t") for line in titles.read_text("utf-8").splitlines()
+                if line and not line.startswith("#")]
+        self.assertEqual(len({row[0] for row in rows}), 1567)
+        self.assertEqual(sum(len(row) - 1 for row in rows), 138)
+        self.assertIn(["流浪地球", "小破球"], rows)
+        self.assertIn('.copy("Resources/title-phrases.txt")', (IOS / "Package.swift").read_text("utf-8"))
+        self.assertIn("catpaw_bfile, titles_bfile", (IOS / "prepare_ios.py").read_text("utf-8"))
+        index = (CORE / "Services/CloudTVTitleIndex.swift").read_text("utf-8")
+        for token in ("URLSession", "UserDefaults", "searchHistory", "aiService"):
+            self.assertNotIn(token, index)
+
     def test_device_and_service_matrix(self):
         account = (CORE / "Services/CloudTVAccount.swift").read_text("utf-8")
         spec = json.loads((ROOT / "web/contracts/settings-v1.json").read_text("utf-8"))

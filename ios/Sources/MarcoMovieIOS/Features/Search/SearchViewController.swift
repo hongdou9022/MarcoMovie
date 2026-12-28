@@ -671,6 +671,8 @@ public final class SearchViewController: UIViewController,
     private var sourceSelectionMode: SearchSourceSelectionMode
     private var pendingVerifications: [String: VerificationNotice] = [:]
     private var aiSuggestions: [AiSearchSuggestion] = []
+    private var offlineSuggestions: [String] = []
+    private var suggestionTask: Task<Void, Never>?
     private var historyRevision: Int = 0
     private var searchEpoch: UInt64 = 0
     private var resultCache = CloudTVSearchCache()
@@ -786,6 +788,7 @@ public final class SearchViewController: UIViewController,
     }
 
     deinit {
+        suggestionTask?.cancel()
         pendingHitFlushWorkItem?.cancel()
         searchTask?.cancel()
         for t in retryTasks.values { t.cancel() }
@@ -1999,11 +2002,13 @@ public final class SearchViewController: UIViewController,
     }
 
     @objc private func driveConfigurationChanged() {
+        cancelOfflineSuggestions()
         resultCache = CloudTVSearchCache()
         if hasPerformedSearch || isSearching { clearSearchToZeroState() }
     }
 
     private func clearSearchToZeroState() {
+        cancelOfflineSuggestions()
         searchEpoch &+= 1
         failedSitesCount = 0
         cancelPendingSearchRefresh()
@@ -2026,6 +2031,7 @@ public final class SearchViewController: UIViewController,
     }
 
     private func startStreamingSearch(query: String, preserveAiSuggestions: Bool) {
+        cancelOfflineSuggestions()
         searchEpoch &+= 1
         failedSitesCount = 0
         cancelPendingSearchRefresh()
@@ -2565,20 +2571,47 @@ public final class SearchViewController: UIViewController,
         }
     }
 
+    private func cancelOfflineSuggestions() {
+        suggestionTask?.cancel()
+        suggestionTask = nil
+        guard !offlineSuggestions.isEmpty else { return }
+        offlineSuggestions.removeAll()
+        rebuildAiSuggestionsStrip()
+    }
+
+    private func scheduleOfflineSuggestions(_ input: String) {
+        cancelOfflineSuggestions()
+        guard input.count >= 2, searchBar.searchTextField.markedTextRange == nil else { return }
+        let privacy = store.isPrivacySpaceUnlocked
+        suggestionTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+            let results = await CloudTVTitleIndex.shared.suggestions(input)
+            guard !Task.isCancelled, let self, self.searchBar.text == input,
+                  self.store.isPrivacySpaceUnlocked == privacy,
+                  self.searchBar.searchTextField.markedTextRange == nil else { return }
+            self.offlineSuggestions = results
+            self.rebuildAiSuggestionsStrip()
+        }
+    }
+
     private func rebuildAiSuggestionsStrip() {
         for sub in aiSuggestionsStack.arrangedSubviews {
             aiSuggestionsStack.removeArrangedSubview(sub)
             sub.removeFromSuperview()
         }
-        guard !aiSuggestions.isEmpty else {
+        let offline = !offlineSuggestions.isEmpty
+        let suggestions = offline ? offlineSuggestions.map { AiSearchSuggestion(title: $0) } : aiSuggestions
+        guard !suggestions.isEmpty else {
             aiSuggestionsScroll.isHidden = true
             return
         }
         aiSuggestionsScroll.isHidden = false
-        for sug in aiSuggestions {
+        aiSuggestionsScroll.setContentOffset(.zero, animated: false)
+        for sug in suggestions {
             let label = sug.year.isEmpty ? "✦ \(sug.title)" : "✦ \(sug.title) (\(sug.year))"
             let chip = UIButton(type: .system)
-            chip.setTitle(label, for: .normal)
+            chip.setTitle(offline ? sug.title : label, for: .normal)
+            if offline { chip.accessibilityHint = "搜索此片名" }
             chip.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
             chip.setTitleColor(.white, for: .normal)
             chip.backgroundColor = MarcoColors.accentTint
@@ -2588,7 +2621,8 @@ public final class SearchViewController: UIViewController,
                 guard let self = self else { return }
                 MarcoHaptics.selection()
                 self.searchBar.text = sug.title
-                self.startStreamingSearch(query: sug.title, preserveAiSuggestions: true)
+                self.searchBar.resignFirstResponder()
+                self.startStreamingSearch(query: sug.title, preserveAiSuggestions: !offline)
             }, for: .touchUpInside)
             aiSuggestionsStack.addArrangedSubview(chip)
         }
@@ -2721,7 +2755,10 @@ public final class SearchViewController: UIViewController,
         let privacyToggled = (lastKnownPrivacyUnlocked != isPrivacyUnlocked)
         lastKnownPrivacyUnlocked = isPrivacyUnlocked
 
-        if privacyToggled { resultCache = CloudTVSearchCache() }
+        if privacyToggled {
+            cancelOfflineSuggestions()
+            resultCache = CloudTVSearchCache()
+        }
         if rawHits.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) })
             || pendingVerifications.values.contains(where: { !CloudTVScope.shared.accepts($0.site.subscriptionId) }) {
             clearSearchToZeroState()
@@ -2905,6 +2942,7 @@ public final class SearchViewController: UIViewController,
     }
 
     public func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+        cancelOfflineSuggestions()
         searchBar.setShowsCancelButton(false, animated: true)
         searchBar.resignFirstResponder()
     }
@@ -2920,6 +2958,7 @@ public final class SearchViewController: UIViewController,
     }
 
     public func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+        scheduleOfflineSuggestions(searchText)
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasPerformedSearch {
             clearSearchToZeroState()
         }
