@@ -22,9 +22,10 @@ UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(
 # The executable mobile danmu asset must match its reviewed digest AND pass the URL scan.
 # Keep the original private-value checks and restrict additional HTTPS origins to these files.
 MOBILE_DANMU_SCRIPT = 'android-mobile/src/main/assets/local_danmaku/engine.js'
-MOBILE_DANMU_SHA256 = '60a11938b8d8223f39b952b7e5a3d35d722e0e57280f54d8bcb5f00501ebe855'
+MOBILE_DANMU_SHA256 = 'b5e0304bd229853edc22d16818e8737b7c5af2c0324178253e06b42ef11c3a43'
 MOBILE_DANMU_HOSTS = {
     MOBILE_DANMU_SCRIPT: {
+        'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
         'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
         'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
         'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
@@ -33,13 +34,19 @@ MOBILE_DANMU_HOSTS = {
     'android-mobile/src/main/java/com/cloud/movie/MobileDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
     'android-mobile/src/main/java/com/cloud/movie/MobileDanmuProvider.java': {'www.iqiyi.com'},
+    'android-mobile/scripts/danmu_window.js': {'pcweb.api.mgtv.com', 'www.mgtv.com', 'galaxy.bz.mgtv.com'},
+    'android-mobile/tests/MobileDanmuRuntimeChecks.java': {
+        'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
+    },
+    'android-mobile/tests/mobile_danmu_engine.cjs': {'www.mgtv.com'},
 }
 
 # The TV archive is reviewed independently. Its 32-bit window limits change the digest.
 TV_DANMU_SCRIPT = 'android-tv/src/main/assets/local_danmaku/engine.js'
-TV_DANMU_SHA256 = 'f15294ef386f91f0b63db08bd61b74885646f6dba71b282d8e6cfc5bc612ecf4'
+TV_DANMU_SHA256 = '213225c1c620a7479f57322771ded7d7979a5989171bb01c2e4c184ebea659b5'
 TV_DANMU_HOSTS = {
     TV_DANMU_SCRIPT: {
+        'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
         'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
         'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
         'pcw-api.iqiyi.com', 'mesh.if.iqiyi.com', 'cmts.iqiyi.com', 'app.bilibili.com',
@@ -48,6 +55,11 @@ TV_DANMU_HOSTS = {
     'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
     'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuProvider.java': {'www.iqiyi.com'},
+    'android-tv/scripts/danmu_window.js': {'pcweb.api.mgtv.com', 'www.mgtv.com', 'galaxy.bz.mgtv.com'},
+    'android-tv/tests/TvDanmuRuntimeChecks.java': {
+        'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
+    },
+    'android-tv/tests/tv_danmu_engine.cjs': {'www.mgtv.com'},
 }
 
 # Exact synthetic authorities used to test URL authentication/IPv6 and a second
