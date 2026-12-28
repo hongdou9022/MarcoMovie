@@ -794,6 +794,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   double _sliderDragPosMs = 0;
   int _playSession = 0;
   WindowsRouteAttempt? _windowsAttempt;
+  CmsEpisode? _windowsPlayingEpisode;
   WindowsPlaybackStart? _windowsPlayback;
   Completer<void>? _sourceAbort;
   final _cloudMedia = PlayerCloudMediaSession();
@@ -4539,6 +4540,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _stepEpisode(1);
       } else if (_repeatMode == 'all' && _currentLine.episodes.isNotEmpty) {
         final order = _visibleOrderedEpisodeIndices();
+        if (Platform.isWindows && !_isLiveStream &&
+            !order.contains(_windowsCurrentIndex())) return;
         final firstVisible = order.isNotEmpty ? order.first : 0;
         _userNavigationGen++;
         _saveProgress(immediate: true, syncImmediate: false);
@@ -4992,7 +4995,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? _sourceAbort!
         : (_sourceAbort = Completer<void>());
     final session = ++_playSession;
-    if (Platform.isWindows) _isFavorite = _readWindowsFavorite();
+    if (Platform.isWindows) {
+      _windowsPlayingEpisode = _isLiveStream ? null : _currentEpisode;
+      _isFavorite = _readWindowsFavorite();
+    }
     final routes=widget.storage.windowsCatalog?.routes;
     _windowsAttempt=routes!=null&&!_isLiveStream && widget.storage.windowsLibrary?.owns(_activeSite.key)==true?
         WindowsRouteAttempt(routes,_activeSite.key,_activeVideo.id,_currentLine,_currentEpisode.name):null;
@@ -7625,17 +7631,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  int? _windowsCurrentIndex() {
+    final playing = _windowsPlayingEpisode;
+    return playing == null ? _episodeIndex :
+        WindowsEpisodes.playingIndex(_currentLine.episodes, playing);
+  }
+
   int? _adjacentVisibleEpisodeIndex(int delta) {
     if (delta == 0) return null;
     final order = _visibleOrderedEpisodeIndices();
     if (order.isEmpty) return null;
-    final pos = order.indexOf(_episodeIndex);
+    final strict = Platform.isWindows && !_isLiveStream;
+    final current = strict ? _windowsCurrentIndex() : _episodeIndex;
+    if (current == null) return null;
+    final pos = order.indexOf(current);
     if (pos >= 0) {
       final targetPos = pos + delta;
       if (targetPos < 0 || targetPos >= order.length) return null;
       return order[targetPos];
     }
-    if (delta > 0) return order.first;
+    if (!strict && delta > 0) return order.first;
     return null;
   }
 

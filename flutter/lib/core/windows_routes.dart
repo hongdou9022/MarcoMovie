@@ -12,6 +12,24 @@ part 'windows_search.dart';
 /// An automatic jump must have one playable target. The ordinal of a missing
 /// episode is not an identifier, particularly after a source reorders its list.
 class WindowsEpisodes {
+  /// Reuse the current object if still present. After a refresh, only an
+  /// unambiguous pair of label and address can stand in for that object.
+  static int? playingIndex(List<CmsEpisode> episodes, CmsEpisode playing) {
+    final same = episodes.indexOf(playing);
+    if (same >= 0) {
+      return episodes.lastIndexOf(playing) == same ? same : null;
+    }
+    if (playing.url.trim().isEmpty || playing.name.trim().isEmpty) return null;
+    int? found;
+    for (var i = 0; i < episodes.length; i++) {
+      final candidate = episodes[i];
+      if (candidate.name != playing.name || candidate.url != playing.url) continue;
+      if (found != null) return null;
+      found = i;
+    }
+    return found;
+  }
+
   static String edition(String text) {
     final label = text.toLowerCase();
     return [

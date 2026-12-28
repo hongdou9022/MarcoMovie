@@ -12,6 +12,29 @@ CmsLine line(String name, List<String> items) => CmsLine(name: name, episodes: [
         CmsEpisode(name: s, url: 'https://video.invalid/$s')
     ]);
 void main() {
+  test('CT117 playback follows refresh order, refuses ambiguous or missing episodes', () {
+    final active = line('A', ['第3集']).episodes.single;
+    final other = line('B', ['第1集','第3集','第2集']).episodes;
+    expect(WindowsEpisodes.playingIndex([active,...other], active), 0);
+    expect(WindowsEpisodes.playingIndex(other, active), 1);
+    expect(WindowsEpisodes.playingIndex([...other,...other], active), isNull);
+    expect(WindowsEpisodes.playingIndex([active,active], active), isNull);
+    expect(WindowsEpisodes.playingIndex([other.first,other.last], active), isNull);
+    expect(WindowsEpisodes.playingIndex([
+      CmsEpisode(name: active.name, url: 'https://other.invalid'),
+      CmsEpisode(name: '重命名', url: active.url),
+    ], active), isNull);
+  });
+  test('CT108 edition matching is evaluated once per participating video', () {
+    const site = CmsSite(key:'fixture', name:'fixture', type:1, api:'https://fixture.invalid');
+    final entries = List.generate(80, (i) => (site, CmsVideo(id:'v$i',title:'同名片')));
+    var calls = 0;
+    WorkAggregation.aggregateSearchResults(results: entries, editionOf: (v) {
+      calls++;
+      return 'cut';
+    });
+    expect(calls, entries.length);
+  });
   test('CT77 invalid protocol and markup never become labels or parser inputs',
       () async {
     const original = CmsEpisode(name: '第5集', url: 'https://tv.invalid/id');

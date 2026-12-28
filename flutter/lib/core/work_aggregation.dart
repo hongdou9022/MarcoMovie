@@ -744,13 +744,16 @@ class WorkAggregation {
         return a.index.compareTo(b.index);
       });
 
+    final editions = editionOf == null ? null : Map<CmsVideo, String>.identity();
+    String edition(CmsVideo video) =>
+        editions!.putIfAbsent(video, () => editionOf!(video));
     final buckets = <_WorkBucket>[];
     for (final entry in orderedForBucketing) {
       final compatible = <_WorkBucket>[
         for (final bucket in buckets)
           if (isSameWorkIdentity(bucket.identity, entry.identity) &&
               (editionOf == null ||
-                  editionOf(bucket.sources.first.video) == editionOf(entry.ref.video)))
+                  edition(bucket.sources.first.video) == edition(entry.ref.video)))
             bucket,
       ];
       _WorkBucket? target;
