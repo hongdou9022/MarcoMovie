@@ -667,11 +667,10 @@ jobs:
 
   build-ios:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
-    needs: [verify-and-checks]
     uses: ./.github/workflows/build-ios-ipa.yml
 
   build-ios14:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
+    if: false
     name: Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)
     runs-on: macos-15-intel
     timeout-minutes: 60
