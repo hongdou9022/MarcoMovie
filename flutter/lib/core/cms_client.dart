@@ -288,7 +288,13 @@ class CmsClient {
   // of this operation. StorageService.init() alone only sees local credentials.
   static final _driveScope = Object();
   static Future<T> _withDrives<T>(CmsSite site, Future<T> Function() run) {
-    final storage = StorageService.windowsStorageFor(site);
+    final StorageService? session;
+    try {
+      session = StorageService.windowsStorageFor(site);
+    } on StateError catch (e, stack) {
+      return Future<T>.error(e, stack);
+    }
+    final storage = session;
     if (storage == null) return run();
     final revision = storage.windowsDrivesChanged.value;
     StorageService current() {
@@ -318,6 +324,8 @@ class CmsClient {
   }
 
   Future<PersonalCloudLibrary> _openPersonalCloudLibrary(CmsSite site) async {
+    final root = Platform.isWindows ? PersonalCloudLibrary.windowsRoot(site) : null;
+    if (root != null) return root;
     final storage = await _driveStorage();
     final cloudClient = PersonalCloudDriveClient(
       credentialReader: _cloudCredential,
@@ -2532,7 +2540,7 @@ class CmsClient {
 
   String _detailCacheKey(CmsSite site, CmsVideo fallback) => jsonEncode([
         if (Platform.isWindows && WindowsRoutes.owners[site] != null)
-          StorageService.windowsStorageFor(site)?.windowsDrivesChanged.value,
+          StorageService.windowsDriveRevision(site),
         JsSourceHost.generation,
         _pythonHost.generation,
         SpiderPluginRegistry.instance.enabledRuleCount,

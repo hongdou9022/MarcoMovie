@@ -1329,6 +1329,7 @@ class AlistNasLibrary {
     String label = '',
     required String group,
     required bool isPrivate,
+    String localScope = '',
   }) async {
     final base = ExternalMediaLibrary._validateHttpBase(address, 'AList / OpenList');
     var token = '';
@@ -1347,7 +1348,7 @@ class AlistNasLibrary {
     final authed = AlistNasLibrary._(base, token, cleanRoot);
     await authed._listDir(authed.rootPath, page: 1);
     final key = sha256
-        .convert(utf8.encode('alist|$base|${authed.rootPath}|${username.trim()}'))
+        .convert(utf8.encode('${localScope}alist|$base|${authed.rootPath}|${username.trim()}'))
         .toString();
     final name = label.trim().isNotEmpty
         ? 'AList · ${label.trim()}'

@@ -1864,6 +1864,13 @@ extension _WindowsShell on _AdaptiveShellState {
         padding: EdgeInsets.fromLTRB(pad, 14, pad, 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _windowsHeading('我的', actions: [
+            if (!_privateSessionUnlocked && WindowsDriveDirectory.available(widget.storage))
+              WinButton('云盘', icon: CupertinoIcons.cloud_fill,
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => WindowsDriveBrowser(storage: widget.storage,
+                    client: widget.client, open: (site, video) => _openVideoDetail(site, video)),
+                )),
             if (!_privateSessionUnlocked &&
                 AiLabPasscodeStore.instance.isUnlocked)
               WinButton('AI 为你挑片',
@@ -2949,6 +2956,10 @@ extension _WindowsShell on _AdaptiveShellState {
     if (_windowsSettings == '账号')
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _windowsHeading('账号'),
+        if (!_privateSessionUnlocked)
+          _windowsSettingRow('AList / OpenList', '管理本机目录挂载', () =>
+            showDialog<void>(context:context,builder:(_)=>WindowsMountSettings(storage:widget.storage)),
+            bottomGap:rowGap),
         for (final drive in NetdiskService.drives)
           if(widget.storage.windowsCatalog?.drives.containsKey(drive.key)==true)
             ListTile(title:Text(drive.providerName),subtitle:const Text('使用网站个人授权，本机授权已保留'))

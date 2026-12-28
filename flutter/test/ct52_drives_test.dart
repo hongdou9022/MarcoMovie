@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:marco_movie/core/personal_netdisk_library.dart';
+import 'package:marco_movie/core/media_library_connectors.dart';
+import 'package:marco_movie/ui/windows/windows_drive_browser.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:marco_movie/core/cms_client.dart';
@@ -14,7 +17,131 @@ import 'package:marco_movie/core/windows_drive_search.dart';
 import 'package:marco_movie/core/windows_routes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _Cloud extends PersonalCloudDriveClient {
+  _Cloud() : super(credentialReader: (_) async => '');
+  @override
+  Future<PersonalCloudPage> listFolder(PersonalCloudProvider provider,
+      {String folderId = '',
+      int page = 1,
+      String marker = '',
+      String driveId = ''}) async {
+    return PersonalCloudPage(
+        provider: provider,
+        folderId: folderId,
+        items: [
+          PersonalCloudItem(
+              provider: provider, id: 'file1', name: '我的影片.mp4', isDir: false)
+        ],
+        page: 1,
+        pageCount: 1,
+        hasMore: false,
+        accountId: 'memberA');
+  }
+
+  @override
+  Future<CmsEpisode> resolveFile(
+      {required PersonalCloudProvider provider,
+      required String fileId,
+      required String name,
+      String driveId = '',
+      String path = '',
+      String rawRef = '',
+      String expectedAccountId = '',
+      String expectedCookieAccountId = ''}) async {
+    expect(expectedAccountId, 'memberA');
+    return CmsEpisode(name: name, url: 'https://video.invalid/$fileId.mp4');
+  }
+}
+
+Future<StorageService> storageForTest() async {
+  SharedPreferences.setMockInitialValues({});
+  return StorageService(await SharedPreferences.getInstance(),
+      fileStore: InMemoryStorageFileStore(),
+      secureStore: InMemorySecureCredentialStore());
+}
+
 void main() {
+  test(
+      'CT118 one account root lists, favorites and resolves, old pages fail on withdrawal',
+      () async {
+    final storage = await storageForTest();
+    final catalog = WindowsCatalog('owner');
+    storage.useWindowsCatalog(catalog);
+    void publish(Map<String, String> drives) => catalog
+        .applyDrives({'schemaVersion': 1, 'revision': 1, 'drives': drives});
+    publish({'uc_tv': 'onlyaccelerator'});
+    expect(WindowsDriveDirectory.available(storage), false);
+    publish({'uc': '__pus=synthetic_credential'});
+    expect(WindowsDriveDirectory.available(storage), true);
+    final dir = WindowsDriveDirectory(storage, client: _Cloud());
+    addTearDown(dir.close);
+    final site = dir.roots.single;
+    final client = CmsClient();
+    final item = (await client.fetchCategory(site, '', 1)).videos.single;
+    expect(await storage.toggleFavorite(site, item), true);
+    expect(storage.isFavorite(site.key, item.id), true);
+    expect(
+        (await client.resolveEpisodeForPlayback(
+                site, item.lines.first.episodes.first))
+            .url,
+        'https://video.invalid/file1.mp4');
+    expect(storage.getSubscriptions(), isEmpty);
+    publish({});
+    expect(dir.current, false);
+    await expectLater(client.fetchCategory(site, '', 2),
+        throwsA(isA<PersonalCloudException>()));
+    await expectLater(
+        client.resolveEpisodeForPlayback(site, item.lines.first.episodes.first),
+        throwsA(isA<PersonalCloudException>()));
+  }, skip: !Platform.isWindows);
+
+  test(
+      'CT118 AList opens a real loopback directory then scopes and removes the mount',
+      () async {
+    final storage = await storageForTest();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final paths = <String>[];
+    server.listen((request) async {
+      final data = jsonDecode(await utf8.decoder.bind(request).join());
+      final path = data['path'];
+      paths.add(path);
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode({
+        'code': 200,
+        'data': {
+          'content': [
+            if (path == '/media')
+              {'name': '资料', 'is_dir': true}
+            else
+              {'name': '合成剧.mp4', 'is_dir': false}
+          ],
+          'total': 1
+        }
+      }));
+      await request.response.close();
+    });
+    final entry = await AlistNasLibrary.login('http://127.0.0.1:${server.port}',
+        group: '目录',
+        rootPath: '/media',
+        label: '测试挂载',
+        isPrivate: false,
+        localScope: '${storage.windowsMountScope}|');
+    await storage.setWindowsFolderLink(entry.id, entry.name);
+    final mount = storage.windowsAlistMounts.single;
+    final client = CmsClient();
+    final folder = (await client.fetchCategory(mount, '', 1)).videos.single;
+    final file =
+        (await client.fetchCategory(mount, folder.id, 1)).videos.single;
+    expect(file.id, '/media/资料/合成剧.mp4');
+    expect(paths, ['/media', '/media', '/media/资料']);
+    storage.useWindowsCatalog(WindowsCatalog('other'));
+    expect(storage.windowsAlistMounts, isEmpty);
+    storage.useWindowsCatalog(null);
+    await storage.setWindowsFolderLink(entry.id, null);
+    expect(WindowsDriveDirectory.available(storage), false);
+  }, skip: !Platform.isWindows);
+
   const ordinary = CmsSite(
       key: 'ct@owner@ct_uc', name: '普通站', type: 1, api: 'https://site.invalid');
   bool show(CmsVideo video,

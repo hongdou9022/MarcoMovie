@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'windows_catalog.dart';
 import 'windows_library.dart';
+import 'personal_netdisk_library.dart' show PersonalCloudLibrary;
 import 'windows_routes.dart' show WindowsRoutes;
 import 'dart:convert';
 import 'dart:io';
@@ -135,7 +136,14 @@ class StorageService {
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
   final windowsAccountChanged = ValueNotifier<int>(0);
   final windowsDrivesChanged = ValueNotifier<int>(0);
+  final windowsMountsChanged = ValueNotifier<int>(0);
   static final _windowsSessions = Expando<StorageService>();
+  static int? windowsDriveRevision(CmsSite site) {
+    if (!Platform.isWindows) return null;
+    final routes = WindowsRoutes.owners[site];
+    return routes == null ? null : _windowsSessions[routes]?.windowsDrivesChanged.value;
+  }
+
   static StorageService? windowsStorageFor(CmsSite site) {
     if (!Platform.isWindows) return null;
     final routes = WindowsRoutes.owners[site];
@@ -1928,6 +1936,64 @@ class StorageService {
     return groups;
   }
 
+  String get windowsMountScope => 'windows.alist.${windowsCatalog?.owner ?? 'local'}';
+  Map<String, String> get windowsFolderLinks {
+    final raw = _prefs.getString(windowsMountScope);
+    if (raw == null) return const {};
+    return Map<String,String>.from(jsonDecode(raw));
+  }
+
+  Future<void> setWindowsFolderLink(String key,String? label) async {
+    if (!Platform.isWindows || !RegExp(r'^alist_[0-9a-f]{64}$').hasMatch(key)) {
+      throw const FormatException('挂载信息无效');
+    }
+    final scope = windowsMountScope;
+    final links = {...windowsFolderLinks};
+    if (label == null) {
+      if (links.remove(key) == null) return;
+    } else {
+      links[key] = label;
+    }
+    if (!await _prefs.setString(scope, jsonEncode(links))) {
+      throw StateError('未保存挂载');
+    }
+    if (label == null) await _prefs.remove('alist.account.${key.substring(6)}');
+    windowsMountsChanged.value++;
+  }
+
+  List<CmsSite> get windowsAlistMounts {
+    if (!Platform.isWindows) return const [];
+    final mounts = <CmsSite>[];
+    try {
+      for (final item in windowsFolderLinks.entries) {
+        final id = item.key.substring(6);
+        if (_prefs.getString('alist.account.$id') == null) continue;
+        mounts.add(CmsSite(key:item.key,name:item.value,type:1,api:'alist://account/$id'));
+      }
+    } catch (_) {
+      // A malformed shortcut list must not prevent access to manual mounts.
+    }
+    for (final entry in getSubscriptions()) {
+      if (!entry.enabled || entry.isEffectivelyPrivate || entry.format != 'AList' ||
+          !entry.id.startsWith('alist_')) continue;
+      final id = entry.id.substring(6);
+      final raw = _prefs.getString('alist.account.$id');
+      if (raw == null || id.isEmpty) continue;
+      try {
+        final mount = jsonDecode(raw);
+        final url = Uri.tryParse(mount['base'] as String);
+        if (url == null || url.host.isEmpty || !{'https','http'}.contains(url.scheme)) continue;
+        final source = (jsonDecode(entry.rawContent)['sites'] as List).single;
+        if (source['api'] != 'alist://account/$id') continue;
+        mounts.add(CmsSite(key:entry.id,name:entry.name,type:1,
+            api:'alist://account/$id',subscriptionId:entry.id));
+      } catch (_) {
+        // An incomplete mount cannot be opened. Leave its local data intact.
+      }
+    }
+    return mounts;
+  }
+
   Future<void> saveSubscriptions(List<SubscriptionEntry> subs) async {
     if (!_subscriptionsCorrupted &&
         _subscriptionsCache == null &&
@@ -1990,6 +2056,7 @@ class StorageService {
     }
 
     _subscriptionsCache = List<SubscriptionEntry>.unmodifiable(subs);
+    if (Platform.isWindows) windowsMountsChanged.value++;
   }
 
   Future<CmsConfig?> upsertSubscriptions(
@@ -4667,6 +4734,12 @@ class StorageService {
     }
   }
 
+  Set<String> windowsFileFavorites(CmsSite site) {
+    final private = site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
+    return _localFavorites(forPrivate: private)
+        .where((f) => f.site == site.key).map((f) => f.id).toSet();
+  }
+
   bool isFavorite(
     String siteKey,
     String videoId, {
@@ -4675,8 +4748,10 @@ class StorageService {
     if(windowsLibrary?.owns(siteKey)==true)return windowsLibrary!.isFavorite('$siteKey\n$videoId');
     final effectivePrivate = forPrivate || _privateSiteKeySet().contains(siteKey);
     final target = '$siteKey\n$videoId';
-    return getFavorites(forPrivate: effectivePrivate)
-        .any((f) => f.key == target);
+    final localFile = Platform.isWindows &&
+        (videoId.startsWith('mmcloudlib://') || siteKey.startsWith('alist_'));
+    return (localFile ? _localFavorites(forPrivate:effectivePrivate) :
+        getFavorites(forPrivate: effectivePrivate)).any((f) => f.key == target);
   }
 
   Future<bool> removeWindowsFavorite(CmsSite site, CmsVideo video) =>
@@ -4704,7 +4779,10 @@ class StorageService {
       if (windows && generation != windowsAccountChanged.value) return false;
       if (file && !removeOnly) {
         final account = uri?.queryParameters['account'] ?? '';
-        final profile = config == null ? null : jsonDecode(config);
+        final root = PersonalCloudLibrary.windowsRoot(site);
+        final profile = root == null
+            ? (config == null ? null : jsonDecode(config))
+            : {'provider':root.provider.key,'accountId':root.accountId};
         if (profile is! Map || provider.isEmpty || account.isEmpty ||
             profile['provider'] != provider || auth.isEmpty ||
             getNetdiskCred(provider) != auth || _prefs.getString(configKey) != config ||
@@ -4766,7 +4844,7 @@ class StorageService {
         }
         rethrow;
       }
-      if (!forPrivate && !file) {
+      if (!forPrivate && !file && !(windows && site.api.startsWith('alist://account/'))) {
         final tombs = _readSyncTombstones();
         if (nowFav) {
           tombs['add:$targetKey'] = now;
