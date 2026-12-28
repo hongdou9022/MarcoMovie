@@ -1358,6 +1358,137 @@ class CmsClient {
 
   bool _usesSpiderGateway(CmsSite site) => site.usesSpiderGateway;
 
+  // Native IDs belong to one pairing and one catalogue instance. Keep this
+  // association in memory across the catalogue and player's CmsClient objects.
+  static final _wexIds = Expando<int>();
+  static int _nextWexId = 0;
+  static final _wexOwners = Expando<String>();
+
+  static String? _wexScope(CmsSite site) {
+    if (!Platform.isWindows || site.type != 3 || site.isEffectivelyPrivate) {
+      return null;
+    }
+    final registry = SpiderPluginRegistry.instance;
+    final gateway = registry.gatewayConfig;
+    if (!gateway.enabled || gateway.token.trim().isEmpty ||
+        !const {'wexguazi-v1', 'wexjuxiafan-v1', 'wexappv7-v1'}
+            .contains(CspBridge.guardAdapterFor(site)) ||
+        !GuardSource.supports(site) || CspBridge.isPanOrNetdiskSite(site) ||
+        !registry.canGatewayHandle(site)) {
+      return null;
+    }
+    final account = StorageService.windowsStorageFor(site)?.windowsAccountChanged.value;
+    int id(Object object) => _wexIds[object] ??= ++_nextWexId;
+    return '${id(site)}:${id(gateway)}:$account';
+  }
+
+  // The gateway receives the original subscription fields, never the local
+  // import headers. Restrict automatic handoff to the reviewed WEX shapes.
+  static bool _shareableWexSite(CmsSite site) {
+    bool publicUrl(String text) {
+      final uri = Uri.tryParse(text);
+      return uri != null && const {'http', 'https'}.contains(uri.scheme) &&
+          uri.host.isNotEmpty && uri.userInfo.isEmpty &&
+          !uri.hasQuery && !uri.hasFragment;
+    }
+    for (final url in [site.pluginReference, site.spider, site.playUrl]) {
+      if (url.isNotEmpty && !publicUrl(url)) return false;
+    }
+    for (final raw in {site.ext, if (site.rawExtension != null) site.rawExtension!}) {
+      if (raw.trim().isEmpty) continue;
+      final Object? ext;
+      try {
+        ext = jsonDecode(raw);
+      } on FormatException {
+        return false;
+      }
+      if (ext is! Map || ext.keys.any((k) => k != 'config' && k != 'proxyImg')) {
+        return false;
+      }
+      final config = ext['config'];
+      final proxy = ext['proxyImg'];
+      if (proxy != null && proxy is! bool && proxy is! num) return false;
+      if (config != null && (config is! String ||
+          (config.contains('://') && !publicUrl(config)) ||
+          RegExp(r'authorization|cookie|bearer\s|token["\s]*[=:]|password',
+              caseSensitive: false).hasMatch(config))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _checkWexScope(CmsSite site, String scope) {
+    if (_sourceCancelled()) throw StateError('片源加载已取消');
+    if (_wexScope(site) != scope) {
+      throw const FormatException('该线路的网关配置已更改，请刷新影片详情');
+    }
+  }
+
+  Future<String> _invokeWexGateway(CmsSite site, String scope,
+      String action, Map<String, dynamic> params) async {
+    _checkWexScope(site, scope);
+    final String raw;
+    try {
+      raw = await _callSpiderGateway(site, action, params);
+    } on FormatException {
+      // A gateway's error body may echo its request or device credentials.
+      throw const FormatException('蜘蛛网关执行失败，请检查网关配对和插件版本');
+    }
+    _checkWexScope(site, scope);
+    return raw;
+  }
+
+  Future<(String, String?)> _callVodScript(
+      CmsSite site, String method, List<Object?> args) async {
+    final scope = _wexScope(site);
+    try {
+      return (await _callJs(site, method, args), null);
+    } on DrpySourceException catch (error) {
+      if (scope != null && _sourceCancelled()) throw StateError('片源加载已取消');
+      if (scope == null ||
+          !const {'drpy_crypto_invalid', 'drpy_source_response'}.contains(error.code) ||
+          !_shareableWexSite(site)) {
+        rethrow;
+      }
+      final params = switch (method) {
+        'home' => {'filter': true},
+        'category' => {
+          'tid': args[0], 'pg': args[1],
+          'filter': Map<String, String>.of(args[3] as Map<String, String>)
+            ..remove('type'),
+        },
+        'search' => {'wd': (args[0] as String).trim(), 'pg': args[2]},
+        'detail' => {'id': args.first},
+        'play' => {'flag': args[0], 'id': args[1]},
+        _ => null,
+      };
+      if (params == null) rethrow;
+      return (await _invokeWexGateway(site, scope, method, params), scope);
+    }
+  }
+
+  static void _bindWexVideo(CmsVideo video, String scope) {
+    _wexOwners[video] = scope;
+    for (final line in video.lines) {
+      for (final episode in line.episodes) {
+        if (episode.isGatewayEpisode) _wexOwners[episode] = scope;
+      }
+    }
+  }
+
+  CmsListing _scriptListing((String, String?) result, {bool search = false}) {
+    final (text, scope) = result;
+    final raw = scope == null ? text : _wrapJsEpisodeIds(text, scheme: 'mmgw');
+    final listing = search ? _parseSearch(raw) : CmsParser.parseListing(raw);
+    if (scope != null) {
+      for (final video in listing.videos) {
+        _bindWexVideo(video, scope);
+      }
+    }
+    return listing;
+  }
+
   Future<String> _callSpiderGateway(
     CmsSite site,
     String action, [
@@ -1672,10 +1803,10 @@ class CmsClient {
     }
     if (site.isExternalMediaLibrary) return ExternalMediaLibrary.home(site);
     if (_usesJs(site)) {
-      final raw = await _callJs(site, 'home', [false]);
-      final categories = CmsParser.parseCategories(raw);
-      var listing = CmsParser.parseListing(raw);
-      if (listing.videos.isEmpty) {
+      final home = await _callVodScript(site, 'home', [false]);
+      final categories = CmsParser.parseCategories(home.$1);
+      var listing = _scriptListing(home);
+      if (listing.videos.isEmpty && home.$2 == null) {
         try { listing = CmsParser.parseListing(await _callJs(site, 'homeVod', [])); }
         catch (error) {
           if (categories.isEmpty || needsSourceVerification(site, error)) rethrow;
@@ -1852,7 +1983,7 @@ class CmsClient {
           (wogg && !RegExp(r'^\d+$').hasMatch(categoryId.trim()))
               ? '1'
               : categoryId;
-      final listing = CmsParser.parseListing(await _callJs(site, 'category', [
+      final listing = _scriptListing(await _callVodScript(site, 'category', [
         effectiveCategoryId,
         page,
         extend.isNotEmpty,
@@ -2063,7 +2194,9 @@ class CmsClient {
       return ExternalMediaLibrary.list(site, '', keyword, page);
     }
     if (_usesJs(site)) {
-      return _parseSearch(await _callJs(site, 'search', [keyword, false, page]));
+      return _scriptListing(
+          await _callVodScript(site, 'search', [keyword, false, page]),
+          search: true);
     }
     if (site.isM3uVodApi) {
       final content = await _resolveM3uVodPayload(site);
@@ -2547,6 +2680,7 @@ class CmsClient {
   }
 
   String _detailCacheKey(CmsSite site, CmsVideo fallback) => jsonEncode([
+        if (Platform.isWindows) _wexScope(site),
         if (Platform.isWindows && WindowsRoutes.owners[site] != null)
           StorageService.windowsDriveRevision(site),
         JsSourceHost.generation,
@@ -2594,6 +2728,8 @@ class CmsClient {
     bool allowRecovery = true,
   }) async {
     _requireSourceAdapter(site);
+    final scope = _wexOwners[fallback];
+    if (scope != null) _checkWexScope(site, scope);
     if (fallback.id.trim().isEmpty) {
       return _fetchDetailUncached(
         site,
@@ -3399,17 +3535,19 @@ class CmsClient {
       return ExternalMediaLibrary.detail(site, fallback);
     }
     if (_usesJs(site)) {
-      final raw = await _callJs(site, 'detail', [fallback.id,
+      final (raw, scope) = await _callVodScript(site, 'detail', [fallback.id,
         if (WoggSource.supports(site)) ...[fallback.title, fallback.year],
       ]);
       // Old versions could cache a different provider under this source. Empty
       // plugin responses must not revive those cached playback lines.
-      return _parseCmsDetailResponse(
+      final video = _parseCmsDetailResponse(
         raw,
         fallback,
-        wrapScheme: WoggSource.supports(site) ? null : 'mmjs',
+        wrapScheme: WoggSource.supports(site) ? null : scope == null ? 'mmjs' : 'mmgw',
         allowXml: false,
       );
+      if (scope != null) _bindWexVideo(video, scope);
+      return video;
     }
     if (site.isM3uVodApi) {
       return fallback;
@@ -3653,7 +3791,7 @@ class CmsClient {
         : (fallback.remarks.isNotEmpty ? fallback.remarks : extractedRemarks);
     final keepFallbackId = !isGenericPlaceholderVodId(fallback.id) &&
         isGenericPlaceholderVodId(detailed.id);
-    return CmsVideo(
+    final video = CmsVideo(
       id: (detailed.id.isEmpty || keepFallbackId) ? fallback.id : detailed.id,
       title: mergedTitle,
       poster: CmsParser.isBrokenPosterUrl(detailed.poster)
@@ -3677,6 +3815,9 @@ class CmsClient {
       lines: detailed.lines,
       sourceWarnings: detailed.sourceWarnings,
     );
+    final scope = _wexOwners[detailed];
+    if (scope != null) _wexOwners[video] = scope;
+    return video;
   }
   Uri? _sourceCredentialOrigin(CmsSite site) {
     if (site.isHttpApi) return Uri.tryParse(site.api);
@@ -4161,17 +4302,8 @@ class CmsClient {
       try { return await drive.resolveWoggShare(episode); }
       finally { if (_quark == null) drive.close(); }
     }
-    if (episode.isGatewayEpisode) {
-      if (!_usesSpiderGateway(site)) {
-        throw const FormatException('该线路的网关配置已更改，请刷新影片详情');
-      }
-      final parameters = Uri.parse(episode.url).queryParameters;
-      final raw = jsonDecode(
-        await _callSpiderGateway(site, 'play', {
-          'flag': parameters['flag'] ?? '',
-          'id': parameters['id'] ?? '',
-        }),
-      );
+    Future<CmsEpisode> decodeGatewayPlayback(String response, String? scope) async {
+      final raw = jsonDecode(response);
       if (raw is! Map) throw const FormatException('蜘蛛网关没有返回有效的播放地址');
       final payloadUrl = raw['url'];
       if (payloadUrl is String) {
@@ -4192,6 +4324,7 @@ class CmsClient {
         rules: rules,
         ads: ads,
       );
+      if (scope != null) _checkWexScope(site, scope);
       final gatewayHost = Uri.parse(SpiderPluginRegistry.instance.gatewayConfig.normalizedBaseUrl).host;
       return SourcePlayback.decode(
         payload,
@@ -4201,9 +4334,24 @@ class CmsClient {
         // LAN relay URL (or a direct upstream URL) is reachable here.
         allowMediaUri: (uri) => uri.scheme != 'catpaw' &&
             (LiveCatalogParser.isLoopbackHost(gatewayHost) || !LiveCatalogParser.isLoopbackHost(uri.host)),
-        sourceHeaders: site.headers,
-        sourceOrigin: _sourceCredentialOrigin(site),
+        sourceHeaders: scope == null ? site.headers : const {},
+        sourceOrigin: scope == null ? _sourceCredentialOrigin(site) : null,
       );
+    }
+    if (episode.isGatewayEpisode) {
+      final scope = _wexOwners[episode];
+      if (scope == null && !_usesSpiderGateway(site)) {
+        throw const FormatException('该线路的网关配置已更改，请刷新影片详情');
+      }
+      final parameters = Uri.parse(episode.url).queryParameters;
+      final params = {
+        'flag': parameters['flag'] ?? '',
+        'id': parameters['id'] ?? '',
+      };
+      final response = scope == null
+          ? await _callSpiderGateway(site, 'play', params)
+          : await _invokeWexGateway(site, scope, 'play', params);
+      return decodeGatewayPlayback(response, scope);
     }
     if (WoggSource.supports(site)) {
       throw const FormatException('请刷新详情以读取原始网盘线路，旧缓存不能用于此源');
@@ -4285,7 +4433,10 @@ class CmsClient {
     }
     if (_usesJs(site) && episode.isScriptEpisode) {
       final params = Uri.parse(episode.url).queryParameters;
-      final raw = jsonDecode(await _callJs(site, 'play', [params['flag'], params['id'], []]));
+      final (response, scope) = await _callVodScript(
+          site, 'play', [params['flag'], params['id'], []]);
+      if (scope != null) return decodeGatewayPlayback(response, scope);
+      final raw = jsonDecode(response);
       if (raw is! Map) throw const FormatException('脚本没有返回播放地址');
       final payloadUrl = raw['url'];
       if (payloadUrl is String) {
