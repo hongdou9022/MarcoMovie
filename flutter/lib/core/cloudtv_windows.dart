@@ -396,7 +396,11 @@ class CloudTvWindows {
             });
             profile.mediaStatus = '网站未对 Windows 开放影视元数据';
           } else {
-            profile.drives.clear();
+            profile.applyDrives({
+              'schemaVersion': 1,
+              'revision': 0,
+              'drives': <String, String>{}
+            });
             profile.driveStatus = '网站未对 Windows 开放网盘，使用本机授权';
           }
         } else if (media) {

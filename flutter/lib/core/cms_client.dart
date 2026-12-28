@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'windows_routes.dart';
+import 'windows_drive_search.dart';
 import 'windows_live.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -283,15 +284,44 @@ class CmsClient {
     return message;
   }
 
+  // Bind website drive access to the actual desktop account for the duration
+  // of this operation. StorageService.init() alone only sees local credentials.
+  static final _driveScope = Object();
+  static Future<T> _withDrives<T>(CmsSite site, Future<T> Function() run) {
+    final storage = StorageService.windowsStorageFor(site);
+    if (storage == null) return run();
+    final revision = storage.windowsDrivesChanged.value;
+    StorageService current() {
+      if (revision != storage.windowsDrivesChanged.value ||
+          StorageService.windowsStorageFor(site) != storage) {
+        throw StateError('网盘授权或账号已更改，请重新打开');
+      }
+      return storage;
+    }
+    return runZoned(() async {
+      final result = await run();
+      current();
+      return result;
+    }, zoneValues: {_driveScope:current});
+  }
+  Future<StorageService> _driveStorage() async {
+    final current = Zone.current[_driveScope] as StorageService Function()?;
+    if (current == null) return StorageService.init();
+    return current();
+  }
   Future<String> _cloudCredential(String provider) async =>
-      (await StorageService.init()).netdiskCredential(provider);
+      (await _driveStorage()).netdiskCredential(provider);
+  Future<void> _saveLocalCredential(String provider,String value) async {
+    final storage = await _driveStorage();
+    if (storage.windowsCatalog?.drives.containsKey(provider) == true) return;
+    await storage.setNetdiskCredential(provider,value);
+  }
 
   Future<PersonalCloudLibrary> _openPersonalCloudLibrary(CmsSite site) async {
-    final storage = await StorageService.init();
+    final storage = await _driveStorage();
     final cloudClient = PersonalCloudDriveClient(
       credentialReader: _cloudCredential,
-      credentialWriter: (provider, value) =>
-          storage.setNetdiskCredential(provider, value),
+      credentialWriter: _saveLocalCredential,
       quarkAccounts: storage.quarkAccounts,
       quarkClient: _quark,
       httpClient: _http,
@@ -309,8 +339,7 @@ class CmsClient {
     }
     if (AliShareClient.supportsShare(url)) {
       final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
+          credentialWriter: _saveLocalCredential);
       try { return await cloud.listShare(url); } finally { cloud.close(); }
     }
     final uri = Uri.tryParse(url);
@@ -1975,7 +2004,22 @@ class CmsClient {
     CmsSite site,
     String keyword, {
     int page = 1,
-  }) async {
+  }) {
+    if (!Platform.isWindows || WindowsRoutes.owners[site] == null) {
+      return _fetchSearch(site, keyword, page);
+    }
+    return _withDrives(site, () async {
+      final storage = StorageService.windowsStorageFor(site);
+      final listing = await _fetchSearch(site, keyword, page);
+      if (storage == null) return listing;
+      final videos = WindowsDriveSearch(storage.windowsConfiguredDrives)
+          .filter(site, listing.videos);
+      return CmsListing(page: listing.page, pageCount: listing.pageCount,
+          sourceFiltered: listing.sourceFiltered, videos: videos);
+    });
+  }
+
+  Future<CmsListing> _fetchSearch(CmsSite site, String keyword, int page) async {
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
@@ -2487,6 +2531,8 @@ class CmsClient {
   }
 
   String _detailCacheKey(CmsSite site, CmsVideo fallback) => jsonEncode([
+        if (Platform.isWindows && WindowsRoutes.owners[site] != null)
+          StorageService.windowsStorageFor(site)?.windowsDrivesChanged.value,
         JsSourceHost.generation,
         _pythonHost.generation,
         SpiderPluginRegistry.instance.enabledRuleCount,
@@ -2525,6 +2571,10 @@ class CmsClient {
     CmsSite site,
     CmsVideo fallback, {
     bool forceRefresh = false,
+  }) => _withDrives(site, () => _fetchDetail(site, fallback, forceRefresh: forceRefresh));
+
+  Future<CmsVideo> _fetchDetail(CmsSite site, CmsVideo fallback, {
+    required bool forceRefresh,
   }) async {
     _requireSourceAdapter(site);
     if (fallback.id.trim().isEmpty) {
@@ -2886,14 +2936,14 @@ class CmsClient {
     var hasCustomOrder = false;
     final loggedInProviders = <String>{};
     try {
-      final storage = await StorageService.init();
+      final storage = await _driveStorage();
       preferredOrder = storage.driveOrder;
       prioritizeLoggedIn = storage.prioritizeLoggedInDrives;
       hasCustomOrder = storage.hasCustomDriveOrder;
-      if (storage.quarkCookie.trim().isNotEmpty) loggedInProviders.add('quark');
-      if (storage.ucCookie.trim().isNotEmpty) loggedInProviders.add('uc');
-      if (storage.baiduCookie.trim().isNotEmpty) loggedInProviders.add('baidu');
-      if (storage.aliToken.trim().isNotEmpty) loggedInProviders.add('ali');
+      if (storage.getNetdiskCred('quark').trim().isNotEmpty) loggedInProviders.add('quark');
+      if (storage.getNetdiskCred('uc').trim().isNotEmpty) loggedInProviders.add('uc');
+      if (storage.getNetdiskCred('baidu').trim().isNotEmpty) loggedInProviders.add('baidu');
+      if (storage.getNetdiskCred('ali').trim().isNotEmpty) loggedInProviders.add('ali');
     } catch (_) {
       // Unit tests without initialized platform storage keep original order.
     }
@@ -4004,7 +4054,12 @@ class CmsClient {
     List<CmsParse> parses = const [],
     List<CmsSniffRule> rules = const [],
     List<String> ads = const [],
-  }) async {
+  }) => _withDrives(site, () => _resolveEpisodeForPlayback(site, episode, parses, rules, ads));
+
+  Future<CmsEpisode> _resolveEpisodeForPlayback(
+    CmsSite site, CmsEpisode episode, List<CmsParse> parses,
+    List<CmsSniffRule> rules, List<String> ads,
+  ) async {
     site = site.resolvedAdapterSite;
     final issue = SourcePlayback.windowsMediaIssue(episode.url);
     if (issue != null) throw FormatException(issue);
@@ -4027,21 +4082,20 @@ class CmsClient {
     }
     if (AliShareClient.supportsEpisode(episode.url)) {
       final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
+          credentialWriter: _saveLocalCredential);
       late final CmsEpisode played;
       try { played = await cloud.resolve(episode); } finally { cloud.close(); }
       return _wrapAliMediaLease(played);
     }
     if (episode.url.startsWith('mmquark://')) {
       final drive = _quark ?? QuarkDriveClient(
-          accounts: (await StorageService.init()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
+          accounts: (await _driveStorage()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
       try { return await drive.resolve(episode); }
       finally { if (_quark == null) drive.close(); }
     }
     if (episode.url.startsWith('mmwogg://quark?')) {
       final drive = _quark ?? QuarkDriveClient(
-          accounts: (await StorageService.init()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
+          accounts: (await _driveStorage()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
       try { return await drive.resolveWoggShare(episode); }
       finally { if (_quark == null) drive.close(); }
     }

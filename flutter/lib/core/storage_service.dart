@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'windows_catalog.dart';
 import 'windows_library.dart';
+import 'windows_routes.dart' show WindowsRoutes;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -133,12 +134,48 @@ class StorageService {
   WindowsCatalog? _windowsCatalog;
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
   final windowsAccountChanged = ValueNotifier<int>(0);
+  final windowsDrivesChanged = ValueNotifier<int>(0);
+  static final _windowsSessions = Expando<StorageService>();
+  static StorageService? windowsStorageFor(CmsSite site) {
+    if (!Platform.isWindows) return null;
+    final routes = WindowsRoutes.owners[site];
+    if (routes == null) return null;
+    final storage = _windowsSessions[routes];
+    if (storage != null && (storage.windowsCatalog?.routes != routes ||
+        storage.windowsCatalog!.config.sites.every((s) => !identical(site, s)))) {
+      throw StateError('账号或来源已更改，请重新打开');
+    }
+    return storage;
+  }
+
+  void _drivesChanged() {
+    if (!Platform.isWindows) return;
+    windowsCatalog?.routes.searchBook.invalidate();
+    windowsDrivesChanged.value++;
+  }
+
+  Set<String> get windowsConfiguredDrives => {
+    for (final key in const ['quark','uc','baidu','ali'])
+      if (isNetdiskLoggedIn(key)) key,
+    for (final key in const ['115','189','139','123','thunder','pikpak','guangya'])
+      if (windowsCatalog?.drives[key]?.isNotEmpty == true) key,
+  };
   WindowsLibrary? windowsLibrary;
   void useWindowsCatalog(WindowsCatalog? value, {WindowsLibrary? library}) {
     if (!Platform.isWindows) return;
     final changed = _windowsCatalog != value;
     if (changed) {
       _windowsCatalog?.routes.searchBook.invalidate();
+      _windowsCatalog?.onDrivesChanged = null;
+      _windowsQuark?.invalidate();
+      _windowsQuark = null;
+      if (value != null) {
+        _windowsSessions[value.routes] = this;
+        value.onDrivesChanged = () {
+          quarkAccounts.invalidate();
+          _drivesChanged();
+        };
+      }
       windowsLibrary?.active = false;
       windowsLibrary = library;
     }
@@ -146,7 +183,10 @@ class StorageService {
     _invalidateConfigCache();
     quarkAccounts.invalidate();
     HeroArtworkCoordinator.instance.updateTmdbConfig(tmdbConfig);
-    if (changed) windowsAccountChanged.value++;
+    if (changed) {
+      windowsAccountChanged.value++;
+      _drivesChanged();
+    }
   }
 
   Future<void> writeWindowsCache(String name, Map data) async {
@@ -490,8 +530,11 @@ class StorageService {
   int get lastHistoryAutoPushMsForTesting => _lastHistoryAutoPushMs;
   static final Expando<QuarkAccountProvider> _quarkProviders = Expando();
   static final Expando<Map<String, String>> _credentialCaches = Expando();
-  QuarkAccountProvider get quarkAccounts => _quarkProviders[_prefs.raw] ??=
-      QuarkAccountProvider(
+  QuarkAccountProvider? _windowsQuark;
+  QuarkAccountProvider get quarkAccounts => windowsCatalog != null
+      ? (_windowsQuark ??= _makeQuarkProvider())
+      : (_quarkProviders[_prefs.raw] ??= _makeQuarkProvider());
+  QuarkAccountProvider _makeQuarkProvider() => QuarkAccountProvider(
         readCredential: () => getNetdiskCred('quark'),
         writeCredential: (value) async {
           if (windowsCatalog?.drives.containsKey('quark') == true) return;
@@ -530,6 +573,10 @@ class StorageService {
         _credentialCache.remove(key);
       }
       rethrow;
+    }
+    if (Platform.isWindows && previousValue != value &&
+        const {keyQuarkCookie, keyUcCookie, keyBaiduCookie, keyAliToken}.contains(key)) {
+      _drivesChanged();
     }
   }
   @visibleForTesting

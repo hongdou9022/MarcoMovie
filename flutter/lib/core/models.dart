@@ -1103,6 +1103,7 @@ class CmsVideo {
   final int? rtScore;
   final List<CmsLine> lines;
   final List<String> sourceWarnings;
+  final String searchPlayFrom;
   const CmsVideo({
     this.backdrop = '',
     this.backdropFocus,
@@ -1120,6 +1121,7 @@ class CmsVideo {
     this.rtScore,
     this.lines = const [],
     this.sourceWarnings = const [],
+    this.searchPlayFrom = '',
   });
 }
 

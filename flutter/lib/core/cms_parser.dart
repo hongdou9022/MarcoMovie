@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
@@ -2341,6 +2342,7 @@ class CmsParser {
           tag: (item['vod_tag'] ?? '').toString().trim(),
           doubanScore: doubanScore,
           rtScore: rtScore,
+          searchPlayFrom: Platform.isWindows ? playFrom : '',
           sourceWarnings: item['wogg_share_errors'] is List
               ? (item['wogg_share_errors'] as List).whereType<Map>()
                   .map((error) => '${error['line'] ?? '网盘线路'}：${error['message'] ?? '读取失败'}').toList()

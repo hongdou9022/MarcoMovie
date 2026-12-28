@@ -21,6 +21,7 @@ class WindowsCatalog {
   LiveSource? aggregate;
   final liveInfo = <String, Map>{};
   final drives = <String, String>{};
+  void Function()? onDrivesChanged;
   TmdbUserConfig tmdb = const TmdbUserConfig(enabled: false);
   Map<String, bool> ratings = {};
   WindowsRatings? scores;
@@ -167,13 +168,18 @@ class WindowsCatalog {
         .any((v) => !RegExp(r'^[\x20-\x7e]{10,8192}$').hasMatch(v))) {
       throw const FormatException();
     }
-    if (values.length != drives.length ||
-        values.entries.any((e) => drives[e.key] != e.value)) {
-      routes.searchBook.invalidate();
-    }
+    final changed = values.length != drives.length ||
+        values.entries.any((e) => drives[e.key] != e.value);
     drives
       ..clear()
       ..addAll(values);
+    if (changed) {
+      if (onDrivesChanged != null) {
+        onDrivesChanged!();
+      } else {
+        routes.searchBook.invalidate();
+      }
+    }
     driveStatus = values.isEmpty
         ? '网站未配置，使用本机授权'
         : '网站优先 · ${values.keys.join('、')}，其他使用本机授权';

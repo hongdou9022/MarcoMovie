@@ -1457,7 +1457,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             widget.storage.glassBlurStrength <= 0.02;
     GlassworkBackdrop.intensity.value = widget.storage.glassBlurStrength;
     widget.storage.watchHistoryRevision.addListener(_onWatchHistoryRevision);
-    if (Platform.isWindows) widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
+      widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
+    }
     widget.storage.historyCorruptionNotifier.addListener(_onHistoryCorruption);
     widget.storage.subscriptionsCorruptionNotifier.addListener(
       _onSubscriptionsCorruption,
@@ -2970,6 +2973,16 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     }
   }
 
+  void _onWindowsDrivesChanged() {
+    if (!mounted) return;
+    widget.client.clearDetailCache();
+    if (widget.storage.windowsCatalog != null && (_searchPerformed || _searching)) {
+      _resetGlobalSearch();
+    } else {
+      setState(() {});
+    }
+  }
+
   void _onWindowsAccountChanged() {
     if (!mounted) return;
     _privateSessionUnlocked = false;
@@ -2991,6 +3004,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (widget.storage != oldWidget.storage) {
       oldWidget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
       if (Platform.isWindows) {
+        oldWidget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
+        widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
         oldWidget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
         widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
       }
@@ -3056,7 +3071,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     );
     widget.storage.historyCorruptionNotifier.removeListener(_onHistoryCorruption);
     widget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
-    if (Platform.isWindows) widget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
+      widget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
+    }
     unawaited(_flushPendingHistoryForCloseOrDispose());
     widget.storage.cancelPendingAutoSync();
     if (_windowListenerAttached) {
