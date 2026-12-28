@@ -60,6 +60,7 @@ public final class MobileDanmuProviderChecks {
         String lastUrl = "";
         String cancelAt = "";
         boolean failFirstDetail, ambiguousEpisode, cancelMidList;
+        boolean repeatRow, sharedUrl, mirror, firstSeason;
         JSONObject fullResponse = WHOLE;
         JSONObject firstWindow = PARTS[0];
         JSONObject segment;
@@ -97,14 +98,18 @@ public final class MobileDanmuProviderChecks {
                     details++;
                     int id = args.getInt("animeId");
                     if (failFirstDetail && id == 1) throw new IOException("simulated detail failure");
-                    String source = id == 1 ? "qq" : "youku";
+                    String source = id == 1 || mirror ? "qq" : "youku";
                     JSONArray episodes = new JSONArray() {
                         @Override public JSONObject optJSONObject(int index) {
                             if (cancelMidList && index == 1) token.cancel();
                             return super.optJSONObject(index);
                         }
                     };
-                    episodes.put(episode(source, 2)).put(episode(source, 1));
+                    JSONObject one = episode(source, 1);
+                    if (firstSeason) one.put("episodeTitle", "S01E01");
+                    if (sharedUrl) one.put("url", "https://" + source + ".invalid/2");
+                    episodes.put(episode(source, 2)).put(one);
+                    if (repeatRow) episodes.put(new JSONObject(one.toString()));
                     if (ambiguousEpisode) episodes.put(episode(source, 1).put("url", "https://qq.invalid/extra"));
                     result = json("success", true, "bangumi", json("animeTitle", TITLE, "episodes", episodes));
                     break;
@@ -278,6 +283,50 @@ public final class MobileDanmuProviderChecks {
                         && unsafe.provider.matchOrSearch(new MatchQuery("file:/movie", "第1集", 1, 0), t).isEmpty()
                         && unsafe.calls() == 0,
                 "URL, path and credential-like query never reach Engine");
+    }
+
+    private static void automaticCatalogues() throws IOException {
+        CancellationToken token = new CancellationToken();
+        Fixture repeated = new Fixture();
+        repeated.repeatRow = true;
+        check(repeated.matches(FIRST).size() == 2
+                        && repeated.provider.listEpisodes("builtin:qq", "1", token).size() == 3,
+                "An identical URL and label is one automatic choice without changing the picker");
+        Fixture shared = new Fixture();
+        shared.sharedUrl = true;
+        check(shared.matches(FIRST).isEmpty() && shared.matches(SECOND).isEmpty()
+                        && shared.details == 2 && shared.windows == 0,
+                "One URL labelled as two episodes cannot silently reuse the wrong window");
+        Fixture mirror = new Fixture();
+        mirror.mirror = true;
+        mirror.shows.put(1, show("360", 2));
+        List<Candidate> results = mirror.matches(FIRST);
+        check(results.size() == 1 && results.get(0).sourceOrigin.equals("builtin:qq")
+                        && mirror.provider.programs(TITLE, token).size() == 2,
+                "An aggregator mirroring the direct URL adds no second automatic request");
+        Fixture reversed = new Fixture();
+        reversed.mirror = true;
+        reversed.shows.put(0, show("360", 2)).put(1, show("qq", 1));
+        List<Candidate> reverseHits = reversed.matches(FIRST);
+        check(reverseHits.size() == 1 && reverseHits.get(0).sourceOrigin.equals("builtin:qq"),
+                "The direct preview keeps its reference even when the mirror is listed first");
+        Fixture first = new Fixture();
+        first.firstSeason = true;
+        first.shows.put(0, show("qq", 1).put("animeTitle", TITLE + " 第一季"));
+        check(first.matches(FIRST).size() == 1 && first.matches(FIRST).get(0).sourceOrigin.equals("builtin:qq"),
+                "The exact-year first-season alias applies to the selected show's own S01E01");
+        Fixture season = new Fixture();
+        MatchQuery explicit = new MatchQuery(TITLE, "S01E01", 2, 240);
+        check(season.matches(explicit).size() == 2 && season.provider.match(explicit, 0, false, token).isEmpty()
+                        && season.matches(new MatchQuery(TITLE, "第1部第1集", 1, 240)).isEmpty()
+                        && season.matches(new MatchQuery(TITLE, "S02E01", 1, 240)).isEmpty(),
+                "Only an explicit first season in the filename can use the same-year base catalogue");
+        Fixture decorated = new Fixture();
+        MatchQuery q = new MatchQuery("【4K HDR】《" + TITLE + "》（2026）【更新至02集】",
+                TITLE + " - ０１.1080P.mkv", 2, 240);
+        check(decorated.matches(q).size() == 2 && decorated.matches(SECOND).size() == 2
+                        && decorated.counts().equals("1/2/0/0"),
+                "A decorated title shares one search with the clean name and ignores playlist position");
     }
 
     private static void fullEpisodeAndParsing() throws IOException {
@@ -608,6 +657,7 @@ public final class MobileDanmuProviderChecks {
         earlyGroup();
         matchAndResume();
         manualAndConservativeMatch();
+        automaticCatalogues();
         fullEpisodeAndParsing();
         warmPriorityAfterEviction();
         cancellation();

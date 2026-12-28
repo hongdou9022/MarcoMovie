@@ -1,6 +1,7 @@
 package com.cloud.movie;
 
 import java.text.Normalizer;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -23,8 +24,17 @@ final class MobileDanmuMatch {
     private static final Pattern YEAR = Pattern.compile("[(\\[【] *((?:19|20)\\d{2}|n/a|0|) *[)\\]】]$", Pattern.CASE_INSENSITIVE);
     private static final Pattern RELEASE = Pattern.compile("^((?:19|20)\\d{2})(?:$|[-./年])");
     private static final String QUALITY = "(?:[248]k|(?:720|1080|2160)p|hd|bd|蓝光|超清|高清|标清)";
-    private static final Pattern TAG = Pattern.compile(
-            "[(\\[【] *(?:" + QUALITY + "|完结|全\\d{1,4}集|中字|双语) *[)\\]】]$", Pattern.CASE_INSENSITIVE);
+    private static final String TECH = "(?:" + QUALITY + "|hdr(?:10\\+?)?|web-?dl|hevc|[hx]26[45])";
+    private static final String MEDIA = TECH + "(?:[ ._-]+" + TECH + "){0,5}|(?:国语|粤语)?中字|双语";
+    private static final Pattern TITLE_TAG = tags(MEDIA + "|完结|全\\d{1,4}[集期]|更新至第?\\d{1,4}[集期]");
+    private static final Pattern EPISODE_TAG = tags(MEDIA);
+    private static final Pattern BOOK_TITLE = Pattern.compile("《([^《》]+)》");
+    private static final Pattern EXTENSION = Pattern.compile("\\.(?:mp4|mkv|avi|mov|ts|m4v|webm)$",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern FIRST_SEASON = Pattern.compile(
+            "(?:第 *(?:一|0*1) *季|(?:s|season) *0*1)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FIRST_EPISODE_SEASON = Pattern.compile(
+            "^(?:第 *(?:一|0*1) *季|s0*1(?=e\\d|[ ._-]))", Pattern.CASE_INSENSITIVE);
     private static final Pattern FEATURE = Pattern.compile(
             "(?:电影正片|正片|feature|full movie|" + QUALITY + ")(?: *(?:国语|粤语|原声|中字)版?)?",
             Pattern.CASE_INSENSITIVE);
@@ -32,24 +42,29 @@ final class MobileDanmuMatch {
             "(?<!\\d)(?:第 *|ep? *)?(?:((?:19|20)\\d{2})(?:[-./年](\\d{1,2})[-./月](\\d{1,2})日?|"
                     + "(\\d{2})(\\d{2}))|(\\d{2})(\\d{2})(\\d{2}))(?!\\d)期?", Pattern.CASE_INSENSITIVE);
     private static final Pattern ORDINAL = Pattern.compile(
-            "(?<![0-9.])(?:第 *(" + DIGITS + ") *([集话期])|(\\d{1,5}) *([集话期])|"
+            "(?<![0-9.])(?:第 *(" + DIGITS + ") *([集话話期])|(\\d{1,5}) *([集话話期])|"
                     + "(?<![a-z])(?:episode|ep|e|#) *(\\d{1,5})(?!\\d))", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEADING = Pattern.compile("^(\\d{1,5})(?=$|[ :、(上中下])");
     private static final Pattern PART = Pattern.compile(
-            "^ *(?:\\( *([上中下]) *\\)|([上中下])(?:半场|半|集|期|部|篇)?(?=$|[ :、,;。]))");
+            "^ *(?:[(\\[【] *([上中下]) *[)\\]】]|([上中下])(?:半场|半|集|期|部|篇)?(?=$|[ :、,;。]))");
+    private static final Pattern NUMBERED_TAIL = Pattern.compile(
+            "^[ ._·:—-]+(\\d{1,3}[集话話期]?(?: *[上中下]| *\\([上中下]\\))?)$");
+    private static final Pattern LABEL_TAIL = Pattern.compile(
+            "^[ ._·:—-]*(?=第 *" + DIGITS + " *[集话話期]|(?:episode|ep|e|#) *\\d|s\\d+ *e\\d)",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern ZERO_BEFORE_ISSUE =
             Pattern.compile("^第 *0 *集 +(?=第 *" + DIGITS + " *期)");
     private static final Pattern ISSUE_SECTION = Pattern.compile(
             "((?:第 *)?" + DIGITS + " *期 *[上中下]) *\\( *(" + DIGITS + ") *\\)");
     private static final Pattern DATED_HALF = Pattern.compile("^([上中下]) *: *\\S");
     private static final Pattern RANGE = Pattern.compile(
-            "(?:\\d|[集期话]) *(?:-|~|至|/|、|和|&|\\+|\\.) *(?:第|ep?)? *\\d|"
+            "(?:\\d|[集期话話]) *(?:-|~|至|/|、|和|&|\\+|\\.) *(?:第|ep?)? *\\d|"
                     + "[上中下][() /]*[上中下]|合集|全集|合辑|全\\d+集",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SPECIAL = Pattern.compile(
             "七福陪看记|超前营业|超前彩蛋|直播回放|正片加码|还有加更|裸加更|首映篇|送机篇|陪看记|"
                     + "沉浸|纯享|回顾|花絮|番外|先导|预告|超前|加更|抢鲜|抢先|特辑|彩蛋|未删减|"
-                    + "导演剪辑|加长|删减|精编|特别篇|剧场版|解说|解读|(?<![a-z])(?:sp|ova|oad|pv|trailer)(?![a-z])",
+                    + "导演剪辑|加长|删减|精编|精简版|助听版|特别篇|剧场版|解说|解读|(?<![a-z])(?:sp|ova|oad|pv|trailer)(?![a-z])",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\s]+");
     private static final Pattern SEPARATORS = Pattern.compile("[\\s.·_\\-—:《》()\\[\\]【】,、!?'\"“”‘’]+");
@@ -63,7 +78,23 @@ final class MobileDanmuMatch {
         return SEPARATORS.matcher(value.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
-    /** Strip engine display decorations only. Keep sequel digits, edition and season in the query. */
+    // Match whole, known badges only. A mixed tag such as [4K 加长版] is part of the identity.
+    private static Pattern tags(String allowed) {
+        String badge = "[(\\[【] *(?:" + allowed + ") *[)\\]】]";
+        return Pattern.compile("^" + badge + " *|(?:" + badge + "|[ ._-]+" + TECH + ")$",
+                Pattern.CASE_INSENSITIVE);
+    }
+
+    private static String untag(String value, Pattern tags) {
+        while (!value.isEmpty()) {
+            Matcher tag = tags.matcher(value);
+            if (!tag.find() || tag.end() - tag.start() == value.length()) break;
+            value = (value.substring(0, tag.start()) + value.substring(tag.end())).trim();
+        }
+        return value;
+    }
+
+    /** Keep sequel digits, edition and season in the query. */
     static String query(String title) {
         return new Title(title, 0).name;
     }
@@ -75,18 +106,15 @@ final class MobileDanmuMatch {
             String cleaned = SOURCE.matcher(text(raw)).replaceFirst("").trim();
             if (cleaned.contains("://") || cleaned.contains("\\")) cleaned = "";
             for (;;) {
-                Matcher tag = TAG.matcher(cleaned);
-                if (tag.find() && tag.start() > 0) {
-                    cleaned = cleaned.substring(0, tag.start()).trim();
-                    continue;
-                }
+                cleaned = untag(cleaned, TITLE_TAG);
                 Matcher y = YEAR.matcher(cleaned);
                 if (!y.find() || y.start() == 0) break;
                 int found = number(y.group(1));
                 if (found > 0) release = agree(release, found);
                 cleaned = cleaned.substring(0, y.start()).trim();
             }
-            name = cleaned;
+            Matcher book = BOOK_TITLE.matcher(cleaned);
+            name = book.matches() ? book.group(1).trim() : cleaned;
             year = release;
         }
     }
@@ -142,13 +170,25 @@ final class MobileDanmuMatch {
         return RELEASE.matcher(normalized).find() ? normalized : text(year);
     }
 
+    static int releaseYear(String title, String year) {
+        Matcher release = RELEASE.matcher(text(year));
+        return new Title(title, release.find() ? number(release.group(1)) : 0).year;
+    }
+
     /** Pass one platform's titles and optional parallel list of years or ISO start dates. */
     static int series(String title, int season, int year, List<String> names, List<String> years) {
+        return series(title, season, year, names, years, "");
+    }
+
+    static int series(String title, int season, int year, List<String> names, List<String> years,
+            String label) {
         if (names == null || (years != null && years.size() != names.size())) return -1;
         Title want = new Title(title, year);
         int expected = agree(season, seasonOf(want.name));
         String base = key(SEASON.matcher(want.name).replaceAll(""));
         if (base.isEmpty() || expected < 0 || want.year < 0) return -1;
+        boolean firstSeason = expected == 1 && (FIRST_SEASON.matcher(want.name).find()
+                || seasonOf(want.name) == 0 && FIRST_EPISODE_SEASON.matcher(label).find());
         int selected = -1, best = 0;
         for (int i = 0; i < names.size(); ++i) {
             Matcher date = RELEASE.matcher(years == null ? "" : text(years.get(i)));
@@ -159,8 +199,9 @@ final class MobileDanmuMatch {
             boolean sameYear = want.year > 0 && candidate.year == want.year;
             // A distributor can append 第一季 to the original series. Accept this one alias
             // only with an exact release year. Never map an unspecified title to a sequel.
-            if (actual != expected && !(sameYear && expected == 0 && actual == 1
-                    && candidate.name.matches("(?i).*(?:第 *(?:一|0*1) *季|(?:s|season) *0*1)$"))) continue;
+            if (actual != expected && !(sameYear && (
+                    expected == 0 && actual == 1 && FIRST_SEASON.matcher(candidate.name).find()
+                    || firstSeason && actual == 0))) continue;
             int score = (sameYear ? 4 : 0) + (actual == expected ? 2 : 1);
             if (score > best) { selected = i; best = score; }
             else if (score == best) selected = -1;
@@ -207,7 +248,8 @@ final class MobileDanmuMatch {
             }
             // Remove dates before checking ranges such as "01-03".
             s = DATE.matcher(s).replaceAll(" ").trim();
-            if (date < 0 || season < 0 || RANGE.matcher(s).find()) { valid = false; return; }
+            if (date < 0) valid = false; // Still collect explicit issue conflicts for the fallback.
+            if (season < 0 || RANGE.matcher(s).find()) { valid = false; return; }
             // “上：标题 2024-01-06期” carries no ordinal. Only a full matching
             // date and an explicit matching half may disambiguate this catalogue form.
             if (date > 0 && DATED_HALF.matcher(s).find()) {
@@ -221,6 +263,12 @@ final class MobileDanmuMatch {
             }
             Matcher ord = ORDINAL.matcher(s);
             while (ord.find()) {
+                // A bare ordinal can have a subtitle after it. An unrecognised programme
+                // before it must not qualify merely because the other row has no subtitle.
+                if (ord.start() > 0 && index == 0 && issue == 0 && kind.isEmpty() && date == 0) {
+                    String prefix = key(s.substring(0, ord.start()));
+                    if (!prefix.isEmpty() && !prefix.equals("正片")) { valid = false; return; }
+                }
                 int field = ord.group(1) != null ? 1 : ord.group(3) != null ? 3 : 5;
                 int n = number(ord.group(field));
                 if (n <= 0 || n > 99999) { valid = false; return; }
@@ -250,6 +298,10 @@ final class MobileDanmuMatch {
             part = token;
         }
 
+        boolean plainIssue() {
+            return valid && index == 0 && section == 0 && kind.isEmpty() && detail.isEmpty();
+        }
+
         boolean accepts(Episode other, int expected) {
             if (!valid || !other.valid || (other.season > 0 && other.season != expected)) return false;
             if (!part.equals(other.part) || !kind.equals(other.kind) || section != other.section) return false;
@@ -257,7 +309,7 @@ final class MobileDanmuMatch {
                 if (date != other.date && (date != 0 || issue == 0 || issue != other.issue)) return false;
                 if (agree(issue, other.issue) < 0 || index != other.index) return false;
                 if (other.datedHalf && date == other.date && !part.isEmpty() && kind.isEmpty()
-                        && issue == 0 && other.issue == 0 && index == 0 && detail.isEmpty()) return true;
+                        && other.issue == 0 && index == 0 && detail.isEmpty()) return true;
                 return detail.equals(other.detail);
             }
             if (issue != other.issue || index != other.index) return false;
@@ -269,18 +321,62 @@ final class MobileDanmuMatch {
     /** Some catalogues label every episode as "Programme title 01". Strip only the
      * matching programme prefix. A sequel digit, date or edition must not become an ordinal. */
     static String episodeLabel(String programme, String label) {
-        if (label != null && label.length() > 512) return label;
-        String row = PROVIDER.matcher(text(label)).replaceFirst("");
-        String name = query(programme);
-        if (name.isEmpty() || row.isEmpty()) return row;
-        String base = SEASON.matcher(name).replaceAll("").trim();
-        for (String prefix : new String[] {name, base}) {
-            if (prefix.isEmpty() || !row.regionMatches(true, 0, prefix, 0, prefix.length())) continue;
-            String tail = row.substring(prefix.length());
-            if (tail.matches(" +[0-9]{1,3}(?: *[上中下]| *\\([上中下]\\))?")
-                    || tail.matches(" *第 *" + DIGITS + " *[集话期].*")) return tail.trim();
+        return new EpisodeLabels(programme).clean(label);
+    }
+
+    static final class EpisodeLabels {
+        private final String[] prefixes;
+
+        EpisodeLabels(String programme) {
+            String name = query(programme);
+            String base = SEASON.matcher(name).replaceAll("").trim();
+            if (name.isEmpty()) prefixes = new String[0];
+            else if (name.equals(base) || base.isEmpty()) prefixes = new String[] {name, "《" + name + "》"};
+            else prefixes = new String[] {name, "《" + name + "》", base, "《" + base + "》"};
         }
-        return row;
+
+        String clean(String label) {
+            if (label != null && label.length() > 512) return label;
+            String raw = PROVIDER.matcher(text(label)).replaceFirst("");
+            String row = untag(EXTENSION.matcher(raw).replaceFirst(""), EPISODE_TAG);
+            for (String prefix : prefixes) {
+                if (!row.regionMatches(true, 0, prefix, 0, prefix.length())) continue;
+                String tail = row.substring(prefix.length());
+                Matcher bare = NUMBERED_TAIL.matcher(tail);
+                if (bare.matches()) return bare.group(1);
+                Matcher explicit = LABEL_TAIL.matcher(tail);
+                if (explicit.find()) return tail.substring(explicit.end());
+                if (DATE.matcher(tail.trim()).lookingAt()) return tail.trim();
+            }
+            return row;
+        }
+    }
+
+    static boolean needsIssue(String label) {
+        return DATE.matcher(text(label)).find();
+    }
+
+    // A second line in this very detail may supply the missing issue. Check the
+    // mapping both ways. Never derive it from the line order or from the URL.
+    static String withIssue(String title, String label, int year, List<String> hints) {
+        if (hints.isEmpty()) return label;
+        EpisodeLabels labels = new EpisodeLabels(title);
+        String source = labels.clean(label);
+        Episode target = new Episode(source, year);
+        int expected = season(title, label);
+        if (expected < 0 || target.date == 0 || target.issue != 0 || !target.plainIssue()) return label;
+        int issue = 0;
+        HashSet<Integer> otherDates = new HashSet<>();
+        for (String hint : hints) {
+            if (hint == null || !hint.contains("期") || hint.length() > 512) continue;
+            Episode other = new Episode(labels.clean(hint), year);
+            if (!other.plainIssue() || other.issue <= 0 || other.date <= 0
+                    || !target.part.equals(other.part) || other.season > 0 && other.season != expected) continue;
+            if (other.date != target.date) otherDates.add(other.issue);
+            else issue = agree(issue, other.issue);
+            if (issue < 0) return label;
+        }
+        return issue > 0 && !otherDates.contains(issue) ? source + " 第" + issue + "期" : label;
     }
 
     static int episode(String label, int season, int year, List<String> labels) {
@@ -298,7 +394,8 @@ final class MobileDanmuMatch {
         String film = key(movie.name);
         boolean feature = source.isEmpty() || FEATURE.matcher(source).matches()
                 || (!film.isEmpty() && film.equals(key(source)));
-        int selected = -1;
+        int selected = -1, fallback = -1;
+        boolean allowIssue = !feature && want.date > 0 && want.issue > 0 && want.plainIssue();
         for (int i = 0; i < labels.size(); ++i) {
             String row = PROVIDER.matcher(text(labels.get(i))).replaceFirst("");
             if (row.isEmpty()) continue;
@@ -309,11 +406,23 @@ final class MobileDanmuMatch {
                     Title candidate = new Title(row, 0);
                     hit = agree(movie.year, candidate.year) >= 0 && key(candidate.name).equals(film);
                 }
-            } else hit = want.accepts(new Episode(row, year), expected);
+            } else {
+                Episode other = new Episode(row, year);
+                hit = want.accepts(other, expected);
+                if (allowIssue && (other.season == 0 || other.season == expected)
+                        && want.part.equals(other.part) && other.kind.isEmpty() && other.issue > 0) {
+                    if (other.date != 0) {
+                        if ((other.date == want.date) != (other.issue == want.issue)) allowIssue = false;
+                    } else if (other.issue == want.issue && other.plainIssue()) {
+                        if (fallback >= 0) allowIssue = false;
+                        else fallback = i;
+                    }
+                }
+            }
             if (!hit) continue;
             if (selected >= 0) return -1;
             selected = i;
         }
-        return selected;
+        return selected < 0 && allowIssue ? fallback : selected;
     }
 }

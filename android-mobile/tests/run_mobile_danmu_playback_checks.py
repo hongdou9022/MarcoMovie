@@ -93,7 +93,8 @@ class Tasks implements Executor {
 }
 class MainActivity extends Context {
     boolean privateMode, switchingPrivacy, previewFirst = true, deliveredEarly, failCatalog;
-    int firstCount, secondCount;
+    int firstCount, secondCount, searches;
+    boolean variety, mirror;
     final Tasks worker = new Tasks(), ui = new Tasks();
     final SharedPreferences prefs = new SharedPreferences();
     final CloudTvSession session = new CloudTvSession();
@@ -122,6 +123,8 @@ class MobileDanmuRuntime {
             CancellationToken token, MobileDanmuProvider.Progress progress) throws IOException {
         if (!"search".equals(method)) throw new AssertionError(method);
         MainActivity a = (MainActivity) context;
+        a.searches++;
+        if (!"星海实验室".equals(args.getString("keyword"))) throw new AssertionError(args);
         if (progress != null) {
             progress.group(json("success", true, "animes", new JSONArray().put(show("qq", 1))));
             if (a.previewFirst) {
@@ -132,15 +135,17 @@ class MobileDanmuRuntime {
             }
         }
         if (a.failCatalog) throw new IOException("catalog timed out after progress");
-        return json("success", true, "animes", new JSONArray().put(show("qq", 1)).put(show("youku", 2)));
+        return json("success", true, "animes", new JSONArray().put(show("qq", 1))
+                .put(show(a.mirror ? "360" : "youku", 2)));
     }
     static JSONObject call(Context context, String method, JSONObject args, long timeout,
             CancellationToken token) throws IOException {
         MainActivity a = (MainActivity) context;
         if ("detail".equals(method)) {
-            String source = args.getInt("animeId") == 1 ? "qq" : "youku";
+            String source = args.getInt("animeId") == 1 || a.mirror ? "qq" : "youku";
             JSONArray episodes = new JSONArray();
-            for (int n=1; n<=2; n++) episodes.put(json("episodeTitle", "第" + n + "集",
+            for (int n=1; n<=2; n++) episodes.put(json("episodeTitle",
+                    a.variety ? "第3期" + (n == 1 ? "下" : "上") : "第" + n + "集",
                     "url", "https://" + source + ".invalid/" + n));
             return json("success", true, "bangumi", json("animeTitle", "星海实验室", "episodes", episodes));
         }
@@ -227,7 +232,7 @@ public final class MobileDanmuPlaybackChecks {
                 "Preview worker finishing after catalog selection cannot replace the result");
     }
     static void lifecycle() throws IOException {
-        for (String action : Arrays.asList("cancel", "reset", "disable", "account", "episode")) {
+        for (String action : Arrays.asList("cancel", "reset", "disable", "account", "episode", "year", "label")) {
             MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(3, 40);
             CancellationToken first = f.attach(f.one);
             f.a.worker.drain();
@@ -238,6 +243,8 @@ public final class MobileDanmuPlaybackChecks {
                 case "reset": f.playback.reset(); break;
                 case "disable": f.a.config.enabled = false; break;
                 case "account": f.a.session.epoch++; break;
+                case "year": f.video.year = "2025"; break;
+                case "label": f.one.name = "第2集"; break;
                 case "episode":
                     Runnable stale = f.a.ui.pending.removeFirst();
                     f.attach(f.two);
@@ -289,10 +296,66 @@ public final class MobileDanmuPlaybackChecks {
         check(f.a.requests.size() == 3 && f.a.replies.get(2).equals("builtin:qq/第2集"),
                 "A different episode still requests its own window");
     }
+    static void catalogueEvidence() {
+        MobileDanmuPlaybackChecks changed = run(45, 70);
+        changed.video.year = "　２０２５年";
+        changed.attach(changed.one);
+        changed.finish();
+        check(changed.a.replies.equals(Arrays.asList("builtin:qq/第1集", "missing:false"))
+                        && !changed.pinned() && changed.a.requests.size() == 1,
+                "A changed year invalidates a finished job without fetching the other year's comments");
+        MobileDanmuPlaybackChecks mirror = new MobileDanmuPlaybackChecks(3, 45);
+        mirror.a.mirror = true;
+        mirror.attach(mirror.one);
+        mirror.finish();
+        check(mirror.a.requests.equals(Arrays.asList("qq@60000"))
+                        && mirror.a.replies.equals(Arrays.asList("builtin:qq/第1集")),
+                "An exact direct preview and its catalogue mirror load the same sparse window once");
+        for (String hint : Arrays.asList("第3期上 2026-10-22", "第3期下 20261022", "第3期上 20261023",
+                "第3期上 加更 20261022", "第3期上(一) 20261022", "第3期上 20261022 第4期上",
+                "第3期上 20261022 20261023", "第3期上", "conflict", "reused", "wrong-season", "oversized")) {
+            MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(3, 45);
+            f.a.variety = true;
+            f.one.name = "261022（上）";
+            f.video.year = "２０２６年";
+            Cms.Line other = new Cms.Line();
+            Cms.Episode clue = new Cms.Episode(40);
+            clue.name = hint;
+            if ("conflict".equals(hint) || "reused".equals(hint)) {
+                clue.name = "第3期上 20261022";
+                Cms.Episode conflict = new Cms.Episode(30);
+                conflict.name = "conflict".equals(hint) ? "第4期上 20261022" : "第3期上 20261029";
+                other.episodes.add(conflict);
+            }
+            if ("wrong-season".equals(hint)) clue.name = "第二季第3期上 20261022";
+            if ("oversized".equals(hint)) {
+                clue.name = "第3期上 20261022";
+                for (int i=0; i<1500; i++) other.episodes.add(clue);
+            }
+            other.episodes.add(clue);
+            f.video.lines.add(other);
+            f.attach(f.one);
+            f.finish();
+            boolean exact = "第3期上 2026-10-22".equals(hint);
+            check(f.a.replies.equals(Arrays.asList(exact ? "builtin:youku/第3期上" : "missing:false"))
+                            && f.a.searches == 1 && f.a.requests.size() == (exact ? 2 : 0)
+                            && "261022（上）".equals(f.one.name),
+                    "Date and half use only a unique same-detail issue, preserving the original label " + hint);
+            if (exact) {
+                clue.name = "第3期下 20261022";
+                f.attach(f.one);
+                f.finish();
+                check(f.a.replies.equals(Arrays.asList("builtin:youku/第3期上", "missing:false"))
+                                && f.a.searches == 1 && f.a.requests.size() == 2,
+                        "Changed issue evidence cancels reuse without repeating search or fetching a wrong window");
+            }
+        }
+    }
     public static void main(String[] args) throws IOException {
         selection();
         lifecycle();
         calibratedWindowAndWarmRetry();
+        catalogueEvidence();
         System.out.println("ALL MOBILE DANMU PLAYBACK CHECKS PASSED");
     }
 }

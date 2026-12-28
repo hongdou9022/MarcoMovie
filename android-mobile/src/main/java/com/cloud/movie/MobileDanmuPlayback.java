@@ -6,6 +6,7 @@ import android.util.Log;
 import com.cloud.movie.DanmuProvider.Candidate;
 import com.cloud.movie.DanmuProvider.CancellationToken;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import org.json.JSONObject;
@@ -23,6 +24,8 @@ final class MobileDanmuPlayback {
     private static final class Job {
         final String key;
         final long epoch;
+        final int year;
+        final List<String> hints;
         final CancellationToken token = new CancellationToken();
         Ready ready;
         Candidate result;
@@ -40,9 +43,15 @@ final class MobileDanmuPlayback {
                     ? "phase=source-paused" : "phase=source-failed");
         }
 
-        Job(String key, long epoch) {
+        Job(String key, long epoch, int year, List<String> hints) {
             this.key = key;
             this.epoch = epoch;
+            this.year = year;
+            this.hints = hints;
+        }
+
+        boolean identifies(Cms.Site site, Cms.Video video, Cms.Episode ep) {
+            return key.equals(key(site, video, ep)) && year == MobileDanmuMatch.releaseYear(video.title, video.year);
         }
     }
 
@@ -150,7 +159,7 @@ final class MobileDanmuPlayback {
     boolean keepAutomatic(Cms.Site site, Cms.Video video, Cms.Episode ep) {
         return current != null && current.finished && current.result != null
                 && !current.token.isCancelled() && current.count >= DENSE_WINDOW
-                && available(site, video, ep) && current.key.equals(key(site, video, ep))
+                && available(site, video, ep) && current.identifies(site, video, ep)
                 && current.epoch == CloudTvSession.get(a).generation();
     }
 
@@ -175,13 +184,31 @@ final class MobileDanmuPlayback {
         attach(site, video, line, ep, position, cfg.timeOffsetMs, null);
     }
 
+    // Snapshot labels on the owner thread. Match them off-thread, and skip oversized
+    // details entirely rather than trusting a prefix that might omit a contradiction.
+    private static List<String> issueHints(Cms.Video video, Cms.Line current, Cms.Episode ep) {
+        if (current == null || video.lines.size() < 2 || !MobileDanmuMatch.needsIssue(ep.name)
+                || !video.lines.contains(current) || !current.episodes.contains(ep)) return Collections.emptyList();
+        List<String> labels = new ArrayList<>();
+        for (Cms.Line line : video.lines) {
+            if (line == current) continue;
+            if (line.episodes.size() > 1500 - labels.size()) return Collections.emptyList();
+            for (Cms.Episode row : line.episodes) labels.add(row.name);
+        }
+        return labels;
+    }
+
     CancellationToken attach(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode ep,
             int position, long offset, Ready callback) {
         if (!available(site, video, ep)) return null;
         MobileDanmuProvider p = provider();
         String key = key(site, video, ep);
         int window = windowAt(position, offset);
+        int year = MobileDanmuMatch.releaseYear(video.title, video.year);
+        String saved = bindings().getString(key, "");
+        List<String> hints = saved.isEmpty() ? issueHints(video, line, ep) : Collections.emptyList();
         if (current != null && current.key.equals(key) && !current.token.isCancelled()
+                && current.year == year && current.hints.equals(hints)
                 && current.window == window && (!current.finished || (current.result != null
                         && p.canReopen(current.result.boundEpisodeId)))) {
             current.ready = callback;
@@ -189,13 +216,11 @@ final class MobileDanmuPlayback {
             return current == null ? null : current.token;
         }
         stop();
-        String saved = bindings().getString(key, "");
         if (saved.isEmpty() && !MobileDanmuProvider.searchable(video.title)) return null;
-        Job job = new Job(key, generation);
+        Job job = new Job(key, generation, year, hints);
         job.ready = callback;
         current = job;
-        DanmuProvider.MatchQuery query = new DanmuProvider.MatchQuery(video.title, ep.name, 0, 0, 0L);
-        int year = video.year != null && video.year.matches("[12][0-9]{3}") ? Integer.parseInt(video.year) : 0;
+        String title = video.title, label = ep.name;
         boolean movie = (video.tmdbMovieId != null && !video.tmdbMovieId.isEmpty())
                 || (line != null && line.episodes.size() == 1 && video.genre != null
                         && video.genre.contains("电影"));
@@ -204,6 +229,9 @@ final class MobileDanmuPlayback {
         a.worker.execute(() -> {
             Candidate chosen = null;
             try {
+                job.token.throwIfCancelled();
+                String wanted = MobileDanmuMatch.withIssue(title, label, year, hints);
+                DanmuProvider.MatchQuery query = new DanmuProvider.MatchQuery(title, wanted, 0, 0, 0L);
                 int split = saved.indexOf('\n');
                 List<Candidate> candidates = split > 0
                         ? Collections.singletonList(p.saved(saved.substring(split + 1),
@@ -297,7 +325,8 @@ final class MobileDanmuPlayback {
         Ready callback = job.ready;
         job.ready = null;
         if (callback == null || current != job || job.token.isCancelled()
-                || CloudTvSession.get(a).generation() != job.epoch || !available(site, video, ep)) return;
+                || CloudTvSession.get(a).generation() != job.epoch || !available(site, video, ep)
+                || !job.identifies(site, video, ep)) return;
         DanmuSettingsPanel.DanmuConfig cfg = PlaybackControls.withSubscriptionDanmuServers(
                 a, site, DanmuSettingsPanel.loadConfig(a, false));
         if (cfg.enabled && (cfg.serverUrls.isEmpty() || bound(site, video, ep)))

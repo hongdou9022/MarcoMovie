@@ -230,26 +230,45 @@ final class MobileDanmuProvider implements DanmuProvider {
             if(group==null){group=new ArrayList<>();groups.put(show.origin,group);}
             group.add(show);
         }
-        List<Candidate> matches=new ArrayList<>();
+        Map<String,Candidate> pages=new LinkedHashMap<>();
+        String wanted=MobileDanmuMatch.episodeLabel(query.title,query.episodeTitle);
         for(List<Show> group:groups.values()){
             List<String> names=new ArrayList<>(),years=new ArrayList<>();
             for(Show show:group){names.add(show.name);years.add(show.year);}
-            int index=MobileDanmuMatch.series(query.title,season,year,names,years);
+            int index=MobileDanmuMatch.series(query.title,season,year,names,years,wanted);
             if(index<0)continue;
             Show show=group.get(index);
             try {
                 List<Candidate> choices=listEpisodes(show.origin,show.id,token);
                 List<String> labels=new ArrayList<>();
-                for(Candidate item:choices)labels.add(MobileDanmuMatch.episodeLabel(show.name,item.episodeTitle));
-                String wanted=MobileDanmuMatch.episodeLabel(query.title,query.episodeTitle);
-                int found=MobileDanmuMatch.episode(wanted,season,year,labels,movie?query.title:"");
+                // Keep the original indices for manual selection. Identical rows can repeat,
+                // but a single page labelled as two episodes cannot key two distinct windows.
+                Map<String,String> seen=new HashMap<>();
+                Set<String> conflicts=new HashSet<>();
+                MobileDanmuMatch.EpisodeLabels clean=new MobileDanmuMatch.EpisodeLabels(show.name);
+                for(Candidate item:choices){
+                    if((labels.size()&31)==0)token.throwIfCancelled();
+                    String label=clean.clean(item.episodeTitle);
+                    String prior=seen.put(item.boundEpisodeId,label);
+                    if(prior!=null && !prior.equals(label))conflicts.add(item.boundEpisodeId);
+                    labels.add(label.equals(prior)?"":label);
+                }
+                int expected=season>0?season:MobileDanmuMatch.season(show.name,"");
+                int found=MobileDanmuMatch.episode(wanted,expected,year,labels,movie?query.title:"");
                 if(found<0)continue;
                 Candidate picked=choices.get(found);
-                matches.add(new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
+                if(conflicts.contains(picked.boundEpisodeId))continue;
+                // A direct catalogue and 360 can point to the same page. Keep source-specific
+                // references in the picker, but compare its current window only once.
+                Link link=urls.get(picked.boundEpisodeId);
+                if(link==null)continue;
+                Candidate prior=pages.get(link.url);
+                if(prior==null || "builtin:360".equals(prior.sourceOrigin))
+                    pages.put(link.url,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
             } catch(IOException failed){token.throwIfCancelled();}
         }
         token.throwIfCancelled();
-        return matches;
+        return new ArrayList<>(pages.values());
     }
 
     Candidate saved(String keyword,String ref,CancellationToken token)throws IOException {
