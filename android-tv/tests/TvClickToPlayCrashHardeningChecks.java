@@ -448,6 +448,12 @@ public final class TvClickToPlayCrashHardeningChecks {
             vod.playerChrome = chrome(vod);
             vod.playerChrome.setTerminalError("fixture");
             check(vod.playerChrome.terminalError, "Terminal error is visible" + suffix);
+            CharSequence description = vod.playerChrome.state.getContentDescription();
+            check(description != null && description.length() > 0,
+                    "Opening state has an accessibility description" + suffix);
+            vod.playerChrome.update();
+            check(description.equals(vod.playerChrome.state.getContentDescription()),
+                    "Repeated error rendering preserves the description" + suffix);
             checkCleanExit(vod);
 
             MainActivity live = opening(root, "showLivePlaybackFailure" + suffix);

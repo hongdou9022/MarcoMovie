@@ -79,7 +79,9 @@ public class DateFormat {
 public class View {
     public int getVisibility() { return 8; }
     public void setVisibility(int visibility) {}
-    public void setContentDescription(CharSequence text) {}
+    private CharSequence description;
+    public CharSequence getContentDescription() { return description; }
+    public void setContentDescription(CharSequence text) { description = text; }
     public void invalidate() {}
 }
 """,
