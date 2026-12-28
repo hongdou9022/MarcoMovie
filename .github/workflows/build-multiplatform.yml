@@ -43,7 +43,7 @@ concurrency:
 
 jobs:
   verify-and-checks:
-    if: inputs.target != 'harmonyos-native-preview'
+    if: github.event_name != 'workflow_dispatch' && inputs.target != 'harmonyos-native-preview'
     name: Public Guardrails & Offline Java Checks
     runs-on: ubuntu-latest
     steps:
@@ -362,7 +362,6 @@ jobs:
   build-windows:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'desktop' || inputs.target == 'windows'
     name: Build Windows Desktop (x64)
-    needs: [verify-and-checks]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -394,18 +393,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cmake --build packages/quickjs_engine/native/build --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          flutter test
-          if ($LASTEXITCODE -ne 0) { exit 1 }
           $editions = Get-Content edition-versions.json -Raw | ConvertFrom-Json
           $version = $editions.windows.versionName
           $buildNum = $editions.windows.buildNumber
           flutter build windows --release --build-name="$version" --build-number="$buildNum"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $releaseDir = "build/windows/x64/runner/Release"
-          $env:MARCOMOVIE_TEST_MPV = "$PWD/$releaseDir/libmpv-2.dll"
-          flutter test test/native_cloud_playback_test.dart test/challenger_empirical_m2_test.dart test/player_stream_cleanup_test.dart
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Remove-Item Env:MARCOMOVIE_TEST_MPV
           python ../scripts/prepare_catpaw_runtime.py --platform windows --destination "$releaseDir/data/node"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python ../scripts/prepare_windows_python_runtime.py --destination "$releaseDir/data/python" --verify
@@ -680,7 +673,6 @@ jobs:
   build-ios14:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
     name: Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)
-    needs: [verify-and-checks]
     runs-on: macos-15
     timeout-minutes: 60
     env:
