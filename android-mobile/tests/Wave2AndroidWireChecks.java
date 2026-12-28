@@ -864,12 +864,13 @@ public final class Wave2AndroidWireChecks {
                         && mobileSettings.contains("a.isDestroyed()"),
                 "mobileSettings.guardsDanmuDismissListener");
         String settingsIndex = readUtf8(src.resolve("MobileSettingsIndex.java"));
+        String flatSettingsIndex = settingsIndex.replaceAll("\\s+", " ");
         check(
                 !mobileSettings.contains("重新查看新手引导")
                         && !mobileSettings.contains("OnboardingScreen.resetForReplay(")
                         && !settingsIndex.contains("新手引导")
                         && mobileSettings.contains("MobileAccountPage.open(a)")
-                        && settingsIndex.contains("SUB_ACCOUNT, \"ms-account\""),
+                        && flatSettingsIndex.contains("SUB_ACCOUNT, \"ms-account\""),
                 "mobileSettings.accountReplacesOnboardingReplay");
         String accountPage = readUtf8(src.resolve("MobileAccountPage.java"));
         check(
@@ -880,7 +881,9 @@ public final class Wave2AndroidWireChecks {
                         && accountPage.contains("登录设备")
                         && !accountPage.contains("配对电视"),
                 "mobileSettings.accountOffersLoginSourceSelectionRefreshAndDevices");
-        int aboutStart = mobileSettings.indexOf("addSection(a, body, \"关于\"");
+        int aboutMarker = mobileSettings.indexOf("\"关于\"");
+        int aboutStart =
+                aboutMarker >= 0 ? mobileSettings.lastIndexOf("addSection(", aboutMarker) : -1;
         int aboutEnd =
                 mobileSettings.indexOf("private static void showCacheCleanupSheet", aboutStart);
         String about =
