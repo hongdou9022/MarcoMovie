@@ -32,6 +32,29 @@ public final class TvR2ArtworkChecks {
         passed++;
     }
 
+    // A caller may still be parked on the start latch. Only a waiter already inside the
+    // shared Future counts. The producer stays blocked until all five followers have joined.
+    private static boolean awaitFlightWaiters(List<Thread> callers, int expected)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            int joined = 0;
+            for (Thread thread : callers) {
+                if (thread.getState() != Thread.State.WAITING) continue;
+                for (StackTraceElement frame : thread.getStackTrace()) {
+                    if (java.util.concurrent.FutureTask.class.getName().equals(frame.getClassName())
+                            && "get".equals(frame.getMethodName())) {
+                        joined++;
+                        break;
+                    }
+                }
+            }
+            if (joined == expected) return true;
+            Thread.sleep(2L);
+        }
+        return false;
+    }
+
     private static String readTvSrc(String fileName) throws Exception {
         Path p =
                 Paths.get(
@@ -40,8 +63,9 @@ public final class TvR2ArtworkChecks {
                         "main",
                         "java",
                         "com",
-                        "pilipala",
-                        "marcomovie",
+                        "cloud",
+                        "movie",
+                        "tv",
                         fileName);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
@@ -676,55 +700,50 @@ public final class TvR2ArtworkChecks {
         final CopyOnWriteArrayList<Thread> callerThreads = new CopyOnWriteArrayList<>();
         ExecutorService callers = Executors.newFixedThreadPool(6);
         List<Future<ImmersivePoster.ResolvedWideResult>> flightFutures = new ArrayList<>();
-        for (int i = 0; i < 6; i++) {
-            flightFutures.add(
-                    callers.submit(
-                            () -> {
-                                callerThreads.add(Thread.currentThread());
-                                readyLatch.countDown();
-                                readyLatch.await(3, TimeUnit.SECONDS);
-                                return ImmersivePoster.ARTWORK_RACE_FLIGHT.get(
-                                        flightKeyA,
-                                        () -> {
-                                            flightExecutions.incrementAndGet();
-                                            factoryEntered.countDown();
-                                            releaseFactory.await(3, TimeUnit.SECONDS);
-                                            return new ImmersivePoster.ResolvedWideResult(
-                                                    null,
-                                                    "https://img.example.test/3body.jpg",
-                                                    "https://img.example.test/3body-logo.png",
-                                                    0xff112233,
-                                                    0xff223344);
-                                        });
-                            }));
-        }
-        check(
-                readyLatch.await(3, TimeUnit.SECONDS) && factoryEntered.await(3, TimeUnit.SECONDS),
-                "SingleFlight 6 callers aligned and factory started");
-        long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        while (System.nanoTime() < waitDeadline) {
-            int parked = 0;
-            for (Thread t : callerThreads) {
-                Thread.State st = t.getState();
-                if (st == Thread.State.WAITING || st == Thread.State.TIMED_WAITING) {
-                    parked++;
+        try {
+            for (int i = 0; i < 6; i++) {
+                flightFutures.add(
+                        callers.submit(
+                                () -> {
+                                    callerThreads.add(Thread.currentThread());
+                                    readyLatch.countDown();
+                                    readyLatch.await(3, TimeUnit.SECONDS);
+                                    return ImmersivePoster.ARTWORK_RACE_FLIGHT.get(
+                                            flightKeyA,
+                                            () -> {
+                                                flightExecutions.incrementAndGet();
+                                                factoryEntered.countDown();
+                                                releaseFactory.await();
+                                                return new ImmersivePoster.ResolvedWideResult(
+                                                        null,
+                                                        "https://img.example.test/3body.jpg",
+                                                        "https://img.example.test/3body-logo.png",
+                                                        0xff112233,
+                                                        0xff223344);
+                                            });
+                                }));
+            }
+            check(
+                    readyLatch.await(3, TimeUnit.SECONDS) && factoryEntered.await(3, TimeUnit.SECONDS),
+                    "SingleFlight 6 callers aligned and factory started");
+            check(
+                    awaitFlightWaiters(callerThreads, 5),
+                    "Five artwork callers joined the in-flight result");
+            releaseFactory.countDown();
+            int sameResultCount = 0;
+            for (Future<ImmersivePoster.ResolvedWideResult> f : flightFutures) {
+                ImmersivePoster.ResolvedWideResult r = f.get(3, TimeUnit.SECONDS);
+                if (r != null && "https://img.example.test/3body.jpg".equals(r.backdropUrl)) {
+                    sameResultCount++;
                 }
             }
-            if (parked >= 6) break;
-            Thread.sleep(2L);
+            check(
+                    flightExecutions.get() == 1 && sameResultCount == 6,
+                    "ImmersivePoster.ARTWORK_RACE_FLIGHT executes race task once across 6 concurrent callers");
+        } finally {
+            releaseFactory.countDown();
+            callers.shutdownNow();
         }
-        releaseFactory.countDown();
-        int sameResultCount = 0;
-        for (Future<ImmersivePoster.ResolvedWideResult> f : flightFutures) {
-            ImmersivePoster.ResolvedWideResult r = f.get(3, TimeUnit.SECONDS);
-            if (r != null && "https://img.example.test/3body.jpg".equals(r.backdropUrl)) {
-                sameResultCount++;
-            }
-        }
-        callers.shutdownNow();
-        check(
-                flightExecutions.get() == 1 && sameResultCount == 6,
-                "ImmersivePoster.ARTWORK_RACE_FLIGHT executes race task once across 6 concurrent callers");
 
         check(
                 posterSrc.contains("ARTWORK_RACE_FLIGHT.get(")

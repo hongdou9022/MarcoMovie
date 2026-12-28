@@ -516,21 +516,7 @@ final class HomeDock {
                                 new MainActivity.Screen(
                                         tvNav ? a::minePage : () -> new FavoritesScreen(a).show()),
                                 true);
-        int resolvedAccountIdx = -1;
-        for (int i = 0; i < keys.length; i++) {
-            if ("nav-accounts".equals(keys[i])) {
-                resolvedAccountIdx = i;
-                break;
-            }
-        }
-        final int accountIndex = resolvedAccountIdx;
-        Runnable accountAction =
-                () ->
-                        AccountPanel.show(
-                                a,
-                                accountIndex >= 0 && accountIndex < items.length
-                                        ? items[accountIndex]
-                                        : null);
+        Runnable accountAction = () -> TvPersonalDrives.show(a);
         Runnable castAction = () -> a.open(new MainActivity.Screen(a::castScreen), true);
         Runnable settingsAction = () -> a.open(new MainActivity.Screen(a::settings), true);
         Runnable[] actions = new Runnable[keys.length];

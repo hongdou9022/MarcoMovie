@@ -117,15 +117,16 @@ final class WatchHistory {
         return "";
     }
 
-    /** Validates a canonical Douban subject ID (5..12 digits). */
+    private static final class DoubanSubject {
+        static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("^[1-9][0-9]{4,12}$");
+    }
+
+    /** Validates a canonical Douban subject ID (5..13 digits). */
     static String sanitizeDoubanId(String raw) {
         if (raw == null) return "";
         String t = raw.trim().toLowerCase(Locale.ROOT);
         if (t.startsWith("douban:")) t = t.substring(7).trim();
-        if (t.matches("^[1-9][0-9]{4,12}$")) {
-            return t;
-        }
-        return "";
+        return !t.isEmpty() && DoubanSubject.ID.matcher(t).matches() ? t : "";
     }
 
     /** Validates a 4-digit release year ({@code 1900..2099}). */

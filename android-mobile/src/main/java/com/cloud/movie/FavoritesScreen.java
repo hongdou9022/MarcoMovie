@@ -69,7 +69,7 @@ final class FavoritesScreen {
         List<Favorites.Entry> entries = Favorites.read(action.shown.visible);
         a.paragraph(entries.size() + " / " + Favorites.LIMIT + " 部收藏");
         if (entries.isEmpty()) {
-            a.paragraph("把喜欢的内容留在这里。打开影片详情，选择“加入收藏”。");
+            a.paragraph(MobileLibraryPage.FAVORITE_GUIDE);
             return;
         }
         if (a.isTvDevice()) {
@@ -83,7 +83,7 @@ final class FavoritesScreen {
             a.body.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
             a.gap(a.body, 10);
         } else {
-            a.paragraph(entries.size() + " 部收藏 · 确认打开详情，长按确认或按菜单键管理");
+            a.paragraph(entries.size() + " 部收藏 · 点击海报打开影片，长按管理收藏");
         }
         float screen = a.windowWidth() / a.getResources().getDisplayMetrics().density;
         int columns = Math.max(4, Math.min(6, a.prefs.getInt(Prefs.HOME_COLUMNS, 6)));
@@ -187,7 +187,7 @@ final class FavoritesScreen {
         new MobileWebsiteDialog(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开详情", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
+                        new String[] {"打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
                         (d, n) -> {
                             if (n == 0) open(e);
                             else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }

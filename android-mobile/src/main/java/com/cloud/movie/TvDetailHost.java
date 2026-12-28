@@ -945,7 +945,7 @@ final class TvDetailHost {
                                     (site, q) -> {
                                         SourceEngine eng =
                                                 SourceController.engine(a, site, context);
-                                        return Cms.listing(eng.search(q, 1)).videos;
+                                        return MobileDriveSearch.listing(a, site, eng.search(q, 1)).videos;
                                     },
                                     (site, videos, outcome) ->
                                             a.ui.post(
@@ -1022,7 +1022,7 @@ final class TvDetailHost {
                     int bestScore = 39;
                     try {
                         SourceEngine eng = SourceController.engine(a, primarySource, context);
-                        List<Cms.Video> videos = Cms.listing(eng.search(query, 1)).videos;
+                        List<Cms.Video> videos = MobileDriveSearch.listing(a, primarySource, eng.search(query, 1)).videos;
                         if (videos != null) {
                             for (Cms.Video cand : videos) {
                                 int sc = TvCuratedHome.scoreSourceMatch(curated, cand);

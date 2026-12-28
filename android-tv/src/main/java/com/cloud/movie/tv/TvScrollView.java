@@ -77,7 +77,7 @@ final class TvScrollView extends ScrollView {
             nextTop = Integer.MAX_VALUE;
             for (int i = 0, count = getChildCount(); i < count; i++) {
                 View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
+                if (child == null || child.getVisibility() == GONE) continue;
                 if (child.getBottom() < top) {
                     previousBottom = child.getBottom();
                     continue;
@@ -149,9 +149,11 @@ final class TvScrollView extends ScrollView {
             int visBottom = viewport.getScrollY() + viewport.getHeight() - offsetY + overscanPx;
             long drawTime = getDrawingTime();
             updateRange(visTop, visBottom, false);
-            for (int i = lastFirst; i >= 0 && i <= lastLast; i++) {
+            int childCount = getChildCount();
+            int end = Math.min(lastLast, childCount - 1);
+            for (int i = lastFirst; i >= 0 && i <= end; i++) {
                 View child = getChildAt(i);
-                if (child.getVisibility() != GONE) drawChild(canvas, child, drawTime);
+                if (child != null && child.getVisibility() != GONE) drawChild(canvas, child, drawTime);
             }
         }
     }

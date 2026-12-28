@@ -1984,6 +1984,7 @@ final class MobileDetailScreen {
                                                 SourceController.engine(a, site)
                                                         .search(curMeta.baseTitle, 1))
                                         .videos;
+                        TvDriveSearch.filter(a, site, found);
                         if (found == null || found.isEmpty()) return;
                         boolean added = false;
                         for (Cms.Video cand : found) {

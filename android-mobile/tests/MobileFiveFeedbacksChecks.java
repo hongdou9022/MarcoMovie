@@ -1576,7 +1576,7 @@ public final class MobileFiveFeedbacksChecks {
                 for (float scale : new float[]{1f, 1.35f, 2f}) {
                     int[] clicks = {0};
                     List<MobileEditorialChrome.TopActionSpec> actions =
-                            MobileLibraryPage.buildLibraryTopActions(null, () -> clicks[0]++,
+                            MobileLibraryPage.buildLibraryTopActions(() -> clicks[0] += 10, () -> clicks[0]++,
                                     classic, width, scale);
                     check(actions.size() == 2 && actions.get(0).label.startsWith("云盘")
                                     && "library-cloud-drives".equals(actions.get(0).rootTag)
@@ -1587,6 +1587,16 @@ public final class MobileFiveFeedbacksChecks {
                             "Mine shows sync after drives for classic=" + classic + " width=" + width);
                     actions.get(1).onClick.run();
                     check(clicks[0] == 1, "sync invokes the record action exactly once");
+                    actions.get(0).onClick.run();
+                    check(clicks[0] == 11, "drive action opens the file picker exactly once");
+                    List<MobileEditorialChrome.TopActionSpec> noDrives =
+                            MobileLibraryPage.buildLibraryTopActions(null, () -> clicks[0]++,
+                                    classic, width, scale);
+                    check(noDrives.size() == 1 && "library-cloud-sync".equals(noDrives.get(0).rootTag)
+                                    && "同步".equals(noDrives.get(0).label),
+                            "empty Mine hides drives without an empty action slot");
+                    noDrives.get(0).onClick.run();
+                    check(clicks[0] == 12, "sync remains actionable without a drive");
                 }
             }
         }

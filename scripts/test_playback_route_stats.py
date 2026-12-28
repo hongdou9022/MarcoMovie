@@ -139,6 +139,8 @@ class PlaybackLineRules {
     static boolean matchesLine(Cms.Line l,String name){return name.equals(l.name);}
 }
 class NetdiskStore {
+    static long driveRevision;
+    static long revision(){return driveRevision;}
     static boolean hasExplicitDirectMediaUrl(Cms.Line line){return Cms.isDirectStreamUrl(line.episodes.get(0).url);}
     static String detectLineDriveKey(Cms.Line line){return "优汐".equals(line.name) ? "uc" : "";}
     static String detectDriveKeyFromEpisodeUrl(String url){return "";}
@@ -318,6 +320,10 @@ RACE = r"""
                 return new CuratedSourceRace.Match(candidate,v,95);
             },3000,s->s==site?75:50);
             check(cached!=null && cached.site==site,"prefetch honors a stronger ready result");
+            CuratedSourceRace.putMultiCached(7,"current","film",cached);
+            check(CuratedSourceRace.getAllCached(7,"current","film").size()==1,"drive cache seeded");
+            NetdiskStore.driveRevision++;
+            check(CuratedSourceRace.getAllCached(7,"current","film").isEmpty(),"revoked drive drops cached routes");
         }finally{coordinator.shutdownNow();pool.shutdownNow();}
 """
 

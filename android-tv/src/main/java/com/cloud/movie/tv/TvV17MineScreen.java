@@ -165,7 +165,8 @@ final class TvV17MineScreen {
         int driveCount = LocalDriveScanner.discoverDrives(a).size();
         String localSub = LocalMediaScraper.formatDriveStats(driveCount, localCount);
 
-        final View[] tiles = {
+        int driveEntries = TvPersonalDrives.entries(a).size();
+        final View[] actions = {
             buildActionTile(
                     ICON_HISTORY,
                     0xff60a5fa,
@@ -197,13 +198,13 @@ final class TvV17MineScreen {
                             a.open(
                                     new MainActivity.Screen(() -> new TvLocalDriveScreen(a).show()),
                                     true)),
-            buildActionTile(
+            driveEntries == 0 ? null : buildActionTile(
                     ICON_CLOUD,
                     0xff34d399,
-                    "网盘与账号",
-                    "扫码登录",
+                    "我的网盘",
+                    driveEntries + " 个已连接",
                     "mine-accounts",
-                    () -> AccountPanel.show(a, null)),
+                    () -> TvPersonalDrives.show(a)),
             buildActionTile(
                     ICON_CAST,
                     0xff38bdf8,
@@ -227,6 +228,12 @@ final class TvV17MineScreen {
                     () -> a.open(new MainActivity.Screen(a::settings), true))
         };
 
+        // Build focus neighbours and width from the actual row, with no hidden slot.
+        final View[] tiles = new View[actions.length - (driveEntries == 0 ? 1 : 0)];
+        int index = 0;
+        for (View action : actions) {
+            if (action != null) tiles[index++] = action;
+        }
         final int minimum = a.dp(144);
         final int gap = a.dp(10);
         final int height = a.dp(100);
@@ -528,7 +535,7 @@ final class TvV17MineScreen {
         a.gap(a.body, 10);
 
         if (favorites.isEmpty()) {
-            renderEmptyBanner("在影片详情页点击「收藏」即可把心仪影片收录到这里");
+            renderEmptyBanner("点播时，打开「更多 → 剧集与时间」，选择「加入收藏」。");
             return;
         }
 

@@ -1,5 +1,7 @@
 package com.cloud.movie;
 
+import static com.cloud.movie.MobileTitleMatch.extractFourDigitYear;
+
 import android.graphics.*;
 import android.util.LruCache;
 import android.view.*;
@@ -118,12 +120,12 @@ final class ImmersivePoster extends FrameLayout {
 
         // A same-title remake cannot supply the artwork, subject ID or year of a dated listing.
         static boolean matchesRelease(String expected, String actual) {
-            String year = extractYearFromText(expected);
-            return year.isEmpty() || year.equals(extractYearFromText(actual));
+            String year = extractFourDigitYear(expected);
+            return year.isEmpty() || year.equals(extractFourDigitYear(actual));
         }
 
         static boolean conflicts(String expected, String actual) {
-            return !extractYearFromText(actual).isEmpty() && !matchesRelease(expected, actual);
+            return !extractFourDigitYear(actual).isEmpty() && !matchesRelease(expected, actual);
         }
 
         // HTML thumbnails and subject IDs also contain digits. Only read a labelled year.
@@ -131,19 +133,19 @@ final class ImmersivePoster extends FrameLayout {
             Matcher fields = Pattern.compile(
                     "<(?:span|div|p)\\b[^>]*class=[\"'](?:subject-info|subject-abstract|subject-year)[\"'][^>]*>([^<]{1,256})<",
                     Pattern.CASE_INSENSITIVE).matcher(body);
-            return fields.find() ? extractYearFromText(fields.group(1)) : "";
+            return fields.find() ? extractFourDigitYear(fields.group(1)) : "";
         }
 
         static DoubanMeta fromRexxarJson(JSONObject obj, boolean fallbackIsTv) {
             if (obj == null) return null;
-            String y = extractYearFromText(obj.optString("year", ""));
+            String y = extractFourDigitYear(obj.optString("year", ""));
             String c = joinUniqueArray(obj.optJSONArray("countries"), " / ", 2);
             String g = joinUniqueArray(obj.optJSONArray("genres"), " / ", 3);
             String cardSub = obj.optString("card_subtitle", "").trim();
             if (!cardSub.isEmpty()) {
                 String[] segs = cardSub.split("\\s*/\\s*");
                 if (y.isEmpty() && segs.length > 0) {
-                    y = extractYearFromText(segs[0]);
+                    y = extractFourDigitYear(segs[0]);
                 }
                 if (c.isEmpty() && segs.length > 1) {
                     String cSeg = segs[1].trim();
@@ -178,12 +180,6 @@ final class ImmersivePoster extends FrameLayout {
             }
             DoubanMeta meta = new DoubanMeta(y, c, g, cat);
             return meta.hasAny() ? meta : null;
-        }
-
-        private static String extractYearFromText(String raw) {
-            if (raw == null) return "";
-            Matcher m = Pattern.compile("((?:19|20)\\d{2})").matcher(raw);
-            return m.find() ? m.group(1) : "";
         }
 
         private static String joinUniqueArray(JSONArray arr, String sep, int maxItems) {
@@ -369,7 +365,6 @@ final class ImmersivePoster extends FrameLayout {
                     java.util.concurrent.CopyOnWriteArrayList<MainActivity.Done<SubjectDetails>>>
             INFLIGHT_SUBJECT_DETAILS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final String SESSION_DOUBAN_BID = generateDoubanBid();
-    private static final Pattern YEAR_PATTERN = Pattern.compile("((?:19|20)\\d{2})");
     private static final java.util.concurrent.ExecutorService HD_POOL =
             java.util.concurrent.Executors.newFixedThreadPool(
                     4,
@@ -619,65 +614,32 @@ final class ImmersivePoster extends FrameLayout {
         return Bitmap.createBitmap(src, targetW, targetH, Bitmap.Config.ARGB_8888);
     }
 
-    private static String extractFourDigitYear(String raw) {
-        if (raw == null) return "";
-        Matcher m = YEAR_PATTERN.matcher(raw);
-        return m.find() ? m.group(1) : "";
-    }
-
-    private static String extractMediaFormatQualifier(String text) {
-        if (text == null || text.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        if (text.contains("动态漫")) sb.append("#dongtaiman");
-        else if (text.contains("短漫") || text.contains("漫剧")) sb.append("#manju");
-        else if (text.contains("漫画")) sb.append("#manhua");
-        if (text.contains("真人")) sb.append("#liveaction");
-        return sb.toString();
+    private static final class BackdropTitle {
+        static final Pattern QUALITY = Pattern.compile(
+                "(?i)\\b(2160p|1080p|720p|4k|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|mp4|mkv|x264|x265|hevc|h264|h265)\\b");
+        // Unlike strict matching, keep the bracketed format itself for backdrop queries.
+        static final Pattern BRACKETS = Pattern.compile(
+                "【(?![^】]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
+        static final Pattern SPACES = Pattern.compile("\\s{2,}");
     }
 
     static String normalizeTitleForBackdrop(String rawTitle) {
-        if (rawTitle == null) return "";
-        String base =
-                rawTitle.replaceAll(
-                                "(?i)\\b(2160p|1080p|720p|4k|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|mp4|mkv|x264|x265|hevc|h264|h265)\\b",
-                                "")
-                        .replaceAll(
-                                "【(?![^】]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:动态漫|漫剧|短漫|漫画|真人|第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）",
-                                " ")
-                        .replaceAll("(全集|高清|超清|未删减|国语|粤语|双语|中字|特效字幕|完结|更新至.*)", "")
-                        .replaceAll("(?<=[\\u4e00-\\u9fa5A-Za-z])\\s*(?:19|20)\\d{2}\\s*$", "")
-                        .replaceAll("\\s{2,}", " ")
-                        .trim();
+        if (rawTitle == null || rawTitle.isEmpty()) return "";
+        String base = BackdropTitle.QUALITY.matcher(rawTitle).replaceAll("");
+        if (MobileTitleMatch.hasBrackets(base)) {
+            base = BackdropTitle.BRACKETS.matcher(base).replaceAll(" ");
+        }
+        base = MobileTitleMatch.stripYearSuffix(MobileTitleMatch.stripNoise(base));
+        base = BackdropTitle.SPACES.matcher(base).replaceAll(" ").trim();
         return base.isEmpty() ? rawTitle.trim() : base;
     }
 
     static String extractSequelPrefixBeforeSubtitle(String s) {
-        if (s == null) return "";
-        String noHtml = s.replaceAll("<[^>]*>", "").trim();
-        String formatTag = extractMediaFormatQualifier(noHtml);
-        String normalized = SearchVariants.normalizeUnicodeRoman(noHtml);
-        Matcher m =
-                Pattern.compile(
-                                "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$")
-                        .matcher(normalized);
-        if (m.matches()) {
-            return m.group(1).trim() + formatTag;
-        }
-        return s;
+        return MobileTitleMatch.sequelPrefix(s);
     }
 
     static String normalizeForStrictCompare(String s) {
-        if (s == null) return "";
-        String noHtml = s.replaceAll("<[^>]*>", "");
-        String formatTag = extractMediaFormatQualifier(noHtml);
-        String base =
-                noHtml.replaceAll(
-                                "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）",
-                                " ")
-                        .replaceAll("(?:动态漫|短漫|漫剧|漫画|真人版|真人剧)", "")
-                        .replaceAll("(?<=[\\u4e00-\\u9fa5A-Za-z])\\s*(?:19|20)\\d{2}\\s*$", "");
-        String normalized = SearchVariants.canonicalSearchKey(base);
-        return (normalized + formatTag).trim();
+        return MobileTitleMatch.strictKey(s, false);
     }
 
     interface HeroColorsCallback {
@@ -1318,14 +1280,19 @@ final class ImmersivePoster extends FrameLayout {
         }
     }
 
+    private static final class RatingText {
+        static final Pattern DOUBAN = Pattern.compile(
+                "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
+                Pattern.CASE_INSENSITIVE);
+        static final Pattern RT = Pattern.compile(
+                "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n，。；！？]{0,8}|Tomatometer[^0-9%\\n]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
+                Pattern.CASE_INSENSITIVE);
+    }
+
     static double extractDoubanScoreFromText(String text) {
-        if (text == null || text.isEmpty()) return 0.0;
+        if (text == null || text.indexOf('.') < 0) return 0.0;
         String clean = text.replace('\u3000', ' ').replace('\u00A0', ' ');
-        Matcher m =
-                Pattern.compile(
-                                "(?:豆瓣(?:评分)?|Douban(?:\\s*评分)?|评分)\\s*[:：为是]?\\s*([2-9]\\.[0-9]|10\\.0)\\s*分?",
-                                Pattern.CASE_INSENSITIVE)
-                        .matcher(clean);
+        Matcher m = RatingText.DOUBAN.matcher(clean);
         if (m.find()) {
             try {
                 double v = Double.parseDouble(m.group(1));
@@ -1337,13 +1304,9 @@ final class ImmersivePoster extends FrameLayout {
     }
 
     static int extractRtPercentFromText(String text) {
-        if (text == null || text.isEmpty()) return -1;
+        if (text == null || text.indexOf('%') < 0) return -1;
         String clean = text.replace('\u3000', ' ').replace('\u00A0', ' ');
-        Matcher m =
-                Pattern.compile(
-                                "(?:烂番茄(?:新鲜度|指数|好评率|评分|口碑)?[^0-9%\\n，。；！？]{0,8}|Tomatometer[^0-9%\\n]{0,18}|Rotten\\s*Tomatoes[^0-9%\\n]{0,24})\\s*(\\d{1,3})\\s*%|(\\d{1,3})\\s*%\\s*(?:的)?(?:烂番茄|新鲜度|Tomatometer)",
-                                Pattern.CASE_INSENSITIVE)
-                        .matcher(clean);
+        Matcher m = RatingText.RT.matcher(clean);
         if (m.find()) {
             String grp = m.group(1) != null ? m.group(1) : m.group(2);
             if (grp != null) {
@@ -1359,7 +1322,7 @@ final class ImmersivePoster extends FrameLayout {
 
     private static String stripHtmlSnippet(String rawHtml) {
         if (rawHtml == null || rawHtml.isEmpty()) return "";
-        return rawHtml.replaceAll("<[^>]*>", " ")
+        return MobileTitleMatch.stripHtml(rawHtml, " ")
                 .replace("&nbsp;", " ")
                 .replace('\u3000', ' ')
                 .replace('\u00A0', ' ')
@@ -1921,16 +1884,26 @@ final class ImmersivePoster extends FrameLayout {
         return -1;
     }
 
+    private static final class RatingKey {
+        final String cleanTitle;
+        final String cleanYear;
+        final String cacheKey;
+
+        RatingKey(String title, String year) {
+            cleanTitle = normalizeTitleForBackdrop(title);
+            cleanYear = extractFourDigitYear(year);
+            String normalized = normalizeForStrictCompare(cleanTitle);
+            cacheKey = normalized.isEmpty() ? "" : normalized + "#" + cleanYear;
+        }
+    }
+
     static void seedKnownDoubanScore(String title, String year, String scoreOrRemarks) {
         if (title == null || scoreOrRemarks == null) return;
         double score = Cms.parseValidDoubanScore(scoreOrRemarks);
         if (score < 2.0) score = extractDoubanScoreFromText(scoreOrRemarks);
         if (score < 2.0 || score > 9.9) return;
-        String cleanTitle = normalizeTitleForBackdrop(title);
-        String normTarget = normalizeForStrictCompare(cleanTitle);
-        if (normTarget.isEmpty()) return;
-        String cleanYear = extractFourDigitYear(year);
-        DOUBAN_RATING_CACHE.put(normTarget + "#" + cleanYear, score);
+        String key = new RatingKey(title, year).cacheKey;
+        if (!key.isEmpty()) DOUBAN_RATING_CACHE.put(key, score);
     }
 
     static DoubanMeta extractDoubanMetaFromRexxar(JSONObject obj, boolean fallbackIsTv) {
@@ -1955,16 +1928,16 @@ final class ImmersivePoster extends FrameLayout {
         if (v == null) return "";
         String direct = WatchHistory.sanitizeDoubanId(v.doubanId);
         if (!direct.isEmpty()) return direct;
-        String cleanTitle = normalizeTitleForBackdrop(v.title);
-        String normTarget = normalizeForStrictCompare(cleanTitle);
-        if (normTarget.isEmpty()) return "";
-        String cleanYear = extractFourDigitYear(v.year);
-        String hit = DOUBAN_SUBJECT_ID_CACHE.get(normTarget + "#" + cleanYear);
-        return WatchHistory.sanitizeDoubanId(hit);
+        String key = new RatingKey(v.title, v.year).cacheKey;
+        return key.isEmpty() ? "" : WatchHistory.sanitizeDoubanId(DOUBAN_SUBJECT_ID_CACHE.get(key));
     }
 
     static Ratings extractImmediateRatings(Cms.Video v) {
         if (v == null) return new Ratings(0.0, -1, 0L);
+        return extractImmediateRatings(v, new RatingKey(v.title, v.year).cacheKey);
+    }
+
+    private static Ratings extractImmediateRatings(Cms.Video v, String cacheKey) {
         double db = Cms.parseValidDoubanScore(v.doubanScore);
         String blob =
                 (v.remarks == null ? "" : v.remarks)
@@ -1974,25 +1947,22 @@ final class ImmersivePoster extends FrameLayout {
             db = extractDoubanScoreFromText(blob);
         }
         int rt = extractRtPercentFromText(blob);
-        String cleanTitle = normalizeTitleForBackdrop(v.title);
-        String normTarget = normalizeForStrictCompare(cleanTitle);
-        String cleanYear = extractFourDigitYear(v.year);
         DoubanMeta cachedMeta = null;
         String cachedDoubanId = WatchHistory.sanitizeDoubanId(v.doubanId);
-        if (!normTarget.isEmpty()) {
+        if (!cacheKey.isEmpty()) {
             if (db < 2.0) {
-                Double cDb = DOUBAN_RATING_CACHE.get(normTarget + "#" + cleanYear);
+                Double cDb = DOUBAN_RATING_CACHE.get(cacheKey);
                 if (cDb != null && cDb >= 2.0) db = cDb;
             }
             if (rt <= 0) {
-                Integer cRt = RT_RATING_CACHE.get(normTarget + "#" + cleanYear);
+                Integer cRt = RT_RATING_CACHE.get(cacheKey);
                 if (cRt != null && cRt > 0) rt = cRt;
             }
             if (cachedDoubanId.isEmpty()) {
-                String cId = DOUBAN_SUBJECT_ID_CACHE.get(normTarget + "#" + cleanYear);
-                cachedDoubanId = WatchHistory.sanitizeDoubanId(cId);
+                // Ratings validates the cached ID when constructing the result.
+                cachedDoubanId = DOUBAN_SUBJECT_ID_CACHE.get(cacheKey);
             }
-            cachedMeta = DOUBAN_META_CACHE.get(normTarget + "#" + cleanYear);
+            cachedMeta = DOUBAN_META_CACHE.get(cacheKey);
         }
         return new Ratings(
                 db,
@@ -2008,7 +1978,10 @@ final class ImmersivePoster extends FrameLayout {
     static void resolveMediaRatings(
             final MainActivity a, final Cms.Video v, final MainActivity.Done<Ratings> onResolved) {
         if (a == null || v == null || onResolved == null) return;
-        final Ratings immediate = extractImmediateRatings(v);
+        String title = v.title;
+        String year = v.year;
+        RatingKey key = new RatingKey(title, year);
+        final Ratings immediate = extractImmediateRatings(v, key.cacheKey);
         final boolean videoNeedsMeta =
                 isMetaBlankOrPlaceholder(v.area) || isMetaBlankOrPlaceholder(v.genre);
         final boolean immediateHasMeta =
@@ -2024,10 +1997,12 @@ final class ImmersivePoster extends FrameLayout {
                 && (!videoNeedsMeta || immediateHasMeta)) {
             return;
         }
-        final String cleanTitle = normalizeTitleForBackdrop(v.title);
-        final String normTarget = normalizeForStrictCompare(cleanTitle);
-        if (normTarget.isEmpty()) return;
-        final String cleanYear = extractFourDigitYear(v.year);
+        // The synchronous callback can update the same mutable video.
+        if (v.title != title || v.year != year) key = new RatingKey(v.title, v.year);
+        final String cacheKey = key.cacheKey;
+        if (cacheKey.isEmpty()) return;
+        final String cleanTitle = key.cleanTitle;
+        final String cleanYear = key.cleanYear;
         final int targetYear = parseYearInt(cleanYear);
         final boolean likelyTvSeries =
                 v.lines != null
@@ -2035,7 +2010,6 @@ final class ImmersivePoster extends FrameLayout {
                         && v.lines.get(0) != null
                         && v.lines.get(0).episodes != null
                         && v.lines.get(0).episodes.size() > 1;
-        final String cacheKey = normTarget + "#" + cleanYear;
         Ratings cached = MEDIA_RATINGS_CACHE.get(cacheKey);
         long now = System.currentTimeMillis();
         if (cached != null

@@ -1,4 +1,4 @@
-"""CT-102. Replay mobile favorite clicks against a stalled library writer, without a device."""
+"""CT-102/104. Replay mobile favorite clicks, retained lists and watch-page reentry offline."""
 import argparse
 import os
 from pathlib import Path
@@ -67,10 +67,25 @@ def run(base, folder, cp):
         assert browser.index("getString(Prefs.FAVORITES") < browser.index("for (int i = 0; i < state.items.size();")
         assert "CloudSyncDialog.toggleFavoriteWithTombstone(" in source("MobileHomePage")
         assert "Favorites.toggle(" not in source("DetailScreen")
-        assert "favorite::performClick" in source("MobileWatchPage")
+        assert 'MobileIcons.IC_STAR,"收藏",favorite::performClick' in "".join(source("MobileWatchPage").split())
+        assert "a.paragraph(MobileLibraryPage.FAVORITE_GUIDE)" in source("FavoritesScreen")
+        recovery = source("CatalogScreen").split('.setTitle("确认收藏来源")', 1)[1].split(".setNegativeButton(", 1)[0]
+        assert "a.openListing(hit.site, readyVideo)" in recovery and "播放页" in recovery and "仅打开详情" not in recovery
+        pill = source("MobileDynamicPill").split("private void openFavoritesQuickSheet()", 1)[1]
+        empty = pill.split("if (favs.isEmpty())", 1)[1].split("return;", 1)[0]
+        more = pill.split("moreBtn.setOnClickListener(", 1)[1].split("list.addView(moreBtn", 1)[0]
+        assert "a.toast(MobileLibraryPage.FAVORITE_GUIDE)" in empty
+        for action in (empty, more):
+            assert action.index("MobileRootShell.librarySubTab = 1") < action.index("shell.switchTab(")
     host = host.replace("// FILE", listener)
     start = detail.index("favTopBtn.setOnClickListener(")
     host = host.replace("// VOD", detail[start:detail.index("final TvSearchContext recoverCtx", start)])
+    watch = source("MobileWatchPage")
+    shell = source("MobileRootShell")
+    host = host.replace("// REBIND", detail[detail.index("final Runnable syncFavStyle ="):start])
+    host = host.replace("// MARK", watch[watch.index("    void favorite(boolean"):watch.index("    void metadata()")])
+    host = host.replace("// SHELF", shell[shell.index("    private void libraryEntered("):
+                                        shell.index("    private boolean isPrimarySlotDirty(")])
 
     out = folder / ("base" if base else "current")
     out.mkdir()

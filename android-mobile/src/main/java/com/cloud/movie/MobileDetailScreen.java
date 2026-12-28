@@ -6277,7 +6277,7 @@ final class MobileDetailScreen {
                                                     openingBookmark.title);
                                     SourceEngine eng = SourceController.engine(a, s, recoverCtx);
                                     List<Cms.Video> cands =
-                                            Cms.listing(eng.search(cleanKw, 1)).videos;
+                                            MobileDriveSearch.listing(a, s, eng.search(cleanKw, 1)).videos;
                                     Cms.Video bestCand = null;
                                     int bestScore = 54;
                                     if (cands != null) {
@@ -6845,10 +6845,10 @@ final class MobileDetailScreen {
                 String q = queries.get(qi);
                 if (q == null || q.isEmpty()) continue;
                 RequestScope.checkCurrent();
-                List<Cms.Video> found = Cms.listing(engine.search(q, 1, site.quickSearch)).videos;
+                List<Cms.Video> found = MobileDriveSearch.listing(a, site, engine.search(q, 1, site.quickSearch)).videos;
                 if ((found == null || found.isEmpty()) && site.quickSearch && qi == 0) {
                     RequestScope.checkCurrent();
-                    found = Cms.listing(engine.search(q, 1, false)).videos;
+                    found = MobileDriveSearch.listing(a, site, engine.search(q, 1, false)).videos;
                 }
                 okOutcome = true;
                 if (found != null) {
@@ -6876,12 +6876,18 @@ final class MobileDetailScreen {
                 String id = best.id;
                 String key = context.engineEpoch + ":" + site.key.length() + ":" + site.key + id;
                 String raw = a.detailCache.get(key);
-                if (raw == null) raw = a.detailFlights.get(key, () -> engine.detail(id));
+                if (raw == null) {
+                    raw = a.detailFlights.get(key, () -> {
+                        if (!context.matches(a.config, a.privateMode, a.engineEpoch))
+                            throw new java.io.IOException("详情上下文已失效");
+                        return engine.detail(id);
+                    });
+                }
                 List<Cms.Video> result = Cms.listing(raw).videos;
                 if (result.isEmpty()) return null;
                 detailed = result.get(0);
                 RequestScope.checkCurrent();
-                if (!context.matchesSession(a.config, a.privateMode)) return null;
+                if (!context.matches(a.config, a.privateMode, a.engineEpoch)) return null;
                 if (hasPlayableLines(detailed)) {
                     a.detailCache.put(key, raw);
                 }
@@ -6928,6 +6934,8 @@ final class MobileDetailScreen {
             if (detailed.remarks == null || detailed.remarks.trim().isEmpty()) {
                 detailed.remarks = targetVideo.remarks;
             }
+            // An opaque search id can reveal its drive only after detail hydration.
+            if (!MobileDriveSearch.accepts(a, site, detailed)) return null;
             return new CuratedSourceRace.Match(site, detailed, score);
         } finally {
             if (prevExtSite == null) {
@@ -7217,11 +7225,8 @@ final class MobileDetailScreen {
         String year = "";
         for (String cand : new String[] {tmdbYear, doubanYear, v == null ? "" : v.year}) {
             if (isPlaceholderMeta(cand)) continue;
-            Matcher m = Pattern.compile("((?:19|20)\\d{2})").matcher(cand);
-            if (m.find()) {
-                year = m.group(1);
-                break;
-            }
+            year = MobileTitleMatch.extractFourDigitYear(cand);
+            if (!year.isEmpty()) break;
         }
 
         // Prefer authoritative TMDB localized countries or Douban countries whenever CMS area is
@@ -9026,9 +9031,13 @@ final class MobileDetailScreen {
             Cms.Video v,
             double resolvedDouban,
             int resolvedRtPercent) {
-        ImmersivePoster.Ratings local = ImmersivePoster.extractImmediateRatings(v);
-        double dbScore = resolvedDouban >= 2.0 ? resolvedDouban : local.douban;
-        int rtPct = resolvedRtPercent > 0 ? resolvedRtPercent : local.rtPercent;
+        // Legacy badges apply the upper bounds only when deciding visibility.
+        boolean hasDouban = resolvedDouban >= 2.0;
+        boolean hasRt = resolvedRtPercent > 0;
+        ImmersivePoster.Ratings local =
+                hasDouban && hasRt ? null : ImmersivePoster.extractImmediateRatings(v);
+        double dbScore = hasDouban ? resolvedDouban : local.douban;
+        int rtPct = hasRt ? resolvedRtPercent : local.rtPercent;
         if (dbScore >= 2.0 && dbScore <= 9.9) {
             doubanBadge.setText(String.format(Locale.US, "豆瓣 %.1f", dbScore));
             doubanBadge.setVisibility(View.VISIBLE);
@@ -9112,7 +9121,7 @@ final class MobileDetailScreen {
                 () -> {
                     try {
                         List<Cms.Video> found =
-                                Cms.listing(
+                                MobileDriveSearch.listing(a, site,
                                                 SourceController.engine(a, site)
                                                         .search(curMeta.baseTitle, 1))
                                         .videos;

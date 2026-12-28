@@ -213,10 +213,9 @@ final class CatalogScreen {
                 "正在读取影片…",
                 () -> {
                     SourceEngine selected = a.engine(s);
-                    return Cms.listing(
-                            search != null
-                                    ? selected.search(search, page)
-                                    : selected.category(cat, page));
+                    return search != null
+                            ? MobileDriveSearch.listing(a, s, selected.search(search, page))
+                            : Cms.listing(selected.category(cat, page));
                 },
                 list -> {
                     if (list.videos.isEmpty()) a.paragraph("这一页没有影片。");
@@ -1099,7 +1098,7 @@ final class CatalogScreen {
                                                 };
                                                 sheets.nextChoice()
                                                         .setTitle("确认收藏来源")
-                                                        .setMessage(hit.site.name + " · " + readyVideo.title + "。确认属于同一版本后关联收藏，仅打开详情。")
+                                                        .setMessage(hit.site.name + " · " + readyVideo.title + "。请确认是同一版本。关联收藏后将打开播放页，影片可能自动播放。")
                                                         .setPositiveButton("关联并查看", (d, w) -> {
                                                             if (cancelled.get() || !recoveryCurrent(a, recovery)) return;
                                                             ViewingLibrary.bindConfirmed(a, bookmark, hit.site, readyVideo, () -> {
@@ -1295,7 +1294,7 @@ final class CatalogScreen {
                             a.beginBackgroundRace();
                             try {
                                 SourceEngine eng = SourceController.engine(a, site, ctx);
-                                return Cms.listing(eng.search(q, 1, site.quickSearch)).videos;
+                                return MobileDriveSearch.listing(a, site, eng.search(q, 1, site.quickSearch)).videos;
                             } finally {
                                 a.endBackgroundRace();
                                 if (prevSite == null) {

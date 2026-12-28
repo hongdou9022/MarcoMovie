@@ -25,8 +25,6 @@ final class SearchVariants {
                     "^([\\u4e00-\\u9fa5A-Za-z]{2,16})\\s*第\\s*([二三四五六七八九2-9])\\s*[季部]\\s*$");
     private static final Pattern COMIC_OR_DERIVATIVE_PATTERN =
             Pattern.compile("(短漫|漫剧|动态漫|漫画|有声漫|爽文短剧|女频短剧|男频短剧|解说|速看|一口气看完)");
-    private static final Pattern[] ROMAN_CANON_PATTERNS = new Pattern[ROMAN.length];
-    private static final Pattern[] CN_NUM_CANON_PATTERNS = new Pattern[CN_NUM.length];
     private static final Pattern ARABIC_SEASON_CANON = Pattern.compile("第\\s*([2-9])\\s*[季部]");
     private static final Pattern EN_SEASON_N_CANON =
             Pattern.compile(
@@ -37,14 +35,29 @@ final class SearchVariants {
     private static final Pattern PUNCT_CANON =
             Pattern.compile("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。/\\\\]");
 
-    static {
-        for (int i = 2; i < ROMAN.length; i++) {
-            ROMAN_CANON_PATTERNS[i] =
-                    Pattern.compile("([\\u4e00-\\u9fa5])\\s*" + ROMAN[i] + "(?![A-Za-z])");
+    private static final class RomanPatterns {
+        static final Pattern[] CANON = new Pattern[ROMAN.length];
+
+        static {
+            for (int i = 2; i < ROMAN.length; i++) {
+                CANON[i] = Pattern.compile("([\\u4e00-\\u9fa5])\\s*" + ROMAN[i] + "(?![A-Za-z])");
+            }
         }
-        for (int i = 2; i < CN_NUM.length; i++) {
-            CN_NUM_CANON_PATTERNS[i] = Pattern.compile("第\\s*" + CN_NUM[i] + "\\s*[季部]");
+    }
+
+    private static final class ChinesePatterns {
+        static final Pattern[] CANON = new Pattern[CN_NUM.length];
+
+        static {
+            for (int i = 2; i < CN_NUM.length; i++) {
+                CANON[i] = Pattern.compile("第\\s*" + CN_NUM[i] + "\\s*[季部]");
+            }
         }
+    }
+
+    private static final class VariantPatterns {
+        static final Pattern QUALITY = Pattern.compile("(?i).*(?:1080|720|2160|4k)$");
+        static final Pattern SEPARATORS = Pattern.compile("^[：:·\\-—\\s]+");
     }
 
     interface Match {
@@ -61,14 +74,17 @@ final class SearchVariants {
 
     static String normalizeUnicodeRoman(String s) {
         if (s == null || s.isEmpty()) return "";
-        return s.replace("Ⅷ", "VIII")
-                .replace("Ⅶ", "VII")
-                .replace("Ⅵ", "VI")
-                .replace("Ⅳ", "IV")
-                .replace("Ⅸ", "IX")
-                .replace("Ⅲ", "III")
-                .replace("Ⅱ", "II")
-                .replace("Ⅴ", "V");
+        StringBuilder result = null;
+        int start = 0;
+        // U+2161..U+2168 map to ROMAN[2..9]. U+2160 was deliberately left unchanged.
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch < 'Ⅱ' || ch > 'Ⅸ') continue;
+            if (result == null) result = new StringBuilder(s.length());
+            result.append(s, start, i).append(ROMAN[ch - 'Ⅰ' + 1]);
+            start = i + 1;
+        }
+        return result == null ? s : result.append(s, start, s.length()).toString();
     }
 
     private static int romanToInt(String r) {
@@ -108,7 +124,7 @@ final class SearchVariants {
         if (mTrail.matches()) {
             String prefix = mTrail.group(1).trim();
             int n = mTrail.group(2).charAt(0) - '0';
-            if (n >= 2 && n <= 9 && !prefix.matches("(?i).*(?:1080|720|2160|4k)$")) {
+            if (n >= 2 && n <= 9 && !VariantPatterns.QUALITY.matcher(prefix).matches()) {
                 out.add(prefix + ROMAN[n]);
                 out.add(prefix + "第" + CN_NUM[n] + "季");
                 out.add(prefix + CN_NUM[n]);
@@ -121,7 +137,7 @@ final class SearchVariants {
             String prefix = mEmbed.group(1).trim();
             int n = mEmbed.group(2).charAt(0) - '0';
             String suffix = mEmbed.group(3).trim();
-            String cleanSuffix = suffix.replaceFirst("^[：:·\\-—\\s]+", "");
+            String cleanSuffix = VariantPatterns.SEPARATORS.matcher(suffix).replaceFirst("");
             if (n >= 2 && n <= 9) {
                 out.add(prefix + ROMAN[n] + cleanSuffix);
                 out.add(prefix + ROMAN[n]);
@@ -134,7 +150,7 @@ final class SearchVariants {
             String prefix = mRoman.group(1).trim();
             int n = romanToInt(mRoman.group(2));
             String suffix = mRoman.group(3) == null ? "" : mRoman.group(3).trim();
-            String cleanSuffix = suffix.replaceFirst("^[：:·\\-—\\s]+", "");
+            String cleanSuffix = VariantPatterns.SEPARATORS.matcher(suffix).replaceFirst("");
             if (n >= 2 && n <= 9) {
                 if (cleanSuffix.isEmpty()) {
                     out.add(prefix + n);
@@ -198,13 +214,13 @@ final class SearchVariants {
         // Canonicalize Roman sequel numerals after CJK into Arabic digits for fair comparison
         for (int i = ROMAN.length - 1; i >= 2; i--) {
             if (s.indexOf(ROMAN[i]) >= 0) {
-                s = ROMAN_CANON_PATTERNS[i].matcher(s).replaceAll("$1" + i);
+                s = RomanPatterns.CANON[i].matcher(s).replaceAll("$1" + i);
             }
         }
         if (s.indexOf('第') >= 0) {
             for (int i = 2; i < CN_NUM.length; i++) {
                 if (s.indexOf(CN_NUM[i]) >= 0) {
-                    s = CN_NUM_CANON_PATTERNS[i].matcher(s).replaceAll(String.valueOf(i));
+                    s = ChinesePatterns.CANON[i].matcher(s).replaceAll(String.valueOf(i));
                 }
             }
             s = ARABIC_SEASON_CANON.matcher(s).replaceAll("$1");

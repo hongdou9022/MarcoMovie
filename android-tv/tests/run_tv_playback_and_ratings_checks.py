@@ -62,6 +62,10 @@ public class LruCache<K, V> {
         this.maxSize = Math.max(1, maxSize);
     }
 
+    public final synchronized int size() {
+        return map.size();
+    }
+
     public final synchronized V get(K key) {
         return map.get(key);
     }

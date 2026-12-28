@@ -401,35 +401,50 @@ final class DetailScreen {
     static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video,
                                TvScopedFavorite.Selection selection, TvScopedFavorite.Changed changed) {
         if (site == null || site.key == null || video == null || video.id == null || video.id.isEmpty()) return;
+        toggleFavorite(a, site, video, selection, changed, favoriteGuard(a, site, video), null);
+    }
+
+    static TvScopedFavorite.Guard favoriteGuard(MainActivity a, Cms.Site site, Cms.Video video) {
         SharedPreferences prefs = a.prefs;
         Object screen = a.current, mini = a.miniDetails;
         int page = a.generation;
         long account = CloudTvTvStation.of(a).generation(), restore = WatchHistory.restoreEpoch();
         TvSearchContext catalog = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-        String key = site.key, api = site.api;
+        String key = site.key, api = site.api, id = video.id;
         int type = site.type;
+        return () -> {
+            if (a.current != screen || a.generation != page || a.miniDetails != mini
+                    || a.prefs != prefs || a.privateMode || a.isFinishing() || a.isDestroyed()
+                    || account != CloudTvTvStation.of(a).generation() || restore != WatchHistory.restoreEpoch()
+                    || !catalog.matches(a.config, a.privateMode, a.engineEpoch)
+                    || !id.equals(video.id)
+                    || !key.equals(site.key) || !Objects.equals(api, site.api) || type != site.type
+                    || !(key.startsWith("ct@") ? CloudTvManagedSites.managed(a, site) && a.available(site)
+                            : CloudTvManagedSites.independent(site))) throw new IOException();
+        };
+    }
+
+    static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video,
+                               TvScopedFavorite.Selection selection, TvScopedFavorite.Changed changed,
+                               TvScopedFavorite.Guard owner, TvScopedFavorite.State shown) {
+        SharedPreferences prefs = a.prefs;
+        String key = site.key;
         Cms.Video entry = new Cms.Video();
         entry.id = video.id;
         entry.title = video.title;
         entry.poster = video.poster;
         entry.year = video.year;
         entry.doubanId = video.doubanId;
-        TvScopedFavorite.Selection.Press press = selection.new Press(changed);
+        TvScopedFavorite.Selection.Press press = selection.new Press(changed, shown);
         TvScopedFavorite.Guard guard = () -> {
-            if (a.current != screen || a.generation != page || a.miniDetails != mini
-                    || a.prefs != prefs || a.privateMode || a.isFinishing() || a.isDestroyed()
-                    || account != CloudTvTvStation.of(a).generation() || restore != WatchHistory.restoreEpoch()
-                    || !catalog.matches(a.config, a.privateMode, a.engineEpoch)
-                    || !press.bound() || !entry.id.equals(video.id)
-                    || !key.equals(site.key) || !Objects.equals(api, site.api) || type != site.type
-                    || !(key.startsWith("ct@") ? CloudTvManagedSites.managed(a, site) && a.available(site)
-                            : CloudTvManagedSites.independent(site))) throw new IOException();
+            if (!press.bound()) throw new IOException();
+            owner.check();
         };
         try {
             guard.check();
             TvScopedFavorite scope = ViewingLibrary.favoriteScope(a, key, guard);
             Runnable plain = () -> togglePlainFavorite(a, prefs, key, entry, guard, press, scope != null);
-            if (scope == null) ViewingLibrary.afterHistory(plain);
+            if (scope == null) press.enqueue(plain);
             else scope.choose(site, entry, press, plain);
         } catch (Exception stale) { a.toast("账号或来源已变化，请重新选择"); }
     }
@@ -450,7 +465,11 @@ final class DetailScreen {
                 for (Favorites.Entry row : rows) {
                     if (key.equals(row.site) && entry.id.equals(row.id)) { selected = false; break; }
                 }
-                if (selected && rows.size() >= Favorites.LIMIT) {
+                // A labelled menu action must never turn a stale Add into a removal (or vice versa).
+                TvScopedFavorite.State action = selected ? TvScopedFavorite.State.ADD : TvScopedFavorite.State.REMOVE;
+                if (press.shown != null && press.shown != action) {
+                    error = "收藏或来源已变化，请重新选择";
+                } else if (selected && rows.size() >= Favorites.LIMIT) {
                     error = "收藏已满 " + Favorites.LIMIT + " 部，请先取消部分收藏";
                 } else {
                     ViewingLibrary.saveFavorite(a, prefs, key, entry, current, selected, guard);

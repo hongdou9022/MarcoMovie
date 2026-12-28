@@ -247,10 +247,13 @@ assert "history-records-sync" not in page and "MobileHistorySettings.showFromLib
 assert "MobileHistorySettings.CLEAR_NOTE" in history
 assert "MobileHistorySettings.showFromLibrary(a," in page and "UiCompat.isAttached(listBody)" in page
 assert page.index('"library-cloud-drives"') < page.index('"library-cloud-sync"')
-assert 'classicAction(a, p, actions.get(i))' in page and 'shell.setTopBarActions(actions)' in page
+assert 'classicAction(a, p, actions.get(i))' in page and 'shell.setLibraryTopActions(actions)' in page
 assert '"同步", true, onRecords' in page
 shell = (SRC / "MobileRootShell.java").read_text("utf-8")
 assert '"lib_manage"' not in shell
+assert 'setTopBarActions(MobileEditorialChrome.indexOfPrimaryTab(TAB_LIBRARY), specs)' in shell
+assert "MobileDriveFiles.bind(a, page," in page and "AccountPanel.show(" not in page
+assert "if (browse != null)" in page
 assert "shell.selectLibrarySubTab(idx)" in page
 settings = (SRC / "MobileSettingsScreen.java").read_text("utf-8")
 assert "MobileHistorySettings.show(a, () -> reloadPreservingScroll(shell, sv))" in settings

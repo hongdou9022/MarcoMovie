@@ -196,12 +196,12 @@ final class TvTmdbArtworkClient {
             okhttp3.Dispatcher dispatcher = new okhttp3.Dispatcher(okExec);
             dispatcher.setMaxRequests(16);
             dispatcher.setMaxRequestsPerHost(8);
-            okhttp3.OkHttpClient.Builder b =
-                    new okhttp3.OkHttpClient.Builder()
-                            .dispatcher(dispatcher)
-                            .dns(dohDns)
-                            .proxySelector(TvDualStackHttp.dynamicProxySelector())
-                            .connectionSpecs(TvDualStackHttp.tlsConnectionSpecs())
+            tmdbOkClient =
+                    TvDualStackHttp.newClientBuilder(
+                                    dispatcher,
+                                    dohDns,
+                                    new okhttp3.ConnectionPool(
+                                            6, 3, java.util.concurrent.TimeUnit.MINUTES))
                             .connectTimeout(3200, java.util.concurrent.TimeUnit.MILLISECONDS)
                             .readTimeout(4200, java.util.concurrent.TimeUnit.MILLISECONDS)
                             .writeTimeout(3200, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -209,11 +209,7 @@ final class TvTmdbArtworkClient {
                             .followSslRedirects(true)
                             .retryOnConnectionFailure(true)
                             .fastFallback(true)
-                            .connectionPool(
-                                    new okhttp3.ConnectionPool(
-                                            6, 3, java.util.concurrent.TimeUnit.MINUTES));
-            TvDualStackHttp.applyApi23TrustIfNeeded(b);
-            tmdbOkClient = b.build();
+                            .build();
             return tmdbOkClient;
         }
     }

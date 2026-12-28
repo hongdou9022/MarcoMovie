@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TV_SRC = ROOT / "android-tv" / "src" / "main" / "java" / "com" / "pilipala" / "marcomovie"
+TV_SRC = ROOT / "android-tv" / "src" / "main" / "java" / "com" / "cloud" / "movie" / "tv"
 TESTS = ROOT / "android-tv" / "tests"
 
 

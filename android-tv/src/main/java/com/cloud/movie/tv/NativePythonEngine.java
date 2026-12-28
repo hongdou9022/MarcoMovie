@@ -4,12 +4,15 @@ import android.app.Application;
 import android.os.Build;
 import android.util.Base64;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -38,6 +41,32 @@ public final class NativePythonEngine implements SourceEngine {
     private static final Object INIT_LOCK = new Object();
     private static volatile Boolean nativeAvailable;
     private static volatile boolean runtimeReady;
+
+    // Fixed probes for the runner, requests and CPython 3.11 imports on both TV ABIs.
+    // Do not walk the extracted tree or hash the archives on a cache hit.
+    private static final String[] REQUIRED_RUNTIME_FILES = {
+        "stdlib-pyc.zip",
+        "runner/android_runner.py",
+        "runner/base/spider.py",
+        "site-packages/certifi/cacert.pem",
+        "site-packages/certifi/__init__.py",
+        "site-packages/requests/__init__.py",
+        "site-packages/urllib3/__init__.py",
+        "site-packages/idna/__init__.py",
+        "site-packages/charset_normalizer/__init__.py",
+        "site-packages/soupsieve/__init__.py",
+        "site-packages/pyaes/__init__.py",
+        "lib-dynload/_ssl.cpython-311.so",
+        "lib-dynload/_socket.cpython-311.so",
+        "lib-dynload/_hashlib.cpython-311.so",
+        "lib-dynload/_ctypes.cpython-311.so",
+        "lib-dynload/_struct.cpython-311.so",
+        "lib-dynload/_json.cpython-311.so",
+        "lib-dynload/binascii.cpython-311.so",
+        "lib-dynload/math.cpython-311.so",
+        "lib-dynload/select.cpython-311.so",
+        "lib-dynload/zlib.cpython-311.so"
+    };
 
     private static native byte[] nativeInit(
             byte[] homeDir,
@@ -79,6 +108,10 @@ public final class NativePythonEngine implements SourceEngine {
         synchronized (INIT_LOCK) {
             if (nativeAvailable == null) {
                 try {
+                    // The bundled CPython and extension modules import functions added in API 24.
+                    if (Build.VERSION.SDK_INT == 23) {
+                        System.loadLibrary("marco_python_compat23");
+                    }
                     System.loadLibrary("python3.11");
                     System.loadLibrary("marco_python");
                     nativeAvailable = Boolean.TRUE;
@@ -142,8 +175,9 @@ public final class NativePythonEngine implements SourceEngine {
             if (runtimeReady) return;
             File root = new File(app.getFilesDir(), "python311");
             File versionFile = new File(root, ".version");
-            String expectedVersion = readAssetText(app, "python-native/runtime-version.txt").trim();
-            String currentVersion = versionFile.isFile() ? readFileText(versionFile).trim() : "";
+            String version = readAssetText(app, "python-native/runtime-version.txt").trim();
+            String abi = chooseDynloadAbi(app);
+            byte[] marker = utf8(version + ":" + abi);
 
             File stdlibZip = new File(root, "stdlib-pyc.zip");
             File siteDir = new File(root, "site-packages");
@@ -151,15 +185,21 @@ public final class NativePythonEngine implements SourceEngine {
             File runnerDir = new File(root, "runner");
             File cacert = new File(siteDir, "certifi/cacert.pem");
 
-            if (!expectedVersion.equals(currentVersion)
-                    || !stdlibZip.isFile()
-                    || !cacert.isFile()
-                    || !new File(runnerDir, "android_runner.py").isFile()) {
-                deleteRecursive(root);
-                root.mkdirs();
+            boolean reuse =
+                    !version.isEmpty()
+                            && matchesVersion(versionFile, marker)
+                            && missingRuntimeFile(root) == null;
+            if (!reuse) {
+                // Invalidate before the first change, even if a later copy or unzip fails.
+                deleteRecursive(versionFile);
+                if (version.isEmpty()) throw new IOException("缺少内置 Python 运行时版本");
+                if (root.isFile()) deleteRecursive(root);
+                deleteRecursive(stdlibZip);
+                deleteRecursive(siteDir);
+                deleteRecursive(dynloadDir);
+                deleteRecursive(runnerDir);
                 copyAssetToFile(app, "python-native/stdlib-pyc.zip", stdlibZip);
                 extractAssetZip(app, "python-native/site-packages.zip", siteDir);
-                String abi = chooseDynloadAbi(app);
                 extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
                 copyAssetToFile(
                         app,
@@ -167,28 +207,41 @@ public final class NativePythonEngine implements SourceEngine {
                         new File(runnerDir, "android_runner.py"));
                 copyAssetToFile(
                         app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
-                File baseInit = new File(runnerDir, "base/__init__.py");
-                if (!baseInit.exists()) {
-                    baseInit.getParentFile().mkdirs();
-                    writeBytes(baseInit, new byte[0]);
-                }
-                writeBytes(versionFile, expectedVersion.getBytes(StandardCharsets.UTF_8));
+                writeBytes(new File(runnerDir, "base/__init__.py"), new byte[0]);
+                String missing = missingRuntimeFile(root);
+                if (missing != null) throw new IOException("内置 Python 运行时文件缺失或为空：" + missing);
             }
 
-            byte[] initResultBytes =
-                    nativeInit(
-                            utf8(root.getAbsolutePath()),
-                            utf8(stdlibZip.getAbsolutePath()),
-                            utf8(dynloadDir.getAbsolutePath()),
-                            utf8(siteDir.getAbsolutePath()),
-                            utf8(runnerDir.getAbsolutePath()),
-                            utf8(cacert.getAbsolutePath()));
-            JSONObject status = parseEnvelope(initResultBytes);
-            if (!status.optBoolean("ok", false)) {
-                throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+            try {
+                byte[] initResultBytes =
+                        nativeInit(
+                                utf8(root.getAbsolutePath()),
+                                utf8(stdlibZip.getAbsolutePath()),
+                                utf8(dynloadDir.getAbsolutePath()),
+                                utf8(siteDir.getAbsolutePath()),
+                                utf8(runnerDir.getAbsolutePath()),
+                                utf8(cacert.getAbsolutePath()));
+                JSONObject status = parseEnvelope(initResultBytes);
+                if (!status.optBoolean("ok", false)) {
+                    throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+                }
+                if (!reuse) writeBytes(versionFile, marker);
+                runtimeReady = true;
+            } finally {
+                // A failed import can expose damage outside the fixed set of probes.
+                if (!runtimeReady) deleteRecursive(versionFile);
             }
-            runtimeReady = true;
         }
+    }
+
+    private static String missingRuntimeFile(File root) {
+        for (String name : REQUIRED_RUNTIME_FILES) {
+            File file = new File(root, name);
+            if (!file.isFile() || file.length() == 0) return name;
+        }
+        // The generated package initializer is intentionally empty.
+        String init = "runner/base/__init__.py";
+        return new File(root, init).isFile() ? null : init;
     }
 
     static String selectDynloadAbi(
@@ -447,13 +500,14 @@ public final class NativePythonEngine implements SourceEngine {
         }
     }
 
-    private static String readFileText(File file) throws IOException {
-        try (InputStream in = new java.io.FileInputStream(file)) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(256);
-            byte[] buf = new byte[1024];
-            int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    private static boolean matchesVersion(File file, byte[] marker) {
+        if (!file.isFile() || file.length() != marker.length) return false;
+        try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+            byte[] saved = new byte[marker.length];
+            in.readFully(saved);
+            return Arrays.equals(saved, marker);
+        } catch (IOException unreadable) {
+            return false;
         }
     }
 
@@ -499,15 +553,16 @@ public final class NativePythonEngine implements SourceEngine {
         }
     }
 
-    private static void deleteRecursive(File file) {
-        if (file == null || !file.exists()) return;
+    private static void deleteRecursive(File file) throws IOException {
+        // Unlink files and directory symlinks before considering a recursive walk.
+        if (file.delete() || !file.exists()) return;
         if (file.isDirectory()) {
             File[] children = file.listFiles();
             if (children != null) {
                 for (File child : children) deleteRecursive(child);
             }
         }
-        file.delete();
+        if (!file.delete()) throw new IOException("无法清理内置 Python 缓存：" + file.getName());
     }
 
     private static String sha16(String input) {

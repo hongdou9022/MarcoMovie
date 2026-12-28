@@ -23,7 +23,8 @@ class CloudTvSession {
 }
 
 class MainActivity extends android.app.Activity {
-    static class Screen {}
+    static class Screen { Object mobileHome; Runnable favoritesChanged; }
+    Object root, mobileShell;
     final CloudTvSession account = new CloudTvSession();
     Screen current = new Screen();
     int generation, uiReads, uiWrites, writes, pushes;
@@ -100,10 +101,11 @@ class CloudSyncDialog {
 }
 
 class MobileIcons {
-    static final int IC_HEART=0, IC_HEART_FILLED=1;
+    static final int IC_HEART=0, IC_HEART_FILLED=1, IC_STAR=2;
     static class IconView {
+        int icon;
         MainActivity owner;
-        void setIcon(int value){if(owner!=null)owner.results.add(value==IC_HEART_FILLED);}
+        void setIcon(int value){icon=value;if(owner!=null)owner.results.add(value==IC_HEART_FILLED);}
         void setTint(int color){}
     }
 }
@@ -453,13 +455,102 @@ class Checks {
                 android.os.Build.VERSION.SDK_INT=sdk;
                 for(boolean drive:new boolean[]{true,false}) new Checks().race(drive);
                 if(!base)matrix();
+                if(!base)for(int episodes:new int[]{1,3})new FavoriteGuide().exercise(episodes);
             }
-            System.out.println("CT-102 "+args[0]+" checks passed: "+count);
+            System.out.println("CT-102/104 "+args[0]+" checks passed: "+count);
         } finally {
             ui.shutdownNow();
             java.lang.reflect.Field io=ViewingLibrary.class.getDeclaredField("IO");
             io.setAccessible(true);
             ((ScheduledExecutorService)io.get(null)).shutdownNow();
         }
+    }
+}
+
+// CT-104: retain the list across direct play. A short visit need not produce any history event.
+class FavoriteGuide extends Checks {
+    final MainActivity.Screen home=a.current;
+    final Object shellRoot=new Object();
+    final int TAB_LIBRARY=2, activeTab=TAB_LIBRARY, librarySubTab=1;
+    int cachedLibrarySubTab, renders, visible;
+    long cachedLibraryHistoryRev, renderedHistoryRev, cachedLibraryFavoritesRev;
+    Runnable refreshLibraryList;
+    // SHELF
+
+    final MobileIcons.IconView star=new MobileIcons.IconView();
+    final FavoriteGuide colors=this, favoriteText=this;
+    final int textPrimary=7;
+    String label;
+    void setText(String value){label=value;}
+    @Override
+    // MARK
+
+    FavoriteGuide() throws Exception {
+        home.mobileHome=a.mobileShell=this;
+        home.favoritesChanged=this::refreshVisibleLibrary;
+        a.root=shellRoot;
+    }
+    void render(){
+        bindLibraryList(this::render);
+        visible=Favorites.read(new CloudSyncDialog.FavoriteRemoval(a).shown.visible).size();
+        renders++;
+    }
+    void mark(boolean selected){
+        check(star.icon==(selected?MobileIcons.IC_HEART_FILLED:MobileIcons.IC_STAR)
+                && (selected?"已收藏":"收藏").equals(label),"wrong watch mark: "+label);
+    }
+    void open(boolean expected){
+        a.current=new MainActivity.Screen();
+        a.root=new Object();
+        label=null;
+        int ceramicInk=0;
+        // REBIND
+        mark(expected);
+    }
+    void back(int expected){
+        a.current=home;
+        a.root=shellRoot;
+        libraryEntered(-1,activeTab);
+        check(visible==expected,"cached favorites expected "+expected+" got "+visible);
+        int before=renders;
+        refreshVisibleLibrary();
+        check(before==renders,"redundant refresh");
+    }
+    void exercise(int episodes) throws Exception {
+        Cms.Line line=new Cms.Line();
+        for(int i=0;i<episodes;i++)line.episodes.add(new Cms.Episode());
+        video.lines.add(line);
+        video.id=episodes==1?"film":"series";
+        render();
+        open(false);
+        tap(false); drain(); mark(true);
+        String saved=a.rows();
+        back(1);
+        open(true);
+        tap(false); drain(); mark(false);
+        back(0);
+        // Model successful peer projections by replacing the raw snapshot and advancing its revision.
+        for(boolean selected:new boolean[]{true,false}){
+            a.data.put(Prefs.FAVORITES,selected?saved:"[]");
+            ViewingLibrary.favoritesRevision++;
+            home.favoritesChanged.run();
+            check(visible==(selected?1:0),"projected list");
+            open(selected);
+            back(selected?1:0);
+        }
+        check(a.writes==2 && a.pushes==2,"readback caused a write or flush");
+        // Leave while the click is queued. Only the now-visible shelf may be updated.
+        for(boolean selected:new boolean[]{true,false}){
+            open(!selected);
+            synchronized(MobileScopedLibrary.writeLock(a.raw)){
+                tap(false);
+                blocked(writer);
+                back(selected?0:1);
+            }
+            drain();
+            mark(!selected);
+            check(visible==(selected?1:0),"late save missed the visible list");
+        }
+        check(a.writes==4 && a.pushes==4,"late refresh duplicated a write or flush");
     }
 }

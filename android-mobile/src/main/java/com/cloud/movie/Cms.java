@@ -479,15 +479,21 @@ public final class Cms {
                 doubanId = "",
                 tmdbSeriesId = "",
                 tmdbMovieId = "";
+        // A search response can identify the provider without returning any playable episodes.
+        String searchPlayFrom = "";
         public final List<Line> lines = new ArrayList<>();
+    }
+
+    private static final class DoubanScore {
+        static final java.util.regex.Pattern VALUE =
+                java.util.regex.Pattern.compile("([1-9]\\.[0-9]|10\\.0|[2-9])");
     }
 
     public static double parseValidDoubanScore(String raw) {
         if (raw == null) return 0.0;
         String s = raw.trim();
         if (s.isEmpty() || "0".equals(s) || "0.0".equals(s) || "0.00".equals(s)) return 0.0;
-        java.util.regex.Matcher m =
-                java.util.regex.Pattern.compile("([1-9]\\.[0-9]|10\\.0|[2-9])").matcher(s);
+        java.util.regex.Matcher m = DoubanScore.VALUE.matcher(s);
         if (!m.find()) return 0.0;
         try {
             double v = Double.parseDouble(m.group(1));
@@ -4330,6 +4336,7 @@ public final class Cms {
         }
         String[] from = rawFrom.split("\\$\\$\\$", -1), urls = rawUrl.split("\\$\\$\\$", -1);
         parsePlayLines(v, from, urls);
+        if (v.lines.isEmpty()) v.searchPlayFrom = rawFrom;
         prioritizeDirectStreamLines(v);
         return v;
     }

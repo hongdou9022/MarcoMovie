@@ -94,6 +94,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             busy,
             matched;
     long searchMultiSourceRev;
+    long driveRevision;
     String activeFilter = "", activeSearchGroup = "", submitted = "", edited = "";
     String lastLeftFocusTag = "primary";
     boolean userMovedRightPaneFocus, suppressFilterFocusTrack, suppressGlobalCollapseSync;
@@ -198,7 +199,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     static final class Snapshot {
         final TvSearchContext context;
         final String query, typedQuery, predictedFor, predictedTitle, filter, searchGroup;
-        final long time, multiSourceRev;
+        final long time, multiSourceRev, driveRevision;
         final List<Cms.Site> sites;
         final Map<String, SourceResult> results;
         final Map<String, Integer> scroll, limits, scrollPos, scrollOffset;
@@ -219,6 +220,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             searchGroup = screen.activeSearchGroup == null ? "" : screen.activeSearchGroup;
             time = screen.resultTime;
             multiSourceRev = screen.searchMultiSourceRev;
+            driveRevision = screen.driveRevision;
             sites = new ArrayList<>(screen.searchSites);
             excludedByCheck = screen.excludedBySourceCheck;
             results = new LinkedHashMap<>(screen.results);
@@ -799,6 +801,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 && retainedBody != null
                 && a.tvStage != null
                 && retainedRoot.getParent() == a.tvStage
+                && driveRevision == TvDriveSearch.localRevision()
                 && pageContext != null
                 && contextMatches()
                 && keyboard != null) {
@@ -947,6 +950,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         if (!instanceHasStored
                 && saved != null
                 && saved.context != null
+                && saved.driveRevision == TvDriveSearch.localRevision()
                 && !a.privateMode
                 && shouldReuseSearchState(
                         !saved.results.isEmpty() || !saved.sites.isEmpty(),
@@ -971,6 +975,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             priorPredictedTitle = saved.predictedTitle;
             priorSearchGroup = saved.searchGroup;
             searchMultiSourceRev = saved.multiSourceRev;
+            driveRevision = saved.driveRevision;
             resultConfig = a.config;
             resultPrivateMode = a.privateMode;
             resultTime = saved.time;
@@ -1011,7 +1016,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                         resuming,
                         resultConfig == a.config,
                         resultPrivateMode == a.privateMode,
-                        searchMultiSourceRev == 0L || searchMultiSourceRev == currentMultiRev,
+                        driveRevision == TvDriveSearch.localRevision()
+                                && (searchMultiSourceRev == 0L || searchMultiSourceRev == currentMultiRev),
                         nowMs - resultTime);
         if (reuse) {
             shownLimit =
@@ -5455,6 +5461,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 && coordinator != null
                 && query.equals(submitted)
                 && revision == searchMultiSourceRev
+                && driveRevision == TvDriveSearch.localRevision()
                 && resultConfig == a.config
                 && resultPrivateMode == a.privateMode
                 && pageContext != null
@@ -5466,6 +5473,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
             return;
         }
         searchMultiSourceRev = revision;
+        driveRevision = TvDriveSearch.localRevision();
         cache = null;
         cancelWork();
         restoringResults = false;
@@ -5832,7 +5840,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         return SearchVariants.runVideos(
                 query,
                 Collections.singletonList(query),
-                TvSearchMatcher.queryRelevantMatcher(query),
+                TvDriveSearch.matching(a, site, query),
                 term -> {
                     try {
                         return Cms.listing(a.engine(site).search(term, 1)).videos;
@@ -5862,7 +5870,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 TvSearchPages.firstVideos(
                         query,
                         Collections.singletonList(query),
-                        TvSearchMatcher.queryRelevantMatcher(query),
+                        TvDriveSearch.matching(a, site, query),
                         (term, page) -> fetchSearchPage(context, site, term, page, stats),
                         maxRetained,
                         0);
@@ -6120,7 +6128,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                         (site, query) -> {
                             TvSearchPages next =
                                     source.pages.nextVideos(
-                                            TvSearchMatcher.queryRelevantMatcher(query),
+                                            TvDriveSearch.matching(a, site, query),
                                             (term, page) ->
                                                     fetchSearchPage(context, site, term, page, stats),
                                             stepCap,

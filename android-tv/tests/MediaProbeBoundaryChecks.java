@@ -83,6 +83,11 @@ public final class MediaProbeBoundaryChecks {
                             return;
                         }
                         byte[] body = "#EXTM3U\n#EXT-X-ENDLIST\n".getBytes(StandardCharsets.UTF_8);
+                        if (path.equals("/proxy")) {
+                            String requested = x.getRequestURI().getQuery();
+                            if (requested.contains("sample=dash")) body = "<MPD type='static'/>".getBytes(StandardCharsets.UTF_8);
+                            if (requested.contains("sample=mkv")) body = new byte[] {0x1a, 0x45, (byte) 0xdf, (byte) 0xa3};
+                        }
                         if (path.equals("/watch") || path.equals("/feed.mp4")) {
                             boolean video = path.equals("/watch");
                             byte[] payload = (video ? "\000\000\000\030ftypisom" : "{\"error\":\"fixture\"}")
@@ -128,6 +133,29 @@ public final class MediaProbeBoundaryChecks {
         String root = "http://127.0.0.1:" + server.getAddress().getPort();
         Map<String, String> headers = new HashMap<>();
         try {
+            String script = root + "/proxy?do=bili&filename=quark.mp4";
+            for (String name : new String[]{"quark", "UC", "uctv", "uc_drive", "aliyun", "alipan",
+                    "baidu", "pan", "115", "189", "123", "139", "pikpak", "xunlei", "cloud", "webdav"}) {
+                check(MediaContentProbe.loopbackRoute(root + "/proxy?x=1&do=" + name)
+                                == MediaContentProbe.LoopbackRoute.NETDISK, "binary provider " + name);
+            }
+            check(MediaContentProbe.loopbackRoute(script) == MediaContentProbe.LoopbackRoute.SCRIPT
+                    && MediaContentProbe.loopbackRoute(new java.net.URI("http", null, "::1",
+                            server.getAddress().getPort(), "/proxy", "do=quality", null).toString())
+                            == MediaContentProbe.LoopbackRoute.SCRIPT
+                    && MediaContentProbe.loopbackRoute("http://localhost:9978/proxy?do=%75c")
+                            == MediaContentProbe.LoopbackRoute.NETDISK, "only the decoded action selects a drive");
+            check(MediaContentProbe.loopbackRoute("https://example.test/proxy?do=uc")
+                            == MediaContentProbe.LoopbackRoute.OTHER
+                    && MediaContentProbe.loopbackRoute(root + "/watch?url=/proxy&do=uc")
+                            == MediaContentProbe.LoopbackRoute.OTHER, "nested and remote routes untouched");
+            for (String[] entry : new String[][]{{"mkv","video/x-matroska"},
+                    {"dash",MediaContentProbe.DASH},{"hls",MediaContentProbe.HLS}}) {
+                int before = calls.get();
+                check(entry[1].equals(MediaContentProbe.probe(
+                        new URL(script + "&sample=" + entry[0]), headers, "test", new RequestScope()))
+                        && calls.get() == before + 1, "single script prefix request " + entry[0]);
+            }
             check("video/mp4".equals(MediaContentProbe.probe(new URL(root + "/watch"), headers, "test", null)),
                     "MP4 startup signature takes priority over JSON MIME");
             check(MediaContentProbe.probe(new URL(root + "/feed.mp4"), headers, "test", null) == null,

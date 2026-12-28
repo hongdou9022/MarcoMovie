@@ -48,8 +48,9 @@ final class TvPlayerMoreSheet {
 
     static final class Item {
         final int actionIndex;
-        final String title;
-        final String subtitle;
+        String title;
+        String subtitle;
+        private TextView boundTitle, boundSubtitle;
         String valueText;
         final boolean isToggle;
         boolean checked;
@@ -117,6 +118,19 @@ final class TvPlayerMoreSheet {
                     false,
                     "",
                     onClick);
+        }
+
+        // The action closes the sheet itself once its state has loaded. Keep the same
+        // focusable row during the read, including across tab changes.
+        static Item pendingAction(int index, String title, String subtitle, Runnable onClick) {
+            return new Item(index, title, subtitle, "", false, false, false, true, false, "", onClick);
+        }
+
+        void updateLabels(String text, String detail) {
+            title = text;
+            subtitle = detail;
+            if (boundTitle != null) boundTitle.setText(text);
+            if (boundSubtitle != null) boundSubtitle.setText(detail);
         }
 
         static Item toggle(
@@ -641,6 +655,7 @@ final class TvPlayerMoreSheet {
 
         final TextView titleTv = new TextView(a);
         titleTv.setText(item.title);
+        if (item.keepOpenOnClick && !item.isToggle) item.boundTitle = titleTv;
         titleTv.setTextColor(idleTitleCol);
         titleTv.setTextSize(14.5f);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -653,6 +668,7 @@ final class TvPlayerMoreSheet {
         if (!item.subtitle.isEmpty()) {
             subTv = new TextView(a);
             subTv.setText(item.subtitle);
+            if (item.keepOpenOnClick && !item.isToggle) item.boundSubtitle = subTv;
             subTv.setTextColor(idleSubCol);
             subTv.setTextSize(11.5f);
             subTv.setSingleLine(true);
@@ -809,11 +825,11 @@ final class TvPlayerMoreSheet {
                             lp.leftMargin = item.checked ? (trackW - thumbSz - pad) : pad;
                             switchThumb.setLayoutParams(lp);
                         }
-                        if (item.onClick != null) item.onClick.run();
-                        return;
                     }
-                    dismissingForAction[0] = true;
-                    dialog.dismiss();
+                    if (!item.keepOpenOnClick) {
+                        dismissingForAction[0] = true;
+                        dialog.dismiss();
+                    }
                     if (item.onClick != null) item.onClick.run();
                 });
 

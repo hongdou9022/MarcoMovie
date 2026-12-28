@@ -14,6 +14,7 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.util.Util;
 import androidx.media3.decoder.av1.Libgav1VideoRenderer;
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer;
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
@@ -21,6 +22,7 @@ import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.FormatHolder;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RendererCapabilities;
+import androidx.media3.exoplayer.audio.AudioCapabilities;
 import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
@@ -33,8 +35,10 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -88,6 +92,38 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
 
     static boolean shouldForceAsyncMediaCodecQueueing(int sdkInt) {
         return sdkInt >= 31;
+    }
+
+    /**
+     * Skips relaxed {@code setCodecs(null)} hardware OMX probes on Android 6.0 (API 23), where
+     * legacy Amlogic/Rockchip vendor OMX HALs can natively abort when fed unsupported Main10/high-
+     * tier profiles omitted from {@code media_codecs.xml}.
+     */
+    static boolean shouldProbeRelaxedVideoCodecs(int sdkInt, int decoderMode) {
+        return decoderMode != 2 && sdkInt >= 24;
+    }
+
+    /**
+     * Defers eager {@code libffmpegJNI.so} {@code dlopen} for stereo AOSP-native audio (AAC/MP3/
+     * Opus/Vorbis/FLAC) on pre-API-26 or <=192MB devices under {@code EXTENSION_RENDERER_MODE_ON},
+     * while preserving automatic FFmpeg decoding for Dolby/DTS/TrueHD/multichannel tracks.
+     */
+    static boolean shouldDeferFfmpegForCommonAudio(
+            int sdkInt, int memoryClassMb, boolean lowRam, int extensionRendererMode) {
+        if (extensionRendererMode != EXTENSION_RENDERER_MODE_ON) return false;
+        return sdkInt <= 25 || lowRam || (memoryClassMb > 0 && memoryClassMb <= 192);
+    }
+
+    static boolean hasReliablePlatformAudioCodec(String mime, List<MediaCodecInfo> raw) {
+        if (mime == null || !mime.startsWith("audio/") || raw == null || raw.isEmpty()) {
+            return false;
+        }
+        for (MediaCodecInfo codec : raw) {
+            if (codec != null && !isSilentOrUnreliableVendorAudioCodec(codec.name, mime)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isSoftwareCodec(MediaCodecInfo info) {
@@ -227,25 +263,117 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         return filtered;
     }
 
+    private static final int[] MEDIA3_SURROUND_ENCODINGS = {
+        C.ENCODING_AC3,
+        C.ENCODING_E_AC3,
+        C.ENCODING_E_AC3_JOC,
+        C.ENCODING_DTS,
+        C.ENCODING_DTS_HD,
+        C.ENCODING_DTS_UHD_P2,
+        C.ENCODING_DOLBY_TRUEHD
+    };
+
+    private static int normalizeMedia3SurroundEncoding(int rawEncoding) {
+        if (rawEncoding == android.media.AudioFormat.ENCODING_DTS_HD_MA) {
+            return C.ENCODING_DTS_HD;
+        }
+        for (int supported : MEDIA3_SURROUND_ENCODINGS) {
+            if (rawEncoding == supported) return supported;
+        }
+        return 0;
+    }
+
+    /**
+     * Pure-JVM helper returning a merged {@link AudioCapabilities} encoding array (always including
+     * {@link C#ENCODING_PCM_16BIT}) ONLY when {@code verifiedOsEncodings} contains at least one
+     * surround bitstream encoding that Media3's own {@link AudioCapabilities} missed (for example
+     * on Hisense VIDAA / Android 6–9 / non-TV UiMode ROMs where {@code ACTION_HDMI_AUDIO_PLUG} is
+     * absent and bitstream encodings are exposed on {@code TYPE_BUILTIN_SPEAKER} or {@code
+     * TYPE_LINE_DIGITAL}). Returns {@code null} when Media3 already covers all verified encodings so
+     * {@link DefaultAudioSink} preserves its native dynamic {@code AudioCapabilitiesReceiver}.
+     */
+    static int[] selectMergedPassthroughEncodings(
+            int[] verifiedOsEncodings, int[] media3SupportedEncodings) {
+        if (verifiedOsEncodings == null || verifiedOsEncodings.length == 0) return null;
+        Set<Integer> media3Set = new LinkedHashSet<>();
+        if (media3SupportedEncodings != null) {
+            for (int enc : media3SupportedEncodings) {
+                int norm = normalizeMedia3SurroundEncoding(enc);
+                if (norm != 0) media3Set.add(norm);
+            }
+        }
+        Set<Integer> merged = new LinkedHashSet<>();
+        merged.add(C.ENCODING_PCM_16BIT);
+        merged.addAll(media3Set);
+        boolean missingAny = false;
+        for (int raw : verifiedOsEncodings) {
+            int norm = normalizeMedia3SurroundEncoding(raw);
+            if (norm != 0 && !media3Set.contains(norm)) {
+                missingAny = true;
+                merged.add(norm);
+            }
+        }
+        if (!missingAny) return null;
+        int[] out = new int[merged.size()];
+        int idx = 0;
+        for (Integer v : merged) out[idx++] = v;
+        return out;
+    }
+
+    private DefaultAudioSink.Builder buildPassthroughAwareAudioSinkBuilder(
+            Context context, boolean allowPassthrough) {
+        if (!allowPassthrough || context == null || Build.VERSION.SDK_INT < 23) {
+            return new DefaultAudioSink.Builder(context);
+        }
+        try {
+            TvHardwareCapability.PassthroughProbe probe =
+                    TvHardwareCapability.probePassthrough(appContext);
+            if (probe.verifiedAudioApiEncodings.length == 0) {
+                return new DefaultAudioSink.Builder(context);
+            }
+            AudioCapabilities nativeCaps = AudioCapabilities.getCapabilities(context);
+            List<Integer> nativeSurround = new ArrayList<>(MEDIA3_SURROUND_ENCODINGS.length);
+            for (int enc : MEDIA3_SURROUND_ENCODINGS) {
+                if (nativeCaps.supportsEncoding(enc)) {
+                    nativeSurround.add(enc);
+                }
+            }
+            int[] nativeArr = new int[nativeSurround.size()];
+            for (int i = 0; i < nativeSurround.size(); i++) nativeArr[i] = nativeSurround.get(i);
+            int[] merged =
+                    selectMergedPassthroughEncodings(probe.verifiedAudioApiEncodings, nativeArr);
+            if (merged == null) {
+                return new DefaultAudioSink.Builder(context);
+            }
+            // Media3 ignores setAudioCapabilities on a context-bound builder. Use a fixed
+            // snapshot only for the missing-codec case, resolved afresh on each player creation.
+            int maxChannels = Math.max(nativeCaps.getMaxChannelCount(), 8);
+            return new DefaultAudioSink.Builder()
+                    .setAudioCapabilities(new AudioCapabilities(merged, maxChannels));
+        } catch (RuntimeException | LinkageError ignored) {
+            return new DefaultAudioSink.Builder(context);
+        }
+    }
+
     @Override
     protected AudioSink buildAudioSink(
             Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+        boolean allowPassthrough = TvHardwareCapability.allowPassthrough(
+                context.getSharedPreferences(Prefs.FILE, 0)
+                        .getBoolean(Prefs.TV_MPV_PASSTHROUGH, false),
+                audioEffectProcessor == null ? 0 : audioEffectProcessor.getAudioEffect(),
+                audioEffectProcessor == null ? 0 : audioEffectProcessor.getLoudnessBoostDb());
         AudioProcessor diag = diagnosticAudioProcessor;
-        if (audioEffectProcessor == null && diag == null) {
+        if (audioEffectProcessor == null && diag == null && !allowPassthrough) {
             return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
         }
-        AudioProcessor[] processors;
-        if (audioEffectProcessor != null && diag != null) {
-            processors = new AudioProcessor[] {audioEffectProcessor, diag};
-        } else if (audioEffectProcessor != null) {
-            processors = new AudioProcessor[] {audioEffectProcessor};
-        } else {
-            processors = new AudioProcessor[] {diag};
-        }
-        return new DefaultAudioSink.Builder(context)
+        List<AudioProcessor> chain = new ArrayList<>(2);
+        if (audioEffectProcessor != null) chain.add(audioEffectProcessor);
+        if (diag != null) chain.add(diag);
+        return buildPassthroughAwareAudioSinkBuilder(context, allowPassthrough)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(processors)
+                .setAudioProcessors(chain.toArray(new AudioProcessor[0]))
                 .build();
     }
 
@@ -269,6 +397,8 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 eventListener,
                 out);
         final boolean ffmpegExtensionEnabled = extensionRendererMode != EXTENSION_RENDERER_MODE_OFF;
+        final FfmpegAudioRenderer deferred =
+                deferredAudioRenderer(context, extensionRendererMode, out);
         MediaCodecAudioRenderer drmAwareAudioRenderer =
                 new MediaCodecAudioRenderer(
                         context,
@@ -298,6 +428,16 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                 }
                             }
                             if (!hasVendorFallback) return raw;
+                            if (deferred != null
+                                    && !FfmpegLibrary.isLoaded()
+                                    && FfmpegAudioRenderer.isStandardPlatformAudio(format)
+                                    && hasReliablePlatformAudioCodec(mime, raw)) {
+                                // A clean AOSP audio codec (e.g. OMX.google.aac.decoder) already
+                                // exists alongside the unreliable vendor entry: strip the vendor
+                                // codec directly without triggering dlopen("libffmpegJNI.so").
+                                return filterAudioDecodersForFfmpegFallback(
+                                        mime, raw, tunneling, true);
+                            }
                             boolean sinkSupportsPcm =
                                     (audioSink.supportsFormat(
                                                     Util.getPcmFormat(
@@ -335,7 +475,14 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                     @Override
                     protected int supportsFormat(MediaCodecSelector selector, Format format)
                             throws MediaCodecUtil.DecoderQueryException {
-                        return super.supportsFormat(wrapForFormat(selector, format), format);
+                        int result = super.supportsFormat(wrapForFormat(selector, format), format);
+                        if (deferred != null) {
+                            deferred.setPlatformHandledFormat(
+                                    RendererCapabilities.getFormatSupport(result) == C.FORMAT_HANDLED
+                                            ? format
+                                            : null);
+                        }
+                        return result;
                     }
 
                     @Override
@@ -354,6 +501,31 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 break;
             }
         }
+    }
+
+    private static FfmpegAudioRenderer deferredAudioRenderer(
+            Context context, int extensionRendererMode, List<Renderer> renderers) {
+        if (extensionRendererMode != EXTENSION_RENDERER_MODE_ON || FfmpegLibrary.isLoaded()) {
+            return null;
+        }
+        int memClassMb = 0;
+        boolean lowRam = false;
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                memClassMb = am.getMemoryClass();
+                lowRam = am.isLowRamDevice();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        if (shouldDeferFfmpegForCommonAudio(
+                Build.VERSION.SDK_INT, memClassMb, lowRam, extensionRendererMode)) {
+            for (Renderer renderer : renderers) {
+                if (renderer instanceof FfmpegAudioRenderer) return (FfmpegAudioRenderer) renderer;
+            }
+        }
+        return null;
     }
 
     private static boolean isDolbyVisionConfigRecord(byte[] buf) {
@@ -868,7 +1040,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                                 mediaCodecSelector,
                                                 resolvedFormat,
                                                 requiresSecureDecoder));
-                        if (mode != 2
+                        if (shouldProbeRelaxedVideoCodecs(Build.VERSION.SDK_INT, mode)
                                 && resolvedFormat != null
                                 && resolvedFormat.codecs != null
                                 && (MimeTypes.VIDEO_H265.equals(resolvedFormat.sampleMimeType)

@@ -217,22 +217,15 @@ final class TvDualStackHttp {
         private static OkHttpClient buildBaseClient(
                 Dispatcher dispatcher, Dns dns, ConnectionPool pool) {
             Cms.ensureApi23RootTrust();
-            OkHttpClient.Builder b =
-                    new OkHttpClient.Builder()
-                            .dispatcher(dispatcher)
-                            .dns(dns)
-                            .proxySelector(DYNAMIC_PROXY_SELECTOR)
-                            .connectionPool(pool)
-                            .connectionSpecs(TLS_CONNECTION_SPECS)
-                            .connectTimeout(6500, TimeUnit.MILLISECONDS)
-                            .readTimeout(11000, TimeUnit.MILLISECONDS)
-                            .writeTimeout(11000, TimeUnit.MILLISECONDS)
-                            .followRedirects(false)
-                            .followSslRedirects(false)
-                            .retryOnConnectionFailure(true)
-                            .fastFallback(true);
-            applyApi23TrustIfNeeded(b);
-            return b.build();
+            return newClientBuilder(dispatcher, dns, pool)
+                    .connectTimeout(6500, TimeUnit.MILLISECONDS)
+                    .readTimeout(11000, TimeUnit.MILLISECONDS)
+                    .writeTimeout(11000, TimeUnit.MILLISECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .retryOnConnectionFailure(true)
+                    .fastFallback(true)
+                    .build();
         }
     }
 
@@ -242,12 +235,14 @@ final class TvDualStackHttp {
         return DUAL_STACK_SYSTEM_DNS;
     }
 
-    static ProxySelector dynamicProxySelector() {
-        return DYNAMIC_PROXY_SELECTOR;
-    }
-
-    static List<ConnectionSpec> tlsConnectionSpecs() {
-        return TLS_CONNECTION_SPECS;
+    static OkHttpClient.Builder newClientBuilder(
+            Dispatcher dispatcher, Dns dns, ConnectionPool pool) {
+        return newTlsBuilder()
+                .dispatcher(dispatcher)
+                .dns(dns)
+                .proxySelector(DYNAMIC_PROXY_SELECTOR)
+                .connectionPool(pool)
+                .connectionSpecs(TLS_CONNECTION_SPECS);
     }
 
     /** Test-only hook for controlling OS DNS results deterministically in offline tests. */
@@ -270,15 +265,31 @@ final class TvDualStackHttp {
         SharedClients.PINNED_CLIENT.connectionPool().evictAll();
     }
 
-    static void applyApi23TrustIfNeeded(OkHttpClient.Builder builder) {
-        if (builder == null) return;
+    private static OkHttpClient.Builder newTlsBuilder() {
         int sdk = readAndroidSdkInt();
-        if (sdk >= 14 && sdk < 24) {
-            SSLSocketFactory compat = Cms.buildCompositeIsrgSocketFactory();
-            X509TrustManager compositeTm = Cms.buildCompositeIsrgTrustManager();
-            if (compat != null && compositeTm != null) {
-                builder.sslSocketFactory(compat, compositeTm);
+        if (sdk < 14 || sdk >= 24) return new OkHttpClient.Builder();
+
+        // Resolve Cms's lazy state before taking the template lock. Don't cache a failed setup.
+        SSLSocketFactory compat = Cms.buildCompositeIsrgSocketFactory();
+        X509TrustManager compositeTm = Cms.buildCompositeIsrgTrustManager();
+        if (compat == null || compositeTm == null) return new OkHttpClient.Builder();
+        return Api23Template.newBuilder(compat, compositeTm);
+    }
+
+    // On Android 6 sslSocketFactory() indexes every system issuer. Reuse that index
+    // via newBuilder(). The template never sends requests or supplies a live pool.
+    private static final class Api23Template {
+        private static OkHttpClient template;
+
+        static synchronized OkHttpClient.Builder newBuilder(
+                SSLSocketFactory factory, X509TrustManager manager) {
+            if (template == null) {
+                template = new OkHttpClient.Builder()
+                        .proxySelector(DYNAMIC_PROXY_SELECTOR)
+                        .sslSocketFactory(factory, manager)
+                        .build();
             }
+            return template.newBuilder();
         }
     }
 

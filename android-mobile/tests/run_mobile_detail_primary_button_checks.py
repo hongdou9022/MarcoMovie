@@ -1264,7 +1264,26 @@ public final class MobileDetailPrimaryButtonChecks {
         return null;
     }
 
-    public static void main(String[] args) {
+    private static boolean watchFavoriteLabel(MainActivity a, String expected) {
+        View label = findTextViewContaining(a.root.findViewWithTag("watch-page"), "收藏");
+        return label instanceof TextView && expected.contentEquals(((TextView) label).getText());
+    }
+
+    private static void checkFavoriteGuide(MainActivity a) throws Exception {
+        android.widget.LinearLayout list = a.vertical();
+        java.lang.reflect.Method render = MobileLibraryPage.class.getDeclaredMethod(
+                "renderFavoritesList", MainActivity.class, android.widget.LinearLayout.class, Runnable.class);
+        render.setAccessible(true);
+        render.invoke(null, a, list, (Runnable) () -> {});
+        String guide = MobileLibraryPage.FAVORITE_GUIDE;
+        check(findTextViewContaining(list, "共 0 / ") != null && findTextViewContaining(list, guide) != null
+                        && guide.contains("海报") && guide.contains("播放器下方") && guide.contains("「收藏」")
+                        && guide.contains("全屏") && guide.contains("返回")
+                        && !guide.contains("爱心") && !guide.contains("详情页"),
+                "CT-104: empty favorites explain the watch action and fullscreen return");
+    }
+
+    public static void main(String[] args) throws Exception {
         Cms.Site site = new Cms.Site();
         site.key = "site_main";
         site.name = "主站";
@@ -1296,6 +1315,9 @@ public final class MobileDetailPrimaryButtonChecks {
                         line("备用",ep("国语高清","https://fixture.invalid/b.mp4"))),0);
         film.detail(local,film.readyDetailVideo);
         android.os.Handler.flushPending();
+        checkFavoriteGuide(film);
+        check(watchFavoriteLabel(film, "收藏"),
+                "CT-104: a single movie has a favorite action below the player");
         android.view.ViewGroup stage = (android.view.ViewGroup) film.root.findViewWithTag("watch-stage");
         android.view.ViewGroup slot = (android.view.ViewGroup) stage.findViewWithTag("detail-inline-slot");
         View waiting = null, leave = null;
@@ -1327,11 +1349,14 @@ public final class MobileDetailPrimaryButtonChecks {
         returned.exerciseLegacyControls = false;
         returned.setupForTest(local, Collections.emptyList(), film.readyDetailVideo, 0);
         returned.windowW = 960; returned.windowH = 720; returned.top = 192; returned.bottom = 0;
+        returned.prefs.edit().putString(Prefs.FAVORITES, Favorites.toggle("[]", local.key, film.readyDetailVideo)).apply();
         returned.current = new MainActivity.Screen(() -> {});
         returned.restoringWatchPlayer = true;
         MobileDetailScreen.show(returned, local, film.readyDetailVideo, film.readyDetailVideo);
         returned.restoringWatchPlayer = false;
         View restoredStage = returned.root.findViewWithTag("watch-stage");
+        check(watchFavoriteLabel(returned, "已收藏"),
+                "CT-104: fullscreen return rebinds the stored favorite to the watch action");
         MobileInlinePlayer inline = MobileDetailScreen.obtainInlinePlayer(returned);
         check(inline.boundTop == 192 && inline.boundHeight == 480
                         && restoredStage.getLayoutParams().height == inline.boundHeight,
@@ -1359,6 +1384,8 @@ public final class MobileDetailPrimaryButtonChecks {
                         && direct.root.findViewWithTag("watch-stage") != null
                         && direct.root.findViewWithTag("detail-play") == null,
                 "Watch: opening a video mounts a player directly without a poster CTA");
+        check(watchFavoriteLabel(direct, "收藏"),
+                "CT-104: a series keeps the favorite action beside the follow action");
         check(direct.playCalls.size() == 1 && direct.playCalls.get(0).epNum == 2
                         && direct.playCalls.get(0).resumeAt == 42000,
                 "Watch: history starts the matched episode once at 42 seconds, count=" + direct.playCalls.size() +

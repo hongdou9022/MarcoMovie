@@ -36,14 +36,25 @@ final class SearchVariants {
 
     static String normalizeUnicodeRoman(String s) {
         if (s == null || s.isEmpty()) return "";
-        return s.replace("Ⅷ", "VIII")
-                .replace("Ⅶ", "VII")
-                .replace("Ⅵ", "VI")
-                .replace("Ⅳ", "IV")
-                .replace("Ⅸ", "IX")
-                .replace("Ⅲ", "III")
-                .replace("Ⅱ", "II")
-                .replace("Ⅴ", "V");
+        StringBuilder out = null;
+        int from = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 'Ⅱ' || c > 'Ⅸ') continue;
+            if (out == null) out = new StringBuilder(s.length());
+            out.append(s, from, i).append(ROMAN[c - 'Ⅰ' + 1]);
+            from = i + 1;
+        }
+        return out == null ? s : out.append(s, from, s.length()).toString();
+    }
+
+    private static final class SequelSyntax {
+        static final Pattern QUALITY = Pattern.compile("(?i).*(?:1080|720|2160|4k)$");
+        static final Pattern LEADING_PUNCTUATION = Pattern.compile("^[：:·\\-—\\s]+");
+    }
+
+    static boolean hasQualitySuffix(String prefix) {
+        return SequelSyntax.QUALITY.matcher(prefix).matches();
     }
 
     private static int romanToInt(String r) {
@@ -83,7 +94,7 @@ final class SearchVariants {
         if (mTrail.matches()) {
             String prefix = mTrail.group(1).trim();
             int n = mTrail.group(2).charAt(0) - '0';
-            if (n >= 2 && n <= 9 && !prefix.matches("(?i).*(?:1080|720|2160|4k)$")) {
+            if (n >= 2 && n <= 9 && !hasQualitySuffix(prefix)) {
                 out.add(prefix + ROMAN[n]);
                 out.add(prefix + "第" + CN_NUM[n] + "季");
                 out.add(prefix + CN_NUM[n]);
@@ -96,7 +107,7 @@ final class SearchVariants {
             String prefix = mEmbed.group(1).trim();
             int n = mEmbed.group(2).charAt(0) - '0';
             String suffix = mEmbed.group(3).trim();
-            String cleanSuffix = suffix.replaceFirst("^[：:·\\-—\\s]+", "");
+            String cleanSuffix = SequelSyntax.LEADING_PUNCTUATION.matcher(suffix).replaceFirst("");
             if (n >= 2 && n <= 9) {
                 out.add(prefix + ROMAN[n] + cleanSuffix);
                 out.add(prefix + ROMAN[n]);
@@ -109,7 +120,7 @@ final class SearchVariants {
             String prefix = mRoman.group(1).trim();
             int n = romanToInt(mRoman.group(2));
             String suffix = mRoman.group(3) == null ? "" : mRoman.group(3).trim();
-            String cleanSuffix = suffix.replaceFirst("^[：:·\\-—\\s]+", "");
+            String cleanSuffix = SequelSyntax.LEADING_PUNCTUATION.matcher(suffix).replaceFirst("");
             if (n >= 2 && n <= 9) {
                 if (cleanSuffix.isEmpty()) {
                     out.add(prefix + n);
@@ -167,38 +178,76 @@ final class SearchVariants {
         return false;
     }
 
+    // Load each group only when needed. A replacement can expose a later rule
+    // (e.g. 第第二季季 -> 第2季 -> 2), so the passes must stay in this order.
+    private static final class RomanSequel {
+        static final Pattern NUMBER =
+                Pattern.compile("(?<=[\\u4e00-\\u9fa5])\\s*(IX|VIII|VII|VI|V|IV|III|II)(?![A-Za-z])");
+    }
+
+    private static final class ChineseSeason {
+        static final Pattern NUMBER =
+                Pattern.compile("第\\s*([二三四五六七八九]|十[一二三四五]?)\\s*[季部]");
+        static final Pattern DIGITS = Pattern.compile("第\\s*(1[0-5]|[2-9])\\s*[季部]");
+        static final Pattern FIRST = Pattern.compile("第\\s*[一1]\\s*[季部]");
+
+        static int value(String token) {
+            if (token.equals("十")) return 10;
+            if (token.length() == 2) return 11 + "一二三四五".indexOf(token.charAt(1));
+            return 2 + "二三四五六七八九".indexOf(token.charAt(0));
+        }
+    }
+
+    private static final class SearchKey {
+        static final Pattern SEASON = Pattern.compile(
+                "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*|s0*)(1[0-5]|[2-9])(?![0-9A-Za-z])");
+        static final Pattern FIRST = Pattern.compile(
+                "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*1|s0*1)(?![0-9A-Za-z])");
+        static final Pattern PUNCTUATION =
+                Pattern.compile("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。/\\\\]");
+    }
+
+    private static String replaceNumerals(String s, Matcher numbers, boolean roman) {
+        if (!numbers.find()) return s;
+        StringBuilder out = new StringBuilder(s.length());
+        int from = 0;
+        do {
+            String token = numbers.group(1);
+            int n = roman ? romanToInt(token) : ChineseSeason.value(token);
+            out.append(s, from, numbers.start()).append(n);
+            from = numbers.end();
+        } while (numbers.find());
+        return out.append(s, from, s.length()).toString();
+    }
+
     static String canonicalSearchKey(String text) {
         if (text == null) return "";
         String s = normalizeUnicodeRoman(text.trim());
-        // Canonicalize Roman sequel numerals after CJK into Arabic digits for fair comparison
-        for (int i = ROMAN.length - 1; i >= 2; i--) {
-            s = s.replaceAll("([\\u4e00-\\u9fa5])\\s*" + ROMAN[i] + "(?![A-Za-z])", "$1" + i);
+        if (s.isEmpty()) return "";
+        if (s.indexOf('I') >= 0 || s.indexOf('V') >= 0) {
+            s = replaceNumerals(s, RomanSequel.NUMBER.matcher(s), true);
         }
-        for (int i = 2; i < CN_NUM.length; i++) {
-            s = s.replaceAll("第\\s*" + CN_NUM[i] + "\\s*[季部]", String.valueOf(i));
+        if (s.indexOf('第') >= 0) {
+            s = replaceNumerals(s, ChineseSeason.NUMBER.matcher(s), false);
+            s = ChineseSeason.DIGITS.matcher(s).replaceAll("$1");
         }
-        s = s.replaceAll("第\\s*十五\\s*[季部]", "15");
-        s = s.replaceAll("第\\s*十四\\s*[季部]", "14");
-        s = s.replaceAll("第\\s*十三\\s*[季部]", "13");
-        s = s.replaceAll("第\\s*十二\\s*[季部]", "12");
-        s = s.replaceAll("第\\s*十一\\s*[季部]", "11");
-        s = s.replaceAll("第\\s*十\\s*[季部]", "10");
-        s = s.replaceAll("第\\s*(1[0-5]|[2-9])\\s*[季部]", "$1");
-        s =
-                s.replaceAll(
-                        "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*|s0*)(1[0-5]|[2-9])(?![0-9A-Za-z])",
-                        "$1");
-        s = s.replaceAll("第\\s*[一1]\\s*[季部]", "");
-        s = s.replaceAll("(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*1|s0*1)(?![0-9A-Za-z])", "");
-        return s.toLowerCase(Locale.ROOT)
-                .replaceAll("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。/\\\\]", "");
+        s = SearchKey.SEASON.matcher(s).replaceAll("$1");
+        if (s.indexOf('第') >= 0) s = ChineseSeason.FIRST.matcher(s).replaceAll("");
+        if (s.indexOf('1') >= 0) s = SearchKey.FIRST.matcher(s).replaceAll("");
+        return SearchKey.PUNCTUATION.matcher(s.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
     static int scoreVideo(String query, Cms.Video v, String siteName, boolean preferredSite) {
         if (v == null) return Integer.MIN_VALUE / 2;
+        return scoreVideo(
+                canonicalSearchKey(query), wantsComicOrShortDrama(query), v, siteName, preferredSite);
+    }
+
+    private static int scoreVideo(
+            String qKey, boolean wantsComic, Cms.Video v, String siteName, boolean preferredSite) {
+        if (v == null) return Integer.MIN_VALUE / 2;
         int score = 0;
         if (preferredSite) score += 180;
-        String qKey = canonicalSearchKey(query);
         String tKey = canonicalSearchKey(v.title);
         if (!qKey.isEmpty() && !tKey.isEmpty()) {
             if (tKey.equals(qKey)) score += 320;
@@ -206,23 +255,23 @@ final class SearchVariants {
             else if (tKey.contains(qKey)) score += 140;
         }
         String tag = v.tag == null ? "" : v.tag;
-        if (tag.contains("动漫") || tag.contains("番") || tag.contains("剧") || tag.contains("影")) {
-            if (!isComicOrShortDrama(v, siteName)) score += 45;
-        }
-        if (!wantsComicOrShortDrama(query) && isComicOrShortDrama(v, siteName)) {
-            score -= 600;
-        }
+        boolean media = tag.contains("动漫") || tag.contains("番") || tag.contains("剧") || tag.contains("影");
+        boolean comic = (media || !wantsComic) && isComicOrShortDrama(v, siteName);
+        if (media && !comic) score += 45;
+        if (!wantsComic && comic) score -= 600;
         return score;
     }
 
     static void rankVideos(final String query, List<Cms.Video> videos, final String siteName) {
         if (videos == null || videos.size() <= 1) return;
-        Collections.sort(
-                videos,
-                (a, b) ->
-                        Integer.compare(
-                                scoreVideo(query, b, siteName, false),
-                                scoreVideo(query, a, siteName, false)));
+        String qKey = canonicalSearchKey(query);
+        boolean wantsComic = wantsComicOrShortDrama(query);
+        // Comparator calls revisit the same rows. Keep scores only for this one stable sort.
+        Map<Cms.Video, Integer> scores = new IdentityHashMap<>(videos.size());
+        for (Cms.Video video : videos) {
+            scores.put(video, scoreVideo(qKey, wantsComic, video, siteName, false));
+        }
+        Collections.sort(videos, (a, b) -> Integer.compare(scores.get(b), scores.get(a)));
     }
 
     static List<Cms.Video> run(String query, List<String> variants, Match matches, Fetch fetch)

@@ -10,7 +10,7 @@ class CatalogScreen {
 }
 
 // Real CMS parsing, episode identity, scheduling and recovery callbacks. No Android process or I/O.
-class MainActivity {
+class MainActivity extends android.content.Context {
     static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
     static final int WHITE = 0;
     static class Screen {
@@ -135,9 +135,6 @@ class SearchCoordinator {
         } catch (Exception e) { throw new AssertionError(e); }
     }
     void close() {}
-}
-class NetdiskStore {
-    static String detectLineDriveKey(Cms.Line line) { return ""; }
 }
 class PlaybackLineRules {
     static boolean matchesLine(Cms.Line line, String name) { return name.equals(line.name); }

@@ -98,8 +98,10 @@ final class CatPawSettings {
                                     page.setBackgroundColor(TvV17Theme.BACKGROUND);
 
                                     final WebView web;
+                                    WebView created = null;
                                     try {
-                                        web = new WebView(a);
+                                        created = TvWebViewCompat.create(a);
+                                        web = created;
                                         web.getSettings().setJavaScriptEnabled(true);
                                         web.getSettings().setDomStorageEnabled(true);
                                         web.getSettings().setAllowFileAccess(false);
@@ -123,17 +125,22 @@ final class CatPawSettings {
                                                             WebView view, String url) {
                                                         super.onPageFinished(view, url);
                                                         if (a.isTvDevice()) {
-                                                            view.evaluateJavascript(
-                                                                    TV_FOCUS_ASSIST_JS, null);
+                                                            try {
+                                                                view.evaluateJavascript(
+                                                                        TV_FOCUS_ASSIST_JS, null);
+                                                            } catch (Throwable ignored) {
+                                                                // The focus outline is optional.
+                                                            }
                                                         }
                                                     }
                                                 });
                                     } catch (Throwable unavailable) {
+                                        TvWebViewCompat.destroy(created);
                                         AppLog.w(
                                                 "CatPawSettings",
                                                 "System WebView unavailable",
                                                 unavailable);
-                                        a.notice("当前系统缺少 WebView 组件，无法打开本机网页配置");
+                                        a.notice("系统 WebView 不可用，无法打开本机网页配置");
                                         return;
                                     }
 
@@ -236,15 +243,20 @@ final class CatPawSettings {
                                                     activeRelay[0].close();
                                                     activeRelay[0] = null;
                                                 }
-                                                web.stopLoading();
-                                                web.destroy();
+                                                TvWebViewCompat.destroy(web);
                                                 TvDialogFocusCoordinator.onDismiss(
                                                         a, dialog, focusToken, false);
                                             });
                                     dialog.show();
                                     if (dialog.getWindow() != null)
                                         dialog.getWindow().setLayout(-1, -1);
-                                    web.loadUrl(address);
+                                    try {
+                                        web.loadUrl(address);
+                                    } catch (Throwable unavailable) {
+                                        dialog.dismiss();
+                                        a.notice("系统 WebView 无法加载本机网页配置");
+                                        return;
+                                    }
                                     if (a.isTvDevice()) {
                                         backBtn.post(backBtn::requestFocus);
                                     }

@@ -66,6 +66,18 @@ import com.cloud.movie.SearchCoordinator.Outcome;
 import java.lang.ref.WeakReference;
 import org.json.JSONObject;
 
+// Other fixtures exercise actual credential resolution. Model a revoked drive before counting.
+class NetdiskStore {
+    static long current;
+    static long revision(){return current;}
+}
+class MobileDriveSearch {
+    static List<Cms.Video> results(MainActivity ignored, Cms.Site site, List<Cms.Video> videos) {
+        List<Cms.Video> filtered=new ArrayList<>(videos);
+        filtered.removeIf(video -> "disabled-drive".equals(video.id));
+        return filtered;
+    }
+}
 class MainActivity {
     static class Screen { boolean mobileDetail; }
     static final ThreadLocal<String> ACTIVE_EXTENSION_SITE_KEY = new ThreadLocal<>();
@@ -489,6 +501,17 @@ class Check {
             last=site("bulk-"+i);many.measure(last,Check::empty);accept(many,last,Outcome.EMPTY,false);
         }
         check(read(last).empty==1 && a.data.getAll().size()<=4096,"bounded store retains latest source");
+        MobileRootShell.activeTab=MobileRootShell.TAB_SEARCH;
+        Cms.Site guarded=site("configured");
+        String cloudOnly="{\"list\":[{\"vod_id\":\"disabled-drive\",\"vod_name\":\"星球\"}]}";
+        MobileSearchPage.SearchSession hidden=dispatch(guarded,"星球",()->cloudOnly);
+        check(!hidden.hasHits() && read(guarded).empty==1,"filter before site stats and batch");
+        MobileSearchPage.SearchSession visible=dispatch(guarded,"星球",
+                ()->cloudOnly.replace("disabled-drive","visible"));
+        check(visible.hasHits(),"filtered response is not a cached success");
+        NetdiskStore.current++;
+        check(!visible.canRenderResults(false,a.config,a.engineEpoch),"stale tab rejected");
+        check(!dispatch(guarded,"星球",()->cloudOnly).hasHits(),"credential removal invalidates warm cache");
         System.out.println("PASS CT75/84 mobile ("+checks+")\n"+row.summary());
     }
 }

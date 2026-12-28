@@ -1,5 +1,19 @@
 # CloudTV 客户端升级档案
 
+- [CT-118 网盘搜索与个人目录](android-library/ct118.md)。双端按盘筛选，空配置隐藏入口，TV 默认收起网盘页签。含开发包摘要及 MuMu 三种布局验证。
+
+- [CT-117 选择性移植 Android 上游改动](android-library/ct117.md)　旧电视兼容与外接音频、平板识别、切集与离线拼音、CatPaw。含验证边界和本地开发包摘要。
+
+- [CT-111～116 合并复测](android-library/ct111-116.md)　双端 Python 缓存与 Android 6.0 加载、TV 首页遥控和再缓冲暂停。含开发包摘要、模拟器结果与未闭环项。
+
+> [CT-109、110](android-library/ct109-110.md) · TV 首次加载片库、旧系统重启与分包命令回归。另见[待办](android-library/TODO.md)和[实机清单](android-library/待验证.md)。
+
+> [CT-106～108](android-library/ct106-108.md) · 6.0、7.0 登录与重启、TV 片库失败返回和双端片名评分对照。6.0 首次联网耗时另见[后续](android-library/TODO.md)，实机按[待验证](android-library/待验证.md)回填。
+
+> [CT-104、105](android-library/ct104-105.md)　移动端收藏回读、TV 直达点播收藏、隔离站双向同步与旧电视遥控测试。片库未就绪时的返回停顿见[下轮](android-library/TODO.md)。
+
+> [CT-100～103](android-library/ct100-103.md)　手机、平板和 TV 密集弹幕与收藏响应。复核旧电视首页、模拟写入和隔离站双向回读。下一步见[待办](android-library/TODO.md)，实体设备见[待验证](android-library/待验证.md)。
+
 > [CT-94～99](android-library/ct94-99.md) 合并复测涵盖 Android 6.0、7.0 保留登录重启、点播恢复、网速与电量、搜索缓存及三端离线弹幕。家庭电视回填见[待验证](android-library/待验证.md)。
 
 > [CT-89～93](android-library/ct89-93.md) 已验证短窗、两端线路采样、TV 主线程与直播空状态。回环 Go 站完成 CT-80 自然连播、CT-87 直播切换和 CT-88 双向同集再看。回填见[待验证](android-library/待验证.md)。

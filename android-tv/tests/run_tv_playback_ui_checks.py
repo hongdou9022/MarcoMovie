@@ -51,7 +51,9 @@ def probe(read):
             .replace("// CLOCK", clock + method(controller, "private static void syncChromeLoadingForOutputState("))
             .replace("// DISPATCH", "ready.setOnBufferingListener(" + dispatch + ");")
             .replace("// NOTIFY", method(player, "public void setOnBufferingListener(")
-                     + method(player, "protected void notifyBufferingChanged("))
+                     + method(player, "protected void notifyBufferingChanged(")
+                     + (method(player, "final boolean needsRebufferUidBaseline(")
+                        if "needsRebufferUidBaseline(" in player else ""))
             .replace("// WATCH", "static " + watch[watch.index("final class WatchStreamInfo"):])
             .replace("// GUARD", method(guard, "public static boolean canRunSkipCountdown("))
             .replace("// HEADER", between(controls, "void refreshPlayPauseGlyph() {", "Button pp =") + "}\n"
@@ -106,6 +108,8 @@ class Probe {
         void setVisibility(int v){visibility=v;} int getVisibility(){return visibility;}
         boolean visible(){return visibility==VISIBLE;}
         void setContentDescription(String s){description=s;}
+        String getContentDescription(){return description;}
+        void start(boolean sampleUidBaseline){start();}
         String getText(){return text;} void setText(String s){text=s;} int length(){return text.length();}
         void setActive(boolean v){active=v;} void start(){active=true;} void stop(){active=false;}
         void setReducedMotion(boolean v){} void setAlpha(float v){} void invalidate(){} void bringToFront(){}
@@ -122,6 +126,7 @@ class Probe {
     static class MoviePlayer {
         int duration, durationReads, resolutions, badges, diagnostics, position, probes;
         boolean released, bufferingActive; int bufferingPercent=-2;
+        boolean readySent=true, transferCounterInstalled; long lastMeasuredBytesPerSec=-1;
         final Object bufferingLock=new Object(); OnBufferingListener bufferingListener;
         interface OnBufferingListener {void onBufferingChanged(boolean b,int p);}
         static class Main { Queue<Runnable> jobs=new ArrayDeque<>(); void post(Runnable r){jobs.add(r);} }
@@ -289,6 +294,7 @@ class Probe {
         check(c.progress==renders && p.durationReads==renders,"buffer progress");
         check(p.resolutions==metadata && p.badges==metadata && p.diagnostics==(baseline?2:0),"buffer media info");
         check(a.ui.pending.isEmpty() && p.main.jobs.isEmpty(),"no deferred rendering");
+        c.resolution.setVisibility(View.VISIBLE); // exercise the visible resolution label
         a.controlsVisible=true; c.update();
         check(p.resolutions==metadata+1 && p.diagnostics>0 && c.wallClock.visible(),"show updated toolbar");
         c.modernTv=a.playbackControls.modernTv=false; a.playing=false;
