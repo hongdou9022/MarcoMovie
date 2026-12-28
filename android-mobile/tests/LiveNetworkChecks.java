@@ -177,7 +177,8 @@ public final class LiveNetworkChecks {
         }
         source.url = args[0] + "chunk-retry";
         LiveCatalog.Catalog recovered = LiveCatalog.load(source);
-        if (recovered.channelCount() != 2 || !"Fresh".equals(recovered.groups.get(0).channels.get(0).name))
+        if (recovered.channelCount() != 2
+                || !"Fresh".equals(recovered.groups.get(0).channels.get(0).name))
             throw new AssertionError("chunked retry retained a prefix");
         System.out.println("PASS 2 mobile chunk framing checks");
         statusAndRetryBudget();
@@ -187,68 +188,115 @@ public final class LiveNetworkChecks {
     private static void statusAndRetryBudget() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         ProxySelector saved = ProxySelector.getDefault();
-        ProxySelector.setDefault(new ProxySelector() {
-            public java.util.List<Proxy> select(URI uri) {
-                return Collections.singletonList(new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)));
-            }
-            public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {}
-        });
-        URL.setURLStreamHandlerFactory(protocol -> !"http".equals(protocol) ? null : new URLStreamHandler() {
-            protected URLConnection openConnection(URL u) { return openConnection(u, null); }
-            protected URLConnection openConnection(URL u, Proxy proxy) {
-                return new HttpURLConnection(u) {
-                    public void disconnect() {}
-                    public void connect() {}
-                    public boolean usingProxy() { return proxy == null; }
-                    public int getResponseCode() throws IOException {
-                        int n = calls.incrementAndGet();
-                        if (n > 2) throw new AssertionError("stacked mobile retries");
-                        if (u.getPath().equals("/proxy")) {
-                            if (n == 1 && usingProxy()) return 502;
-                            if (proxy != Proxy.NO_PROXY) throw new AssertionError("expected direct connection");
-                            throw new SocketException("Connection reset");
-                        }
-                        if (u.getPath().equals("/tls"))
-                            throw new javax.net.ssl.SSLException("fixture", new EOFException());
-                        if (u.getPath().equals("/cancel")) RequestScope.current().cancel();
-                        if (u.getPath().equals("/deadline")) {
-                            try { Thread.sleep(100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                        }
-                        if (n == 1 || !u.getPath().equals("/once"))
-                            throw new IOException("opaque", new EOFException("private"));
-                        if (!"identity".equals(getRequestProperty("Accept-Encoding")))
-                            throw new AssertionError("retry was not independent");
-                        return 200;
+        ProxySelector.setDefault(
+                new ProxySelector() {
+                    public java.util.List<Proxy> select(URI uri) {
+                        return Collections.singletonList(
+                                new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)));
                     }
-                    public InputStream getInputStream() {
-                        return new ByteArrayInputStream("ok,media.ts\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    }
-                    public String getHeaderField(String name) { return null; }
-                };
-            }
-        });
+
+                    public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {}
+                });
+        URL.setURLStreamHandlerFactory(
+                protocol ->
+                        !"http".equals(protocol)
+                                ? null
+                                : new URLStreamHandler() {
+                                    protected URLConnection openConnection(URL u) {
+                                        return openConnection(u, null);
+                                    }
+
+                                    protected URLConnection openConnection(URL u, Proxy proxy) {
+                                        return new HttpURLConnection(u) {
+                                            public void disconnect() {}
+
+                                            public void connect() {}
+
+                                            public boolean usingProxy() {
+                                                return proxy == null;
+                                            }
+
+                                            public int getResponseCode() throws IOException {
+                                                int n = calls.incrementAndGet();
+                                                if (n > 2)
+                                                    throw new AssertionError(
+                                                            "stacked mobile retries");
+                                                if (u.getPath().equals("/proxy")) {
+                                                    if (n == 1 && usingProxy()) return 502;
+                                                    if (proxy != Proxy.NO_PROXY)
+                                                        throw new AssertionError(
+                                                                "expected direct connection");
+                                                    throw new SocketException("Connection reset");
+                                                }
+                                                if (u.getPath().equals("/tls"))
+                                                    throw new javax.net.ssl.SSLException(
+                                                            "fixture", new EOFException());
+                                                if (u.getPath().equals("/cancel"))
+                                                    RequestScope.current().cancel();
+                                                if (u.getPath().equals("/deadline")) {
+                                                    try {
+                                                        Thread.sleep(100);
+                                                    } catch (InterruptedException e) {
+                                                        Thread.currentThread().interrupt();
+                                                    }
+                                                }
+                                                if (n == 1 || !u.getPath().equals("/once"))
+                                                    throw new IOException(
+                                                            "opaque", new EOFException("private"));
+                                                if (!"identity"
+                                                        .equals(
+                                                                getRequestProperty(
+                                                                        "Accept-Encoding")))
+                                                    throw new AssertionError(
+                                                            "retry was not independent");
+                                                return 200;
+                                            }
+
+                                            public InputStream getInputStream() {
+                                                return new ByteArrayInputStream(
+                                                        "ok,media.ts\n"
+                                                                .getBytes(
+                                                                        java.nio.charset
+                                                                                .StandardCharsets
+                                                                                .UTF_8));
+                                            }
+
+                                            public String getHeaderField(String name) {
+                                                return null;
+                                            }
+                                        };
+                                    }
+                                });
         try {
-            for (String key : new String[] {"once", "twice", "proxy", "tls", "cancel", "deadline"}) {
+            for (String key :
+                    new String[] {"once", "twice", "proxy", "tls", "cancel", "deadline"}) {
                 calls.set(0);
                 LiveCatalog.Source choice = new LiveCatalog.Source();
                 choice.url = "http://fixture.invalid/" + key;
                 if (key.equals("deadline")) choice.timeoutMs = 50;
                 try {
-                    LiveCatalog.Catalog list = new RequestScope().call(() -> LiveCatalog.load(choice));
+                    LiveCatalog.Catalog list =
+                            new RequestScope().call(() -> LiveCatalog.load(choice));
                     if (!key.equals("once") || calls.get() != 2 || list.channelCount() != 1)
                         throw new AssertionError("bad recovery " + key);
                 } catch (IOException failure) {
                     if (key.equals("once")) throw failure;
                     if (key.equals("twice") || key.equals("proxy")) {
-                        if (calls.get() != 2 || !LiveCatalog.loadFailure(failure).contains("响应前")
+                        if (calls.get() != 2
+                                || !LiveCatalog.loadFailure(failure).contains("响应前")
                                 || failure.getCause() == null) throw new AssertionError(key);
-                    } else if (calls.get() != 1 || (key.equals("tls") && !(failure instanceof javax.net.ssl.SSLException))
-                            || (key.equals("cancel") && !(failure instanceof InterruptedIOException))
-                            || (key.equals("deadline") && !(failure instanceof SocketTimeoutException)))
+                    } else if (calls.get() != 1
+                            || (key.equals("tls")
+                                    && !(failure instanceof javax.net.ssl.SSLException))
+                            || (key.equals("cancel")
+                                    && !(failure instanceof InterruptedIOException))
+                            || (key.equals("deadline")
+                                    && !(failure instanceof SocketTimeoutException)))
                         throw new AssertionError(key);
                 }
             }
-            System.out.println("PASS 6 mobile status, proxy, TLS, cancellation and deadline checks");
+            System.out.println(
+                    "PASS 6 mobile status, proxy, TLS, cancellation and deadline checks");
         } finally {
             ProxySelector.setDefault(saved);
         }

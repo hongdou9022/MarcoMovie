@@ -225,8 +225,7 @@ final class AccountPanel {
     static final DriveSpec[] DRIVES = {
         new DriveSpec("quark", "我的夸父", "夸克网盘", "对应线路：夸父 / 夸克4K", "quark", "quarkcookie"),
         new DriveSpec("uc", "扫码① 优汐", "UC网盘", "第1次扫码 · 优汐 / UC4K 分享转存", "uccookie", "ucpancookie"),
-        new DriveSpec(
-                "uc_tv", "扫码② 双端加速", "UC TV", "可选加速 · 需先登录普通 UC", "uctoken", "uctvpancookie"),
+        new DriveSpec("uc_tv", "扫码② 双端加速", "UC TV", "可选加速 · 需先登录普通 UC", "uctoken", "uctvpancookie"),
         new DriveSpec("baidu", "我的嘟嘟", "百度网盘", "对应线路：嘟嘟 / 百度原画", "baidu", "baidupanlogin"),
         new DriveSpec("ali", "我的阿狸", "阿里云盘", "对应线路：阿狸 / 阿里原画", "LoginShow", "aliyuntoken"),
         new DriveSpec("115", "115网盘", "115网盘", "对应线路：115原画 / 115盘", "pan115", "115pancookie"),
@@ -1237,52 +1236,49 @@ final class AccountPanel {
                         a.button("", "account-drive:" + drive.key, () -> {});
                 driveCard.setOnClickListener(
                         v -> {
-                            if (TvWebsiteDriveAccess.showManaged(a, drive, refreshDriveStatesRef[0])) return;
+                            if (TvWebsiteDriveAccess.showManaged(
+                                    a, drive, refreshDriveStatesRef[0])) return;
                             a.ensureStoragePermissionForNetdisk(
-                                        () -> {
-                                            savedTvFocusRef = new WeakReference<>(driveCard);
-                                            Runnable afterChange =
-                                                    () -> {
-                                                        if (refreshDriveStatesRef[0] != null) {
-                                                            refreshDriveStatesRef[0].run();
-                                                        }
-                                                        if (reloadEmbeddedConfigRef[0] != null) {
-                                                            reloadEmbeddedConfigRef[0].run();
-                                                        }
-                                                    };
-                                            if ("uc_tv".equals(drive.key)) {
-                                                if (!NetdiskQrBubble.showNativeUcTvQrBubble(
-                                                        a, driveCard, afterChange)) {
-                                                    a.toast("无法打开 UC TV 原画扫码，请稍后重试");
-                                                    driveCard.post(driveCard::requestFocus);
-                                                }
-                                                return;
+                                    () -> {
+                                        savedTvFocusRef = new WeakReference<>(driveCard);
+                                        Runnable afterChange =
+                                                () -> {
+                                                    if (refreshDriveStatesRef[0] != null) {
+                                                        refreshDriveStatesRef[0].run();
+                                                    }
+                                                    if (reloadEmbeddedConfigRef[0] != null) {
+                                                        reloadEmbeddedConfigRef[0].run();
+                                                    }
+                                                };
+                                        if ("uc_tv".equals(drive.key)) {
+                                            if (!NetdiskQrBubble.showNativeUcTvQrBubble(
+                                                    a, driveCard, afterChange)) {
+                                                a.toast("无法打开 UC TV 原画扫码，请稍后重试");
+                                                driveCard.post(driveCard::requestFocus);
                                             }
-                                            if (TvNetdiskDirectQr.supports(drive.key)) {
-                                                if (!NetdiskQrBubble.showNativeDirectQrBubble(
-                                                        a,
-                                                        driveCard,
-                                                        drive.key,
-                                                        drive.providerName,
-                                                        afterChange)) {
-                                                    a.toast(
-                                                            "无法打开 "
-                                                                    + drive.providerName
-                                                                    + " 扫码，请稍后重试");
-                                                    driveCard.post(driveCard::requestFocus);
-                                                }
-                                                return;
-                                            }
-                                            NetdiskQrBubble.arm(
+                                            return;
+                                        }
+                                        if (TvNetdiskDirectQr.supports(drive.key)) {
+                                            if (!NetdiskQrBubble.showNativeDirectQrBubble(
                                                     a,
                                                     driveCard,
                                                     drive.key,
                                                     drive.providerName,
-                                                    activeSiteRef[0],
-                                                    afterChange);
-                                            dispatchDriveLoginAction(
-                                                    a, activeSiteRef[0], drive, false);
-                                        });
+                                                    afterChange)) {
+                                                a.toast("无法打开 " + drive.providerName + " 扫码，请稍后重试");
+                                                driveCard.post(driveCard::requestFocus);
+                                            }
+                                            return;
+                                        }
+                                        NetdiskQrBubble.arm(
+                                                a,
+                                                driveCard,
+                                                drive.key,
+                                                drive.providerName,
+                                                activeSiteRef[0],
+                                                afterChange);
+                                        dispatchDriveLoginAction(a, activeSiteRef[0], drive, false);
+                                    });
                         });
                 driveCard.setOnLongClickListener(
                         v -> {
@@ -1343,9 +1339,13 @@ final class AccountPanel {
                                             + " · 按菜单键/长按可填 Cookie 或清除凭据")
                                     : "点击扫码登录，长按或按菜单键可填写或清除本机凭证。网站凭证请在 Web 的「网盘配置」中管理。");
                     TvWebsiteDrives website = TvWebsiteDriveAccess.profile(a);
-                    if (website.size() > 0) note.setText("网站凭证只读。夸克、UC 分享优先直连，其他网盘点击选择可信 Pan 线路。仅本机凭证可同步到全部源。");
-                    boolean ucWebLogged = !website.has("uc") && NetdiskCookieSync.hasVaultCredential(a, "uc");
-                    boolean ucTvLogged = !website.has("uc_tv") && NetdiskCookieSync.hasVaultCredential(a, "uc_tv");
+                    if (website.size() > 0)
+                        note.setText("网站凭证只读。夸克、UC 分享优先直连，其他网盘点击选择可信 Pan 线路。仅本机凭证可同步到全部源。");
+                    boolean ucWebLogged =
+                            !website.has("uc") && NetdiskCookieSync.hasVaultCredential(a, "uc");
+                    boolean ucTvLogged =
+                            !website.has("uc_tv")
+                                    && NetdiskCookieSync.hasVaultCredential(a, "uc_tv");
                     for (DriveSpec drive : DRIVES) {
                         android.widget.Button btn = driveButtons.get(drive.key);
                         if (btn == null) continue;
@@ -1359,7 +1359,8 @@ final class AccountPanel {
                         if (website.has(drive.key)) {
                             Cms.Site selected = website.selected(drive.key);
                             if ("uc_tv".equals(drive.key)) {
-                                stateBadge = website.has("uc") ? "网站管理 · UC 双端加速" : "网站管理 · 网站需配置 UC";
+                                stateBadge =
+                                        website.has("uc") ? "网站管理 · UC 双端加速" : "网站管理 · 网站需配置 UC";
                             } else if (selected != null) {
                                 stateBadge = "网站授权 · " + selected.name;
                             } else if ("uc".equals(drive.key) || "quark".equals(drive.key)) {
@@ -1369,17 +1370,24 @@ final class AccountPanel {
                             }
                         } else if ("uc".equals(drive.key)) {
                             if (inVault) {
-                                stateBadge = ucTvLogged ? "已入库 · 本机双端已配置"
-                                        : website.has("uc_tv") ? "本机 UC · 不使用网站加速" : "已入库 · 可扫②开启加速";
+                                stateBadge =
+                                        ucTvLogged
+                                                ? "已入库 · 本机双端已配置"
+                                                : website.has("uc_tv")
+                                                        ? "本机 UC · 不使用网站加速"
+                                                        : "已入库 · 可扫②开启加速";
                             } else if (loggedIn) {
                                 stateBadge = "当前源已登录 · 点「同步到全部源」";
                             } else {
                                 stateBadge = "未登录 · 点击扫码①登录";
                             }
                         } else if ("uc_tv".equals(drive.key)) {
-                            stateBadge = website.has("uc") ? "网站 UC 需在网站选配加速"
-                                    : loggedIn ? (ucWebLogged ? "本机双端已配置" : "需先扫①登录普通 UC")
-                                    : "未配置 · 点击扫码②加速";
+                            stateBadge =
+                                    website.has("uc")
+                                            ? "网站 UC 需在网站选配加速"
+                                            : loggedIn
+                                                    ? (ucWebLogged ? "本机双端已配置" : "需先扫①登录普通 UC")
+                                                    : "未配置 · 点击扫码②加速";
                         } else if (inVault) {
                             stateBadge = "已入库 · 可同步全源";
                         } else if (loggedIn) {
@@ -2018,9 +2026,15 @@ final class AccountPanel {
         footer.setClipToPadding(false);
         footer.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
         if (!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
-            android.widget.Button refresh = a.navButton("刷新网站设置", "account-refresh-website",
-                    () -> CloudTvTvReceiver.refreshSetting(a, CloudTvTvReceiver.Setting.DRIVES, null));
-            LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(a.dp(140), a.dp(40));
+            android.widget.Button refresh =
+                    a.navButton(
+                            "刷新网站设置",
+                            "account-refresh-website",
+                            () ->
+                                    CloudTvTvReceiver.refreshSetting(
+                                            a, CloudTvTvReceiver.Setting.DRIVES, null));
+            LinearLayout.LayoutParams refreshLp =
+                    new LinearLayout.LayoutParams(a.dp(140), a.dp(40));
             refreshLp.rightMargin = a.dp(10);
             footer.addView(refresh, refreshLp);
         }
@@ -2147,7 +2161,8 @@ final class AccountPanel {
                                 () -> {
                                     try {
                                         ConfigLibrary lib =
-                                                ConfigLibrary.forWebsiteClient(a.configStore.directory);
+                                                ConfigLibrary.forWebsiteClient(
+                                                        a.configStore.directory);
                                         java.util.List<ConfigLibrary.Entry> mergeable =
                                                 new java.util.ArrayList<>();
                                         for (ConfigLibrary.Entry e : lib.entries()) {
@@ -2246,8 +2261,10 @@ final class AccountPanel {
         final boolean logged = isDriveLoggedIn(a, drive.key);
         final boolean isUcTv = "uc_tv".equals(drive.key);
         final boolean isUcWeb = "uc".equals(drive.key);
-        final String ucTvOption = TvWebsiteDriveAccess.profile(a).has("uc_tv")
-                ? "UC TV 由网站管理" : "扫码② UC TV 加速（需普通 UC）";
+        final String ucTvOption =
+                TvWebsiteDriveAccess.profile(a).has("uc_tv")
+                        ? "UC TV 由网站管理"
+                        : "扫码② UC TV 加速（需普通 UC）";
         final boolean hasNativeQr = TvNetdiskDirectQr.supports(drive.key);
         final String[] options;
         if (isUcTv) {

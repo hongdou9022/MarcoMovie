@@ -9,13 +9,18 @@ final class PosterFailureCooldown {
     private static final int LIMIT = 256;
     private final LinkedHashMap<String, Long> missed = new LinkedHashMap<>();
 
-    static boolean permanentMiss(int status) { return status == 404 || status == 410; }
+    static boolean permanentMiss(int status) {
+        return status == 404 || status == 410;
+    }
 
     synchronized boolean cooling(String key, long now) {
         if (key == null) return false;
         Long last = missed.get(key);
         if (last == null) return false;
-        if (now < last || now - last >= TTL_MS) { missed.remove(key); return false; }
+        if (now < last || now - last >= TTL_MS) {
+            missed.remove(key);
+            return false;
+        }
         return true;
     }
 

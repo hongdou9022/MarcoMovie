@@ -893,10 +893,7 @@ final class PlayerChrome {
             mobilePipBtn.setOnLongClickListener(
                     v -> {
                         if (!PlaybackController.shrinkToFloatingMiniPlayer(a)) {
-                            a.toast(
-                                    a.prepared
-                                            ? "当前播放模式暂不支持应用内悬浮小窗"
-                                            : "视频正在加载，画面就绪后即可切换悬浮小窗");
+                            a.toast(a.prepared ? "当前播放模式暂不支持应用内悬浮小窗" : "视频正在加载，画面就绪后即可切换悬浮小窗");
                         }
                         return true;
                     });
@@ -2296,8 +2293,11 @@ final class PlayerChrome {
             } else if (a.isTvDevice()) {
                 setTextSizeSpIfChanged(titleView, portrait ? 20f : 26f);
             } else {
-                setTextSizeSpIfChanged(titleView, mobileLandscape && !isLiveStream
-                        ? (compact ? 16f : 20f) : (compact ? 14.5f : 15.5f));
+                setTextSizeSpIfChanged(
+                        titleView,
+                        mobileLandscape && !isLiveStream
+                                ? (compact ? 16f : 20f)
+                                : (compact ? 14.5f : 15.5f));
             }
         }
         boolean ultraShort = !a.isTvDevice() && height < a.dp(325);
@@ -2423,12 +2423,15 @@ final class PlayerChrome {
             // Mobile 4-layer Cinema Touch HUD:
             // Full-width Top Bar, unobstructed right half, horizontal bottom Deck (progress above
             // dock)
-            int sideMargin = mobileLandscape && !isLiveStream
-                    ? Math.min(a.dp(compact ? 20 : 36),width/28)
-                    : Math.min(a.dp(compact ? 16 : 14), Math.max(a.dp(10), width / 24));
+            int sideMargin =
+                    mobileLandscape && !isLiveStream
+                            ? Math.min(a.dp(compact ? 20 : 36), width / 28)
+                            : Math.min(a.dp(compact ? 16 : 14), Math.max(a.dp(10), width / 24));
             int deckWidth =
                     MobileLargeScreenPolicy.playerDeckWidth(
-                            width, sideMargin, mobileLandscape && !isLiveStream ? width : a.dp(compact ? 860 : 760));
+                            width,
+                            sideMargin,
+                            mobileLandscape && !isLiveStream ? width : a.dp(compact ? 860 : 760));
             dock.setPadding(0, 0, 0, 0);
             int dockBottom = a.dp(compact ? 6 : 12);
             place(
@@ -2513,15 +2516,15 @@ final class PlayerChrome {
         }
         if (mobileRotateBtn != null) {
             mobileRotateBtn.setVisibility(watchBarActive() ? View.GONE : View.VISIBLE);
-            if (watchBarActive() && centerRow!=null) centerRow.setVisibility(View.GONE);
-            if (watchBarActive() && mobileElapsedTime!=null && mobileTotalTime!=null) {
-                setTextSizeSpIfChanged(mobileElapsedTime,compact?12f:14f);
-                setTextSizeSpIfChanged(mobileTotalTime,compact?12f:14f);
+            if (watchBarActive() && centerRow != null) centerRow.setVisibility(View.GONE);
+            if (watchBarActive() && mobileElapsedTime != null && mobileTotalTime != null) {
+                setTextSizeSpIfChanged(mobileElapsedTime, compact ? 12f : 14f);
+                setTextSizeSpIfChanged(mobileTotalTime, compact ? 12f : 14f);
             }
-            if (!watchBarActive() && watchInfo!=null) {
-                watchInfo=null;
-                episodeLabel.setText(a.activeLine!=null ? a.activeLine.name : "");
-                lastMobileSpecSignature="";
+            if (!watchBarActive() && watchInfo != null) {
+                watchInfo = null;
+                episodeLabel.setText(a.activeLine != null ? a.activeLine.name : "");
+                lastMobileSpecSignature = "";
                 refreshMobileHeaderBadges();
             }
         }
@@ -2748,31 +2751,41 @@ final class PlayerChrome {
     private String watchInfo;
 
     private boolean watchBarActive() {
-        return !isLiveStream && a.playbackControls!=null && a.playbackControls.hasWatchBar();
+        return !isLiveStream && a.playbackControls != null && a.playbackControls.hasWatchBar();
     }
 
     void setWatchInfo(String text) {
-        watchInfo=text;
-        String heading=titleView.getText().toString();
-        String prefix=chromeVideo==null? "" : WatchSpecs.clean(chromeVideo.title);
-        if (!prefix.isEmpty() && heading.startsWith(prefix+" · ")) {
-            String part=heading.substring(prefix.length()+3);
-            android.text.SpannableString value=new android.text.SpannableString(prefix+"  │  "+part);
-            value.setSpan(new android.text.style.RelativeSizeSpan(.82f),prefix.length(),value.length(),33);
-            value.setSpan(new android.text.style.ForegroundColorSpan(0x99d4dce6),prefix.length(),prefix.length()+5,33);
+        watchInfo = text;
+        String heading = titleView.getText().toString();
+        String prefix = chromeVideo == null ? "" : WatchSpecs.clean(chromeVideo.title);
+        if (!prefix.isEmpty() && heading.startsWith(prefix + " · ")) {
+            String part = heading.substring(prefix.length() + 3);
+            android.text.SpannableString value =
+                    new android.text.SpannableString(prefix + "  │  " + part);
+            value.setSpan(
+                    new android.text.style.RelativeSizeSpan(.82f),
+                    prefix.length(),
+                    value.length(),
+                    33);
+            value.setSpan(
+                    new android.text.style.ForegroundColorSpan(0x99d4dce6),
+                    prefix.length(),
+                    prefix.length() + 5,
+                    33);
             titleView.setText(value);
         }
-        if (mobileSpecBadgeRow!=null) mobileSpecBadgeRow.setVisibility(View.GONE);
+        if (mobileSpecBadgeRow != null) mobileSpecBadgeRow.setVisibility(View.GONE);
         if (!text.contentEquals(episodeLabel.getText())) episodeLabel.setText(text);
         episodeLabel.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
-        episodeLabel.setOnClickListener(v -> {
-            if (a.playbackControls!=null) a.playbackControls.openPlaybackDetailsSheet();
-        });
+        episodeLabel.setOnClickListener(
+                v -> {
+                    if (a.playbackControls != null) a.playbackControls.openPlaybackDetailsSheet();
+                });
     }
 
     void refreshMobileHeaderBadges() {
         if (watchBarActive()) {
-            if (mobileSpecBadgeRow!=null) mobileSpecBadgeRow.setVisibility(View.GONE);
+            if (mobileSpecBadgeRow != null) mobileSpecBadgeRow.setVisibility(View.GONE);
             return;
         }
         if (mobileSpecBadgeRow == null || a.isTvDevice()) return;

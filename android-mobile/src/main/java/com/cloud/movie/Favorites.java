@@ -9,7 +9,7 @@ final class Favorites {
 
     static final class Entry {
         String site, id, title, poster;
-        String doubanId="", mediaYear="";
+        String doubanId = "", mediaYear = "";
 
         String key() {
             return site + "\n" + id;
@@ -20,8 +20,8 @@ final class Favorites {
             v.id = id;
             v.title = title;
             v.poster = poster;
-            v.doubanId=doubanId;
-            v.year=mediaYear;
+            v.doubanId = doubanId;
+            v.year = mediaYear;
             v.remarks = "";
             v.action = "";
             v.tag = "";
@@ -29,13 +29,16 @@ final class Favorites {
         }
 
         JSONObject json() throws JSONException {
-            JSONObject saved = new JSONObject()
-                    .put("site", site)
-                    .put("id", id)
-                    .put("title", title)
-                    .put("poster", poster);
-            if(doubanId!=null && doubanId.matches("[0-9]{5,12}"))saved.put("doubanId",doubanId);
-            if(mediaYear!=null && mediaYear.matches("(19|20)[0-9]{2}"))saved.put("mediaYear",mediaYear);
+            JSONObject saved =
+                    new JSONObject()
+                            .put("site", site)
+                            .put("id", id)
+                            .put("title", title)
+                            .put("poster", poster);
+            if (doubanId != null && doubanId.matches("[0-9]{5,12}"))
+                saved.put("doubanId", doubanId);
+            if (mediaYear != null && mediaYear.matches("(19|20)[0-9]{2}"))
+                saved.put("mediaYear", mediaYear);
             return saved;
         }
     }
@@ -60,8 +63,8 @@ final class Favorites {
         e.id = src.id;
         e.title = src.title;
         e.poster = src.poster;
-        e.doubanId=src.doubanId;
-        e.mediaYear=src.mediaYear;
+        e.doubanId = src.doubanId;
+        e.mediaYear = src.mediaYear;
         return e;
     }
 
@@ -84,8 +87,8 @@ final class Favorites {
                     e.id = o.optString("id");
                     e.title = o.optString("title");
                     e.poster = o.optString("poster");
-                    e.doubanId=o.optString("doubanId");
-                    e.mediaYear=o.optString("mediaYear");
+                    e.doubanId = o.optString("doubanId");
+                    e.mediaYear = o.optString("mediaYear");
                     if (!e.site.isEmpty() && !e.id.isEmpty() && seen.add(e.key())) {
                         parsed.add(e);
                     }
@@ -155,7 +158,9 @@ final class Favorites {
         int found = -1;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row == null || !site.equals(row.optString("site")) || !id.equals(row.optString("id"))) continue;
+            if (row == null
+                    || !site.equals(row.optString("site"))
+                    || !id.equals(row.optString("id"))) continue;
             if (found >= 0) return -1;
             found = i;
         }
@@ -172,8 +177,10 @@ final class Favorites {
             if (!visible.equals(latest)) {
                 JSONArray previous = new JSONArray(visible);
                 int old = unique(previous, site, id);
-                if (old < 0 || !previous.getJSONObject(old).toString().equals(rows.getJSONObject(index).toString()))
-                    return null;
+                if (old < 0
+                        || !previous.getJSONObject(old)
+                                .toString()
+                                .equals(rows.getJSONObject(index).toString())) return null;
                 if (old != index) {
                     // A re-add normally moves the item to the front. Keep independent edits.
                     previous.remove(old);

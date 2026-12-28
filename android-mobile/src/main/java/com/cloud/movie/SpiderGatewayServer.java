@@ -662,7 +662,10 @@ final class SpiderGatewayServer implements Closeable {
                 head.append("HTTP/1.1 ")
                         .append(status)
                         .append(' ')
-                        .append(status == 206 ? "Partial Content" : (status == 200 ? "OK" : "Reply"))
+                        .append(
+                                status == 206
+                                        ? "Partial Content"
+                                        : (status == 200 ? "OK" : "Reply"))
                         .append("\r\nContent-Type: ")
                         .append(ctype)
                         .append("\r\nConnection: close\r\n");

@@ -42,12 +42,14 @@ final class UiCompat {
     static Rect systemBarInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
             android.graphics.Insets bars =
-                    insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    insets.getInsets(
+                            WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             return new Rect(bars.left, bars.top, bars.right, bars.bottom);
         }
-        Rect bars = new Rect(
-                insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+        Rect bars =
+                new Rect(
+                        insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
         if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
             android.view.DisplayCutout cutout = insets.getDisplayCutout();
             bars.left = Math.max(bars.left, cutout.getSafeInsetLeft());

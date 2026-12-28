@@ -18,23 +18,52 @@ import java.util.Set;
 public final class DanmuProbe extends Instrumentation {
     private int now;
     private boolean playing;
-    private final DanmakuView.Clock clock = new DanmakuView.Clock() {
-        public int position() { return now; }
-        public boolean playing() { return playing; }
-    };
+    private final DanmakuView.Clock clock =
+            new DanmakuView.Clock() {
+                public int position() {
+                    return now;
+                }
+
+                public boolean playing() {
+                    return playing;
+                }
+            };
 
     private static final class Overlay extends DanmakuView {
         long delay;
-        Overlay(Context context, Clock clock) { super(context, clock); }
-        @Override public boolean isAttachedToWindow() { return true; }
-        @Override public boolean isShown() { return enabled; }
-        @Override public void postInvalidateOnAnimation() { delay = 16; }
-        @Override public void postInvalidateDelayed(long ms) { delay = ms; }
+
+        Overlay(Context context, Clock clock) {
+            super(context, clock);
+        }
+
+        @Override
+        public boolean isAttachedToWindow() {
+            return true;
+        }
+
+        @Override
+        public boolean isShown() {
+            return enabled;
+        }
+
+        @Override
+        public void postInvalidateOnAnimation() {
+            delay = 16;
+        }
+
+        @Override
+        public void postInvalidateDelayed(long ms) {
+            delay = ms;
+        }
     }
 
-    @Override public void onCreate(Bundle args) { start(); }
+    @Override
+    public void onCreate(Bundle args) {
+        start();
+    }
 
-    @Override public void onStart() {
+    @Override
+    public void onStart() {
         Bundle result = new Bundle();
         try {
             if (Looper.myLooper() == null) Looper.prepare();
@@ -49,14 +78,18 @@ public final class DanmuProbe extends Instrumentation {
             StringBuilder detail = new StringBuilder(error.getClass().getSimpleName());
             for (StackTraceElement frame : error.getStackTrace()) {
                 if (frame.getClassName().startsWith("com.cloud.movie."))
-                    detail.append(" ").append(frame.getFileName()).append(".").append(frame.getLineNumber());
+                    detail.append(" ")
+                            .append(frame.getFileName())
+                            .append(".")
+                            .append(frame.getLineNumber());
             }
             result.putString("ct69_error", detail.toString());
             finish(0, result);
         }
     }
 
-    private String replay(MobileDanmuCt46Checks.Source source, MobileDanmuProvider p) throws Exception {
+    private String replay(MobileDanmuCt46Checks.Source source, MobileDanmuProvider p)
+            throws Exception {
         Bitmap pixels = Bitmap.createBitmap(720, 405, Bitmap.Config.ARGB_8888);
         Bitmap blank = Bitmap.createBitmap(720, 405, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(pixels);
@@ -97,7 +130,10 @@ public final class DanmuProbe extends Instrumentation {
             for (now = 0; now < 30000; now += 20) {
                 pixels.eraseColor(0);
                 view.onDraw(canvas);
-                if (pixels.sameAs(blank)) { empty += 20; continue; }
+                if (pixels.sameAs(blank)) {
+                    empty += 20;
+                    continue;
+                }
                 if (first < 0) first = now;
                 int visible = 0;
                 for (ActiveSlot slot : view.layoutEngine.getSlots()) {
@@ -115,10 +151,21 @@ public final class DanmuProbe extends Instrumentation {
             view.onDraw(canvas);
             if (!pixels.sameAs(blank)) throw new AssertionError();
             float size = view.paint.getTextSize();
-            return String.format(Locale.ROOT, "matchUs=%d readyAfterMatchUs=%d engine=%d loads=%d "
+            return String.format(
+                    Locale.ROOT,
+                    "matchUs=%d readyAfterMatchUs=%d engine=%d loads=%d "
                             + "scheduledMs=%d firstMs=%d unique=%d peak=%d emptyMs=%d size=%.3f stroke=%.3f line=%.3f",
-                    (matched - start) / 1000, (ready - matched) / 1000, source.calls - calls, source.loads - loads,
-                    scheduled, first, shown.size(), peak, empty, size, view.strokePaint.getStrokeWidth(),
+                    (matched - start) / 1000,
+                    (ready - matched) / 1000,
+                    source.calls - calls,
+                    source.loads - loads,
+                    scheduled,
+                    first,
+                    shown.size(),
+                    peak,
+                    empty,
+                    size,
+                    view.strokePaint.getStrokeWidth(),
                     size * DanmuSegmentCache.LayoutEngine.LINE_HEIGHT_FACTOR);
         } finally {
             pixels.recycle();

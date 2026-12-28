@@ -57,10 +57,7 @@ class LiveOrderServer implements Closeable {
     private volatile boolean closed;
 
     LiveOrderServer(
-            String lanHost,
-            String groupName,
-            List<LiveCatalog.Channel> channels,
-            Listener listener)
+            String lanHost, String groupName, List<LiveCatalog.Channel> channels, Listener listener)
             throws IOException {
         this(lanHost, groupName, channels, channels, listener);
     }
@@ -83,9 +80,7 @@ class LiveOrderServer implements Closeable {
             }
         }
         List<LiveCatalog.Channel> defSrc =
-                defaultChannels != null && !defaultChannels.isEmpty()
-                        ? defaultChannels
-                        : channels;
+                defaultChannels != null && !defaultChannels.isEmpty() ? defaultChannels : channels;
         this.defaultKeys = new ArrayList<>(LivePreferences.assignGroupChannelKeys(defSrc));
         this.defaultNames = new ArrayList<>(defSrc == null ? 0 : defSrc.size());
         if (defSrc != null) {

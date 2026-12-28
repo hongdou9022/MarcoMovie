@@ -97,13 +97,16 @@ public final class CompatChecks {
                         "{\"url\":\"https://media.test/movie.mp4\",\"UA\":\"source-agent\",\"header\":{\"Referer\":\"https://catalog.test/\"},\"subt\":[{\"url\":\"subtitle.vtt\",\"name\":\"中文\"}],\"drm\":{\"scheme\":\"widevine\",\"licenseUrl\":\"https://license.test/\"}}");
         Cms.Episode normalized = MediaOptions.episode(site, ep, response);
         Cms.Episode secondRoute = new Cms.Episode();
-        secondRoute.media.put("_lineHopCount", 1)
+        secondRoute
+                .media
+                .put("_lineHopCount", 1)
                 .put("_triedLines", new org.json.JSONArray().put("蓝光-2"))
                 .put("_al14LastSwitch", 123456L)
                 .put("_al14TransferAnchorMs", 47000)
                 .put("_al14OriginDurationMs", 8262185);
         Cms.Episode parsedRoute = MediaOptions.episode(site, secondRoute, response);
-        check(parsedRoute.media.getInt("_lineHopCount") == 1
+        check(
+                parsedRoute.media.getInt("_lineHopCount") == 1
                         && parsedRoute.media.getJSONArray("_triedLines").getString(0).equals("蓝光-2")
                         && parsedRoute.media.getLong("_al14LastSwitch") == 123456L
                         && parsedRoute.media.getInt("_al14TransferAnchorMs") == 47000
@@ -111,7 +114,9 @@ public final class CompatChecks {
                 "inline and fullscreen playback keep the same route budget and resume anchor after parsing");
         MediaOptions.carryLineState(null, secondRoute);
         Cms.Episode replay = MediaOptions.episode(site, secondRoute, parsedRoute.media);
-        check(!replay.media.has("_triedLines") && !replay.media.has("_lineHopCount")
+        check(
+                !replay.media.has("_triedLines")
+                        && !replay.media.has("_lineHopCount")
                         && !replay.media.has("_al14LastSwitch")
                         && !replay.media.has("_al14TransferAnchorMs")
                         && !replay.media.has("_al14OriginDurationMs"),
@@ -335,7 +340,8 @@ public final class CompatChecks {
         }
         List<WatchHistory.Entry> entries = WatchHistory.read(history);
         check(
-                entries.size() == 200 && entries.get(0).id.equals("id204")
+                entries.size() == 200
+                        && entries.get(0).id.equals("id204")
                         && entries.get(199).id.equals("id5"),
                 "mobile library retains the most recent 200 distinct entries");
         WatchHistory.Entry e = entries.get(12);
@@ -549,7 +555,8 @@ public final class CompatChecks {
             Path tempRoot = Files.createTempDirectory("mm-compat-modb-");
             try {
                 Path classesDir = Files.createDirectories(tempRoot.resolve("classes"));
-                // Compile against the built activity and source controller so API changes are checked.
+                // Compile against the built activity and source controller so API changes are
+                // checked.
                 Path aarClasses = tempRoot.resolve("wrapper-android-classes.jar");
                 try (ZipFile aar =
                         new ZipFile(

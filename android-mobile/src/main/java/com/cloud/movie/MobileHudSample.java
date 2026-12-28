@@ -16,12 +16,18 @@ import java.util.concurrent.TimeUnit;
 /** One fullscreen HUD read. The worker never owns a player, Activity or view. */
 final class MobileHudSample implements Runnable {
     // Leave room for a replacement while a previous system call is still returning.
-    private static final ThreadPoolExecutor IO = new ThreadPoolExecutor(
-            0, 1, 30L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), r -> {
-                Thread t = new Thread(r, "mobile-hud");
-                t.setDaemon(true);
-                return t;
-            });
+    private static final ThreadPoolExecutor IO =
+            new ThreadPoolExecutor(
+                    0,
+                    1,
+                    30L,
+                    TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(1),
+                    r -> {
+                        Thread t = new Thread(r, "mobile-hud");
+                        t.setDaemon(true);
+                        return t;
+                    });
 
     private final Context app;
     private final Handler ui;
@@ -55,8 +61,10 @@ final class MobileHudSample implements Runnable {
 
     boolean matches(MainActivity a, int visibleFields) {
         // Live tuning can change the source before it replaces the fullscreen player.
-        return page == a.generation && session == a.fullscreenPlaybackSession
-                && resolveSerial == a.playbackResolveSerial && fields == visibleFields;
+        return page == a.generation
+                && session == a.fullscreenPlaybackSession
+                && resolveSerial == a.playbackResolveSerial
+                && fields == visibleFields;
     }
 
     void cancel() {
@@ -65,7 +73,8 @@ final class MobileHudSample implements Runnable {
         IO.remove(this);
     }
 
-    @Override public void run() {
+    @Override
+    public void run() {
         if (cancelled) return;
         if ((fields & Prefs.HUD_NET_SPEED) != 0) {
             try {
@@ -88,20 +97,25 @@ final class MobileHudSample implements Runnable {
             }
             if (battery >= 0 && !cancelled) {
                 try {
-                    Intent intent = app.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    Intent intent =
+                            app.registerReceiver(
+                                    null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                     if (intent != null) {
                         int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                        charging = status == BatteryManager.BATTERY_STATUS_CHARGING
-                                || status == BatteryManager.BATTERY_STATUS_FULL;
+                        charging =
+                                status == BatteryManager.BATTERY_STATUS_CHARGING
+                                        || status == BatteryManager.BATTERY_STATUS_FULL;
                     }
                 } catch (RuntimeException | LinkageError ignored) {
                 }
             }
         }
-        if (!cancelled) ui.post(() -> {
-            MobilePlayerOverlay overlay = owner.get();
-            if (overlay != null) overlay.acceptHudSample(this);
-        });
+        if (!cancelled)
+            ui.post(
+                    () -> {
+                        MobilePlayerOverlay overlay = owner.get();
+                        if (overlay != null) overlay.acceptHudSample(this);
+                    });
     }
 
     // A visibility refresh or slow read can land just before the next 1 Hz pulse.
@@ -112,9 +126,13 @@ final class MobileHudSample implements Runnable {
     }
 
     String speedSince(MobileHudSample previous) {
-        if (previous == null || total != previous.total || previous.rx <= 0
-                || rx < previous.rx || timeMs <= previous.timeMs) return "";
+        if (previous == null
+                || total != previous.total
+                || previous.rx <= 0
+                || rx < previous.rx
+                || timeMs <= previous.timeMs) return "";
         long delta = rx - previous.rx;
-        return MobilePlayerOverlay.formatNetSpeed((long) (delta * 1000.0 / (timeMs - previous.timeMs)));
+        return MobilePlayerOverlay.formatNetSpeed(
+                (long) (delta * 1000.0 / (timeMs - previous.timeMs)));
     }
 }

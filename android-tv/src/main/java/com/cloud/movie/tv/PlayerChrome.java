@@ -358,15 +358,20 @@ final class PlayerChrome {
     }
 
     private CharSequence watchHeading(Cms.Video video, Cms.Episode episode) {
-        String base=WatchSpecs.clean(video==null ? "" : video.title);
-        String part=formatEpisodeTagOnly(video,episode);
+        String base = WatchSpecs.clean(video == null ? "" : video.title);
+        String part = formatEpisodeTagOnly(video, episode);
         if (part.isEmpty() || base.equalsIgnoreCase(part)) return base;
         if (base.isEmpty()) return part;
-        part=WatchSpecs.episode(part);
-        android.text.SpannableString value=new android.text.SpannableString(base+"  │  "+part);
-        value.setSpan(new android.text.style.RelativeSizeSpan(.78f),base.length(),value.length(),33);
-        value.setSpan(new android.text.style.ForegroundColorSpan(0x99d4dce6),
-                base.length(),base.length()+5,33);
+        part = WatchSpecs.episode(part);
+        android.text.SpannableString value =
+                new android.text.SpannableString(base + "  │  " + part);
+        value.setSpan(
+                new android.text.style.RelativeSizeSpan(.78f), base.length(), value.length(), 33);
+        value.setSpan(
+                new android.text.style.ForegroundColorSpan(0x99d4dce6),
+                base.length(),
+                base.length() + 5,
+                33);
         return value;
     }
 
@@ -377,9 +382,9 @@ final class PlayerChrome {
     }
 
     private TextView watchTime(String tag) {
-        TextView time=a.text("00:00",15,0xfff4f7fb);
-        time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,modernUnit(a)*15f);
-        time.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        TextView time = a.text("00:00", 15, 0xfff4f7fb);
+        time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, modernUnit(a) * 15f);
+        time.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         time.setFontFeatureSettings("tnum");
         time.setIncludeFontPadding(false);
         time.setSingleLine(true);
@@ -389,29 +394,36 @@ final class PlayerChrome {
     }
 
     private void splitWatchClock() {
-        TextView elapsed=watchTime("watch-elapsed");
-        TextView duration=watchTime("watch-duration");
-        elapsed.setPadding(0,0,vp(a,10),0);
-        duration.setPadding(vp(a,10),0,0,0);
-        modernProgressRow.addView(elapsed,0,new LinearLayout.LayoutParams(-2,-2));
-        modernProgressRow.addView(duration,new LinearLayout.LayoutParams(-2,-2));
+        TextView elapsed = watchTime("watch-elapsed");
+        TextView duration = watchTime("watch-duration");
+        elapsed.setPadding(0, 0, vp(a, 10), 0);
+        duration.setPadding(vp(a, 10), 0, 0, 0);
+        modernProgressRow.addView(elapsed, 0, new LinearLayout.LayoutParams(-2, -2));
+        modernProgressRow.addView(duration, new LinearLayout.LayoutParams(-2, -2));
         a.playClock.setVisibility(View.GONE);
-        android.text.TextWatcher observer=new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
-            @Override public void afterTextChanged(android.text.Editable text) {}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count) {
-                if (s==null) return;
-                String text=s.toString();
-                int slash=text.indexOf('/');
-                if (slash<0) return;
-                String position=text.substring(0,slash).trim();
-                String total=text.substring(slash+1).trim();
-                if (!position.contentEquals(elapsed.getText())) elapsed.setText(position);
-                if (!total.contentEquals(duration.getText())) duration.setText(total);
-            }
-        };
+        android.text.TextWatcher observer =
+                new android.text.TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
+
+                    @Override
+                    public void afterTextChanged(android.text.Editable text) {}
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {
+                        if (s == null) return;
+                        String text = s.toString();
+                        int slash = text.indexOf('/');
+                        if (slash < 0) return;
+                        String position = text.substring(0, slash).trim();
+                        String total = text.substring(slash + 1).trim();
+                        if (!position.contentEquals(elapsed.getText())) elapsed.setText(position);
+                        if (!total.contentEquals(duration.getText())) duration.setText(total);
+                    }
+                };
         a.playClock.addTextChangedListener(observer);
-        observer.onTextChanged(a.playClock.getText(),0,0,0);
+        observer.onTextChanged(a.playClock.getText(), 0, 0, 0);
     }
 
     private String formatCardTitle(Cms.Video video, Cms.Episode episode) {
@@ -833,7 +845,7 @@ final class PlayerChrome {
             UiCompat.setShadowLayer(titleView, u * 3.2f, 0, u * 1.2f, 0xba000000);
             if (modernTv) {
                 if (live) titleView.setVisibility(View.GONE);
-                else titleView.setText(watchHeading(video,episode));
+                else titleView.setText(watchHeading(video, episode));
             }
         } else {
             titleView.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
@@ -922,9 +934,9 @@ final class PlayerChrome {
         if (modernTv && !live) {
             episodeLabel.setText(line);
             episodeLabel.setTextColor(0xffd2dbe6);
-            episodeLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,u*13f);
+            episodeLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, u * 13f);
             episodeLabel.setIncludeFontPadding(false);
-            UiCompat.setShadowLayer(episodeLabel,u*3,0,u,0xaa000000);
+            UiCompat.setShadowLayer(episodeLabel, u * 3, 0, u, 0xaa000000);
         } else if (a.isTvDevice()) episodeLabel.setVisibility(View.GONE);
         heading.addView(episodeLabel);
         a.playStatus = a.text("正在加载所选剧集…", 12, MainActivity.MUTED);
@@ -938,7 +950,10 @@ final class PlayerChrome {
         heading.addView(a.playStatus);
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         int width = a.windowWidth();
-        int initialCardW = Math.max(vp(a, 280), Math.min(vp(a, 890), Math.round(width * (isLiveStream ? .88f : .927f))));
+        int initialCardW =
+                Math.max(
+                        vp(a, 280),
+                        Math.min(vp(a, 890), Math.round(width * (isLiveStream ? .88f : .927f))));
         int sideMargin =
                 a.isPortrait()
                         ? a.dp(20)
@@ -1008,7 +1023,8 @@ final class PlayerChrome {
                 modernEpisodeLabel = a.text("", 12.5f, 0xe6eef3fc);
                 modernEpisodeLabel.setTag("player-modern-episode");
                 modernEpisodeLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, u * 12.5f);
-                modernEpisodeLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                modernEpisodeLabel.setTypeface(
+                        Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 modernEpisodeLabel.setIncludeFontPadding(false);
                 modernEpisodeLabel.setSingleLine(false);
                 modernEpisodeLabel.setMaxLines(2);
@@ -1364,7 +1380,8 @@ final class PlayerChrome {
                 new NetworkSpeedMonitor(
                         a,
                         (bps, formatted) -> {
-                            if (loadingSpeedText != null && !formatted.contentEquals(loadingSpeedText.getText())) {
+                            if (loadingSpeedText != null
+                                    && !formatted.contentEquals(loadingSpeedText.getText())) {
                                 loadingSpeedText.setText(formatted);
                             }
                         });
@@ -2118,8 +2135,8 @@ final class PlayerChrome {
         boolean ultraShort = !a.isTvDevice() && height < a.dp(325);
         episodeLabel.setTextSize(compact ? 12f : 13.5f);
         if (modernTv && !isLiveStream) {
-            episodeLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,modernUnit(a)*13f);
-            episodeLabel.setVisibility(episodeLabel.length()==0 ? View.GONE : View.VISIBLE);
+            episodeLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, modernUnit(a) * 13f);
+            episodeLabel.setVisibility(episodeLabel.length() == 0 ? View.GONE : View.VISIBLE);
         } else episodeLabel.setVisibility(a.isTvDevice() || ultraShort ? View.GONE : View.VISIBLE);
         if (a.playStatus != null) {
             boolean showStatusOnCompact = !a.prepared && !loading;
@@ -2171,7 +2188,11 @@ final class PlayerChrome {
                 seekHint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, u * 11.0f);
             }
             dock.setPadding(vp(a, 4), vp(a, 6), vp(a, 4), vp(a, 4));
-            int cardWidth = Math.max(vp(a, 280), Math.min(vp(a, 890), Math.round(width * (isLiveStream ? .88f : .927f))));
+            int cardWidth =
+                    Math.max(
+                            vp(a, 280),
+                            Math.min(
+                                    vp(a, 890), Math.round(width * (isLiveStream ? .88f : .927f))));
             place(
                     dock,
                     cardWidth,
@@ -2182,7 +2203,15 @@ final class PlayerChrome {
                     0,
                     vp(a, 22));
             int side = Math.max(vp(a, 24), (width - cardWidth) / 2);
-            place(heading, -1, -2, Gravity.TOP, side+vp(a,4), Math.min(vp(a, 28), height / 8), side+vp(a,4), 0);
+            place(
+                    heading,
+                    -1,
+                    -2,
+                    Gravity.TOP,
+                    side + vp(a, 4),
+                    Math.min(vp(a, 28), height / 8),
+                    side + vp(a, 4),
+                    0);
         } else if (a.isTvDevice()) {
             float u = modernUnit(a);
             if (wallClock != null) {
@@ -2642,8 +2671,12 @@ final class PlayerChrome {
         }
         // A TV rebuffer changes the spinner and playback status, not the clock, tracks or timeline.
         // Render immediately so even a short buffer, recovery or exit leaves no queued UI work.
-        if (a.isTvDevice() && !isLiveStream && a.prepared
-                && !loading && !waitingForFirstFrame && !terminalError) {
+        if (a.isTvDevice()
+                && !isLiveStream
+                && a.prepared
+                && !loading
+                && !waitingForFirstFrame
+                && !terminalError) {
             if (a.playbackControls != null) a.playbackControls.syncSkipCountdownLifecycle();
             boolean showSpinner = syncLoadingIndicator();
             if (a.controlsVisible || buffering) syncPlaybackStatus(showSpinner);
@@ -2726,7 +2759,7 @@ final class PlayerChrome {
             style1ResolutionSubline.setVisibility(View.GONE);
         }
         if (modernTv && !isLiveStream) {
-            titleView.setText(watchHeading(chromeVideo,episode));
+            titleView.setText(watchHeading(chromeVideo, episode));
             setWatchInfo(lineName);
         } else episodeLabel.setText(epName + (lineName.isEmpty() ? "" : "  ·  " + lineName));
         if (a.isTvDevice() && !modernTv && titleView != null) {
@@ -3083,8 +3116,14 @@ final class PlayerChrome {
         }
         if (loadingSpeedMonitor != null) {
             if (showSpinner) {
-                boolean rebuffer = a.isTvDevice() && !isLiveStream && a.prepared && buffering
-                        && !loading && !waitingForFirstFrame && a.player != null;
+                boolean rebuffer =
+                        a.isTvDevice()
+                                && !isLiveStream
+                                && a.prepared
+                                && buffering
+                                && !loading
+                                && !waitingForFirstFrame
+                                && a.player != null;
                 loadingSpeedMonitor.start(!rebuffer || a.player.needsRebufferUidBaseline());
             } else {
                 loadingSpeedMonitor.stop();
@@ -3154,7 +3193,8 @@ final class PlayerChrome {
     }
 
     private void syncPlaybackStatus(boolean showSpinner) {
-        boolean hideStatus = modernTv && !isLiveStream && a.prepared && !terminalError && a.controlsVisible;
+        boolean hideStatus =
+                modernTv && !isLiveStream && a.prepared && !terminalError && a.controlsVisible;
         if (a.playStatus != null) {
             if (a.isTvDevice()) {
                 a.playStatus.setVisibility(

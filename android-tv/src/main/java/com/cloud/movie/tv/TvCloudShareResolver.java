@@ -543,8 +543,14 @@ final class TvCloudShareResolver {
         return resolveQuarkSharePlayerJson(context, config, site, spec, grantedCookie, flag, null);
     }
 
-    static String resolveQuarkSharePlayerJson(Context context, Cms.Config config, Cms.Site site,
-            QuarkShareSpec spec, String grantedCookie, String flag, AccessGuard website)
+    static String resolveQuarkSharePlayerJson(
+            Context context,
+            Cms.Config config,
+            Cms.Site site,
+            QuarkShareSpec spec,
+            String grantedCookie,
+            String flag,
+            AccessGuard website)
             throws IOException, JSONException {
         if (context == null
                 || spec == null
@@ -557,8 +563,15 @@ final class TvCloudShareResolver {
         }
         final Context app = context.getApplicationContext();
         final String granted = grantedCookie.trim();
-        final AccessGuard guard = leaseGuard(website != null ? website :
-                () -> granted.equals(NetdiskCookieSync.approvedCredentials(app, config, site).get("quark")));
+        final AccessGuard guard =
+                leaseGuard(
+                        website != null
+                                ? website
+                                : () ->
+                                        granted.equals(
+                                                NetdiskCookieSync.approvedCredentials(
+                                                                app, config, site)
+                                                        .get("quark")));
         if (!guard.isCurrent()) return null;
 
         Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(granted));
@@ -805,11 +818,18 @@ final class TvCloudShareResolver {
             String grantedCookie,
             String grantedUcTvToken)
             throws IOException, JSONException {
-        return resolveUcSharePlayerJson(context, config, site, rawId, grantedCookie, grantedUcTvToken, null);
+        return resolveUcSharePlayerJson(
+                context, config, site, rawId, grantedCookie, grantedUcTvToken, null);
     }
 
-    static String resolveUcSharePlayerJson(Context context, Cms.Config config, Cms.Site site,
-            String rawId, String grantedCookie, String grantedUcTvToken, AccessGuard website)
+    static String resolveUcSharePlayerJson(
+            Context context,
+            Cms.Config config,
+            Cms.Site site,
+            String rawId,
+            String grantedCookie,
+            String grantedUcTvToken,
+            AccessGuard website)
             throws IOException, JSONException {
         if (context == null
                 || rawId == null
@@ -822,12 +842,26 @@ final class TvCloudShareResolver {
         final Context app = context.getApplicationContext();
         final String granted = grantedCookie.trim();
         final String grantedTv = grantedUcTvToken == null ? "" : grantedUcTvToken.trim();
-        final AccessGuard guard = leaseGuard(website != null ? website :
-                () -> granted.equals(NetdiskCookieSync.approvedCredentials(app, config, site).get("uc")));
-        final AccessGuard tvGuard = website != null ? guard : leaseGuard(() -> {
-            Map<String, String> approvedNow = NetdiskCookieSync.approvedCredentials(app, config, site);
-            return granted.equals(approvedNow.get("uc")) && grantedTv.equals(approvedNow.get("uc_tv"));
-        });
+        final AccessGuard guard =
+                leaseGuard(
+                        website != null
+                                ? website
+                                : () ->
+                                        granted.equals(
+                                                NetdiskCookieSync.approvedCredentials(
+                                                                app, config, site)
+                                                        .get("uc")));
+        final AccessGuard tvGuard =
+                website != null
+                        ? guard
+                        : leaseGuard(
+                                () -> {
+                                    Map<String, String> approvedNow =
+                                            NetdiskCookieSync.approvedCredentials(
+                                                    app, config, site);
+                                    return granted.equals(approvedNow.get("uc"))
+                                            && grantedTv.equals(approvedNow.get("uc_tv"));
+                                });
         if (!guard.isCurrent()) return null;
 
         String fid = "";
@@ -906,7 +940,8 @@ final class TvCloudShareResolver {
                                 expectedSize,
                                 cookies,
                                 grantedTv,
-                                tvGuard, website != null);
+                                tvGuard,
+                                website != null);
                 if (tvResolved != null && !tvResolved.isEmpty()) {
                     return tvResolved;
                 }
@@ -1651,7 +1686,8 @@ final class TvCloudShareResolver {
             String upstreamUrl,
             Map<String, String> mediaHeaders,
             String cookieDomainSuffix,
-            AccessGuard guard) throws IOException {
+            AccessGuard guard)
+            throws IOException {
         // Access checks may lock the account. Never call them while holding the lease lock.
         long generation = leaseGeneration;
         if (guard != null && !guard.isCurrent()) throw new IOException("网盘播放授权已变更");
@@ -1822,8 +1858,7 @@ final class TvCloudShareResolver {
         return false;
     }
 
-    private static void checkQuarkShareInvalid(HttpRes response)
-            throws CloudShareInvalidException {
+    private static void checkQuarkShareInvalid(HttpRes response) throws CloudShareInvalidException {
         if (response == null) return;
         JSONObject json = parseJsonSafe(response.body);
         int status = json != null ? json.optInt("status", 200) : 200;
@@ -2399,7 +2434,8 @@ final class TvCloudShareResolver {
             long expectedSize,
             Map<String, String> cookies,
             String grantedUcTvToken,
-            AccessGuard tvGuard, boolean website)
+            AccessGuard tvGuard,
+            boolean website)
             throws IOException, JSONException {
         String tempDirFid = ensureUcTempFolder(cookies, tvGuard);
         if (tempDirFid.isEmpty() || !tvGuard.isCurrent()) {
@@ -2449,7 +2485,8 @@ final class TvCloudShareResolver {
         List<String> pairs = new ArrayList<>();
 
         Map<String, TvUcTvOpenApi.TokenBundle> scoped = website ? new java.util.HashMap<>() : null;
-        JSONObject dlPayload = TvUcTvOpenApi.requestTvFile("download", ownedFid, grantedUcTvToken, scoped);
+        JSONObject dlPayload =
+                TvUcTvOpenApi.requestTvFile("download", ownedFid, grantedUcTvToken, scoped);
         String dlUrl = normalizeHttpsUrl(TvUcTvOpenApi.extractDownloadUrl(dlPayload, expectedSize));
 
         JSONObject streamPayload =
@@ -2749,23 +2786,39 @@ final class TvCloudShareResolver {
     // transfer path, which can create or clean a temporary folder in the user's account.
     static final int PERSONAL_PAGE_SIZE = 50;
 
-    static JSONObject listPersonalFolder(String drive, String cookie, String parent, int page,
-            AccessGuard guard) throws IOException {
+    static JSONObject listPersonalFolder(
+            String drive, String cookie, String parent, int page, AccessGuard guard)
+            throws IOException {
         if (page < 1 || parent == null || parent.isEmpty()) throw new IOException("网盘目录无效");
         Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(cookie));
-        return personalRequest(drive, cookies,
-                "sort", "&pdir_fid=" + urlEncode(parent) + "&_page=" + page
-                        + "&_size=" + PERSONAL_PAGE_SIZE
+        return personalRequest(
+                drive,
+                cookies,
+                "sort",
+                "&pdir_fid="
+                        + urlEncode(parent)
+                        + "&_page="
+                        + page
+                        + "&_size="
+                        + PERSONAL_PAGE_SIZE
                         + "&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc",
-                null, guard);
+                null,
+                guard);
     }
 
-    static String playPersonalFile(String drive, String cookie, String fid, long expectedSize,
-            AccessGuard guard) throws IOException, JSONException {
+    static String playPersonalFile(
+            String drive, String cookie, String fid, long expectedSize, AccessGuard guard)
+            throws IOException, JSONException {
         if (fid == null || fid.isEmpty()) throw new IOException("网盘文件无效");
         Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(cookie));
-        JSONObject response = personalRequest(drive, cookies, "download", "",
-                new JSONObject().put("fids", new JSONArray().put(fid)).toString(), guard);
+        JSONObject response =
+                personalRequest(
+                        drive,
+                        cookies,
+                        "download",
+                        "",
+                        new JSONObject().put("fids", new JSONArray().put(fid)).toString(),
+                        guard);
         JSONArray files = response.optJSONArray("data");
         JSONObject file = files != null && files.length() == 1 ? files.optJSONObject(0) : null;
         if (file == null || (!file.isNull("fid") && !fid.equals(file.optString("fid"))))
@@ -2784,21 +2837,40 @@ final class TvCloudShareResolver {
         return registerLease(url, headers, ".uc.cn", guard);
     }
 
-    private static JSONObject personalRequest(String drive, Map<String, String> cookies,
-            String operation, String query, String body, AccessGuard guard) throws IOException {
+    private static JSONObject personalRequest(
+            String drive,
+            Map<String, String> cookies,
+            String operation,
+            String query,
+            String body,
+            AccessGuard guard)
+            throws IOException {
         boolean quark = "quark".equals(drive);
         if ((!quark && !"uc".equals(drive)) || cookies.isEmpty() || !guard.isCurrent())
             throw new IOException("网盘配置不可用");
-        String url = (quark ? QUARK_DRIVE_BASE : UC_API_BASE) + "/1/clouddrive/file/"
-                + operation + (quark ? "?pr=ucpro&fr=pc" : "?pr=UCBrowser&fr=pc") + query;
-        HttpRes res = httpRequest(body == null ? "GET" : "POST", url,
-                quark ? quarkCookieHeaders(cookies, body != null) : ucHeaders(cookies, body != null),
-                body, cookies, false);
+        String url =
+                (quark ? QUARK_DRIVE_BASE : UC_API_BASE)
+                        + "/1/clouddrive/file/"
+                        + operation
+                        + (quark ? "?pr=ucpro&fr=pc" : "?pr=UCBrowser&fr=pc")
+                        + query;
+        HttpRes res =
+                httpRequest(
+                        body == null ? "GET" : "POST",
+                        url,
+                        quark
+                                ? quarkCookieHeaders(cookies, body != null)
+                                : ucHeaders(cookies, body != null),
+                        body,
+                        cookies,
+                        false);
         if (!guard.isCurrent()) throw new IOException("网盘配置已变更");
         if (quark) checkQuarkAuthFailure(res);
         else checkUcAuthFailure(res);
         JSONObject json = parseJsonSafe(res.body);
-        if (res.code != 200 || json == null || json.optInt("status", 200) != 200
+        if (res.code != 200
+                || json == null
+                || json.optInt("status", 200) != 200
                 || json.optInt("code") != 0) throw new IOException("网盘请求失败");
         return json;
     }
@@ -2856,8 +2928,13 @@ final class TvCloudShareResolver {
     }
 
     private static HttpRes httpRequest(
-            String method, String urlStr, Map<String, String> headers, String jsonBody,
-            Map<String, String> cookieJar, boolean followRedirects) throws IOException {
+            String method,
+            String urlStr,
+            Map<String, String> headers,
+            String jsonBody,
+            Map<String, String> cookieJar,
+            boolean followRedirects)
+            throws IOException {
         HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(urlStr));
         try {
             RequestScope.attach(conn);

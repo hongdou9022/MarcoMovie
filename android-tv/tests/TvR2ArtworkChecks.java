@@ -724,7 +724,8 @@ public final class TvR2ArtworkChecks {
                                 }));
             }
             check(
-                    readyLatch.await(3, TimeUnit.SECONDS) && factoryEntered.await(3, TimeUnit.SECONDS),
+                    readyLatch.await(3, TimeUnit.SECONDS)
+                            && factoryEntered.await(3, TimeUnit.SECONDS),
                     "SingleFlight 6 callers aligned and factory started");
             check(
                     awaitFlightWaiters(callerThreads, 5),

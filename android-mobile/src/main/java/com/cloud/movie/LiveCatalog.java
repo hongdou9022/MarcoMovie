@@ -35,6 +35,7 @@ public final class LiveCatalog {
         public String selectionKey() {
             return websiteKey.isEmpty() ? (url == null ? "" : url) : websiteKey;
         }
+
         public int timeoutMs = 15000;
         public Object inline;
         public Cms.Site plugin;
@@ -166,8 +167,10 @@ public final class LiveCatalog {
                         .nextValue();
         Object value = root instanceof JSONObject ? ((JSONObject) root).opt("lives") : root;
         if (value == null || value == JSONObject.NULL) return Collections.emptyList();
-        String rootGuide = root instanceof JSONObject && ((JSONObject) root).has("lives")
-                ? guideSpec(attributes((JSONObject) root), origin) : "";
+        String rootGuide =
+                root instanceof JSONObject && ((JSONObject) root).has("lives")
+                        ? guideSpec(attributes((JSONObject) root), origin)
+                        : "";
         JSONArray list =
                 value instanceof JSONArray ? (JSONArray) value : new JSONArray().put(value);
         List<Source> out = new ArrayList<>();
@@ -289,7 +292,10 @@ public final class LiveCatalog {
     // "epg" is a programme title and is never passed to this catalogue-only helper.
     static String guideSpec(Map<String, String> options, String origin) {
         Set<String> urls = new LinkedHashSet<>();
-        for (String key : new String[] {"x-tvg-url", "url-tvg", "tvg-url", "epg", "epg-url", "epg_url", "tvg-epg"}) {
+        for (String key :
+                new String[] {
+                    "x-tvg-url", "url-tvg", "tvg-url", "epg", "epg-url", "epg_url", "tvg-epg"
+                }) {
             for (Map.Entry<String, String> entry : options.entrySet()) {
                 if (!key.equalsIgnoreCase(entry.getKey()) || entry.getValue() == null) continue;
                 for (String url : entry.getValue().split("(?i),\\s*(?=https?://|\\.{0,2}/)|\\s+")) {
@@ -339,7 +345,9 @@ public final class LiveCatalog {
 
         static boolean enabled() {
             try {
-                return CHECK != null && PRINT != null && Boolean.TRUE.equals(CHECK.invoke(null, TAG, 3));
+                return CHECK != null
+                        && PRINT != null
+                        && Boolean.TRUE.equals(CHECK.invoke(null, TAG, 3));
             } catch (ReflectiveOperationException unavailable) {
                 return false;
             }
@@ -353,15 +361,52 @@ public final class LiveCatalog {
             }
         }
 
-        enum GuideState { UNCONFIGURED, UNSUPPORTED, REQUEST, CACHE, EMPTY, INVALID_ROWS,
-            OUTSIDE_WINDOW, PARSED, UNMATCHED, NO_CURRENT, CURRENT, FAILED, COOLDOWN,
-            PARTIAL, REFUSED, FORMAT }
+        enum GuideState {
+            UNCONFIGURED,
+            UNSUPPORTED,
+            REQUEST,
+            CACHE,
+            EMPTY,
+            INVALID_ROWS,
+            OUTSIDE_WINDOW,
+            PARSED,
+            UNMATCHED,
+            NO_CURRENT,
+            CURRENT,
+            FAILED,
+            COOLDOWN,
+            PARTIAL,
+            REFUSED,
+            FORMAT
+        }
 
-        static void guide(GuideState state, int mirrors, int rows, int kept, int channels,
-                int checked, int matched, int current) {
-            if (enabled()) print("kind=EPG state=" + state + " mirrors=" + mirrors
-                    + " rows=" + rows + " kept=" + kept + " channels=" + channels
-                    + " checked=" + checked + " matched=" + matched + " current=" + current);
+        static void guide(
+                GuideState state,
+                int mirrors,
+                int rows,
+                int kept,
+                int channels,
+                int checked,
+                int matched,
+                int current) {
+            if (enabled())
+                print(
+                        "kind=EPG state="
+                                + state
+                                + " mirrors="
+                                + mirrors
+                                + " rows="
+                                + rows
+                                + " kept="
+                                + kept
+                                + " channels="
+                                + channels
+                                + " checked="
+                                + checked
+                                + " matched="
+                                + matched
+                                + " current="
+                                + current);
         }
 
         static void fallback(int channels) {
@@ -370,14 +415,40 @@ public final class LiveCatalog {
     }
 
     static final class StatusEof extends IOException {
-        StatusEof(IOException cause) { super("未收到直播源响应", cause); }
+        StatusEof(IOException cause) {
+            super("未收到直播源响应", cause);
+        }
     }
 
     static final class Transfer {
-        enum Stage { STATUS, HTTP, REDIRECT, RANGE, LENGTH, BODY, HTTP_GZIP, FILE_GZIP,
-            CHARSET, FORMAT, COMPLETE }
-        enum Fault { NONE, TLS, DNS, CONNECT, TIMEOUT, CANCELLED, EOF, SOCKET, PROTOCOL,
-            COMPRESSION, INVALID, IO }
+        enum Stage {
+            STATUS,
+            HTTP,
+            REDIRECT,
+            RANGE,
+            LENGTH,
+            BODY,
+            HTTP_GZIP,
+            FILE_GZIP,
+            CHARSET,
+            FORMAT,
+            COMPLETE
+        }
+
+        enum Fault {
+            NONE,
+            TLS,
+            DNS,
+            CONNECT,
+            TIMEOUT,
+            CANCELLED,
+            EOF,
+            SOCKET,
+            PROTOCOL,
+            COMPRESSION,
+            INVALID,
+            IO
+        }
 
         final boolean epg;
         final long started = System.nanoTime();
@@ -395,15 +466,22 @@ public final class LiveCatalog {
         // A socket timeout limits a single read. A peer can keep a request alive by
         // dribbling bytes. Close only this attempt at the shared absolute deadline.
         private static final java.util.concurrent.ScheduledThreadPoolExecutor TIMER =
-                new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
-                    Thread thread = new Thread(r, "live-http-deadline");
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        static { TIMER.setRemoveOnCancelPolicy(true); }
+                new java.util.concurrent.ScheduledThreadPoolExecutor(
+                        1,
+                        r -> {
+                            Thread thread = new Thread(r, "live-http-deadline");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+
+        static {
+            TIMER.setRemoveOnCancelPolicy(true);
+        }
 
         java.util.concurrent.Future<?> watch(HttpURLConnection connection) {
-            return TIMER.schedule(connection::disconnect, deadline - System.nanoTime(),
+            return TIMER.schedule(
+                    connection::disconnect,
+                    deadline - System.nanoTime(),
                     java.util.concurrent.TimeUnit.NANOSECONDS);
         }
 
@@ -424,7 +502,8 @@ public final class LiveCatalog {
                 if (error instanceof SocketTimeoutException) return Fault.TIMEOUT;
                 if (error instanceof InterruptedIOException) return Fault.CANCELLED;
                 if (error instanceof java.util.zip.ZipException) return Fault.COMPRESSION;
-                if (error instanceof JSONException || error instanceof java.nio.charset.CharacterCodingException)
+                if (error instanceof JSONException
+                        || error instanceof java.nio.charset.CharacterCodingException)
                     return Fault.INVALID;
                 if (earlyEof(error)) return Fault.EOF;
                 if (error instanceof ProtocolException) result = Fault.PROTOCOL;
@@ -441,12 +520,35 @@ public final class LiveCatalog {
 
         void report(Throwable error) {
             if (!Trace.enabled()) return;
-            Trace.print("kind=" + (epg ? "XMLTV" : "LIST") + " stage=" + stage
-                    + " reason=" + fault(error) + " status=" + status + " retry=" + retry
-                    + " hop=" + hop + " bytes=" + bytes + " expected=" + expected
-                    + " chunked=" + chunked + " decoded=" + decoded + " layers=" + layers
-                    + " channels=" + channels + " wrapped=" + (error != null && error.getCause() != null)
-                    + " ms=" + (System.nanoTime() - started) / 1000000L);
+            Trace.print(
+                    "kind="
+                            + (epg ? "XMLTV" : "LIST")
+                            + " stage="
+                            + stage
+                            + " reason="
+                            + fault(error)
+                            + " status="
+                            + status
+                            + " retry="
+                            + retry
+                            + " hop="
+                            + hop
+                            + " bytes="
+                            + bytes
+                            + " expected="
+                            + expected
+                            + " chunked="
+                            + chunked
+                            + " decoded="
+                            + decoded
+                            + " layers="
+                            + layers
+                            + " channels="
+                            + channels
+                            + " wrapped="
+                            + (error != null && error.getCause() != null)
+                            + " ms="
+                            + (System.nanoTime() - started) / 1000000L);
         }
 
         byte[] read(HttpURLConnection connection, int limit) throws IOException {
@@ -519,8 +621,11 @@ public final class LiveCatalog {
                     ProxyAddress.requestHeaders(next.toString(), requestHeaders).entrySet()) {
                 String key = h.getKey();
                 if ("Accept-Encoding".equalsIgnoreCase(key)) continue;
-                if (retried && ("Range".equalsIgnoreCase(key) || "If-Range".equalsIgnoreCase(key)
-                        || "Connection".equalsIgnoreCase(key) || "Cache-Control".equalsIgnoreCase(key))) continue;
+                if (retried
+                        && ("Range".equalsIgnoreCase(key)
+                                || "If-Range".equalsIgnoreCase(key)
+                                || "Connection".equalsIgnoreCase(key)
+                                || "Cache-Control".equalsIgnoreCase(key))) continue;
                 connection.setRequestProperty(key, h.getValue());
             }
             connection.setRequestProperty("Accept-Encoding", retried ? "identity" : "gzip");
@@ -568,7 +673,9 @@ public final class LiveCatalog {
                 String mime = connection.getContentType();
                 byte[] bytes = tx.read(connection, MAX_BYTES);
                 String encoding = connection.getContentEncoding();
-                if (encoding != null && !encoding.trim().isEmpty() && !"identity".equalsIgnoreCase(encoding)) {
+                if (encoding != null
+                        && !encoding.trim().isEmpty()
+                        && !"identity".equalsIgnoreCase(encoding)) {
                     tx.stage = Transfer.Stage.HTTP_GZIP;
                     if (!"gzip".equalsIgnoreCase(encoding) && !"x-gzip".equalsIgnoreCase(encoding))
                         throw new java.util.zip.ZipException("直播列表压缩格式不受支持");
@@ -583,7 +690,8 @@ public final class LiveCatalog {
                 String text;
                 try {
                     text = decodePayloadBytes(bytes, explicitCharset, tx);
-                } catch (java.nio.charset.UnsupportedCharsetException | java.nio.charset.IllegalCharsetNameException e) {
+                } catch (java.nio.charset.UnsupportedCharsetException
+                        | java.nio.charset.IllegalCharsetNameException e) {
                     throw new IOException("直播列表字符编码不受支持", e);
                 }
                 tx.stage = Transfer.Stage.FORMAT;
@@ -599,15 +707,19 @@ public final class LiveCatalog {
                 if (!(failure instanceof IOException)) throw failure;
                 Transfer.Fault fault = Transfer.fault(failure);
                 boolean beforeStatus = tx.stage == Transfer.Stage.STATUS;
-                boolean proxyFallback = beforeStatus && canFallbackDirect
-                        && (fault == Transfer.Fault.CONNECT || fault == Transfer.Fault.TIMEOUT);
+                boolean proxyFallback =
+                        beforeStatus
+                                && canFallbackDirect
+                                && (fault == Transfer.Fault.CONNECT
+                                        || fault == Transfer.Fault.TIMEOUT);
                 if (deadline <= System.nanoTime()) {
                     SocketTimeoutException timeout = new SocketTimeoutException("直播列表请求超时");
                     timeout.initCause(failure);
                     throw timeout;
                 }
                 if (!proxyFallback && (retried || !tx.recoverable(fault))) {
-                    if (beforeStatus && (fault == Transfer.Fault.EOF || fault == Transfer.Fault.SOCKET))
+                    if (beforeStatus
+                            && (fault == Transfer.Fault.EOF || fault == Transfer.Fault.SOCKET))
                         throw new StatusEof((IOException) failure);
                     throw failure;
                 }
@@ -692,7 +804,9 @@ public final class LiveCatalog {
                                 && bytes[3] == '8');
         if (imageCarrier) return Cms.document(bytes);
         if (utf16Bom) explicitCharset = "UTF-16";
-        if (bytes.length >= 3 && (bytes[0] & 255) == 239 && (bytes[1] & 255) == 187
+        if (bytes.length >= 3
+                && (bytes[0] & 255) == 239
+                && (bytes[1] & 255) == 187
                 && (bytes[2] & 255) == 191) explicitCharset = "UTF-8";
         if (explicitCharset != null && !explicitCharset.trim().isEmpty())
             return decodeList(bytes, explicitCharset.trim());
@@ -704,7 +818,10 @@ public final class LiveCatalog {
     }
 
     private static String decodeList(byte[] bytes, String charset) throws IOException {
-        return Charset.forName(charset).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        return Charset.forName(charset)
+                .newDecoder()
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString();
     }
 
     public static Catalog parse(String text, String origin, Map<String, String> inheritedHeaders)
@@ -1078,7 +1195,8 @@ public final class LiveCatalog {
         if (catalog == null) return "";
         try {
             int cap = Math.max(1, Math.min(MAX_CHANNELS, maxChannels));
-            if (catalog.missingSources > 0 || catalog.channelCount() > cap) return ""; // Never persist a bounded prefix.
+            if (catalog.missingSources > 0 || catalog.channelCount() > cap)
+                return ""; // Never persist a bounded prefix.
             JSONObject root = new JSONObject();
             root.put("v", 1);
             root.put("lineReplay", true);
@@ -1213,7 +1331,8 @@ public final class LiveCatalog {
                         Iterator<String> keys = ch.options.keySet().iterator();
                         while (keys.hasNext()) {
                             String key = keys.next();
-                            if ("catchup".equalsIgnoreCase(key) || "catchup-source".equalsIgnoreCase(key)
+                            if ("catchup".equalsIgnoreCase(key)
+                                    || "catchup-source".equalsIgnoreCase(key)
                                     || "catchup-days".equalsIgnoreCase(key)) keys.remove();
                         }
                     }

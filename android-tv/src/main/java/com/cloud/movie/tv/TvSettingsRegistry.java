@@ -53,25 +53,63 @@ final class TvSettingsRegistry {
         }
     }
 
-    static final List<CategorySpec> CATEGORIES = Collections.unmodifiableList(Arrays.asList(
-            new CategorySpec(IDX_ACCOUNT, CAT_ACCOUNT, "账号与设备", "settings-account",
-                    "管理网站账号、线路和登录设备。"),
-            new CategorySpec(IDX_PLAYBACK, CAT_PLAYBACK, "播放设置", "settings-playback",
-                    "查看线路评分，设置续播、音画、解码与缓冲。"),
-            new CategorySpec(IDX_SUBTITLE_DANMU, CAT_SUBTITLE_DANMU, "字幕与弹幕",
-                    "settings-subtitle-danmu", "管理字幕样式、音轨和弹幕偏好。"),
-            new CategorySpec(IDX_APPEARANCE_REMOTE, CAT_APPEARANCE_REMOTE, "外观与遥控",
-                    "settings-appearance", "设置手机遥控、焦点音效、首页外观和播放提示。"),
-            new CategorySpec(IDX_HOME_TABS, CAT_HOME_TABS, "首页页签", "settings-home-tabs",
-                    "按确定键切换显示。首页和设置始终保留，顶部与左侧导航共用此设置。"),
-            new CategorySpec(IDX_SOURCES, CAT_SOURCES, "搜索与直播", "settings-sources",
-                    "管理直播节目单、搜索和来源扩展。"),
-            new CategorySpec(IDX_MEDIA, CAT_MEDIA, "媒体库与刮削", "settings-media",
-                    "管理本机媒体服务，查看网站下发的影视资料配置。"),
-            new CategorySpec(IDX_LAN, CAT_LAN, "局域网", "settings-lan",
-                    "按需启用局域网蜘蛛网关。投屏可直接在播放器中使用。"),
-            new CategorySpec(IDX_DATA_SYNC, CAT_DATA_SYNC, "存储与关于", "settings-storage",
-                    "管理缓存、观看记录和软件更新。")));
+    static final List<CategorySpec> CATEGORIES =
+            Collections.unmodifiableList(
+                    Arrays.asList(
+                            new CategorySpec(
+                                    IDX_ACCOUNT,
+                                    CAT_ACCOUNT,
+                                    "账号与设备",
+                                    "settings-account",
+                                    "管理网站账号、线路和登录设备。"),
+                            new CategorySpec(
+                                    IDX_PLAYBACK,
+                                    CAT_PLAYBACK,
+                                    "播放设置",
+                                    "settings-playback",
+                                    "查看线路评分，设置续播、音画、解码与缓冲。"),
+                            new CategorySpec(
+                                    IDX_SUBTITLE_DANMU,
+                                    CAT_SUBTITLE_DANMU,
+                                    "字幕与弹幕",
+                                    "settings-subtitle-danmu",
+                                    "管理字幕样式、音轨和弹幕偏好。"),
+                            new CategorySpec(
+                                    IDX_APPEARANCE_REMOTE,
+                                    CAT_APPEARANCE_REMOTE,
+                                    "外观与遥控",
+                                    "settings-appearance",
+                                    "设置手机遥控、焦点音效、首页外观和播放提示。"),
+                            new CategorySpec(
+                                    IDX_HOME_TABS,
+                                    CAT_HOME_TABS,
+                                    "首页页签",
+                                    "settings-home-tabs",
+                                    "按确定键切换显示。首页和设置始终保留，顶部与左侧导航共用此设置。"),
+                            new CategorySpec(
+                                    IDX_SOURCES,
+                                    CAT_SOURCES,
+                                    "搜索与直播",
+                                    "settings-sources",
+                                    "管理直播节目单、搜索和来源扩展。"),
+                            new CategorySpec(
+                                    IDX_MEDIA,
+                                    CAT_MEDIA,
+                                    "媒体库与刮削",
+                                    "settings-media",
+                                    "管理本机媒体服务，查看网站下发的影视资料配置。"),
+                            new CategorySpec(
+                                    IDX_LAN,
+                                    CAT_LAN,
+                                    "局域网",
+                                    "settings-lan",
+                                    "按需启用局域网蜘蛛网关。投屏可直接在播放器中使用。"),
+                            new CategorySpec(
+                                    IDX_DATA_SYNC,
+                                    CAT_DATA_SYNC,
+                                    "存储与关于",
+                                    "settings-storage",
+                                    "管理缓存、观看记录和软件更新。")));
 
     private static final Map<String, String> LEGACY_TO_CATEGORY_ID;
     private static final Map<String, String> ROW_TAG_TO_CATEGORY_ID;
@@ -332,8 +370,10 @@ final class TvSettingsRegistry {
     static String categoryIdForRowTag(String rowTag) {
         String tag = canonicalRowTag(rowTag);
         if (tag == null) return null;
-        if (tag.startsWith("tv-bg-mode:") || tag.startsWith("tv-glow-strength:")
-                || tag.startsWith("tv-glow-preset:") || tag.equals("tv-glow-custom-tuner")) {
+        if (tag.startsWith("tv-bg-mode:")
+                || tag.startsWith("tv-glow-strength:")
+                || tag.startsWith("tv-glow-preset:")
+                || tag.equals("tv-glow-custom-tuner")) {
             return CAT_APPEARANCE_REMOTE;
         }
         if (tag.startsWith("setting-tv-tab-nav-")) return CAT_HOME_TABS;

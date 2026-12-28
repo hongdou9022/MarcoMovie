@@ -397,7 +397,9 @@ public final class DanmuSettingsPanel {
                 isTv);
     }
 
-    private interface ScopeChoice { void accept(String series); }
+    private interface ScopeChoice {
+        void accept(String series);
+    }
 
     private static final String SERIES_PREFIX = "danmu_series_enabled:";
 
@@ -442,8 +444,7 @@ public final class DanmuSettingsPanel {
         }
         SharedPreferences.Editor editor = prefs.edit();
         if (saveEnabled) editor.putBoolean(KEY_ENABLED, config.enabled);
-        editor
-                .putString(KEY_SERVER_URLS, config.serverUrls)
+        editor.putString(KEY_SERVER_URLS, config.serverUrls)
                 .putString(KEY_APP_ID, config.appId)
                 .putString(KEY_APP_SECRET, config.appSecret)
                 .putFloat(KEY_OPACITY, config.opacity)
@@ -472,8 +473,12 @@ public final class DanmuSettingsPanel {
         return showAppDialog(ma, isTv, "", listener, afterDismiss);
     }
 
-    static AppDialog showAppDialog(final MainActivity ma, boolean isTv, String series,
-            OnConfigChangedListener listener, DialogInterface.OnDismissListener afterDismiss) {
+    static AppDialog showAppDialog(
+            final MainActivity ma,
+            boolean isTv,
+            String series,
+            OnConfigChangedListener listener,
+            DialogInterface.OnDismissListener afterDismiss) {
         DisplayMetrics dm = ma.getResources().getDisplayMetrics();
         Rect visibleRect = new Rect();
         if (ma.getWindow() != null && ma.getWindow().getDecorView() != null) {
@@ -637,8 +642,7 @@ public final class DanmuSettingsPanel {
         final DanmuConfig[] state = new DanmuConfig[] {loadConfig(context, isTv, series)};
         final int[] activeTab = new int[] {0};
         final float d = context.getResources().getDisplayMetrics().density;
-        final SharedPreferences prefs =
-                preferences(context);
+        final SharedPreferences prefs = preferences(context);
         final boolean reducedMotion = prefs.getBoolean(Prefs.REDUCED, false);
         final boolean reducedTransparency = prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
 
@@ -1043,8 +1047,8 @@ public final class DanmuSettingsPanel {
 
         final TextView serverBadge = makeValueBadge(context, d);
         serverCard.addView(makeCardHeader(context, "自定义兼容弹幕服务", serverBadge, d));
-        serverCard.addView(makeCardCaption(context,
-                "每行一个 HTTP / HTTPS 地址，最多 8 个。留空时，网站点播开启弹幕后可自动匹配内置平台。", d));
+        serverCard.addView(
+                makeCardCaption(context, "每行一个 HTTP / HTTPS 地址，最多 8 个。留空时，网站点播开启弹幕后可自动匹配内置平台。", d));
 
         final EditText serverUrlsInput =
                 makeInput(context, state[0].serverUrls, "https://danmu.example", true, d);
@@ -1358,18 +1362,23 @@ public final class DanmuSettingsPanel {
                     @Override
                     public void onClick(View v) {
                         final boolean enable = !state[0].enabled;
-                        ScopeChoice apply = scope -> {
-                            setEnabled(context, scope, enable);
-                            state[0] = loadConfig(context, isTv, series);
-                            if (listener != null) listener.onDanmuConfigChanged(state[0]);
-                            refreshAll.run();
-                        };
+                        ScopeChoice apply =
+                                scope -> {
+                                    setEnabled(context, scope, enable);
+                                    state[0] = loadConfig(context, isTv, series);
+                                    if (listener != null) listener.onDanmuConfigChanged(state[0]);
+                                    refreshAll.run();
+                                };
                         if (series.isEmpty()) apply.accept("");
-                        else new AppDialog.Builder((MainActivity) context)
-                                .setTitle(enable ? "开启弹幕" : "关闭弹幕")
-                                .setItems(new String[] {"本剧集", "全局"},
-                                        (dialog, index) -> apply.accept(index == 0 ? series : ""))
-                                .setNegativeButton("取消", null).show();
+                        else
+                            new AppDialog.Builder((MainActivity) context)
+                                    .setTitle(enable ? "开启弹幕" : "关闭弹幕")
+                                    .setItems(
+                                            new String[] {"本剧集", "全局"},
+                                            (dialog, index) ->
+                                                    apply.accept(index == 0 ? series : ""))
+                                    .setNegativeButton("取消", null)
+                                    .show();
                     }
                 });
 
@@ -1616,9 +1625,11 @@ public final class DanmuSettingsPanel {
                         persistAndNotify(context, state[0], listener);
                         int origins = state[0].createProvider().getConfiguredOrigins().size();
                         serverFeedback.setText(
-                                origins > 0 ? "✓ 已保存，生效 " + origins + " 个服务源"
-                                        : state[0].serverUrls.isEmpty() ? "已保存，使用默认来源"
-                                        : "未识别到可用的自定义服务，请检查地址");
+                                origins > 0
+                                        ? "✓ 已保存，生效 " + origins + " 个服务源"
+                                        : state[0].serverUrls.isEmpty()
+                                                ? "已保存，使用默认来源"
+                                                : "未识别到可用的自定义服务，请检查地址");
                         serverFeedback.setTextColor(
                                 origins > 0 ? COLOR_GREEN : COLOR_TEXT_SECONDARY);
                         serverFeedback.setVisibility(View.VISIBLE);

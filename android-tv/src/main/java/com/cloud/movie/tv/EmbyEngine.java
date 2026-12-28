@@ -140,9 +140,7 @@ final class EmbyEngine implements SourceEngine {
                     cacheItemMetadata(ep, variants);
                     records.add(
                             new EmbyMediaSourcePicker.EpisodeRecord(
-                                    epId,
-                                    EmbyMediaSourcePicker.formatEpisodeLabel(ep),
-                                    variants));
+                                    epId, EmbyMediaSourcePicker.formatEpisodeLabel(ep), variants));
                 }
                 start += episodes.length();
                 if (start >= page.optInt("TotalRecordCount", start)) break;
@@ -153,9 +151,7 @@ final class EmbyEngine implements SourceEngine {
             cacheItemMetadata(item, variants);
             records.add(
                     new EmbyMediaSourcePicker.EpisodeRecord(
-                            safeId,
-                            EmbyMediaSourcePicker.formatEpisodeLabel(item),
-                            variants));
+                            safeId, EmbyMediaSourcePicker.formatEpisodeLabel(item), variants));
         }
 
         List<EmbyMediaSourcePicker.BuiltLine> builtLines =
@@ -195,7 +191,10 @@ final class EmbyEngine implements SourceEngine {
             String token = sess.optString("token", "").trim();
             String device = sess.optString("device", "marco-tv").trim();
             if (device.isEmpty()) device = "marco-tv";
-            if (base.isEmpty() || user.isEmpty() || token.isEmpty() || !user.matches("[a-zA-Z0-9_-]+")) {
+            if (base.isEmpty()
+                    || user.isEmpty()
+                    || token.isEmpty()
+                    || !user.matches("[a-zA-Z0-9_-]+")) {
                 return null;
             }
             String account =
@@ -287,9 +286,7 @@ final class EmbyEngine implements SourceEngine {
                         out.write(buf, 0, n);
                     }
                 }
-                return out.size() == 0
-                        ? new JSONObject()
-                        : new JSONObject(out.toString("UTF-8"));
+                return out.size() == 0 ? new JSONObject() : new JSONObject(out.toString("UTF-8"));
             } finally {
                 conn.disconnect();
             }
@@ -335,7 +332,8 @@ final class EmbyEngine implements SourceEngine {
                 EPISODE_VERSIONS_CACHE.clear();
             }
             EPISODE_VERSIONS_CACHE.put(
-                    siteApi + "|" + itemId, Collections.unmodifiableList(new ArrayList<>(variants)));
+                    siteApi + "|" + itemId,
+                    Collections.unmodifiableList(new ArrayList<>(variants)));
         }
         JSONArray sources = item.optJSONArray("MediaSources");
         if (sources == null) return;

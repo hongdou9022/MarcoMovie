@@ -117,7 +117,9 @@ public final class TvEmbyConnectChecks {
                             && expectedSet.contains(l.down)
                             && expectedSet.contains(l.left)
                             && expectedSet.contains(l.right),
-                    label + ": all 4 focus links valid for node " + Integer.toHexString(e.getKey()));
+                    label
+                            + ": all 4 focus links valid for node "
+                            + Integer.toHexString(e.getKey()));
         }
         Set<Integer> visited = new HashSet<>();
         Deque<Integer> q = new ArrayDeque<>();
@@ -199,7 +201,8 @@ public final class TvEmbyConnectChecks {
                             && "客厅 Emby".equals(pre.displayName),
                     "reconnect Prefill extracts non-secret protocol, host, port, path, username and name");
             check(
-                    TvEmbyConnectDialog.initialManualFocusId(pre) == TvEmbyConnectDialog.ID_MANUAL_PASS,
+                    TvEmbyConnectDialog.initialManualFocusId(pre)
+                            == TvEmbyConnectDialog.ID_MANUAL_PASS,
                     "reconnect mode starts manual focus directly on password field when host+user prefilled");
             check(
                     TvEmbyConnectDialog.initialManualFocusId(TvEmbyConnectServer.Prefill.empty())
@@ -239,7 +242,9 @@ public final class TvEmbyConnectChecks {
                             resp =
                                     new JSONObject()
                                             .put("AccessToken", mockAccessToken)
-                                            .put("User", new JSONObject().put("Id", "user_alice_01"))
+                                            .put(
+                                                    "User",
+                                                    new JSONObject().put("Id", "user_alice_01"))
                                             .toString();
                         } else {
                             status = 401;
@@ -311,14 +316,18 @@ public final class TvEmbyConnectChecks {
                                                         sub.useHttps, sub.host, sub.port, sub.path);
                                         JSONObject sess =
                                                 EmbyLibrary.login(
-                                                        addr, sub.username, sub.password, "tv-dev-1");
+                                                        addr,
+                                                        sub.username,
+                                                        sub.password,
+                                                        "tv-dev-1");
                                         savedSession.set(sess);
                                         String name =
                                                 TvEmbyConnectDialog.resolveDisplayName(
                                                         sub.displayName,
                                                         reconnectPre.displayName,
                                                         sub.username);
-                                        return TvEmbyConnectServer.ConnectResult.success(name, "已保存");
+                                        return TvEmbyConnectServer.ConnectResult.success(
+                                                name, "已保存");
                                     } catch (Throwable ex) {
                                         return TvEmbyConnectServer.ConnectResult.failure(
                                                 TvEmbyConnectServer.sanitizeSecret(
@@ -331,7 +340,8 @@ public final class TvEmbyConnectChecks {
                 check(
                         qrUrl.startsWith(expectedPrefix)
                                 && qrUrl.substring(expectedPrefix.length()).matches("[0-9a-f]{32}"),
-                        "QR URL carries only LAN host/port and 128-bit random pairing token: " + qrUrl);
+                        "QR URL carries only LAN host/port and 128-bit random pairing token: "
+                                + qrUrl);
                 check(
                         !qrUrl.contains("?")
                                 && !qrUrl.contains("alice")
@@ -369,12 +379,15 @@ public final class TvEmbyConnectChecks {
 
                 // Second GET on same pairing URL rejected (single-bind pairing!)
                 HttpResp secondGet = httpGet(qrUrl);
-                check(secondGet.code == 410, "second GET on same pairing QR rejected with 410 Gone");
+                check(
+                        secondGet.code == 410,
+                        "second GET on same pairing QR rejected with 410 Gone");
 
                 // CSRF / Origin / bad nonce rejections
                 String origin = "http://127.0.0.1:" + srv.port();
                 HttpResp badNonce =
-                        httpPostJson(qrUrl + "/api/connect", "{}", "00000000", origin, "same-origin");
+                        httpPostJson(
+                                qrUrl + "/api/connect", "{}", "00000000", origin, "same-origin");
                 check(badNonce.code == 403, "wrong session nonce rejected with 403");
                 HttpResp badOrigin =
                         httpPostJson(
@@ -388,7 +401,8 @@ public final class TvEmbyConnectChecks {
                         httpPostJson(qrUrl + "/api/connect", "{}", nonce, origin, "cross-site");
                 check(crossSite.code == 403, "cross-site Sec-Fetch-Site rejected with 403");
 
-                // Wrong password fails cleanly, preserves existing valid account, keeps session alive!
+                // Wrong password fails cleanly, preserves existing valid account, keeps session
+                // alive!
                 String wrongPayload =
                         new JSONObject()
                                 .put("displayName", "书房 Emby")
@@ -400,7 +414,8 @@ public final class TvEmbyConnectChecks {
                                 .put("password", "WrongPassword#999")
                                 .toString();
                 HttpResp wrongResp =
-                        httpPostJson(qrUrl + "/api/connect", wrongPayload, nonce, origin, "same-origin");
+                        httpPostJson(
+                                qrUrl + "/api/connect", wrongPayload, nonce, origin, "same-origin");
                 JSONObject wrongJson = new JSONObject(wrongResp.body);
                 check(
                         wrongResp.code == 200
@@ -412,7 +427,8 @@ public final class TvEmbyConnectChecks {
                         !srv.isConsumed() && savedSession.get() == originalAccount,
                         "failed reconnect keeps session alive for in-place retry and preserves existing valid config");
 
-                // Concurrent duplicate submit rejected with 409 Conflict while verification is in flight
+                // Concurrent duplicate submit rejected with 409 Conflict while verification is in
+                // flight
                 enableSlowAuth.set(true);
                 String rightPayload =
                         new JSONObject()
@@ -440,10 +456,15 @@ public final class TvEmbyConnectChecks {
                                     }
                                 });
                 t1.start();
-                check(slowAuthEntered.await(4, TimeUnit.SECONDS), "first verify entered mock Emby auth");
+                check(
+                        slowAuthEntered.await(4, TimeUnit.SECONDS),
+                        "first verify entered mock Emby auth");
                 HttpResp dupInFlight =
-                        httpPostJson(qrUrl + "/api/connect", rightPayload, nonce, origin, "same-origin");
-                check(dupInFlight.code == 409, "concurrent duplicate submit rejected with 409 Conflict");
+                        httpPostJson(
+                                qrUrl + "/api/connect", rightPayload, nonce, origin, "same-origin");
+                check(
+                        dupInFlight.code == 409,
+                        "concurrent duplicate submit rejected with 409 Conflict");
                 releaseSlowAuth.countDown();
                 t1.join(5000);
                 enableSlowAuth.set(false);
@@ -465,13 +486,15 @@ public final class TvEmbyConnectChecks {
 
                 // Post-success replay rejected with 410 Gone
                 HttpResp replayResp =
-                        httpPostJson(qrUrl + "/api/connect", rightPayload, nonce, origin, "same-origin");
+                        httpPostJson(
+                                qrUrl + "/api/connect", rightPayload, nonce, origin, "same-origin");
                 check(replayResp.code == 410, "replay submit after success rejected with 410 Gone");
             }
 
             // 4. Short-TTL expiry test
             try (TvEmbyConnectServer shortSrv =
-                    new TvEmbyConnectServer("127.0.0.1", TvEmbyConnectServer.Prefill.empty(), null, 120L)) {
+                    new TvEmbyConnectServer(
+                            "127.0.0.1", TvEmbyConnectServer.Prefill.empty(), null, 120L)) {
                 Thread.sleep(180L);
                 HttpResp expiredResp = httpGet(shortSrv.url());
                 check(expiredResp.code == 410, "expired QR pairing session rejected with 410 Gone");
@@ -489,7 +512,8 @@ public final class TvEmbyConnectChecks {
                                         "err Pass123 and TokABC999", "Pass123", "TokABC999")),
                 "sanitizeSecret scrubs passwords and tokens from diagnostic messages");
 
-        // 6. Focus graph 100% reachability in QR mode and Manual mode (HTTP & HTTPS, new & reconnect)
+        // 6. Focus graph 100% reachability in QR mode and Manual mode (HTTP & HTTPS, new &
+        // reconnect)
         verifyReachability(
                 "QR mode",
                 TvEmbyConnectDialog.qrFocusGraph(),
@@ -535,12 +559,14 @@ public final class TvEmbyConnectChecks {
                         StandardCharsets.UTF_8);
         check(
                 engineSrc.contains("TvEmbyConnectDialog.show(a, null, null)")
-                        && engineSrc.contains("TvEmbyConnectDialog.show(a, existingSite, onConnected)")
+                        && engineSrc.contains(
+                                "TvEmbyConnectDialog.show(a, existingSite, onConnected)")
                         && pickerSrc.contains("EmbyEngine.reconnect(")
                         && pickerSrc.contains("EmbyEngine.connect(a)"),
                 "add new source and reconnect existing source both unify onto TvEmbyConnectDialog");
 
-        // Ensure TvQrInputHelper.wrap remains intact for other screens (e.g. AlistAccounts, CloudSyncDialog)
+        // Ensure TvQrInputHelper.wrap remains intact for other screens (e.g. AlistAccounts,
+        // CloudSyncDialog)
         String alistSrc =
                 new String(
                         Files.readAllBytes(

@@ -637,9 +637,7 @@ final class TvDetailAllSourceSearchDialog {
             lastFocusedResultTag = "";
             lastFocusedResultPos = -1;
 
-            startSearchWithSites(
-                    allAvailableSites,
-                    serial);
+            startSearchWithSites(allAvailableSites, serial);
         }
 
         private void startSearchWithSites(List<Cms.Site> targetSites, final int serial) {
@@ -700,7 +698,9 @@ final class TvDetailAllSourceSearchDialog {
                                 } finally {
                                     latency.put(
                                             site.key,
-                                            1L + android.os.SystemClock.elapsedRealtime() - started);
+                                            1L
+                                                    + android.os.SystemClock.elapsedRealtime()
+                                                    - started);
                                 }
                             },
                             (site, videos, outcome) ->
@@ -1230,8 +1230,7 @@ final class TvDetailAllSourceSearchDialog {
                                     public boolean areContentsTheSame(int oldPos, int newPos) {
                                         TvSearchMatcher.Hit aHit = oldList.get(oldPos);
                                         TvSearchMatcher.Hit bHit = newList.get(newPos);
-                                        return TextUtils.equals(
-                                                        aHit.video.title, bHit.video.title)
+                                        return TextUtils.equals(aHit.video.title, bHit.video.title)
                                                 && TextUtils.equals(
                                                         aHit.video.poster, bHit.video.poster)
                                                 && TextUtils.equals(

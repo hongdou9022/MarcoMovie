@@ -139,11 +139,15 @@ final class CastScreen {
             controls = new Button[] {renameBtn, refreshBtn, manualBtn};
         } else {
             // Respect devices that explicitly disabled discovery before the settings redesign.
-            Button resume = a.button("恢复投屏接收", "primary", () -> {
-                a.prefs.edit().remove(Prefs.CAST_ENABLED).apply();
-                a.syncCastService();
-                show();
-            });
+            Button resume =
+                    a.button(
+                            "恢复投屏接收",
+                            "primary",
+                            () -> {
+                                a.prefs.edit().remove(Prefs.CAST_ENABLED).apply();
+                                a.syncCastService();
+                                show();
+                            });
             controls = new Button[] {resume, renameBtn, manualBtn};
         }
         int outerWidth = Math.max(1, a.windowWidth() - a.dp(96));

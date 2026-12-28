@@ -424,7 +424,8 @@ final class TvQrInputHelper {
             row.setClipChildren(false);
             row.setClipToPadding(false);
             row.addView(
-                    input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    input,
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             View qrBtn = buildQrIconButton(a, TAG_QR_BUTTON, "扫码输入");
             qrBtn.setOnClickListener(
                     v -> showFieldBubble(a, qrBtn, input, label, multiline, password, false, null));

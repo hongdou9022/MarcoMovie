@@ -396,14 +396,15 @@ public final class CspEngine implements SourceEngine {
 
     interface WebsiteGrant {
         boolean valid();
+
         JSONObject panExt(int port) throws Exception;
     }
 
     private final WebsiteGrant websiteGrant;
     private final Object websiteOwner;
     private volatile boolean websiteClosed;
-    private static final Map<ClassLoader,Object> WEBSITE_OWNERS =
-            Collections.synchronizedMap(new WeakHashMap<ClassLoader,Object>());
+    private static final Map<ClassLoader, Object> WEBSITE_OWNERS =
+            Collections.synchronizedMap(new WeakHashMap<ClassLoader, Object>());
 
     // Nested loaders can surface later via plugin lifecycle callbacks. Keep ownership
     // for the lifetime of each loader, including after its session has been revoked.
@@ -479,15 +480,15 @@ public final class CspEngine implements SourceEngine {
             try {
                 Class<?> spiderType = loader.loadClass(className);
                 guardInit = CspGuardInit.acquire(spiderType);
-                if (grant != null && !grant.valid())
-                    throw new IOException("网站网盘授权已变化，请重新选择线路");
+                if (grant != null && !grant.valid()) throw new IOException("网站网盘授权已变化，请重新选择线路");
                 Map<String, String> approvedCreds =
                         usingRequestedJar
                                 ? NetdiskCookieSync.approvedCredentials(
                                         unwrapApplication(app), config, site)
                                 : Collections.<String, String>emptyMap();
                 // FTY Guard spiders read files/mybd_cookie during construction, before init().
-                if (usingRequestedJar && grant == null
+                if (usingRequestedJar
+                        && grant == null
                         && guardInit != null
                         && approvedCreds.containsKey("baidu")) {
                     restoreFtyBaiduSession(
@@ -495,8 +496,7 @@ public final class CspEngine implements SourceEngine {
                 }
                 // Credential preparation can outlive a search or its website grant.
                 if (guardInit != null) {
-                    if (grant != null && !grant.valid())
-                        throw new IOException("网站网盘授权已变化，请重新选择线路");
+                    if (grant != null && !grant.valid()) throw new IOException("网站网盘授权已变化，请重新选择线路");
                     CspGuardInit.checkBudget();
                     AppLog.i("CspGuardInit", "constructor enter");
                 }
@@ -537,15 +537,17 @@ public final class CspEngine implements SourceEngine {
                                 if (urls == null) throw new IOException("网站网盘授权已失效");
                                 String raw = ext == null ? "" : ext.toString().trim();
                                 if (raw.isEmpty() || raw.startsWith("{")) {
-                                    JSONObject merged = raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
-                                    for (Iterator<String> it = urls.keys(); it.hasNext();) {
+                                    JSONObject merged =
+                                            raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+                                    for (Iterator<String> it = urls.keys(); it.hasNext(); ) {
                                         String field = it.next();
                                         merged.put(field, urls.getString(field));
                                     }
                                     ext = merged;
                                 } else if (!Modifier.isAbstract(panClass.getModifiers())) {
                                     Object helper = panClass.getDeclaredConstructor().newInstance();
-                                    if (helper instanceof Spider) ((Spider)helper).init(app, urls.toString());
+                                    if (helper instanceof Spider)
+                                        ((Spider) helper).init(app, urls.toString());
                                 }
                             } else if (verifiedPanAccountStore || !approvedCreds.isEmpty()) {
                                 Object panUpdated =
@@ -1104,10 +1106,10 @@ public final class CspEngine implements SourceEngine {
         Object owner = websiteOwner(rootLoader);
         if (owner != null) {
             for (ClassLoader child : found) {
-                if (child instanceof dalvik.system.BaseDexClassLoader && !LOADERS.containsValue(child))
-                    markWebsiteLoader(child, owner);
+                if (child instanceof dalvik.system.BaseDexClassLoader
+                        && !LOADERS.containsValue(child)) markWebsiteLoader(child, owner);
             }
-            for (Iterator<ClassLoader> it=found.iterator(); it.hasNext();)
+            for (Iterator<ClassLoader> it = found.iterator(); it.hasNext(); )
                 if (websiteOwner(it.next()) != owner) it.remove();
             return found;
         }
@@ -1139,7 +1141,7 @@ public final class CspEngine implements SourceEngine {
                 }
             }
         }
-        for (Iterator<ClassLoader> it=found.iterator(); it.hasNext();)
+        for (Iterator<ClassLoader> it = found.iterator(); it.hasNext(); )
             if (websiteOwner(it.next()) != null) it.remove();
         ALL_PLUGIN_LOADERS.addAll(found);
         return found;
@@ -1544,7 +1546,8 @@ public final class CspEngine implements SourceEngine {
             ClassLoader dcl = delegate.getClass().getClassLoader();
             if (dcl instanceof dalvik.system.BaseDexClassLoader
                     && dcl != CspEngine.class.getClassLoader()) {
-                markWebsiteLoader(dcl, websiteOwner(Thread.currentThread().getContextClassLoader()));
+                markWebsiteLoader(
+                        dcl, websiteOwner(Thread.currentThread().getContextClassLoader()));
                 if (websiteOwner(dcl) == null) ALL_PLUGIN_LOADERS.add(dcl);
             }
         }
@@ -1687,17 +1690,19 @@ public final class CspEngine implements SourceEngine {
     static final class WebsitePlayback {
         private static final LinkedHashMap<String, WebsitePlayback> routes = new LinkedHashMap<>();
         final java.lang.ref.WeakReference<CspEngine> owner;
-        final Map<String,String> query;
+        final Map<String, String> query;
 
-        private WebsitePlayback(CspEngine engine, Map<String,String> query) {
+        private WebsitePlayback(CspEngine engine, Map<String, String> query) {
             this.owner = new java.lang.ref.WeakReference<>(engine);
             this.query = query;
         }
 
-        static synchronized void clear() { routes.clear(); }
+        static synchronized void clear() {
+            routes.clear();
+        }
 
         static synchronized void revoke(CspEngine engine) {
-            for (Iterator<WebsitePlayback> it = routes.values().iterator(); it.hasNext();) {
+            for (Iterator<WebsitePlayback> it = routes.values().iterator(); it.hasNext(); ) {
                 CspEngine current = it.next().owner.get();
                 if (current == null || current == engine) it.remove();
             }
@@ -1709,31 +1714,34 @@ public final class CspEngine implements SourceEngine {
             return result.toString();
         }
 
-        private static Object bindValue(CspEngine engine, Object value, int depth) throws Exception {
+        private static Object bindValue(CspEngine engine, Object value, int depth)
+                throws Exception {
             if (depth > 8) throw new IOException("网盘播放结果无效");
             if (value instanceof JSONArray) {
-                JSONArray array = (JSONArray)value;
-                for (int i=0; i<array.length(); i++) array.put(i, bindValue(engine, array.get(i), depth+1));
+                JSONArray array = (JSONArray) value;
+                for (int i = 0; i < array.length(); i++)
+                    array.put(i, bindValue(engine, array.get(i), depth + 1));
             } else if (value instanceof JSONObject) {
-                JSONObject item = (JSONObject)value;
-                for (String key : new String[]{"url", "urls", "values", "src", "playUrl"})
-                    if (item.has(key)) item.put(key, bindValue(engine, item.get(key), depth+1));
+                JSONObject item = (JSONObject) value;
+                for (String key : new String[] {"url", "urls", "values", "src", "playUrl"})
+                    if (item.has(key)) item.put(key, bindValue(engine, item.get(key), depth + 1));
             } else if (value instanceof String) {
-                String text = ((String)value).trim();
+                String text = ((String) value).trim();
                 if (text.startsWith("[") || text.startsWith("{")) {
                     Object decoded = new org.json.JSONTokener(text).nextValue();
                     if (decoded instanceof JSONArray || decoded instanceof JSONObject)
-                        return bindValue(engine, decoded, depth+1);
+                        return bindValue(engine, decoded, depth + 1);
                 }
                 String url = ProxyAddress.rewrite(text, ProxyAddress.port);
                 if (!url.startsWith(ProxyAddress.base() + "/proxy?")) return value;
                 String rawQuery = new URI(url).getRawQuery();
-                Map<String,String> original = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+                Map<String, String> original = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
                 for (String pair : rawQuery.split("&")) {
-                    String[] parts = pair.split("=",2);
+                    String[] parts = pair.split("=", 2);
                     String key = URLDecoder.decode(parts[0], "UTF-8");
                     if ("_mm_token".equalsIgnoreCase(key)) continue;
-                    original.put(key, parts.length == 1 ? "" : URLDecoder.decode(parts[1],"UTF-8"));
+                    original.put(
+                            key, parts.length == 1 ? "" : URLDecoder.decode(parts[1], "UTF-8"));
                 }
                 String ticket = UUID.randomUUID().toString();
                 synchronized (WebsitePlayback.class) {
@@ -1747,11 +1755,13 @@ public final class CspEngine implements SourceEngine {
 
         static Object[] resolve(String ticket, String range) throws IOException {
             WebsitePlayback route;
-            synchronized (WebsitePlayback.class) { route = routes.get(ticket); }
+            synchronized (WebsitePlayback.class) {
+                route = routes.get(ticket);
+            }
             CspEngine engine = route == null ? null : route.owner.get();
             if (engine == null || engine.websiteGrant == null) return null;
             engine.checkWebsiteGrant();
-            Map<String,String> params = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            Map<String, String> params = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
             params.putAll(route.query);
             JSONObject headers = new JSONObject();
             try {
@@ -1783,8 +1793,8 @@ public final class CspEngine implements SourceEngine {
         return true;
     }
 
-    private static Object[] invokeProxyOnLoader(ClassLoader rootLoader, Map<String, String> params,
-            Object owner) throws Throwable {
+    private static Object[] invokeProxyOnLoader(
+            ClassLoader rootLoader, Map<String, String> params, Object owner) throws Throwable {
         if (websiteOwner(rootLoader) != owner) return null;
         Throwable last = null;
         Object[] fallbackResult = null;
@@ -1924,7 +1934,8 @@ public final class CspEngine implements SourceEngine {
     }
 
     private void checkWebsiteGrant() throws IOException {
-        if (websiteGrant != null && (websiteClosed || !websiteGrant.valid())) throw new IOException("网站网盘授权已变化");
+        if (websiteGrant != null && (websiteClosed || !websiteGrant.valid()))
+            throw new IOException("网站网盘授权已变化");
     }
 
     private String call(String operation, Call c, boolean cmsObject) throws Exception {
@@ -2472,8 +2483,7 @@ public final class CspEngine implements SourceEngine {
                                     vaultHasQuark,
                                     pluginIndependentLive)) {
                                 return cloudErrorPlayerJson(
-                                        403,
-                                        "当前来源尚未获得本机夸克账号授权，如需复用请在「网盘登录」中手动确认同步");
+                                        403, "当前来源尚未获得本机夸克账号授权，如需复用请在「网盘登录」中手动确认同步");
                             }
                         }
 
@@ -2516,8 +2526,7 @@ public final class CspEngine implements SourceEngine {
                                 } catch (TvCloudShareResolver.CloudShareInvalidException shareErr) {
                                     return cloudErrorPlayerJson(404, shareErr.getMessage());
                                 } catch (IOException netErr) {
-                                    return cloudErrorPlayerJson(
-                                            503, "连接夸克网盘超时或网络异常，请检查网络后重试");
+                                    return cloudErrorPlayerJson(503, "连接夸克网盘超时或网络异常，请检查网络后重试");
                                 }
                                 if (shouldBlockPluginFallthroughAfterWebOnlyDirectNull(
                                         isGuardSite,
@@ -2572,8 +2581,7 @@ public final class CspEngine implements SourceEngine {
                                                 && PlaybackFailure.requiresNetdiskLogin(
                                                         resolved)))) {
                             return cloudErrorPlayerJson(
-                                    403,
-                                    "当前来源尚未获得本机夸克账号授权，如需复用请在「网盘登录」中手动确认同步");
+                                    403, "当前来源尚未获得本机夸克账号授权，如需复用请在「网盘登录」中手动确认同步");
                         }
                         if (isQuarkLine && approved.containsKey("quark")) {
                             String before = resolved;

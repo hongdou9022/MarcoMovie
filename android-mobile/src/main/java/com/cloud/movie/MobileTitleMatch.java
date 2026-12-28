@@ -18,18 +18,21 @@ final class MobileTitleMatch {
     }
 
     private static final class SeasonBrackets {
-        static final Pattern OTHER = Pattern.compile(
-                "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
+        static final Pattern OTHER =
+                Pattern.compile(
+                        "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）");
     }
 
     private static final class Logo {
-        static final Pattern QUALITY = Pattern.compile(
-                "(?i)\\b(2160p|1080p|720p|4k|hdr10\\+?|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|webrip|mp4|mkv|x264|x265|hevc|h264|h265)\\b");
+        static final Pattern QUALITY =
+                Pattern.compile(
+                        "(?i)\\b(2160p|1080p|720p|4k|hdr10\\+?|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|webrip|mp4|mkv|x264|x265|hevc|h264|h265)\\b");
     }
 
     private static final class Sequel {
-        static final Pattern PREFIX = Pattern.compile(
-                "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$");
+        static final Pattern PREFIX =
+                Pattern.compile(
+                        "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$");
     }
 
     static String extractFourDigitYear(String raw) {

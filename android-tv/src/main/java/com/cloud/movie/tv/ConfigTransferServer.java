@@ -247,9 +247,9 @@ final class ConfigTransferServer implements Closeable {
                 return;
             }
             if (reqPath.equals(path) && importer == null && "GET".equals(first[0])) {
-                reply(out,200,"text/html",syncOnlyPage());
+                reply(out, 200, "text/html", syncOnlyPage());
             } else {
-                reply(out,405,"text/plain","仅支持网站订阅");
+                reply(out, 405, "text/plain", "仅支持网站订阅");
             }
         } catch (Exception ignored) {
         }

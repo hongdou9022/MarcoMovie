@@ -176,7 +176,8 @@ final class TvEmbyConnectServer implements Closeable {
                 return null;
             }
         }
-        String candidate = hasScheme ? cleaned : ((currentHttps ? "https://" : "http://") + cleaned);
+        String candidate =
+                hasScheme ? cleaned : ((currentHttps ? "https://" : "http://") + cleaned);
         try {
             URL u = new URL(candidate);
             String proto = u.getProtocol().toLowerCase(Locale.ROOT);
@@ -391,8 +392,7 @@ final class TvEmbyConnectServer implements Closeable {
                             out,
                             410,
                             buildErrorHtml(
-                                    "配对二维码已被使用",
-                                    "此一次性配对码已绑定到另一部手机或标签页。如需重新配置，请在电视端点击「刷新二维码」。"));
+                                    "配对二维码已被使用", "此一次性配对码已绑定到另一部手机或标签页。如需重新配置，请在电视端点击「刷新二维码」。"));
                     return;
                 }
                 if (delegate != null) {

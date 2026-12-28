@@ -527,9 +527,7 @@ final class CastService implements Closeable {
             // Bracketed IPv6 literal: parse strictly as IP literal via InetAddress (no DNS).
             try {
                 InetAddress addr = InetAddress.getByName("[" + lowerHost + "]");
-                if (addr == null
-                        || addr.isLoopbackAddress()
-                        || addr.isAnyLocalAddress()) {
+                if (addr == null || addr.isLoopbackAddress() || addr.isAnyLocalAddress()) {
                     return true;
                 }
                 byte[] b = addr.getAddress();
@@ -557,8 +555,7 @@ final class CastService implements Closeable {
                 }
                 for (int i = 2; i < part.length(); i++) {
                     char c = part.charAt(i);
-                    boolean hex =
-                            (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                    boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
                     if (!hex) {
                         allNumericTokens = false;
                         break;

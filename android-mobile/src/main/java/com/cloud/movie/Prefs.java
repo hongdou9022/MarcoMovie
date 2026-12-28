@@ -679,8 +679,7 @@ final class Prefs {
         }
         if (value instanceof String) {
             String text = ((String) value).trim();
-            if (TMDB_API_PROXY.equals(key)
-                    || TMDB_IMAGE_PROXY.equals(key)) {
+            if (TMDB_API_PROXY.equals(key) || TMDB_IMAGE_PROXY.equals(key)) {
                 return text.isEmpty() ? "" : sanitizeHttpUrl(text);
             }
             if (TMDB_LANGUAGE.equals(key)) {

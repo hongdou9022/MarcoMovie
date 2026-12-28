@@ -13,17 +13,19 @@ final class MobileWebsiteDrives {
     final long revision;
     final String etag;
     private boolean revoked;
-    private final Map<String,String> credentials = new HashMap<>();
-    private final Map<String,String> runtime = new HashMap<>();
-    private final Map<String,String> grants = new HashMap<>();
-    private final Map<String,Runnable> revokeAccess = new HashMap<>();
+    private final Map<String, String> credentials = new HashMap<>();
+    private final Map<String, String> runtime = new HashMap<>();
+    private final Map<String, String> grants = new HashMap<>();
+    private final Map<String, Runnable> revokeAccess = new HashMap<>();
 
     private MobileWebsiteDrives(long revision, String etag) {
         this.revision = revision;
         this.etag = etag == null ? "" : etag;
     }
 
-    static MobileWebsiteDrives empty() { return new MobileWebsiteDrives(-1, ""); }
+    static MobileWebsiteDrives empty() {
+        return new MobileWebsiteDrives(-1, "");
+    }
 
     static MobileWebsiteDrives read(String body, String etag) throws IOException {
         try {
@@ -34,13 +36,18 @@ final class MobileWebsiteDrives {
                     || data.getLong("revision") < 0) throw new IllegalArgumentException();
             MobileWebsiteDrives next = new MobileWebsiteDrives(data.getLong("revision"), etag);
             JSONObject drives = data.getJSONObject("drives");
-            for (Iterator<String> it = drives.keys(); it.hasNext();) {
+            for (Iterator<String> it = drives.keys(); it.hasNext(); ) {
                 String key = it.next();
-                if (!Arrays.asList("quark","uc","baidu","ali","115","189","139","123",
-                        "thunder","pikpak","uc_tv").contains(key)
-                        || !(drives.get(key) instanceof String)) throw new IllegalArgumentException();
+                if (!Arrays.asList(
+                                        "quark", "uc", "baidu", "ali", "115", "189", "139", "123",
+                                        "thunder", "pikpak", "uc_tv")
+                                .contains(key)
+                        || !(drives.get(key) instanceof String))
+                    throw new IllegalArgumentException();
                 String value = drives.getString(key).trim();
-                if (value.isEmpty() || value.length() > 65536 || value.matches("(?s).*\\p{Cntrl}.*"))
+                if (value.isEmpty()
+                        || value.length() > 65536
+                        || value.matches("(?s).*\\p{Cntrl}.*"))
                     throw new IllegalArgumentException();
                 next.credentials.put(key, value);
             }
@@ -52,17 +59,35 @@ final class MobileWebsiteDrives {
     }
 
     synchronized boolean sameAs(MobileWebsiteDrives other) {
-        return !revoked && revision == other.revision && etag.equals(other.etag)
+        return !revoked
+                && revision == other.revision
+                && etag.equals(other.etag)
                 && credentials.equals(other.credentials);
     }
-    synchronized boolean active() { return !revoked; }
-    synchronized int count() { return credentials.size(); }
-    synchronized boolean has(String drive) { return credentials.containsKey(drive); }
-    synchronized String value(String drive) { return credentials.get(drive); }
+
+    synchronized boolean active() {
+        return !revoked;
+    }
+
+    synchronized int count() {
+        return credentials.size();
+    }
+
+    synchronized boolean has(String drive) {
+        return credentials.containsKey(drive);
+    }
+
+    synchronized String value(String drive) {
+        return credentials.get(drive);
+    }
+
     synchronized String cached(String key, String fallback) {
         return revoked ? null : runtime.containsKey(key) ? runtime.get(key) : fallback;
     }
-    synchronized void cache(String key, String value) { if (!revoked) runtime.put(key,value); }
+
+    synchronized void cache(String key, String value) {
+        if (!revoked) runtime.put(key, value);
+    }
 
     // A separate random scope per site AND drive prevents reusing an older loopback grant
     // after changing account, revoking access, or replacing a profile.
@@ -72,7 +97,11 @@ final class MobileWebsiteDrives {
         if (!grants.containsKey(id)) grants.put(id, UUID.randomUUID().toString());
         return grants.get(id);
     }
-    synchronized String granted(String scope, String drive) { return grants.get(scope + "/" + drive); }
+
+    synchronized String granted(String scope, String drive) {
+        return grants.get(scope + "/" + drive);
+    }
+
     synchronized void onRevoke(String scope, String drive, String ticket, Runnable action) {
         if (!ticket.equals(granted(scope, drive))) action.run();
         else revokeAccess.put(ticket, action);
@@ -82,12 +111,14 @@ final class MobileWebsiteDrives {
         Runnable action = revokeAccess.remove(grants.remove(scope + "/" + drive));
         if (action != null) action.run();
     }
+
     synchronized String grantSignature(String scope) {
         StringBuilder result = new StringBuilder();
         for (String key : new java.util.TreeSet<>(grants.keySet()))
             if (key.startsWith(scope + "/")) result.append(grants.get(key));
         return result.toString();
     }
+
     synchronized void clear() {
         revoked = true;
         credentials.clear();

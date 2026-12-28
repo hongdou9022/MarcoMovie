@@ -60,12 +60,14 @@ public final class TvRound15Checks {
                 GlobalSearchScreen.shouldShowTvFilterBar(true, "走马上任", 214, 0),
                 "In-progress search with candidate sources shows TV source filter bar");
 
-        // 5. In-progress search restored after playback return (161/214 -> 170/214) shows filter bar
+        // 5. In-progress search restored after playback return (161/214 -> 170/214) shows filter
+        // bar
         check(
                 GlobalSearchScreen.shouldShowTvFilterBar(true, "走马上任", 214, 161),
                 "Playback return during in-progress search restores TV source filter bar");
 
-        // 6. Completed search with zero matching hits still keeps filter bar consistent with normal search
+        // 6. Completed search with zero matching hits still keeps filter bar consistent with normal
+        // search
         check(
                 GlobalSearchScreen.shouldShowTvFilterBar(true, "不存在的影片", 214, 0),
                 "Completed search with zero hits keeps TV source filter bar consistent");
@@ -97,7 +99,8 @@ public final class TvRound15Checks {
                         constructed,
                         "",
                         0,
-                        new javax.net.ssl.SSLHandshakeException("peer closed with raw secret-token"),
+                        new javax.net.ssl.SSLHandshakeException(
+                                "peer closed with raw secret-token"),
                         42L);
         check(
                 diag.toLowerCase(java.util.Locale.ROOT).contains("tls")
@@ -131,7 +134,8 @@ public final class TvRound15Checks {
         gpuSubmitFrames.add(0L);
         heroDraws++;
 
-        // Frame 1 (t=17ms): HomeAmbient async texture arrives 1 VSYNC later -> MUST defer, NOT submit!
+        // Frame 1 (t=17ms): HomeAmbient async texture arrives 1 VSYNC later -> MUST defer, NOT
+        // submit!
         boolean ambientEarlyStart = pacer.tryAcquire(17L, false);
         check(
                 !ambientEarlyStart,
@@ -198,11 +202,15 @@ public final class TvRound15Checks {
         // draws cleanly at t=393ms
         HomeAmbient.TvBackdropFramePacer edge = new HomeAmbient.TvBackdropFramePacer();
         check(edge.tryAcquire(360L, true), "Terminal frame always acquires pacer");
-        check(!edge.tryAcquire(377L, false), "Non-terminal draw 17ms after terminal frame is deferred");
+        check(
+                !edge.tryAcquire(377L, false),
+                "Non-terminal draw 17ms after terminal frame is deferred");
         check(edge.tryAcquire(393L, false), "Non-terminal draw 33ms after terminal frame succeeds");
 
         // Backwards clock jump & reset recover cleanly
-        check(edge.tryAcquire(100L, false), "Backwards clock jump recovers cleanly without wedging");
+        check(
+                edge.tryAcquire(100L, false),
+                "Backwards clock jump recovers cleanly without wedging");
         edge.reset();
         check(!edge.canCoalesce(100L), "Reset clears coalescing window cleanly");
         check(edge.tryAcquire(100L, false), "Fresh acquisition after reset succeeds immediately");
@@ -233,7 +241,8 @@ public final class TvRound15Checks {
                         && HomeScreen.shouldReleaseHeroBackdropLayer(29, true, false),
                 "API <= 28 defers Hero offscreen FBO teardown until scroll settles while still reclaiming when idle");
 
-        // 4. ImageLoader concurrent poster fade gating (preserves existing shouldSkipPosterFade contract!)
+        // 4. ImageLoader concurrent poster fade gating (preserves existing shouldSkipPosterFade
+        // contract!)
         check(
                 ImageLoader.shouldSkipPosterFade(true, 28, true)
                         && !ImageLoader.shouldSkipPosterFade(true, 28, false)
@@ -245,14 +254,19 @@ public final class TvRound15Checks {
                 "Single idle TV poster arrival on API 28 still gets smooth 160ms fade");
         check(
                 !ImageLoader.shouldFadeCommittedPoster(true, 28, false, true, false, 0, 0)
-                        && !ImageLoader.shouldFadeCommittedPoster(true, 28, false, false, true, 0, 0)
-                        && !ImageLoader.shouldFadeCommittedPoster(true, 28, false, false, false, 2, 0)
-                        && !ImageLoader.shouldFadeCommittedPoster(true, 28, false, false, false, 0, 1),
+                        && !ImageLoader.shouldFadeCommittedPoster(
+                                true, 28, false, false, true, 0, 0)
+                        && !ImageLoader.shouldFadeCommittedPoster(
+                                true, 28, false, false, false, 2, 0)
+                        && !ImageLoader.shouldFadeCommittedPoster(
+                                true, 28, false, false, false, 0, 1),
                 "API <= 28 suppresses concurrent/post-settle burst poster alpha layers during nav, backdrop morph, queued burst, or active fade");
         check(
                 ImageLoader.shouldFadeCommittedPoster(true, 29, false, false, true, 3, 2)
-                        && !ImageLoader.shouldFadeCommittedPoster(true, 29, true, false, false, 0, 0)
-                        && !ImageLoader.shouldFadeCommittedPoster(false, 29, false, false, false, 0, 0),
+                        && !ImageLoader.shouldFadeCommittedPoster(
+                                true, 29, true, false, false, 0, 0)
+                        && !ImageLoader.shouldFadeCommittedPoster(
+                                false, 29, false, false, false, 0, 0),
                 "API 29+ preserves idle fades while honoring reducedMotion and non-TV guards");
     }
 
@@ -289,7 +303,8 @@ public final class TvRound15Checks {
         check(rfStart > 0 && rfEnd > rfStart, "Located GlobalSearchScreen.renderFilters()");
         String rfBody = searchSrc.substring(rfStart, rfEnd);
         check(
-                rfBody.contains("shouldShowTvFilterBar(true, submitted, sourceCount, results.size())")
+                rfBody.contains(
+                                "shouldShowTvFilterBar(true, submitted, sourceCount, results.size())")
                         && rfBody.contains("syncFilterBarVisibility(false)")
                         && rfBody.contains("syncFilterBarVisibility(true)")
                         && rfBody.contains("results.get(activeFilter)"),
@@ -307,20 +322,25 @@ public final class TvRound15Checks {
                         && !sfBody.contains("launchSearchWithCandidateSites("),
                 "selectFilter switches source or back to All purely from stored results without re-searching");
 
-        // Home shared backdrop pacer, metaRow FixedBoundsLinearLayout, non-overlapping AmbientPoster
+        // Home shared backdrop pacer, metaRow FixedBoundsLinearLayout, non-overlapping
+        // AmbientPoster
         check(
                 ambientSrc.contains("static final class TvBackdropFramePacer")
                         && ambientSrc.contains("final TvBackdropFramePacer backdropFramePacer")
                         && ambientSrc.contains("backdropFramePacer.canCoalesce(")
                         && ambientSrc.contains("frameAccum >= 0.032f")
-                        && homeSrc.contains("cover.setBackdropFramePacer(ambient != null ? ambient.backdropFramePacer : null)")
-                        && homeSrc.contains("heroArt.setBackdropFramePacer(ambient != null ? ambient.backdropFramePacer : null)"),
+                        && homeSrc.contains(
+                                "cover.setBackdropFramePacer(ambient != null ? ambient.backdropFramePacer : null)")
+                        && homeSrc.contains(
+                                "heroArt.setBackdropFramePacer(ambient != null ? ambient.backdropFramePacer : null)"),
                 "HeroCoverImageView and HomeAmbient share a single TvBackdropFramePacer instance");
 
         check(
                 homeSrc.contains("static final class FixedBoundsLinearLayout extends LinearLayout")
-                        && homeSrc.contains("final FixedBoundsLinearLayout metaRow = new FixedBoundsLinearLayout(a);")
-                        && homeSrc.contains("((FixedBoundsLinearLayout) heroMetaRow).flushLocalRelayout();"),
+                        && homeSrc.contains(
+                                "final FixedBoundsLinearLayout metaRow = new FixedBoundsLinearLayout(a);")
+                        && homeSrc.contains(
+                                "((FixedBoundsLinearLayout) heroMetaRow).flushLocalRelayout();"),
                 "Hero metaRow isolates local text relayout without bubbling requestLayout into TvScrollView");
 
         check(

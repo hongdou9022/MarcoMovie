@@ -123,7 +123,8 @@ final class TvPlayerMoreSheet {
         // The action closes the sheet itself once its state has loaded. Keep the same
         // focusable row during the read, including across tab changes.
         static Item pendingAction(int index, String title, String subtitle, Runnable onClick) {
-            return new Item(index, title, subtitle, "", false, false, false, true, false, "", onClick);
+            return new Item(
+                    index, title, subtitle, "", false, false, false, true, false, "", onClick);
         }
 
         void updateLabels(String text, String detail) {

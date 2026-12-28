@@ -16,7 +16,8 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
     };
     private static final Pattern[] LABELS = {
         Pattern.compile("夸克|夸父|quark|kuake|qkpan|qk4k|(?<![a-z0-9])qk(?![a-z0-9])"),
-        Pattern.compile("优汐|优视|優視|神马网盘|(?<![a-z])uc(?:tv|pan|drive|search|4k|go|云盘|网盘|盘|(?![a-z]))"),
+        Pattern.compile(
+                "优汐|优视|優視|神马网盘|(?<![a-z])uc(?:tv|pan|drive|search|4k|go|云盘|网盘|盘|(?![a-z]))"),
         Pattern.compile("百度|百盘|摆渡|嘟嘟|baidu|bdpan|bdwp"),
         Pattern.compile("阿里|阿狸|阿盘|阿雲|阿盤|alipan|aliyun|alydrive|(?<![a-z])ali(?![a-z])"),
         numbered("115", ""),
@@ -32,16 +33,25 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
         String boundary = "[.$_|┃/、,，-]";
         return Pattern.compile(
                 (aliases.isEmpty() ? "" : aliases + "|")
-                        + "pan" + digits + "(?![0-9])|(?<![0-9])" + digits
-                        + "(?=pan|云|网盘|盘|原画|超清)|(?:^|" + boundary + ")\\s*"
-                        + digits + "\\s*(?=$|" + boundary + ")");
+                        + "pan"
+                        + digits
+                        + "(?![0-9])|(?<![0-9])"
+                        + digits
+                        + "(?=pan|云|网盘|盘|原画|超清)|(?:^|"
+                        + boundary
+                        + ")\\s*"
+                        + digits
+                        + "\\s*(?=$|"
+                        + boundary
+                        + ")");
     }
 
-    private static final Pattern AGGREGATE = Pattern.compile(
-            "网盘|云盘|盘搜|搜盘|四盘|多盘|盘源|玩偶|木偶|聚剧|wogg|mogg|muou|pansearch|pansou|panso|mypan|seedhub|s_zps");
+    private static final Pattern AGGREGATE =
+            Pattern.compile(
+                    "网盘|云盘|盘搜|搜盘|四盘|多盘|盘源|玩偶|木偶|聚剧|wogg|mogg|muou|pansearch|pansou|panso|mypan|seedhub|s_zps");
     private static final Pattern DIRECT_LABEL = Pattern.compile("直链|直连播放|秒播|免登|免授权|非网盘");
-    private static final Pattern TITLE_BADGE = Pattern.compile(
-            "[【\\[(（「┃|]([^】\\])）」┃|]{1,36})(?:[】\\])）」]|$)");
+    private static final Pattern TITLE_BADGE =
+            Pattern.compile("[【\\[(（「┃|]([^】\\])）」┃|]{1,36})(?:[】\\])）」]|$)");
 
     // Only a worker opens the vault. Preferences notify on the main thread after a write;
     // the listener reads just the changed, already resident value. No Activity is captured.
@@ -58,8 +68,9 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
                         if (key != null && !field.equals(key)) continue;
                         boolean present = false;
                         try {
-                            present = NetdiskCookieSync.isValidCredentialForDrive(
-                                    KEYS[i], prefs.getString(field, ""));
+                            present =
+                                    NetdiskCookieSync.isValidCredentialForDrive(
+                                            KEYS[i], prefs.getString(field, ""));
                         } catch (ClassCastException malformed) {
                             // A malformed vault value is not a configured login.
                         }
@@ -73,13 +84,15 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
                 }
             };
 
-    static long localRevision() { return revision; }
+    static long localRevision() {
+        return revision;
+    }
 
     private static void observeVault(MainActivity a) {
         if (observing) return;
         Context app = a.getApplicationContext();
-        SharedPreferences prefs = app.getSharedPreferences(
-                NetdiskCookieSync.VAULT_PREF_NAME, Context.MODE_PRIVATE);
+        SharedPreferences prefs =
+                app.getSharedPreferences(NetdiskCookieSync.VAULT_PREF_NAME, Context.MODE_PRIVATE);
         synchronized (TvDriveSearch.class) {
             if (observing) return;
             prefs.registerOnSharedPreferenceChangeListener(CHANGES);
@@ -124,8 +137,11 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
         this.match = match;
         String name = site == null ? "" : clean(site.name);
         String api = site == null ? "" : clean(site.api);
-        independent = api.startsWith("alist://") || api.startsWith("emby://")
-                || api.startsWith("jellyfin://") || api.startsWith("plex://");
+        independent =
+                api.startsWith("alist://")
+                        || api.startsWith("emby://")
+                        || api.startsWith("jellyfin://")
+                        || api.startsWith("plex://");
         // A numeric station id (including ct@123) is not evidence of a drive.
         String key = site == null ? "" : clean(site.originalKey);
         if (key.isEmpty() && site != null && !clean(site.key).startsWith("ct@"))
@@ -146,8 +162,7 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
         if (text == null || text.isEmpty()) return 0;
         String lower = clean(text);
         int bits = 0;
-        for (int i = 0; i < LABELS.length; i++)
-            if (LABELS[i].matcher(lower).find()) bits |= 1 << i;
+        for (int i = 0; i < LABELS.length; i++) if (LABELS[i].matcher(lower).find()) bits |= 1 << i;
         return bits;
     }
 
@@ -209,8 +224,8 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
         if (explicit != 0) return allowed(explicit);
         if (sharedId != 0) return allowed(sharedId);
         String hints = clean(video.remarks) + " " + clean(video.tag);
-        if (DIRECT_LABEL.matcher(hints).find()
-                || DIRECT_LABEL.matcher(video.searchPlayFrom).find()) return true;
+        if (DIRECT_LABEL.matcher(hints).find() || DIRECT_LABEL.matcher(video.searchPlayFrom).find())
+            return true;
         int specific = providers(video.searchPlayFrom);
         if (specific == 0) specific = providers(hints);
         if (specific == 0 && video.title != null) {
@@ -219,8 +234,11 @@ final class TvDriveSearch implements SearchVariants.VideoMatch, SearchVariants.V
         }
         if (specific != 0) return allowed(specific);
         if (siteDrives != 0) return allowed(siteDrives);
-        return configured != 0 || !(generic || aggregate || AGGREGATE.matcher(hints).find()
-                || AGGREGATE.matcher(video.searchPlayFrom).find());
+        return configured != 0
+                || !(generic
+                        || aggregate
+                        || AGGREGATE.matcher(hints).find()
+                        || AGGREGATE.matcher(video.searchPlayFrom).find());
     }
 
     @Override

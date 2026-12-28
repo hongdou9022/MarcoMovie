@@ -131,7 +131,15 @@ final class MarcoRemoteMovieModel implements MarcoRemoteServer.CommandHandler {
         }
         List<Object> nav =
                 new ArrayList<Object>(
-                        Arrays.asList("up", "down", "left", "right", "confirm", "back", "menu", "settings"));
+                        Arrays.asList(
+                                "up",
+                                "down",
+                                "left",
+                                "right",
+                                "confirm",
+                                "back",
+                                "menu",
+                                "settings"));
         List<Object> mediaCaps = new ArrayList<Object>();
         if ("player".equals(surface)) {
             mediaCaps.addAll(

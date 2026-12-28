@@ -173,11 +173,14 @@ public final class TvOfficialNoticeChecks {
                 java.nio.file.Files.readString(
                         java.nio.file.Path.of(sourceRoot + "MainActivity.java"));
         // The TV category uses tvDataSyncRows, not the old non-TV backupRows implementation.
-        String about = settings.substring(
-                settings.indexOf("private void tvDataSyncRows()"), settings.indexOf("void decoders()"));
-        String controls = settings.substring(
-                settings.indexOf("private void tvUpdateControls()"),
-                settings.indexOf("private void addCrashFeedbackLink()"));
+        String about =
+                settings.substring(
+                        settings.indexOf("private void tvDataSyncRows()"),
+                        settings.indexOf("void decoders()"));
+        String controls =
+                settings.substring(
+                        settings.indexOf("private void tvUpdateControls()"),
+                        settings.indexOf("private void addCrashFeedbackLink()"));
         check(
                 !main.contains("TvOfficialNotice.")
                         && main.contains("UpdateManager.get(this).consumeNotice()")
@@ -207,7 +210,8 @@ public final class TvOfficialNoticeChecks {
                         && !update.contains("sponsorEntry")
                         && update.contains("titleRow.addView(heading,"),
                 "TV update header and settings have no donation action");
-        check(update.contains("a.tvInitialFocus = primaryBtn;")
+        check(
+                update.contains("a.tvInitialFocus = primaryBtn;")
                         && update.contains("primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId())")
                         && update.contains("viewAllNotesBtn.setNextFocusUpId(primaryBtn.getId())"),
                 "TV update starts on the main action with two-way remote focus to release notes");

@@ -38,7 +38,8 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
         instance.refresh(false);
     }
 
-    @Override public String current() {
+    @Override
+    public String current() {
         long after = checkAfter;
         if (net == null && after != 0 && System.nanoTime() - after >= 0) {
             synchronized (this) {
@@ -47,8 +48,14 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
         }
         return net;
     }
-    @Override public long revision() { return revision; }
-    @Override public long account() {
+
+    @Override
+    public long revision() {
+        return revision;
+    }
+
+    @Override
+    public long account() {
         CloudTvTvStation owner = station;
         if (owner == null) return -1;
         long epoch = owner.generation();
@@ -67,7 +74,8 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
         }
     }
 
-    @Override public boolean verify(String expected) {
+    @Override
+    public boolean verify(String expected) {
         long before = revision;
         TvRouteHistory.Reading reading = read();
         if (reading != null && expected.equals(reading.key)) return true;
@@ -95,12 +103,15 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
     }
 
     private void update() {
-        synchronized (this) { pending = false; }
+        synchronized (this) {
+            pending = false;
+        }
         if (!registered) {
             station = CloudTvTvStation.of(app);
             registered = register();
             if (!registered) return;
-            TvRouteHistory.loadScores(app.getSharedPreferences(TvRouteHistory.PREFS, Context.MODE_PRIVATE));
+            TvRouteHistory.loadScores(
+                    app.getSharedPreferences(TvRouteHistory.PREFS, Context.MODE_PRIVATE));
         }
         long before = revision;
         TvRouteHistory.Reading next = read();
@@ -108,8 +119,10 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
             if (before != revision) return; // A newer callback has already queued another read.
             // If a pending B is lost before it is confirmed, neither stale B
             // nor the last confirmed A is evidence of a new default.
-            if (next == null || (awaiting != null && !awaiting.equals(next.handle))
-                    || (lost != null && (lost.equals(next.handle) || next.handle.equals(confirmed)))) {
+            if (next == null
+                    || (awaiting != null && !awaiting.equals(next.handle))
+                    || (lost != null
+                            && (lost.equals(next.handle) || next.handle.equals(confirmed)))) {
                 if (net != null) revision++;
                 net = null;
                 if (!pending) retryLater();
@@ -132,13 +145,16 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
             return;
         }
         long before = revision;
-        retry = TvRouteHistory.delayed(() -> {
-            synchronized (this) {
-                if (revision != before || net != null) return;
-                retry = null;
-                refresh(false);
-            }
-        }, 100L << retries++);
+        retry =
+                TvRouteHistory.delayed(
+                        () -> {
+                            synchronized (this) {
+                                if (revision != before || net != null) return;
+                                retry = null;
+                                refresh(false);
+                            }
+                        },
+                        100L << retries++);
     }
 
     private synchronized void available(String handle) {
@@ -170,25 +186,43 @@ final class TvRouteNetwork implements TvRouteHistory.Monitor {
     private boolean register() {
         if (Build.VERSION.SDK_INT >= 24) {
             try {
-                manager().registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
-                    @Override public void onAvailable(Network network) { available(network.toString()); }
-                    @Override public void onLost(Network network) { departed(network.toString()); }
-                    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                        capabilities(network.toString(),
-                                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
-                    }
-                });
+                manager()
+                        .registerDefaultNetworkCallback(
+                                new ConnectivityManager.NetworkCallback() {
+                                    @Override
+                                    public void onAvailable(Network network) {
+                                        available(network.toString());
+                                    }
+
+                                    @Override
+                                    public void onLost(Network network) {
+                                        departed(network.toString());
+                                    }
+
+                                    @Override
+                                    public void onCapabilitiesChanged(
+                                            Network network, NetworkCapabilities caps) {
+                                        capabilities(
+                                                network.toString(),
+                                                !caps.hasCapability(
+                                                        NetworkCapabilities
+                                                                .NET_CAPABILITY_NOT_METERED));
+                                    }
+                                });
                 return true;
             } catch (RuntimeException | LinkageError unavailable) {
                 // Try the same dynamic receiver used on Android 6.
             }
         }
         try {
-            app.registerReceiver(new BroadcastReceiver() {
-                @Override public void onReceive(Context context, Intent intent) {
-                    if (!isInitialStickyBroadcast()) refresh(true);
-                }
-            }, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+            app.registerReceiver(
+                    new BroadcastReceiver() {
+                        @Override
+                        public void onReceive(Context context, Intent intent) {
+                            if (!isInitialStickyBroadcast()) refresh(true);
+                        }
+                    },
+                    new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
             return true;
         } catch (RuntimeException unavailable) {
             return false;

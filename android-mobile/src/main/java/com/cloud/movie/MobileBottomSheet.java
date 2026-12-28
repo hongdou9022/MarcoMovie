@@ -129,7 +129,8 @@ final class MobileBottomSheet {
 
         // Android keeps isShowing() true during the exit animation.
         boolean isActive() {
-            return dialog != null && dialog.isShowing()
+            return dialog != null
+                    && dialog.isShowing()
                     && (!(dialog instanceof SheetDialog) || !((SheetDialog) dialog).dismissing);
         }
 
@@ -362,8 +363,11 @@ final class MobileBottomSheet {
             header.addView(captions, new LinearLayout.LayoutParams(0, -2, 1f));
 
             if (hasAction || onAction != null) {
-                actionBtn = a.text(hasAction ? actionLabel : "", 14f,
-                        MobileTheme.readableText(p.accent, p.bgSheet));
+                actionBtn =
+                        a.text(
+                                hasAction ? actionLabel : "",
+                                14f,
+                                MobileTheme.readableText(p.accent, p.bgSheet));
                 actionBtn.setMinimumHeight(a.dp(48));
                 actionBtn.setMinWidth(a.dp(48));
                 actionBtn.setTypeface(null, Typeface.BOLD);
@@ -418,8 +422,8 @@ final class MobileBottomSheet {
     }
 
     /** Keep the same row for the compact picker and recycled, multiline website lists. */
-    static LinearLayout pickerRow(MainActivity a, MobileTheme.Palette p, String text,
-            boolean active, boolean wrap) {
+    static LinearLayout pickerRow(
+            MainActivity a, MobileTheme.Palette p, String text, boolean active, boolean wrap) {
         LinearLayout optRow = a.row();
         optRow.setGravity(Gravity.CENTER_VERTICAL);
         optRow.setSelected(active);
@@ -442,11 +446,9 @@ final class MobileBottomSheet {
         optRow.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
 
         if (active) {
-            MobileIcons.IconView check =
-                    MobileIcons.create(a, MobileIcons.IC_CHECK, 18f, p.accent);
+            MobileIcons.IconView check = MobileIcons.create(a, MobileIcons.IC_CHECK, 18f, p.accent);
             check.setStrokeWidthUnits(2.3f);
-            LinearLayout.LayoutParams clp =
-                    new LinearLayout.LayoutParams(a.dp(18), a.dp(18));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(a.dp(18), a.dp(18));
             clp.leftMargin = a.dp(12);
             optRow.addView(check, clp);
         }
@@ -527,7 +529,8 @@ final class MobileBottomSheet {
 
     static void styleAction(MainActivity a, TextView button, int fill) {
         button.setTypeface(null, Typeface.BOLD);
-        if (fill != 0) button.setTextColor(MobileTheme.readableText(button.getCurrentTextColor(), fill));
+        if (fill != 0)
+            button.setTextColor(MobileTheme.readableText(button.getCurrentTextColor(), fill));
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(a.dp(48));
         button.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
@@ -687,8 +690,12 @@ final class MobileBottomSheet {
     }
 
     static SheetHandle showPlayerHandle(
-            MainActivity a, String title, View content, boolean preferSideInLandscape,
-            Runnable onBack, boolean allowScroll) {
+            MainActivity a,
+            String title,
+            View content,
+            boolean preferSideInLandscape,
+            Runnable onBack,
+            boolean allowScroll) {
         if (isActivityGone(a)) {
             return new SheetHandle(null, null, null, null);
         }
@@ -788,8 +795,7 @@ final class MobileBottomSheet {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            FrameLayout closeBtn =
-                    buildCloseButton(a, 0x22FFFFFF, 0xFFD1D5DB, dlg::dismissByUser);
+            FrameLayout closeBtn = buildCloseButton(a, 0x22FFFFFF, 0xFFD1D5DB, dlg::dismissByUser);
             header.addView(closeBtn, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
 
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
@@ -959,15 +965,19 @@ final class MobileBottomSheet {
             requestLayout();
         }
 
-        @Override protected void onMeasure(int w, int h) {
-            if (getChildCount() > 0 && MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
+        @Override
+        protected void onMeasure(int w, int h) {
+            if (getChildCount() > 0
+                    && MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
                     && MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
                 MaxHeightLinearLayout sheet = (MaxHeightLinearLayout) getChildAt(0);
                 int width = MeasureSpec.getSize(w);
                 int height = MeasureSpec.getSize(h);
                 int usable = width - getPaddingLeft() - getPaddingRight();
-                boolean card = adaptive && shouldUseCenteredSheetCard(
-                        width, height, getResources().getDisplayMetrics().density);
+                boolean card =
+                        adaptive
+                                && shouldUseCenteredSheetCard(
+                                        width, height, getResources().getDisplayMetrics().density);
                 // A 120dp strip above the keyboard otherwise leaves only a few pixels
                 // for the scroll body after the grabber, header, padding and outer gap.
                 int top = getPaddingTop();
@@ -982,20 +992,21 @@ final class MobileBottomSheet {
                             activity.dp(compact ? 4 : 14);
                 }
                 LayoutParams lp = (LayoutParams) sheet.getLayoutParams();
-                lp.width = card ? boundedWidth(usable, activity.dp(48), activity.dp(520))
-                        : LayoutParams.MATCH_PARENT;
+                lp.width =
+                        card
+                                ? boundedWidth(usable, activity.dp(48), activity.dp(520))
+                                : LayoutParams.MATCH_PARENT;
                 lp.bottomMargin = bottomMargin(card, nav, ime, gap);
                 int pad = bottomPadding(card, nav, ime, gap);
                 if (sheet.getPaddingBottom() != pad || sheet.getPaddingTop() != topPad) {
-                    sheet.setPadding(sheet.getPaddingLeft(), topPad,
-                            sheet.getPaddingRight(), pad);
+                    sheet.setPadding(sheet.getPaddingLeft(), topPad, sheet.getPaddingRight(), pad);
                 }
                 if (adaptive && (rounded == null || rounded != card)) {
                     rounded = card;
                     float r = activity.dp(24);
                     float lower = card ? r : 0f;
-                    ((GradientDrawable) sheet.getBackground()).setCornerRadii(
-                            new float[] {r, r, r, r, lower, lower, lower, lower});
+                    ((GradientDrawable) sheet.getBackground())
+                            .setCornerRadii(new float[] {r, r, r, r, lower, lower, lower, lower});
                 }
                 int cap = ime > 0 ? Math.max(1, height - ime - top - gap) : safeHeight;
                 sheet.setMaxHeightPx(cap);
@@ -1026,7 +1037,8 @@ final class MobileBottomSheet {
                     } else {
                         int sysB = insets.getSystemWindowInsetBottom();
                         int stableB = insets.getStableInsetBottom();
-                        backdrop.applyInsets(legacyImeBottom(sysB, stableB), Math.min(sysB, stableB));
+                        backdrop.applyInsets(
+                                legacyImeBottom(sysB, stableB), Math.min(sysB, stableB));
                     }
                     return insets;
                 });
@@ -1279,7 +1291,8 @@ final class MobileBottomSheet {
             dismissAnimated(true);
         }
 
-        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent event) {
             return dismissing || super.dispatchTouchEvent(event);
         }
 

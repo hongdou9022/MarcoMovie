@@ -56,8 +56,7 @@ final class TvFocusSound {
         if (cached != null) return cached.booleanValue();
         try {
             Context app = ctx.getApplicationContext();
-            SharedPreferences sp =
-                    (app != null ? app : ctx).getSharedPreferences(Prefs.FILE, 0);
+            SharedPreferences sp = (app != null ? app : ctx).getSharedPreferences(Prefs.FILE, 0);
             if (observedPrefs != sp) {
                 observedPrefs = sp;
                 sp.registerOnSharedPreferenceChangeListener(PREF_LISTENER);
@@ -220,7 +219,8 @@ final class TvFocusSound {
         }
     }
 
-    private static void playAsync(final SoundPool targetPool, final int soundId, final float volume) {
+    private static void playAsync(
+            final SoundPool targetPool, final int soundId, final float volume) {
         if (targetPool == null || soundId == 0) return;
         try {
             INIT_POOL.execute(

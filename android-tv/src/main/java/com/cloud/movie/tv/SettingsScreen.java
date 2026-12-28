@@ -66,6 +66,7 @@ final class SettingsScreen {
      * TvSettingsRegistry}.
      */
     static final int TV_CAT_ACCOUNT = TvSettingsRegistry.IDX_ACCOUNT;
+
     static final int TV_CAT_MEDIA = TvSettingsRegistry.IDX_MEDIA;
     static final int TV_CAT_LAN = TvSettingsRegistry.IDX_LAN;
     static final int TV_CAT_SOURCES = TvSettingsRegistry.IDX_SOURCES;
@@ -244,8 +245,10 @@ final class SettingsScreen {
         navigation.addView(railScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // Use the available height where possible. Larger font scales can still scroll.
-        int rowHeight = Math.max(a.dp(34), Math.min(a.dp(50),
-                (columnsH - a.dp(98)) / TV_CAT_COUNT - a.dp(3)));
+        int rowHeight =
+                Math.max(
+                        a.dp(34),
+                        Math.min(a.dp(50), (columnsH - a.dp(98)) / TV_CAT_COUNT - a.dp(3)));
         TextView probe = a.text("", 15.5f, MainActivity.WHITE);
         probe.setTypeface(null, Typeface.BOLD);
         float widest = 0;
@@ -253,8 +256,14 @@ final class SettingsScreen {
             widest = Math.max(widest, probe.getPaint().measureText(spec.title));
         }
         int iconSize = Math.min(a.dp(30), rowHeight - a.dp(8));
-        int textSpace = navW - navigation.getPaddingLeft() - navigation.getPaddingRight()
-                - railList.getPaddingLeft() - railList.getPaddingRight() - a.dp(14) - a.dp(16);
+        int textSpace =
+                navW
+                        - navigation.getPaddingLeft()
+                        - navigation.getPaddingRight()
+                        - railList.getPaddingLeft()
+                        - railList.getPaddingRight()
+                        - a.dp(14)
+                        - a.dp(16);
         if (widest + iconSize + a.dp(12) > textSpace) iconSize = 0;
         for (TvSettingsRegistry.CategorySpec spec : TvSettingsRegistry.CATEGORIES) {
             tvCategory(railList, spec.index, spec.title, spec.navTag, rowHeight, iconSize);
@@ -349,9 +358,12 @@ final class SettingsScreen {
         pane.setClipChildren(false);
         pane.setClipToPadding(false);
         pane.setPadding(a.dp(8), a.dp(4), a.dp(16), a.dp(56));
-        tvRowWidth = tvRightHost.getLayoutParams().width
-                - tvRightHost.getPaddingLeft() - tvRightHost.getPaddingRight()
-                - pane.getPaddingLeft() - pane.getPaddingRight();
+        tvRowWidth =
+                tvRightHost.getLayoutParams().width
+                        - tvRightHost.getPaddingLeft()
+                        - tvRightHost.getPaddingRight()
+                        - pane.getPaddingLeft()
+                        - pane.getPaddingRight();
         return pane;
     }
 
@@ -437,7 +449,10 @@ final class SettingsScreen {
         switch (catIndex) {
             case TV_CAT_ACCOUNT:
                 if (!a.privateMode) {
-                    link("账号与设备", "网站线路、登录设备与设置冲突", "settings-cloudtv-account",
+                    link(
+                            "账号与设备",
+                            "网站线路、登录设备与设置冲突",
+                            "settings-cloudtv-account",
                             () -> CloudTvTvReceiver.show(a));
                 } else {
                     a.paragraph("请退出隐私空间后管理网站账号。");
@@ -448,8 +463,11 @@ final class SettingsScreen {
                 break;
             case TV_CAT_LAN:
                 if (!a.privateMode) {
-                    link("局域网蜘蛛网关", SpiderGatewayDialog.statusSummary(a),
-                            "settings-spider-gateway", () -> SpiderGatewayDialog.show(a));
+                    link(
+                            "局域网蜘蛛网关",
+                            SpiderGatewayDialog.statusSummary(a),
+                            "settings-spider-gateway",
+                            () -> SpiderGatewayDialog.show(a));
                 } else {
                     a.paragraph("隐私空间不提供局域网网关。");
                 }
@@ -648,8 +666,13 @@ final class SettingsScreen {
         }
     }
 
-    void tvCategory(LinearLayout parent, final int catIndex, String title, String tag,
-            int rowHeight, int iconSize) {
+    void tvCategory(
+            LinearLayout parent,
+            final int catIndex,
+            String title,
+            String tag,
+            int rowHeight,
+            int iconSize) {
         final LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(a.dp(14), 0, a.dp(16), 0);
@@ -661,8 +684,9 @@ final class SettingsScreen {
         a.pressFeedback(row);
 
         if (iconSize > 0) {
-            MobileShell.SettingIconView icon = new MobileShell.SettingIconView(
-                    a, MobileShell.SettingIconView.kindForSetting(tag, title));
+            MobileShell.SettingIconView icon =
+                    new MobileShell.SettingIconView(
+                            a, MobileShell.SettingIconView.kindForSetting(tag, title));
             LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
             iconLp.rightMargin = a.dp(12);
             row.addView(icon, iconLp);
@@ -733,11 +757,7 @@ final class SettingsScreen {
                                 + (updates.percent >= 0 ? " · " + updates.percent + "%" : ""))
                         : (rel != null
                                 ? ("发现应用新版 " + rel.version + " · " + updates.message)
-                                : ("当前应用版本 "
-                                        + installed
-                                        + " · "
-                                        + updates.message
-                                        + ""));
+                                : ("当前应用版本 " + installed + " · " + updates.message + ""));
         link(
                 rel != null
                         ? (updates.ready() ? "立即安装新版 " + rel.version : "下载并更新至 " + rel.version)
@@ -756,7 +776,6 @@ final class SettingsScreen {
                         open(() -> new UpdateScreen(a).show());
                     }
                 });
-
     }
 
     private void addCrashFeedbackLink() {
@@ -810,15 +829,25 @@ final class SettingsScreen {
 
     private static boolean tvLabelsFit(int available, TextView... labels) {
         for (TextView label : labels) {
-            available -= label.getCompoundPaddingLeft() + label.getCompoundPaddingRight()
-                    + (int) Math.ceil(label.getPaint().measureText(label.getText().toString()));
+            available -=
+                    label.getCompoundPaddingLeft()
+                            + label.getCompoundPaddingRight()
+                            + (int)
+                                    Math.ceil(
+                                            label.getPaint()
+                                                    .measureText(label.getText().toString()));
         }
         return available >= 0;
     }
 
     void link(String title, String detail, String key, Runnable action) {
-        if ("settings-import".equals(key)||"settings-source-manager".equals(key)||"settings-live-import".equals(key)
-            ||"settings-qr-remote-console".equals(key)||"settings-refresh-subs".equals(key)||"settings-depots".equals(key)||"settings-source-check".equals(key))return;
+        if ("settings-import".equals(key)
+                || "settings-source-manager".equals(key)
+                || "settings-live-import".equals(key)
+                || "settings-qr-remote-console".equals(key)
+                || "settings-refresh-subs".equals(key)
+                || "settings-depots".equals(key)
+                || "settings-source-check".equals(key)) return;
         boolean tv = a.isTvDevice();
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -841,12 +870,17 @@ final class SettingsScreen {
                         && a.getResources().getConfiguration().fontScale <= 1.15f
                         && detail != null
                         && !detail.isEmpty()
-                        && detail.length() <= 20 && detail.indexOf('\n') < 0;
+                        && detail.length() <= 20
+                        && detail.indexOf('\n') < 0;
         TextView candidate = inlineValue ? a.text(detail, 14, 0xb8ebebf5) : null;
         if (candidate != null) {
             candidate.setPadding(a.dp(10), 0, a.dp(8), 0);
-            int available = tvRowWidth - row.getPaddingLeft() - row.getPaddingRight()
-                    - iconLp.width - iconLp.rightMargin;
+            int available =
+                    tvRowWidth
+                            - row.getPaddingLeft()
+                            - row.getPaddingRight()
+                            - iconLp.width
+                            - iconLp.rightMargin;
             inlineValue = tvLabelsFit(available, titleView, candidate, chevron);
         }
         LinearLayout copy = a.vertical();
@@ -972,8 +1006,9 @@ final class SettingsScreen {
         tvDirectEntryMode = directEntry;
         String wanted = TvSettingsRegistry.canonicalRowTag(targetRowTag);
         String rowCategory = TvSettingsRegistry.categoryIdForRowTag(wanted);
-        int idx = TvSettingsRegistry.resolveCategoryIndex(
-                rowCategory == null ? categoryIdOrLegacy : rowCategory);
+        int idx =
+                TvSettingsRegistry.resolveCategoryIndex(
+                        rowCategory == null ? categoryIdOrLegacy : rowCategory);
         TvSettingsRegistry.CategorySpec spec = TvSettingsRegistry.specAt(idx);
         page(spec.title, spec.subtitle);
         renderTvCategoryRows(idx);
@@ -985,8 +1020,11 @@ final class SettingsScreen {
             if (a.current != null) a.current.focus = wanted;
             a.ui.post(
                     () -> {
-                        if (a.isFinishing() || a.generation != ticket || !host.isAttachedToWindow()
-                                || tvSelectedCategory != idx || a.current == null
+                        if (a.isFinishing()
+                                || a.generation != ticket
+                                || !host.isAttachedToWindow()
+                                || tvSelectedCategory != idx
+                                || a.current == null
                                 || !wanted.equals(a.current.focus)) return;
                         View target = MainActivity.findVisibleFocusableByTag(host, wanted);
                         if (target != null) {
@@ -1017,7 +1055,10 @@ final class SettingsScreen {
                 "settings-live-epg",
                 () -> SourceController.showEpgDialog(a));
         tvSectionHeader("聚合搜索");
-        link("搜索源统计", "查看本机当前账号与连接的响应、命中和耗时", "setting-search-stats",
+        link(
+                "搜索源统计",
+                "查看本机当前账号与连接的响应、命中和耗时",
+                "setting-search-stats",
                 () -> TvSearchStatsDialog.show(a, () -> tvSelectedCategory == TV_CAT_SOURCES));
         Runnable buildAdvancedRows =
                 () -> {
@@ -1128,17 +1169,32 @@ final class SettingsScreen {
 
     private void tvMediaRows() {
         if (!a.privateMode) {
-            link("影视元数据 · TMDB", TvTmdbArtworkClient.statusSummary(a), "settings-cloudtv-media",
+            link(
+                    "影视元数据 · TMDB",
+                    TvTmdbArtworkClient.statusSummary(a),
+                    "settings-cloudtv-media",
                     () -> TvAccountPage.openMedia(a));
-            link("片库视图", "浏览已连接的媒体库或订阅片源", "settings-library-view",
+            link(
+                    "片库视图",
+                    "浏览已连接的媒体库或订阅片源",
+                    "settings-library-view",
                     () -> TvMediaLibraryPicker.chooseView(a));
         }
-        link("网盘与账号", "管理网站与本机授权，支持文件浏览的网盘会显示在「我的」", "settings-accounts",
+        link(
+                "网盘与账号",
+                "管理网站与本机授权，支持文件浏览的网盘会显示在「我的」",
+                "settings-accounts",
                 () -> AccountPanel.show(a, null));
-        link("挂载 AList 网盘 / 媒体库", AlistAccounts.statusSummary(a),
-                "settings-alist-mount", () -> AlistAccounts.openManager(a, a::refresh));
-        link("存储权限（网盘扫码 Cookie 保存）", a.storagePermissionStatusText(),
-                "settings-storage-permission", () -> {
+        link(
+                "挂载 AList 网盘 / 媒体库",
+                AlistAccounts.statusSummary(a),
+                "settings-alist-mount",
+                () -> AlistAccounts.openManager(a, a::refresh));
+        link(
+                "存储权限（网盘扫码 Cookie 保存）",
+                a.storagePermissionStatusText(),
+                "settings-storage-permission",
+                () -> {
                     if (android.os.Build.VERSION.SDK_INT >= 30) a.openTvStoragePermissionSettings();
                     else a.requestRuntimeStoragePermission(a::refresh);
                 });
@@ -1332,10 +1388,16 @@ final class SettingsScreen {
         toggle("自动加载片源弹幕", "片源自带弹幕可独立使用，无需配置自定义服务（以后播放沿用）", Prefs.DANMAKU_DEFAULT, true, null);
         DanmuSettingsPanel.DanmuConfig dmCfg = DanmuSettingsPanel.loadConfig(a, a.isTvDevice());
         int ruleCount = dmCfg.blockRules != null ? dmCfg.blockRules.size() : 0;
-        String dmSummary = DanmuSettingsPanel.formatConfigSummary(dmCfg)
-                + " · 不透明度 " + Math.round(dmCfg.opacity * 100f) + "%"
-                + " · 偏移 " + String.format(java.util.Locale.ROOT, "%+.1fs", dmCfg.timeOffsetMs / 1000f)
-                + " · " + ruleCount + " 条屏蔽规则";
+        String dmSummary =
+                DanmuSettingsPanel.formatConfigSummary(dmCfg)
+                        + " · 不透明度 "
+                        + Math.round(dmCfg.opacity * 100f)
+                        + "%"
+                        + " · 偏移 "
+                        + String.format(java.util.Locale.ROOT, "%+.1fs", dmCfg.timeOffsetMs / 1000f)
+                        + " · "
+                        + ruleCount
+                        + " 条屏蔽规则";
         link("弹幕服务、样式与屏蔽", dmSummary, "setting-danmu-panel", this::openDanmuPanelFromSettings);
         int subSize = Prefs.clampSubtitleSize(a.prefs.getInt(Prefs.SUBTITLE_SIZE, 45));
         int subBottom = Prefs.clampSubtitleBottom(a.prefs.getInt(Prefs.SUBTITLE_BOTTOM, 24));
@@ -1378,17 +1440,33 @@ final class SettingsScreen {
         java.util.List<MobileShell.IosSwitchView> switches = new java.util.ArrayList<>();
         for (TvNavConfig.Module tab : modules) {
             if (TvNavConfig.isAlwaysVisible(tab.key)) continue;
-            String title = tab.isCustomizedName() ? tab.label + "（" + tab.defaultLabel + "）" : tab.label;
-            switches.add(toggleRow(title, "", "tv-tab-" + tab.key, tab.visible,
-                    () -> preview.setText(TvNavConfig.tabPreview(TvNavConfig.load(a))), tab));
+            String title =
+                    tab.isCustomizedName() ? tab.label + "（" + tab.defaultLabel + "）" : tab.label;
+            switches.add(
+                    toggleRow(
+                            title,
+                            "",
+                            "tv-tab-" + tab.key,
+                            tab.visible,
+                            () -> preview.setText(TvNavConfig.tabPreview(TvNavConfig.load(a))),
+                            tab));
         }
-        link("全部显示", "保留当前顺序和名称", "setting-tv-tabs-show-all", () -> {
-            java.util.List<TvNavConfig.Module> updated = TvNavConfig.showAll(TvNavConfig.load(a));
-            TvNavConfig.save(a, updated);
-            for (MobileShell.IosSwitchView item : switches) item.setChecked(true, !a.reduced);
-            preview.setText(TvNavConfig.tabPreview(updated));
-        });
-        link("排序与改名", "调整顺序和显示名称，也可扫码编辑", "setting-tv-nav-custom",
+        link(
+                "全部显示",
+                "保留当前顺序和名称",
+                "setting-tv-tabs-show-all",
+                () -> {
+                    java.util.List<TvNavConfig.Module> updated =
+                            TvNavConfig.showAll(TvNavConfig.load(a));
+                    TvNavConfig.save(a, updated);
+                    for (MobileShell.IosSwitchView item : switches)
+                        item.setChecked(true, !a.reduced);
+                    preview.setText(TvNavConfig.tabPreview(updated));
+                });
+        link(
+                "排序与改名",
+                "调整顺序和显示名称，也可扫码编辑",
+                "setting-tv-nav-custom",
                 () -> TvNavCustomizeDialog.show(a, a::refresh));
     }
 
@@ -1487,7 +1565,10 @@ final class SettingsScreen {
                                         })
                                 .setNegativeButton("返回", null)
                                 .show());
-        link("首页页签", "显示、排序与改名", "setting-tv-home-tabs-shortcut",
+        link(
+                "首页页签",
+                "显示、排序与改名",
+                "setting-tv-home-tabs-shortcut",
                 () -> switchTvCategoryInPlace(TV_CAT_HOME_TABS, true));
         link(
                 "首页壁纸与柔光主题",
@@ -1618,33 +1699,70 @@ final class SettingsScreen {
     }
 
     private static final String[] TV_PLAYBACK_APPEARANCE_RESET_KEYS = {
-            Prefs.UI_SCALE_PERCENT, Prefs.NAV_SCALE_PERCENT, Prefs.TV_DOCK_POSITION,
-            Prefs.TV_NAVIGATION_MODE, Prefs.TV_AMBIENT_PERCENT, Prefs.TV_BG_MODE,
-            Prefs.TV_GLOW_PRESET, Prefs.TV_GLOW_COLOR_LEFT, Prefs.TV_GLOW_COLOR_RIGHT,
-            Prefs.TV_PLAYER_STYLE, Prefs.STARTUP_ANIMATION, Prefs.SHOW_HERO_BANNER,
-            Prefs.HOME_AMBIENT, Prefs.HOME_COLUMNS, Prefs.HOME_ROWS, Prefs.HOME_SECTIONS,
-            Prefs.WALLPAPER_ENABLED, Prefs.WALLPAPER_DIM, Prefs.REDUCED,
-            Prefs.REDUCED_TRANSPARENCY, Prefs.PLAYER_ENGINE, Prefs.VIDEO_OUTPUT,
-            Prefs.DECODER_MODE, Prefs.SOFTWARE_AUDIO, Prefs.PREFER_AAC,
-            Prefs.TUNNELED_PLAYBACK, Prefs.ASPECT, Prefs.BUFFER_SECONDS,
-            Prefs.PLAY_SPEED, Prefs.AUTO_NEXT, Prefs.REPEAT_MODE, Prefs.SKIP_INTRO,
-            Prefs.SKIP_OUTRO, Prefs.PICTURE_EFFECT, Prefs.AUDIO_EFFECT,
-            Prefs.LOUDNESS_BOOST, Prefs.ANIME4K_ENABLED, Prefs.HDR_TONE_MAPPING,
-            Prefs.HLS_PROXY_ENABLED, Prefs.HLS_AD_STRIP, Prefs.MEDIA_CACHE_MB,
-            Prefs.TV_PAUSE_SCREENSAVER, Prefs.TV_PLAYBACK_TITLE_LOGO_ENABLED,
-            Prefs.TV_PLAYBACK_TITLE_LOGO_POSITION, Prefs.TV_PLAYBACK_TITLE_LOGO_SIZE,
-            Prefs.TV_EPISODE_CARDS, Prefs.TV_SEEK_PREVIEW, Prefs.TV_EPISODE_METADATA,
-            Prefs.TV_DETAIL_ARTWORK, Prefs.TV_MPV_PASSTHROUGH, Prefs.TV_GLASS_TIER,
-            Prefs.TV_MEDIA_BADGE_PACK, Prefs.TV_FOCUS_SOUND, Prefs.TV_PLAYER_TOP_RIGHT_HUD
+        Prefs.UI_SCALE_PERCENT,
+        Prefs.NAV_SCALE_PERCENT,
+        Prefs.TV_DOCK_POSITION,
+        Prefs.TV_NAVIGATION_MODE,
+        Prefs.TV_AMBIENT_PERCENT,
+        Prefs.TV_BG_MODE,
+        Prefs.TV_GLOW_PRESET,
+        Prefs.TV_GLOW_COLOR_LEFT,
+        Prefs.TV_GLOW_COLOR_RIGHT,
+        Prefs.TV_PLAYER_STYLE,
+        Prefs.STARTUP_ANIMATION,
+        Prefs.SHOW_HERO_BANNER,
+        Prefs.HOME_AMBIENT,
+        Prefs.HOME_COLUMNS,
+        Prefs.HOME_ROWS,
+        Prefs.HOME_SECTIONS,
+        Prefs.WALLPAPER_ENABLED,
+        Prefs.WALLPAPER_DIM,
+        Prefs.REDUCED,
+        Prefs.REDUCED_TRANSPARENCY,
+        Prefs.PLAYER_ENGINE,
+        Prefs.VIDEO_OUTPUT,
+        Prefs.DECODER_MODE,
+        Prefs.SOFTWARE_AUDIO,
+        Prefs.PREFER_AAC,
+        Prefs.TUNNELED_PLAYBACK,
+        Prefs.ASPECT,
+        Prefs.BUFFER_SECONDS,
+        Prefs.PLAY_SPEED,
+        Prefs.AUTO_NEXT,
+        Prefs.REPEAT_MODE,
+        Prefs.SKIP_INTRO,
+        Prefs.SKIP_OUTRO,
+        Prefs.PICTURE_EFFECT,
+        Prefs.AUDIO_EFFECT,
+        Prefs.LOUDNESS_BOOST,
+        Prefs.ANIME4K_ENABLED,
+        Prefs.HDR_TONE_MAPPING,
+        Prefs.HLS_PROXY_ENABLED,
+        Prefs.HLS_AD_STRIP,
+        Prefs.MEDIA_CACHE_MB,
+        Prefs.TV_PAUSE_SCREENSAVER,
+        Prefs.TV_PLAYBACK_TITLE_LOGO_ENABLED,
+        Prefs.TV_PLAYBACK_TITLE_LOGO_POSITION,
+        Prefs.TV_PLAYBACK_TITLE_LOGO_SIZE,
+        Prefs.TV_EPISODE_CARDS,
+        Prefs.TV_SEEK_PREVIEW,
+        Prefs.TV_EPISODE_METADATA,
+        Prefs.TV_DETAIL_ARTWORK,
+        Prefs.TV_MPV_PASSTHROUGH,
+        Prefs.TV_GLASS_TIER,
+        Prefs.TV_MEDIA_BADGE_PACK,
+        Prefs.TV_FOCUS_SOUND,
+        Prefs.TV_PLAYER_TOP_RIGHT_HUD
     };
 
     private void tvDataSyncRows() {
-        link("观看历史", "查看本机记录、续播冲突与网站历史", "settings-history",
-                () -> TvHistorySettings.show(a));
+        link("观看历史", "查看本机记录、续播冲突与网站历史", "settings-history", () -> TvHistorySettings.show(a));
         if (WatchHistory.isCorrupted() || a.prefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
-            link("重置损坏的观看历史", "清空本机损坏记录并保留损坏备份", "settings-reset-history",
-                    () -> confirm("重置本机观看历史并保留损坏备份？",
-                            () -> a.clearWatchHistory(a::refresh)));
+            link(
+                    "重置损坏的观看历史",
+                    "清空本机损坏记录并保留损坏备份",
+                    "settings-reset-history",
+                    () -> confirm("重置本机观看历史并保留损坏备份？", () -> a.clearWatchHistory(a::refresh)));
         }
         tvSectionHeader("缓存与重置");
         link(
@@ -1672,14 +1790,19 @@ final class SettingsScreen {
                                 "恢复默认设置？",
                                 () -> {
                                     android.content.SharedPreferences.Editor edit = a.prefs.edit();
-                                    for (String key : TV_PLAYBACK_APPEARANCE_RESET_KEYS) edit.remove(key);
+                                    for (String key : TV_PLAYBACK_APPEARANCE_RESET_KEYS)
+                                        edit.remove(key);
                                     edit.remove("cloudtv.resume");
-                                    edit.remove(TvCrossSourceHistoryMerger.PREF_HISTORY_CROSS_SOURCE_MERGE);
+                                    edit.remove(
+                                            TvCrossSourceHistoryMerger
+                                                    .PREF_HISTORY_CROSS_SOURCE_MERGE);
                                     android.content.SharedPreferences hud = PlayerHudPrefs.open(a);
                                     if (hud != null) {
-                                        hud.edit().remove(PlayerHudPrefs.KEY_SKIP_COUNTDOWN)
+                                        hud.edit()
+                                                .remove(PlayerHudPrefs.KEY_SKIP_COUNTDOWN)
                                                 .remove(PlayerHudPrefs.KEY_SLIM_PROGRESS)
-                                                .remove(PlayerHudPrefs.KEY_START_SPEC_HUD).apply();
+                                                .remove(PlayerHudPrefs.KEY_START_SPEC_HUD)
+                                                .apply();
                                     }
                                     edit.remove(Prefs.TV_PLAYER_TOOLBAR_ORDER);
                                     edit.remove(Prefs.TV_SETTINGS_LAST_CATEGORY);
@@ -2462,7 +2585,8 @@ final class SettingsScreen {
         int available = tvRowWidth - card.getPaddingLeft() - card.getPaddingRight();
         if (!tvLabelsFit(available - a.dp(8), titleView, countBadge)) {
             head.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams titleLp = (LinearLayout.LayoutParams) titleView.getLayoutParams();
+            LinearLayout.LayoutParams titleLp =
+                    (LinearLayout.LayoutParams) titleView.getLayoutParams();
             titleLp.width = -1;
             titleLp.weight = 0;
             countBadge.setSingleLine(false);
@@ -4035,16 +4159,21 @@ final class SettingsScreen {
                         a.requestRuntimeStoragePermission(a::refresh);
                     }
                 });
-        if (!a.privateMode) link(
-                "影视元数据 · TMDB",
-                TvTmdbArtworkClient.statusSummary(a),
-                "settings-tmdb-artwork",
-                () -> TvAccountPage.openMedia(a));
+        if (!a.privateMode)
+            link(
+                    "影视元数据 · TMDB",
+                    TvTmdbArtworkClient.statusSummary(a),
+                    "settings-tmdb-artwork",
+                    () -> TvAccountPage.openMedia(a));
     }
 
     void backupRows() {
         if (!a.privateMode) {
-            link("账号与设备","网站线路、影视元数据、登录设备和配对手机","settings-cloudtv-account",()->CloudTvTvReceiver.show(a));
+            link(
+                    "账号与设备",
+                    "网站线路、影视元数据、登录设备和配对手机",
+                    "settings-cloudtv-account",
+                    () -> CloudTvTvReceiver.show(a));
             link(
                     "多端网络同步",
                     CloudSyncDialog.statusSummary(a),
@@ -4434,7 +4563,11 @@ final class SettingsScreen {
     }
 
     private MobileShell.IosSwitchView toggleRow(
-            String title, String subtitleNote, String key, boolean defaultValue, Runnable after,
+            String title,
+            String subtitleNote,
+            String key,
+            boolean defaultValue,
+            Runnable after,
             TvNavConfig.Module tab) {
         TvHardwareCapability.Gate gate =
                 a.isTvDevice() && tab == null ? TvHardwareCapability.gateFor(a, key) : null;
@@ -4442,8 +4575,13 @@ final class SettingsScreen {
     }
 
     private MobileShell.IosSwitchView toggleRow(
-            String title, String subtitleNote, String key, boolean defaultValue, Runnable after,
-            TvNavConfig.Module tab, TvHardwareCapability.Gate hwGate) {
+            String title,
+            String subtitleNote,
+            String key,
+            boolean defaultValue,
+            Runnable after,
+            TvNavConfig.Module tab,
+            TvHardwareCapability.Gate hwGate) {
         boolean tv = a.isTvDevice();
         final boolean hwUnlocked =
                 hwGate == null || TvHardwareCapability.isGateUnlocked(hwGate, a.prefs);
@@ -4454,7 +4592,8 @@ final class SettingsScreen {
             a.prefs.edit().putBoolean(key, false).apply();
         }
         final boolean effectiveDefault = marginalUnlocked ? false : defaultValue;
-        boolean initial = tab != null ? tab.visible : !hwLocked && a.prefs.getBoolean(key, effectiveDefault);
+        boolean initial =
+                tab != null ? tab.visible : !hwLocked && a.prefs.getBoolean(key, effectiveDefault);
         String effectiveSubtitle =
                 hwLocked
                         ? hwGate.disabledReason
@@ -4532,8 +4671,8 @@ final class SettingsScreen {
                                 View v, android.view.accessibility.AccessibilityNodeInfo info) {
                             super.onInitializeAccessibilityNodeInfo(v, info);
                             info.setClassName("android.widget.Switch");
-                            info.setContentDescription(noteView == null ? title
-                                    : title + "，" + noteView.getText());
+                            info.setContentDescription(
+                                    noteView == null ? title : title + "，" + noteView.getText());
                             info.setCheckable(true);
                             info.setEnabled(!hwLocked);
                             info.setChecked(toggleSwitch.isChecked());
@@ -4616,16 +4755,20 @@ final class SettingsScreen {
         }
         row.setOnClickListener(
                 v -> {
-                    final boolean current = tab != null ? toggleSwitch.isChecked()
-                            : a.prefs.getBoolean(key, effectiveDefault);
+                    final boolean current =
+                            tab != null
+                                    ? toggleSwitch.isChecked()
+                                    : a.prefs.getBoolean(key, effectiveDefault);
                     final boolean nextVal = !current;
                     Runnable applyChange =
                             () -> {
                                 if (tab == null) {
                                     a.prefs.edit().putBoolean(key, nextVal).apply();
                                 } else {
-                                    TvNavConfig.save(a, TvNavConfig.setVisible(
-                                            TvNavConfig.load(a), tab.key, nextVal));
+                                    TvNavConfig.save(
+                                            a,
+                                            TvNavConfig.setVisible(
+                                                    TvNavConfig.load(a), tab.key, nextVal));
                                 }
                                 toggleSwitch.setChecked(nextVal, !a.reduced);
                                 if (caption != null) caption.setText(nextVal ? "开启" : "关闭");
@@ -5115,10 +5258,10 @@ final class SettingsScreen {
                     }
                     for (String dataKey :
                             new String[] {
-                                                        Prefs.TV_PLAYER_TOOLBAR_ORDER,
+                                Prefs.TV_PLAYER_TOOLBAR_ORDER,
                                 Prefs.LIVE_UDPXY_URL,
                                 Prefs.LIVE_EPG_URL,
-                                                        Prefs.WATCH_HISTORY,
+                                Prefs.WATCH_HISTORY,
                                 Prefs.FAVORITES,
                                 Prefs.GLOBAL_SEARCH_HISTORY
                             }) {
@@ -7009,10 +7152,10 @@ final class SettingsScreen {
             if (a.prefs.contains(key)) settings.put(key, a.prefs.getAll().get(key));
         for (String dataKey :
                 new String[] {
-                                Prefs.TV_PLAYER_TOOLBAR_ORDER,
+                    Prefs.TV_PLAYER_TOOLBAR_ORDER,
                     Prefs.LIVE_UDPXY_URL,
                     Prefs.LIVE_EPG_URL,
-                                Prefs.WATCH_HISTORY,
+                    Prefs.WATCH_HISTORY,
                     Prefs.FAVORITES,
                     Prefs.GLOBAL_SEARCH_HISTORY
                 }) {
@@ -7281,13 +7424,23 @@ final class SettingsScreen {
         final long startNs = System.nanoTime();
         final String workerName = Thread.currentThread().getName();
         if (TvWebsiteSources.websiteOnly()) {
-            // Archived sources are historical data, never an activation route for a signed-in catalog.
+            // Archived sources are historical data, never an activation route for a signed-in
+            // catalog.
             restoreSettingsPreferencesOnly(a, plan.settings);
-            return new BackupRestoreCommitResult(true,false,null,null,"",plan.settings,
-                    (System.nanoTime()-startNs)/1_000_000L,workerName);
+            return new BackupRestoreCommitResult(
+                    true,
+                    false,
+                    null,
+                    null,
+                    "",
+                    plan.settings,
+                    (System.nanoTime() - startNs) / 1_000_000L,
+                    workerName);
         }
         ConfigLibrary lib =
-                a.configStore != null ? ConfigLibrary.forWebsiteClient(a.configStore.directory) : null;
+                a.configStore != null
+                        ? ConfigLibrary.forWebsiteClient(a.configStore.directory)
+                        : null;
         ConfigLibrary.StagedRestoreBatch stagedBatch = null;
         boolean useMulti =
                 plan.usesMultiSourceRestore()

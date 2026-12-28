@@ -61,7 +61,9 @@ final class PlaybackFailure {
     }
 
     static boolean rejectedAtStart(int code, int http, boolean prepared) {
-        return !prepared && code == 2004 && (http == 401 || http == 403 || http == 404 || http == 410);
+        return !prepared
+                && code == 2004
+                && (http == 401 || http == 403 || http == 404 || http == 410);
     }
 
     static String startReason(int code, int http) {

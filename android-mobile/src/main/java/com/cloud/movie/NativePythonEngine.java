@@ -103,8 +103,7 @@ public final class NativePythonEngine implements SourceEngine {
             if (clean.endsWith(".py")) return true;
         }
         if (s.api != null && s.api.startsWith("py_") && s.ext instanceof String) {
-            String extClean =
-                    ((String) s.ext).trim().split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+            String extClean = ((String) s.ext).trim().split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
             if (extClean.endsWith(".py")) return true;
         }
         return false;
@@ -262,7 +261,12 @@ public final class NativePythonEngine implements SourceEngine {
 
             boolean rebuild =
                     needsRuntimeExtract(
-                                    currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir)
+                                    currentStamp,
+                                    expectedStamp,
+                                    stdlibZip,
+                                    cacert,
+                                    runnerPy,
+                                    dynloadDir)
                             || !hasRequiredModules(runnerDir, siteDir, dynloadDir);
             try {
                 if (rebuild) {
@@ -274,7 +278,9 @@ public final class NativePythonEngine implements SourceEngine {
                     extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
                     copyAssetToFile(app, "python-native/android_runner.py", runnerPy);
                     copyAssetToFile(
-                            app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
+                            app,
+                            "python-native/base/spider.py",
+                            new File(runnerDir, "base/spider.py"));
                     writeBytes(new File(runnerDir, "base/__init__.py"), new byte[0]);
                 }
             } finally {
@@ -300,11 +306,13 @@ public final class NativePythonEngine implements SourceEngine {
                                 utf8(cacert.getAbsolutePath()));
                 JSONObject status = parseEnvelope(initResultBytes);
                 if (!status.optBoolean("ok", false)) {
-                    throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+                    throw new IOException(
+                            "内置 Python 初始化失败：" + status.optString("error", "unknown"));
                 }
                 runtimeReady = true;
             } finally {
-                // An import can still fail on a damaged, non-empty file. Rebuild on the next attempt.
+                // An import can still fail on a damaged, non-empty file. Rebuild on the next
+                // attempt.
                 if (!runtimeReady) versionFile.delete();
             }
         }

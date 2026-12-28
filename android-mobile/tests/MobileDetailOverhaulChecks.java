@@ -92,34 +92,47 @@ public final class MobileDetailOverhaulChecks {
     private static void checkExcludedFallbackRequests(List<Cms.Site> sites) throws Exception {
         List<String> requests = Collections.synchronizedList(new ArrayList<>());
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", exchange -> {
-            requests.add(exchange.getRequestURI().getPath());
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
-        });
+        server.createContext(
+                "/",
+                exchange -> {
+                    requests.add(exchange.getRequestURI().getPath());
+                    exchange.sendResponseHeaders(204, -1);
+                    exchange.close();
+                });
         ExecutorService pool = Executors.newFixedThreadPool(3);
         server.start();
         try {
             String origin = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-            List<Cms.Site> candidates = MobileDetailRoutePicker.collectSearchableCandidates(
-                    sites, "site_1", Collections.singleton("site_1"), "site_1");
-            CuratedSourceRace.find(candidates, pool, site -> {
-                HttpURLConnection connection =
-                        (HttpURLConnection) new URL(origin + site.key).openConnection(java.net.Proxy.NO_PROXY);
-                connection.setConnectTimeout(2000);
-                connection.setReadTimeout(2000);
-                try {
-                    connection.getResponseCode();
-                } finally {
-                    connection.disconnect();
-                }
-                return null;
-            }, 5000L);
+            List<Cms.Site> candidates =
+                    MobileDetailRoutePicker.collectSearchableCandidates(
+                            sites, "site_1", Collections.singleton("site_1"), "site_1");
+            CuratedSourceRace.find(
+                    candidates,
+                    pool,
+                    site -> {
+                        HttpURLConnection connection =
+                                (HttpURLConnection)
+                                        new URL(origin + site.key)
+                                                .openConnection(java.net.Proxy.NO_PROXY);
+                        connection.setConnectTimeout(2000);
+                        connection.setReadTimeout(2000);
+                        try {
+                            connection.getResponseCode();
+                        } finally {
+                            connection.disconnect();
+                        }
+                        return null;
+                    },
+                    5000L);
             Collections.sort(requests);
-            check(requests.equals(Arrays.asList("/site_0", "/site_2")),
+            check(
+                    requests.equals(Arrays.asList("/site_0", "/site_2")),
                     "#1A: fallback HTTP requests skip the failed site: " + requests);
-            check(MobileDetailRoutePicker.collectSearchableCandidates(
-                            sites, "site_1", Collections.emptySet(), null).size() == 3,
+            check(
+                    MobileDetailRoutePicker.collectSearchableCandidates(
+                                            sites, "site_1", Collections.emptySet(), null)
+                                    .size()
+                            == 3,
                     "#1A: normal lookup can still reach all sites");
         } finally {
             pool.shutdownNow();
@@ -336,16 +349,21 @@ public final class MobileDetailOverhaulChecks {
                         && "动漫".equals(dm2.category),
                 "#2C: ImmersivePoster falls back to Douban card_subtitle for year/country/genre/anime category");
 
-        check(ImmersivePoster.DoubanMeta.matchesRelease("2018", "2018-01-01")
+        check(
+                ImmersivePoster.DoubanMeta.matchesRelease("2018", "2018-01-01")
                         && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "2021")
                         && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "2019")
                         && !ImmersivePoster.DoubanMeta.matchesRelease("2018", "")
                         && ImmersivePoster.DoubanMeta.matchesRelease("", "2018"),
                 "A dated search requires the same release year, including for remakes a year apart");
-        check(ImmersivePoster.DoubanMeta.searchCardYear(
-                        "<img src='2018.jpg'><span class='subject-title'>2018</span>").isEmpty()
-                        && "2021".equals(ImmersivePoster.DoubanMeta.searchCardYear(
-                            "<img src='2018.jpg'><span class=\"subject-info\">2021 / 剧集</span>")),
+        check(
+                ImmersivePoster.DoubanMeta.searchCardYear(
+                                        "<img src='2018.jpg'><span class='subject-title'>2018</span>")
+                                .isEmpty()
+                        && "2021"
+                                .equals(
+                                        ImmersivePoster.DoubanMeta.searchCardYear(
+                                                "<img src='2018.jpg'><span class=\"subject-info\">2021 / 剧集</span>")),
                 "An image filename or a title is not release evidence");
         Cms.Video original = new Cms.Video();
         original.title = "同名故事";
@@ -353,24 +371,35 @@ public final class MobileDetailOverhaulChecks {
         original.year = "2018";
         original.doubanId = "12345678";
         String originalKey = MobileDetailScreen.ratingLookupKey(original);
-        ImmersivePoster.Ratings expectedRatings = new ImmersivePoster.Ratings(
-                8.6, -1, 1, "2018", "中国大陆", "动画", "动漫", "12345678");
-        check(MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
-                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
-                                new ImmersivePoster.Ratings(6.4, -1, 1, "2021", "", "", "电影", "12345678"))
-                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
-                                new ImmersivePoster.Ratings(6.4, -1, 1, "2018", "", "", "电影", "12345679")),
+        ImmersivePoster.Ratings expectedRatings =
+                new ImmersivePoster.Ratings(8.6, -1, 1, "2018", "中国大陆", "动画", "动漫", "12345678");
+        check(
+                MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
+                        && !MobileDetailScreen.acceptsRatings(
+                                original,
+                                originalKey,
+                                new ImmersivePoster.Ratings(
+                                        6.4, -1, 1, "2021", "", "", "电影", "12345678"))
+                        && !MobileDetailScreen.acceptsRatings(
+                                original,
+                                originalKey,
+                                new ImmersivePoster.Ratings(
+                                        6.4, -1, 1, "2018", "", "", "电影", "12345679")),
                 "Only compatible year and external subject ID can update the mobile detail");
         MobileDetailScreen.DetailMetadata differentVersion =
-                MobileDetailScreen.resolveDetailMetadata(original, "", "", "", false, false,
-                        "2021", "韩国", "古装", "电影", 263);
-        check("2018".equals(differentVersion.year) && !"韩国".equals(differentVersion.country)
-                        && !differentVersion.genres.contains("古装") && !"电影".equals(differentVersion.category),
+                MobileDetailScreen.resolveDetailMetadata(
+                        original, "", "", "", false, false, "2021", "韩国", "古装", "电影", 263);
+        check(
+                "2018".equals(differentVersion.year)
+                        && !"韩国".equals(differentVersion.country)
+                        && !differentVersion.genres.contains("古装")
+                        && !"电影".equals(differentVersion.category),
                 "A conflicting same-title release cannot replace the year, country, category or genres");
         original.year = "2021";
-        check(!MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
-                        && !MobileDetailScreen.acceptsRatings(original, originalKey,
-                                new ImmersivePoster.Ratings(6.4, -1, 1)),
+        check(
+                !MobileDetailScreen.acceptsRatings(original, originalKey, expectedRatings)
+                        && !MobileDetailScreen.acceptsRatings(
+                                original, originalKey, new ImmersivePoster.Ratings(6.4, -1, 1)),
                 "Delayed callbacks from the previous listing cannot modify the resolved detail");
 
         // 2D. Unified DetailMetadata suppresses "未知" and fills Country, Category, and Genres
@@ -588,17 +617,31 @@ public final class MobileDetailOverhaulChecks {
         checkSiteCache("cache replay", oneHit, Outcome.RESULT, null, false);
         checkSiteCache("empty", Collections.emptyList(), Outcome.EMPTY, 1L, false);
         checkSiteCache("empty result", Collections.emptyList(), Outcome.RESULT, 1L, false);
-        checkSiteCache("no exact hit", Collections.singletonList(makePlayable("v2", "其他影片")),
-                Outcome.RESULT, 1L, false);
+        checkSiteCache(
+                "no exact hit",
+                Collections.singletonList(makePlayable("v2", "其他影片")),
+                Outcome.RESULT,
+                1L,
+                false);
         // Keep items present so an empty-list guard alone cannot satisfy these cases.
-        for (Outcome outcome : Arrays.asList(Outcome.EMPTY, Outcome.FAILED, Outcome.TIMEOUT,
-                Outcome.VERIFICATION_REQUIRED, Outcome.BUSY)) {
+        for (Outcome outcome :
+                Arrays.asList(
+                        Outcome.EMPTY,
+                        Outcome.FAILED,
+                        Outcome.TIMEOUT,
+                        Outcome.VERIFICATION_REQUIRED,
+                        Outcome.BUSY)) {
             checkSiteCache(outcome.name(), oneHit, outcome, 1L, false);
         }
     }
 
-    private static void checkSiteCache(String label, List<Cms.Video> videos, Outcome outcome,
-            Long elapsedMs, boolean expectHit) throws Exception {
+    private static void checkSiteCache(
+            String label,
+            List<Cms.Video> videos,
+            Outcome outcome,
+            Long elapsedMs,
+            boolean expectHit)
+            throws Exception {
         Cms.Site site = new Cms.Site();
         site.key = "4C-" + label;
         Object config = new Object();
@@ -613,23 +656,40 @@ public final class MobileDetailOverhaulChecks {
         }
         MobileSearchPage.SiteBatch batch =
                 new MobileSearchPage.SiteBatch(session, site, videos, outcome, request);
-        boolean accepted = session.bind(owner, token, 1, () -> {})
-                && MobileSearchPage.deliverRouteBatch(
-                        batch, owner, MobileSearchPage.Route.VISIBLE, false, config, 1, 1);
+        boolean accepted =
+                session.bind(owner, token, 1, () -> {})
+                        && MobileSearchPage.deliverRouteBatch(
+                                batch, owner, MobileSearchPage.Route.VISIBLE, false, config, 1, 1);
 
         // Also read in fuzzy mode so the exact read filter cannot mask an invalid write.
         for (boolean exact : new boolean[] {true, false}) {
-            MobileSearchPage.SearchSession retry = MobileSearchPage.startSession(
-                    MobileSearchPage.beginResolution(), session.keyword, false, config, 1, 1, 1, exact);
+            MobileSearchPage.SearchSession retry =
+                    MobileSearchPage.startSession(
+                            MobileSearchPage.beginResolution(),
+                            session.keyword,
+                            false,
+                            config,
+                            1,
+                            1,
+                            1,
+                            exact);
             AtomicInteger calls = new AtomicInteger();
-            List<Cms.Video> result = retry.cachedRunner((s, q) -> {
-                calls.incrementAndGet();
-                return Collections.emptyList();
-            }).search(site, retry.keyword);
-            check(accepted && session.isComplete() && (expectHit
-                            ? calls.get() == 0 && result.equals(videos)
-                            : calls.get() == 1 && result.isEmpty()),
-                    "#4C: " + label + (expectHit ? " reuses the hit" : " fetches again")
+            List<Cms.Video> result =
+                    retry.cachedRunner(
+                                    (s, q) -> {
+                                        calls.incrementAndGet();
+                                        return Collections.emptyList();
+                                    })
+                            .search(site, retry.keyword);
+            check(
+                    accepted
+                            && session.isComplete()
+                            && (expectHit
+                                    ? calls.get() == 0 && result.equals(videos)
+                                    : calls.get() == 1 && result.isEmpty()),
+                    "#4C: "
+                            + label
+                            + (expectHit ? " reuses the hit" : " fetches again")
                             + (exact ? " (exact)" : " (fuzzy)"));
         }
     }
@@ -669,8 +729,7 @@ public final class MobileDetailOverhaulChecks {
         writeProtoTag(frame, 1, 0);
         writeProtoVarint(frame, 0x3a20L);
         writeProtoString(frame, 4, "_Z12event_threadPv");
-        writeProtoString(
-                frame, 6, "/data/app/~~hash==/com.cloud.movie/lib/arm64/libplayer.so");
+        writeProtoString(frame, 6, "/data/app/~~hash==/com.cloud.movie/lib/arm64/libplayer.so");
 
         ByteArrayOutputStream thr = new ByteArrayOutputStream();
         writeProtoTag(thr, 1, 0);

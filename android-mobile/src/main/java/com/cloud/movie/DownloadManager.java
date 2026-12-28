@@ -426,8 +426,7 @@ final class DownloadManager {
     private final File explicitExternalDir;
     final File store;
     final List<Task> tasks = new ArrayList<>();
-    private final Map<String, Cms.Site> liveSites =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Cms.Site> liveSites = new java.util.concurrent.ConcurrentHashMap<>();
     final ThreadPoolExecutor pool;
     final ExecutorService saver;
     volatile long retryBaseDelayMs = 2000L;
@@ -1270,8 +1269,7 @@ final class DownloadManager {
         return list;
     }
 
-    private static void putHeaderReplacingCase(
-            Map<String, String> map, String key, String value) {
+    private static void putHeaderReplacingCase(Map<String, String> map, String key, String value) {
         if (map == null || key == null || value == null) return;
         Iterator<String> it = map.keySet().iterator();
         while (it.hasNext()) {
@@ -1402,8 +1400,7 @@ final class DownloadManager {
     private boolean canFallbackToNextQuality(Task t, Throwable err) {
         if (hasCommittedPartialProgress(t)) return false;
         if (err instanceof OutOfMemoryError) return false;
-        if (err instanceof DownloadException
-                && "存储空间不足，请清理后重试".equals(err.getMessage())) {
+        if (err instanceof DownloadException && "存储空间不足，请清理后重试".equals(err.getMessage())) {
             return false;
         }
         return true;
@@ -1452,8 +1449,7 @@ final class DownloadManager {
         if (!existingUrl.isEmpty()) return;
         MainActivity a = privateSpaceActive ? null : MainActivity.activeActivity;
         Cms.Site site =
-                SourceController.findSiteForDownload(
-                        a, t.site, t.sourceOrigin, lookupLiveSite(t));
+                SourceController.findSiteForDownload(a, t.site, t.sourceOrigin, lookupLiveSite(t));
         if (a == null || site == null) {
             if (!t.url.isEmpty()) return;
             throw new DownloadException("无法解析播放地址：请打开应用并确认片源仍在配置中");
@@ -1885,8 +1881,7 @@ final class DownloadManager {
                 copy(run, in, out, dir, expectedSliceBytes);
             }
         }
-        long expectedLenAfterSlice =
-                expectedSliceBytes > 0 ? (start + expectedSliceBytes) : -1L;
+        long expectedLenAfterSlice = expectedSliceBytes > 0 ? (start + expectedSliceBytes) : -1L;
         if (part.length() == 0
                 || (expectedLenAfterSlice > 0 && part.length() != expectedLenAfterSlice)) {
             throw new IncompleteTransferException("下载不完整，请稍后重试");
@@ -3108,8 +3103,7 @@ final class DownloadManager {
         return null;
     }
 
-    private static boolean containsHeaderIgnoreCase(
-            Map<String, String> headers, String targetKey) {
+    private static boolean containsHeaderIgnoreCase(Map<String, String> headers, String targetKey) {
         String val = findHeaderIgnoreCase(headers, targetKey);
         return val != null && !val.trim().isEmpty();
     }

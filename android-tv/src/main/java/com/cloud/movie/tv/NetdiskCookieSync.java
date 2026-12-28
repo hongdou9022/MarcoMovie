@@ -34,9 +34,13 @@ import java.util.Map;
  */
 final class NetdiskCookieSync {
     static final String VAULT_PREF_NAME = "marco_netdisk_vault";
+
     // This gate exposes ownership only. The local vault and its mirroring machinery
     // must never see a website credential, even on a late QR or harvest completion.
-    interface WebsiteOwnership { boolean managed(Cms.Site site, String drive); }
+    interface WebsiteOwnership {
+        boolean managed(Cms.Site site, String drive);
+    }
+
     static volatile WebsiteOwnership website = (site, drive) -> false;
     private static final String WEX_PREFS = "NewWexFnw_preferences";
     static final String[] EXTRA_WEX_PREFS = {"AiWex_preferences", "AiWex", "WexFnw_preferences"};

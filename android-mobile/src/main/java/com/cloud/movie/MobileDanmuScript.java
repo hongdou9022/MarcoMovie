@@ -27,12 +27,13 @@ import org.json.JSONObject;
 
 /** A fresh, deadline-bound QuickJS context on the caller's worker. No storage, plugins or eval API. */
 final class MobileDanmuScript {
-    private static final String SHA256 = "13c4df8a026967b4c5a46755ab2e6bc28d711d04d8aee93fae58b3aab89ac4c9";
+    private static final String SHA256 =
+            "13c4df8a026967b4c5a46755ab2e6bc28d711d04d8aee93fae58b3aab89ac4c9";
     private static final String FAILED = "{\"error\":\"danmu request failed\"}";
     private static final String BRIDGE =
             "globalThis.__ctRun=(method,json)=>{const e=globalThis.OmniDanmakuEngine;"
-            + "Promise.resolve(e[method](JSON.parse(json))).then(r=>"
-            + "DanmakuHost.complete(JSON.stringify(r)),()=>DanmakuHost.complete(''))};";
+                    + "Promise.resolve(e[method](JSON.parse(json))).then(r=>"
+                    + "DanmakuHost.complete(JSON.stringify(r)),()=>DanmakuHost.complete(''))};";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static String script;
 
@@ -51,8 +52,13 @@ final class MobileDanmuScript {
         }
     }
 
-    static JSONObject run(Context context, String method, JSONObject params, long deadline,
-                          DanmuProvider.CancellationToken token, MobileDanmuRuntime.SearchProgress progress)
+    static JSONObject run(
+            Context context,
+            String method,
+            JSONObject params,
+            long deadline,
+            DanmuProvider.CancellationToken token,
+            MobileDanmuRuntime.SearchProgress progress)
             throws IOException, InterruptedException, JSONException {
         String source = asset(context);
         QuickJSLoader.init();
@@ -61,12 +67,16 @@ final class MobileDanmuScript {
         try {
             vm.setMemoryLimit(128 * 1024 * 1024);
             vm.setMaxStackSize(512 * 1024);
-            vm.setConsole(new QuickJSContext.Console() {
-                public void log(String message) {}
-                public void info(String message) {}
-                public void warn(String message) {}
-                public void error(String message) {}
-            });
+            vm.setConsole(
+                    new QuickJSContext.Console() {
+                        public void log(String message) {}
+
+                        public void info(String message) {}
+
+                        public void warn(String message) {}
+
+                        public void error(String message) {}
+                    });
             QuickJsDeadline guard = new QuickJsDeadline(vm);
             try {
                 host.operation = guard.begin(host.remaining());
@@ -105,7 +115,8 @@ final class MobileDanmuScript {
     private String result;
     private final java.util.ArrayDeque<String> pendingGroups = new java.util.ArrayDeque<>(4);
 
-    private MobileDanmuScript(long deadline, DanmuProvider.CancellationToken token, boolean searching) {
+    private MobileDanmuScript(
+            long deadline, DanmuProvider.CancellationToken token, boolean searching) {
         this.deadline = deadline;
         this.token = token;
         this.searching = searching;
@@ -126,58 +137,94 @@ final class MobileDanmuScript {
         return reason;
     }
 
-    private void execute(QuickJSContext vm, String source, String method, JSONObject params,
-                         MobileDanmuRuntime.SearchProgress progress)
+    private void execute(
+            QuickJSContext vm,
+            String source,
+            String method,
+            JSONObject params,
+            MobileDanmuRuntime.SearchProgress progress)
             throws IOException, InterruptedException {
         JSObject host = vm.createNewJSObject();
         JSObject global = vm.getGlobalObject();
         host.setProperty("log", (JSCallFunction) args -> null);
         if (progress != null) {
-            host.setProperty("group", (JSCallFunction) args -> {
-                if (pendingGroups.size() < 4) pendingGroups.add(String.valueOf(args[0]));
-                return null;
-            });
+            host.setProperty(
+                    "group",
+                    (JSCallFunction)
+                            args -> {
+                                if (pendingGroups.size() < 4)
+                                    pendingGroups.add(String.valueOf(args[0]));
+                                return null;
+                            });
         }
-        host.setProperty("complete", (JSCallFunction) args -> {
-            result = String.valueOf(args[0]);
-            return null;
-        });
-        host.setProperty("request", (JSCallFunction) args -> {
-            request(number(args[0]), String.valueOf(args[1]), String.valueOf(args[2]));
-            return null;
-        });
-        host.setProperty("abort", (JSCallFunction) args -> {
-            Call call = calls.remove(number(args[0]));
-            if (call != null) call.cancel();
-            return null;
-        });
-        host.setProperty("timer", (JSCallFunction) args -> {
-            if (timers.size() < 512)
-                timers.put(number(args[0]), System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
-                        Math.max(1, number(args[1]))));
-            return null;
-        });
-        host.setProperty("clearTimer", (JSCallFunction) args -> {
-            timers.remove(number(args[0]));
-            return null;
-        });
-        host.setProperty("randomBytes", (JSCallFunction) args -> {
-            int size = number(args[0]);
-            if (size < 0 || size > 65536) return "";
-            byte[] bytes = new byte[size];
-            RANDOM.nextBytes(bytes);
-            return Base64.encodeToString(bytes, Base64.NO_WRAP);
-        });
-        host.setProperty("decodeBase64", (JSCallFunction) args -> {
-            String name = String.valueOf(args[1]);
-            if (!name.matches("(?i)utf-?8|gbk|gb18030|big5")) return "";
-            try {
-                return new String(Base64.decode(String.valueOf(args[0]), Base64.DEFAULT),
-                        Charset.forName(name));
-            } catch (IllegalArgumentException badEncoding) {
-                return "";
-            }
-        });
+        host.setProperty(
+                "complete",
+                (JSCallFunction)
+                        args -> {
+                            result = String.valueOf(args[0]);
+                            return null;
+                        });
+        host.setProperty(
+                "request",
+                (JSCallFunction)
+                        args -> {
+                            request(
+                                    number(args[0]),
+                                    String.valueOf(args[1]),
+                                    String.valueOf(args[2]));
+                            return null;
+                        });
+        host.setProperty(
+                "abort",
+                (JSCallFunction)
+                        args -> {
+                            Call call = calls.remove(number(args[0]));
+                            if (call != null) call.cancel();
+                            return null;
+                        });
+        host.setProperty(
+                "timer",
+                (JSCallFunction)
+                        args -> {
+                            if (timers.size() < 512)
+                                timers.put(
+                                        number(args[0]),
+                                        System.nanoTime()
+                                                + TimeUnit.MILLISECONDS.toNanos(
+                                                        Math.max(1, number(args[1]))));
+                            return null;
+                        });
+        host.setProperty(
+                "clearTimer",
+                (JSCallFunction)
+                        args -> {
+                            timers.remove(number(args[0]));
+                            return null;
+                        });
+        host.setProperty(
+                "randomBytes",
+                (JSCallFunction)
+                        args -> {
+                            int size = number(args[0]);
+                            if (size < 0 || size > 65536) return "";
+                            byte[] bytes = new byte[size];
+                            RANDOM.nextBytes(bytes);
+                            return Base64.encodeToString(bytes, Base64.NO_WRAP);
+                        });
+        host.setProperty(
+                "decodeBase64",
+                (JSCallFunction)
+                        args -> {
+                            String name = String.valueOf(args[1]);
+                            if (!name.matches("(?i)utf-?8|gbk|gb18030|big5")) return "";
+                            try {
+                                return new String(
+                                        Base64.decode(String.valueOf(args[0]), Base64.DEFAULT),
+                                        Charset.forName(name));
+                            } catch (IllegalArgumentException badEncoding) {
+                                return "";
+                            }
+                        });
         global.setProperty("DanmakuHost", host);
         global.setProperty("__ctSearchMs", (int) Math.min(4800, Math.max(1, remaining() - 300)));
         vm.evaluate(source, "engine.js");
@@ -250,25 +297,30 @@ final class MobileDanmuScript {
         try {
             JSONObject options = new JSONObject(optionsJson);
             boolean binary = "base64".equals(options.optString("responseType"));
-            Call call = MobileDanmuHttp.create(url, options,
-                    Math.min(searching ? 3000 : 8000, remaining()), searching);
+            Call call =
+                    MobileDanmuHttp.create(
+                            url,
+                            options,
+                            Math.min(searching ? 3000 : 8000, remaining()),
+                            searching);
             calls.put(id, call);
-            call.enqueue(new Callback() {
-                public void onFailure(Call ignored, IOException error) {
-                    deliver(id, FAILED);
-                }
+            call.enqueue(
+                    new Callback() {
+                        public void onFailure(Call ignored, IOException error) {
+                            deliver(id, FAILED);
+                        }
 
-                public void onResponse(Call ignored, Response response) {
-                    try (Response closeable = response) {
-                        deliver(id, MobileDanmuHttp.encode(closeable, binary));
-                    } catch (MobileDanmuHttp.Unavailable serviceError) {
-                        unavailable = serviceError;
-                        deliver(id, FAILED);
-                    } catch (Exception badResponse) {
-                        deliver(id, FAILED);
-                    }
-                }
-            });
+                        public void onResponse(Call ignored, Response response) {
+                            try (Response closeable = response) {
+                                deliver(id, MobileDanmuHttp.encode(closeable, binary));
+                            } catch (MobileDanmuHttp.Unavailable serviceError) {
+                                unavailable = serviceError;
+                                deliver(id, FAILED);
+                            } catch (Exception badResponse) {
+                                deliver(id, FAILED);
+                            }
+                        }
+                    });
         } catch (Exception denied) {
             if (denied instanceof MobileDanmuHttp.Unavailable)
                 unavailable = (MobileDanmuHttp.Unavailable) denied;

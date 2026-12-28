@@ -22,14 +22,18 @@ import org.json.JSONObject;
 public final class MobileSearchCooldownChecks {
     private static final Object CONFIG = new Object();
     private static final MainActivity.Screen OWNER = new MainActivity.Screen(() -> {});
-    private static final Runner FAIL = (site, query) -> { throw new IOException("fixture"); };
+    private static final Runner FAIL =
+            (site, query) -> {
+                throw new IOException("fixture");
+            };
     private static final Runner EMPTY = (site, query) -> Collections.emptyList();
-    private static final Runner HIT = (site, query) -> {
-        Cms.Video v = new Cms.Video();
-        v.id = site.key;
-        v.title = query;
-        return Collections.singletonList(v);
-    };
+    private static final Runner HIT =
+            (site, query) -> {
+                Cms.Video v = new Cms.Video();
+                v.id = site.key;
+                v.title = query;
+                return Collections.singletonList(v);
+            };
     private static int checks;
 
     private static void check(boolean ok, String message) {
@@ -49,20 +53,27 @@ public final class MobileSearchCooldownChecks {
     private static JSONObject stats(Cms.Site site) {
         JSONObject[] snapshot = {new JSONObject()};
         ClassLoader loader = MobileSearchCooldownChecks.class.getClassLoader();
-        Object editor = Proxy.newProxyInstance(loader, new Class<?>[]{SharedPreferences.Editor.class},
-                (proxy, method, args) -> {
-                    if ("apply".equals(method.getName())) return null;
-                    if (!"putString".equals(method.getName())
-                            || !"mobile_site_search_stats_v1".equals(args[0]))
-                        throw new AssertionError("unexpected preference write");
-                    snapshot[0] = new JSONObject((String) args[1]);
-                    return proxy;
-                });
-        SharedPreferences prefs = (SharedPreferences) Proxy.newProxyInstance(
-                loader, new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> {
-                    if ("edit".equals(method.getName())) return editor;
-                    throw new AssertionError(method.getName());
-                });
+        Object editor =
+                Proxy.newProxyInstance(
+                        loader,
+                        new Class<?>[] {SharedPreferences.Editor.class},
+                        (proxy, method, args) -> {
+                            if ("apply".equals(method.getName())) return null;
+                            if (!"putString".equals(method.getName())
+                                    || !"mobile_site_search_stats_v1".equals(args[0]))
+                                throw new AssertionError("unexpected preference write");
+                            snapshot[0] = new JSONObject((String) args[1]);
+                            return proxy;
+                        });
+        SharedPreferences prefs =
+                (SharedPreferences)
+                        Proxy.newProxyInstance(
+                                loader,
+                                new Class<?>[] {SharedPreferences.class},
+                                (proxy, method, args) -> {
+                                    if ("edit".equals(method.getName())) return editor;
+                                    throw new AssertionError(method.getName());
+                                });
         MobileSearchPage.persistSiteStatsIfDue(prefs, false, true);
         JSONObject row = snapshot[0].optJSONObject(site.key);
         return row == null ? new JSONObject() : row;
@@ -85,13 +96,18 @@ public final class MobileSearchCooldownChecks {
             // The synthetic runner stands in for an acquired engine, after the real cache gate.
             java.util.Map<Cms.Site, MobileSearchStats.Request> started =
                     new java.util.concurrent.ConcurrentHashMap<>();
-            coordinator = new SearchCoordinator(
-                    session.cachedRunner((site, query) -> {
-                        started.put(site, new MobileSearchStats.Request());
-                        return fetch.search(site, query);
-                    }),
-                    (s, v, o) -> pending.add(new SiteBatch(session, s, v, o, started.remove(s))),
-                    timeout, 10000, 32);
+            coordinator =
+                    new SearchCoordinator(
+                            session.cachedRunner(
+                                    (site, query) -> {
+                                        started.put(site, new MobileSearchStats.Request());
+                                        return fetch.search(site, query);
+                                    }),
+                            (s, v, o) ->
+                                    pending.add(new SiteBatch(session, s, v, o, started.remove(s))),
+                            timeout,
+                            10000,
+                            32);
             session.coordinator = coordinator;
             coordinator.start(Arrays.asList(sites), term);
         }
@@ -108,17 +124,22 @@ public final class MobileSearchCooldownChecks {
     }
 
     private static boolean deliver(SiteBatch result) {
-        return MobileSearchPage.deliverRouteBatch(result, OWNER, Route.VISIBLE, false, CONFIG, 1, 5);
+        return MobileSearchPage.deliverRouteBatch(
+                result, OWNER, Route.VISIBLE, false, CONFIG, 1, 5);
     }
 
     private static SiteBatch run(Cms.Site site, String term, Runner fetch, Outcome expected)
             throws Exception {
         try (Query q = new Query(term, fetch, 5000, site)) {
             SiteBatch result = q.take();
-            check(result.outcome == expected, term + ": " + result.outcome + " expected " + expected);
+            check(
+                    result.outcome == expected,
+                    term + ": " + result.outcome + " expected " + expected);
             check(deliver(result) && q.session.isComplete(), "current result accepted");
-            check(q.session.unavailableCount() == (expected == Outcome.RESULT
-                    || expected == Outcome.EMPTY ? 0 : 1), "one UI outcome per site");
+            check(
+                    q.session.unavailableCount()
+                            == (expected == Outcome.RESULT || expected == Outcome.EMPTY ? 0 : 1),
+                    "one UI outcome per site");
             return result;
         }
     }
@@ -126,42 +147,69 @@ public final class MobileSearchCooldownChecks {
     private static void cooldown() throws Exception {
         Cms.Site a = site("preferred"), b = site("healthy");
         SiteBatch first = run(a, "one", FAIL, Outcome.FAILED);
-        check(failures(a) == 1 && MobileSearchPage.siteSearchTier(a, a.key, null, first.finishedAtMs) == 0,
+        check(
+                failures(a) == 1
+                        && MobileSearchPage.siteSearchTier(a, a.key, null, first.finishedAtMs) == 0,
                 "one IOException leaves preferred site first");
-        check(!deliver(first) && failures(a) == 1 && first.session.unavailableCount() == 1,
+        check(
+                !deliver(first) && failures(a) == 1 && first.session.unavailableCount() == 1,
                 "reposting the same batch cannot replay the failure");
         SiteBatch second = run(a, "two", FAIL, Outcome.FAILED);
         long t = second.finishedAtMs;
         check(failures(a) == 2 && stats(a).getLong("t") == t, "two exceptions, two failures");
-        check(MobileSearchPage.siteSearchTier(a, a.key, null, t) == 4
-                && MobileSearchPage.siteSearchTier(a, a.key, null, t + 119999) == 4
-                && MobileSearchPage.siteSearchTier(a, a.key, null, t + 120000) == 0,
+        check(
+                MobileSearchPage.siteSearchTier(a, a.key, null, t) == 4
+                        && MobileSearchPage.siteSearchTier(a, a.key, null, t + 119999) == 4
+                        && MobileSearchPage.siteSearchTier(a, a.key, null, t + 120000) == 0,
                 "cooldown expires at 120 seconds");
-        List<Cms.Site> ordered = MobileSearchPage.orderSitesForFastSearch(
-                Arrays.asList(a, b), a.key, null, false);
+        List<Cms.Site> ordered =
+                MobileSearchPage.orderSitesForFastSearch(Arrays.asList(a, b), a.key, null, false);
         check(ordered.equals(Arrays.asList(b, a)), "cooling site still participates");
-        run(a, "verify", (s, q) -> { throw new DrpySourceException("drpy_verification_required", "fixture"); },
+        run(
+                a,
+                "verify",
+                (s, q) -> {
+                    throw new DrpySourceException("drpy_verification_required", "fixture");
+                },
                 Outcome.VERIFICATION_REQUIRED);
-        run(a, "typed", (s, q) -> { throw new SearchCoordinator.VerificationRequiredException(); },
+        run(
+                a,
+                "typed",
+                (s, q) -> {
+                    throw new SearchCoordinator.VerificationRequiredException();
+                },
                 Outcome.VERIFICATION_REQUIRED);
-        check(failures(a) == 2 && stats(a).getLong("t") == t && !stats(a).has("e"),
+        check(
+                failures(a) == 2 && stats(a).getLong("t") == t && !stats(a).has("e"),
                 "verification neither extends nor clears cooldown");
         try (Query q = new Query("recover", HIT, 5000, b, a)) {
             SiteBatch x = q.take(), y = q.take();
-            check(x.site != y.site && deliver(x) && deliver(y)
-                    && q.session.siteCounts().size() == 2, "both sites return hits");
-            check(failures(a) == 0 && !stats(a).has("t")
-                    && MobileSearchPage.siteSearchTier(a, a.key, null, t) == 0,
+            check(
+                    x.site != y.site
+                            && deliver(x)
+                            && deliver(y)
+                            && q.session.siteCounts().size() == 2,
+                    "both sites return hits");
+            check(
+                    failures(a) == 0
+                            && !stats(a).has("t")
+                            && MobileSearchPage.siteSearchTier(a, a.key, null, t) == 0,
                     "success immediately restores preferred tier");
         }
         long ema = stats(a).getLong("e");
         run(a, "fail", FAIL, Outcome.FAILED);
         SiteBatch cached = run(a, "recover", FAIL, Outcome.RESULT);
-        check(cached.elapsedMs < 0 && failures(a) == 1 && stats(a).getLong("e") == ema,
+        check(
+                cached.elapsedMs < 0 && failures(a) == 1 && stats(a).getLong("e") == ema,
                 "cache hit is not a new success");
         run(a, "miss", EMPTY, Outcome.EMPTY);
         check(failures(a) == 0 && !stats(a).has("t"), "valid empty response resets failures");
-        run(a, "miss", (s, q) -> { throw new DrpySourceException("drpy_source_response", "fixture"); },
+        run(
+                a,
+                "miss",
+                (s, q) -> {
+                    throw new DrpySourceException("drpy_source_response", "fixture");
+                },
                 Outcome.FAILED);
         check(failures(a) == 1, "empty was not cached and ordinary engine error counted once");
     }
@@ -181,7 +229,8 @@ public final class MobileSearchCooldownChecks {
             try {
                 while (release.getCount() != 0) {
                     try {
-                        if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("blocked");
+                        if (!release.await(5, TimeUnit.SECONDS))
+                            throw new AssertionError("blocked");
                     } catch (InterruptedException ignored) {
                         // Simulate a source that does not cooperate with cancellation.
                     }
@@ -206,26 +255,39 @@ public final class MobileSearchCooldownChecks {
         Cms.Site a = site(late == HIT ? "lateHit" : "lateError");
         Cms.Site b = site("other" + a.key);
         Blocked blocked = new Blocked(late);
-        try (Query q = new Query("deadline", (s, term) ->
-                (s == a ? blocked : HIT).search(s, term), 300, a, b)) {
+        try (Query q =
+                new Query(
+                        "deadline",
+                        (s, term) -> (s == a ? blocked : HIT).search(s, term),
+                        300,
+                        a,
+                        b)) {
             check(blocked.entered.await(5, TimeUnit.SECONDS), "timeout source started");
             SiteBatch x = q.take(), y = q.take();
             SiteBatch timed = x.site == a ? x : y;
             SiteBatch good = x.site == a ? y : x;
-            check(timed.outcome == Outcome.TIMEOUT && timed.elapsedMs >= 0
-                    && deliver(timed) && failures(a) == 1, "deadline counted once");
+            check(
+                    timed.outcome == Outcome.TIMEOUT
+                            && timed.elapsedMs >= 0
+                            && deliver(timed)
+                            && failures(a) == 1,
+                    "deadline counted once");
             if (late == HIT) {
                 // Leave the query active, as it would be with another source still pending.
                 blocked.finish(a);
-                check(deliver(good) && q.session.siteCounts().size() == 1
-                        && q.session.siteCounts().containsKey(b.key), "late hit ignored, other source kept");
+                check(
+                        deliver(good)
+                                && q.session.siteCounts().size() == 1
+                                && q.session.siteCounts().containsKey(b.key),
+                        "late hit ignored, other source kept");
             } else {
                 check(deliver(good), "healthy source accepted");
                 SiteBatch busy = run(a, "retry", HIT, Outcome.BUSY);
                 check(busy.elapsedMs < 0 && failures(a) == 1, "undispatched busy request ignored");
                 blocked.finish(a);
             }
-            check(q.pending.isEmpty() && failures(a) == 1 && !stats(a).has("e"),
+            check(
+                    q.pending.isEmpty() && failures(a) == 1 && !stats(a).has("e"),
                     "late return cannot double-count or recover");
         } finally {
             blocked.release.countDown();
@@ -247,8 +309,10 @@ public final class MobileSearchCooldownChecks {
             }
             run(a, "new", stop ? HIT : FAIL, stop ? Outcome.RESULT : Outcome.FAILED);
             blocked.finish(a);
-            check(old.pending.poll(100, TimeUnit.MILLISECONDS) == null
-                    && failures(a) == (stop ? 0 : 1), "cancelled job never changes newer result");
+            check(
+                    old.pending.poll(100, TimeUnit.MILLISECONDS) == null
+                            && failures(a) == (stop ? 0 : 1),
+                    "cancelled job never changes newer result");
         } finally {
             blocked.release.countDown();
         }
@@ -258,32 +322,45 @@ public final class MobileSearchCooldownChecks {
         Cms.Site a = site("queued");
         try (Query old = new Query("same", HIT, 5000, a)) {
             SiteBatch hit = old.take();
-            check(!MobileSearchPage.deliverRouteBatch(hit, OWNER, Route.VISIBLE, false, CONFIG, 2, 5)
-                    && !MobileSearchPage.deliverRouteBatch(hit, OWNER, Route.VISIBLE, false, CONFIG, 1, 6)
-                    && !MobileSearchPage.deliverRouteBatch(hit, OWNER, Route.VISIBLE, false, new Object(), 1, 5)
-                    && !MobileSearchPage.deliverRouteBatch(hit, OWNER, Route.VISIBLE, true, CONFIG, 1, 5)
-                    && stats(a).length() == 0, "context changes rejected before writes");
+            check(
+                    !MobileSearchPage.deliverRouteBatch(
+                                    hit, OWNER, Route.VISIBLE, false, CONFIG, 2, 5)
+                            && !MobileSearchPage.deliverRouteBatch(
+                                    hit, OWNER, Route.VISIBLE, false, CONFIG, 1, 6)
+                            && !MobileSearchPage.deliverRouteBatch(
+                                    hit, OWNER, Route.VISIBLE, false, new Object(), 1, 5)
+                            && !MobileSearchPage.deliverRouteBatch(
+                                    hit, OWNER, Route.VISIBLE, true, CONFIG, 1, 5)
+                            && stats(a).length() == 0,
+                    "context changes rejected before writes");
             run(a, "same", FAIL, Outcome.FAILED);
-            check(!deliver(hit) && failures(a) == 1 && !stats(a).has("e"),
+            check(
+                    !deliver(hit) && failures(a) == 1 && !stats(a).has("e"),
                     "queued hit cannot recover newer failure");
         }
         try (Query old = new Query("same", FAIL, 5000, a)) {
             SiteBatch failure = old.take();
-            check(failure.outcome == Outcome.FAILED && failures(a) == 1,
+            check(
+                    failure.outcome == Outcome.FAILED && failures(a) == 1,
                     "no stale cache or premature failure write");
             run(a, "same", HIT, Outcome.RESULT);
-            check(!deliver(failure) && failures(a) == 0, "queued failure cannot cool newer success");
+            check(
+                    !deliver(failure) && failures(a) == 0,
+                    "queued failure cannot cool newer success");
         }
         try (Query q = new Query("detail", FAIL, 5000, a)) {
             SiteBatch failure = q.take();
-            check(MobileSearchPage.deliverRouteBatch(failure, OWNER, Route.UNDER_DETAIL,
-                            false, CONFIG, 1, 6)
-                    && failures(a) == 1 && q.session.isComplete(),
+            check(
+                    MobileSearchPage.deliverRouteBatch(
+                                    failure, OWNER, Route.UNDER_DETAIL, false, CONFIG, 1, 6)
+                            && failures(a) == 1
+                            && q.session.isComplete(),
                     "current search under its detail page can still finish");
         }
         try (Query old = new Query("stopped", FAIL, 5000, a)) {
             SiteBatch failure = old.take();
-            check(old.session.stop() && !deliver(failure) && failures(a) == 1,
+            check(
+                    old.session.stop() && !deliver(failure) && failures(a) == 1,
                     "stop after final callback but before UI delivery");
         }
     }

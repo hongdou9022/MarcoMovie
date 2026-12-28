@@ -631,8 +631,7 @@ public final class MultiObjectPgsParser implements SubtitleParser {
                     int sy = clipTop - outY;
                     int[] clipped = new int[cw * ch];
                     for (int row = 0; row < ch; row++) {
-                        System.arraycopy(
-                                outPixels, (sy + row) * outW + sx, clipped, row * cw, cw);
+                        System.arraycopy(outPixels, (sy + row) * outW + sx, clipped, row * cw, cw);
                     }
                     outX = clipLeft;
                     outY = clipTop;

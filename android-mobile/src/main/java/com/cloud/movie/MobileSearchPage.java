@@ -153,15 +153,25 @@ final class MobileSearchPage {
         }
 
         private String cacheKey(Cms.Site site) {
-            return engineEpoch + ":" + driveRevision + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
-                    + (site.quickSearch ? "q" : "f") + ":" + normalizedCacheQuery;
+            return engineEpoch
+                    + ":"
+                    + driveRevision
+                    + ":"
+                    + (privateMode ? "1" : "0")
+                    + ":"
+                    + site.key
+                    + ":"
+                    + (site.quickSearch ? "q" : "f")
+                    + ":"
+                    + normalizedCacheQuery;
         }
 
         SearchCoordinator.Runner cachedRunner(SearchCoordinator.Runner fetch) {
             return (site, query) -> {
                 CachedSiteVideos cached = SITE_SEARCH_CACHE.get(cacheKey(site));
                 if (cached != null
-                        && System.currentTimeMillis() - cached.storedAtMs < SITE_SEARCH_CACHE_TTL_MS) {
+                        && System.currentTimeMillis() - cached.storedAtMs
+                                < SITE_SEARCH_CACHE_TTL_MS) {
                     if (!exactMode) return cached.videos;
                     // The shared list may contain only fuzzy hits. Keep it for fuzzy searches
                     // but fetch again if exact filtering would leave this site empty.
@@ -290,7 +300,9 @@ final class MobileSearchPage {
         }
 
         synchronized boolean matchesContext(boolean curPrivate, Object curConfig, int curEpoch) {
-            return privateMode == curPrivate && config == curConfig && engineEpoch == curEpoch
+            return privateMode == curPrivate
+                    && config == curConfig
+                    && engineEpoch == curEpoch
                     && driveRevision == NetdiskStore.revision();
         }
 
@@ -586,7 +598,8 @@ final class MobileSearchPage {
 
     static String normalizeSearchGroupName(String rawName) {
         if (rawName == null) return "";
-        String collapsed = rawName.replace('\n', ' ').replace('\r', ' ').trim().replaceAll("\\s+", " ");
+        String collapsed =
+                rawName.replace('\n', ' ').replace('\r', ' ').trim().replaceAll("\\s+", " ");
         if (collapsed.length() > 24) {
             collapsed = collapsed.substring(0, 24).trim();
         }
@@ -616,7 +629,9 @@ final class MobileSearchPage {
                     JSONArray sitesArr = gObj.optJSONArray("sites");
                     if (id.isEmpty() || name.isEmpty() || sitesArr == null) continue;
                     List<String> keys = new ArrayList<>();
-                    for (int j = 0; j < sitesArr.length() && keys.size() < MAX_SITES_PER_GROUP; j++) {
+                    for (int j = 0;
+                            j < sitesArr.length() && keys.size() < MAX_SITES_PER_GROUP;
+                            j++) {
                         String sk = sitesArr.optString(j, "").trim();
                         if (!sk.isEmpty()) keys.add(sk);
                     }
@@ -823,7 +838,8 @@ final class MobileSearchPage {
         hydratedPrivateMode = false;
         String prev = a.mobilePrefs().getString(Prefs.MOBILE_SEARCH_GROUPS_JSON, "");
         String encoded =
-                encodeSearchGroupsForScope(prev, scopeKey, ACTIVE_SCOPE_GROUPS, activeSearchGroupId);
+                encodeSearchGroupsForScope(
+                        prev, scopeKey, ACTIVE_SCOPE_GROUPS, activeSearchGroupId);
         if (encoded.isEmpty()) {
             a.mobilePrefs().edit().remove(Prefs.MOBILE_SEARCH_GROUPS_JSON).apply();
         } else {
@@ -873,7 +889,10 @@ final class MobileSearchPage {
             }
             if (trimmed.startsWith("{")) {
                 JSONObject obj = new JSONObject(trimmed);
-                String key = (scopeKey == null || scopeKey.trim().isEmpty()) ? "default" : scopeKey.trim();
+                String key =
+                        (scopeKey == null || scopeKey.trim().isEmpty())
+                                ? "default"
+                                : scopeKey.trim();
                 JSONArray arr = obj.optJSONArray(key);
                 if (arr != null) {
                     for (int i = 0; i < arr.length(); i++) {
@@ -990,10 +1009,7 @@ final class MobileSearchPage {
             Set<String> selectedKeys,
             boolean onlySelected) {
         if (scopeSites == null || scopeSites.isEmpty()) return Collections.emptyList();
-        String q =
-                filterQuery == null
-                        ? ""
-                        : filterQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        String q = filterQuery == null ? "" : filterQuery.trim().toLowerCase(java.util.Locale.ROOT);
         List<Cms.Site> out = new ArrayList<>(scopeSites.size());
         for (Cms.Site s : scopeSites) {
             if (s == null) continue;
@@ -1003,8 +1019,7 @@ final class MobileSearchPage {
             if (!q.isEmpty()) {
                 String name = s.name == null ? "" : s.name.toLowerCase(java.util.Locale.ROOT);
                 String key = s.key == null ? "" : s.key.toLowerCase(java.util.Locale.ROOT);
-                String group =
-                        SourcePicker.siteGroup(s).toLowerCase(java.util.Locale.ROOT);
+                String group = SourcePicker.siteGroup(s).toLowerCase(java.util.Locale.ROOT);
                 if (!name.contains(q) && !key.contains(q) && !group.contains(q)) {
                     continue;
                 }
@@ -1014,12 +1029,12 @@ final class MobileSearchPage {
         return out;
     }
 
-    static List<Cms.Site> collectAvailableSearchableSites(
-            MainActivity a, Cms.Config cfg) {
+    static List<Cms.Site> collectAvailableSearchableSites(MainActivity a, Cms.Config cfg) {
         List<Cms.Site> out = new ArrayList<>();
         if (a == null || cfg == null || cfg.sites == null) return out;
         for (Cms.Site s : cfg.sites) {
-            if (s != null && SourceController.available(a, cfg, s)
+            if (s != null
+                    && SourceController.available(a, cfg, s)
                     && (CloudTvManagedSites.tagged(s) || !isNonMediaUtilitySite(s))) {
                 out.add(s);
             }
@@ -1040,7 +1055,8 @@ final class MobileSearchPage {
         }
         String diskScopeKey = configScopeKey(a.configOrigin, a.config);
         String effectiveScopeKey = (a.privateMode ? "priv:" : "pub:") + diskScopeKey;
-        if (a.privateMode == hydratedPrivateMode && effectiveScopeKey.equals(hydratedPinnedScopeKey)) {
+        if (a.privateMode == hydratedPrivateMode
+                && effectiveScopeKey.equals(hydratedPinnedScopeKey)) {
             return;
         }
         hydratedPrivateMode = a.privateMode;
@@ -1144,13 +1160,17 @@ final class MobileSearchPage {
 
         private void recordIfRequested() {
             if (counted != null) {
-                boolean succeeded = counted == SearchCoordinator.Outcome.RESULT
-                        || counted == SearchCoordinator.Outcome.EMPTY;
+                boolean succeeded =
+                        counted == SearchCoordinator.Outcome.RESULT
+                                || counted == SearchCoordinator.Outcome.EMPTY;
                 recordSiteSearchMetric(site.key, elapsedMs, succeeded, finishedAtMs);
             }
             // An error or challenge can still supply displayable cards. Never replay them.
-            if (cacheable && elapsedMs >= 0 && outcome == SearchCoordinator.Outcome.RESULT
-                    && !hits.isEmpty() && shouldCacheSiteSearchResult(immutable)) {
+            if (cacheable
+                    && elapsedMs >= 0
+                    && outcome == SearchCoordinator.Outcome.RESULT
+                    && !hits.isEmpty()
+                    && shouldCacheSiteSearchResult(immutable)) {
                 SITE_SEARCH_CACHE.put(
                         session.cacheKey(site), new CachedSiteVideos(finishedAtMs, immutable));
             }
@@ -1266,8 +1286,7 @@ final class MobileSearchPage {
 
     static boolean isNonMediaUtilitySite(Cms.Site s) {
         if (s == null) return true;
-        if (SourceController.isConfigOrNetdiskSite(s)
-                || ConfigCenterBridge.isConfigCenterSite(s)) {
+        if (SourceController.isConfigOrNetdiskSite(s) || ConfigCenterBridge.isConfigCenterSite(s)) {
             return true;
         }
         String api = s.api == null ? "" : s.api.toLowerCase(java.util.Locale.ROOT);
@@ -1713,13 +1732,18 @@ final class MobileSearchPage {
                         : (a.statusBarHeight() + a.dp(10));
         page.setPadding(padH, topPad, padH, 0);
         // A website refresh can revoke access while this tab is still on screen.
-        final Runnable driveChanged = () -> a.ui.post(() -> {
-            SearchSession cur = displayedSession[0];
-            if (cur == null || cur.driveRevision == NetdiskStore.revision()
-                    || !UiCompat.isAttached(page) || owner != a.current) return;
-            if (cur == activeSession) invalidateSession();
-            if (onReattachSync[0] != null) onReattachSync[0].run();
-        });
+        final Runnable driveChanged =
+                () ->
+                        a.ui.post(
+                                () -> {
+                                    SearchSession cur = displayedSession[0];
+                                    if (cur == null
+                                            || cur.driveRevision == NetdiskStore.revision()
+                                            || !UiCompat.isAttached(page)
+                                            || owner != a.current) return;
+                                    if (cur == activeSession) invalidateSession();
+                                    if (onReattachSync[0] != null) onReattachSync[0].run();
+                                });
         page.addOnAttachStateChangeListener(
                 new View.OnAttachStateChangeListener() {
                     @Override
@@ -1765,15 +1789,19 @@ final class MobileSearchPage {
                 shell.isClassicChromeStyle()
                         ? (shell.getBottomDockClearancePx() + a.dp(24))
                         : (a.navigationBarHeight() + a.dp(106));
-        ScrollView controlsViewport = new ScrollView(a) {
-            @Override protected void onMeasure(int w, int h) {
-                if (MeasureSpec.getMode(h) == MeasureSpec.AT_MOST) {
-                    int limit = controlsHeightLimit(MeasureSpec.getSize(h), bottomPad, a.dp(48));
-                    h = MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
-                }
-                super.onMeasure(w, h);
-            }
-        };
+        ScrollView controlsViewport =
+                new ScrollView(a) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        if (MeasureSpec.getMode(h) == MeasureSpec.AT_MOST) {
+                            int limit =
+                                    controlsHeightLimit(
+                                            MeasureSpec.getSize(h), bottomPad, a.dp(48));
+                            h = MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST);
+                        }
+                        super.onMeasure(w, h);
+                    }
+                };
         LinearLayout controls = a.vertical();
         controlsViewport.addView(controls, new ScrollView.LayoutParams(-1, -2));
         page.addView(controlsViewport, new LinearLayout.LayoutParams(-1, -2));
@@ -1789,7 +1817,8 @@ final class MobileSearchPage {
             FrameLayout backChip = new FrameLayout(a);
             backChip.setTag("search-back-btn");
             backChip.setContentDescription("返回");
-            backChip.setBackground(MobileIcons.insetDisc(a, MobileTheme.unifiedChromeBg(a, false, 999f), 38));
+            backChip.setBackground(
+                    MobileIcons.insetDisc(a, MobileTheme.unifiedChromeBg(a, false, 999f), 38));
             MobileIcons.IconView backIc =
                     MobileIcons.create(a, MobileIcons.IC_BACK, 16.5f, p.textPrimary);
             backIc.setStrokeWidthUnits(2.1f);
@@ -1846,8 +1875,10 @@ final class MobileSearchPage {
         fuzzyPill.setMinHeight(a.dp(48));
         fuzzyPill.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
         MobileMotion.bindPress(fuzzyPill, 0.94f);
-        LinearLayout.LayoutParams fLp = narrowToolbar
-                ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams fLp =
+                narrowToolbar
+                        ? new LinearLayout.LayoutParams(0, -2, 1f)
+                        : new LinearLayout.LayoutParams(-2, -2);
         fLp.rightMargin = a.dp(8);
         modeRow.addView(fuzzyPill, fLp);
 
@@ -1856,8 +1887,10 @@ final class MobileSearchPage {
         exactPill.setMinHeight(a.dp(48));
         exactPill.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
         MobileMotion.bindPress(exactPill, 0.94f);
-        LinearLayout.LayoutParams eLp = narrowToolbar
-                ? new LinearLayout.LayoutParams(0, -2, 1f) : new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams eLp =
+                narrowToolbar
+                        ? new LinearLayout.LayoutParams(0, -2, 1f)
+                        : new LinearLayout.LayoutParams(-2, -2);
         eLp.rightMargin = a.dp(8);
         modeRow.addView(exactPill, eLp);
 
@@ -1874,8 +1907,11 @@ final class MobileSearchPage {
             controls.addView(modeHint, new LinearLayout.LayoutParams(-1, -2));
         }
 
-        int selectedInk = MobileTheme.readableText(p.accent, MobileTheme.blend(
-                p.bgCanvas, p.accent, (p.pillSelectedFill >>> 24) / 255f));
+        int selectedInk =
+                MobileTheme.readableText(
+                        p.accent,
+                        MobileTheme.blend(
+                                p.bgCanvas, p.accent, (p.pillSelectedFill >>> 24) / 255f));
         final Runnable updateModePills =
                 () -> {
                     boolean exact = exactMode[0];
@@ -2039,7 +2075,8 @@ final class MobileSearchPage {
                             siteFilterChips.clear();
                             resultsStage.removeAllViews();
                             if (session.isComplete()) {
-                                renderZeroHitsEmpty(shell, resultsStage, session, input, runSearch[0]);
+                                renderZeroHitsEmpty(
+                                        shell, resultsStage, session, input, runSearch[0]);
                             }
                             return;
                         }
@@ -2079,13 +2116,27 @@ final class MobileSearchPage {
                                                 / density,
                                         a.getResources().getConfiguration().fontScale);
                         boolean groupedView = session.isComplete() && curFilter.isEmpty();
-                        if(groupedView){List<Hit> displayed=new ArrayList<>();final Runnable repaint=this;
-                    for(Hit bundle:groupConfirmedHits(snapshot)){
-                      for(List<Hit> part:MobileGroupSeparation.partition(a,bundle.alternatives)){
-                        Hit first=part.get(0),show=new Hit(first.site,first.video);show.alternatives=part;
-                        show.splitRedraw=()->{renderPlan.reset();renderedQuerySeq[0]=-1L;renderedGrouped[0]=false;repaint.run();};displayed.add(show);
-                      }
-                    }snapshot=displayed;}
+                        if (groupedView) {
+                            List<Hit> displayed = new ArrayList<>();
+                            final Runnable repaint = this;
+                            for (Hit bundle : groupConfirmedHits(snapshot)) {
+                                for (List<Hit> part :
+                                        MobileGroupSeparation.partition(a, bundle.alternatives)) {
+                                    Hit first = part.get(0),
+                                            show = new Hit(first.site, first.video);
+                                    show.alternatives = part;
+                                    show.splitRedraw =
+                                            () -> {
+                                                renderPlan.reset();
+                                                renderedQuerySeq[0] = -1L;
+                                                renderedGrouped[0] = false;
+                                                repaint.run();
+                                            };
+                                    displayed.add(show);
+                                }
+                            }
+                            snapshot = displayed;
+                        }
                         IncrementalResultPlan.Diff diff =
                                 renderPlan.planUpdate(
                                         session.querySeq,
@@ -2568,7 +2619,7 @@ final class MobileSearchPage {
                                     SourcePreferences.prioritized(a, sites),
                                     prefSiteKey,
                                     warmKeys,
-                                     false);
+                                    false);
                     if (searchable.isEmpty()) {
                         invalidateSession();
                         displayedSession[0] = null;
@@ -2631,9 +2682,10 @@ final class MobileSearchPage {
                                 MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
                                 a.beginBackgroundRace();
                                 try {
-                                    SourceEngine engine = SourceController.engine(a, site, searchCtx);
-                                    return stats.measure(site,
-                                            () -> engine.search(query, 1, site.quickSearch));
+                                    SourceEngine engine =
+                                            SourceController.engine(a, site, searchCtx);
+                                    return stats.measure(
+                                            site, () -> engine.search(query, 1, site.quickSearch));
                                 } finally {
                                     a.endBackgroundRace();
                                     if (prevExtSite == null) {
@@ -2648,11 +2700,16 @@ final class MobileSearchPage {
                     final SearchCoordinator.Runner runner = session.cachedRunner(fetch);
                     final SearchCoordinator coordinator =
                             new SearchCoordinator(
-                                    (site, term) -> MobileDriveSearch.results(
-                                            a, site, runner.search(site, term)),
+                                    (site, term) ->
+                                            MobileDriveSearch.results(
+                                                    a, site, runner.search(site, term)),
                                     (site, videos, outcome) -> {
                                         SiteBatch batch =
-                                                new SiteBatch(session, site, videos, outcome,
+                                                new SiteBatch(
+                                                        session,
+                                                        site,
+                                                        videos,
+                                                        outcome,
                                                         stats.take(site));
                                         a.ui.post(
                                                 () -> {
@@ -2661,8 +2718,10 @@ final class MobileSearchPage {
                                                             || a.switchingPrivacy) {
                                                         return;
                                                     }
-                                                    // The account or connection can change while posted.
-                                                    // Check outside SESSION_LOCK, before touching cooldown.
+                                                    // The account or connection can change while
+                                                    // posted.
+                                                    // Check outside SESSION_LOCK, before touching
+                                                    // cooldown.
                                                     if (batch.counted != null && !stats.current()) {
                                                         batch.counted = null;
                                                         batch.cacheable = false;
@@ -2679,7 +2738,10 @@ final class MobileSearchPage {
                                                             a.config,
                                                             a.engineEpoch,
                                                             a.generation)) {
-                                                        stats.accept(site, batch.counted, batch.elapsedMs,
+                                                        stats.accept(
+                                                                site,
+                                                                batch.counted,
+                                                                batch.elapsedMs,
                                                                 !batch.hits.isEmpty());
                                                         persistSiteStatsIfDue(
                                                                 a.mobilePrefs(),
@@ -2700,8 +2762,8 @@ final class MobileSearchPage {
                     coordinator.start(searchable, q);
                 };
 
-        final LocalSuggestions local = new LocalSuggestions(
-                a, owner, input, suggestions, () -> runSearch[0].run());
+        final LocalSuggestions local =
+                new LocalSuggestions(a, owner, input, suggestions, () -> runSearch[0].run());
         runSearch[0] =
                 () -> {
                     local.clear();
@@ -2894,8 +2956,12 @@ final class MobileSearchPage {
         private final Runnable submit;
         private int sequence;
 
-        LocalSuggestions(MainActivity a, MainActivity.Screen owner, EditText input,
-                HorizontalScrollView strip, Runnable submit) {
+        LocalSuggestions(
+                MainActivity a,
+                MainActivity.Screen owner,
+                EditText input,
+                HorizontalScrollView strip,
+                Runnable submit) {
             this.a = a;
             this.owner = owner;
             this.input = input;
@@ -2910,10 +2976,19 @@ final class MobileSearchPage {
             strip.setVisibility(View.GONE);
         }
 
-        @Override public void onViewDetachedFromWindow(View v) { clear(); }
-        @Override public void onViewAttachedToWindow(View v) {}
-        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+        @Override
+        public void onViewDetachedFromWindow(View v) {
+            clear();
+        }
+
+        @Override
+        public void onViewAttachedToWindow(View v) {}
+
+        @Override
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+        @Override
+        public void onTextChanged(CharSequence s, int start, int before, int count) {}
 
         @Override
         public void afterTextChanged(android.text.Editable s) {
@@ -2924,8 +2999,11 @@ final class MobileSearchPage {
         }
 
         private boolean active() {
-            return owner == a.current && !a.switchingPrivacy && !a.isFinishing()
-                    && !a.isDestroyed() && UiCompat.isAttached(input);
+            return owner == a.current
+                    && !a.switchingPrivacy
+                    && !a.isFinishing()
+                    && !a.isDestroyed()
+                    && UiCompat.isAttached(input);
         }
 
         @Override
@@ -2934,34 +3012,44 @@ final class MobileSearchPage {
             String query = input.getText().toString().trim().replace("'", "").replace("’", "");
             if (!query.matches("(?=.*[a-zA-Z])[a-zA-Z0-9 ]{2,48}")) return;
             final int request = sequence;
-            final TvSearchContext space = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
-            a.phoneticWork.execute(() -> {
-                if (a.phonetic == null) {
-                    try {
-                        a.phoneticReady.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException cancelled) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
-                }
-                PhoneticSearchIndex index = a.phonetic;
-                if (index == null) return;
-                List<String> hits = index.suggestTitles(query, 6, true);
-                if (hits.isEmpty()) return;
-                a.ui.post(() -> {
-                    if (sequence != request || !active() || a.phonetic != index
-                            || !space.matches(a.config, a.privateMode, a.engineEpoch)) return;
-                    strip.addView(titleChips(a, input, hits, submit));
-                    strip.scrollTo(0, 0);
-                    strip.setVisibility(View.VISIBLE);
-                });
-            });
+            final TvSearchContext space =
+                    new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+            a.phoneticWork.execute(
+                    () -> {
+                        if (a.phonetic == null) {
+                            try {
+                                a.phoneticReady.await(
+                                        1200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            } catch (InterruptedException cancelled) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                        }
+                        PhoneticSearchIndex index = a.phonetic;
+                        if (index == null) return;
+                        List<String> hits = index.suggestTitles(query, 6, true);
+                        if (hits.isEmpty()) return;
+                        a.ui.post(
+                                () -> {
+                                    if (sequence != request
+                                            || !active()
+                                            || a.phonetic != index
+                                            || !space.matches(
+                                                    a.config, a.privateMode, a.engineEpoch)) return;
+                                    strip.addView(titleChips(a, input, hits, submit));
+                                    strip.scrollTo(0, 0);
+                                    strip.setVisibility(View.VISIBLE);
+                                });
+                    });
         }
     }
 
     private static void renderZeroHitsEmpty(
-            MobileRootShell shell, FrameLayout stage, SearchSession session,
-            EditText input, Runnable search) {
+            MobileRootShell shell,
+            FrameLayout stage,
+            SearchSession session,
+            EditText input,
+            Runnable search) {
         MainActivity a = shell.a;
         MobileTheme.Palette p = MobileTheme.of(a);
         LinearLayout box = a.vertical();
@@ -2989,23 +3077,24 @@ final class MobileSearchPage {
             label = "重新搜索";
             recover = search;
         } else if (session.unavailableCount() > 0) {
-            titleStr = session.unavailableCount() == session.totalSites
-                    ? "所有片源都未能完成搜索"
-                    : "已完成搜索的片源中没有匹配影片";
+            titleStr =
+                    session.unavailableCount() == session.totalSites
+                            ? "所有片源都未能完成搜索"
+                            : "已完成搜索的片源中没有匹配影片";
             hintText = session.unavailableCount() + " 个片源未能完成搜索，可稍后重试";
             label = "重新搜索";
             recover = search;
         } else {
-            titleStr = session.keyword.isEmpty()
-                    ? "暂未找到匹配影片"
-                    : "未找到与「" + session.keyword + "」相关的影片";
+            titleStr =
+                    session.keyword.isEmpty() ? "暂未找到匹配影片" : "未找到与「" + session.keyword + "」相关的影片";
             hintText = session.exactMode ? "可尝试模糊聚合或修改片名" : "可尝试缩短关键词或换个片名";
             label = "修改关键词";
-            recover = () -> {
-                input.requestFocus();
-                input.selectAll();
-                showSoftKeyboard(a, input);
-            };
+            recover =
+                    () -> {
+                        input.requestFocus();
+                        input.selectAll();
+                        showSoftKeyboard(a, input);
+                    };
         }
         TextView head = a.text(titleStr, 15.5f, p.textPrimary);
         head.setTypeface(null, Typeface.BOLD);
@@ -3329,9 +3418,13 @@ final class MobileSearchPage {
         }
         posterWrap.addView(pic, new FrameLayout.LayoutParams(-1, -2));
 
-        TextView siteTag = a.text(
-                h.alternatives != null && h.alternatives.size() > 1
-                        ? h.alternatives.size() + " 个来源" : h.site.name, 9.5f, 0xFFFFFFFF);
+        TextView siteTag =
+                a.text(
+                        h.alternatives != null && h.alternatives.size() > 1
+                                ? h.alternatives.size() + " 个来源"
+                                : h.site.name,
+                        9.5f,
+                        0xFFFFFFFF);
         siteTag.setTypeface(null, Typeface.BOLD);
         siteTag.setSingleLine(true);
         siteTag.setEllipsize(TextUtils.TruncateAt.END);
@@ -3377,23 +3470,36 @@ final class MobileSearchPage {
         t.setPadding(a.dp(2), a.dp(6), a.dp(2), 0);
         card.addView(t, new LinearLayout.LayoutParams(-1, -2));
 
-        card.setOnClickListener(v -> MobilePosterTransition.openDetailFromCard(a, h.site, h.video, pic, 10f, false));
+        card.setOnClickListener(
+                v ->
+                        MobilePosterTransition.openDetailFromCard(
+                                a, h.site, h.video, pic, 10f, false));
         if (h.alternatives != null && h.alternatives.size() > 1) {
             siteTag.setContentDescription("展开全部 " + h.alternatives.size() + " 个来源");
             siteTag.setFocusable(true);
-            siteTag.setOnClickListener(v -> {
-            String[] labels = new String[h.alternatives.size()];
-            for (int i = 0; i < labels.length; i++) {
-                Hit source = h.alternatives.get(i);
-                labels[i] = source.site.name + " · " + source.site.key;
-            }
-            new MobileWebsiteDialog(a).setTitle("选择来源").setNeutralButton("不是同一部",(dlg,w)->MobileGroupSeparation.choose(a,h.alternatives,h.splitRedraw))
-                    .setItems(labels, (dialog, which) -> {
-                        Hit source = h.alternatives.get(which);
-                        MobilePosterTransition.openDetailFromCard(
-                                a, source.site, source.video, pic, 10f, false);
-                    }).show();
-            });
+            siteTag.setOnClickListener(
+                    v -> {
+                        String[] labels = new String[h.alternatives.size()];
+                        for (int i = 0; i < labels.length; i++) {
+                            Hit source = h.alternatives.get(i);
+                            labels[i] = source.site.name + " · " + source.site.key;
+                        }
+                        new MobileWebsiteDialog(a)
+                                .setTitle("选择来源")
+                                .setNeutralButton(
+                                        "不是同一部",
+                                        (dlg, w) ->
+                                                MobileGroupSeparation.choose(
+                                                        a, h.alternatives, h.splitRedraw))
+                                .setItems(
+                                        labels,
+                                        (dialog, which) -> {
+                                            Hit source = h.alternatives.get(which);
+                                            MobilePosterTransition.openDetailFromCard(
+                                                    a, source.site, source.video, pic, 10f, false);
+                                        })
+                                .show();
+                    });
         }
         return card;
     }
@@ -3603,13 +3709,7 @@ final class MobileSearchPage {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "自定义搜索分组",
-                        "点击分组即可启用（仅检索组内片源），再次点击恢复全部片源",
-                        null,
-                        null,
-                        content,
-                        true);
+                        a, "自定义搜索分组", "点击分组即可启用（仅检索组内片源），再次点击恢复全部片源", null, null, content, true);
     }
 
     private static void showSearchGroupEditorSheet(
@@ -3639,7 +3739,8 @@ final class MobileSearchPage {
         nameInput.setHintTextColor(p.textTertiary);
         nameInput.setTextColor(p.textPrimary);
         nameInput.setTextSize(14f);
-        nameInput.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(24)});
+        nameInput.setFilters(
+                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(24)});
         nameInput.setPadding(a.dp(12), a.dp(9), a.dp(12), a.dp(9));
         nameInput.setBackground(MobileTheme.subtleBg(a, 12));
         if (existing != null) {
@@ -3758,7 +3859,8 @@ final class MobileSearchPage {
                         LinearLayout pager = a.row();
                         pager.setGravity(Gravity.CENTER_VERTICAL);
                         pager.setPadding(0, 0, 0, a.dp(6));
-                        TextView prevB = a.text("上一页", 11.5f, pageIndex[0] > 0 ? p.accent : p.textTertiary);
+                        TextView prevB =
+                                a.text("上一页", 11.5f, pageIndex[0] > 0 ? p.accent : p.textTertiary);
                         prevB.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
                         prevB.setBackground(MobileTheme.subtleBg(a, 999));
                         if (pageIndex[0] > 0) {
@@ -3770,10 +3872,7 @@ final class MobileSearchPage {
                         }
                         pager.addView(prevB);
                         TextView pgInfo =
-                                a.text(
-                                        (pageIndex[0] + 1) + " / " + pages,
-                                        11.5f,
-                                        p.textSecondary);
+                                a.text((pageIndex[0] + 1) + " / " + pages, 11.5f, p.textSecondary);
                         pgInfo.setGravity(Gravity.CENTER);
                         pager.addView(pgInfo, new LinearLayout.LayoutParams(0, -2, 1f));
                         TextView nextB =
@@ -3910,8 +4009,7 @@ final class MobileSearchPage {
             footer.addView(cancelBtn, clp);
         }
 
-        TextView saveBtn =
-                a.text(existing != null ? "保存分组" : "保存并启用", 12.5f, p.accentOnFill);
+        TextView saveBtn = a.text(existing != null ? "保存分组" : "保存并启用", 12.5f, p.accentOnFill);
         saveBtn.setTypeface(null, Typeface.BOLD);
         saveBtn.setGravity(Gravity.CENTER);
         saveBtn.setBackground(MobileTheme.accentPillBg(a, 999));
@@ -3985,7 +4083,8 @@ final class MobileSearchPage {
 
         final JSONArray depots = a.config.depots;
         final boolean hasDepots = depots != null && depots.length() > 1;
-        // Default directly to individual sites multi-select tab so users can pin fixed sources in 1 tap.
+        // Default directly to individual sites multi-select tab so users can pin fixed sources in 1
+        // tap.
         final int[] activeTab = {
             (hasDepots && SELECTED_SITE_KEYS.isEmpty() && !SELECTED_DEPOT_URLS.isEmpty()) ? 0 : 1
         };
@@ -4046,17 +4145,18 @@ final class MobileSearchPage {
                         selectionStatusTv.setText(
                                 "已固定 " + selDepots + " 个子仓 + " + selSites + " 个片源（搜索时仅检索已选范围）");
                     } else if (selSites > 0) {
-                        selectionStatusTv.setText(
-                                "已固定 " + selSites + " 个片源（后续搜索将仅检索这些源，重启自动记住）");
+                        selectionStatusTv.setText("已固定 " + selSites + " 个片源（后续搜索将仅检索这些源，重启自动记住）");
                     } else if (selDepots > 0) {
                         selectionStatusTv.setText("已勾选 " + selDepots + " 个多仓子库");
                     } else {
-                        selectionStatusTv.setText("当前未限定固定源（将检索全部 " + scopeSites.size() + " 个可用片源）");
+                        selectionStatusTv.setText(
+                                "当前未限定固定源（将检索全部 " + scopeSites.size() + " 个可用片源）");
                     }
                     onlySelChip.setText(selSites > 0 ? ("仅看已选 (" + selSites + ")") : "仅看已选");
                     onlySelChip.setSelected(onlySelected[0]);
                     onlySelChip.setTextColor(onlySelected[0] ? p.accent : p.textSecondary);
-                    onlySelChip.setTypeface(null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
+                    onlySelChip.setTypeface(
+                            null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
                     onlySelChip.setBackground(MobileTheme.pillBg(a, onlySelected[0], 999));
 
                     int cols = 2;
@@ -4216,7 +4316,9 @@ final class MobileSearchPage {
             LinearLayout seg =
                     MobileSectionGroup.segmentedControl(
                             a,
-                            new String[] {"多仓子库 (" + depots.length() + ")", "指定片源 (" + scopeSites.size() + ")"},
+                            new String[] {
+                                "多仓子库 (" + depots.length() + ")", "指定片源 (" + scopeSites.size() + ")"
+                            },
                             activeTab[0],
                             idx -> {
                                 activeTab[0] = idx;
@@ -4384,9 +4486,7 @@ final class MobileSearchPage {
         c.jar = src.jar;
         c.originalKey = src.siteId();
         c.originalApi =
-                (src.originalApi != null && !src.originalApi.isEmpty())
-                        ? src.originalApi
-                        : src.api;
+                (src.originalApi != null && !src.originalApi.isEmpty()) ? src.originalApi : src.api;
         c.group = src.group;
         c.sourceOrigin = src.sourceOrigin;
         c.type = src.type;

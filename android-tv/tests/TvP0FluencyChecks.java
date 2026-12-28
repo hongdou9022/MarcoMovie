@@ -33,17 +33,14 @@ public final class TvP0FluencyChecks {
     }
 
     static String readTvSrc(String fileName) throws Exception {
-        Path p =
-                Paths.get(
-                        "android-tv/src/main/java/com/cloud/movie/tv/" + fileName);
+        Path p = Paths.get("android-tv/src/main/java/com/cloud/movie/tv/" + fileName);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
     public static void main(String[] args) throws Exception {
         // 1. TvMemoryBudget tiers & separate per-task budgets
         TvMemoryBudget.Profile severeFlag =
-                TvMemoryBudget.resolve(
-                        true, 256, 384L * 1024 * 1024, 2048L * 1024 * 1024, 0);
+                TvMemoryBudget.resolve(true, 256, 384L * 1024 * 1024, 2048L * 1024 * 1024, 0);
         check(
                 severeFlag.tier == TvMemoryBudget.TIER_SEVERE_LOW_RAM
                         && severeFlag.homeWideMaxWidth == 1152
@@ -54,8 +51,7 @@ public final class TvP0FluencyChecks {
                 "Severe amLowRam preserves 1152 wide cap, 3MB/2MB caches, and 8-thread artwork pool");
 
         TvMemoryBudget.Profile severe128 =
-                TvMemoryBudget.resolve(
-                        false, 128, 256L * 1024 * 1024, 1500L * 1024 * 1024, 1920);
+                TvMemoryBudget.resolve(false, 128, 256L * 1024 * 1024, 1500L * 1024 * 1024, 1920);
         check(
                 severe128.tier == TvMemoryBudget.TIER_SEVERE_LOW_RAM
                         && severe128.homeWideMaxWidth == 1152
@@ -64,12 +60,7 @@ public final class TvP0FluencyChecks {
 
         // Real Xiaomi MiTV-ASTP0 profile: API 28, MemTotal 1,537,844 KiB (~1502MB), heap 256m/384m
         TvMemoryBudget.Profile xiaomiTv =
-                TvMemoryBudget.resolve(
-                        false,
-                        256,
-                        384L * 1024 * 1024,
-                        1537844L * 1024L,
-                        0);
+                TvMemoryBudget.resolve(false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 0);
         check(
                 xiaomiTv.tier == TvMemoryBudget.TIER_CONSTRAINED
                         && xiaomiTv.isLowRamTv()
@@ -82,24 +73,15 @@ public final class TvP0FluencyChecks {
                 "Xiaomi MiTV-ASTP0 constrained profile uses 1280 home hero cap while keeping 1920 detail and 8-thread pool");
 
         TvMemoryBudget.Profile xiaomiRollback =
-                TvMemoryBudget.resolve(
-                        false,
-                        256,
-                        384L * 1024 * 1024,
-                        1537844L * 1024L,
-                        1920);
+                TvMemoryBudget.resolve(false, 256, 384L * 1024 * 1024, 1537844L * 1024L, 1920);
         check(
-                xiaomiRollback.homeWideMaxWidth == 1920 && xiaomiRollback.detailWideMaxWidth == 1920,
+                xiaomiRollback.homeWideMaxWidth == 1920
+                        && xiaomiRollback.detailWideMaxWidth == 1920,
                 "Constrained TV supports instant 1920 home hero rollback via override");
 
         // 4-core high-RAM TV must NEVER be downgraded (CPU core count never triggers downgrade)
         TvMemoryBudget.Profile standardTv =
-                TvMemoryBudget.resolve(
-                        false,
-                        512,
-                        512L * 1024 * 1024,
-                        3072L * 1024 * 1024,
-                        0);
+                TvMemoryBudget.resolve(false, 512, 512L * 1024 * 1024, 3072L * 1024 * 1024, 0);
         check(
                 standardTv.tier == TvMemoryBudget.TIER_STANDARD
                         && !standardTv.isLowRamTv()
@@ -128,11 +110,7 @@ public final class TvP0FluencyChecks {
         android.graphics.BitmapFactory.class.getMethod("resetCounters").invoke(null);
         ImmersivePoster.CandidateWideHit heroHit =
                 ImmersivePoster.decodeCandidateWide(
-                        1,
-                        "https://img.example.test/4k-hero.jpg",
-                        "",
-                        fake4kPayload,
-                        true);
+                        1, "https://img.example.test/4k-hero.jpg", "", fake4kPayload, true);
         int heroDecodeCalls =
                 android.graphics.BitmapFactory.class.getField("decodeCalls").getInt(null);
         int heroDecodedW = heroHit == null || heroHit.wide == null ? 0 : heroHit.wide.getWidth();
@@ -150,14 +128,13 @@ public final class TvP0FluencyChecks {
         int detailDecodeCalls =
                 android.graphics.BitmapFactory.class.getField("decodeCalls").getInt(null);
         check(
-                detailDecoded != null
-                        && detailDecodeCalls == 1
-                        && detailDecoded.getWidth() == 1920,
+                detailDecoded != null && detailDecodeCalls == 1 && detailDecoded.getWidth() == 1920,
                 "Detail slot still decodes full 1920px bitmap from persisted raw bytes");
         ImmersivePoster.applyMemoryBudget(standardTv);
 
         String posterSrc = readTvSrc("ImmersivePoster.java");
-        int resolveIdx = posterSrc.indexOf("private static ResolvedWideResult resolveWideUncached(");
+        int resolveIdx =
+                posterSrc.indexOf("private static ResolvedWideResult resolveWideUncached(");
         int resolveEnd = posterSrc.indexOf("static final class CandidateWideHit", resolveIdx);
         String resolveSlice =
                 (resolveIdx >= 0 && resolveEnd > resolveIdx)
@@ -259,7 +236,8 @@ public final class TvP0FluencyChecks {
         check(
                 !bf.consumeForSettle(),
                 "Completed poster backfill does not trigger redundant rescan when range is unchanged");
-        // Unfinished backfill interrupted by DPAD key without range change -> MUST rescan on settle.
+        // Unfinished backfill interrupted by DPAD key without range change -> MUST rescan on
+        // settle.
         bf.onBackfillCancelled(true, true);
         check(
                 bf.viewportDeferred && bf.consumeForSettle() && !bf.viewportDeferred,
@@ -281,13 +259,7 @@ public final class TvP0FluencyChecks {
                         && gate.isCurrent(s1)
                         && gate.isTargetScheduled(0xff333333, 0xff444444, 0.75f)
                         && texState.shouldSkipTransition(
-                                0xff333333,
-                                0xff444444,
-                                0xff333333,
-                                0xff444444,
-                                0.75f,
-                                false,
-                                gate),
+                                0xff333333, 0xff444444, 0xff333333, 0xff444444, 0.75f, false, gate),
                 "Active uncancelled async render deduplicates identical in-flight target transition");
         int s2 = gate.request(0xff555555, 0xff666666, 0.75f);
         int s3 = gate.request(0xff777777, 0xff888888, 0.75f);
@@ -314,33 +286,24 @@ public final class TvP0FluencyChecks {
                         && !gate.isTargetScheduled(0xff777777, 0xff888888, 0.75f)
                         && texState.needsRender(0xff777777, 0xff888888, 0.75f, false)
                         && !texState.shouldSkipTransition(
-                                0xff777777,
-                                0xff888888,
-                                0xff777777,
-                                0xff888888,
-                                0.75f,
-                                false,
-                                gate),
+                                0xff777777, 0xff888888, 0xff777777, 0xff888888, 0.75f, false, gate),
                 "After cancelAll before commit, TvTextureSyncState keeps needsRender=true and refuses to skip re-rendering target colors");
         texState.markCommitted(0xff777777, 0xff888888, 0.75f);
         check(
                 !texState.needsRender(0xff777777, 0xff888888, 0.75f, false)
                         && texState.shouldSkipTransition(
-                                0xff777777,
-                                0xff888888,
-                                0xff777777,
-                                0xff888888,
-                                0.75f,
-                                false,
-                                gate)
+                                0xff777777, 0xff888888, 0xff777777, 0xff888888, 0.75f, false, gate)
                         && texState.needsRender(0xff777777, 0xff888888, 0.50f, false),
                 "After actual bitmap commit, identical colors+strength skip while strength change triggers re-render");
 
         // 5. MainActivity.trimNonActiveHomeSnapshots keeps active site, evicts stale sites
         Map<String, HomeScreen.Snapshot> homeData = new LinkedHashMap<>();
-        HomeScreen.Snapshot activeSnap = new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
-        HomeScreen.Snapshot staleSnap1 = new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
-        HomeScreen.Snapshot staleSnap2 = new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
+        HomeScreen.Snapshot activeSnap =
+                new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
+        HomeScreen.Snapshot staleSnap1 =
+                new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
+        HomeScreen.Snapshot staleSnap2 =
+                new HomeScreen.Snapshot(Collections.emptyList(), Collections.emptyList(), "", 1);
         homeData.put("siteA", activeSnap);
         homeData.put("siteB", staleSnap1);
         homeData.put("siteC", staleSnap2);
@@ -388,7 +351,12 @@ public final class TvP0FluencyChecks {
 
         check(
                 HomeScreen.canSuppressImageRelayout(
-                                true, 240, 360, 240, 360, android.widget.ImageView.ScaleType.CENTER_CROP)
+                                true,
+                                240,
+                                360,
+                                240,
+                                360,
+                                android.widget.ImageView.ScaleType.CENTER_CROP)
                         && HomeScreen.canSuppressImageRelayout(
                                 true,
                                 240,
@@ -397,7 +365,12 @@ public final class TvP0FluencyChecks {
                                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                                 android.widget.ImageView.ScaleType.CENTER_CROP)
                         && !HomeScreen.canSuppressImageRelayout(
-                                false, 240, 360, 240, 360, android.widget.ImageView.ScaleType.CENTER_CROP)
+                                false,
+                                240,
+                                360,
+                                240,
+                                360,
+                                android.widget.ImageView.ScaleType.CENTER_CROP)
                         && !HomeScreen.canSuppressImageRelayout(
                                 true,
                                 240,
@@ -406,7 +379,12 @@ public final class TvP0FluencyChecks {
                                 360,
                                 android.widget.ImageView.ScaleType.CENTER_CROP)
                         && !HomeScreen.canSuppressImageRelayout(
-                                true, 240, 360, 240, 360, android.widget.ImageView.ScaleType.FIT_CENTER),
+                                true,
+                                240,
+                                360,
+                                240,
+                                360,
+                                android.widget.ImageView.ScaleType.FIT_CENTER),
                 "Round4 AmbientPoster suppresses full-tree requestLayout only when laid out with fixed/MATCH_PARENT CENTER_CROP bounds");
 
         check(
@@ -493,12 +471,18 @@ public final class TvP0FluencyChecks {
 
         // 8. Round 6 cold-launch first-scroll & diagnostics behavioral tests
         check(
-                MainActivity.shouldDeferColdStartupTask(false, false, false, 10_000L, 0L, 4000L, 0, 8)
-                        && MainActivity.shouldDeferColdStartupTask(true, true, false, 10_000L, 0L, 4000L, 0, 8)
-                        && MainActivity.shouldDeferColdStartupTask(true, false, true, 10_000L, 0L, 4000L, 0, 8)
-                        && MainActivity.shouldDeferColdStartupTask(true, false, false, 10_000L, 8_000L, 4000L, 0, 8)
-                        && !MainActivity.shouldDeferColdStartupTask(true, false, false, 15_000L, 8_000L, 4000L, 0, 8)
-                        && !MainActivity.shouldDeferColdStartupTask(true, false, true, 10_000L, 9_500L, 4000L, 8, 8)
+                MainActivity.shouldDeferColdStartupTask(
+                                false, false, false, 10_000L, 0L, 4000L, 0, 8)
+                        && MainActivity.shouldDeferColdStartupTask(
+                                true, true, false, 10_000L, 0L, 4000L, 0, 8)
+                        && MainActivity.shouldDeferColdStartupTask(
+                                true, false, true, 10_000L, 0L, 4000L, 0, 8)
+                        && MainActivity.shouldDeferColdStartupTask(
+                                true, false, false, 10_000L, 8_000L, 4000L, 0, 8)
+                        && !MainActivity.shouldDeferColdStartupTask(
+                                true, false, false, 15_000L, 8_000L, 4000L, 0, 8)
+                        && !MainActivity.shouldDeferColdStartupTask(
+                                true, false, true, 10_000L, 9_500L, 4000L, 8, 8)
                         && MainActivity.TV_BG_SERVICES_INITIAL_DELAY_MS >= 8000L
                         && MainActivity.TV_MAINTENANCE_INITIAL_DELAY_MS >= 12000L
                         && MainActivity.TV_PHONETIC_INITIAL_DELAY_MS >= 15000L,
@@ -509,8 +493,7 @@ public final class TvP0FluencyChecks {
                                 == 1500L
                         && MainActivity.computePerfElapsedMs(2_500_000_000L, 0L, 500_000_000L)
                                 == 2000L
-                        && MainActivity.computePerfElapsedMs(500_000_000L, 1_000_000_000L, 0L)
-                                == 0L
+                        && MainActivity.computePerfElapsedMs(500_000_000L, 1_000_000_000L, 0L) == 0L
                         && HomeScreen.isTargetRectInViewport(200, 700, 1080)
                         && HomeScreen.isTargetRectInViewport(-100, 50, 1080)
                         && !HomeScreen.isTargetRectInViewport(1080, 1400, 1080)
@@ -520,7 +503,9 @@ public final class TvP0FluencyChecks {
         String hexSample = ImageLoader.diskCacheKeyName("https://example.invalid/poster.jpg");
         byte[] refHash =
                 java.security.MessageDigest.getInstance("SHA-256")
-                        .digest("https://example.invalid/poster.jpg".getBytes(StandardCharsets.UTF_8));
+                        .digest(
+                                "https://example.invalid/poster.jpg"
+                                        .getBytes(StandardCharsets.UTF_8));
         StringBuilder expectedKey = new StringBuilder(36);
         for (int i = 0; i < 16; i++) {
             expectedKey.append(String.format(java.util.Locale.ROOT, "%02x", refHash[i] & 255));
@@ -549,7 +534,8 @@ public final class TvP0FluencyChecks {
                         && scrollSrc.contains("onMotionSettled"),
                 "Round6 wires FrameMetrics presentation & scroll_settle traces, releases offscreen Hero hardware FBO, avoids focus-path sync poster decode, and prewarms Douban disk cache before cold fetches");
 
-        // 9. Round 7 Home background refresh serialization, non-disruptive sync, and mid-scroll deferral
+        // 9. Round 7 Home background refresh serialization, non-disruptive sync, and mid-scroll
+        // deferral
         check(
                 MainActivity.shouldDeferColdStartupTaskWithGap(
                                 true, false, false, 30_000L, 10_000L, 4000L, 28_000L, 4500L, 0, 24)
@@ -581,31 +567,43 @@ public final class TvP0FluencyChecks {
         String cloudSrc = readTvSrc("CloudSyncDialog.java");
         String viewingSrc = readTvSrc("ViewingLibrary.java");
         int notifyStart = viewingSrc.indexOf("private void notifyLibraryPage(");
-        String projection = viewingSrc.substring(viewingSrc.indexOf("private void project()"), notifyStart)
-                .replaceAll("\\s+", " ");
-        String notification = viewingSrc.substring(notifyStart, viewingSrc.indexOf("private boolean projectHidden("))
-                .replaceAll("\\s+", " ");
+        String projection =
+                viewingSrc
+                        .substring(viewingSrc.indexOf("private void project()"), notifyStart)
+                        .replaceAll("\\s+", " ");
+        String notification =
+                viewingSrc
+                        .substring(
+                                notifyStart, viewingSrc.indexOf("private boolean projectHidden("))
+                        .replaceAll("\\s+", " ");
         String hide = "historyChanged |= projectHidden(ed, setting+\"hidden.\"+label, v);";
         int libraryOnlyLabel = projection.indexOf("label=LibraryWire.label(site+\"\\n\"+media);");
         int libraryOnlyHide = projection.indexOf(hide, libraryOnlyLabel);
-        int sourceLabel = projection.indexOf(
-                "label=mapped?LibraryWire.label(site+\"\\n\"+id+\"\\n\"+media):src.label();");
+        int sourceLabel =
+                projection.indexOf(
+                        "label=mapped?LibraryWire.label(site+\"\\n\"+id+\"\\n\"+media):src.label();");
         int sourceHide = projection.indexOf(hide, sourceLabel);
         check(
-                projection.contains("if (!previous.equals(projected)) { "
-                                + "if (fav) favoritesChanged = true; else historyChanged = true; }")
-                        && libraryOnlyLabel >= 0 && libraryOnlyHide > libraryOnlyLabel
-                        && sourceLabel > libraryOnlyHide && sourceHide > sourceLabel
+                projection.contains(
+                                "if (!previous.equals(projected)) { "
+                                        + "if (fav) favoritesChanged = true; else historyChanged = true; }")
+                        && libraryOnlyLabel >= 0
+                        && libraryOnlyHide > libraryOnlyLabel
+                        && sourceLabel > libraryOnlyHide
+                        && sourceHide > sourceLabel
                         && sourceHide < projection.indexOf("WorkerPreferences.persist(ed)")
                         && projection.indexOf("WorkerPreferences.persist(ed)") >= 0
                         && projection.indexOf("WorkerPreferences.persist(ed)")
-                                < projection.indexOf("notifyLibraryPage(a.current, historyChanged, favoritesChanged)"),
+                                < projection.indexOf(
+                                        "notifyLibraryPage(a.current, historyChanged, favoritesChanged)"),
                 "Round7 separates history and favorite changes and persists the projection before notifying the page");
         check(
                 notification.contains("if (screen == null || (!history && !favorites)) return;")
-                        && notification.contains("a.ui.post(() -> { if (!currentScreen(screen) || !enabled()) return;")
-                        && notification.contains("if (history && a.foreground && a.current.retainedHome != null) "
-                                + "a.applyBackgroundHomeDataSync(\"viewing_library\", false)"),
+                        && notification.contains(
+                                "a.ui.post(() -> { if (!currentScreen(screen) || !enabled()) return;")
+                        && notification.contains(
+                                "if (history && a.foreground && a.current.retainedHome != null) "
+                                        + "a.applyBackgroundHomeDataSync(\"viewing_library\", false)"),
                 "Round7 checks the current page on the UI thread and refreshes retained Home only for foreground history changes");
         String sourceCtrlSrc = readTvSrc("SourceController.java");
         String sourcePickerSrc = readTvSrc("SourcePicker.java");
@@ -626,7 +624,8 @@ public final class TvP0FluencyChecks {
                 "Round7 serializes all TV startup background jobs, prevents mid-scroll Home teardown/focus-drop from passive syncs, and defers mid-scroll background pagination");
 
         // 10. Round 8 Home continuous-scroll contention elimination:
-        // active startup task serialization, never bypassing homeNavigating/quietWindow at maxDefers,
+        // active startup task serialization, never bypassing homeNavigating/quietWindow at
+        // maxDefers,
         // constrained-TV offscreen prewarm gating, phantom settle pagination guard, and background
         // priority update / FrameMetrics isolation.
         check(
@@ -637,9 +636,11 @@ public final class TvP0FluencyChecks {
                         && MainActivity.shouldDeferColdStartupTaskWithActivity(
                                 true, false, false, 0, 12_000L, 10_000L, 4000L, 0L, 4500L, 99, 24)
                         && !MainActivity.shouldDeferColdStartupTaskWithActivity(
-                                true, false, false, 0, 20_000L, 10_000L, 4000L, 19_000L, 4500L, 24, 24)
+                                true, false, false, 0, 20_000L, 10_000L, 4000L, 19_000L, 4500L, 24,
+                                24)
                         && MainActivity.shouldDeferColdStartupTaskWithActivity(
-                                true, false, false, 0, 20_000L, 10_000L, 4000L, 19_000L, 4500L, 2, 24),
+                                true, false, false, 0, 20_000L, 10_000L, 4000L, 19_000L, 4500L, 2,
+                                24),
                 "Round8 shouldDeferColdStartupTaskWithActivity never bypasses active scroll, recent keypress, or running startup task even after maxDefers while preventing idle cooldown starvation");
 
         check(

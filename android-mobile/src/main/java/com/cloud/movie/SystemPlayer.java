@@ -85,8 +85,11 @@ public final class SystemPlayer extends MoviePlayer {
                             (player, what, extra) -> {
                                 if (released || player != nativePlayer) return false;
                                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START
-                                        && firstVideoFrameMs < 0 && prepareStarted > 0) {
-                                    firstVideoFrameMs = android.os.SystemClock.elapsedRealtime() - prepareStarted;
+                                        && firstVideoFrameMs < 0
+                                        && prepareStarted > 0) {
+                                    firstVideoFrameMs =
+                                            android.os.SystemClock.elapsedRealtime()
+                                                    - prepareStarted;
                                 }
                                 if (what == INFO_VIDEO_NOT_PLAYING && player == nativePlayer) {
                                     if (videoFailed) return true;
@@ -186,11 +189,14 @@ public final class SystemPlayer extends MoviePlayer {
                         owner.caption(plainCaption(text));
                         if (owner.released) return;
                         int version = owner.captionVersion;
-                        owner.captionExpiry = () -> {
-                            if (!owner.released && owner.prepared
-                                    && version == owner.captionVersion) owner.caption("");
-                        };
-                        owner.main.postDelayed(owner.captionExpiry, Math.max(100, data.getDurationUs() / 1000));
+                        owner.captionExpiry =
+                                () -> {
+                                    if (!owner.released
+                                            && owner.prepared
+                                            && version == owner.captionVersion) owner.caption("");
+                                };
+                        owner.main.postDelayed(
+                                owner.captionExpiry, Math.max(100, data.getDurationUs() / 1000));
                     },
                     owner.main);
         }
@@ -336,7 +342,9 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     /** Identifies a new prepare even when the player, film and episode are reused. */
-    public long getRouteSessionId() { return prepareStarted; }
+    public long getRouteSessionId() {
+        return prepareStarted;
+    }
 
     @Override
     public long getFirstFrameMs() {
@@ -642,7 +650,12 @@ public final class SystemPlayer extends MoviePlayer {
                     JSONObject info = new JSONObject();
                     try {
                         info.put("engine", "system");
-                        info.put("playing", prepared && !released && nativePlayer != null && nativePlayer.isPlaying());
+                        info.put(
+                                "playing",
+                                prepared
+                                        && !released
+                                        && nativePlayer != null
+                                        && nativePlayer.isPlaying());
                         info.put("playback_speed", speed);
                         info.put("width", width);
                         info.put("height", height);
@@ -731,7 +744,9 @@ public final class SystemPlayer extends MoviePlayer {
                                             info.put(
                                                     "hdr",
                                                     tr == MediaFormat.COLOR_TRANSFER_ST2084
-                                                            || tr == MediaFormat.COLOR_TRANSFER_HLG);
+                                                            || tr
+                                                                    == MediaFormat
+                                                                            .COLOR_TRANSFER_HLG);
                                         }
                                         if (vf.containsKey(MediaFormat.KEY_COLOR_RANGE))
                                             info.put(
@@ -932,10 +947,7 @@ public final class SystemPlayer extends MoviePlayer {
     }
 
     private void addExternalSubtitleInternal(
-            Uri uri,
-            String name,
-            String declaredMime,
-            Runnable onMounted) {
+            Uri uri, String name, String declaredMime, Runnable onMounted) {
         String type = MediaOptions.subtitleMime(uri.toString(), declaredMime);
         if (!"application/x-subrip".equals(type))
             throw new IllegalArgumentException("系统播放器仅支持外挂SRT字幕；请选择Media3播放其他字幕格式");
@@ -947,7 +959,8 @@ public final class SystemPlayer extends MoviePlayer {
                 });
         final String safeName = name == null ? "" : name.trim();
         final long mountTicket = subtitleMountGen.incrementAndGet();
-        loadSubtitle(mountTicket,
+        loadSubtitle(
+                mountTicket,
                 () -> {
                     if (released || subtitleMountGen.get() != mountTicket) return;
                     File file = null;

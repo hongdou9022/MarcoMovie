@@ -113,8 +113,10 @@ public final class LocalProxy implements Closeable {
                         application == null
                                 ? Collections.emptyMap()
                                 : MobileWebsiteDriveAccess.websitePointer(scope)
-                                        ? MobileWebsiteDriveAccess.authorized(MainActivity.activeActivity, scope)
-                                        : NetdiskCookieSync.authorizedSiteAccounts(application, scope));
+                                        ? MobileWebsiteDriveAccess.authorized(
+                                                MainActivity.activeActivity, scope)
+                                        : NetdiskCookieSync.authorizedSiteAccounts(
+                                                application, scope));
     }
 
     LocalProxy(
@@ -447,7 +449,8 @@ public final class LocalProxy implements Closeable {
                                 && !rootCanon.contains("/Android/data/");
                 File candidate = new File(root, rel);
                 if (!candidate.isFile() && rel.indexOf('/') < 0) {
-                    // Case-insensitive match inside sandboxed root (e.g. Altoken.txt vs altoken.txt)
+                    // Case-insensitive match inside sandboxed root (e.g. Altoken.txt vs
+                    // altoken.txt)
                     File[] kids = root.listFiles();
                     if (kids != null) {
                         for (File kid : kids) {
@@ -690,7 +693,13 @@ public final class LocalProxy implements Closeable {
                     String key = URLDecoder.decode(p[0], "UTF-8");
                     String value = p.length == 2 ? URLDecoder.decode(p[1], "UTF-8") : "";
                     if (queryParams.containsKey(key)
-                            && Arrays.asList("do", "site", "sitekey", "_mm_token", "grant", MobileWebsiteDriveAccess.ROUTE)
+                            && Arrays.asList(
+                                            "do",
+                                            "site",
+                                            "sitekey",
+                                            "_mm_token",
+                                            "grant",
+                                            MobileWebsiteDriveAccess.ROUTE)
                                     .contains(key.toLowerCase(Locale.ROOT))) duplicateQuery = true;
                     queryParams.put(key, value);
                     params.put(key, value);
@@ -748,8 +757,12 @@ public final class LocalProxy implements Closeable {
             requestToken = queryParams.get("_mm_token");
         }
         boolean websiteProxy = params.containsKey(MobileWebsiteDriveAccess.ROUTE);
-        if (websiteProxy && (!isProxyRoute || isJs || duplicateQuery
-                || !params.get(MobileWebsiteDriveAccess.ROUTE).equals(queryParams.get(MobileWebsiteDriveAccess.ROUTE)))) {
+        if (websiteProxy
+                && (!isProxyRoute
+                        || isJs
+                        || duplicateQuery
+                        || !params.get(MobileWebsiteDriveAccess.ROUTE)
+                                .equals(queryParams.get(MobileWebsiteDriveAccess.ROUTE)))) {
             simple(out, 403, "Forbidden");
             return false;
         }
@@ -903,8 +916,14 @@ public final class LocalProxy implements Closeable {
             Map<String, String> scriptParams = new LinkedHashMap<>(params);
             for (Map.Entry<String, String> header : headers.entrySet()) {
                 String key = header.getKey().toLowerCase(Locale.ROOT);
-                if (!Arrays.asList("do", "site", "sitekey", "_mm_token", "grant", MobileWebsiteDriveAccess.ROUTE).contains(key))
-                    scriptParams.put(key, header.getValue());
+                if (!Arrays.asList(
+                                "do",
+                                "site",
+                                "sitekey",
+                                "_mm_token",
+                                "grant",
+                                MobileWebsiteDriveAccess.ROUTE)
+                        .contains(key)) scriptParams.put(key, header.getValue());
             }
             scriptParams.put("do", queryParams.get("do").toLowerCase(Locale.ROOT));
             String routeKey = "py".equals(scriptParams.get("do")) ? "siteKey" : "site";
@@ -1031,7 +1050,8 @@ public final class LocalProxy implements Closeable {
                             || fixedBytes == null
                             || !contentRange.matches("bytes [0-9]+-[0-9]+/([0-9]+|\\*)")
                             || (!contentRange.endsWith("/*") && (cr[2] <= 0 || cr[1] >= cr[2]))
-                            || (!method.equals("HEAD") && cr[1] - cr[0] + 1 != fixedBytes.length))) {
+                            || (!method.equals("HEAD")
+                                    && cr[1] - cr[0] + 1 != fixedBytes.length))) {
                 simple(out, 502, "Invalid script byte range");
                 return false;
             }
@@ -1094,8 +1114,7 @@ public final class LocalProxy implements Closeable {
                     initialSkip = clientReqStart - cr[0];
                     desiredStart = clientReqStart;
                     if (clientReqEnd >= desiredStart) {
-                        desiredEnd =
-                                cr[2] > 0L ? Math.min(clientReqEnd, cr[2] - 1L) : clientReqEnd;
+                        desiredEnd = cr[2] > 0L ? Math.min(clientReqEnd, cr[2] - 1L) : clientReqEnd;
                     } else if (cr[2] > 0L) {
                         desiredEnd = cr[2] - 1L;
                     } else {
@@ -1133,8 +1152,7 @@ public final class LocalProxy implements Closeable {
                     if (cr[1] < desiredEnd) {
                         chainChunks = true;
                         extraHeaders.put(
-                                "Content-Range",
-                                "bytes " + cr[0] + "-" + desiredEnd + "/" + cr[2]);
+                                "Content-Range", "bytes " + cr[0] + "-" + desiredEnd + "/" + cr[2]);
                         contentLength = (desiredEnd - cr[0]) + 1L;
                     }
                 }
@@ -1159,7 +1177,8 @@ public final class LocalProxy implements Closeable {
                     prefetched = probe;
                     prefetchedLen = r;
                     if (contentLength == 0L) {
-                        contentLength = -1L; // Spider returned bogus Content-Length: 0 for live stream
+                        contentLength =
+                                -1L; // Spider returned bogus Content-Length: 0 for live stream
                     }
                 } else if (isDanmuRoute) {
                     // Spider's do=danmu proxy returned 0 bytes; if query url= is an external direct
@@ -1247,10 +1266,7 @@ public final class LocalProxy implements Closeable {
                                         payload.read(
                                                 buffer,
                                                 0,
-                                                (int)
-                                                        Math.min(
-                                                                buffer.length,
-                                                                firstRemaining));
+                                                (int) Math.min(buffer.length, firstRemaining));
                             } catch (IOException firstReadErr) {
                                 // Upstream read interrupted mid-chunk: recover via continuation
                                 // range if this is a ranged 206 stream.
@@ -1294,7 +1310,8 @@ public final class LocalProxy implements Closeable {
                             Object[] nextResp = null;
                             try {
                                 if (!isJs && FtyBaiduStream.ACTION.equals(params.get("do"))) {
-                                    nextResp = FtyBaiduStream.resolve(params.get("stream"), headers);
+                                    nextResp =
+                                            FtyBaiduStream.resolve(params.get("stream"), headers);
                                 } else {
                                     nextResp =
                                             isJs

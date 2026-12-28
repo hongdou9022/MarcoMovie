@@ -55,38 +55,80 @@ public final class MobileSourceAndNetdiskSyncChecks {
     }
 
     private static void testWebsiteChannelMemory() throws Exception {
-        List<LiveCatalog.Source> shared = LiveCatalog.sources(
-                "{\"lives\":[{\"name\":\"同名\",\"key\":\"ct_a\",\"url\":\"https://list.test/live\",\"ua\":\"A\"},"
-                + "{\"name\":\"同名\",\"key\":\"ct_b\",\"url\":\"https://list.test/live\",\"ua\":\"B\"}]}",
-                "https://list.test/config");
+        List<LiveCatalog.Source> shared =
+                LiveCatalog.sources(
+                        "{\"lives\":[{\"name\":\"同名\",\"key\":\"ct_a\",\"url\":\"https://list.test/live\",\"ua\":\"A\"},"
+                                + "{\"name\":\"同名\",\"key\":\"ct_b\",\"url\":\"https://list.test/live\",\"ua\":\"B\"}]}",
+                        "https://list.test/config");
         LiveCatalog.Source firstFeed = shared.get(0), secondFeed = shared.get(1);
         List<LiveCatalog.Source> reversed = Arrays.asList(secondFeed.copy(), firstFeed.copy());
         reversed.get(0).name = "已改名";
-        check(LiveCatalog.findSourceIndex(shared, "ct_b") == 1
-                && LiveCatalog.findSourceIndex(reversed, "ct_b") == 0
-                && "B".equals(reversed.get(0).headers.get("User-Agent"))
-                && LiveCatalog.findSourceIndex(Collections.singletonList(firstFeed), "ct_b") == -1,
+        check(
+                LiveCatalog.findSourceIndex(shared, "ct_b") == 1
+                        && LiveCatalog.findSourceIndex(reversed, "ct_b") == 0
+                        && "B".equals(reversed.get(0).headers.get("User-Agent"))
+                        && LiveCatalog.findSourceIndex(Collections.singletonList(firstFeed), "ct_b")
+                                == -1,
                 "CT-31 same URL and name keep the requested website source and headers after reorder or rename");
-        check(LiveCatalog.findSourceIndex(shared, firstFeed.url) == -1
-                && LiveCatalog.findSourceIndex(Collections.singletonList(secondFeed), secondFeed.url) == 0,
+        check(
+                LiveCatalog.findSourceIndex(shared, firstFeed.url) == -1
+                        && LiveCatalog.findSourceIndex(
+                                        Collections.singletonList(secondFeed), secondFeed.url)
+                                == 0,
                 "CT-31 only an unambiguous legacy URL can identify a source");
-        check(LiveCatalog.loadFailure(new java.io.IOException("直播列表返回 HTTP 502")).contains("502")
-                && LiveCatalog.loadFailure(new java.net.SocketTimeoutException()).contains("超时")
-                && LiveCatalog.loadFailure(new javax.net.ssl.SSLHandshakeException("secret")).contains("证书")
-                && !LiveCatalog.loadFailure(new java.io.IOException("直播列表返回 HTTP 502 secret")).contains("secret"),
+        check(
+                LiveCatalog.loadFailure(new java.io.IOException("直播列表返回 HTTP 502")).contains("502")
+                        && LiveCatalog.loadFailure(new java.net.SocketTimeoutException())
+                                .contains("超时")
+                        && LiveCatalog.loadFailure(
+                                        new javax.net.ssl.SSLHandshakeException("secret"))
+                                .contains("证书")
+                        && !LiveCatalog.loadFailure(
+                                        new java.io.IOException("直播列表返回 HTTP 502 secret"))
+                                .contains("secret"),
                 "CT-31 live failures identify HTTP, TLS and timeouts without leaking provider data");
-        String oldJson = MobileLivePage.upsertLastChannelJson("", firstFeed.url, "组", 0, "旧频道", "old", 0);
-        check(MobileLivePage.rememberedChannel(oldJson, shared, firstFeed) == null
-                && MobileLivePage.rememberedChannel(oldJson, shared, secondFeed) == null
-                && "旧频道".equals(MobileLivePage.rememberedChannel(oldJson,
-                        Collections.singletonList(firstFeed), firstFeed).channelName),
+        String oldJson =
+                MobileLivePage.upsertLastChannelJson("", firstFeed.url, "组", 0, "旧频道", "old", 0);
+        check(
+                MobileLivePage.rememberedChannel(oldJson, shared, firstFeed) == null
+                        && MobileLivePage.rememberedChannel(oldJson, shared, secondFeed) == null
+                        && "旧频道"
+                                .equals(
+                                        MobileLivePage.rememberedChannel(
+                                                        oldJson,
+                                                        Collections.singletonList(firstFeed),
+                                                        firstFeed)
+                                                .channelName),
                 "CT-31 ambiguous old channel memory does not leak to a same-URL sibling");
-        String keyed = MobileLivePage.upsertLastChannelJson(oldJson,
-                MobileLivePage.sourceStorageKey(firstFeed), "组", 0, "甲", "first", 0);
-        keyed = MobileLivePage.upsertLastChannelJson(keyed,
-                MobileLivePage.sourceStorageKey(secondFeed), "组", 0, "乙", "second", 0);
-        check("甲".equals(MobileLivePage.rememberedChannel(keyed, reversed, reversed.get(1)).channelName)
-                && "乙".equals(MobileLivePage.rememberedChannel(keyed, reversed, reversed.get(0)).channelName),
+        String keyed =
+                MobileLivePage.upsertLastChannelJson(
+                        oldJson,
+                        MobileLivePage.sourceStorageKey(firstFeed),
+                        "组",
+                        0,
+                        "甲",
+                        "first",
+                        0);
+        keyed =
+                MobileLivePage.upsertLastChannelJson(
+                        keyed,
+                        MobileLivePage.sourceStorageKey(secondFeed),
+                        "组",
+                        0,
+                        "乙",
+                        "second",
+                        0);
+        check(
+                "甲"
+                                .equals(
+                                        MobileLivePage.rememberedChannel(
+                                                        keyed, reversed, reversed.get(1))
+                                                .channelName)
+                        && "乙"
+                                .equals(
+                                        MobileLivePage.rememberedChannel(
+                                                        keyed, reversed, reversed.get(0))
+                                                .channelName),
                 "CT-31 each source restores its own channel after reordering");
     }
 
@@ -102,9 +144,18 @@ public final class MobileSourceAndNetdiskSyncChecks {
         repoA.origin = "https://warehouse.example/sub_a.json";
         repoA.depots =
                 new JSONArray()
-                        .put(new JSONObject().put("name", "主线子仓A").put("url", "https://warehouse.example/sub_a.json"))
-                        .put(new JSONObject().put("name", "备用子仓B").put("url", "https://warehouse.example/sub_b.json"))
-                        .put(new JSONObject().put("name", "失效子仓C").put("url", "https://warehouse.example/sub_c.json"));
+                        .put(
+                                new JSONObject()
+                                        .put("name", "主线子仓A")
+                                        .put("url", "https://warehouse.example/sub_a.json"))
+                        .put(
+                                new JSONObject()
+                                        .put("name", "备用子仓B")
+                                        .put("url", "https://warehouse.example/sub_b.json"))
+                        .put(
+                                new JSONObject()
+                                        .put("name", "失效子仓C")
+                                        .put("url", "https://warehouse.example/sub_c.json"));
 
         Cms.Config repoB = new Cms.Config();
         repoB.warehouse = "https://warehouse.example/multi.json";
@@ -125,7 +176,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                                 repoA.depots.getJSONObject(1),
                                 repoA.depots.getJSONObject(2),
                                 repoA.depots.getJSONObject(2)));
-        check(added == 2 && SourcePicker.listRemovedDepots(savedDepots).size() == 2,
+        check(
+                added == 2 && SourcePicker.listRemovedDepots(savedDepots).size() == 2,
                 "recordRemovedDepots records batch deletions and deduplicates entries");
 
         SourcePicker.applyDepotEditsToConfig(repoA, savedDepots);
@@ -138,7 +190,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                 "applyDepotEditsToConfig strips deleted sub-depots consistently across sub-depot switches");
 
         boolean restoredOne =
-                SourcePicker.restoreRemovedDepot(savedDepots, "https://warehouse.example/sub_b.json");
+                SourcePicker.restoreRemovedDepot(
+                        savedDepots, "https://warehouse.example/sub_b.json");
         check(
                 restoredOne && SourcePicker.listRemovedDepots(savedDepots).size() == 1,
                 "restoreRemovedDepot restores a single sub-depot while keeping remaining deletions hidden");
@@ -168,13 +221,26 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && "s3".equals(srcCfg.sites.get(1).key),
                 "SourcePicker.applyEditsToConfig removes deleted source routes deterministically");
 
-        String settingsSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
-        String pickerSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
-        String accountSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileAccountPage.java");
-        String drivesSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
-        String browserSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/PersonalNetdiskBrowser.java");
+        String settingsSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/cloud/movie/MobileSettingsScreen.java");
+        String pickerSrc =
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourcePicker.java");
+        String accountSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/cloud/movie/MobileAccountPage.java");
+        String drivesSrc =
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
+        String browserSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/cloud/movie/PersonalNetdiskBrowser.java");
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.all()) {
-            check(!"ms-manage-sources".equals(e.key), "manual depot import stays out of the website-only index");
+            check(
+                    !"ms-manage-sources".equals(e.key),
+                    "manual depot import stays out of the website-only index");
         }
         check(
                 indexed("账号与设备", MobileSettingsIndex.SUB_ACCOUNT, "ms-account")
@@ -182,7 +248,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && indexed("刷新订阅和设置", MobileSettingsIndex.SUB_ACCOUNT, "ms-account")
                         && settingsSrc.contains("MobileAccountPage.open(a)")
                         && accountSrc.contains("row(SOURCES, \"网站线路\"")
-                        && accountSrc.contains("MobileWebsiteSources.activate(a,cfg,site,generation)")
+                        && accountSrc.contains(
+                                "MobileWebsiteSources.activate(a,cfg,site,generation)")
                         && accountSrc.contains("\"刷新订阅和设置\", \"\", \"\", TEAL, this::refresh")
                         && accountSrc.contains("CloudTvMobilePanel.refreshAccount(a,")
                         && !settingsSrc.contains("\"ms-manage-sources\"")
@@ -194,7 +261,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
         // -----------------------------------------------------------------
         // Website credentials are read-only in this UI. Unconfigured drives retain QR,
         // manual entry and the real local credential store.
-        check(indexed("网盘", MobileSettingsIndex.SUB_SERVICES, "ms-netdisk")
+        check(
+                indexed("网盘", MobileSettingsIndex.SUB_SERVICES, "ms-netdisk")
                         && settingsSrc.contains("AccountPanel.show(a, null)")
                         && drivesSrc.contains("刷新网站网盘设置")
                         && drivesSrc.contains("MobileWebsiteDriveAccess.managed(a, drive.key)")
@@ -205,17 +273,28 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && browserSrc.contains("MobileWebsiteDriveAccess.readOnly(a, e.getKey())"),
                 "My drives offers website refresh and per-site authorization alongside local QR and manual entry");
         NetdiskStore.MemoryStore localDrives = new NetdiskStore.MemoryStore();
-        MobileWebsiteDrives profile = MobileWebsiteDrives.read(new JSONObject()
-                .put("schemaVersion", 1).put("revision", 2)
-                .put("drives", new JSONObject().put("quark", "__pus=website-fixture"))
-                .toString(), "r2");
+        MobileWebsiteDrives profile =
+                MobileWebsiteDrives.read(
+                        new JSONObject()
+                                .put("schemaVersion", 1)
+                                .put("revision", 2)
+                                .put(
+                                        "drives",
+                                        new JSONObject().put("quark", "__pus=website-fixture"))
+                                .toString(),
+                        "r2");
         NetdiskStore.KeyValueStore personal = NetdiskStore.personalStore(localDrives, profile);
-        check(NetdiskStore.setCredential(localDrives, "quark", "__pus=original-fixture", "")
+        check(
+                NetdiskStore.setCredential(localDrives, "quark", "__pus=original-fixture", "")
                         && NetdiskStore.setCredential(personal, "uc", "__puus=manual-fixture", "")
-                        && "__puus=manual-fixture".equals(NetdiskStore.getCredential(localDrives, "uc"))
-                        && "__puus=manual-fixture".equals(NetdiskStore.getCredential(personal, "uc"))
-                        && "__pus=website-fixture".equals(NetdiskStore.getCredential(personal, "quark"))
-                        && "__pus=original-fixture".equals(NetdiskStore.getCredential(localDrives, "quark")),
+                        && "__puus=manual-fixture"
+                                .equals(NetdiskStore.getCredential(localDrives, "uc"))
+                        && "__puus=manual-fixture"
+                                .equals(NetdiskStore.getCredential(personal, "uc"))
+                        && "__pus=website-fixture"
+                                .equals(NetdiskStore.getCredential(personal, "quark"))
+                        && "__pus=original-fixture"
+                                .equals(NetdiskStore.getCredential(localDrives, "quark")),
                 "Manual login remains effective for an unmanaged drive without overwriting the managed drive's local login");
 
         // 3. Mobile Netdisk -> Source Config Center Sync Fixes (TV 0.7.22 parity)
@@ -263,7 +342,9 @@ public final class MobileSourceAndNetdiskSyncChecks {
             vault.put("quark", "__pus=qk_test_123456; __puus=qk_puus_999999");
             vault.put("uc", "__pus=uc_test_123456; __puus=uc_puus_888888");
             vault.put("uc_tv", "uctv_ref_token_1234567890abcdef");
-            vault.put("baidu", "BDUSS=baidu_bduss_1234567890; STOKEN=baidu_stoken_987654; BAIDUID=bid_111");
+            vault.put(
+                    "baidu",
+                    "BDUSS=baidu_bduss_1234567890; STOKEN=baidu_stoken_987654; BAIDUID=bid_111");
             vault.put("ali", "0123456789abcdef0123456789abcdef");
             vault.put("115", "UID=115_uid_12345; CID=115_cid_67890; SEID=115_seid_abcde");
             vault.put("139", "Basic MTNfMTM5X2F1dGhfdG9rZW4xMjM0NTY=");
@@ -277,18 +358,23 @@ public final class MobileSourceAndNetdiskSyncChecks {
                             Collections.<File>emptyList(),
                             "quark,uc,baidu,ali");
             int panWritten =
-                    NetdiskCookieSync.mirrorVaultToPanDirs(vault, Collections.singletonList(panDir));
+                    NetdiskCookieSync.mirrorVaultToPanDirs(
+                            vault, Collections.singletonList(panDir));
 
-            // Verify cloud-drive.json, Cloud-drive.txt, config_center.json, AiWex JSON, PG cache files
+            // Verify cloud-drive.json, Cloud-drive.txt, config_center.json, AiWex JSON, PG cache
+            // files
             JSONObject cdJson =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(tvDir, "cloud-drive.json"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(tvDir, "cloud-drive.json"), 65536));
             JSONObject aiWexCfg =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(aiWexDir, "wexfnwconfig.json"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(aiWexDir, "wexfnwconfig.json"), 65536));
             JSONObject bdPg =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(tvDir, ".baidu_user.pg"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(tvDir, ".baidu_user.pg"), 65536));
             JSONObject aliPg =
                     new JSONObject(
                             NetdiskCookieSync.readTextFile(new File(tvDir, ".ali.pg"), 65536));
@@ -329,9 +415,12 @@ public final class MobileSourceAndNetdiskSyncChecks {
             JSONObject panAuth = NetdiskCookieSync.panAuthorizedExt("scope_demo", vault, 9982);
             check(
                     panAuth != null
-                            && panAuth.optString("quark").contains("/file/account/scope_demo/quark?grant=")
-                            && panAuth.optString("baidu").contains("/file/account/scope_demo/baidu?grant=")
-                            && panAuth.optString("ali").contains("/file/account/scope_demo/ali?grant="),
+                            && panAuth.optString("quark")
+                                    .contains("/file/account/scope_demo/quark?grant=")
+                            && panAuth.optString("baidu")
+                                    .contains("/file/account/scope_demo/baidu?grant=")
+                            && panAuth.optString("ali")
+                                    .contains("/file/account/scope_demo/ali?grant="),
                     "panAuthorizedExt builds scoped loopback credential endpoints for Pan static priming");
 
             // Verify purge removes all new PG variants cleanly
@@ -348,8 +437,11 @@ public final class MobileSourceAndNetdiskSyncChecks {
         }
 
         // Verify CspEngine, SourceController & AndroidManifest wiring
-        String cspSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/CspEngine.java");
-        String scSrc = readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
+        String cspSrc =
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/CspEngine.java");
+        String scSrc =
+                readUtf8(
+                        root, "android-mobile/src/main/java/com/cloud/movie/SourceController.java");
         String manifestSrc = readUtf8(root, "android-mobile/src/main/AndroidManifest.xml");
         check(
                 cspSrc.contains("ObservingSharedPreferences")
@@ -361,6 +453,7 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && manifestSrc.contains("requestLegacyExternalStorage=\"true\""),
                 "CspEngine ObservingSharedPreferences, pure-DEX loader eviction, spUtils self-heal, and manifest storage support wired");
 
-        System.out.println("ALL MOBILE SOURCE & NETDISK SYNC CHECKS PASSED (" + passed + " checks)");
+        System.out.println(
+                "ALL MOBILE SOURCE & NETDISK SYNC CHECKS PASSED (" + passed + " checks)");
     }
 }

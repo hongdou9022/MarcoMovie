@@ -123,10 +123,10 @@ final class TvSourceCheck {
         }
     }
 
-    void loadPersistedTimings(
-            SharedPreferences prefs, Cms.Config config, boolean privateMode) {
+    void loadPersistedTimings(SharedPreferences prefs, Cms.Config config, boolean privateMode) {
         if (prefs == null || config == null || privateMode) return;
-        String originHash = Integer.toHexString((config.origin == null ? "" : config.origin).hashCode());
+        String originHash =
+                Integer.toHexString((config.origin == null ? "" : config.origin).hashCode());
         if (originHash.equals(persistedOriginHash) && !persistedCosts.isEmpty()) return;
         persistedOriginHash = originHash;
         persistedCosts.clear();
@@ -153,8 +153,7 @@ final class TvSourceCheck {
         }
     }
 
-    void savePersistedTimings(
-            SharedPreferences prefs, Cms.Config config, boolean privateMode) {
+    void savePersistedTimings(SharedPreferences prefs, Cms.Config config, boolean privateMode) {
         if (prefs == null || config == null || privateMode || persistedCosts.isEmpty()) return;
         try {
             String originHash =
@@ -174,7 +173,8 @@ final class TvSourceCheck {
         }
     }
 
-    void recordSearchTiming(Cms.Site site, SearchCoordinator.Outcome outcome, long latencyMs, long now) {
+    void recordSearchTiming(
+            Cms.Site site, SearchCoordinator.Outcome outcome, long latencyMs, long now) {
         if (site == null || site.key == null) return;
         if (outcome == SearchCoordinator.Outcome.RESULT) {
             if (latencyMs > 0) {
@@ -194,16 +194,25 @@ final class TvSourceCheck {
         }
     }
 
-    List<Cms.Site> prioritizeSearch(Cms.Config config, boolean privateMode, int epoch,
-            List<Cms.Site> sites, String preferredKey, long now) {
+    List<Cms.Site> prioritizeSearch(
+            Cms.Config config,
+            boolean privateMode,
+            int epoch,
+            List<Cms.Site> sites,
+            String preferredKey,
+            long now) {
         ensureTimingContext(config, privateMode, epoch);
         List<Cms.Site> ordered = new ArrayList<>(sites);
-        Collections.sort(ordered, (left, right) -> {
-            boolean leftPreferred = left.key.equals(preferredKey);
-            boolean rightPreferred = right.key.equals(preferredKey);
-            if (leftPreferred != rightPreferred) return leftPreferred ? -1 : 1;
-            return Long.compare(searchCost(left, now, privateMode), searchCost(right, now, privateMode));
-        });
+        Collections.sort(
+                ordered,
+                (left, right) -> {
+                    boolean leftPreferred = left.key.equals(preferredKey);
+                    boolean rightPreferred = right.key.equals(preferredKey);
+                    if (leftPreferred != rightPreferred) return leftPreferred ? -1 : 1;
+                    return Long.compare(
+                            searchCost(left, now, privateMode),
+                            searchCost(right, now, privateMode));
+                });
         return ordered;
     }
 

@@ -20,11 +20,13 @@ import org.json.JSONObject;
 
 /** Passive TV search page observations. Independent of source checks, priorities and VOD. */
 final class TvSearchStats {
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "tv-search-stats");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService IO =
+            Executors.newSingleThreadExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "tv-search-stats");
+                        t.setDaemon(true);
+                        return t;
+                    });
 
     private final MainActivity a;
     private final Cms.Config catalog;
@@ -52,8 +54,12 @@ final class TvSearchStats {
     }
 
     boolean current() {
-        return catalog != null && catalog == a.config && !a.privateMode
-                && !account.isEmpty() && generation == station.generation() && account.equals(owner())
+        return catalog != null
+                && catalog == a.config
+                && !a.privateMode
+                && !account.isEmpty()
+                && generation == station.generation()
+                && account.equals(owner())
                 && connection.current(a);
     }
 
@@ -66,8 +72,10 @@ final class TvSearchStats {
 
         private boolean requiresVerification(JSONObject json) {
             String required = "drpy_verification_required";
-            return required.equals(json.optString("code")) || required.equals(json.optString("error"))
-                    || required.equals(json.optString("message")) || required.equals(json.optString("msg"));
+            return required.equals(json.optString("code"))
+                    || required.equals(json.optString("error"))
+                    || required.equals(json.optString("message"))
+                    || required.equals(json.optString("msg"));
         }
 
         private Cms.Listing parse(String raw) throws Exception {
@@ -94,7 +102,8 @@ final class TvSearchStats {
 
         static boolean isCancellation(Throwable cause) {
             for (int i = 0; cause != null && i < 12; i++, cause = cause.getCause()) {
-                if (cause instanceof InterruptedException || cause instanceof CancellationException
+                if (cause instanceof InterruptedException
+                        || cause instanceof CancellationException
                         || (cause instanceof InterruptedIOException
                                 && !(cause instanceof SocketTimeoutException))) return true;
             }
@@ -109,10 +118,12 @@ final class TvSearchStats {
                 if (error == null) error = TvSourceCheck.error(failure);
                 // A timer publishes scope cancellation before interrupting the call.
                 RequestScope scope = RequestScope.current();
-                if ((scope == null || !scope.cancelled) && isCancellation(failure)) cancelled = true;
+                if ((scope == null || !scope.cancelled) && isCancellation(failure))
+                    cancelled = true;
                 throw failure;
             } finally {
-                if (startedAt != 0) elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+                if (startedAt != 0)
+                    elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             }
         }
     }
@@ -157,7 +168,8 @@ final class TvSearchStats {
                 continue;
             } else if (page.error == TvSourceCheck.State.TIMEOUT) {
                 timeouts++;
-            } else if (page.error != null || (last && outcome == SearchCoordinator.Outcome.FAILED)) {
+            } else if (page.error != null
+                    || (last && outcome == SearchCoordinator.Outcome.FAILED)) {
                 failures++;
             } else {
                 responses++;
@@ -169,22 +181,23 @@ final class TvSearchStats {
         record(site, responses, hits, failures, timeouts, millis);
     }
 
-    private void record(Cms.Site site, long responses, long hits, long failures,
-            long timeouts, long millis) {
-        IO.execute(() -> {
-            if (!current()) return;
-            SharedPreferences prefs = store();
-            Source source = load(prefs, site);
-            source.success += responses;
-            source.hits += hits;
-            source.timeouts += timeouts;
-            source.failures += failures;
-            source.millis += millis;
-            if (!connection.verified(a) || !current()) return;
-            SharedPreferences.Editor edit = prefs.edit();
-            if (source.snapshot.isEmpty()) evictOldest(prefs, edit);
-            edit.putString(source.key, source.encode()).apply();
-        });
+    private void record(
+            Cms.Site site, long responses, long hits, long failures, long timeouts, long millis) {
+        IO.execute(
+                () -> {
+                    if (!current()) return;
+                    SharedPreferences prefs = store();
+                    Source source = load(prefs, site);
+                    source.success += responses;
+                    source.hits += hits;
+                    source.timeouts += timeouts;
+                    source.failures += failures;
+                    source.millis += millis;
+                    if (!connection.verified(a) || !current()) return;
+                    SharedPreferences.Editor edit = prefs.edit();
+                    if (source.snapshot.isEmpty()) evictOldest(prefs, edit);
+                    edit.putString(source.key, source.encode()).apply();
+                });
     }
 
     static void background(Runnable task) {
@@ -215,10 +228,14 @@ final class TvSearchStats {
 
     // Compare the exact revision shown to the user on the same queue as writes.
     boolean reset(Source source) {
-        if (!current() || source.count() == 0 || !catalog.sites.contains(source.site)
+        if (!current()
+                || source.count() == 0
+                || !catalog.sites.contains(source.site)
                 || !source.key.equals(key(source.site))) return false;
         SharedPreferences p = store();
-        if (!source.snapshot.equals(p.getString(source.key, "")) || !current() || !connection.verified(a)) return false;
+        if (!source.snapshot.equals(p.getString(source.key, ""))
+                || !current()
+                || !connection.verified(a)) return false;
         p.edit().remove(source.key).apply();
         return true;
     }
@@ -244,7 +261,8 @@ final class TvSearchStats {
             if (estimatedSize >= 4096) {
                 Map<String, Long> times = new HashMap<>();
                 for (Map.Entry<String, ?> entry : entries.entrySet()) {
-                    times.put(entry.getKey(), decode(String.valueOf(entry.getValue())).optLong("at"));
+                    times.put(
+                            entry.getKey(), decode(String.valueOf(entry.getValue())).optLong("at"));
                 }
                 List<String> keys = new ArrayList<>(times.keySet());
                 Collections.sort(keys, (x, y) -> times.get(x).compareTo(times.get(y)));
@@ -274,31 +292,46 @@ final class TvSearchStats {
 
         private String encode() {
             try {
-                return new JSONObject().put("at", System.currentTimeMillis())
+                return new JSONObject()
+                        .put("at", System.currentTimeMillis())
                         .put("revision", UUID.randomUUID().toString())
-                        .put("success", success).put("hits", hits).put("failures", failures)
-                        .put("timeouts", timeouts).put("millis", millis).toString();
+                        .put("success", success)
+                        .put("hits", hits)
+                        .put("failures", failures)
+                        .put("timeouts", timeouts)
+                        .put("millis", millis)
+                        .toString();
             } catch (JSONException invalid) {
                 throw new IllegalStateException(invalid);
             }
         }
 
-        long count() { return success + failures + timeouts; }
+        long count() {
+            return success + failures + timeouts;
+        }
 
         private String fraction(long value) {
             return value + "/" + count() + "（" + Math.round(100.0 * value / count()) + "%）";
         }
 
         String rates() {
-            return count() == 0 ? "未采样 · 成功率未知"
+            return count() == 0
+                    ? "未采样 · 成功率未知"
                     : "响应成功 " + fraction(success) + " · 命中 " + fraction(hits);
         }
 
         String detail() {
             if (count() == 0) return rates() + "\n平均响应耗时未知";
             String average = success == 0 ? "未知" : Math.round((double) millis / success) + " 毫秒";
-            return rates() + "\n无匹配 " + (success - hits) + " · 失败 " + failures
-                    + " · 超时 " + timeouts + "\n平均响应耗时 " + average;
+            return rates()
+                    + "\n无匹配 "
+                    + (success - hits)
+                    + " · 失败 "
+                    + failures
+                    + " · 超时 "
+                    + timeouts
+                    + "\n平均响应耗时 "
+                    + average;
         }
     }
 }

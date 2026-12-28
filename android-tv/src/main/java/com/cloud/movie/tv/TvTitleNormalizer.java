@@ -37,7 +37,8 @@ final class TvTitleNormalizer {
                             + "|mp4|mkv|avi|flv|iso|\\d+(?:\\.\\d+)?\\s*(?:gb|gib|mb|mib)"
                             + ")(?![A-Za-z0-9])");
     private static final Pattern TITLE_CAM_MODIFIERS =
-            Pattern.compile("(?i)(?<=[\\s._\\-·•—–|/+\\u4e00-\\u9fa5])(?:tc|ts|cam)(?![A-Za-z0-9])");
+            Pattern.compile(
+                    "(?i)(?<=[\\s._\\-·•—–|/+\\u4e00-\\u9fa5])(?:tc|ts|cam)(?![A-Za-z0-9])");
     private static final Pattern TITLE_CJK_LINE_MODIFIERS =
             Pattern.compile(
                     "(?i)(?:臻彩(?:视听|超高清|高清|max|pro|版)?|臻享(?:视听|超高清|4k|版)?|帧享(?:影音|超高清|4k|版)?|帧绮映画(?:max)?|菁彩(?:hdr|视听|超高清)?|极光4k|奇异果4k|"
@@ -74,8 +75,10 @@ final class TvTitleNormalizer {
         }
 
         static boolean hasOpeningBracket(String s) {
-            return s.indexOf('[') >= 0 || s.indexOf('【') >= 0
-                    || s.indexOf('(') >= 0 || s.indexOf('（') >= 0;
+            return s.indexOf('[') >= 0
+                    || s.indexOf('【') >= 0
+                    || s.indexOf('(') >= 0
+                    || s.indexOf('（') >= 0;
         }
     }
 
@@ -102,7 +105,8 @@ final class TvTitleNormalizer {
         String original = rawTitle.trim();
         if (original.isEmpty()) return "";
         boolean plainHan = Chars.plainHan(original, false);
-        String s = plainHan ? original : TITLE_LEADING_CLOUD_PREFIX.matcher(original).replaceFirst("");
+        String s =
+                plainHan ? original : TITLE_LEADING_CLOUD_PREFIX.matcher(original).replaceFirst("");
         if (Chars.hasOpeningBracket(s)) s = TITLE_NON_ESSENTIAL_BRACKETS.matcher(s).replaceAll(" ");
         String beforeModifiers = s;
         s = TITLE_STATUS_MODIFIERS.matcher(s).replaceAll(" ");
@@ -113,7 +117,8 @@ final class TvTitleNormalizer {
         s = TITLE_DELIMITED_LINE_WORDS.matcher(s).replaceAll(" ");
         boolean strippedModifiers = !s.equals(beforeModifiers);
 
-        // Repeat cleanup pass in case removing middle modifiers exposed trailing route words or years.
+        // Repeat cleanup pass in case removing middle modifiers exposed trailing route words or
+        // years.
         for (int pass = 0; pass < 2; pass++) {
             String beforePass = s;
             s = TITLE_DANGLING_SEPARATORS.matcher(s).replaceAll("").trim();

@@ -479,17 +479,21 @@ public final class HighQualityUpgradeChecks {
         check(
                 rewritten.contains("/seg?raw=1&u=https://cdn.example/movie/seg0.png"),
                 "encrypted relative segment resolved and kept byte-exact");
-        String switched = HlsStreamProxy.rewritePlaylist(
-                "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\nfirst.ts\n"
-                        + "#EXT-X-KEY:METHOD=NONE\nsecond.ts\n",
-                "https://cdn.example/movie/index.m3u8", false,
-                (url, playlist, raw) -> (raw ? "raw:" : "probe:") + url);
-        check(switched.contains("raw:https://cdn.example/movie/first.ts")
+        String switched =
+                HlsStreamProxy.rewritePlaylist(
+                        "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\nfirst.ts\n"
+                                + "#EXT-X-KEY:METHOD=NONE\nsecond.ts\n",
+                        "https://cdn.example/movie/index.m3u8",
+                        false,
+                        (url, playlist, raw) -> (raw ? "raw:" : "probe:") + url);
+        check(
+                switched.contains("raw:https://cdn.example/movie/first.ts")
                         && switched.contains("probe:https://cdn.example/movie/second.ts"),
                 "METHOD=NONE restores segment inspection");
         byte[] unrelated = new byte[1000];
         unrelated[24] = unrelated[212] = 0x47;
-        check(HlsStreamProxy.findTsSyncOffset(unrelated, unrelated.length) == 0,
+        check(
+                HlsStreamProxy.findTsSyncOffset(unrelated, unrelated.length) == 0,
                 "two isolated bytes cannot discard a segment prefix");
         check(
                 !rewritten.contains("promo1.ts") && !rewritten.contains("promo2.ts"),

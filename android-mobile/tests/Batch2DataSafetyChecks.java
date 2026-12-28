@@ -333,7 +333,8 @@ public final class Batch2DataSafetyChecks {
                         "[{\"site\":\"priv_s\",\"id\":\"fav1\",\"title\":\"私密收藏\"}]")
                 .apply();
 
-        check(privAfterRestart.contains(Prefs.GLOBAL_SEARCH_HISTORY)
+        check(
+                privAfterRestart.contains(Prefs.GLOBAL_SEARCH_HISTORY)
                         && privAfterRestart.contains(Prefs.WATCH_HISTORY)
                         && privAfterRestart.contains(WatchHistory.CORRUPTED_PREF),
                 "D1: retired records remain isolated and untouched");
@@ -747,17 +748,23 @@ public final class Batch2DataSafetyChecks {
         legacy.site = "ct_orphan";
         String rows = WatchHistory.upsert(WatchHistory.upsert(seedHist, website), legacy);
         mixed.edit().putString(Prefs.WATCH_HISTORY, rows).apply();
-        WatchHistory.callOnStorageExecutor(() -> {
-            CloudSyncDialog.removeHistoryWithTombstoneSync(mixed, false, website.key(), 30_000L);
-            return null;
-        });
-        check(!mixed.contains(Prefs.SYNC_TOMBSTONES), "D3: website history removal leaves LAN stamps untouched");
-        WatchHistory.callOnStorageExecutor(() ->
-                CloudSyncDialog.clearHistoryWithTombstoneSync(mixed, false, 30_100L));
+        WatchHistory.callOnStorageExecutor(
+                () -> {
+                    CloudSyncDialog.removeHistoryWithTombstoneSync(
+                            mixed, false, website.key(), 30_000L);
+                    return null;
+                });
+        check(
+                !mixed.contains(Prefs.SYNC_TOMBSTONES),
+                "D3: website history removal leaves LAN stamps untouched");
+        WatchHistory.callOnStorageExecutor(
+                () -> CloudSyncDialog.clearHistoryWithTombstoneSync(mixed, false, 30_100L));
         CloudSync.Tombstones publicOnly =
                 CloudSync.Tombstones.read(mixed.getString(Prefs.SYNC_TOMBSTONES, ""));
-        check(publicOnly.stamps.size() == 2 && publicOnly.get("hist:" + h1.key()) == 30_100L
-                && publicOnly.get("hist:" + h2.key()) == 30_100L,
+        check(
+                publicOnly.stamps.size() == 2
+                        && publicOnly.get("hist:" + h1.key()) == 30_100L
+                        && publicOnly.get("hist:" + h2.key()) == 30_100L,
                 "D3: bulk clear excludes unattributed and website rows from LAN stamps");
     }
 
@@ -898,7 +905,8 @@ public final class Batch2DataSafetyChecks {
         check(
                 libPage.contains("CloudSyncDialog.clearHistoryWithTombstone(")
                         && (libPage.contains("CloudSyncDialog.removeHistoryWithTombstone(")
-                                || libPage.contains("CloudSyncDialog.removeHistoriesWithTombstone("))
+                                || libPage.contains(
+                                        "CloudSyncDialog.removeHistoriesWithTombstone("))
                         && libPage.contains("CloudSyncDialog.removeFavoriteWithTombstone(")
                         && !libPage.contains("CloudSyncDialog.toggleFavoriteWithTombstone("),
                 "D3/R6 wiring: MobileLibraryPage routes clear, delete, and idempotent unfavorite through atomic CloudSyncDialog");
@@ -925,14 +933,20 @@ public final class Batch2DataSafetyChecks {
                         && !detailScreen.contains("Favorites.toggle("),
                 "D3 wiring: MobileDetailScreen favorite button uses atomic tombstone helper");
 
-        String main = new String(Files.readAllBytes(new File(srcRoot, "MainActivity.java").toPath()), StandardCharsets.UTF_8);
-        check(!new File(srcRoot, "PrivacySpace.java").exists()
-                        && !main.contains("movie-private") && !main.contains("cleanupLegacyPrivateHistory"),
+        String main =
+                new String(
+                        Files.readAllBytes(new File(srcRoot, "MainActivity.java").toPath()),
+                        StandardCharsets.UTF_8);
+        check(
+                !new File(srcRoot, "PrivacySpace.java").exists()
+                        && !main.contains("movie-private")
+                        && !main.contains("cleanupLegacyPrivateHistory"),
                 "D1: public startup does not read or purge retired storage");
     }
 
     public static void main(String[] args) throws Exception {
-        android.os.Looper.getMainLooper(); // Bind the JVM main thread before the real worker starts.
+        android.os.Looper
+                .getMainLooper(); // Bind the JVM main thread before the real worker starts.
         File tempDir = new File(args[0]);
         File srcRoot = new File(args[1]);
         testD1PrivateIsolationAndCleanup(tempDir);

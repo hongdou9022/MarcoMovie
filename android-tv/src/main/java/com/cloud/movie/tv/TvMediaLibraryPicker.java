@@ -78,7 +78,8 @@ final class TvMediaLibraryPicker {
                                         saved -> {
                                             Cms.Site target = saved != null ? saved : site;
                                             String title =
-                                                    target.name == null || target.name.trim().isEmpty()
+                                                    target.name == null
+                                                                    || target.name.trim().isEmpty()
                                                             ? name
                                                             : target.name;
                                             browse(a, target, "", title);

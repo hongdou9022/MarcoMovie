@@ -26,41 +26,78 @@ public final class UpdateEditionChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        for (boolean mobile : new boolean[]{true,false}) {
+        for (boolean mobile : new boolean[] {true, false}) {
             String platform = UpdatePolicy.platform(mobile);
-            for (String channel : new String[]{"stable","preview"}) {
+            for (String channel : new String[] {"stable", "preview"}) {
                 String[] feeds = UpdatePolicy.feeds(channel, mobile);
-                check(feeds.length == 1 && feeds[0].endsWith("/cloudtv/updates/"+platform+"-"+channel+".json")
-                        && UpdatePolicy.transferUrl(feeds[0]), "dedicated CloudTV channel");
+                check(
+                        feeds.length == 1
+                                && feeds[0].endsWith(
+                                        "/cloudtv/updates/" + platform + "-" + channel + ".json")
+                                && UpdatePolicy.transferUrl(feeds[0]),
+                        "dedicated CloudTV channel");
                 JSONObject artifacts = new JSONObject();
-                JSONObject data = new JSONObject().put("schema",2).put("channel",channel)
-                        .put("platform",platform).put("minSdk",23).put("versionName","1.2.3")
-                        .put("versionCode",200).put("artifacts",artifacts);
-                String[] abis = {"arm64-v8a","armeabi-v7a"};
+                JSONObject data =
+                        new JSONObject()
+                                .put("schema", 2)
+                                .put("channel", channel)
+                                .put("platform", platform)
+                                .put("minSdk", 23)
+                                .put("versionName", "1.2.3")
+                                .put("versionCode", 200)
+                                .put("artifacts", artifacts);
+                String[] abis = {"arm64-v8a", "armeabi-v7a"};
                 for (String abi : abis)
-                    artifacts.put(abi,new JSONObject().put("size",12345)
-                            .put("url",UpdatePolicy.artifact("1.2.3",mobile,abi))
-                            .put("sha256",new String(new char[64]).replace((char)0,'a')));
+                    artifacts.put(
+                            abi,
+                            new JSONObject()
+                                    .put("size", 12345)
+                                    .put("url", UpdatePolicy.artifact("1.2.3", mobile, abi))
+                                    .put(
+                                            "sha256",
+                                            new String(new char[64]).replace((char) 0, 'a')));
                 for (String abi : abis) {
                     UpdateRelease r = new UpdateRelease(data, channel, mobile, abi);
-                    check(r.url.endsWith("-"+abi+".apk") && r.downloads.length == 1
-                            && r.preview == channel.equals("preview"), "matching APK");
-                    rejects("other edition", () -> new UpdateRelease(data,channel,!mobile,abi));
-                    rejects("other channel", () -> new UpdateRelease(data,channel.equals("stable")?"preview":"stable",mobile,abi));
-                    artifacts.getJSONObject(abi).put("url", UpdatePolicy.artifact("1.2.3",mobile,
-                            abi.equals(abis[0])?abis[1]:abis[0]));
-                    rejects("swapped ABI", () -> new UpdateRelease(data,channel,mobile,abi));
+                    check(
+                            r.url.endsWith("-" + abi + ".apk")
+                                    && r.downloads.length == 1
+                                    && r.preview == channel.equals("preview"),
+                            "matching APK");
+                    rejects("other edition", () -> new UpdateRelease(data, channel, !mobile, abi));
+                    rejects(
+                            "other channel",
+                            () ->
+                                    new UpdateRelease(
+                                            data,
+                                            channel.equals("stable") ? "preview" : "stable",
+                                            mobile,
+                                            abi));
+                    artifacts
+                            .getJSONObject(abi)
+                            .put(
+                                    "url",
+                                    UpdatePolicy.artifact(
+                                            "1.2.3",
+                                            mobile,
+                                            abi.equals(abis[0]) ? abis[1] : abis[0]));
+                    rejects("swapped ABI", () -> new UpdateRelease(data, channel, mobile, abi));
                     artifacts.getJSONObject(abi).put("url", r.url);
                 }
-                for (Object bad : new Object[]{"200", 200.5, 4294967496L, 0, -1}) {
+                for (Object bad : new Object[] {"200", 200.5, 4294967496L, 0, -1}) {
                     JSONObject invalid = new JSONObject(data.toString()).put("versionCode", bad);
-                    rejects("invalid versionCode", () -> new UpdateRelease(invalid,channel,mobile,abis[0]));
+                    rejects(
+                            "invalid versionCode",
+                            () -> new UpdateRelease(invalid, channel, mobile, abis[0]));
                 }
                 JSONObject invalidSize = new JSONObject(data.toString());
                 invalidSize.getJSONObject("artifacts").getJSONObject(abis[0]).put("size", 12345.75);
-                rejects("fractional size", () -> new UpdateRelease(invalidSize,channel,mobile,abis[0]));
-                rejects("no ABI match", () -> new UpdateRelease(data,channel,mobile,"x86_64"));
-                rejects("no legacy redirects", () -> new UpdateRelease(data.put("schema",1),channel,mobile,abis[0]));
+                rejects(
+                        "fractional size",
+                        () -> new UpdateRelease(invalidSize, channel, mobile, abis[0]));
+                rejects("no ABI match", () -> new UpdateRelease(data, channel, mobile, "x86_64"));
+                rejects(
+                        "no legacy redirects",
+                        () -> new UpdateRelease(data.put("schema", 1), channel, mobile, abis[0]));
             }
         }
 

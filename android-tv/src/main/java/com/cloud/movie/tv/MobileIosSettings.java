@@ -1510,16 +1510,24 @@ final class MobileIosSettings {
                                 return;
                             }
                             addActionCapsule(
-                                    a, body, ICON_CLOUD, COLOR_BLUE,
+                                    a,
+                                    body,
+                                    ICON_CLOUD,
+                                    COLOR_BLUE,
                                     "网站观影同步",
                                     CloudSyncDialog.statusSummary(a),
                                     () -> CloudSyncDialog.show(a, ctl::rerenderInPlace));
 
                             addActionCapsule(
-                                    a, body, ICON_DISPLAY, COLOR_GREEN,
+                                    a,
+                                    body,
+                                    ICON_DISPLAY,
+                                    COLOR_GREEN,
                                     "生成本机局域网同步码 / 二维码",
                                     "无需云服务器，供同一局域网内设备扫码",
-                                    () -> new PhoneConfigDialog(a).showLanSyncReceiver(ctl::rerenderInPlace));
+                                    () ->
+                                            new PhoneConfigDialog(a)
+                                                    .showLanSyncReceiver(ctl::rerenderInPlace));
                         });
 
         PaneSpec backupRestoreSub =

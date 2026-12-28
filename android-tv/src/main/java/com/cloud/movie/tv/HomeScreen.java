@@ -963,8 +963,11 @@ final class HomeScreen {
     }
 
     boolean active() {
-        return ticket == a.generation && !a.isFinishing()
-                && owner != null && a.current == owner && owner.home
+        return ticket == a.generation
+                && !a.isFinishing()
+                && owner != null
+                && a.current == owner
+                && owner.home
                 && (retainedRoot == null
                         || (owner.retainedHome == this && owner.homeState == state));
     }
@@ -1218,15 +1221,30 @@ final class HomeScreen {
             LinearLayout personal = a.row();
             personal.setGravity(Gravity.CENTER_VERTICAL);
             personal.setPadding(0, a.dp(6), 0, a.dp(12));
-            Button watching = a.navButton("继续观看", "home-personal-history", () -> {
-                WatchHistory.Entry resume = null;
-                for (WatchHistory.Entry e : ViewingLibrary.continuing(a, a.displayWatchHistory()))
-                    if (e != null && !e.complete()) { resume = e; break; }
-                if (resume != null) a.resumeHistory(resume);
-                else a.open(new MainActivity.Screen(a::historyPage), true);
-            });
-            Button favorites = a.navButton("我的收藏", "home-personal-favorites",
-                    () -> a.open(new MainActivity.Screen(() -> new FavoritesScreen(a).show()), true));
+            Button watching =
+                    a.navButton(
+                            "继续观看",
+                            "home-personal-history",
+                            () -> {
+                                WatchHistory.Entry resume = null;
+                                for (WatchHistory.Entry e :
+                                        ViewingLibrary.continuing(a, a.displayWatchHistory()))
+                                    if (e != null && !e.complete()) {
+                                        resume = e;
+                                        break;
+                                    }
+                                if (resume != null) a.resumeHistory(resume);
+                                else a.open(new MainActivity.Screen(a::historyPage), true);
+                            });
+            Button favorites =
+                    a.navButton(
+                            "我的收藏",
+                            "home-personal-favorites",
+                            () ->
+                                    a.open(
+                                            new MainActivity.Screen(
+                                                    () -> new FavoritesScreen(a).show()),
+                                            true));
             watching.setId(View.generateViewId());
             favorites.setId(View.generateViewId());
             personalHistory = watching;
@@ -1340,7 +1358,8 @@ final class HomeScreen {
                         () -> {
                             if (!active()) return;
                             if (!currentLibrary()) {
-                                // Re-resolve through the signed-in website, never reuse an old Site.
+                                // Re-resolve through the signed-in website, never reuse an old
+                                // Site.
                                 a.open(new MainActivity.Screen(a::home), false);
                                 return;
                             }
@@ -1665,7 +1684,9 @@ final class HomeScreen {
                             return;
                         }
                         if (pendingAutoOpenLibrary != this) return;
-                        if (busy || state.ready || more.hasFocus()
+                        if (busy
+                                || state.ready
+                                || more.hasFocus()
                                 || !shouldAutoExpandCurrentLibrary()) {
                             cancelPendingAutoOpenSourceLibrary();
                             return;
@@ -1691,7 +1712,10 @@ final class HomeScreen {
     private void triggerAutoOpenSourceLibraryNow() {
         if (pendingAutoOpenLibrary == null || hasModalDialogOpen()) return;
         cancelPendingAutoOpenSourceLibrary();
-        if (!active() || busy || state.ready || more.hasFocus()
+        if (!active()
+                || busy
+                || state.ready
+                || more.hasFocus()
                 || !shouldAutoExpandCurrentLibrary()) return;
         performOpenSourceLibrary();
     }
@@ -2125,8 +2149,8 @@ final class HomeScreen {
                                                 @Override
                                                 public void run() {
                                                     if (snapshot == null
-                                                            || !acceptsLibraryResult(token, reqSite))
-                                                        return;
+                                                            || !acceptsLibraryResult(
+                                                                    token, reqSite)) return;
                                                     if (a.isTvDevice()
                                                             && deferCount < 12
                                                             && (navigationBusy
@@ -2138,8 +2162,10 @@ final class HomeScreen {
                                                         return;
                                                     }
                                                     a.homeData.put(reqSite.key, fresh);
-                                                    a.worker.execute(() ->
-                                                            writeDiskSnapshot(a, reqSite.key, fresh));
+                                                    a.worker.execute(
+                                                            () ->
+                                                                    writeDiskSnapshot(
+                                                                            a, reqSite.key, fresh));
                                                     boolean onDefaultTab =
                                                             !busy
                                                                     && (state.category == null
@@ -2351,8 +2377,9 @@ final class HomeScreen {
     private boolean canResumeLibrary() {
         if (snapshot != state.snapshot || sourceLibraryHost == null) return false;
         if (!isSourceLibrarySectionVisible()) {
-            return !busy && (retainedAction(personalHistory)
-                    || retainedAction(firstVisibleCuratedFocusTarget()));
+            return !busy
+                    && (retainedAction(personalHistory)
+                            || retainedAction(firstVisibleCuratedFocusTarget()));
         }
         if (!retainedAction(source)) return false;
         if (state.ready && !busy) return snapshot != null;
@@ -2362,13 +2389,16 @@ final class HomeScreen {
                 || !more.isEnabled()
                 || !more.isFocusable()
                 || !isViewInside(more, sourceLibraryHost)) return false;
-        if (!state.ready && snapshot != null && state.category.isEmpty()
+        if (!state.ready
+                && snapshot != null
+                && state.category.isEmpty()
                 && !snapshot.recommendationsPending) return false;
         if (busy) return activeLoadWatchdog != null && (snapshot != null || !state.ready);
         if (retainedAction(libraryAction)) return true;
         if (awaitingLibraryOpen) return shouldAutoExpandCurrentLibrary();
         // A failed first request has no snapshot and does not set categoryFailed.
-        return retryLibraryAtMs != 0L && retainedAction(more)
+        return retryLibraryAtMs != 0L
+                && retainedAction(more)
                 && status.getVisibility() == View.VISIBLE;
     }
 
@@ -2391,11 +2421,14 @@ final class HomeScreen {
                 || !canResumeLibrary()) return false;
         boolean interrupted = busy;
         boolean waiting = awaitingLibraryOpen;
-        boolean recover = !state.ready && !waiting && !retainedAction(libraryAction)
-                && shouldAutoExpandCurrentLibrary()
-                && android.os.SystemClock.elapsedRealtime() >= retryLibraryAtMs
-                && !Objects.equals(owner.focus, more.getTag())
-                && !hasModalDialogOpen();
+        boolean recover =
+                !state.ready
+                        && !waiting
+                        && !retainedAction(libraryAction)
+                        && shouldAutoExpandCurrentLibrary()
+                        && android.os.SystemClock.elapsedRealtime() >= retryLibraryAtMs
+                        && !Objects.equals(owner.focus, more.getTag())
+                        && !hasModalDialogOpen();
         if (a.isTvDevice()) {
             PlaybackControls.resetTvSessionSpeed();
         }
@@ -2453,7 +2486,9 @@ final class HomeScreen {
             List<WatchHistory.Entry> recentEntries =
                     showHistory
                             ? selectCuratedRecentHistory(
-                                    ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
+                                    ViewingLibrary.continuing(a, a.displayWatchHistory()),
+                                    a.privateMode,
+                                    maxHistoryCards)
                             : java.util.Collections.emptyList();
             String nextSig =
                     (expandFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recentEntries);
@@ -2690,8 +2725,11 @@ final class HomeScreen {
     private static void commitLoadingSite(MainActivity a, String siteKey) {
         if (a == null || a.prefs == null) return;
         if (!WorkerPreferences.persist(
-                a.prefs.edit().putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
-                && siteKey != null && !siteKey.isEmpty()) {
+                        a.prefs
+                                .edit()
+                                .putString(Prefs.LOADING_SITE, siteKey == null ? "" : siteKey))
+                && siteKey != null
+                && !siteKey.isEmpty()) {
             throw new IllegalStateException("无法保存片源恢复标记，请重试");
         }
     }
@@ -2732,8 +2770,7 @@ final class HomeScreen {
                             a.ui.post(
                                     () -> {
                                         releaseLoadingSite(reqSite, reqGeneration, token);
-                                        if (!acceptsLibraryResult(token, reqSite))
-                                            return;
+                                        if (!acceptsLibraryResult(token, reqSite)) return;
                                         showHomeFailure("线路响应超时，请重试或切换其他线路");
                                     });
                         },
@@ -2746,7 +2783,8 @@ final class HomeScreen {
                             workerThread.set(Thread.currentThread());
                             RequestScope.configureSearchBudget(LIBRARY_HOME_BUDGET_MS, true);
                             try {
-                                if (!a.loadingGuard.isOwner(reqSite.key, reqGeneration, token)) return;
+                                if (!a.loadingGuard.isOwner(reqSite.key, reqGeneration, token))
+                                    return;
                                 commitLoadingSite(a, reqSite.key);
                                 SourceEngine engine = libraryEngine(reqSite);
                                 String raw = libraryHome(engine);
@@ -2764,7 +2802,8 @@ final class HomeScreen {
                                     a.ui.post(
                                             () -> {
                                                 if (settled.get()
-                                                        || !acceptsLibraryResult(token, reqSite)) return;
+                                                        || !acceptsLibraryResult(token, reqSite))
+                                                    return;
                                                 snapshot = navigation;
                                                 renderSnapshot();
                                                 status.setText("正在读取推荐…");
@@ -2816,21 +2855,28 @@ final class HomeScreen {
                                         new Snapshot(list.videos, categories, skip, list.pageCount);
                                 RequestScope.checkCurrent();
                                 result.filterSchema = raw;
-                                boolean cache = (!a.reduced || deferPluginLibrary(
-                                                a.isTvDevice() && !a.privateMode, false, reqSite))
-                                        && (reqSite.api == null || !reqSite.api.contains("fixture.test"));
+                                boolean cache =
+                                        (!a.reduced
+                                                        || deferPluginLibrary(
+                                                                a.isTvDevice() && !a.privateMode,
+                                                                false,
+                                                                reqSite))
+                                                && (reqSite.api == null
+                                                        || !reqSite.api.contains("fixture.test"));
                                 watchdog.cancel(false);
                                 if (!settled.compareAndSet(false, true)) return;
                                 a.ui.post(
                                         () -> {
                                             releaseLoadingSite(reqSite, reqGeneration, token);
-                                            if (!acceptsLibraryResult(token, reqSite))
-                                                return;
+                                            if (!acceptsLibraryResult(token, reqSite)) return;
                                             busy = false;
                                             snapshot = result;
                                             a.homeData.put(reqSite.key, result);
-                                            if (cache) a.worker.execute(() ->
-                                                    writeDiskSnapshot(a, reqSite.key, result));
+                                            if (cache)
+                                                a.worker.execute(
+                                                        () ->
+                                                                writeDiskSnapshot(
+                                                                        a, reqSite.key, result));
                                             renderSnapshot();
                                         });
                             } catch (Throwable e) {
@@ -2840,8 +2886,7 @@ final class HomeScreen {
                                 a.ui.post(
                                         () -> {
                                             releaseLoadingSite(reqSite, reqGeneration, token);
-                                            if (!acceptsLibraryResult(token, reqSite))
-                                                return;
+                                            if (!acceptsLibraryResult(token, reqSite)) return;
                                             showHomeFailure(a.message(e));
                                         });
                             } finally {
@@ -3537,7 +3582,9 @@ final class HomeScreen {
         List<WatchHistory.Entry> recentEntries =
                 showHistory
                         ? selectCuratedRecentHistory(
-                                ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
+                                ViewingLibrary.continuing(a, a.displayWatchHistory()),
+                                a.privateMode,
+                                maxHistoryCards)
                         : java.util.Collections.emptyList();
         String nextSig =
                 (expandFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recentEntries);
@@ -3579,7 +3626,9 @@ final class HomeScreen {
         List<WatchHistory.Entry> recent =
                 showHistory
                         ? selectCuratedRecentHistory(
-                                ViewingLibrary.continuing(a, a.displayWatchHistory()), a.privateMode, maxHistoryCards)
+                                ViewingLibrary.continuing(a, a.displayWatchHistory()),
+                                a.privateMode,
+                                maxHistoryCards)
                         : java.util.Collections.emptyList();
         lastCuratedHistorySig =
                 (expandHistoryFullRow ? "F:" : "S:") + buildCuratedHistorySignature(recent);
@@ -3830,7 +3879,8 @@ final class HomeScreen {
             TvV17PosterCard.artwork(a, art);
             artWrap.addView(art, new FrameLayout.LayoutParams(a.dp(cardW), cardH));
             TvV17PosterCard.bindArtworkContainer(artWrap, art);
-            if ((entry.poster == null || entry.poster.isEmpty()) && LibraryPoster.managed(a, entry.site, entry.id)) {
+            if ((entry.poster == null || entry.poster.isEmpty())
+                    && LibraryPoster.managed(a, entry.site, entry.id)) {
                 FavoritesScreen.posterWhenVisible(a, entry.poster, entry.site, entry.id, art);
             } else if (shouldEagerLoadCuratedHistoryCard(a.isTvDevice(), i)) {
                 a.poster(entry.poster, art);
@@ -6168,8 +6218,9 @@ final class HomeScreen {
                         pendingTabSwitch = null;
                     }
                     if (!id.equals(state.category)) {
-                        long delayMs = categoryFocusDebounceMs(
-                                state.canRenderCategory(snapshot, id), a.reduced);
+                        long delayMs =
+                                categoryFocusDebounceMs(
+                                        state.canRenderCategory(snapshot, id), a.reduced);
                         if (delayMs == 0L) {
                             if (ensureCurrentLibrary()) choose(id, true);
                         } else {
@@ -6492,8 +6543,7 @@ final class HomeScreen {
                                                                     / 1_000_000L),
                                                     0L);
                                         }
-                                        if (!acceptsLibraryResult(token, reqSite))
-                                            return;
+                                        if (!acceptsLibraryResult(token, reqSite)) return;
                                         busy = false;
                                         state.categoryFailed = true;
                                         showLibraryRetry("分类响应超时，请重试或切换其他线路");
@@ -6780,8 +6830,7 @@ final class HomeScreen {
                                                                         / 1_000_000L),
                                                         0L);
                                             }
-                                            if (!acceptsLibraryResult(token, reqSite))
-                                                return;
+                                            if (!acceptsLibraryResult(token, reqSite)) return;
                                             busy = false;
                                             state.categoryFailed = true;
                                             showLibraryRetry(a.message(e));
@@ -7414,7 +7463,6 @@ final class HomeScreen {
         earlier.setNextFocusDownId(rows.isEmpty() ? more.getId() : rows.get(0).get(0).getId());
         more.setNextFocusUpId(
                 rows.isEmpty() ? aboveGridId : rows.get(rows.size() - 1).get(0).getId());
-
     }
 
     private List<List<View>> activeCuratedShelfRows() {
@@ -7484,9 +7532,11 @@ final class HomeScreen {
 
         List<List<View>> curatedShelfRows = activeCuratedShelfRows();
         int afterAllCuratedId =
-                personalHistory != null ? personalHistory.getId() : !historyCards.isEmpty()
-                        ? historyCards.get(0).getId()
-                        : (sourceLibraryVisible ? source.getId() : View.NO_ID);
+                personalHistory != null
+                        ? personalHistory.getId()
+                        : !historyCards.isEmpty()
+                                ? historyCards.get(0).getId()
+                                : (sourceLibraryVisible ? source.getId() : View.NO_ID);
         int firstAfterHeroId =
                 !curatedShelfRows.isEmpty()
                         ? curatedShelfRows.get(0).get(0).getId()
@@ -7541,9 +7591,11 @@ final class HomeScreen {
         }
 
         int aboveHistoryId =
-                personalFavorites != null ? personalFavorites.getId() : !curatedShelfRows.isEmpty()
-                        ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
-                        : (curatedHeroBtn != null ? curatedHeroBtn.getId() : View.NO_ID);
+                personalFavorites != null
+                        ? personalFavorites.getId()
+                        : !curatedShelfRows.isEmpty()
+                                ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
+                                : (curatedHeroBtn != null ? curatedHeroBtn.getId() : View.NO_ID);
 
         horizontal(historyCards);
         for (int i = 0; i < historyCards.size(); i++) {
@@ -7762,16 +7814,22 @@ final class HomeScreen {
         more.setNextFocusUpId(
                 rows.isEmpty() ? aboveGridId : rows.get(rows.size() - 1).get(0).getId());
         if (personalHistory != null && personalFavorites != null) {
-            int up = !curatedShelfRows.isEmpty()
-                    ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
-                    : curatedHeroBtn != null ? curatedHeroBtn.getId()
-                    : topDockHomeId != View.NO_ID ? topDockHomeId : personalHistory.getId();
+            int up =
+                    !curatedShelfRows.isEmpty()
+                            ? curatedShelfRows.get(curatedShelfRows.size() - 1).get(0).getId()
+                            : curatedHeroBtn != null
+                                    ? curatedHeroBtn.getId()
+                                    : topDockHomeId != View.NO_ID
+                                            ? topDockHomeId
+                                            : personalHistory.getId();
             personalHistory.setNextFocusUpId(up);
             personalFavorites.setNextFocusUpId(up);
             personalHistory.setNextFocusRightId(personalFavorites.getId());
             personalFavorites.setNextFocusLeftId(personalHistory.getId());
-            personalHistory.setNextFocusDownId(sourceLibraryVisible ? source.getId() : personalHistory.getId());
-            personalFavorites.setNextFocusDownId(sourceLibraryVisible ? source.getId() : personalFavorites.getId());
+            personalHistory.setNextFocusDownId(
+                    sourceLibraryVisible ? source.getId() : personalHistory.getId());
+            personalFavorites.setNextFocusDownId(
+                    sourceLibraryVisible ? source.getId() : personalFavorites.getId());
             if (tvLeftDock) a.homeDock.leftEdge(personalHistory, false);
         }
     }
@@ -9411,7 +9469,9 @@ final class HomeScreen {
         final long selection = sourceSwitchSerial;
         a.ui.post(
                 () -> {
-                    if (!active() || page != ticket || selection != sourceSwitchSerial
+                    if (!active()
+                            || page != ticket
+                            || selection != sourceSwitchSerial
                             || hasModalDialogOpen()) return;
                     if (pendingSwitchAnchor != null && pendingSwitchAnchor.userMovedFocus) {
                         return;

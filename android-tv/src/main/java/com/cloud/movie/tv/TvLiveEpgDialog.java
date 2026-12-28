@@ -58,8 +58,10 @@ final class TvLiveEpgDialog {
         this.a = a;
         this.session = session;
         this.channel = channel;
-        hasGuideSource = !LiveEpgService.firstEpgUrl(
-                session.catalog, a.prefs.getString(Prefs.LIVE_EPG_URL, "")).isEmpty();
+        hasGuideSource =
+                !LiveEpgService.firstEpgUrl(
+                                session.catalog, a.prefs.getString(Prefs.LIVE_EPG_URL, ""))
+                        .isEmpty();
         catchup = LiveEpgService.supportsCatchup(channel);
         catchupDays = LiveEpgService.catchupDays(channel);
         today = catchup ? Math.max(2, catchupDays) : 2;
@@ -222,8 +224,7 @@ final class TvLiveEpgDialog {
         TvLiveEpgDialog dialog = new TvLiveEpgDialog(a, session, channel, inPlayer);
         dialog.modal.setBackAction(onBack);
         boolean perChannel = !LiveController.perChannelEpgTemplate(a, session).isEmpty();
-        boolean loading =
-                (session.epgGuide == null || perChannel) && dialog.hasGuideSource;
+        boolean loading = (session.epgGuide == null || perChannel) && dialog.hasGuideSource;
         dialog.bind(session.epgGuide, loading && !perChannel, session.epgLoadFailed, false);
         dialog.modal.present(
                 dialog.panel,
@@ -283,8 +284,10 @@ final class TvLiveEpgDialog {
                 force ? channel : null,
                 (guide, update) -> {
                     if (update != LiveSession.EpgUpdate.SUPERSEDED
-                            && modal.isShowing() && a.liveSession == session) {
-                        boolean failed = update == LiveSession.EpgUpdate.COMPLETE && session.epgLoadFailed;
+                            && modal.isShowing()
+                            && a.liveSession == session) {
+                        boolean failed =
+                                update == LiveSession.EpgUpdate.COMPLETE && session.epgLoadFailed;
                         boolean loading = update == LiveSession.EpgUpdate.SNAPSHOT;
                         bind(guide, loading, failed, tabs[day].hasFocus());
                     }
@@ -310,15 +313,17 @@ final class TvLiveEpgDialog {
         if (!beginPerChannelDay(targetDay, force)) return;
         if (showLoading) bind(session.epgGuide, true, false, false);
         long midnightMs = dayMidnightMs(targetDay);
-        boolean queued = LiveController.ensureChannelEpgResultAsync(
-                a,
-                session,
-                channel,
-                midnightMs,
-                force,
-                result -> completePerChannelDay(targetDay, result));
-        if (!queued) completePerChannelDay(targetDay,
-                LiveEpgService.ChannelProgramsResult.failure("节目单请求未能启动"));
+        boolean queued =
+                LiveController.ensureChannelEpgResultAsync(
+                        a,
+                        session,
+                        channel,
+                        midnightMs,
+                        force,
+                        result -> completePerChannelDay(targetDay, result));
+        if (!queued)
+            completePerChannelDay(
+                    targetDay, LiveEpgService.ChannelProgramsResult.failure("节目单请求未能启动"));
     }
 
     private boolean beginPerChannelDay(int targetDay, boolean force) {
@@ -347,7 +352,8 @@ final class TvLiveEpgDialog {
     }
 
     private boolean shouldFetchPerChannelDay(int targetDay) {
-        return !diypFetchedDays.contains(targetDay) && !diypPendingDays.contains(targetDay)
+        return !diypFetchedDays.contains(targetDay)
+                && !diypPendingDays.contains(targetDay)
                 && !diypFailedDays.contains(targetDay);
     }
 
@@ -358,7 +364,8 @@ final class TvLiveEpgDialog {
     private String perChannelDayMessage(int targetDay) {
         return diypFailedDays.contains(targetDay)
                 ? (refusedDays.contains(targetDay)
-                    ? LiveEpgService.Issue.REFUSED.label : "节目单加载失败，可重试")
+                        ? LiveEpgService.Issue.REFUSED.label
+                        : "节目单加载失败，可重试")
                 : diypPendingDays.contains(targetDay) ? "正在加载节目单…" : "该日期暂无节目单";
     }
 
@@ -374,13 +381,26 @@ final class TvLiveEpgDialog {
         String inline = channel.options.get("epg");
         guideLoading = loading;
         canRefresh = hasGuideSource && !loading;
-        emptyMessage = !loading && session.epgIssue != null ? session.epgIssue.label
-                : scheduleStatus(hasGuideSource, loading, failed, inline, guide, programmes.isEmpty());
+        emptyMessage =
+                !loading && session.epgIssue != null
+                        ? session.epgIssue.label
+                        : scheduleStatus(
+                                hasGuideSource,
+                                loading,
+                                failed,
+                                inline,
+                                guide,
+                                programmes.isEmpty());
         selectDay(day, moveFocus || !modal.isShowing());
     }
 
-    static String scheduleStatus(boolean configured, boolean loading, boolean failed,
-            String inline, LiveEpgService.Guide guide, boolean unmatched) {
+    static String scheduleStatus(
+            boolean configured,
+            boolean loading,
+            boolean failed,
+            String inline,
+            LiveEpgService.Guide guide,
+            boolean unmatched) {
         if (failed) return "节目单加载失败，可重试";
         if (loading) return "正在加载节目单…";
         if (inline != null && !inline.trim().isEmpty()) return "正在播出 · " + inline.trim();
@@ -426,9 +446,14 @@ final class TvLiveEpgDialog {
         boolean retryable = perChannel ? !diypPendingDays.contains(day) : canRefresh;
         retry.setVisibility(retryable ? View.VISIBLE : View.GONE);
         if (perChannel) emptyMessage = perChannelDayMessage(day);
-        boolean refreshFailed = perChannel ? diypFailedDays.contains(day) : !guideLoading && session.epgIssue != null;
-        boolean refused = perChannel ? refusedDays.contains(day)
-                : session.epgIssue == LiveEpgService.Issue.REFUSED;
+        boolean refreshFailed =
+                perChannel
+                        ? diypFailedDays.contains(day)
+                        : !guideLoading && session.epgIssue != null;
+        boolean refused =
+                perChannel
+                        ? refusedDays.contains(day)
+                        : session.epgIssue == LiveEpgService.Issue.REFUSED;
         String notice = retainedNotice(!rows.isEmpty(), refreshFailed, refused, truncated);
         warning.setText(notice);
         warning.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
@@ -451,9 +476,9 @@ final class TvLiveEpgDialog {
         }
     }
 
-    static String retainedNotice(boolean hasRows, boolean failed, boolean refused, boolean truncated) {
-        if (hasRows && failed)
-            return refused ? "节目单源拒绝访问，已保留原节目单" : "刷新失败，已保留原节目单";
+    static String retainedNotice(
+            boolean hasRows, boolean failed, boolean refused, boolean truncated) {
+        if (hasRows && failed) return refused ? "节目单源拒绝访问，已保留原节目单" : "刷新失败，已保留原节目单";
         return truncated ? "节目单过大，已截断" : "";
     }
 

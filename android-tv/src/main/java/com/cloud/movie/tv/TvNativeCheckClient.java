@@ -100,8 +100,14 @@ final class TvNativeCheckClient implements AutoCloseable {
         return listing;
     }
 
-    static Cms.Listing fetchPage(MainActivity activity, TvSearchContext scope, Cms.Site site,
-            String term, int page, TvSearchStats stats) throws Exception {
+    static Cms.Listing fetchPage(
+            MainActivity activity,
+            TvSearchContext scope,
+            Cms.Site site,
+            String term,
+            int page,
+            TvSearchStats stats)
+            throws Exception {
         Cms.Config snapshot = activity.config;
         if (!scope.matches(snapshot, activity.privateMode, activity.engineEpoch)
                 || Thread.currentThread().isInterrupted()) throw new InterruptedException();
@@ -112,30 +118,33 @@ final class TvNativeCheckClient implements AutoCloseable {
             if (!activity.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true))
                 throw new IOException("此来源的扩展插件已关闭");
             TvNativeCheckClient client = acquireSharedPageClient(activity);
-            fetch = () ->
-                    client.searchPage(
-                            snapshot,
-                            site,
-                            term,
-                            page,
-                            observation,
-                            () ->
-                                    scope.matches(
-                                            activity.config,
-                                            activity.privateMode,
-                                            activity.engineEpoch));
+            fetch =
+                    () ->
+                            client.searchPage(
+                                    snapshot,
+                                    site,
+                                    term,
+                                    page,
+                                    observation,
+                                    () ->
+                                            scope.matches(
+                                                    activity.config,
+                                                    activity.privateMode,
+                                                    activity.engineEpoch));
         } else {
             SourceEngine direct = SourceController.engine(activity, site, scope);
             if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
                     || Thread.currentThread().isInterrupted()) throw new InterruptedException();
             fetch = () -> direct.search(term, page);
         }
-        java.util.concurrent.Callable<String> guarded = () -> {
-            String raw = fetch.call();
-            if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
-                    || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-            return raw;
-        };
+        java.util.concurrent.Callable<String> guarded =
+                () -> {
+                    String raw = fetch.call();
+                    if (!scope.matches(activity.config, activity.privateMode, activity.engineEpoch)
+                            || Thread.currentThread().isInterrupted())
+                        throw new InterruptedException();
+                    return raw;
+                };
         return observation == null ? Cms.listing(guarded.call()) : observation.fetch(guarded);
     }
 
@@ -191,16 +200,20 @@ final class TvNativeCheckClient implements AutoCloseable {
     }
 
     private String searchPage(
-            Cms.Config config, Cms.Site site, String term, int page,
-            TvSearchStats.Page observation, Current scope)
+            Cms.Config config,
+            Cms.Site site,
+            String term,
+            int page,
+            TvSearchStats.Page observation,
+            Current scope)
             throws Exception {
         Messenger target = ensureRemote();
         if (target == null) throw new IOException("来源搜索进程未能连接");
         if (!scope.valid() || Thread.currentThread().isInterrupted())
             throw new InterruptedException();
-        // Per-request reply token ensures concurrent pages on the shared connection cancel independently.
-        Messenger requestToken =
-                new Messenger(new Handler(Looper.getMainLooper(), msg -> true));
+        // Per-request reply token ensures concurrent pages on the shared connection cancel
+        // independently.
+        Messenger requestToken = new Messenger(new Handler(Looper.getMainLooper(), msg -> true));
         Message query = Message.obtain(null, TvNativeCheckService.SEARCH_PAGE);
         query.replyTo = requestToken;
         Bundle data = TvNativeCheckService.request(config, site);
@@ -208,10 +221,7 @@ final class TvNativeCheckClient implements AutoCloseable {
         data.putInt("page", page);
         if (observation != null) data.putBoolean("observeSearch", true);
         long budgetMs = RequestScope.remainingBudgetMs();
-        long waitMs =
-                budgetMs > 0L && budgetMs < 30_000L
-                        ? Math.max(2500L, budgetMs)
-                        : 30_000L;
+        long waitMs = budgetMs > 0L && budgetMs < 30_000L ? Math.max(2500L, budgetMs) : 30_000L;
         long until = SystemClock.elapsedRealtime() + waitMs;
         data.putLong("until", until);
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
@@ -264,7 +274,8 @@ final class TvNativeCheckClient implements AutoCloseable {
                                     await();
                                     return super.read(b, off, n);
                                 }
-                            }, observation);
+                            },
+                            observation);
             completed = true;
             if (android.util.Log.isLoggable("MarcoSearchIPC", android.util.Log.DEBUG))
                 android.util.Log.d("MarcoSearchIPC", "page received");

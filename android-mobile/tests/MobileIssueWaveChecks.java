@@ -403,8 +403,7 @@ public final class MobileIssueWaveChecks {
         // 7. Source wiring guards (#250, #251, #291, #293, LocalProxy danmu fetch guard)
         String searchSrc =
                 readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
+                        root, "android-mobile/src/main/java/com/cloud/movie/MobileSearchPage.java");
         check(
                 searchSrc.contains("TruncateAt.MARQUEE")
                         && searchSrc.contains("c.danmakuUrl = src.danmakuUrl;")
@@ -412,9 +411,7 @@ public final class MobileIssueWaveChecks {
                 "Issues #251 & #293: MobileSearchPage wires marquee titles, danmakuUrl clone, and 7s multi-depot deadline");
 
         String homeSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MobileHomePage.java");
         check(
                 homeSrc.contains("heroHolder.setClipChildren(true);")
                         && homeSrc.contains("billboard.setClipChildren(true);")
@@ -422,22 +419,16 @@ public final class MobileIssueWaveChecks {
                 "Issues #250 & #274: MobileHomePage clips hero slides cleanly and collapses duplicate continue-watching rows");
 
         String sysPlayerSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/SystemPlayer.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/SystemPlayer.java");
         String mainSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/MainActivity.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/MainActivity.java");
         check(
                 sysPlayerSrc.contains("sys-player-release")
                         && mainSrc.contains("SourceController.trimIdleSearchEngines(this);"),
                 "Issue #291: SystemPlayer offloads MediaPlayer.release() off main thread and MainActivity trims idle engines on memory pressure");
 
         String proxySrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/cloud/movie/LocalProxy.java");
+                readUtf8(root, "android-mobile/src/main/java/com/cloud/movie/LocalProxy.java");
         check(
                 proxySrc.contains("com.github.catvod.Proxy.set(ProxyAddress.port);")
                         && proxySrc.contains("!isProxyRoute"),

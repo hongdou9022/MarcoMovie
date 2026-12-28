@@ -33,11 +33,16 @@ import java.util.concurrent.RejectedExecutionException;
 final class MobileDanmuPicker {
     interface Callback {
         void selected(String keyword, Candidate item);
+
         void clear();
     }
 
-    static void show(MainActivity a, MobileDanmuProvider provider, String keyword,
-                     boolean hasBinding, Callback cb) {
+    static void show(
+            MainActivity a,
+            MobileDanmuProvider provider,
+            String keyword,
+            boolean hasBinding,
+            Callback cb) {
         if (a.isFinishing() || a.isDestroyed()) return;
         new MobileDanmuPicker(a, provider, cb).open(keyword, hasBinding);
     }
@@ -102,11 +107,15 @@ final class MobileDanmuPicker {
         heading.setEllipsize(TextUtils.TruncateAt.END);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         if (hasBinding) {
-            header.addView(button("解除绑定", palette.danger, () -> {
-                if (!active()) return;
-                close();
-                callback.clear();
-            }));
+            header.addView(
+                    button(
+                            "解除绑定",
+                            palette.danger,
+                            () -> {
+                                if (!active()) return;
+                                close();
+                                callback.clear();
+                            }));
         }
         header.addView(button("取消", palette.textSecondary, this::close));
         body.addView(header);
@@ -115,34 +124,49 @@ final class MobileDanmuPicker {
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(120)});
         if (MobileDanmuProvider.searchable(initial)) input.setText(initial.trim());
         input.setSelection(input.length());
-        searchRow.addView(MobileSectionGroup.searchBar(a, input, "输入节目名称", null),
+        searchRow.addView(
+                MobileSectionGroup.searchBar(a, input, "输入节目名称", null),
                 new LinearLayout.LayoutParams(0, -2, 1));
         searchRow.addView(button("搜索", palette.accent, () -> search(true)));
         body.addView(searchRow);
-        input.setOnEditorActionListener((v, action, key) -> {
-            if (action != EditorInfo.IME_ACTION_SEARCH && (key == null
-                    || key.getKeyCode() != KeyEvent.KEYCODE_ENTER || key.getAction() != KeyEvent.ACTION_DOWN)) {
-                return false;
-            }
-            search(true);
-            return true;
-        });
-        input.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                if (closed) return;
-                cancelRequest();
-                programs = null;
-                message("输入节目名称后点搜索", null);
-            }
-        });
+        input.setOnEditorActionListener(
+                (v, action, key) -> {
+                    if (action != EditorInfo.IME_ACTION_SEARCH
+                            && (key == null
+                                    || key.getKeyCode() != KeyEvent.KEYCODE_ENTER
+                                    || key.getAction() != KeyEvent.ACTION_DOWN)) {
+                        return false;
+                    }
+                    search(true);
+                    return true;
+                });
+        input.addTextChangedListener(
+                new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
 
-        programRow.addView(button("返回节目", palette.accent, () -> {
-            if (!active()) return;
-            cancelRequest();
-            showRows(programs, true);
-        }));
+                    @Override
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(Editable s) {
+                        if (closed) return;
+                        cancelRequest();
+                        programs = null;
+                        message("输入节目名称后点搜索", null);
+                    }
+                });
+
+        programRow.addView(
+                button(
+                        "返回节目",
+                        palette.accent,
+                        () -> {
+                            if (!active()) return;
+                            cancelRequest();
+                            showRows(programs, true);
+                        }));
         programTitle.setMaxLines(2);
         programTitle.setEllipsize(TextUtils.TruncateAt.END);
         programRow.addView(programTitle, new LinearLayout.LayoutParams(0, -2, 1));
@@ -155,12 +179,13 @@ final class MobileDanmuPicker {
         list.setDivider(new ColorDrawable(palette.hairline));
         list.setDividerHeight(MobileTheme.hairlinePx(a));
         // The sheet's drag gesture recognises ScrollView only. Keep swipes inside this ListView.
-        list.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-            }
-            return false;
-        });
+        list.setOnTouchListener(
+                (v, event) -> {
+                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                        v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    return false;
+                });
         results.addView(list, new FrameLayout.LayoutParams(-1, -1));
         status.setGravity(Gravity.CENTER);
         status.setMinimumHeight(a.dp(48));
@@ -186,7 +211,8 @@ final class MobileDanmuPicker {
             return;
         }
         input.clearFocus();
-        InputMethodManager ime = (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
+        InputMethodManager ime =
+                (InputMethodManager) a.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (ime != null) ime.hideSoftInputFromWindow(input.getWindowToken(), 0);
         programPosition = 0;
         load(null, refresh);
@@ -206,16 +232,20 @@ final class MobileDanmuPicker {
         final CancellationToken token = new CancellationToken();
         request = token;
         try {
-            a.worker.execute(() -> {
-                if (token.isCancelled() || account != session.generation()) return;
-                try {
-                    List<Candidate> rows = program == null ? provider.programs(term, token, refresh)
-                            : provider.listEpisodes(program.sourceOrigin, program.animeId, token);
-                    a.ui.post(() -> receive(token, program, rows));
-                } catch (IOException | RuntimeException failed) {
-                    a.ui.post(() -> receive(token, program, null));
-                }
-            });
+            a.worker.execute(
+                    () -> {
+                        if (token.isCancelled() || account != session.generation()) return;
+                        try {
+                            List<Candidate> rows =
+                                    program == null
+                                            ? provider.programs(term, token, refresh)
+                                            : provider.listEpisodes(
+                                                    program.sourceOrigin, program.animeId, token);
+                            a.ui.post(() -> receive(token, program, rows));
+                        } catch (IOException | RuntimeException failed) {
+                            a.ui.post(() -> receive(token, program, null));
+                        }
+                    });
         } catch (RejectedExecutionException unavailable) {
             receive(token, program, null);
         }
@@ -252,45 +282,52 @@ final class MobileDanmuPicker {
         }
         status.setVisibility(View.GONE);
         list.setVisibility(View.VISIBLE);
-        list.setAdapter(new ArrayAdapter<Candidate>(a, 0, rows) {
-            @Override public View getView(int position, View convertView, ViewGroup parent) {
-                LinearLayout row = (LinearLayout) convertView;
-                if (row == null) {
-                    row = a.row();
-                    row.setMinimumHeight(a.dp(50));
-                    row.setPadding(a.dp(4), a.dp(10), a.dp(4), a.dp(10));
-                    TextView label = a.text("", 15, palette.textPrimary);
-                    label.setMaxLines(3);
-                    label.setEllipsize(TextUtils.TruncateAt.END);
-                    row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-                    TextView badge = a.text("", 12, palette.accent);
-                    badge.setBackground(MobileTheme.subtleBg(a, 8));
-                    badge.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
-                    row.addView(badge);
-                }
-                Candidate item = getItem(position);
-                String label = choosingProgram ? title(item)
-                        : MobileDanmuMatch.episodeLabel(item.animeTitle, item.episodeTitle);
-                if (label.isEmpty() || (!choosingProgram && "未标集号".equals(label))) {
-                    label = "未标注集名（列表第 " + (position + 1) + " 项）";
-                }
-                ((TextView) row.getChildAt(0)).setText(label);
-                ((TextView) row.getChildAt(1)).setText(choosingProgram ? origin(item) : "选用");
-                return row;
-            }
-        });
+        list.setAdapter(
+                new ArrayAdapter<Candidate>(a, 0, rows) {
+                    @Override
+                    public View getView(int position, View convertView, ViewGroup parent) {
+                        LinearLayout row = (LinearLayout) convertView;
+                        if (row == null) {
+                            row = a.row();
+                            row.setMinimumHeight(a.dp(50));
+                            row.setPadding(a.dp(4), a.dp(10), a.dp(4), a.dp(10));
+                            TextView label = a.text("", 15, palette.textPrimary);
+                            label.setMaxLines(3);
+                            label.setEllipsize(TextUtils.TruncateAt.END);
+                            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+                            TextView badge = a.text("", 12, palette.accent);
+                            badge.setBackground(MobileTheme.subtleBg(a, 8));
+                            badge.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
+                            row.addView(badge);
+                        }
+                        Candidate item = getItem(position);
+                        String label =
+                                choosingProgram
+                                        ? title(item)
+                                        : MobileDanmuMatch.episodeLabel(
+                                                item.animeTitle, item.episodeTitle);
+                        if (label.isEmpty() || (!choosingProgram && "未标集号".equals(label))) {
+                            label = "未标注集名（列表第 " + (position + 1) + " 项）";
+                        }
+                        ((TextView) row.getChildAt(0)).setText(label);
+                        ((TextView) row.getChildAt(1))
+                                .setText(choosingProgram ? origin(item) : "选用");
+                        return row;
+                    }
+                });
         list.setSelection(choosingProgram ? programPosition : 0);
-        list.setOnItemClickListener((parent, view, position, id) -> {
-            if (!active() || position < 0 || position >= rows.size()) return;
-            Candidate selected = rows.get(position);
-            if (choosingProgram) {
-                programPosition = list.getFirstVisiblePosition();
-                load(selected, false);
-            } else {
-                close();
-                callback.selected(keyword, selected);
-            }
-        });
+        list.setOnItemClickListener(
+                (parent, view, position, id) -> {
+                    if (!active() || position < 0 || position >= rows.size()) return;
+                    Candidate selected = rows.get(position);
+                    if (choosingProgram) {
+                        programPosition = list.getFirstVisiblePosition();
+                        load(selected, false);
+                    } else {
+                        close();
+                        callback.selected(keyword, selected);
+                    }
+                });
     }
 
     private static String title(Candidate item) {
@@ -301,28 +338,39 @@ final class MobileDanmuPicker {
     private static String origin(Candidate item) {
         switch (item.sourceOrigin) {
             case "builtin:qq":
-            case "builtin:tencent": return "腾讯视频";
+            case "builtin:tencent":
+                return "腾讯视频";
             case "builtin:qiyi":
-            case "builtin:iqiyi": return "爱奇艺";
-            case "builtin:youku": return "优酷";
+            case "builtin:iqiyi":
+                return "爱奇艺";
+            case "builtin:youku":
+                return "优酷";
             case "builtin:bilibili":
-            case "builtin:bili": return "哔哩哔哩";
-            default: return item.sourceOrigin.replace("builtin:", "");
+            case "builtin:bili":
+                return "哔哩哔哩";
+            default:
+                return item.sourceOrigin.replace("builtin:", "");
         }
     }
 
     // Dismiss even when playback advances while the user is reading an already-loaded list.
-    private final Runnable checkContext = new Runnable() {
-        @Override public void run() {
-            if (active()) a.ui.postDelayed(this, 500);
-        }
-    };
+    private final Runnable checkContext =
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (active()) a.ui.postDelayed(this, 500);
+                }
+            };
 
     private boolean active() {
         if (closed) return false;
-        if (a.isFinishing() || a.isDestroyed() || !sheet.dialog.isShowing()
-                || account != session.generation() || generation != a.generation
-                || episode != a.activeEpisode || line != a.activeLine) {
+        if (a.isFinishing()
+                || a.isDestroyed()
+                || !sheet.dialog.isShowing()
+                || account != session.generation()
+                || generation != a.generation
+                || episode != a.activeEpisode
+                || line != a.activeLine) {
             close();
             return false;
         }

@@ -26,21 +26,64 @@ final class MobileRouteIoChecks {
 
     private static final class Player extends MoviePlayer {
         boolean released;
-        Player() { super(300, 2160); }
+
+        Player() {
+            super(300, 2160);
+        }
+
         void guard() {
             if (released || Thread.currentThread() != ui) throw new AssertionError("player access");
         }
-        @Override long getRouteSessionId() { guard(); return routeSession; }
-        @Override long getFirstFrameMs() { guard(); return delay; }
-        @Override int getCurrentPosition() { guard(); return pos; }
-        @Override boolean isPlaying() { guard(); return true; }
-        @Override JSONObject decoderDiagnostics() {
+
+        @Override
+        long getRouteSessionId() {
             guard();
-            return super.decoderDiagnostics().put("video_bitrate", 500).put("bandwidth_estimate_bps", 400);
+            return routeSession;
         }
-        @Override int getVideoWidth() { guard(); return super.getVideoWidth(); }
-        @Override int getVideoHeight() { guard(); return super.getVideoHeight(); }
-        @Override double getSpeed() { guard(); return super.getSpeed(); }
+
+        @Override
+        long getFirstFrameMs() {
+            guard();
+            return delay;
+        }
+
+        @Override
+        int getCurrentPosition() {
+            guard();
+            return pos;
+        }
+
+        @Override
+        boolean isPlaying() {
+            guard();
+            return true;
+        }
+
+        @Override
+        JSONObject decoderDiagnostics() {
+            guard();
+            return super.decoderDiagnostics()
+                    .put("video_bitrate", 500)
+                    .put("bandwidth_estimate_bps", 400);
+        }
+
+        @Override
+        int getVideoWidth() {
+            guard();
+            return super.getVideoWidth();
+        }
+
+        @Override
+        int getVideoHeight() {
+            guard();
+            return super.getVideoHeight();
+        }
+
+        @Override
+        double getSpeed() {
+            guard();
+            return super.getSpeed();
+        }
     }
 
     private static void drain() throws Exception {
@@ -75,11 +118,17 @@ final class MobileRouteIoChecks {
         MobileLineJournal.observe(a, p, site.key, video.id, hd, "正片", outcome);
     }
 
-    private static String net() { return MobileLineJournal.network(a); }
-    private static JSONArray rows(String token) { return MobileLineJournal.review(a, site, token); }
+    private static String net() {
+        return MobileLineJournal.network(a);
+    }
+
+    private static JSONArray rows(String token) {
+        return MobileLineJournal.review(a, site, token);
+    }
+
     private static MobileSearchStats.Row searchRow(MobileSearchStats stats) throws Exception {
-        FutureTask<MobileSearchStats.Row> task = new FutureTask<>(
-                () -> stats.review(Collections.singletonList(site)).get(0));
+        FutureTask<MobileSearchStats.Row> task =
+                new FutureTask<>(() -> stats.review(Collections.singletonList(site)).get(0));
         MobileSearchStats.background(task);
         return task.get(5, TimeUnit.SECONDS);
     }
@@ -111,7 +160,8 @@ final class MobileRouteIoChecks {
         blocked();
         Player unknown = new Player();
         sample(unknown, 1);
-        check(net() == null && SourcePreferences.lineIndex(a, site, video) == 0,
+        check(
+                net() == null && SourcePreferences.lineIndex(a, site, video) == 0,
                 "unresolved connection leaves original order, UI does not wait for registration");
         resume();
         boolean broadcast = api == 23 || vendor;
@@ -119,11 +169,15 @@ final class MobileRouteIoChecks {
         if (vendor) {
             for (int i = 0; i < 5; i++) MobileRouteConnection.resume();
             drain();
-            check(a.network.registrations == 1 && a.registrations == 1, "one dynamic fallback, no re-registration");
+            check(
+                    a.network.registrations == 1 && a.registrations == 1,
+                    "one dynamic fallback, no re-registration");
         }
         String first = net();
-        if (api >= 24) check(MobileLineJournal.bucket(first).equals(LibraryWire.label("boot:42:1:false:A")),
-                "unchanged CT40 boot and connection bucket");
+        if (api >= 24)
+            check(
+                    MobileLineJournal.bucket(first).equals(LibraryWire.label("boot:42:1:false:A")),
+                    "unchanged CT40 boot and connection bucket");
         sample(unknown, 1);
         drain();
         check(rows(first).length() == 0, "cold sample never retroactively assigned");
@@ -136,30 +190,55 @@ final class MobileRouteIoChecks {
         for (int i = 0; i < 100; i++) sample(player, 1);
         player.released = true;
         check(SourcePreferences.lineIndex(a, site, video) == 0, "ranking cannot wait on writer");
-        check(new MobileLineJournal.Sites(a).priority(site) == 50, "site ranking cannot wait on writer");
+        check(
+                new MobileLineJournal.Sites(a).priority(site) == 50,
+                "site ranking cannot wait on writer");
         MobileSearchStats search = new MobileSearchStats(a);
         for (int i = 0; i < 23; i++) check(search.current(), "UI search acceptance");
-        FutureTask<Boolean> fetch = new FutureTask<>(() -> {
-            search.measure(site, () -> "{\"list\":[]}");
-            return search.take(site).counted(SearchCoordinator.Outcome.EMPTY) == SearchCoordinator.Outcome.EMPTY;
-        });
+        FutureTask<Boolean> fetch =
+                new FutureTask<>(
+                        () -> {
+                            search.measure(site, () -> "{\"list\":[]}");
+                            return search.take(site).counted(SearchCoordinator.Outcome.EMPTY)
+                                    == SearchCoordinator.Outcome.EMPTY;
+                        });
         new Thread(fetch, "fixture-search").start();
         check(fetch.get(2, TimeUnit.SECONDS), "a blocked system read cannot stall search dispatch");
-        check(ConnectivityManager.release.getCount() == 1 && a.uiPrefs == 0 && a.stats.mainScans == 0,
+        check(
+                ConnectivityManager.release.getCount() == 1
+                        && a.uiPrefs == 0
+                        && a.stats.mainScans == 0,
                 "no UI route discovery or preference scan");
         resume();
         JSONArray firstRows = rows(first);
-        check(firstRows.length() == 1 && firstRows.getJSONArray(0).getInt(3) == 80
-                && firstRows.getJSONArray(0).getInt(6) == 2160, "one immutable frame after release");
-        check(SourcePreferences.lineIndex(a, site, video) == 1
-                && new MobileLineJournal.Sites(a).priority(site) > 50, "published selection scores");
-        String key = "r2." + MobileLineJournal.bucket(first) + "." + LibraryWire.label(site.key) + ".site";
+        check(
+                firstRows.length() == 1
+                        && firstRows.getJSONArray(0).getInt(3) == 80
+                        && firstRows.getJSONArray(0).getInt(6) == 2160,
+                "one immutable frame after release");
+        check(
+                SourcePreferences.lineIndex(a, site, video) == 1
+                        && new MobileLineJournal.Sites(a).priority(site) > 50,
+                "published selection scores");
+        String key =
+                "r2."
+                        + MobileLineJournal.bucket(first)
+                        + "."
+                        + LibraryWire.label(site.key)
+                        + ".site";
         check(a.stats.contains(key), "generation excluded from persisted key");
 
         search.accept(site, SearchCoordinator.Outcome.RESULT, 55, true);
         MobileSearchStats.Row saved = searchRow(search);
-        check(saved.hits == 1 && saved.key.equals(LibraryWire.label("one\n"
-                + MobileLineJournal.bucket(first) + "\n" + site.key)), "CT75 stable search key");
+        check(
+                saved.hits == 1
+                        && saved.key.equals(
+                                LibraryWire.label(
+                                        "one\n"
+                                                + MobileLineJournal.bucket(first)
+                                                + "\n"
+                                                + site.key)),
+                "CT75 stable search key");
         Player pending = new Player();
         pending.pos = 0;
         sample(pending, 1);
@@ -175,12 +254,20 @@ final class MobileRouteIoChecks {
         a.network.id = "B";
         resume();
         String second = net();
-        check(second != null && !MobileLineJournal.bucket(first).equals(MobileLineJournal.bucket(second)),
+        check(
+                second != null
+                        && !MobileLineJournal.bucket(first)
+                                .equals(MobileLineJournal.bucket(second)),
                 "worker discovers delayed notification");
-        check(rows(first).length() == 1 && rows(second).length() == 0
-                && SourcePreferences.lineIndex(a, site, video) == 0, "no success/failure/search crosses networks");
+        check(
+                rows(first).length() == 1
+                        && rows(second).length() == 0
+                        && SourcePreferences.lineIndex(a, site, video) == 0,
+                "no success/failure/search crosses networks");
         check(priorOrder.priority(site) == 50, "a late match cannot use an old connection score");
-        check(!search.current() && searchRow(new MobileSearchStats(a)).total() == 0, "network-specific searches");
+        check(
+                !search.current() && searchRow(new MobileSearchStats(a)).total() == 0,
+                "network-specific searches");
         sample(new Player(), 1);
         drain();
         check(rows(second).length() == 1, "new player on second connection");
@@ -192,7 +279,9 @@ final class MobileRouteIoChecks {
         check(net() == null, "invalidate before callback worker returns");
         notifyChange("A");
         resume();
-        check(!first.equals(net()) && MobileLineJournal.bucket(first).equals(MobileLineJournal.bucket(net())),
+        check(
+                !first.equals(net())
+                        && MobileLineJournal.bucket(first).equals(MobileLineJournal.bucket(net())),
                 "A-B-A retains scores but invalidates original tickets");
         pending.pos = 1250;
         sample(pending, 1);
@@ -201,8 +290,11 @@ final class MobileRouteIoChecks {
         search.accept(site, SearchCoordinator.Outcome.FAILED, 1, false);
         MobileLineJournal.background(() -> MobileLineJournal.reset(a, site, first)).get();
         drain();
-        check(rows(net()).length() == 1 && !search.current()
-                && searchRow(new MobileSearchStats(a)).total() == 1, "pending frame and old search rejected");
+        check(
+                rows(net()).length() == 1
+                        && !search.current()
+                        && searchRow(new MobileSearchStats(a)).total() == 1,
+                "pending frame and old search rejected");
 
         Player retry = new Player();
         sample(retry, 0);
@@ -211,14 +303,20 @@ final class MobileRouteIoChecks {
         sample(retry, 2);
         drain();
         JSONObject report = PlaybackRouteStats.summary(rows(net()), System.currentTimeMillis());
-        check(report.getInt("wins") == 2 && report.getInt("failures") == 1
-                && report.getInt("stalls") == 1, "retry and stall deduplication");
+        check(
+                report.getInt("wins") == 2
+                        && report.getInt("failures") == 1
+                        && report.getInt("stalls") == 1,
+                "retry and stall deduplication");
         String beforeReset = net();
         MobileLineJournal.background(() -> MobileLineJournal.reset(a, site, beforeReset)).get();
         sample(retry, 1);
         drain();
-        check(rows(net()).length() == 0 && rows(second).length() == 1
-                && SourcePreferences.lineIndex(a, site, video) == 0 && searchRow(new MobileSearchStats(a)).total() == 1,
+        check(
+                rows(net()).length() == 0
+                        && rows(second).length() == 1
+                        && SourcePreferences.lineIndex(a, site, video) == 0
+                        && searchRow(new MobileSearchStats(a)).total() == 1,
                 "reset current connection only, no replay");
         retry.routeSession++;
         sample(retry, 1);
@@ -237,7 +335,9 @@ final class MobileRouteIoChecks {
         check(rows(net()).length() == 1, "logout and login invalidate queued observation");
         a.privateMode = true;
         sample(new Player(), 1);
-        check(!new MobileSearchStats(a).current() && SourcePreferences.lineIndex(a, site, video) == 0,
+        check(
+                !new MobileSearchStats(a).current()
+                        && SourcePreferences.lineIndex(a, site, video) == 0,
                 "private search and selection");
         a.privateMode = false;
         drain();
@@ -264,7 +364,9 @@ final class MobileRouteIoChecks {
 
         a.network.metered = true;
         if (broadcast) notifyChange("A");
-        else a.network.callback.onCapabilitiesChanged(new Network("A"), new android.net.NetworkCapabilities());
+        else
+            a.network.callback.onCapabilitiesChanged(
+                    new Network("A"), new android.net.NetworkCapabilities());
         drain();
         check(net() != null && rows(net()).length() == 0, "metered transition");
         if (!broadcast) {
@@ -275,9 +377,13 @@ final class MobileRouteIoChecks {
             long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
             while (net() == null && System.nanoTime() < end) Thread.sleep(10);
             String confirmed = net();
-            check(confirmed != null && MobileLineJournal.bucket(confirmed).equals(
-                    LibraryWire.label("boot:42:1:true:B")), "B recovered without resume or further notification");
-            a.network.callback.onCapabilitiesChanged(new Network("A"), new android.net.NetworkCapabilities());
+            check(
+                    confirmed != null
+                            && MobileLineJournal.bucket(confirmed)
+                                    .equals(LibraryWire.label("boot:42:1:true:B")),
+                    "B recovered without resume or further notification");
+            a.network.callback.onCapabilitiesChanged(
+                    new Network("A"), new android.net.NetworkCapabilities());
             drain();
             check(confirmed.equals(net()), "late A capabilities cannot invalidate B");
             a.network.callback.onLost(new Network("A"));
@@ -296,15 +402,27 @@ final class MobileRouteIoChecks {
             int reads = a.network.reads;
             CountDownLatch afterRetry = new CountDownLatch(1);
             MobileLineJournal.retryConnection(afterRetry::countDown, 200);
-            check(afterRetry.await(3, TimeUnit.SECONDS) && reads == a.network.reads && net() == null,
+            check(
+                    afterRetry.await(3, TimeUnit.SECONDS)
+                            && reads == a.network.reads
+                            && net() == null,
                     "lost connection cancels pending retry");
         }
         notifyChange(null);
         drain();
         check(net() == null && !new MobileSearchStats(a).current(), "offline");
-        check(ConnectivityManager.uiCalls == 0 && a.network.uiMetadata == 0 && a.uiPrefs == 0 && a.stats.mainScans == 0,
+        check(
+                ConnectivityManager.uiCalls == 0
+                        && a.network.uiMetadata == 0
+                        && a.uiPrefs == 0
+                        && a.stats.mainScans == 0,
                 "zero UI service calls and route file reads");
-        System.out.println("PASS CT91 mobile fixture API " + api + (vendor ? " fallback" : "")
-                + " (" + passed + "), UI calls=0 prefs=0");
+        System.out.println(
+                "PASS CT91 mobile fixture API "
+                        + api
+                        + (vendor ? " fallback" : "")
+                        + " ("
+                        + passed
+                        + "), UI calls=0 prefs=0");
     }
 }

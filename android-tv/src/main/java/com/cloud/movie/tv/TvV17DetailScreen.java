@@ -1221,7 +1221,9 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
                                     a,
                                     this.video,
                                     () -> {
-                                        int targetIdx = SourcePreferences.lineIndex(a, this.site, this.video);
+                                        int targetIdx =
+                                                SourcePreferences.lineIndex(
+                                                        a, this.site, this.video);
                                         selectInlineLine(
                                                 targetIdx, 0, true, "detail-line:" + targetIdx);
                                     });
@@ -1905,7 +1907,11 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
             return;
         }
         int[] sel =
-                TvDetailHost.selectionFor(host, site, video, currentBookmark,
+                TvDetailHost.selectionFor(
+                        host,
+                        site,
+                        video,
+                        currentBookmark,
                         host.current == null ? null : host.current.selection,
                         host.prefs != null
                                 && host.prefs.getBoolean(Prefs.EPISODES_DESCENDING, false));

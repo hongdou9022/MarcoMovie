@@ -51,7 +51,11 @@ final class PlayerBubble {
         }
 
         static Row itemWithKey(
-                int actionIndex, String key, String label, boolean checked, boolean dismissOnClick) {
+                int actionIndex,
+                String key,
+                String label,
+                boolean checked,
+                boolean dismissOnClick) {
             return new Row(key, label, false, checked, actionIndex, dismissOnClick);
         }
     }
@@ -75,7 +79,8 @@ final class PlayerBubble {
     static void updateDanmuStatus(Dialog dialog, String status) {
         if (dialog == null || !dialog.isShowing()) return;
         LiveController controller = LIVE_CONTROLLERS.get(dialog);
-        if (controller == null || controller.heading == null
+        if (controller == null
+                || controller.heading == null
                 || !"弹幕".contentEquals(controller.heading.getText())) return;
         TextView banner = controller.bannerView;
         if (banner != null && !status.contentEquals(banner.getText())) banner.setText(status);

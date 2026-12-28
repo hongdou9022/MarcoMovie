@@ -242,8 +242,11 @@ final class TvDialogFocusCoordinator {
         final View decor = w == null ? null : w.getDecorView();
         // Dialog.show can return before attachment. Seed focus in the new decor so
         // the system default cannot replace the requested action during first layout.
-        if (preferred != null && preferred.getRootView() == decor && preferred.isFocusable()
-                && isViewEnabled(preferred) && !preferred.hasFocus()) {
+        if (preferred != null
+                && preferred.getRootView() == decor
+                && preferred.isFocusable()
+                && isViewEnabled(preferred)
+                && !preferred.hasFocus()) {
             preferred.requestFocus();
         }
         if (decor == null) return;
@@ -251,7 +254,8 @@ final class TvDialogFocusCoordinator {
                 () -> {
                     // A user may already have moved to another control before the first frame.
                     if (!safeIsShowing(dialog) || isRestorable(safeCurrentFocus(dialog))) return;
-                    if (isRestorable(preferred) && preferred.getRootView() == decor
+                    if (isRestorable(preferred)
+                            && preferred.getRootView() == decor
                             && preferred.requestFocus()) return;
                     ArrayList<View> focusables = new ArrayList<>();
                     decor.addFocusables(focusables, View.FOCUS_FORWARD);
@@ -339,12 +343,15 @@ final class TvDialogFocusCoordinator {
         // window transfer or a parent rebuild. Never undo a newer D-pad selection.
         restorePass.run();
         if (a.ui != null) {
-            Runnable repair = () -> {
-                if (safeIsShowing(dialog)) return; // The same picker was shown again.
-                View current = token.parentDialogRef != null
-                        ? safeCurrentFocus(parentDialog) : safeActivityFocus(a);
-                if (!isRestorable(current)) restorePass.run();
-            };
+            Runnable repair =
+                    () -> {
+                        if (safeIsShowing(dialog)) return; // The same picker was shown again.
+                        View current =
+                                token.parentDialogRef != null
+                                        ? safeCurrentFocus(parentDialog)
+                                        : safeActivityFocus(a);
+                        if (!isRestorable(current)) restorePass.run();
+                    };
             a.ui.post(repair);
             a.ui.postDelayed(repair, 48L);
         }

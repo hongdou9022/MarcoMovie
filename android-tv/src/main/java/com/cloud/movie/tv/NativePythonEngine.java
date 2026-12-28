@@ -223,7 +223,8 @@ public final class NativePythonEngine implements SourceEngine {
                                 utf8(cacert.getAbsolutePath()));
                 JSONObject status = parseEnvelope(initResultBytes);
                 if (!status.optBoolean("ok", false)) {
-                    throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+                    throw new IOException(
+                            "内置 Python 初始化失败：" + status.optString("error", "unknown"));
                 }
                 if (!reuse) writeBytes(versionFile, marker);
                 runtimeReady = true;

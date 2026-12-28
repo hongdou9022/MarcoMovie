@@ -18,7 +18,9 @@ import java.util.List;
 final class TvLiveGroupRail extends FrameLayout {
     interface Listener {
         void onGroup(int index, boolean enter);
+
         void onManage();
+
         boolean onKey(View row, int index, int keyCode, KeyEvent event);
     }
 
@@ -50,17 +52,18 @@ final class TvLiveGroupRail extends FrameLayout {
         list.setClipChildren(false);
         list.setClipToPadding(false);
         list.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
-        layout = new LinearLayoutManager(a) {
-            @Override
-            public void onLayoutCompleted(RecyclerView.State state) {
-                super.onLayoutCompleted(state);
-                if (pendingFocus != RecyclerView.NO_POSITION) {
-                    finishPendingFocus();
-                    list.removeCallbacks(finishFocus);
-                    if (pendingFocus != RecyclerView.NO_POSITION) list.post(finishFocus);
-                }
-            }
-        };
+        layout =
+                new LinearLayoutManager(a) {
+                    @Override
+                    public void onLayoutCompleted(RecyclerView.State state) {
+                        super.onLayoutCompleted(state);
+                        if (pendingFocus != RecyclerView.NO_POSITION) {
+                            finishPendingFocus();
+                            list.removeCallbacks(finishFocus);
+                            if (pendingFocus != RecyclerView.NO_POSITION) list.post(finishFocus);
+                        }
+                    }
+                };
         list.setLayoutManager(layout);
         list.setAdapter(adapter);
         addView(list, new LayoutParams(-1, -1));
@@ -104,8 +107,10 @@ final class TvLiveGroupRail extends FrameLayout {
     int focusedGroupIndex() {
         if (pendingFocus != RecyclerView.NO_POSITION) return pendingFocus;
         View focused = list.findFocus();
-        RecyclerView.ViewHolder holder = focused == null ? null : list.findContainingViewHolder(focused);
-        if (holder == null || holder.getBindingAdapterPosition() == RecyclerView.NO_POSITION) return active;
+        RecyclerView.ViewHolder holder =
+                focused == null ? null : list.findContainingViewHolder(focused);
+        if (holder == null || holder.getBindingAdapterPosition() == RecyclerView.NO_POSITION)
+            return active;
         return holder.getBindingAdapterPosition();
     }
 
@@ -177,7 +182,8 @@ final class TvLiveGroupRail extends FrameLayout {
 
         @Override
         public long getItemId(int position) {
-            return position == groups.size() ? LiveOrderPolicy.MANAGE_ID
+            return position == groups.size()
+                    ? LiveOrderPolicy.MANAGE_ID
                     : LiveOrderPolicy.groupId(groups.get(position).name);
         }
 
@@ -230,11 +236,13 @@ final class TvLiveGroupRail extends FrameLayout {
             FocusMotion.prepare(a, row);
             marker = new View(a);
             marker.setBackground(TvLiveStyle.rounded(a, TvLiveStyle.LIVE, 2));
-            LinearLayout.LayoutParams markerParams = new LinearLayout.LayoutParams(a.dp(3), a.dp(22));
+            LinearLayout.LayoutParams markerParams =
+                    new LinearLayout.LayoutParams(a.dp(3), a.dp(22));
             markerParams.rightMargin = a.dp(8);
             row.addView(marker, markerParams);
             star = new TvLiveGlyphs(a, TvLiveGlyphs.Icon.STAR, TvLiveStyle.FAV);
-            LinearLayout.LayoutParams starParams = new LinearLayout.LayoutParams(a.dp(16), a.dp(16));
+            LinearLayout.LayoutParams starParams =
+                    new LinearLayout.LayoutParams(a.dp(16), a.dp(16));
             starParams.rightMargin = a.dp(4);
             row.addView(star, starParams);
             label = a.text("", TvLiveStyle.T_SUB, TvLiveStyle.TEXT);
@@ -249,19 +257,22 @@ final class TvLiveGroupRail extends FrameLayout {
             row.addView(count, countParams);
 
             FocusMotion.observeEmphasisMidpoint(row, this::paintContent);
-            row.setOnFocusChangeListener((view, focused) -> {
-                style();
-                onGroupFocus(getBindingAdapterPosition(), focused);
-            });
-            row.setOnClickListener(view -> {
-                cancelPending();
-                int index = getBindingAdapterPosition();
-                if (index == RecyclerView.NO_POSITION) return;
-                if (index == groups.size()) listener.onManage();
-                else listener.onGroup(index, true);
-            });
-            row.setOnKeyListener((view, keyCode, event) ->
-                    rowKey(view, getBindingAdapterPosition(), keyCode, event));
+            row.setOnFocusChangeListener(
+                    (view, focused) -> {
+                        style();
+                        onGroupFocus(getBindingAdapterPosition(), focused);
+                    });
+            row.setOnClickListener(
+                    view -> {
+                        cancelPending();
+                        int index = getBindingAdapterPosition();
+                        if (index == RecyclerView.NO_POSITION) return;
+                        if (index == groups.size()) listener.onManage();
+                        else listener.onGroup(index, true);
+                    });
+            row.setOnKeyListener(
+                    (view, keyCode, event) ->
+                            rowKey(view, getBindingAdapterPosition(), keyCode, event));
             style();
         }
 

@@ -35,7 +35,10 @@ public final class TvQuarkPlaybackErrorChecks {
     private static String classifyQuarkResponse(int httpCode, int code, String message)
             throws Exception {
         String body =
-                new JSONObject().put("code", code).put("message", message == null ? "" : message).toString();
+                new JSONObject()
+                        .put("code", code)
+                        .put("message", message == null ? "" : message)
+                        .toString();
         try {
             TvCloudShareResolver.checkQuarkResponseStatusBody(httpCode, body);
             return "ok";
@@ -52,16 +55,7 @@ public final class TvQuarkPlaybackErrorChecks {
 
     private static String readTvSrc(String name) throws Exception {
         Path p =
-                Paths.get(
-                        "android-tv",
-                        "src",
-                        "main",
-                        "java",
-                        "com",
-                        "cloud",
-                        "movie",
-                        "tv",
-                        name);
+                Paths.get("android-tv", "src", "main", "java", "com", "cloud", "movie", "tv", name);
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
@@ -72,9 +66,7 @@ public final class TvQuarkPlaybackErrorChecks {
         check(
                 "auth".equals(classifyQuarkResponse(200, 1, "登录已过期")),
                 "text-only '登录已过期' -> auth (never invalid_share)");
-        check(
-                "auth".equals(classifyQuarkResponse(200, 1, "请先登录")),
-                "text-only '请先登录' -> auth");
+        check("auth".equals(classifyQuarkResponse(200, 1, "请先登录")), "text-only '请先登录' -> auth");
         check(
                 "passcode".equals(classifyQuarkResponse(200, 1, "提取码错误")),
                 "text '提取码错误' -> passcode (never invalid_share or auth)");
@@ -102,9 +94,7 @@ public final class TvQuarkPlaybackErrorChecks {
         check(
                 "network".equals(classifyQuarkResponse(408, 0, "")),
                 "HTTP 408 -> network IOException");
-        check(
-                "ok".equals(classifyQuarkResponse(200, 0, "")),
-                "HTTP 200 code 0 -> ok");
+        check("ok".equals(classifyQuarkResponse(200, 0, "")), "HTTP 200 code 0 -> ok");
 
         // 2. Real CspEngine policy gates against unsolicited plugin QR popups
         check(
@@ -126,10 +116,7 @@ public final class TvQuarkPlaybackErrorChecks {
                                 TvFtyQuarkSession.RestoreOutcome.WEB_ONLY_NO_TICKET,
                                 true)
                         && !CspEngine.shouldBlockPluginFallthroughAfterWebOnlyDirectNull(
-                                true,
-                                true,
-                                TvFtyQuarkSession.RestoreOutcome.RESTORED_FULL,
-                                true)
+                                true, true, TvFtyQuarkSession.RestoreOutcome.RESTORED_FULL, true)
                         && !CspEngine.shouldBlockPluginFallthroughAfterWebOnlyDirectNull(
                                 true,
                                 true,
@@ -154,7 +141,8 @@ public final class TvQuarkPlaybackErrorChecks {
                                 true, false, false, true),
                 "PluginDialogStyler suppresses unsolicited playback plugin QR dialogs while preserving explicit AccountPanel / NetdiskQrBubble / TvQrInputHelper flows");
 
-        // 3a. Synchronous popup during call + bounded post-return async grace (40 / 300 / 1000ms) + automatic expiry
+        // 3a. Synchronous popup during call + bounded post-return async grace (40 / 300 / 1000ms) +
+        // automatic expiry
         long t0 = 100_000L;
         int leaseA = PluginDialogStyler.beginManagedPlaybackResolveAt("siteA", "quark", t0);
         check(
@@ -162,12 +150,13 @@ public final class TvQuarkPlaybackErrorChecks {
                         && !PluginDialogStyler.isManagedPlaybackResolveActiveAt(
                                 t0 + 10L, "siteA", "baidu"),
                 "active Quark playback lease scopes to quark and does not suppress unrelated baidu drive");
-        boolean endANoQr =
-                PluginDialogStyler.endManagedPlaybackResolveAt(leaseA, t0 + 20L, true);
+        boolean endANoQr = PluginDialogStyler.endManagedPlaybackResolveAt(leaseA, t0 + 20L, true);
         boolean activeAt40ms =
-                PluginDialogStyler.isManagedPlaybackResolveActiveAt(t0 + 20L + 40L, "siteA", "quark");
+                PluginDialogStyler.isManagedPlaybackResolveActiveAt(
+                        t0 + 20L + 40L, "siteA", "quark");
         boolean activeAt300ms =
-                PluginDialogStyler.isManagedPlaybackResolveActiveAt(t0 + 20L + 300L, "siteA", "quark");
+                PluginDialogStyler.isManagedPlaybackResolveActiveAt(
+                        t0 + 20L + 300L, "siteA", "quark");
         boolean activeAt1000ms =
                 PluginDialogStyler.isManagedPlaybackResolveActiveAt(
                         t0 + 20L + 1000L, "siteA", "quark");
@@ -177,11 +166,7 @@ public final class TvQuarkPlaybackErrorChecks {
                         "siteA",
                         "quark");
         check(
-                !endANoQr
-                        && activeAt40ms
-                        && activeAt300ms
-                        && activeAt1000ms
-                        && !activeAfterGrace,
+                !endANoQr && activeAt40ms && activeAt300ms && activeAt1000ms && !activeAfterGrace,
                 "post-return async QR grace covers 40ms / 300ms / 1000ms after return and expires automatically without global leak");
 
         // 3b. Real-clock 40ms post-return check matching Codex Review9 probe
@@ -262,14 +247,16 @@ public final class TvQuarkPlaybackErrorChecks {
 
         // 3d. Cancellation clears lease immediately with zero lingering grace
         PluginDialogStyler.resetManagedPlaybackLeasesForTest();
-        int cancelReq = PluginDialogStyler.beginManagedPlaybackResolveAt("siteC", "quark", 300_000L);
+        int cancelReq =
+                PluginDialogStyler.beginManagedPlaybackResolveAt("siteC", "quark", 300_000L);
         PluginDialogStyler.cancelManagedPlaybackResolve(cancelReq);
         check(
                 !PluginDialogStyler.isManagedPlaybackResolveActiveAt(300_010L, "siteC", "quark"),
                 "cancelled playback resolve immediately drops QR lease with zero lingering grace");
         PluginDialogStyler.resetManagedPlaybackLeasesForTest();
 
-        // 4. Verify wiring in CspEngine, TvFtyQuarkSession, NetdiskCookieSync, PluginDialogStyler, and NetdiskQrBubble
+        // 4. Verify wiring in CspEngine, TvFtyQuarkSession, NetdiskCookieSync, PluginDialogStyler,
+        // and NetdiskQrBubble
         String cspSrc = readTvSrc("CspEngine.java");
         String sessionSrc = readTvSrc("TvFtyQuarkSession.java");
         String syncSrc = readTvSrc("NetdiskCookieSync.java");
@@ -282,7 +269,8 @@ public final class TvQuarkPlaybackErrorChecks {
                         && cspSrc.contains("cancelManagedPlaybackResolveReflectively(")
                         && cspSrc.contains("TvFtyQuarkSession.restoreWithDetail(")
                         && cspSrc.contains("quarkRestore.effectiveMobileTicket")
-                        && cspSrc.contains("if (!deadLocalProxy && !emptyUrl && !loginRequired) return raw;")
+                        && cspSrc.contains(
+                                "if (!deadLocalProxy && !emptyUrl && !loginRequired) return raw;")
                         && cspSrc.contains("&& loginRequired")
                         && !cspSrc.contains("(loginRequired || emptyUrl || pluginTriedQr)")
                         && cspSrc.contains("TvFtyQuarkSession.invalidateRejectedRestore(")
@@ -303,6 +291,7 @@ public final class TvQuarkPlaybackErrorChecks {
                                 "PluginDialogStyler.clearManagedPlaybackGraceForExplicitLogin()"),
                 "CspEngine, TvFtyQuarkSession, NetdiskCookieSync, PluginDialogStyler, and NetdiskQrBubble wire unified lock, per-request RestoreResult invalidation, persisted rejected digests, loginRequired-only invalidation, ambiguous QR isolation, window dedup, and explicit-login clear");
 
-        System.out.println("OK " + checks + " TV Quark playback error & plugin QR guard checks passed");
+        System.out.println(
+                "OK " + checks + " TV Quark playback error & plugin QR guard checks passed");
     }
 }

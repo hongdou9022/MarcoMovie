@@ -45,6 +45,7 @@ final class LiveSession {
         }
         return "暂无节目单";
     }
+
     LiveEpgService.Request epgRequest;
     long epgCheckedAt;
     int index = -1;
@@ -65,8 +66,12 @@ final class LiveSession {
     }
 
     LiveCatalog.Stream returnStreamFor(LiveCatalog.Channel channel) {
-        return index >= 0 && index < channels.size() && channel == channels.get(index)
-                && channel.streams.contains(returnStream) ? returnStream : null;
+        return index >= 0
+                        && index < channels.size()
+                        && channel == channels.get(index)
+                        && channel.streams.contains(returnStream)
+                ? returnStream
+                : null;
     }
 
     void leaveReplay() {

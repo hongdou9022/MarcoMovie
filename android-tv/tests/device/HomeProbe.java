@@ -312,7 +312,6 @@ public final class HomeProbe extends Instrumentation {
             // Context wrapping begins after attachBaseContext/Application creation. It cannot
             // isolate every process-global service: never run this on a user's installation.
             if (!isolatedTarget
-
                     || !context.getSharedPreferences("movie", 0).getAll().isEmpty()
                     || !context.getSharedPreferences("movie-private", 0).getAll().isEmpty()
                     || new File(context.getFilesDir(), "config.json").exists())
@@ -2040,10 +2039,11 @@ public final class HomeProbe extends Instrumentation {
             notes.append("- 改进电视遥控器操作，第").append(n).append("条阅读样本。\n");
         }
         String abi = android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
-        JSONObject artifact = new JSONObject()
-                .put("size", 1024)
-                .put("sha256", new String(new char[64]).replace('\0', 'a'))
-                .put("url", UpdatePolicy.artifact("9.9.9", false, abi));
+        JSONObject artifact =
+                new JSONObject()
+                        .put("size", 1024)
+                        .put("sha256", new String(new char[64]).replace('\0', 'a'))
+                        .put("url", UpdatePolicy.artifact("9.9.9", false, abi));
         UpdateManager.Release sample =
                 new UpdateManager.Release(
                         new JSONObject()

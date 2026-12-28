@@ -360,13 +360,15 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
                     @Override
                     protected boolean codecNeedsSetOutputSurfaceWorkaround(String name) {
-                        return recreateAvcOnOutputChange(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, name)
+                        return recreateAvcOnOutputChange(
+                                        Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, name)
                                 || super.codecNeedsSetOutputSurfaceWorkaround(name);
                     }
 
                     @Override
                     protected boolean shouldUseDetachedSurface(MediaCodecInfo info) {
-                        return !recreateAvcOnOutputChange(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, info.name)
+                        return !recreateAvcOnOutputChange(
+                                        Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS, info.name)
                                 && super.shouldUseDetachedSurface(info);
                     }
 
@@ -566,7 +568,10 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                                     && appContext
                                                                     .getSharedPreferences(
                                                                             Prefs.FILE, 0)
-                                                                    .getInt(Prefs.VIDEO_OUTPUT, VideoOutput.defaultMode(appContext))
+                                                                    .getInt(
+                                                                            Prefs.VIDEO_OUTPUT,
+                                                                            VideoOutput.defaultMode(
+                                                                                    appContext))
                                                             == 1)
                                             || !VideoOutput.displaySupportsHdr(appContext))) {
                                 mf.setInteger(

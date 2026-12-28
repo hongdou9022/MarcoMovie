@@ -107,8 +107,8 @@ final class SourceController {
     }
 
     static boolean available(MainActivity a, Cms.Config cfg, Cms.Site s) {
-        if(CloudTvManagedSites.tagged(s))return TvWebsiteSources.allowed(s);
-        if(!CloudTvManagedSites.independent(s))return false;
+        if (CloudTvManagedSites.tagged(s)) return TvWebsiteSources.allowed(s);
+        if (!CloudTvManagedSites.independent(s)) return false;
         if (s == null) return false;
         String api = s.api == null ? "" : s.api;
         return api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)
@@ -198,8 +198,8 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site s, TvSearchContext context)
             throws Exception {
-        SourceEngine managed=CloudTvManagedSites.managedEngine(a,s);
-        if(managed!=null)return managed;
+        SourceEngine managed = CloudTvManagedSites.managedEngine(a, s);
+        if (managed != null) return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
         final int epoch;
@@ -267,16 +267,23 @@ final class SourceController {
                                         s,
                                         () -> {
                                             ensureProxy(a, snapshot);
-                                            return new CspEngine(a.getApplication(), snapshot, s,
-                                            TvWebsiteDriveAccess.plugin(a, snapshot, s));
+                                            return new CspEngine(
+                                                    a.getApplication(),
+                                                    snapshot,
+                                                    s,
+                                                    TvWebsiteDriveAccess.plugin(a, snapshot, s));
                                         });
                     } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
                             && !JsEngine.eligible(s)
                             && CspEngine.eligible(s)
                             && snapshot != null) {
                         ensureProxy(a, snapshot);
-                        raw = new CspEngine(a.getApplication(), snapshot, s,
-                                            TvWebsiteDriveAccess.plugin(a, snapshot, s));
+                        raw =
+                                new CspEngine(
+                                        a.getApplication(),
+                                        snapshot,
+                                        s,
+                                        TvWebsiteDriveAccess.plugin(a, snapshot, s));
                     } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
                             && NativePythonEngine.eligible(s)
                             && TvHardwareCapability.isEffectiveEnabled(
@@ -387,7 +394,8 @@ final class SourceController {
         synchronized (PROXY_LOCK) {
             if (a.localProxy == null || a.localProxy.closed) {
                 a.localProxy = new LocalProxy(a.getApplication(), snapshot);
-                a.localProxy.websiteDrives = (grant, port) -> TvWebsiteDriveAccess.take(a, grant, port);
+                a.localProxy.websiteDrives =
+                        (grant, port) -> TvWebsiteDriveAccess.take(a, grant, port);
                 a.localProxy.websitePlayer = CspEngine.WebsitePlayback::resolve;
                 CspEngine.syncAllPluginProxyPorts(ProxyAddress.port);
             } else if (snapshot != null) {
@@ -777,7 +785,9 @@ final class SourceController {
                                                 key,
                                                 () -> {
                                                     String cached =
-                                                            usableDetailResponse(a.detailCache.getFreshNetwork(key));
+                                                            usableDetailResponse(
+                                                                    a.detailCache.getFreshNetwork(
+                                                                            key));
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
                                                     String fetched =
@@ -815,10 +825,16 @@ final class SourceController {
         Cms.Video result = listing.videos.get(0);
         // A recovery request has to prove the original work before the normal missing-ID
         // fallback and before writing either cache. Browse and plugin responses keep their policy.
-        if (forcedRecovery && site != null && site.key != null && site.key.startsWith("ct@")
-                && site.supported() && !site.isNetdiskSite()
-                && (listing.videos.size() != 1 || id == null || id.trim().isEmpty() || !id.equals(result.id)))
-            throw new IOException("无法唯一确认原站作品，已保留观看记录");
+        if (forcedRecovery
+                && site != null
+                && site.key != null
+                && site.key.startsWith("ct@")
+                && site.supported()
+                && !site.isNetdiskSite()
+                && (listing.videos.size() != 1
+                        || id == null
+                        || id.trim().isEmpty()
+                        || !id.equals(result.id))) throw new IOException("无法唯一确认原站作品，已保留观看记录");
         return result;
     }
 
@@ -915,7 +931,10 @@ final class SourceController {
                                                         String cached =
                                                                 skipDetailCache
                                                                         ? null
-                                                                        : usableDetailResponse(a.detailCache.getFreshNetwork(key));
+                                                                        : usableDetailResponse(
+                                                                                a.detailCache
+                                                                                        .getFreshNetwork(
+                                                                                                key));
                                                         if (cached != null) return cached;
                                                         SourceEngine source =
                                                                 engine(a, site, detailContext);
@@ -938,7 +957,9 @@ final class SourceController {
                                 if (Thread.currentThread().isInterrupted()) return;
                                 Cms.Video video = cachedVideo;
                                 if (video == null) {
-                                    video = networkDetail(raw, site, id, refresh && requireFreshNetwork);
+                                    video =
+                                            networkDetail(
+                                                    raw, site, id, refresh && requireFreshNetwork);
                                 }
                                 timing.parsed = SystemClock.elapsedRealtime();
                                 final Cms.Video resolvedVideo = video;
@@ -1708,7 +1729,10 @@ final class SourceController {
     }
 
     static void pickDocument(MainActivity a, int requestCode, String missingPickerNotice) {
-        if ((requestCode==41 || requestCode==47) && TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
+        if ((requestCode == 41 || requestCode == 47) && TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(a);
+            return;
+        }
         if (tryLaunchSystemDocumentPicker(a, Intent.ACTION_OPEN_DOCUMENT, requestCode)) {
             return;
         }
@@ -1723,7 +1747,10 @@ final class SourceController {
     }
 
     static void addressImportDialog(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(a);
+            return;
+        }
         String existingOrigin = a.prefs.getString(Prefs.ORIGIN, "");
         if (SubscriptionManager.isMergedOrigin(existingOrigin)) existingOrigin = "";
         AddressInput input =
@@ -2594,7 +2621,7 @@ final class SourceController {
     }
 
     static void onActivityResult(MainActivity a, int request, int result, Intent data) {
-        if (request==41 || request==47) return; // Reserved legacy subscription pickers only.
+        if (request == 41 || request == 47) return; // Reserved legacy subscription pickers only.
         if (request == UpdateScreen.INSTALL) {
             UpdateScreen.result(a);
             return;
@@ -2856,7 +2883,10 @@ final class SourceController {
     }
 
     static void showLiveImportDialog(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(a);
+            return;
+        }
         LinearLayout panel = a.vertical();
         if (!a.isTvDevice()) panel.setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(4));
 
@@ -3198,7 +3228,10 @@ final class SourceController {
     }
 
     static void importLiveTextOrUrl(MainActivity a, String rawInput) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(a);
+            return;
+        }
         final String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) {
             a.toast("请输入直播源网址或内容");

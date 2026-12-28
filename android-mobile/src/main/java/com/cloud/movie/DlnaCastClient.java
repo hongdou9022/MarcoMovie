@@ -684,7 +684,8 @@ final class DlnaCastClient {
                     sendSsdpBurst(probeSockets, targets, group);
                 }
                 for (DatagramSocket sock : probeSockets) {
-                    if (System.currentTimeMillis() >= deadline || discoveredLocations.size() >= 64) {
+                    if (System.currentTimeMillis() >= deadline
+                            || discoveredLocations.size() >= 64) {
                         break;
                     }
                     try {
@@ -788,8 +789,7 @@ final class DlnaCastClient {
                             // Do not show this device's own local receiver in its outbound picker
                             continue;
                         }
-                        String dedupKey =
-                                !normUdn.isEmpty() ? normUdn : dev.avTransportControlUrl;
+                        String dedupKey = !normUdn.isEmpty() ? normUdn : dev.avTransportControlUrl;
                         if (seenKeys.add(dedupKey)) {
                             devices.add(dev);
                         }
@@ -974,7 +974,8 @@ final class DlnaCastClient {
                     allowLoopbackForTest);
         } catch (IOException playErr) {
             // Query GetTransportInfo to distinguish TVs that auto-started on SetAVTransportURI
-            // (PLAYING/TRANSITIONING) from TVs whose direct-URL load failed (STOPPED/NO_MEDIA_PRESENT).
+            // (PLAYING/TRANSITIONING) from TVs whose direct-URL load failed
+            // (STOPPED/NO_MEDIA_PRESENT).
             String state = queryTransportState(device, allowLoopbackForTest);
             if ("PLAYING".equals(state) || "TRANSITIONING".equals(state)) {
                 return;
@@ -1002,8 +1003,7 @@ final class DlnaCastClient {
         return err instanceof IOException;
     }
 
-    private static String queryTransportState(
-            Device device, boolean allowLoopbackForTest) {
+    private static String queryTransportState(Device device, boolean allowLoopbackForTest) {
         if (device == null || device.avTransportControlUrl.isEmpty()) return "";
         try {
             Map<String, String> args = new LinkedHashMap<>();
@@ -1275,7 +1275,9 @@ final class DlnaCastClient {
         if (headers != null) effectiveHeaders.putAll(headers);
 
         String strippedPlay =
-                playUrl == null ? "" : MediaOptions.stripInlineHeaders(playUrl.trim(), effectiveHeaders);
+                playUrl == null
+                        ? ""
+                        : MediaOptions.stripInlineHeaders(playUrl.trim(), effectiveHeaders);
         Map<String, String> fallbackInlineHeaders = new LinkedHashMap<>();
         String strippedRaw =
                 fallbackRawUrl == null
@@ -1348,9 +1350,7 @@ final class DlnaCastClient {
     }
 
     static void showCastDevicePicker(
-            final MainActivity a,
-            final CastSourceSpec spec,
-            final Runnable onCastStarted) {
+            final MainActivity a, final CastSourceSpec spec, final Runnable onCastStarted) {
         if (a == null || a.isFinishing()) return;
         if (a.privateMode) {
             a.toast("隐私空间已隔离局域网投屏，退出后即可使用");
@@ -1517,8 +1517,7 @@ final class DlnaCastClient {
                                                                                                         .isFinishing()
                                                                                                 || a
                                                                                                         .isDestroyed()
-                                                                                                || a
-                                                                                                        .privateMode) {
+                                                                                                || a.privateMode) {
                                                                                             return;
                                                                                         }
                                                                                         if (dlgRef[
@@ -1757,8 +1756,7 @@ final class DlnaCastClient {
             TextView relayTitle = a.text("兼容中继模式", 13f, p.textPrimary);
             relayTitle.setTypeface(null, Typeface.BOLD);
             relayCopy.addView(relayTitle);
-            TextView relaySub =
-                    a.text("老电视 / HTTPS 黑屏或投屏失败时，改由手机局域网中继推送", 11.5f, p.textTertiary);
+            TextView relaySub = a.text("老电视 / HTTPS 黑屏或投屏失败时，改由手机局域网中继推送", 11.5f, p.textTertiary);
             relaySub.setPadding(0, a.dp(2), 0, 0);
             relayCopy.addView(relaySub);
             relayRow.addView(relayCopy, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1960,8 +1958,7 @@ final class DlnaCastClient {
                                                             boolean hasMedia =
                                                                     sourceSpec != null
                                                                             || (mediaUrl != null
-                                                                                    && !mediaUrl
-                                                                                            .trim()
+                                                                                    && !mediaUrl.trim()
                                                                                             .isEmpty());
                                                             if (!hasMedia) {
                                                                 a.toast(
@@ -1994,7 +1991,8 @@ final class DlnaCastClient {
                                                                             String lanIp =
                                                                                     findLocalLanIpv4ForTarget(
                                                                                             dev.hostIp);
-                                                                            CastTarget resolvedTarget;
+                                                                            CastTarget
+                                                                                    resolvedTarget;
                                                                             if (sourceSpec
                                                                                     != null) {
                                                                                 resolvedTarget =
@@ -2057,9 +2055,16 @@ final class DlnaCastClient {
                                                                                         dev,
                                                                                         castFinalUrl,
                                                                                         mediaTitle);
-                                                                            } catch (IOException
-                                                                                    directErr) {
-                                                                                // Automatic fallback: only when TV was reachable and rejected direct remote URL (not offline/unreachable).
+                                                                            } catch (
+                                                                                    IOException
+                                                                                            directErr) {
+                                                                                // Automatic
+                                                                                // fallback: only
+                                                                                // when TV was
+                                                                                // reachable and
+                                                                                // rejected direct
+                                                                                // remote URL (not
+                                                                                // offline/unreachable).
                                                                                 if (!resolvedTarget
                                                                                                 .relayed
                                                                                         && !lanIp
@@ -2137,8 +2142,7 @@ final class DlnaCastClient {
                                                                                                         .isFinishing()
                                                                                                 || a
                                                                                                         .isDestroyed()
-                                                                                                || a
-                                                                                                        .privateMode) {
+                                                                                                || a.privateMode) {
                                                                                             if (didPublishRelay) {
                                                                                                 LanCastMediaRelay
                                                                                                         .revokeActive();
@@ -2405,7 +2409,11 @@ final class DlnaCastClient {
                     && a.fullscreenInlineReturn.resolved != null
                     && a.fullscreenInlineReturn.resolved.media != null) {
                 String id =
-                        a.fullscreenInlineReturn.resolved.media.optString("_cloudLeaseId", "").trim();
+                        a.fullscreenInlineReturn
+                                .resolved
+                                .media
+                                .optString("_cloudLeaseId", "")
+                                .trim();
                 if (!id.isEmpty()) activeLocalCloudLeases.add(id);
             }
             String miniCloud = MobileFloatingMiniPlayer.activeCloudLeaseId(a);

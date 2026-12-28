@@ -22,7 +22,8 @@ public final class LanLibrary {
             JSONObject row = input.optJSONObject(i);
             if (row == null) continue;
             // Check every alias, including old backups with both site and siteKey.
-            if (managed(row, "site") || managed(row, "siteKey") || managed(row, "site_key")) continue;
+            if (managed(row, "site") || managed(row, "siteKey") || managed(row, "site_key"))
+                continue;
             out.put(row);
         }
         return out;
@@ -39,8 +40,10 @@ public final class LanLibrary {
         Iterator<String> keys = input.keys();
         while (keys.hasNext()) {
             String key = keys.next();
-            if (key.startsWith("sub:") ||
-                    ((key.startsWith("add:") || key.startsWith("fav:") || key.startsWith("hist:"))
+            if (key.startsWith("sub:")
+                    || ((key.startsWith("add:")
+                                    || key.startsWith("fav:")
+                                    || key.startsWith("hist:"))
                             && publicKey(key.substring(key.indexOf(':') + 1)))) {
                 result.put(key, input.optLong(key));
             }

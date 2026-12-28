@@ -4209,8 +4209,7 @@ public final class MobileIos077ParityChecks {
         File repoRoot = new File(".").getCanonicalFile();
         File acctFile =
                 new File(
-                        repoRoot,
-                        "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
+                        repoRoot, "android-mobile/src/main/java/com/cloud/movie/AccountPanel.java");
         if (acctFile.isFile()) {
             String acctSrc =
                     new String(

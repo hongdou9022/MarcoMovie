@@ -115,8 +115,11 @@ final class MobilePlayerHudButtons {
 
     static boolean useWatchBar(String customCsv, String legacyOrderCsv) {
         String clean = sanitizePrefValue(customCsv);
-        return WATCH_ORDER.equals(clean) || (clean.isEmpty() && (legacyOrderCsv == null
-                || legacyOrderCsv.isEmpty() || Prefs.DEFAULT_PLAYER_BUTTON_ORDER.equals(legacyOrderCsv)));
+        return WATCH_ORDER.equals(clean)
+                || (clean.isEmpty()
+                        && (legacyOrderCsv == null
+                                || legacyOrderCsv.isEmpty()
+                                || Prefs.DEFAULT_PLAYER_BUTTON_ORDER.equals(legacyOrderCsv)));
     }
 
     static List<String> resolveEditableButtons(String customCsv, String legacyOrderCsv) {

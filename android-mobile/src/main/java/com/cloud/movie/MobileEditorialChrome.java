@@ -73,7 +73,8 @@ final class MobileEditorialChrome {
      */
     static boolean shouldCommitTabSwipe(float dragDeltaX, float velocityX, int containerWidthPx) {
         float width = Math.max(1f, containerWidthPx);
-        boolean sameDir = (dragDeltaX < 0f && velocityX <= 0f) || (dragDeltaX > 0f && velocityX >= 0f);
+        boolean sameDir =
+                (dragDeltaX < 0f && velocityX <= 0f) || (dragDeltaX > 0f && velocityX >= 0f);
         if (sameDir && Math.abs(velocityX) >= 680f && Math.abs(dragDeltaX) >= width * 0.08f) {
             return true;
         }
@@ -122,13 +123,19 @@ final class MobileEditorialChrome {
 
         void applyPolarity(MainActivity a, boolean overDarkHero) {
             MobileTheme.Palette p = MobileTheme.of(a);
-            root.setBackground(new android.graphics.drawable.InsetDrawable(
-                    MobileTheme.unifiedChromeBg(a, overDarkHero, 999f), 0, a.dp(6), 0, a.dp(6)));
+            root.setBackground(
+                    new android.graphics.drawable.InsetDrawable(
+                            MobileTheme.unifiedChromeBg(a, overDarkHero, 999f),
+                            0,
+                            a.dp(6),
+                            0,
+                            a.dp(6)));
             root.setPadding(a.dp(3), 0, a.dp(3), 0);
             UiCompat.setElevation(root, overDarkHero ? 0f : a.dp(p.isDark ? 4f : 2.5f));
             int baseInk = MobileTheme.unifiedChromeInk(p, overDarkHero);
             int divColor = MobileTheme.unifiedChromeDivider(p, overDarkHero);
-            int accentInk = overDarkHero ? 0xFF7DD3FC : MobileTheme.readableText(p.accent, p.bgCanvas);
+            int accentInk =
+                    overDarkHero ? 0xFF7DD3FC : MobileTheme.readableText(p.accent, p.bgCanvas);
             for (int i = 0; i < icons.size(); i++) {
                 boolean acc = accentFlags.get(i);
                 int ink = acc ? accentInk : baseInk;
@@ -165,7 +172,9 @@ final class MobileEditorialChrome {
                 if (i > 0) {
                     View div = new View(a);
                     div.setBackgroundColor(divColor);
-                    capsule.addView(div, new LinearLayout.LayoutParams(MobileTheme.hairlinePx(a), a.dp(14)));
+                    capsule.addView(
+                            div,
+                            new LinearLayout.LayoutParams(MobileTheme.hairlinePx(a), a.dp(14)));
                     holder.dividers.add(div);
                 }
                 LinearLayout seg = a.row();
@@ -244,17 +253,22 @@ final class MobileEditorialChrome {
 
     static BrandHubPill buildBrandHubPill(
             MainActivity a, boolean overDarkHero, Runnable onTap, Runnable onLongPress) {
-        FrameLayout trigger = new FrameLayout(a) {
-            @Override protected void onMeasure(int w, int h) {
-                // Leave room for the three tabs even when a tablet is in a narrow split.
-                if (MeasureSpec.getMode(w) == MeasureSpec.AT_MOST) {
-                    int room = MeasureSpec.getSize(w);
-                    int limit = Math.max(a.dp(48), room - PRIMARY_SWIPE_TABS.length * a.dp(48));
-                    w = MeasureSpec.makeMeasureSpec(Math.min(room, limit), MeasureSpec.AT_MOST);
-                }
-                super.onMeasure(w, h);
-            }
-        };
+        FrameLayout trigger =
+                new FrameLayout(a) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        // Leave room for the three tabs even when a tablet is in a narrow split.
+                        if (MeasureSpec.getMode(w) == MeasureSpec.AT_MOST) {
+                            int room = MeasureSpec.getSize(w);
+                            int limit =
+                                    Math.max(a.dp(48), room - PRIMARY_SWIPE_TABS.length * a.dp(48));
+                            w =
+                                    MeasureSpec.makeMeasureSpec(
+                                            Math.min(room, limit), MeasureSpec.AT_MOST);
+                        }
+                        super.onMeasure(w, h);
+                    }
+                };
         trigger.setTag("home-brand-hub-pill");
         trigger.setContentDescription("Marco Movie 源站与配置");
         trigger.setBackground(null);
@@ -489,9 +503,12 @@ final class MobileEditorialChrome {
             centerSpring = new MotionSpring(0f, 22f, 0.5f);
         }
 
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int available = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
-                    ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec);
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            int available =
+                    MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
+                            ? Integer.MAX_VALUE
+                            : MeasureSpec.getSize(widthSpec);
             int cell = tabCellWidth(available, a.dp(48), a.dp(12), labelWidths);
             int textRoom = Math.max(1, cell - a.dp(4) - 1);
             for (int i = 0; i < getChildCount(); i++) {
@@ -586,10 +603,7 @@ final class MobileEditorialChrome {
             float barH = a.dp(2.5f);
             float bottom = getHeight() - a.dp(1.5f);
             barRect.set(
-                    centerSpring.value - halfW,
-                    bottom - barH,
-                    centerSpring.value + halfW,
-                    bottom);
+                    centerSpring.value - halfW, bottom - barH, centerSpring.value + halfW, bottom);
             canvas.drawRoundRect(barRect, barH * 0.5f, barH * 0.5f, paint);
         }
 
@@ -638,7 +652,8 @@ final class MobileEditorialChrome {
         private final FrameLayout[] pageHosts = new FrameLayout[PRIMARY_SWIPE_TABS.length];
         private int currentPrimaryIdx = 0;
         private int neighborPrimaryIdx = -1;
-        private int swipeSign = 0; // +1 = swiping left toward next tab, -1 = swiping right toward prev
+        private int swipeSign =
+                0; // +1 = swiping left toward next tab, -1 = swiping right toward prev
         private float downRawX;
         private float downRawY;
         private float dragStartRawX;
@@ -649,9 +664,7 @@ final class MobileEditorialChrome {
         private MotionLoop.Step settleStep;
 
         HorizontalTabSwipeContainer(
-                MainActivity activity,
-                HeroExclusionCheck heroCheck,
-                PagerCallbacks callbacks) {
+                MainActivity activity, HeroExclusionCheck heroCheck, PagerCallbacks callbacks) {
             super(activity);
             this.a = activity;
             this.touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
@@ -951,7 +964,8 @@ final class MobileEditorialChrome {
 
                 stopSettleAnim();
                 final float remainFrac = Math.min(1f, Math.abs(endOff - startOff) / w);
-                final float durationSec = Math.max(0.11f, (commit ? 0.22f : 0.17f) * (0.45f + 0.55f * remainFrac));
+                final float durationSec =
+                        Math.max(0.11f, (commit ? 0.22f : 0.17f) * (0.45f + 0.55f * remainFrac));
                 final float[] elapsed = {0f};
                 settleStep =
                         dt -> {

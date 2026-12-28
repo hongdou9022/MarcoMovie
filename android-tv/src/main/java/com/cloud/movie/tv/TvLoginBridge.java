@@ -38,8 +38,14 @@ final class TvLoginBridge implements Closeable {
             Collections.newSetFromMap(new ConcurrentHashMap<SSLSocket, Boolean>());
     private final ScheduledThreadPoolExecutor timer =
             new ScheduledThreadPoolExecutor(1, r -> daemon(r, "tv-login-timeout"));
-    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
-            0, 4, 5, TimeUnit.SECONDS, new SynchronousQueue<>(), r -> daemon(r, "tv-login-client"));
+    private final ThreadPoolExecutor workers =
+            new ThreadPoolExecutor(
+                    0,
+                    4,
+                    5,
+                    TimeUnit.SECONDS,
+                    new SynchronousQueue<>(),
+                    r -> daemon(r, "tv-login-client"));
 
     private static Thread daemon(Runnable work, String name) {
         Thread thread = new Thread(work, name);
@@ -56,17 +62,23 @@ final class TvLoginBridge implements Closeable {
             throws Exception {
         if (starter == null || lifetimeMs <= 0 || lifetimeMs > LIFETIME_MS)
             throw new IllegalArgumentException();
-        InetAddress local = InetAddress.getByName(MarcoRemoteCodec.validateHostIp(host, allowLoopback));
+        InetAddress local =
+                InetAddress.getByName(MarcoRemoteCodec.validateHostIp(host, allowLoopback));
         if (!(local instanceof Inet4Address)
                 || !(local.isSiteLocalAddress() || (allowLoopback && local.isLoopbackAddress())))
             throw new IOException("需要局域网 IPv4 地址");
         MarcoRemoteCert.Identity id = MarcoRemoteCert.createEphemeral("CloudTV Login");
-        SSLServerSocket socket = (SSLServerSocket) MarcoRemoteCert.createServerSslContext(id)
-                .getServerSocketFactory().createServerSocket();
+        SSLServerSocket socket =
+                (SSLServerSocket)
+                        MarcoRemoteCert.createServerSslContext(id)
+                                .getServerSocketFactory()
+                                .createServerSocket();
         try {
-            socket.setEnabledProtocols(MarcoRemoteCert.filterTls12Plus(socket.getSupportedProtocols()));
+            socket.setEnabledProtocols(
+                    MarcoRemoteCert.filterTls12Plus(socket.getSupportedProtocols()));
             socket.bind(new InetSocketAddress(local, 0), 8);
-            TvLoginBridge bridge = new TvLoginBridge(socket, id.fingerprintSha256, starter, lifetimeMs);
+            TvLoginBridge bridge =
+                    new TvLoginBridge(socket, id.fingerprintSha256, starter, lifetimeMs);
             bridge.timer.setRemoveOnCancelPolicy(true);
             bridge.timer.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
             bridge.timer.schedule(bridge::close, lifetimeMs, TimeUnit.MILLISECONDS);
@@ -82,11 +94,20 @@ final class TvLoginBridge implements Closeable {
         this.starter = starter;
         listener = socket;
         deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(lifetimeMs);
-        qr = "cloudtv://login?host=" + socket.getInetAddress().getHostAddress()
-                + "&port=" + socket.getLocalPort() + "&fp=" + pin + "&nonce=" + nonce;
+        qr =
+                "cloudtv://login?host="
+                        + socket.getInetAddress().getHostAddress()
+                        + "&port="
+                        + socket.getLocalPort()
+                        + "&fp="
+                        + pin
+                        + "&nonce="
+                        + nonce;
     }
 
-    String qr() { return qr; }
+    String qr() {
+        return qr;
+    }
 
     private boolean active() {
         return !closed.get() && System.nanoTime() - deadline < 0;
@@ -98,8 +119,11 @@ final class TvLoginBridge implements Closeable {
                 SSLSocket socket = (SSLSocket) listener.accept();
                 clients.add(socket);
                 InetAddress peer = socket.getInetAddress();
-                if (active() && !claimed.get() && (peer.isSiteLocalAddress()
-                        || (listener.getInetAddress().isLoopbackAddress() && peer.isLoopbackAddress()))) {
+                if (active()
+                        && !claimed.get()
+                        && (peer.isSiteLocalAddress()
+                                || (listener.getInetAddress().isLoopbackAddress()
+                                        && peer.isLoopbackAddress()))) {
                     try {
                         workers.execute(() -> receive(socket));
                         continue;
@@ -124,12 +148,15 @@ final class TvLoginBridge implements Closeable {
             socket.setSoTimeout(5000);
             socket.startHandshake();
             Map<String, Object> frame = MarcoRemoteCodec.readFrame(socket.getInputStream());
-            if (frame.size() != 4 || !MarcoRemoteCodec.isExactInt(frame.get("v"))
+            if (frame.size() != 4
+                    || !MarcoRemoteCodec.isExactInt(frame.get("v"))
                     || MarcoRemoteCodec.asLong(frame.get("v")) != 1
-                    || !"login.start".equals(frame.get("type")) || !"1".equals(frame.get("seq"))
+                    || !"login.start".equals(frame.get("type"))
+                    || !"1".equals(frame.get("seq"))
                     || !(frame.get("payload") instanceof Map)) return;
             Map<?, ?> body = (Map<?, ?>) frame.get("payload");
-            if (body.size() != 2 || !MarcoRemoteCodec.isValidToken32b(body.get("nonce"))
+            if (body.size() != 2
+                    || !MarcoRemoteCodec.isValidToken32b(body.get("nonce"))
                     || !MarcoRemoteCodec.constantTimeEquals(nonce, (String) body.get("nonce"))
                     || !(body.get("server") instanceof String)) return;
             String server = (String) body.get("server");
@@ -140,8 +167,11 @@ final class TvLoginBridge implements Closeable {
             if (!active()) return;
             String ticketQr = starter.start(server);
             // Only the originating site's public login ticket may leave this endpoint.
-            String prefix = "cloudtv://login?server=" + URLEncoder.encode(server, "UTF-8") + "&ticket=";
-            if (!active() || ticketQr == null || !ticketQr.startsWith(prefix)
+            String prefix =
+                    "cloudtv://login?server=" + URLEncoder.encode(server, "UTF-8") + "&ticket=";
+            if (!active()
+                    || ticketQr == null
+                    || !ticketQr.startsWith(prefix)
                     || !ticketQr.substring(prefix.length()).matches("[0-9a-f]{64}")) return;
             Map<String, Object> response = new HashMap<>();
             response.put("v", 1);
@@ -160,17 +190,22 @@ final class TvLoginBridge implements Closeable {
     }
 
     private static void release(Closeable item) {
-        try { item.close(); } catch (IOException ignored) {}
+        try {
+            item.close();
+        } catch (IOException ignored) {
+        }
     }
 
-    @Override public void close() {
+    @Override
+    public void close() {
         if (!closed.compareAndSet(false, true)) return;
         // Socket shutdown may involve TLS close_notify. Keep it off the activity thread.
-        timer.execute(() -> {
-            release(listener);
-            workers.shutdownNow();
-            for (SSLSocket client : clients) release(client);
-            timer.shutdown();
-        });
+        timer.execute(
+                () -> {
+                    release(listener);
+                    workers.shutdownNow();
+                    for (SSLSocket client : clients) release(client);
+                    timer.shutdown();
+                });
     }
 }

@@ -115,7 +115,8 @@ final class TvExoLoadControl extends DefaultLoadControl {
      * ExoPlayer's allocator target to half the remaining headroom (floor 4 MiB) to prevent OOM/LMK
      * kills without reducing the buffer when headroom is healthy.
      */
-    static int clampToLiveHeadroom(int targetBytes, int heapMb, boolean lowRam, long headroomBytes) {
+    static int clampToLiveHeadroom(
+            int targetBytes, int heapMb, boolean lowRam, long headroomBytes) {
         if (targetBytes <= 4 * MIB) return targetBytes;
         if (!(lowRam || (heapMb > 0 && heapMb <= 192))) return targetBytes;
         // Zero/negative headroom must not increase the cap compared with one byte left.

@@ -41,8 +41,8 @@ public final class HlsStreamProxy {
         volatile Playback playback;
         final ConcurrentHashMap<Integer, String> idToUrl = new ConcurrentHashMap<>();
         final ConcurrentHashMap<String, Integer> urlToId = new ConcurrentHashMap<>();
-        final java.util.Set<String> stripped = Collections.newSetFromMap(
-                new ConcurrentHashMap<String, Boolean>());
+        final java.util.Set<String> stripped =
+                Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
         final AtomicInteger nextId = new AtomicInteger(0);
 
         Session(String id, Map<String, String> headers, boolean stripAds) {
@@ -86,10 +86,15 @@ public final class HlsStreamProxy {
         private boolean closed;
         private final java.util.Set<RequestScope> active = new java.util.HashSet<>();
 
-        Playback(Session session) { this.session = session; }
+        Playback(Session session) {
+            this.session = session;
+        }
 
         synchronized boolean ownsSegment(String url, int id) {
-            return !closed && session.playback == this && id > 0 && session.resolveId(id) != null
+            return !closed
+                    && session.playback == this
+                    && id > 0
+                    && session.resolveId(id) != null
                     && buildLocalUrl("/seg", session.id, id, false).equals(url);
         }
 
@@ -133,10 +138,12 @@ public final class HlsStreamProxy {
     // A stalled VOD segment must not occupy a proxy worker for the ordinary
     // 30 s read timeout. Never impose a total transfer deadline on a flowing segment.
     private static final class VodHttp {
-        static final okhttp3.OkHttpClient CLIENT = MoviePlayer.mediaHttpClient().newBuilder()
-                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                .build();
+        static final okhttp3.OkHttpClient CLIENT =
+                MoviePlayer.mediaHttpClient()
+                        .newBuilder()
+                        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                        .build();
     }
 
     public static boolean looksLikeHls(String url, String declaredMime) {
@@ -204,7 +211,8 @@ public final class HlsStreamProxy {
     private static int syncOffset(byte[] buf, int start, int limit) {
         // Two coincidental bytes 188 apart are common in arbitrary binary data.
         for (int i = start; i + 2 * TS_PACKET_SIZE < limit; i++) {
-            if (buf[i] == 0x47 && buf[i + TS_PACKET_SIZE] == 0x47
+            if (buf[i] == 0x47
+                    && buf[i + TS_PACKET_SIZE] == 0x47
                     && buf[i + 2 * TS_PACKET_SIZE] == 0x47) return i;
         }
         return -1;
@@ -228,7 +236,9 @@ public final class HlsStreamProxy {
                 if (filled >= 8) {
                     int box = java.nio.ByteBuffer.wrap(bytes, 4, 4).getInt();
                     // ftyp, styp, sidx, moof, or packed audio with timed ID3 metadata.
-                    if (box == 0x66747970 || box == 0x73747970 || box == 0x73696478
+                    if (box == 0x66747970
+                            || box == 0x73747970
+                            || box == 0x73696478
                             || box == 0x6d6f6f66
                             || (bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3')) return;
                 }
@@ -279,7 +289,8 @@ public final class HlsStreamProxy {
             }
             if (trimmed.startsWith("#")) {
                 if (trimmed.startsWith("#EXT-X-KEY:")) {
-                    encrypted = !trimmed.substring("#EXT-X-KEY:".length()).trim().equals("METHOD=NONE");
+                    encrypted =
+                            !trimmed.substring("#EXT-X-KEY:".length()).trim().equals("METHOD=NONE");
                 }
                 if (trimmed.startsWith("#EXT-X-STREAM-INF")) {
                     nextIsVariantPlaylist = true;
@@ -516,8 +527,8 @@ public final class HlsStreamProxy {
         RequestScope request = RequestScope.current();
         if (playback != null) playback.enter(request);
         try {
-            okhttp3.OkHttpClient client = playback != null
-                    ? VodHttp.CLIENT : MoviePlayer.mediaHttpClient();
+            okhttp3.OkHttpClient client =
+                    playback != null ? VodHttp.CLIENT : MoviePlayer.mediaHttpClient();
             if ("/hls".equals(path)) {
                 return servePlaylist(session, targetUrl, method, out, client);
             }
@@ -529,8 +540,12 @@ public final class HlsStreamProxy {
     }
 
     private static boolean servePlaylist(
-            Session session, String targetUrl, String method, OutputStream out,
-            okhttp3.OkHttpClient client) throws IOException {
+            Session session,
+            String targetUrl,
+            String method,
+            OutputStream out,
+            okhttp3.OkHttpClient client)
+            throws IOException {
         try (MediaDiskCache.UpstreamCall up =
                 MediaDiskCache.openUpstreamCall(targetUrl, session.headers, null, client)) {
             int code = up.response.code();
@@ -682,7 +697,10 @@ public final class HlsStreamProxy {
                         if (n > 0) {
                             out.write(buf, 0, n);
                             remaining -= n;
-                            if (first) { out.flush(); first = false; }
+                            if (first) {
+                                out.flush();
+                                first = false;
+                            }
                         }
                     }
                 } else {
@@ -693,7 +711,10 @@ public final class HlsStreamProxy {
                                         .getBytes(StandardCharsets.US_ASCII));
                         out.write(buf, 0, n);
                         out.write(new byte[] {13, 10});
-                        if (first) { out.flush(); first = false; }
+                        if (first) {
+                            out.flush();
+                            first = false;
+                        }
                     }
                     out.write("0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 }

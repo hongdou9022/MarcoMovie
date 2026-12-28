@@ -52,10 +52,7 @@ final class PlaybackLoading extends FrameLayout {
         spdLp.topMargin = a.dp(10);
         pill.addView(speedView, spdLp);
 
-        speedMonitor =
-                new NetworkSpeedMonitor(
-                        a,
-                        (bps, formatted) -> speedView.setText(formatted));
+        speedMonitor = new NetworkSpeedMonitor(a, (bps, formatted) -> speedView.setText(formatted));
 
         addView(pill, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     }

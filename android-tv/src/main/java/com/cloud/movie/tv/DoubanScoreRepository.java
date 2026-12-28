@@ -211,9 +211,10 @@ final class DoubanScoreRepository {
             cleanTitle = TvSeriesScraper.cleanWorkTitle(rawTitle);
             // Cleanup can expose another token, e.g. "三体 第.2集" becomes "三体 第 2集".
             // Only skip the historical second pass when its input is unchanged.
-            core = cleanTitle.equals(rawTitle)
-                    ? TvSeriesScraper.compactCleanTitle(cleanTitle)
-                    : TvSeriesScraper.normalizeCoreKey(cleanTitle);
+            core =
+                    cleanTitle.equals(rawTitle)
+                            ? TvSeriesScraper.compactCleanTitle(cleanTitle)
+                            : TvSeriesScraper.normalizeCoreKey(cleanTitle);
             if (core.isEmpty()) {
                 year = "";
                 key = "";
@@ -488,7 +489,8 @@ final class DoubanScoreRepository {
                                             .post(
                                                     () -> {
                                                         for (BadgeWaiter target : targets) {
-                                                            applyBadgeWaiterOnUi(target, key, label);
+                                                            applyBadgeWaiterOnUi(
+                                                                    target, key, label);
                                                         }
                                                     });
                                 }
@@ -720,7 +722,9 @@ final class DoubanScoreRepository {
 
     static boolean shouldDeferDiskSave(long nowMs, long lastSaveMs, boolean alreadyScheduled) {
         if (alreadyScheduled) return true;
-        return lastSaveMs > 0L && nowMs >= lastSaveMs && (nowMs - lastSaveMs) < DISK_SAVE_COOLDOWN_MS;
+        return lastSaveMs > 0L
+                && nowMs >= lastSaveMs
+                && (nowMs - lastSaveMs) < DISK_SAVE_COOLDOWN_MS;
     }
 
     private static void ensureDiskLoadedAsync(Context context) {

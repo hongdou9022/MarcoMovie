@@ -652,8 +652,7 @@ public final class MarcoRemoteProtocolV1Checks {
         }
     }
 
-    static SSLSocket connectPinned(String host, int port, String expectedFp)
-            throws Exception {
+    static SSLSocket connectPinned(String host, int port, String expectedFp) throws Exception {
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(
                 null,
@@ -793,7 +792,8 @@ public final class MarcoRemoteProtocolV1Checks {
                         Files.readAllBytes(tvSrcDir.resolve("MarcoRemoteMovieAdapter.java")),
                         StandardCharsets.UTF_8);
         check(
-                !adapterSrc.contains("PrivacySpace.") && adapterSrc.contains("isPairingOrApprovalDialogShowing()"),
+                !adapterSrc.contains("PrivacySpace.")
+                        && adapterSrc.contains("isPairingOrApprovalDialogShowing()"),
                 "security: adapter protects pairing and has no hidden unlock");
         check(
                 adapterSrc.contains("MarcoRemoteMovieModel.sanitizeInputPrompt("),

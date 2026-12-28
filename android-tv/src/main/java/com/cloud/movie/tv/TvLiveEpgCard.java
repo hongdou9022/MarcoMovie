@@ -164,7 +164,8 @@ final class TvLiveEpgCard extends LinearLayout {
         String range = empty ? "" : vm.nowRange;
         nowHeading.setText(range.isEmpty() ? "正在播出" : "正在播出 · " + range);
         boolean missing = empty || vm.nowTitle.isEmpty();
-        String placeholder = empty || a.liveSession == null ? "暂无节目单" : a.liveSession.missingProgramme();
+        String placeholder =
+                empty || a.liveSession == null ? "暂无节目单" : a.liveSession.missingProgramme();
         nowTitle.setText(missing ? placeholder : vm.nowTitle);
         if (mode == Mode.GUIDE) {
             nowHeading.setVisibility(missing ? GONE : VISIBLE);
@@ -228,7 +229,10 @@ final class TvLiveEpgCard extends LinearLayout {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int maxWidth = MeasureSpec.getSize(widthMeasureSpec);
             int widthMode = MeasureSpec.getMode(widthMeasureSpec);
-            int avail = widthMode == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : Math.max(0, maxWidth);
+            int avail =
+                    widthMode == MeasureSpec.UNSPECIFIED
+                            ? Integer.MAX_VALUE
+                            : Math.max(0, maxWidth);
             int x = 0;
             int y = 0;
             int rowH = 0;

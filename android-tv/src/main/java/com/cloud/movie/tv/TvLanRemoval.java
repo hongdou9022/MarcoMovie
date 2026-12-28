@@ -17,9 +17,14 @@ final class TvLanRemoval {
         return LanLibrary.publicKey(key);
     }
 
-    interface Current { boolean valid(); }
+    interface Current {
+        boolean valid();
+    }
 
-    static void confirmHistory(MainActivity a, WatchHistory.Entry target, Collection<String> matches,
+    static void confirmHistory(
+            MainActivity a,
+            WatchHistory.Entry target,
+            Collection<String> matches,
             Runnable reload) {
         if (a.privateMode || a.prefs == null) return;
         final SharedPreferences prefs = a.prefs;
@@ -34,53 +39,86 @@ final class TvLanRemoval {
         final Set<String> keys = new HashSet<>();
         for (String key : matches) if (publicKey(key)) keys.add(key);
         keys.add(targetKey);
-        Current current = () -> !a.privateMode && a.current == screen && a.generation == page
-                && a.prefs == prefs && !a.isFinishing() && !a.isDestroyed()
-                && account == CloudTvTvStation.of(a).generation() && epoch == WatchHistory.restoreEpoch();
+        Current current =
+                () ->
+                        !a.privateMode
+                                && a.current == screen
+                                && a.generation == page
+                                && a.prefs == prefs
+                                && !a.isFinishing()
+                                && !a.isDestroyed()
+                                && account == CloudTvTvStation.of(a).generation()
+                                && epoch == WatchHistory.restoreEpoch();
         new AppDialog.Builder(a)
                 .setTitle("移除观看记录？")
-                .setMessage("移除本机这组记录中的 " + keys.size()
-                        + " 条普通来源记录。下次局域网同步也会移除这些记录，不影响网站账号。")
+                .setMessage("移除本机这组记录中的 " + keys.size() + " 条普通来源记录。下次局域网同步也会移除这些记录，不影响网站账号。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("移除", (d, n) -> WatchHistory.STORAGE_EXECUTOR.execute(() -> {
-                    if (!current.valid()) return;
-                    try {
-                        SharedPreferences raw = a.getSharedPreferences(Prefs.FILE, 0);
-                        synchronized (WatchHistory.PERSISTENCE_LOCK) {
-                            synchronized (raw) {
-                                if (!current.valid()) return;
-                                if (!shown.equals(prefs.getString(Prefs.WATCH_HISTORY, "[]"))
-                                        || WatchHistory.isCorrupted()
-                                        || raw.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
-                                    throw new IOException();
-                                }
-                                boolean unchanged = false;
-                                for (WatchHistory.Entry entry : WatchHistory.read(shown)) {
-                                    if (targetKey.equals(entry.key()) && entry.updated == updated
-                                            && entry.position == position) unchanged = true;
-                                }
-                                if (!unchanged) throw new IOException();
-                                delete(raw, false, keys, System.currentTimeMillis(), current);
-                            }
-                        }
-                    } catch (Exception failed) {
-                        a.ui.post(() -> {
-                            if (current.valid()) a.toast("记录已变化或未能保存，请刷新后重试");
-                        });
-                        return;
-                    }
-                    a.ui.post(() -> {
-                        if (!current.valid()) return;
-                        a.invalidateWatchHistoryCache();
-                        if (reload != null) reload.run();
-                    });
-                })).show();
+                .setPositiveButton(
+                        "移除",
+                        (d, n) ->
+                                WatchHistory.STORAGE_EXECUTOR.execute(
+                                        () -> {
+                                            if (!current.valid()) return;
+                                            try {
+                                                SharedPreferences raw =
+                                                        a.getSharedPreferences(Prefs.FILE, 0);
+                                                synchronized (WatchHistory.PERSISTENCE_LOCK) {
+                                                    synchronized (raw) {
+                                                        if (!current.valid()) return;
+                                                        if (!shown.equals(
+                                                                        prefs.getString(
+                                                                                Prefs.WATCH_HISTORY,
+                                                                                "[]"))
+                                                                || WatchHistory.isCorrupted()
+                                                                || raw.getBoolean(
+                                                                        WatchHistory.CORRUPTED_PREF,
+                                                                        false)) {
+                                                            throw new IOException();
+                                                        }
+                                                        boolean unchanged = false;
+                                                        for (WatchHistory.Entry entry :
+                                                                WatchHistory.read(shown)) {
+                                                            if (targetKey.equals(entry.key())
+                                                                    && entry.updated == updated
+                                                                    && entry.position == position)
+                                                                unchanged = true;
+                                                        }
+                                                        if (!unchanged) throw new IOException();
+                                                        delete(
+                                                                raw,
+                                                                false,
+                                                                keys,
+                                                                System.currentTimeMillis(),
+                                                                current);
+                                                    }
+                                                }
+                                            } catch (Exception failed) {
+                                                a.ui.post(
+                                                        () -> {
+                                                            if (current.valid())
+                                                                a.toast("记录已变化或未能保存，请刷新后重试");
+                                                        });
+                                                return;
+                                            }
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (!current.valid()) return;
+                                                        a.invalidateWatchHistoryCache();
+                                                        if (reload != null) reload.run();
+                                                    });
+                                        }))
+                .show();
     }
 
     // Called under the same raw preferences monitor as the website projection. Keep
     // every unselected JSON object, including foreign accounts and unknown fields.
-    static void delete(SharedPreferences raw, boolean favorite, Collection<String> keys, long now,
-            Current current) throws Exception {
+    static void delete(
+            SharedPreferences raw,
+            boolean favorite,
+            Collection<String> keys,
+            long now,
+            Current current)
+            throws Exception {
         WorkerPreferences.requireWorker();
         if (!Thread.holdsLock(raw) || keys.isEmpty() || !current.valid()) throw new IOException();
         String field = favorite ? Prefs.FAVORITES : Prefs.WATCH_HISTORY;
@@ -118,8 +156,8 @@ final class TvLanRemoval {
             if (!retained.has((favorite ? "fav:" : "hist:") + key)) throw new IOException();
         }
         if (!current.valid()) throw new IOException();
-        if (!WorkerPreferences.persist(raw.edit().putString(field, changed)
-                .putString(Prefs.SYNC_TOMBSTONES, stamps))) {
+        if (!WorkerPreferences.persist(
+                raw.edit().putString(field, changed).putString(Prefs.SYNC_TOMBSTONES, stamps))) {
             // Android may have updated its in-process map even though disk acknowledgement failed.
             SharedPreferences.Editor undo = raw.edit().putString(field, before);
             if (oldMarkers == null) undo.remove(Prefs.SYNC_TOMBSTONES);

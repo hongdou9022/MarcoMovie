@@ -1394,7 +1394,8 @@ public final class MobilePostureLayout {
     /** Computes the adaptive shell & page layout geometry for any Android phone / foldable / tablet ratio. */
     public static AdaptiveShellSpec computeAdaptiveShell(WindowSnapshot snap) {
         Spec base = compute(snap, 0, 0, 0, 0);
-        return computeAdaptiveShellForPosture(base.posture, base.windowWidthDp, base.windowHeightDp);
+        return computeAdaptiveShellForPosture(
+                base.posture, base.windowWidthDp, base.windowHeightDp);
     }
 
     public static AdaptiveShellSpec computeAdaptiveShellForPosture(
@@ -1408,8 +1409,7 @@ public final class MobilePostureLayout {
                     p, w, h, 52, 28, 520, 70, true, true, maxContentDp, 2, 2, 5, 4, 2);
         }
         if (p == Posture.BOOK_VERTICAL_HINGE) {
-            return new AdaptiveShellSpec(
-                    p, w, h, 50, 22, 480, 70, true, true, 920, 2, 2, 4, 3, 2);
+            return new AdaptiveShellSpec(p, w, h, 50, 22, 480, 70, true, true, 920, 2, 2, 4, 3, 2);
         }
         if (p == Posture.NEAR_SQUARE_INNER) {
             boolean wideEnoughForLiveSplit = w >= 660f;
@@ -1485,8 +1485,7 @@ public final class MobilePostureLayout {
                     w >= 500f ? 3 : 2,
                     1);
         }
-        return new AdaptiveShellSpec(
-                p, w, h, 48, 14, 428, 68, false, false, -1, 1, 1, 3, 2, 1);
+        return new AdaptiveShellSpec(p, w, h, 48, 14, 428, 68, false, false, -1, 1, 1, 3, 2, 1);
     }
 
     /** Human-readable Chinese device form-factor profile label for diagnostics & tests. */

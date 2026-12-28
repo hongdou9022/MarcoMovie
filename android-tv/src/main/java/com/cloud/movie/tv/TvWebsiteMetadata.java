@@ -15,6 +15,7 @@ final class TvWebsiteMetadata {
         language = "zh-CN";
         credential = apiProxy = imageProxy = "";
     }
+
     String languageName() {
         return "zh-TW".equals(language) ? "繁體中文" : "en-US".equals(language) ? "English" : "简体中文";
     }
@@ -23,9 +24,11 @@ final class TvWebsiteMetadata {
         if (value == null) return EMPTY;
         return new TvWebsiteMetadata(value);
     }
+
     private TvWebsiteMetadata(JSONObject value) throws Exception {
         revision = value.getLong("revision");
-        if (value.getInt("schemaVersion") != 1 || revision < 0 || value.has("mdblist")) throw invalid();
+        if (value.getInt("schemaVersion") != 1 || revision < 0 || value.has("mdblist"))
+            throw invalid();
         JSONObject service = value.getJSONObject("tmdb");
         String mode = service.getString("mode");
         if (!"enabled".equals(mode)) {
@@ -42,14 +45,26 @@ final class TvWebsiteMetadata {
         apiProxy = endpoint(service.optString("apiProxy", ""), "/3");
         imageProxy = endpoint(service.optString("imageProxy", ""), "/t/p");
     }
+
     private static String endpoint(String raw, String suffix) throws Exception {
         if (raw.isEmpty()) return "";
         URI url;
-        try { url = new URI(raw); } catch (Exception e) { throw invalid(); }
-        if (raw.length() > 1024 || !"https".equals(url.getScheme()) || url.getHost() == null
-                || url.getUserInfo() != null || url.getRawQuery() != null || url.getFragment() != null) throw invalid();
+        try {
+            url = new URI(raw);
+        } catch (Exception e) {
+            throw invalid();
+        }
+        if (raw.length() > 1024
+                || !"https".equals(url.getScheme())
+                || url.getHost() == null
+                || url.getUserInfo() != null
+                || url.getRawQuery() != null
+                || url.getFragment() != null) throw invalid();
         // The TV client appends its own path segments to both service bases.
         return raw.endsWith(suffix) ? raw.substring(0, raw.length() - suffix.length()) : raw;
     }
-    private static IOException invalid() { return new IOException("网站影片资料设置无效"); }
+
+    private static IOException invalid() {
+        return new IOException("网站影片资料设置无效");
+    }
 }

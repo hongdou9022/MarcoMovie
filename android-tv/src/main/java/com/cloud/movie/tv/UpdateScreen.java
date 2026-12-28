@@ -202,7 +202,8 @@ final class UpdateScreen {
         heroMetaSubtitle =
                 a.text(
                         (tv ? "Android TV 端" : "Android 手机端")
-                                + " · " + UpdatePolicy.channelLabel(updates.channel()),
+                                + " · "
+                                + UpdatePolicy.channelLabel(updates.channel()),
                         12.5f,
                         0xff9ca3af);
         heroMetaSubtitle.setPadding(0, a.dp(3), 0, 0);
@@ -470,10 +471,7 @@ final class UpdateScreen {
 
         a.gap(a.body, 14);
         TextView footer =
-                a.text(
-                        "CloudTV 按客户端和设备架构检查更新。安装前会核对包名、版本、文件摘要和开发者签名。",
-                        12f,
-                        MainActivity.MUTED);
+                a.text("CloudTV 按客户端和设备架构检查更新。安装前会核对包名、版本、文件摘要和开发者签名。", 12f, MainActivity.MUTED);
         footer.setPadding(a.dp(6), 0, a.dp(6), a.dp(16));
         footer.setLineSpacing(a.dp(3), 1f);
         a.body.addView(footer, new LinearLayout.LayoutParams(-1, -2));
@@ -1453,9 +1451,10 @@ final class UpdateScreen {
                                     if (error instanceof UpdateManager.PackageStateUnavailable)
                                         updates.message = error.getMessage();
                                     else
-                                        updates.message = updates.ready()
-                                                ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
-                                                : "安装包校验失败，请重新下载";
+                                        updates.message =
+                                                updates.ready()
+                                                        ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
+                                                        : "安装包校验失败，请重新下载";
                                     refresh();
                                     a.notice("保存到本机下载目录失败：" + a.message(error));
                                 });
@@ -1577,8 +1576,10 @@ final class UpdateScreen {
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
-                                    updates.message = error instanceof UpdateManager.PackageStateUnavailable
-                                            ? error.getMessage() : "安装包校验失败，请重新下载";
+                                    updates.message =
+                                            error instanceof UpdateManager.PackageStateUnavailable
+                                                    ? error.getMessage()
+                                                    : "安装包校验失败，请重新下载";
                                     refresh();
                                 });
                     }

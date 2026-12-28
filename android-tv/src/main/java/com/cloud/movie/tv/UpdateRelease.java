@@ -17,13 +17,15 @@ class UpdateRelease {
     private static int integer(JSONObject data, String key) throws Exception {
         Object value = data.get(key);
         if (!(value instanceof Integer || value instanceof Long)
-                || ((Number) value).longValue() < 1 || ((Number) value).longValue() > Integer.MAX_VALUE)
+                || ((Number) value).longValue() < 1
+                || ((Number) value).longValue() > Integer.MAX_VALUE)
             throw new IOException("Invalid update field: " + key);
         return ((Number) value).intValue();
     }
 
     UpdateRelease(JSONObject data, String channel, boolean mobile, String abi) throws Exception {
-        if (integer(data, "schema") != 2 || !UpdatePolicy.platform(mobile).equals(data.getString("platform"))
+        if (integer(data, "schema") != 2
+                || !UpdatePolicy.platform(mobile).equals(data.getString("platform"))
                 || !channel.equals(data.getString("channel")))
             throw new IOException("更新信息与当前版本或渠道不匹配");
         this.abi = abi;
@@ -40,6 +42,6 @@ class UpdateRelease {
         if (!UpdatePolicy.artifact(version, mobile, abi).equals(url))
             throw new IOException("安装包不匹配当前设备架构");
         UpdatePolicy.validate(code, version, minSdk, size, sha, url, preview, channel, mobile);
-        downloads = new String[] { url };
+        downloads = new String[] {url};
     }
 }

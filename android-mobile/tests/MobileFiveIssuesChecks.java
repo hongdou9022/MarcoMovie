@@ -46,8 +46,7 @@ public final class MobileFiveIssuesChecks {
     }
 
     private static String readSource(File dir, String name) throws Exception {
-        return new String(
-                Files.readAllBytes(new File(dir, name).toPath()), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(new File(dir, name).toPath()), StandardCharsets.UTF_8);
     }
 
     private static Cms.Site makeSite(String key, String name, String api) {
@@ -226,19 +225,10 @@ public final class MobileFiveIssuesChecks {
                         "斗鱼 | 直播",
                         "直播");
         Cms.Video acfunEssay =
-                makeVideo(
-                        "a1",
-                        "沙丘 3 那个男人打赢了所有战争，终于成为宇宙皇帝",
-                        "",
-                        "",
-                        "A站 | 4K(JX)",
-                        "1未知视频");
-        Cms.Video kuwoSong =
-                makeVideo("k1", "天下潮", "超清MV", "", "酷我 | MV(JX)", "超清MV");
-        Cms.Video realConan =
-                makeVideo("c1", "名侦探柯南", "更新至1150集", "动漫", "极速线路", "第01集");
-        Cms.Video realDune2 =
-                makeVideo("d2", "沙丘Ⅱ", "4K", "科幻", "极速线路", "正片");
+                makeVideo("a1", "沙丘 3 那个男人打赢了所有战争，终于成为宇宙皇帝", "", "", "A站 | 4K(JX)", "1未知视频");
+        Cms.Video kuwoSong = makeVideo("k1", "天下潮", "超清MV", "", "酷我 | MV(JX)", "超清MV");
+        Cms.Video realConan = makeVideo("c1", "名侦探柯南", "更新至1150集", "动漫", "极速线路", "第01集");
+        Cms.Video realDune2 = makeVideo("d2", "沙丘Ⅱ", "4K", "科幻", "极速线路", "正片");
         check(
                 MobileDetailRoutePicker.computeDetailMatchScore("复仇者联盟5", douyuRoom, "斗鱼直播") == 0
                         && MobileDetailRoutePicker.computeDetailMatchScore(
@@ -280,9 +270,7 @@ public final class MobileFiveIssuesChecks {
                 "幻视任务"
                                 .equals(
                                         MobileDetailScreen.resolveDetailDisplayTitle(
-                                                "幻视任务",
-                                                "2026最新漫威科幻剧《幻视任务》1-2集 半机械化的视觉奇观",
-                                                true))
+                                                "幻视任务", "2026最新漫威科幻剧《幻视任务》1-2集 半机械化的视觉奇观", true))
                         && "沙丘2"
                                 .equals(
                                         MobileDetailScreen.resolveDetailDisplayTitle(
@@ -323,7 +311,8 @@ public final class MobileFiveIssuesChecks {
                                                 Cms.PLACEHOLDER_TITLE, "漫长的季节", false)),
                 "#3D: resolveDetailDisplayTitle protects long/clean titles from short unrelated/junk vod_name and cleans noisy listings on route switch");
 
-        // Adversarial #3E: bidirectional sequels, year-suffixes, subtitle drops, legit titles with trigger words
+        // Adversarial #3E: bidirectional sequels, year-suffixes, subtitle drops, legit titles with
+        // trigger words
         check(
                 MobileDetailRoutePicker.computeDetailMatchScore(
                                         "沙丘", makeVideo("s1", "沙丘2", "4K", "科幻", "线路1", "正片"), "极速")
@@ -362,10 +351,14 @@ public final class MobileFiveIssuesChecks {
                                         "沙丘", makeVideo("s8", "沙", "4K", "电影", "线路1", "正片"), "极速")
                                 == 0
                         && MobileDetailRoutePicker.computeDetailMatchScore(
-                                        "繁花", makeVideo("s9", "花繁叶茂", "全30集", "剧情", "线路1", "第01集"), "极速")
+                                        "繁花",
+                                        makeVideo("s9", "花繁叶茂", "全30集", "剧情", "线路1", "第01集"),
+                                        "极速")
                                 == 0
                         && MobileDetailRoutePicker.computeDetailMatchScore(
-                                        "人在囧途", makeVideo("s10", "囧途人生", "HD", "喜剧", "线路1", "正片"), "极速")
+                                        "人在囧途",
+                                        makeVideo("s10", "囧途人生", "HD", "喜剧", "线路1", "正片"),
+                                        "极速")
                                 == 0
                         && MobileDetailRoutePicker.computeDetailMatchScore(
                                         "请回答 1988",
@@ -450,7 +443,8 @@ public final class MobileFiveIssuesChecks {
                                 "夸克"),
                 "#3F: Legitimate films containing trigger words/punctuation/Mad Max/multi-ep remarks pass while livestream rooms stay blocked");
 
-        // Adversarial #3G: year-tagged CMS route switching, year-titled works + release years, franchise-gated colon subtitles
+        // Adversarial #3G: year-tagged CMS route switching, year-titled works + release years,
+        // franchise-gated colon subtitles
         check(
                 MobileDetailRoutePicker.computeDetailMatchScore(
                                         "庆余年 2024",
@@ -474,7 +468,8 @@ public final class MobileFiveIssuesChecks {
                                 == 100
                         && MobileDetailRoutePicker.computeDetailMatchScore(
                                         "请回答 1988",
-                                        makeVideo("y5", "请回答1988 2015", "全20集", "剧情", "线路1", "第01集"),
+                                        makeVideo(
+                                                "y5", "请回答1988 2015", "全20集", "剧情", "线路1", "第01集"),
                                         "极速")
                                 == 100
                         && MobileDetailRoutePicker.computeDetailMatchScore(
@@ -577,7 +572,8 @@ public final class MobileFiveIssuesChecks {
                                         false, true, 1L, 0L, false, false)
                                 == MpvPlayer.VideoFreezeWatchdog.ACTION_NONE,
                 "#4D: VideoFreezeWatchdog never false-triggers on audio-only streams");
-        // Adversarial #4D2: framedrop=vo (60fps -> 30fps) & backgrounded/occluded surface NEVER false-trigger
+        // Adversarial #4D2: framedrop=vo (60fps -> 30fps) & backgrounded/occluded surface NEVER
+        // false-trigger
         MpvPlayer.VideoFreezeWatchdog wdFramedrop = new MpvPlayer.VideoFreezeWatchdog();
         boolean framedropOk = true;
         for (int i = 0; i < 6; i++) {
@@ -617,12 +613,23 @@ public final class MobileFiveIssuesChecks {
                         && MpvPlayer.isStillImageTrackCodec("png")
                         && !MpvPlayer.isStillImageTrackCodec("hevc"),
                 "#4D2: VideoFreezeWatchdog stays silent under framedrop=vo 30fps rendering, occluded surface, and album-art codecs");
-        // Auto-switch disabled still allows in-place MPV freeze recovery on errorWhat == -2 without double-downgrade
+        // Auto-switch disabled still allows in-place MPV freeze recovery on errorWhat == -2 without
+        // double-downgrade
         JSONObject freezeMedia = new JSONObject();
         PlaybackController.FullscreenFallbackAction mpvFreezeAct =
                 PlaybackController.decideFullscreenKernelFallback(
-                        true, -2, 0, PlaybackController.ENGINE_MPV, freezeMedia, false, 2,
-                        1_500_000, 1_500_000, 0, false, true);
+                        true,
+                        -2,
+                        0,
+                        PlaybackController.ENGINE_MPV,
+                        freezeMedia,
+                        false,
+                        2,
+                        1_500_000,
+                        1_500_000,
+                        0,
+                        false,
+                        true);
         check(
                 mpvFreezeAct.action == PlaybackController.FullscreenFallbackAction.ACTION_HW_RETRY
                         && mpvFreezeAct.resumeAtMs == 1_500_000
@@ -664,7 +671,8 @@ public final class MobileFiveIssuesChecks {
                                         390f, 16, 218, 12, 3)
                                 == 218,
                 "#5A: Phone viewport keeps HorizontalScrollView base widths untouched");
-        // 11" landscape tablet (1140dp, padH=28): 6 mood capsules AND 3 studio cards stretch to fill
+        // 11" landscape tablet (1140dp, padH=28): 6 mood capsules AND 3 studio cards stretch to
+        // fill
         check(
                 MobileLargeScreenPolicy.shouldStretchCuratedShelfToFill(1140f, 28, 140, 10, 6)
                         && MobileLargeScreenPolicy.resolveAdaptiveShelfCardWidthDp(
@@ -676,7 +684,8 @@ public final class MobileFiveIssuesChecks {
                                         1140f, 28, 268, 12, 3)
                                 >= 350,
                 "#5B: 11-inch landscape tablet stretches 6 mood capsules and 3 studio cards evenly to fill full width");
-        // 13-14" large tablet (1360dp): 4 mosaic cards stretch; sparse 1-2 editorial cards do NOT mega-stretch; fontScale scales capsule min width
+        // 13-14" large tablet (1360dp): 4 mosaic cards stretch; sparse 1-2 editorial cards do NOT
+        // mega-stretch; fontScale scales capsule min width
         int capsule10 = MobileLargeScreenPolicy.curatedMoodCapsuleMinWidthDp(1.0f);
         int capsule13 = MobileLargeScreenPolicy.curatedMoodCapsuleMinWidthDp(1.3f);
         String curatedSrc = readSource(srcDir, "MobileCuratedSection.java");
@@ -731,7 +740,8 @@ public final class MobileFiveIssuesChecks {
                                             new File[] {sysFonts, prodFonts}, new String[0])
                                     == null,
                     "#6B: findBestSystemCjkFont rejects Latin-only Roboto and AOSP CarroisGothicSC-Regular.ttf");
-            // OEM CJK font (>=1MB) in /product/fonts is matched dynamically and gets proper sub-font family
+            // OEM CJK font (>=1MB) in /product/fonts is matched dynamically and gets proper
+            // sub-font family
             byte[] oneMbMockFont = new byte[1024 * 1024 + 64];
             File oemFont = new File(prodFonts, "HarmonyOS_Sans_SC_Regular.ttf");
             Files.write(oemFont.toPath(), oneMbMockFont);
@@ -754,8 +764,7 @@ public final class MobileFiveIssuesChecks {
             check(
                     foundNoto != null
                             && notoCjk.getName().equals(foundNoto.getName())
-                            && "Noto Sans CJK SC"
-                                    .equals(MpvPlayer.resolveSubFontFamily(foundNoto)),
+                            && "Noto Sans CJK SC".equals(MpvPlayer.resolveSubFontFamily(foundNoto)),
                     "#6B: findBestSystemCjkFont skips emoji fonts and prioritizes NotoSansCJK-Regular.ttc");
         } finally {
             deleteRecursively(fontTmpRoot);
@@ -814,10 +823,16 @@ public final class MobileFiveIssuesChecks {
         ep.url = "https://example.invalid/ep1.m3u8";
         boolean persisted1 =
                 SourceController.persistExternalSubtitleToEpisode(
-                        ep, "file:///cache/local_subtitles/sub_abc.srt", "中文字幕.srt", "application/x-subrip");
+                        ep,
+                        "file:///cache/local_subtitles/sub_abc.srt",
+                        "中文字幕.srt",
+                        "application/x-subrip");
         boolean persistedDup =
                 SourceController.persistExternalSubtitleToEpisode(
-                        ep, "file:///cache/local_subtitles/sub_abc.srt", "中文字幕.srt", "application/x-subrip");
+                        ep,
+                        "file:///cache/local_subtitles/sub_abc.srt",
+                        "中文字幕.srt",
+                        "application/x-subrip");
         JSONArray epSubs = ep.media != null ? ep.media.optJSONArray("subtitles") : null;
         check(
                 persisted1
@@ -829,7 +844,8 @@ public final class MobileFiveIssuesChecks {
                         && "中文字幕.srt".equals(epSubs.optJSONObject(0).optString("name")),
                 "#6E: SourceController.persistExternalSubtitleToEpisode persists deduplicated external subtitle into episode.media");
 
-        // MediaOptions.episode merges persisted marco_ext_sub_* even when source returns its own subs
+        // MediaOptions.episode merges persisted marco_ext_sub_* even when source returns its own
+        // subs
         Cms.Episode resolvedWithSourceSubs =
                 MediaOptions.episode(
                         normalVod,
@@ -868,7 +884,8 @@ public final class MobileFiveIssuesChecks {
         String moviePlayerSrc = readSource(srcDir, "MoviePlayer.java");
         int playerPageIdx = pbCtrlSrc.indexOf("static void playerPage(");
         int swapIdx = pbCtrlSrc.indexOf("static boolean swapFullscreenPlayerInPlace(");
-        int cancelSubtitleIdx = pbCtrlSrc.indexOf("OnlineSubtitleDanmakuService.cancelPendingSelection()", swapIdx);
+        int cancelSubtitleIdx =
+                pbCtrlSrc.indexOf("OnlineSubtitleDanmakuService.cancelPendingSelection()", swapIdx);
         check(
                 onlineSubSrc.contains("stageOnlineSubtitleBytes(")
                         && onlineSubSrc.contains("persistExternalSubtitleToActiveEpisode(")
@@ -881,7 +898,10 @@ public final class MobileFiveIssuesChecks {
                         && moviePlayerSrc.contains("new PendingSubtitleMount(persistedUserSubId")
                         && swapIdx > playerPageIdx
                         && cancelSubtitleIdx > swapIdx
-                        && pbCtrlSrc.indexOf("a.playbackControls.subtitle.setCues(Collections.emptyList())", cancelSubtitleIdx) > cancelSubtitleIdx,
+                        && pbCtrlSrc.indexOf(
+                                        "a.playbackControls.subtitle.setCues(Collections.emptyList())",
+                                        cancelSubtitleIdx)
+                                > cancelSubtitleIdx,
                 "#6F: Staging, 6MB throw, persistence, Media3 pendingSubtitleMount override, inline clearance, cue replay & NPE-safe swap-in-place clear all verified");
 
         System.out.println(

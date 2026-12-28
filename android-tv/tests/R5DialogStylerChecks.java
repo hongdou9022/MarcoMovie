@@ -957,10 +957,14 @@ public final class R5DialogStylerChecks {
                 "R5.3d TvSeriesScrapeDialog wraps all 3 EditTexts & toggles in-place without closing");
         // Website actions now share the guarded history dialog. Keep checking the
         // full handoff without requiring a second, obsolete sync entry point.
-        String historySrc = new String(Files.readAllBytes(tvSrc.resolve("TvHistorySettings.java")),
-                StandardCharsets.UTF_8);
-        String librarySrc = new String(Files.readAllBytes(tvSrc.resolve("ViewingLibrary.java")),
-                java.nio.charset.StandardCharsets.UTF_8);
+        String historySrc =
+                new String(
+                        Files.readAllBytes(tvSrc.resolve("TvHistorySettings.java")),
+                        StandardCharsets.UTF_8);
+        String librarySrc =
+                new String(
+                        Files.readAllBytes(tvSrc.resolve("ViewingLibrary.java")),
+                        java.nio.charset.StandardCharsets.UTF_8);
         check(
                 cloudSrc.contains("if (a.privateMode)")
                         && cloudSrc.contains("ViewingLibrary.show(a, onUpdated);")
@@ -1440,11 +1444,20 @@ public final class R5DialogStylerChecks {
         site.key = "fixture-current";
         site.api = "https://fixture.invalid/catalog";
         site.type = 1;
-        boolean rejected=false;try{SourceController.engine(a,site);}catch(java.io.IOException notPublished){rejected=true;}
+        boolean rejected = false;
+        try {
+            SourceController.engine(a, site);
+        } catch (java.io.IOException notPublished) {
+            rejected = true;
+        }
         check(rejected, "an unpublished manual URL cannot create an engine");
-        // Exercise the original idle/current/reload checks with a supported personal account provider.
+        // Exercise the original idle/current/reload checks with a supported personal account
+        // provider.
         Context.setTestStore(AlistAccounts.PREFS_FILE, memoryPreferences());
-        AlistAccounts.save(a,new AlistEngine.MountConfig("fixture","Local QA","https://fixture.invalid","/","","","",""));
+        AlistAccounts.save(
+                a,
+                new AlistEngine.MountConfig(
+                        "fixture", "Local QA", "https://fixture.invalid", "/", "", "", "", ""));
         site.api = "alist://mount/fixture";
         SourceEngine original = new AlistEngine(a, site);
         a.engines.put(site.key, original);
@@ -1578,9 +1591,12 @@ public final class R5DialogStylerChecks {
             validation.stop(0);
         }
         String replacement = "https://example.invalid/replaced";
-        check(!TvLiveSourceManager.editIfUnchanged(a.prefs,saved,1,"新名称",replacement)
-                && !TvLiveSourceManager.editIfUnchanged(a.prefs,saved,1,"旧名称",replacement)
-                && before.equals(a.prefs.getAll()), "CT-09: valid and stale manual replacements are both inert");
+        check(
+                !TvLiveSourceManager.editIfUnchanged(a.prefs, saved, 1, "新名称", replacement)
+                        && !TvLiveSourceManager.editIfUnchanged(
+                                a.prefs, saved, 1, "旧名称", replacement)
+                        && before.equals(a.prefs.getAll()),
+                "CT-09: valid and stale manual replacements are both inert");
         saved = TvLiveSourceManager.custom(a.prefs);
         android.content.SharedPreferences localPrefs = memoryPreferences();
         localPrefs
@@ -1591,9 +1607,11 @@ public final class R5DialogStylerChecks {
         List<LiveQualityPolicy.CustomLiveSource> local = TvLiveSourceManager.custom(localPrefs);
         check(
                 !TvLiveSourceManager.editIfUnchanged(localPrefs, local, 0, "新名称", replacement)
-                        && !TvLiveSourceManager.editIfUnchanged(localPrefs,local,0,"新名称",local.get(0).url)
-                        && local.get(0).url.equals(localPrefs.getString(Prefs.LIVE_URL,""))
-                        && "local".equals(localPrefs.getString(Prefs.LIVE_NAME,"")), "CT-09: historical local source is preserved and not editable");
+                        && !TvLiveSourceManager.editIfUnchanged(
+                                localPrefs, local, 0, "新名称", local.get(0).url)
+                        && local.get(0).url.equals(localPrefs.getString(Prefs.LIVE_URL, ""))
+                        && "local".equals(localPrefs.getString(Prefs.LIVE_NAME, "")),
+                "CT-09: historical local source is preserved and not editable");
         TvV17LiveScreen screen = new TvV17LiveScreen(a);
         setField(screen, "sources", LiveController.sourcesFor(a));
         Method pickerMethod = TvV17LiveScreen.class.getDeclaredMethod("chooseSource");
@@ -1614,15 +1632,19 @@ public final class R5DialogStylerChecks {
                                 != null,
                 "Subscription switcher opens from the live picker");
         a.appDialog.getButton(-2).performClick();
-        TvLiveSourceManager.show(a,saved);
-        check(a.appDialog==null || a.appDialog==picker || !a.appDialog.isShowing(), "No legacy screen can open the manual manager");
+        TvLiveSourceManager.show(a, saved);
+        check(
+                a.appDialog == null || a.appDialog == picker || !a.appDialog.isShowing(),
+                "No legacy screen can open the manual manager");
         picker.dismiss();
-        check(!TvLiveSourceManager.removeIfUnchanged(a.prefs,saved,0)
-            && !TvLiveSourceManager.removeIfUnchanged(a.prefs,saved,2)
-            && !TvLiveSourceManager.removeIfUnchanged(a.prefs,saved.subList(1,2),1)
-            && before.equals(a.prefs.getAll()) && LiveController.rawSourcesFor(a).size()==3
-            && "[1]".equals(a.prefs.getString(Prefs.LIVE_FAVORITE_CHANNELS,"")),
-            "All remove/clear callbacks preserve historical bytes, favorites, and exclusively active published feeds");
+        check(
+                !TvLiveSourceManager.removeIfUnchanged(a.prefs, saved, 0)
+                        && !TvLiveSourceManager.removeIfUnchanged(a.prefs, saved, 2)
+                        && !TvLiveSourceManager.removeIfUnchanged(a.prefs, saved.subList(1, 2), 1)
+                        && before.equals(a.prefs.getAll())
+                        && LiveController.rawSourcesFor(a).size() == 3
+                        && "[1]".equals(a.prefs.getString(Prefs.LIVE_FAVORITE_CHANNELS, "")),
+                "All remove/clear callbacks preserve historical bytes, favorites, and exclusively active published feeds");
         check(
                 TvLiveGuideLayout.safeName("https://example.invalid/?k=1", "直播源").equals("直播源")
                         && TvLiveGuideLayout.safeName("operator@example.invalid", "直播源")
@@ -1928,25 +1950,32 @@ public final class R5DialogStylerChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        check(PluginDialogStyler.compactAlertActionWidth(600, 3, 8, 108) == 108,
+        check(
+                PluginDialogStyler.compactAlertActionWidth(600, 3, 8, 108) == 108,
                 "Three short source action buttons retain compact equal widths");
-        check(PluginDialogStyler.compactAlertActionWidth(320, 3, 8, 108) == 0,
+        check(
+                PluginDialogStyler.compactAlertActionWidth(320, 3, 8, 108) == 0,
                 "A narrow three-action source dialog stacks all buttons");
 
-        check(PluginDialogStyler.preserveSourcePopup(
+        check(
+                PluginDialogStyler.preserveSourcePopup(
                         "android.widget.PopupWindow$PopupDecorView", 260, 190),
                 "Compact subscription menu keeps its geometry and anchor");
-        check(PluginDialogStyler.preserveSourcePopup(
+        check(
+                PluginDialogStyler.preserveSourcePopup(
                         "android.widget.PopupWindow$PopupDecorView", -2, -2),
                 "Wrap-content subscription popup keeps its native bounds");
-        check(!PluginDialogStyler.preserveSourcePopup(
-                        "android.widget.PopupWindow$PopupDecorView", -1, -1)
+        check(
+                !PluginDialogStyler.preserveSourcePopup(
+                                "android.widget.PopupWindow$PopupDecorView", -1, -1)
                         && !PluginDialogStyler.preserveSourcePopup("DecorView", 260, 190),
                 "Full window and standard dialog still get TV adaptation");
-        check(!PluginDialogStyler.mayCompactQr(false, false, true, false)
+        check(
+                !PluginDialogStyler.mayCompactQr(false, false, true, false)
                         && !PluginDialogStyler.mayCompactQr(true, true, true, true),
                 "Decorative images and mixed QR forms are not compacted");
-        check(PluginDialogStyler.mayCompactQr(true, false, true, false)
+        check(
+                PluginDialogStyler.mayCompactQr(true, false, true, false)
                         && PluginDialogStyler.mayCompactQr(false, true, true, false),
                 "Explicit standalone scans and armed image-only logins still work");
 

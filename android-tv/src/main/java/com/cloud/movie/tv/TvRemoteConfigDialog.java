@@ -37,7 +37,10 @@ final class TvRemoteConfigDialog {
     private TvRemoteConfigDialog() {}
 
     static void show(final MainActivity a, final Runnable onDone) {
-        if(TvWebsiteSources.websiteOnly()){TvWebsiteSources.account(a);return;}
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(a);
+            return;
+        }
         if (a == null || a.isFinishing()) return;
         final String ip;
         try {
@@ -1162,6 +1165,5 @@ final class TvRemoteConfigDialog {
                 ed.putInt(prefKey, v);
             }
         }
-
     }
 }

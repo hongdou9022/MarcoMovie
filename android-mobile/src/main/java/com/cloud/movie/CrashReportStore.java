@@ -428,7 +428,8 @@ final class CrashReportStore {
                     String line;
                     while ((line = br.readLine()) != null) {
                         if (line.startsWith("Max open files")) {
-                            String[] parts = line.substring("Max open files".length()).trim().split("\\s+");
+                            String[] parts =
+                                    line.substring("Max open files".length()).trim().split("\\s+");
                             if (parts.length >= 2) {
                                 fdLimit = parts[0] + "/" + parts[1];
                             } else if (parts.length == 1) {
@@ -1161,7 +1162,9 @@ final class CrashReportStore {
         if (p.contains("dmabuf") || p.startsWith("/memfd:") || p.startsWith("/dev/ashmem")) {
             return "memfd/dmabuf";
         }
-        if (p.startsWith("/dev/binder") || p.startsWith("/dev/hwbinder") || p.startsWith("/dev/vndbinder")) {
+        if (p.startsWith("/dev/binder")
+                || p.startsWith("/dev/hwbinder")
+                || p.startsWith("/dev/vndbinder")) {
             return "binder";
         }
         if (p.startsWith("/dev/")) return "dev";
@@ -1174,14 +1177,18 @@ final class CrashReportStore {
                 || p.endsWith(".art")) {
             return "code/dex";
         }
-        if (p.endsWith(".db") || p.endsWith(".db-wal") || p.endsWith(".db-shm") || p.contains("sqlite")) {
+        if (p.endsWith(".db")
+                || p.endsWith(".db-wal")
+                || p.endsWith(".db-shm")
+                || p.contains("sqlite")) {
             return "sqlite";
         }
         if (o.contains("unique_fd") || o.contains("fdsan")) return "owned_fd";
         return "file";
     }
 
-    private static String formatTopFdCategories(java.util.Map<String, Integer> counts, int maxItems) {
+    private static String formatTopFdCategories(
+            java.util.Map<String, Integer> counts, int maxItems) {
         java.util.List<java.util.Map.Entry<String, Integer>> list =
                 new ArrayList<>(counts.entrySet());
         java.util.Collections.sort(

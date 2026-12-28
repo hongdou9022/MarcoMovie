@@ -453,8 +453,11 @@ final class TvSeriesScraper {
         boolean plainHan = TvTitleNormalizer.Chars.plainHan(raw, false);
         String s = raw;
         if (!plainHan) {
-            s = WorkTitlePatterns.CONTROLS.matcher(normalizeSequelNumerals(raw))
-                    .replaceAll(" ").trim();
+            s =
+                    WorkTitlePatterns.CONTROLS
+                            .matcher(normalizeSequelNumerals(raw))
+                            .replaceAll(" ")
+                            .trim();
         }
         s = TITLE_NOISE_TAGS.matcher(s).replaceAll(" ");
         // All technical tokens require at least one non-Han character (including digits).
@@ -464,7 +467,8 @@ final class TvSeriesScraper {
         }
         // Both runs of dots/underscores and whitespace become a single space.
         String withoutTech = TECH_NOISE_PATTERN.matcher(s).replaceAll(" ");
-        String techTrimmed = WorkTitlePatterns.SEPARATORS.matcher(withoutTech).replaceAll(" ").trim();
+        String techTrimmed =
+                WorkTitlePatterns.SEPARATORS.matcher(withoutTech).replaceAll(" ").trim();
         if (!techTrimmed.isEmpty()) s = techTrimmed;
 
         // Only strip delimited release years (e.g. "三体 2023" / "三体.2023") while preserving
@@ -472,7 +476,8 @@ final class TvSeriesScraper {
         if (s.contains("19") || s.contains("20")) {
             String withoutYear = DELIMITED_YEAR_PATTERN.matcher(s).replaceAll(" ");
             if (!withoutYear.equals(s)) {
-                String trimmed = WorkTitlePatterns.SPACES.matcher(withoutYear).replaceAll(" ").trim();
+                String trimmed =
+                        WorkTitlePatterns.SPACES.matcher(withoutYear).replaceAll(" ").trim();
                 if (!trimmed.isEmpty()) s = trimmed;
             }
         }
@@ -2367,7 +2372,8 @@ final class TvSeriesScraper {
         String clean = cleanWorkTitle(rawTitle);
         if (!clean.isEmpty()) out.add(clean);
         String noSeason =
-                WorkTitlePatterns.SPACES.matcher(SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" "))
+                WorkTitlePatterns.SPACES
+                        .matcher(SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" "))
                         .replaceAll(" ")
                         .trim();
         if (!noSeason.isEmpty()) out.add(noSeason);

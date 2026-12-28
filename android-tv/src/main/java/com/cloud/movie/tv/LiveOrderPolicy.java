@@ -9,8 +9,11 @@ final class LiveOrderPolicy {
 
     static int moveAdjacent(List<?> rows, int current, int direction) {
         int next = current + direction;
-        if ((direction != -1 && direction != 1) || current < 0 || current >= rows.size()
-                || next < 0 || next >= rows.size()) return -1;
+        if ((direction != -1 && direction != 1)
+                || current < 0
+                || current >= rows.size()
+                || next < 0
+                || next >= rows.size()) return -1;
         Collections.swap(rows, current, next);
         return next;
     }

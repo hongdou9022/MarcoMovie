@@ -48,8 +48,10 @@ final class TvUidTraffic {
         }
 
         private void accept(long rx, long now, Result fallback) {
-            long rate = rx >= 0L && bytes >= 0L && timeMs > 0L
-                    ? NetworkSpeedMonitor.computeRateBytesPerSec(rx - bytes, now - timeMs) : -1L;
+            long rate =
+                    rx >= 0L && bytes >= 0L && timeMs > 0L
+                            ? NetworkSpeedMonitor.computeRateBytesPerSec(rx - bytes, now - timeMs)
+                            : -1L;
             bytes = rx;
             timeMs = now;
             if (fallback != null) fallback.onRate(rate);
@@ -64,14 +66,16 @@ final class TvUidTraffic {
         WeakReference<TvUidTraffic> owner = new WeakReference<>(this);
         Handler main = ui;
         try {
-            worker.execute(() -> {
-                long rx = readUidRxBytesSafe();
-                long now = SystemClock.elapsedRealtime();
-                main.post(() -> {
-                    TvUidTraffic traffic = owner.get();
-                    if (traffic != null) traffic.complete(rx, now);
-                });
-            });
+            worker.execute(
+                    () -> {
+                        long rx = readUidRxBytesSafe();
+                        long now = SystemClock.elapsedRealtime();
+                        main.post(
+                                () -> {
+                                    TvUidTraffic traffic = owner.get();
+                                    if (traffic != null) traffic.complete(rx, now);
+                                });
+                    });
         } catch (RejectedExecutionException closed) {
             complete(-1L, SystemClock.elapsedRealtime());
         }

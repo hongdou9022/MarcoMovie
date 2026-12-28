@@ -83,17 +83,25 @@ public final class TvHistoryCacheAndSpeedChecks {
         other.tmdbKey = other.doubanId = other.mediaYear = "";
         WatchHistory.PendingMigration pending =
                 new WatchHistory.PendingMigration(old.key(), other.site, old.id);
-        check(!pending.matchesSavedBookmark(other), "managed alternate cannot arm a destructive move");
+        check(
+                !pending.matchesSavedBookmark(other),
+                "managed alternate cannot arm a destructive move");
         String before = WatchHistory.upsert("[]", old);
-        java.util.List<WatchHistory.Entry> rows = WatchHistory.read(
-                WatchHistory.upsertAndMigrate(before, other, old.key()));
-        check(rows.size() == 2 && rows.get(0).site.equals(other.site)
-                        && rows.get(0).tmdbKey.isEmpty() && rows.get(0).doubanId.isEmpty()
+        java.util.List<WatchHistory.Entry> rows =
+                WatchHistory.read(WatchHistory.upsertAndMigrate(before, other, old.key()));
+        check(
+                rows.size() == 2
+                        && rows.get(0).site.equals(other.site)
+                        && rows.get(0).tmdbKey.isEmpty()
+                        && rows.get(0).doubanId.isEmpty()
                         && rows.get(0).mediaYear.isEmpty()
-                        && rows.get(1).key().equals(old.key()) && rows.get(1).tmdbKey.equals("movie:101"),
+                        && rows.get(1).key().equals(old.key())
+                        && rows.get(1).tmdbKey.equals("movie:101"),
                 "alias id 42 collision retains original row without inheriting another film's IDs");
-        check(new WatchHistory.PendingMigration("ordinary\n42", "other", old.id)
-                        .matchesTarget("other", old.id), "ordinary unscoped migration remains available");
+        check(
+                new WatchHistory.PendingMigration("ordinary\n42", "other", old.id)
+                        .matchesTarget("other", old.id),
+                "ordinary unscoped migration remains available");
 
         Cms.Video detail = new Cms.Video();
         detail.title = old.title;
@@ -109,10 +117,13 @@ public final class TvHistoryCacheAndSpeedChecks {
         ep.name = old.episode;
         ep.url = "https://media.invalid/film";
         HistoryResumeMatcher.EpisodeMatch hit = WatchHistory.alternateResumeMatch(old, detail);
-        check(hit != null && hit.episode == ep && old.resume() == 120000,
+        check(
+                hit != null && hit.episode == ep && old.resume() == 120000,
                 "same film on a promoted duplicate resumes at its original position");
         detail.title = other.title;
-        check(WatchHistory.alternateResumeMatch(old, detail) == null, "different title with reused ID");
+        check(
+                WatchHistory.alternateResumeMatch(old, detail) == null,
+                "different title with reused ID");
         detail.title = old.title;
         detail.year = "2025";
         check(WatchHistory.alternateResumeMatch(old, detail) == null, "remake year conflict");
@@ -125,7 +136,9 @@ public final class TvHistoryCacheAndSpeedChecks {
         detail.doubanId = old.doubanId;
         detail.tmdbMovieId = "";
         detail.tmdbSeriesId = "101";
-        check(WatchHistory.alternateResumeMatch(old, detail) == null, "same TMDB number in a different namespace");
+        check(
+                WatchHistory.alternateResumeMatch(old, detail) == null,
+                "same TMDB number in a different namespace");
         old.tmdbKey = "tv:101";
         old.episode = "S02E03";
         ep.name = "S02E03";
@@ -137,7 +150,9 @@ public final class TvHistoryCacheAndSpeedChecks {
         old.episode = ep.name = "第3集";
         old.line = "第二季";
         line.name = "第一季";
-        check(WatchHistory.alternateResumeMatch(old, detail) == null, "season in line name is significant");
+        check(
+                WatchHistory.alternateResumeMatch(old, detail) == null,
+                "season in line name is significant");
         line.name = "第二季";
         check(WatchHistory.alternateResumeMatch(old, detail) != null, "same explicit line season");
     }
@@ -157,10 +172,12 @@ public final class TvHistoryCacheAndSpeedChecks {
         stage.layout(0, 0, 1920, 1080);
         history.requestLayout();
         stage.layout(0, 0, 1920, 1080);
-        check(history.isLayoutRequested() && !stage.isLayoutRequested(),
+        check(
+                history.isLayoutRequested() && !stage.isLayoutRequested(),
                 "inactive history can still have pending layout after a Home traversal");
         stage.setActiveRoot(history);
-        check(stage.isLayoutRequested(),
+        check(
+                stage.isLayoutRequested(),
                 "opening retained history reschedules its pending first layout");
         stage.layout(0, 0, 1920, 1080);
         check(!history.isLayoutRequested(), "active history consumes the pending layout");
@@ -179,14 +196,17 @@ public final class TvHistoryCacheAndSpeedChecks {
         // 1a. 14-min disk file exceeds 5-min memory TTL -> rejected from memory backfill
         cache.putFromDisk(k, raw1, 14L * 60_000L);
         check(
-                cache.get(k) == null && !cache.hasFreshNetwork(k) && cache.getFreshNetwork(k) == null,
+                cache.get(k) == null
+                        && !cache.hasFreshNetwork(k)
+                        && cache.getFreshNetwork(k) == null,
                 "14-min disk cache is never promoted into 5-min memory cache");
 
         // 1b. 16-min expired disk file -> rejected
         cache.putFromDisk(k, raw1, 16L * 60_000L);
         check(cache.get(k) == null && !cache.hasFreshNetwork(k), "16-min disk cache is rejected");
 
-        // 1c. 2-min disk file retains real remaining TTL (3 min, NOT reset to 5 min) and DISK provenance
+        // 1c. 2-min disk file retains real remaining TTL (3 min, NOT reset to 5 min) and DISK
+        // provenance
         cache.putFromDisk(k, raw1, 2L * 60_000L);
         check(
                 raw1.equals(cache.get(k))
@@ -198,13 +218,15 @@ public final class TvHistoryCacheAndSpeedChecks {
         // Advance clock by 2m59s (total age 4m59s) -> still valid for normal browsing
         now.addAndGet(2L * 60_000L + 59_000L);
         check(raw1.equals(cache.get(k)), "2-min disk backfill still valid at total age 4m59s");
-        // Advance clock by 1s (total age 5m00s) -> MUST expire (proves disk backfill did NOT reset 5m TTL!)
+        // Advance clock by 1s (total age 5m00s) -> MUST expire (proves disk backfill did NOT reset
+        // 5m TTL!)
         now.addAndGet(1_000L);
         check(
                 cache.get(k) == null,
                 "2-min disk backfill expires at real 5m age without resetting TTL");
 
-        // 1d. Live NETWORK put is trusted by hasFreshNetwork and cannot be overwritten by DISK backfill
+        // 1d. Live NETWORK put is trusted by hasFreshNetwork and cannot be overwritten by DISK
+        // backfill
         cache.put(k, raw2);
         check(
                 cache.hasFreshNetwork(k)
@@ -237,7 +259,8 @@ public final class TvHistoryCacheAndSpeedChecks {
         quarkSite.type = 3;
         quarkSite.api = "csp_QuarkPan";
 
-        // 2a. History open after normal 2-min disk backfill MUST bypass disk and fetch live 2 episodes
+        // 2a. History open after normal 2-min disk backfill MUST bypass disk and fetch live 2
+        // episodes
         {
             DetailCache mem = new DetailCache(now::get);
             mem.putFromDisk(k, raw1, 2L * 60_000L);
@@ -251,7 +274,8 @@ public final class TvHistoryCacheAndSpeedChecks {
                     "stale DISK entry cleared before live history detail fetch");
         }
 
-        // 2b. History open with fresh in-session NETWORK 2-ep memory preserves it without extra call
+        // 2b. History open with fresh in-session NETWORK 2-ep memory preserves it without extra
+        // call
         {
             DetailCache mem = new DetailCache(now::get);
             mem.put(k, raw2);
@@ -302,7 +326,8 @@ public final class TvHistoryCacheAndSpeedChecks {
                     networkEntered.await(4, TimeUnit.SECONDS),
                     "in-flight history prefetch entered live network call");
 
-            // User clicks before prefetch completes: hasFreshNetwork is still false, joins same flight key k!
+            // User clicks before prefetch completes: hasFreshNetwork is still false, joins same
+            // flight key k!
             check(
                     !mem.hasFreshNetwork(k),
                     "hasFreshNetwork is false while prefetch is still in flight");
@@ -354,24 +379,31 @@ public final class TvHistoryCacheAndSpeedChecks {
         // =========================================================================
         CspEngine.clearPrimedPanHelpers();
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "first Pan priming on a JAR runs normally");
-        CspEngine.markPanHelperPrimed("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}");
+        CspEngine.markPanHelperPrimed(
+                "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}");
         check(
-                !CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                !CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "subsequent site on same JAR with identical credentials skips redundant Pan priming");
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"b\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"b\"}"),
                 "updated credentials trigger fresh Pan priming");
         CspEngine.clearPrimedPanHelpers();
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "clearPrimedPanHelpers resets Pan priming state");
 
         // Single-pass verifyCachedArtifact (SHA-256 + MD5)
         File tmpJar = File.createTempFile("csp-verify-", ".jar");
         try {
-            byte[] payload = "synthetic-spider-jar-content-for-single-pass-hash".getBytes(StandardCharsets.UTF_8);
+            byte[] payload =
+                    "synthetic-spider-jar-content-for-single-pass-hash"
+                            .getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(tmpJar)) {
                 fos.write(payload);
             }

@@ -108,7 +108,8 @@ final class MobilePlaybackDetailsSheet {
         titleCol.addView(stateTv, stLp);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        final MobilePlaybackTelemetry.Snapshot[] latestSnap = new MobilePlaybackTelemetry.Snapshot[1];
+        final MobilePlaybackTelemetry.Snapshot[] latestSnap =
+                new MobilePlaybackTelemetry.Snapshot[1];
 
         TextView copyBtn = buildActionPill(a, "复制参数", p.accent, 0xFF0E1117);
         copyBtn.setOnClickListener(
@@ -119,8 +120,7 @@ final class MobilePlaybackDetailsSheet {
                         ClipboardManager cm =
                                 (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
-                            cm.setPrimaryClip(
-                                    ClipData.newPlainText("播放媒体信息", snap.toPlainText()));
+                            cm.setPrimaryClip(ClipData.newPlainText("播放媒体信息", snap.toPlainText()));
                             a.toast("已复制完整播放参数");
                         }
                     } catch (Throwable ignored) {
@@ -365,8 +365,7 @@ final class MobilePlaybackDetailsSheet {
                                 hdrNames.add("Dolby Vision");
                             else if (t == Display.HdrCapabilities.HDR_TYPE_HDR10)
                                 hdrNames.add("HDR10");
-                            else if (t == Display.HdrCapabilities.HDR_TYPE_HLG)
-                                hdrNames.add("HLG");
+                            else if (t == Display.HdrCapabilities.HDR_TYPE_HLG) hdrNames.add("HLG");
                             else if (t == 4) hdrNames.add("HDR10+");
                         }
                         if (!hdrNames.isEmpty()) {
@@ -393,8 +392,7 @@ final class MobilePlaybackDetailsSheet {
         } catch (Throwable ignored) {
         }
         try {
-            ActivityManager am =
-                    (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
                 ActivityManager.MemoryInfo sysMem = new ActivityManager.MemoryInfo();
                 am.getMemoryInfo(sysMem);
@@ -437,10 +435,11 @@ final class MobilePlaybackDetailsSheet {
             AsyncMemSnapshot asyncMem) {
         MobilePlaybackTelemetry.HostContext h = new MobilePlaybackTelemetry.HostContext();
         Cms.Episode activeEp = ep != null ? ep : a.activeEpisode;
-        h.isLive = (site != null && "live".equals(site.key))
-                || (activeEp != null
-                        && activeEp.media != null
-                        && activeEp.media.optBoolean("live"));
+        h.isLive =
+                (site != null && "live".equals(site.key))
+                        || (activeEp != null
+                                && activeEp.media != null
+                                && activeEp.media.optBoolean("live"));
         h.mediaTitle = video != null && video.title != null ? video.title : "";
         StringBuilder sub = new StringBuilder();
         if (a.activeLine != null && a.activeLine.name != null && !a.activeLine.name.isEmpty()) {
@@ -478,8 +477,7 @@ final class MobilePlaybackDetailsSheet {
         h.networkTransportLabel = detectNetworkTransport(a);
 
         // HLS auto ad-skip summary (only shown on VOD HLS streams)
-        HlsStreamProxy.AdStripStats adStats =
-                HlsStreamProxy.adStripStatsForLocalUrl(h.streamUrl);
+        HlsStreamProxy.AdStripStats adStats = HlsStreamProxy.adStripStatsForLocalUrl(h.streamUrl);
         if (adStats != null && adStats.hasStrippedAds()) {
             h.adStripSummary = adStats.summaryText();
         } else if (!h.isLive
@@ -740,8 +738,7 @@ final class MobilePlaybackDetailsSheet {
             pairRow.addView(left, lLp);
 
             if (i + 1 < cards.size()) {
-                View right =
-                        buildCardView(a, cards.get(i + 1), cardBgColor, state.cardValueViews);
+                View right = buildCardView(a, cards.get(i + 1), cardBgColor, state.cardValueViews);
                 LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, -2, 1f);
                 rLp.leftMargin = a.dp(8);
                 pairRow.addView(right, rLp);

@@ -97,8 +97,7 @@ final class MobileDownloads {
         selectedIds.retainAll(live);
     }
 
-    static int countSelectedInGroup(
-            Set<String> selectedIds, List<DownloadManager.Task> group) {
+    static int countSelectedInGroup(Set<String> selectedIds, List<DownloadManager.Task> group) {
         if (selectedIds == null || selectedIds.isEmpty() || group == null || group.isEmpty()) {
             return 0;
         }
@@ -109,8 +108,7 @@ final class MobileDownloads {
         return count;
     }
 
-    static void toggleGroupSelection(
-            Set<String> selectedIds, List<DownloadManager.Task> group) {
+    static void toggleGroupSelection(Set<String> selectedIds, List<DownloadManager.Task> group) {
         if (selectedIds == null || group == null || group.isEmpty()) return;
         int selected = countSelectedInGroup(selectedIds, group);
         if (selected == group.size()) {
@@ -124,8 +122,7 @@ final class MobileDownloads {
         }
     }
 
-    static void toggleSelectAllTasks(
-            Set<String> selectedIds, List<DownloadManager.Task> tasks) {
+    static void toggleSelectAllTasks(Set<String> selectedIds, List<DownloadManager.Task> tasks) {
         if (selectedIds == null || tasks == null || tasks.isEmpty()) return;
         pruneSelection(selectedIds, tasks);
         if (selectedIds.size() >= tasks.size()) {
@@ -357,7 +354,8 @@ final class MobileDownloads {
         }
         box.setBackground(bg);
         if (fullySelected) {
-            MobileIcons.IconView ic = MobileIcons.create(a, MobileIcons.IC_CHECK, 12.5f, p.accentOnFill);
+            MobileIcons.IconView ic =
+                    MobileIcons.create(a, MobileIcons.IC_CHECK, 12.5f, p.accentOnFill);
             ic.setStrokeWidthUnits(2.4f);
             box.addView(ic, new FrameLayout.LayoutParams(a.dp(12.5f), a.dp(12.5f), Gravity.CENTER));
         } else if (partiallySelected) {
@@ -419,7 +417,11 @@ final class MobileDownloads {
                                 + group.size()
                                 + " 集"
                                 + (first.line.isEmpty() ? "" : " · " + first.line));
-        TextView detail = a.text(detailText, 12f, batchMode && selectedInGroup > 0 ? p.accent : p.textSecondary);
+        TextView detail =
+                a.text(
+                        detailText,
+                        12f,
+                        batchMode && selectedInGroup > 0 ? p.accent : p.textSecondary);
         detail.setSingleLine(true);
         detail.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(detail);
@@ -582,10 +584,7 @@ final class MobileDownloads {
             if (failed > 0) {
                 LinearLayout selFailedBtn =
                         pillButton(
-                                0,
-                                "选失败 (" + failed + ")",
-                                p.danger,
-                                MobileTheme.subtleBg(a, 999));
+                                0, "选失败 (" + failed + ")", p.danger, MobileTheme.subtleBg(a, 999));
                 selFailedBtn.setTag("downloads-batch-select-failed");
                 selFailedBtn.setOnClickListener(
                         v -> {
@@ -655,8 +654,7 @@ final class MobileDownloads {
                             hasSelection ? p.danger : p.textTertiary,
                             hasSelection
                                     ? a.bg(
-                                            MobileTheme.withAlpha(
-                                                    p.danger, p.isDark ? 0x33 : 0x1A),
+                                            MobileTheme.withAlpha(p.danger, p.isDark ? 0x33 : 0x1A),
                                             999)
                                     : MobileTheme.subtleBg(a, 999));
             deleteSelBtn.setTag("downloads-batch-delete");
@@ -681,10 +679,7 @@ final class MobileDownloads {
         // Normal mode: compact "批量管理" trigger pinned on the right of summary row
         LinearLayout batchBtn =
                 pillButton(
-                        MobileIcons.IC_EDIT,
-                        "批量管理",
-                        p.textPrimary,
-                        MobileTheme.subtleBg(a, 999));
+                        MobileIcons.IC_EDIT, "批量管理", p.textPrimary, MobileTheme.subtleBg(a, 999));
         batchBtn.setTag("downloads-batch-manage");
         batchBtn.setOnClickListener(
                 v -> {
@@ -846,7 +841,8 @@ final class MobileDownloads {
             FrameLayout removeBtn = new FrameLayout(a);
             removeBtn.setTag("download-delete:" + t.id);
             removeBtn.setBackground(MobileTheme.subtleBg(a, 999));
-            MobileIcons.IconView trashIc = MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger);
+            MobileIcons.IconView trashIc =
+                    MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger);
             removeBtn.addView(
                     trashIc, new FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER));
             MobileMotion.bindPress(removeBtn, 0.90f);
@@ -905,9 +901,7 @@ final class MobileDownloads {
         }
         row.status.setText(statusText);
         row.status.setTextColor(
-                state == DownloadManager.RUNNING && t.retrying
-                        ? p.warning
-                        : statusColor(state, p));
+                state == DownloadManager.RUNNING && t.retrying ? p.warning : statusColor(state, p));
         float done = Math.max(0, t.percent());
         weight(row.fill, done);
         weight(row.rest, 100f - done);

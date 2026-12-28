@@ -30,7 +30,9 @@ final class TvFtyBaiduStream {
     static boolean matches(String flag, String address) {
         if (flag == null || address == null) return false;
         String lowerFlag = flag.toLowerCase(Locale.ROOT);
-        if (!lowerFlag.contains("嘟嘟") && !lowerFlag.contains("百度") && !lowerFlag.contains("baidu")) {
+        if (!lowerFlag.contains("嘟嘟")
+                && !lowerFlag.contains("百度")
+                && !lowerFlag.contains("baidu")) {
             return false;
         }
         try {
@@ -69,8 +71,7 @@ final class TvFtyBaiduStream {
                                     engine.site)
                             .get("baidu");
             if (cookie == null || cookie.isEmpty()) return raw;
-            if (TvCloudShareResolver.deliversLocalProxyBytes(
-                    Cms.normalizeHttp(selected), null)) {
+            if (TvCloudShareResolver.deliversLocalProxyBytes(Cms.normalizeHttp(selected), null)) {
                 return raw;
             }
             Class<?> pan = TvFtyQuarkSession.findPanClass(engine.spider);
@@ -106,8 +107,7 @@ final class TvFtyBaiduStream {
                                 stream.owner.config,
                                 stream.owner.site)
                         .get("baidu");
-        if (cookie == null
-                || !stream.accountDigest.equals(TvFtyQuarkSession.sha256Hex(cookie))) {
+        if (cookie == null || !stream.accountDigest.equals(TvFtyQuarkSession.sha256Hex(cookie))) {
             return null;
         }
         Map<String, String> headers = new HashMap<>();

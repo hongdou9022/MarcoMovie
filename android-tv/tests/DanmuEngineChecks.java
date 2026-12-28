@@ -85,7 +85,8 @@ public final class DanmuEngineChecks {
             testSpeedBoostMonotonicReAnchorAndModePurge(false);
             testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
             testDanmuOwnershipAndStaleRejection();
-            System.out.println("ALL OFFLINE DANMU RENDER CHECKS PASSED (" + passed + " assertions)");
+            System.out.println(
+                    "ALL OFFLINE DANMU RENDER CHECKS PASSED (" + passed + " assertions)");
             return;
         }
         testDefaultEmptyServerAndCrypto();
@@ -562,30 +563,36 @@ public final class DanmuEngineChecks {
     private static void testTvP90AdaptiveDegradation() {
         // 960x540dp TV, 24sp at density 2. The three-quarter band ends
         // above standard subtitles, so the inset must not reduce it twice.
-        check(LayoutEngine.computeMaxRows(1080, 0, 104, .75f, 48, 12) == 11
+        check(
+                LayoutEngine.computeMaxRows(1080, 0, 104, .75f, 48, 12) == 11
                         && LayoutEngine.computeMaxRows(1080, 0, 104, .75f, 48, 10) == 10,
                 "TV rows use the selected area, limited by actual caption clearance");
-        check(LayoutEngine.computeMaxRows(1080, 0, 352, .75f, 48, 12) == 10,
+        check(
+                LayoutEngine.computeMaxRows(1080, 0, 352, .75f, 48, 12) == 10,
                 "Raised captions still constrain dense TV rows");
         FramePacingMonitor display = new FramePacingMonitor();
-        check(display.getEffectiveMaxRows() == 10 && display.getEffectiveMaxItems() == 64,
+        check(
+                display.getEffectiveMaxRows() == 10 && display.getEffectiveMaxItems() == 64,
                 "TV starts with a bounded dense profile");
-        for (float hz : new float[]{23.976f, 30f, 50f, 60f}) {
+        for (float hz : new float[] {23.976f, 30f, 50f, 60f}) {
             display.setDisplayRefreshRate(hz);
             double dt = 1000d / hz;
-            for (int i=0; i<120; i++) display.recordFrameIntervalMs(dt);
+            for (int i = 0; i < 120; i++) display.recordFrameIntervalMs(dt);
             check(display.getEffectiveMaxRows() == 10, "Stable TV cadence stays dense at " + hz);
-            for (int i=0; i<60; i++) display.recordFrameIntervalMs(dt * 2);
+            for (int i = 0; i < 60; i++) display.recordFrameIntervalMs(dt * 2);
             check(display.getEffectiveMaxRows() == 8, "Repeated dropped TV frames reduce lanes");
             display.setCeilingRows(10);
-            check(display.getEffectiveMaxRows() == 8, "Reapplying the same TV style preserves pacing");
-            for (int i=0; i<360; i++) display.recordFrameIntervalMs(dt);
+            check(
+                    display.getEffectiveMaxRows() == 8,
+                    "Reapplying the same TV style preserves pacing");
+            for (int i = 0; i < 360; i++) display.recordFrameIntervalMs(dt);
             check(display.getEffectiveMaxRows() == 10, "Normal cadence recovers at " + hz);
         }
         display.setCeilingRows(1);
         check(display.getEffectiveMaxRows() == 1, "TV respects a manual one-row preference");
         display.setCeilingRows(12);
-        check(display.getEffectiveMaxRows() == 12 && display.getEffectiveMaxItems() == 64,
+        check(
+                display.getEffectiveMaxRows() == 12 && display.getEffectiveMaxItems() == 64,
                 "Increasing the TV row preference takes effect without waiting for 180 frames");
         FramePacingMonitor mon = new FramePacingMonitor(6);
         check(
@@ -696,7 +703,8 @@ public final class DanmuEngineChecks {
         check(lane4Recover == 4, "P90 recovery 4->5 preserves in-flight lane continuity");
     }
 
-    private static void testSpeedBoostMonotonicReAnchorAndModePurge(boolean includeHttp) throws Exception {
+    private static void testSpeedBoostMonotonicReAnchorAndModePurge(boolean includeHttp)
+            throws Exception {
         // M2 speed boost (1.0x -> 2.0x -> 1.0x) mid-tick must NEVER jump backwards or wipe danmu
         SmoothClock clock = new SmoothClock();
         clock.setPlaySpeed(2.0f, 10000, true, 0L);
@@ -1109,24 +1117,30 @@ public final class DanmuEngineChecks {
             }
             for (boolean paused : new boolean[] {false, true}) {
                 fetchedWindows.clear();
-                try (DanmuSegmentCache cache = new DanmuSegmentCache(
-                        new DandanplayProvider(origin, "", "", 4, 0L), 0L)) {
+                try (DanmuSegmentCache cache =
+                        new DanmuSegmentCache(new DandanplayProvider(origin, "", "", 4, 0L), 0L)) {
                     cache.bindSession(boundId);
                     cache.setTimeOffsetMs(2000L);
                     if (paused) {
                         cache.onPlaybackTick(29500L, false);
-                        check(cache.awaitIdle(3000L) && cache.visibleWindowSnapshot(29500L).size() == 1,
+                        check(
+                                cache.awaitIdle(3000L)
+                                        && cache.visibleWindowSnapshot(29500L).size() == 1,
                                 "Paused TV prepare loads the target without speculative windows");
                     }
                     cache.onPlaybackTick(29500L, true);
-                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0)),
+                    check(
+                            cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0)),
                             "TV surface reattach loads the target first and the surviving tail second");
                     List<DanmuItem> visible = cache.visibleWindowSnapshot(29500L);
-                    check(visible.size() == 2 && "crossing-boundary".equals(visible.get(0).text)
+                    check(
+                            visible.size() == 2
+                                    && "crossing-boundary".equals(visible.get(0).text)
                                     && "after-boundary".equals(visible.get(1).text),
                             "Effective 31.5 s includes both windows after reattach");
                     cache.onPlaybackTick(133000L, true);
-                    check(cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0, 4)),
+                    check(
+                            cache.awaitIdle(3000L) && fetchedWindows.equals(Arrays.asList(1, 0, 4)),
                             "No obsolete tail after its lifetime");
                 }
             }

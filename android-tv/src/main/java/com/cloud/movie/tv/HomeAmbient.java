@@ -32,6 +32,7 @@ final class HomeAmbient extends View {
     static final float MORPH_SECONDS = 0.45f;
     private static final int TV_CACHE_W = 320;
     private static final int TV_CACHE_H = 180;
+
     /** Toggle preserving the original synchronous TV texture fallback path for A/B rollback. */
     static volatile boolean asyncTvTextureEnabled = true;
 
@@ -128,7 +129,10 @@ final class HomeAmbient extends View {
                 inFlightSecond = pendingSecond;
                 inFlightStrength = pendingStrength;
                 return new int[] {
-                    pendingSerial, pendingFirst, pendingSecond, Float.floatToRawIntBits(pendingStrength)
+                    pendingSerial,
+                    pendingFirst,
+                    pendingSecond,
+                    Float.floatToRawIntBits(pendingStrength)
                 };
             }
             inFlight = false;
@@ -840,8 +844,7 @@ final class HomeAmbient extends View {
             return;
         }
         if (a.isTvDevice()) {
-            boolean hasCurrent =
-                    cachedCurrBitmap != null && !cachedCurrBitmap.isRecycled();
+            boolean hasCurrent = cachedCurrBitmap != null && !cachedCurrBitmap.isRecycled();
             if (asyncTvTextureEnabled && hasCurrent && isAttachedToWindow() && !stagePaused) {
                 enqueueAsyncTvFieldRender(left, right, strength);
                 return;
@@ -857,7 +860,8 @@ final class HomeAmbient extends View {
         invalidate();
     }
 
-    private void enqueueAsyncTvFieldRender(final int first, final int second, final float rawStrength) {
+    private void enqueueAsyncTvFieldRender(
+            final int first, final int second, final float rawStrength) {
         int token = tvRenderGate.request(first, second, rawStrength);
         if (token < 0) return; // coalesced into single pending slot
         dispatchAsyncTvFieldRender(token, first, second, rawStrength);
@@ -1003,8 +1007,7 @@ final class HomeAmbient extends View {
         return Math.min(1f, (float) Math.pow(rawStrength, 0.72));
     }
 
-    private static void renderFieldIntoBitmap(
-            Bitmap b, int first, int second, float rawStrength) {
+    private static void renderFieldIntoBitmap(Bitmap b, int first, int second, float rawStrength) {
         float eff = effectiveStrengthFor(rawStrength);
         int mid = deriveTertiary(first, second);
         b.eraseColor(0xff0b0e16);

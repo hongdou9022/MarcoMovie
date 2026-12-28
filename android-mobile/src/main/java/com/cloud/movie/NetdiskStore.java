@@ -62,7 +62,9 @@ final class NetdiskStore {
 
         void remove(String key);
 
-        default boolean websiteManaged(String drive) { return false; }
+        default boolean websiteManaged(String drive) {
+            return false;
+        }
     }
 
     static final class MemoryStore implements KeyValueStore {
@@ -161,21 +163,25 @@ final class NetdiskStore {
 
     static KeyValueStore personalStore(KeyValueStore local, MobileWebsiteDrives profile) {
         return new KeyValueStore() {
-            @Override public boolean websiteManaged(String drive) {
+            @Override
+            public boolean websiteManaged(String drive) {
                 return !profile.active() || profile.has(drive);
             }
 
             private String managedDrive(String key) {
                 if (KEY_UC_TV_ENC.equals(key) || KEY_UC_TV_PLAIN.equals(key))
                     return profile.has(DRIVE_UC_TV) ? DRIVE_UC_TV : null;
-                if ((KEY_LOGGED_OUT_AT_PREFIX + DRIVE_UC).equals(key) && profile.has(DRIVE_UC_TV)) return DRIVE_UC_TV;
-                if (KEY_QUARK_TICKET.equals(key)) return profile.has(DRIVE_QUARK) ? DRIVE_QUARK : null;
+                if ((KEY_LOGGED_OUT_AT_PREFIX + DRIVE_UC).equals(key) && profile.has(DRIVE_UC_TV))
+                    return DRIVE_UC_TV;
+                if (KEY_QUARK_TICKET.equals(key))
+                    return profile.has(DRIVE_QUARK) ? DRIVE_QUARK : null;
                 for (String drive : DEFAULT_ORDER)
                     if (key.endsWith("_" + drive) && profile.has(drive)) return drive;
                 return null;
             }
 
-            @Override public String getString(String key, String fallback) {
+            @Override
+            public String getString(String key, String fallback) {
                 synchronized (profile) {
                     if (!profile.active()) return fallback;
                     String drive = managedDrive(key);
@@ -189,7 +195,8 @@ final class NetdiskStore {
                 }
             }
 
-            @Override public void putString(String key, String value) {
+            @Override
+            public void putString(String key, String value) {
                 synchronized (profile) {
                     if (!profile.active()) return;
                     if (managedDrive(key) != null) profile.cache(key, value);
@@ -198,7 +205,10 @@ final class NetdiskStore {
                 }
             }
 
-            @Override public void remove(String key) { putString(key, null); }
+            @Override
+            public void remove(String key) {
+                putString(key, null);
+            }
         };
     }
 
@@ -765,8 +775,7 @@ final class NetdiskStore {
         final String deviceId;
         final long expiresAtMs;
 
-        UcTvCredential(
-                String refreshToken, String accessToken, String deviceId, long expiresAtMs) {
+        UcTvCredential(String refreshToken, String accessToken, String deviceId, long expiresAtMs) {
             this.refreshToken = refreshToken == null ? "" : refreshToken.trim();
             this.accessToken = accessToken == null ? "" : accessToken.trim();
             this.deviceId = deviceId == null ? "" : deviceId.trim();
@@ -894,11 +903,14 @@ final class NetdiskStore {
             return true;
         }
         UcTvCredential prev = getUcTvCredential(store);
-        UcTvCredential parsed =
-                parseUcTvCredential(raw, prev != null ? prev.deviceId : "");
+        UcTvCredential parsed = parseUcTvCredential(raw, prev != null ? prev.deviceId : "");
         if (parsed == null || !parsed.isValid()) return false;
         return setUcTvCredential(
-                store, parsed.refreshToken, parsed.accessToken, parsed.deviceId, parsed.expiresAtMs);
+                store,
+                parsed.refreshToken,
+                parsed.accessToken,
+                parsed.deviceId,
+                parsed.expiresAtMs);
     }
 
     static boolean setUcTvCredential(

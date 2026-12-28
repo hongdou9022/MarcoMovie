@@ -11,29 +11,47 @@ final class FavoritesScreen {
         this.a = a;
     }
 
-
     /** Bind artwork only after the card enters the visible viewport. */
-    static void posterWhenVisible(final MainActivity a, final String address, final ImageView image) {
+    static void posterWhenVisible(
+            final MainActivity a, final String address, final ImageView image) {
         posterWhenVisible(a, address, "", "", image);
     }
 
-    static void posterWhenVisible(final MainActivity a, final String address, final String site, final String id, final ImageView image) {
+    static void posterWhenVisible(
+            final MainActivity a,
+            final String address,
+            final String site,
+            final String id,
+            final ImageView image) {
         if ((address == null || address.isEmpty()) && !LibraryPoster.managed(a, site, id)) return;
-        final class VisiblePoster implements View.OnAttachStateChangeListener,
-                ViewTreeObserver.OnGlobalLayoutListener, ViewTreeObserver.OnScrollChangedListener {
+        final class VisiblePoster
+                implements View.OnAttachStateChangeListener,
+                        ViewTreeObserver.OnGlobalLayoutListener,
+                        ViewTreeObserver.OnScrollChangedListener {
             ViewTreeObserver observer;
             boolean loaded;
             final android.graphics.Rect bounds = new android.graphics.Rect();
+
             void check() {
-                if (loaded || !image.isShown() || image.getWindowVisibility() != View.VISIBLE
-                        || !image.getGlobalVisibleRect(bounds) || bounds.isEmpty()) return;
+                if (loaded
+                        || !image.isShown()
+                        || image.getWindowVisibility() != View.VISIBLE
+                        || !image.getGlobalVisibleRect(bounds)
+                        || bounds.isEmpty()) return;
                 loaded = true;
                 detach();
                 image.removeOnAttachStateChangeListener(this);
                 if (address != null && !address.isEmpty()) a.poster(address, image);
                 else LibraryPoster.load(a, site, id, image);
-                LibraryPoster.fallback(a, site, id, image, () -> image.getDrawable() == null, image::setImageBitmap);
+                LibraryPoster.fallback(
+                        a,
+                        site,
+                        id,
+                        image,
+                        () -> image.getDrawable() == null,
+                        image::setImageBitmap);
             }
+
             void detach() {
                 if (observer != null && observer.isAlive()) {
                     observer.removeOnGlobalLayoutListener(this);
@@ -41,6 +59,7 @@ final class FavoritesScreen {
                 }
                 observer = null;
             }
+
             public void onViewAttachedToWindow(View v) {
                 if (loaded) return;
                 observer = v.getViewTreeObserver();
@@ -48,9 +67,18 @@ final class FavoritesScreen {
                 observer.addOnScrollChangedListener(this);
                 v.post(this::check);
             }
-            public void onViewDetachedFromWindow(View v) { detach(); }
-            public void onGlobalLayout() { check(); }
-            public void onScrollChanged() { check(); }
+
+            public void onViewDetachedFromWindow(View v) {
+                detach();
+            }
+
+            public void onGlobalLayout() {
+                check();
+            }
+
+            public void onScrollChanged() {
+                check();
+            }
         }
         VisiblePoster listener = new VisiblePoster();
         image.addOnAttachStateChangeListener(listener);
@@ -160,7 +188,9 @@ final class FavoritesScreen {
     void open(Favorites.Entry e) {
         if (ViewingLibrary.recoverFavorite(a, e)) return;
         Cms.Site found = null;
-        if (a.config != null) for (Cms.Site s : a.config.sites) if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
+        if (a.config != null)
+            for (Cms.Site s : a.config.sites)
+                if (CloudTvManagedSites.matchesStored(s, e.site)) found = s;
         if (found == null || !a.available(found)) {
             if (a.config != null && e.title != null && !e.title.trim().isEmpty()) {
                 if (!a.isTvDevice()) {
@@ -187,13 +217,23 @@ final class FavoritesScreen {
         new MobileWebsiteDialog(a)
                 .setTitle(e.title)
                 .setItems(
-                        new String[] {"打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"},
+                        new String[] {
+                            "打开影片", ViewingLibrary.pinned(a, e.site, e.id) ? "取消置顶" : "置顶收藏", "取消收藏"
+                        },
                         (d, n) -> {
                             if (n == 0) open(e);
-                            else if (n == 1) { ViewingLibrary.pin(a, e.site, e.id, a::refresh); }
-                            else MobileBottomSheet.showConfirm(a, "取消收藏影片？",
-                                    "将把《" + e.title + "》移出收藏列表。", "取消收藏", true,
-                                    () -> CloudSyncDialog.removeFavoriteWithTombstone(action, e.site, e.id, a::refresh));
+                            else if (n == 1) {
+                                ViewingLibrary.pin(a, e.site, e.id, a::refresh);
+                            } else
+                                MobileBottomSheet.showConfirm(
+                                        a,
+                                        "取消收藏影片？",
+                                        "将把《" + e.title + "》移出收藏列表。",
+                                        "取消收藏",
+                                        true,
+                                        () ->
+                                                CloudSyncDialog.removeFavoriteWithTombstone(
+                                                        action, e.site, e.id, a::refresh));
                         })
                 .setNegativeButton("返回", null)
                 .show();

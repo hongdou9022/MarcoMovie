@@ -253,7 +253,10 @@ final class SourcePicker {
 
     private static void showSiteActionMenu(
             MainActivity a, Cms.Config config, Cms.Site site, String returnGroup) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         if (a.config != config) return;
         int index = config.sites.indexOf(site);
         boolean avail = a.available(site);
@@ -734,7 +737,10 @@ final class SourcePicker {
     }
 
     private static void showBatchDeleteDialog(MainActivity a, Cms.Config config) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         if (config.sites.isEmpty()) return;
         String[] labels = new String[config.sites.size()];
         final boolean[] checked = new boolean[config.sites.size()];
@@ -1198,23 +1204,31 @@ final class SourcePicker {
                 .putString(Prefs.SELECTED_SITE, siteKey)
                 .putString(Prefs.LOADING_SITE, siteKey)
                 .apply();
-        SITE_PERSIST_EXECUTOR.execute(() -> {
-            if (SITE_PERSIST_SEQ.get() != seq) return;
-            boolean saved = WorkerPreferences.persist(prefs.edit());
-            a.ui.post(() -> {
-                if (SITE_PERSIST_SEQ.get() != seq || a.prefs != prefs
-                        || !siteKey.equals(prefs.getString(Prefs.SELECTED_SITE, ""))
-                        || !siteKey.equals(prefs.getString(Prefs.LOADING_SITE, ""))) return;
-                if (a.isFinishing() || a.isDestroyed() || generation != a.generation) return;
-                if (!saved) {
-                    prefs.edit().putString(Prefs.SELECTED_SITE, previous)
-                            .remove(Prefs.LOADING_SITE).apply();
-                    a.toast("无法保存片源恢复标记，请重试");
-                    return;
-                }
-                open.run();
-            });
-        });
+        SITE_PERSIST_EXECUTOR.execute(
+                () -> {
+                    if (SITE_PERSIST_SEQ.get() != seq) return;
+                    boolean saved = WorkerPreferences.persist(prefs.edit());
+                    a.ui.post(
+                            () -> {
+                                if (SITE_PERSIST_SEQ.get() != seq
+                                        || a.prefs != prefs
+                                        || !siteKey.equals(prefs.getString(Prefs.SELECTED_SITE, ""))
+                                        || !siteKey.equals(prefs.getString(Prefs.LOADING_SITE, "")))
+                                    return;
+                                if (a.isFinishing()
+                                        || a.isDestroyed()
+                                        || generation != a.generation) return;
+                                if (!saved) {
+                                    prefs.edit()
+                                            .putString(Prefs.SELECTED_SITE, previous)
+                                            .remove(Prefs.LOADING_SITE)
+                                            .apply();
+                                    a.toast("无法保存片源恢复标记，请重试");
+                                    return;
+                                }
+                                open.run();
+                            });
+                });
     }
 
     private static final java.util.concurrent.ExecutorService SITE_PERSIST_EXECUTOR =
@@ -1258,18 +1272,31 @@ final class SourcePicker {
     static final int TAB_SUBSCRIPTIONS = 1;
 
     static void show(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
-        if(!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
-            new android.app.AlertDialog.Builder(a).setTitle("选择片源库").setItems(new String[]{"我的手工片源","CloudTV 托管片源"},(dialog,index)->{
-                if(index==0)show(a,"全部");else CloudTvTvReceiver.openLibrary(a);
-            }).setNegativeButton("取消",null).show();
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
+        if (!a.privateMode && !CloudTvTvStation.of(a).name().isEmpty()) {
+            new android.app.AlertDialog.Builder(a)
+                    .setTitle("选择片源库")
+                    .setItems(
+                            new String[] {"我的手工片源", "CloudTV 托管片源"},
+                            (dialog, index) -> {
+                                if (index == 0) show(a, "全部");
+                                else CloudTvTvReceiver.openLibrary(a);
+                            })
+                    .setNegativeButton("取消", null)
+                    .show();
             return;
         }
         show(a, "全部");
     }
 
     static void show(MainActivity a, String requestedGroup) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         a.markUserInteraction();
         if (a.hasZeroEnabledSubscriptions()) {
             showUnified(a, requestedGroup, TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
@@ -1287,13 +1314,19 @@ final class SourcePicker {
     }
 
     static void showManageSubscriptions(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         if (a == null) return;
         showUnified(a, "全部", TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
     }
 
     static void showSavedConfigs(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         if (a == null) return;
         if (a.isTvDevice() && a.configStore != null && !a.privateMode) {
             showUnified(a, "全部", TAB_SUBSCRIPTIONS, captureFreshOrigin(a));
@@ -1677,8 +1710,7 @@ final class SourcePicker {
                         }
                         final long startNs = a.beginColdStartupTask("source_picker_prewarm");
                         final boolean prewarmViews =
-                                shouldPrewarmOffscreenDialogViews(
-                                        a.isTvDevice(), a.isLowRamTv());
+                                shouldPrewarmOffscreenDialogViews(a.isTvDevice(), a.isLowRamTv());
                         if (!prewarmViews) {
                             warmSnapshotAsync(
                                     a,
@@ -3283,7 +3315,8 @@ final class SourcePicker {
                             return;
                         }
                         final TvMultiSourceStore store = a.multiSourceStore;
-                        final ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
+                        final ConfigLibrary lib =
+                                ConfigLibrary.forWebsiteClient(a.configStore.directory);
                         final String activeRaw =
                                 a.config != null && a.config.raw != null ? a.config.raw : "";
                         final String activeOrigin = a.configOrigin == null ? "" : a.configOrigin;
@@ -4044,7 +4077,10 @@ final class SourcePicker {
             final String requestedGroup,
             final int initialTab,
             final Origin origin) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         if (a == null || a.isFinishing()) return;
         final long tEnterNs = android.os.SystemClock.elapsedRealtimeNanos();
         final OpenProfile prof = new OpenProfile();
@@ -4905,7 +4941,10 @@ final class SourcePicker {
     }
 
     static void showWarehouses(MainActivity a) {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.choose(a); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.choose(a);
+            return;
+        }
         Cms.Config previous = a.config;
         org.json.JSONArray rows = previous == null ? null : previous.depots;
         if (rows == null || rows.length() == 0) {
@@ -4950,8 +4989,7 @@ final class SourcePicker {
                                     explicitSubId != null && !explicitSubId.isEmpty()
                                             ? explicitSubId
                                             : rowObj.optString("_subId", "");
-                            String fallbackRoot =
-                                    rowObj.optString("_warehouseRoot", "").trim();
+                            String fallbackRoot = rowObj.optString("_warehouseRoot", "").trim();
                             if (fallbackRoot.isEmpty()
                                     && previous != null
                                     && previous.warehouse != null) {
@@ -4978,7 +5016,8 @@ final class SourcePicker {
                                                     && a.configStore != null
                                                     && a.multiSourceStore.readState().initialized) {
                                                 ConfigLibrary lib =
-                                                        ConfigLibrary.forWebsiteClient(a.configStore.directory);
+                                                        ConfigLibrary.forWebsiteClient(
+                                                                a.configStore.directory);
                                                 a.multiSourceStore.switchSubscriptionDepot(
                                                         lib,
                                                         rowSubId,

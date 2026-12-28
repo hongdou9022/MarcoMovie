@@ -26,17 +26,28 @@ final class MobileWebsiteDriveAccess {
     }
 
     private static boolean eligible(MainActivity a, Cms.Site site) {
-        return a != null && !a.privateMode && !a.switchingPrivacy && !a.isFinishing()
-                && !a.isDestroyed() && site != null && a.config != null && a.config.sites.contains(site)
-                && CloudTvManagedSites.managed(a, site) && CspEngine.eligible(site)
-                && MobileWebsiteSources.allowed(site) && !AccountPanel.isLikelyConfigCenterSite(site)
+        return a != null
+                && !a.privateMode
+                && !a.switchingPrivacy
+                && !a.isFinishing()
+                && !a.isDestroyed()
+                && site != null
+                && a.config != null
+                && a.config.sites.contains(site)
+                && CloudTvManagedSites.managed(a, site)
+                && CspEngine.eligible(site)
+                && MobileWebsiteSources.allowed(site)
+                && !AccountPanel.isLikelyConfigCenterSite(site)
                 && !NetdiskCookieSync.usesWexPreferences(site);
     }
 
     private static String scope(MainActivity a, Cms.Site site) {
         // A managed CloudTV catalog deliberately has no legacy subscription URL.
         Cms.Config cfg = site.ownerConfig == null ? a.config : site.ownerConfig;
-        String jar = site.jar == null || site.jar.trim().isEmpty() ? (cfg == null ? "" : cfg.spider) : site.jar;
+        String jar =
+                site.jar == null || site.jar.trim().isEmpty()
+                        ? (cfg == null ? "" : cfg.spider)
+                        : site.jar;
         return NetdiskStore.sha256Hex(site.key + "\n" + site.api + "\n" + jar + "\n" + site.ext);
     }
 
@@ -45,38 +56,57 @@ final class MobileWebsiteDriveAccess {
         MobileWebsiteDrives profile = CloudTvSession.get(a).drives();
         List<Cms.Site> sites = new ArrayList<>();
         List<String> labels = new ArrayList<>();
-        if (a.config != null) for (Cms.Site site : a.config.sites) {
-            if (!eligible(a, site)) continue;
-            sites.add(site);
-            labels.add(site.name + (profile.granted(scope(a, site), drive) != null ? " · 已授权" : ""));
-        }
+        if (a.config != null)
+            for (Cms.Site site : a.config.sites) {
+                if (!eligible(a, site)) continue;
+                sites.add(site);
+                labels.add(
+                        site.name
+                                + (profile.granted(scope(a, site), drive) != null ? " · 已授权" : ""));
+            }
         if (sites.isEmpty()) {
             a.toast("当前没有可授权的插件线路");
             return;
         }
-        new MobileWebsiteDialog(a).setTitle("选择授权线路").setItems(
-                labels.toArray(new String[0]), (d, i) -> {
-                    Cms.Site site = sites.get(i);
-                    String key = scope(a, site);
-                    boolean allowed = profile.granted(key, drive) != null;
-                    String name = NetdiskCookieSync.displayNameForDrive(drive);
-                    new MobileWebsiteDialog(a)
-                            .setTitle((allowed ? "撤销授权" : "授权第三方插件") + " · " + site.name)
-                            .setMessage(allowed
-                                    ? "撤销后该线路不能再读取网站的" + name + "凭证。已经提供给第三方的内容无法收回。"
-                                    : "将向「" + site.name + "」的第三方插件提供网站的" + name
-                                            + "凭证。插件可以读取或保存凭证，请只授权可信线路。仅支持兼容的 Pan 插件，"
-                                            + "其他线路、其他设备或重启后须重新授权。")
-                            .setNegativeButton("取消", null)
-                            .setPositiveButton(allowed ? "撤销" : "仅授权此线路", (dialog, which) -> {
-                                if (!eligible(a, site) || profile != CloudTvSession.get(a).drives()
-                                        || !key.equals(scope(a, site))) return;
-                                if (allowed) profile.revoke(key, drive);
-                                else if (profile.grant(key, drive).isEmpty()) return;
-                                SourceController.evictSiteEngine(a, site.key);
-                                a.toast(allowed ? "已撤销授权" : "已授权，请重新打开该线路");
-                            }).show();
-                }).setNegativeButton("取消", null).show();
+        new MobileWebsiteDialog(a)
+                .setTitle("选择授权线路")
+                .setItems(
+                        labels.toArray(new String[0]),
+                        (d, i) -> {
+                            Cms.Site site = sites.get(i);
+                            String key = scope(a, site);
+                            boolean allowed = profile.granted(key, drive) != null;
+                            String name = NetdiskCookieSync.displayNameForDrive(drive);
+                            new MobileWebsiteDialog(a)
+                                    .setTitle((allowed ? "撤销授权" : "授权第三方插件") + " · " + site.name)
+                                    .setMessage(
+                                            allowed
+                                                    ? "撤销后该线路不能再读取网站的"
+                                                            + name
+                                                            + "凭证。已经提供给第三方的内容无法收回。"
+                                                    : "将向「"
+                                                            + site.name
+                                                            + "」的第三方插件提供网站的"
+                                                            + name
+                                                            + "凭证。插件可以读取或保存凭证，请只授权可信线路。仅支持兼容的 Pan 插件，"
+                                                            + "其他线路、其他设备或重启后须重新授权。")
+                                    .setNegativeButton("取消", null)
+                                    .setPositiveButton(
+                                            allowed ? "撤销" : "仅授权此线路",
+                                            (dialog, which) -> {
+                                                if (!eligible(a, site)
+                                                        || profile != CloudTvSession.get(a).drives()
+                                                        || !key.equals(scope(a, site))) return;
+                                                if (allowed) profile.revoke(key, drive);
+                                                else if (profile.grant(key, drive).isEmpty())
+                                                    return;
+                                                SourceController.evictSiteEngine(a, site.key);
+                                                a.toast(allowed ? "已撤销授权" : "已授权，请重新打开该线路");
+                                            })
+                                    .show();
+                        })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     static final class PanGrant {
@@ -84,9 +114,11 @@ final class MobileWebsiteDriveAccess {
         private final String loaderScope;
         private final String site;
         private final MobileWebsiteDrives profile;
+
         boolean valid() {
             return !loaderScope.isEmpty() && loaderScope.equals(profile.grantSignature(site));
         }
+
         PanGrant(MobileWebsiteDrives profile, String site, int port) throws Exception {
             this.site = site;
             this.profile = profile;
@@ -94,12 +126,15 @@ final class MobileWebsiteDriveAccess {
             for (String drive : PAN_KEYS) {
                 String ticket = profile.granted(site, drive);
                 if (ticket == null) continue;
-                String value = NetdiskCookieSync.normalizeCredentialValue(drive, profile.value(drive));
-                JSONObject entry = NetdiskCookieSync.panAuthorizedExt(PREFIX + ticket,
-                        Collections.singletonMap(drive, value), port);
+                String value =
+                        NetdiskCookieSync.normalizeCredentialValue(drive, profile.value(drive));
+                JSONObject entry =
+                        NetdiskCookieSync.panAuthorizedExt(
+                                PREFIX + ticket, Collections.singletonMap(drive, value), port);
                 if (entry == null) continue;
                 String path = NetdiskCookieSync.SCOPED_ACCOUNT_PATH + PREFIX + ticket + "/" + drive;
-                profile.onRevoke(site, drive, ticket, () -> NetdiskCookieSync.revokeFileGrant(path));
+                profile.onRevoke(
+                        site, drive, ticket, () -> NetdiskCookieSync.revokeFileGrant(path));
                 String field = entry.keys().next();
                 pointers.put(field, entry.getString(field));
             }
@@ -110,9 +145,13 @@ final class MobileWebsiteDriveAccess {
         }
 
         boolean acceptsRoute(MainActivity a, String route) {
-            if (route == null || !route.equals(loaderId("proxy")) || !valid() || a == null
-                    || a.privateMode || a.config == null || profile != CloudTvSession.get(a).drives())
-                return false;
+            if (route == null
+                    || !route.equals(loaderId("proxy"))
+                    || !valid()
+                    || a == null
+                    || a.privateMode
+                    || a.config == null
+                    || profile != CloudTvSession.get(a).drives()) return false;
             for (Cms.Site current : a.config.sites) {
                 if (eligible(a, current) && site.equals(scope(a, current))) return true;
             }
@@ -132,7 +171,7 @@ final class MobileWebsiteDriveAccess {
             if (depth > 8) return value;
             if (value instanceof JSONObject) {
                 JSONObject obj = (JSONObject) value;
-                for (java.util.Iterator<String> it = obj.keys(); it.hasNext();) {
+                for (java.util.Iterator<String> it = obj.keys(); it.hasNext(); ) {
                     String field = it.next();
                     Object before = obj.get(field);
                     Object after = route(before, depth + 1);
@@ -149,16 +188,22 @@ final class MobileWebsiteDriveAccess {
                 String url = ProxyAddress.rewrite((String) value);
                 int hash = url.indexOf('#');
                 String base = hash < 0 ? url : url.substring(0, hash);
-                return base + (base.contains("?") ? "&" : "?") + ROUTE + "=" + loaderId("proxy")
+                return base
+                        + (base.contains("?") ? "&" : "?")
+                        + ROUTE
+                        + "="
+                        + loaderId("proxy")
                         + (hash < 0 ? "" : url.substring(hash));
             }
             return value;
         }
 
         JSONObject apply(Object ext) throws Exception {
-            JSONObject target = ext == null || ext.toString().trim().isEmpty()
-                    ? new JSONObject() : new JSONObject(ext.toString());
-            for (java.util.Iterator<String> it = pointers.keys(); it.hasNext();) {
+            JSONObject target =
+                    ext == null || ext.toString().trim().isEmpty()
+                            ? new JSONObject()
+                            : new JSONObject(ext.toString());
+            for (java.util.Iterator<String> it = pointers.keys(); it.hasNext(); ) {
                 String field = it.next();
                 target.put(field, pointers.getString(field));
             }
@@ -169,14 +214,15 @@ final class MobileWebsiteDriveAccess {
     static PanGrant forAdapter(MainActivity a, Cms.Site declaration, int port) {
         if (port <= 0 || !eligible(a, declaration)) return null;
         try {
-            PanGrant grant = new PanGrant(CloudTvSession.get(a).drives(), scope(a, declaration), port);
+            PanGrant grant =
+                    new PanGrant(CloudTvSession.get(a).drives(), scope(a, declaration), port);
             return grant.pointers.length() == 0 || !grant.valid() ? null : grant;
         } catch (Exception unavailable) {
             return null;
         }
     }
 
-    static Map<String,String> authorized(MainActivity a, String pointer) {
+    static Map<String, String> authorized(MainActivity a, String pointer) {
         if (a == null || a.config == null || a.privateMode || !pointer.startsWith(PREFIX))
             return Collections.emptyMap();
         MobileWebsiteDrives profile = CloudTvSession.get(a).drives();
@@ -186,7 +232,8 @@ final class MobileWebsiteDriveAccess {
             for (String drive : PAN_KEYS) {
                 String ticket = profile.granted(key, drive);
                 if (ticket == null || !pointer.equals(PREFIX + ticket)) continue;
-                String value = NetdiskCookieSync.normalizeCredentialValue(drive, profile.value(drive));
+                String value =
+                        NetdiskCookieSync.normalizeCredentialValue(drive, profile.value(drive));
                 if (!value.isEmpty() && ticket.equals(profile.granted(key, drive)))
                     return Collections.singletonMap(drive, value);
             }
@@ -195,9 +242,12 @@ final class MobileWebsiteDriveAccess {
     }
 
     static boolean allowed(MainActivity a, Cms.Site site, String drive) {
-        return managed(a, drive) && eligible(a, site)
+        return managed(a, drive)
+                && eligible(a, site)
                 && CloudTvSession.get(a).drives().granted(scope(a, site), drive) != null;
     }
 
-    static boolean websitePointer(String value) { return value.startsWith(PREFIX); }
+    static boolean websitePointer(String value) {
+        return value.startsWith(PREFIX);
+    }
 }

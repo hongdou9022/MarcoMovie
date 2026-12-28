@@ -182,7 +182,10 @@ final class UiWidgets {
     }
 
     static void showMobileImportDialog(MainActivity a) {
-        if (MobileWebsiteSources.websiteOnly()){MobileWebsiteSources.account(a);return;}
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
         LinearLayout panel = a.vertical();
@@ -622,8 +625,8 @@ final class UiWidgets {
 
         // HUD master and child switches also change each other without a row click.
         void describeRow(View row, String title) {
-            updateRowDescription = () -> row.setContentDescription(
-                    title + (isChecked() ? "，已开启" : "，已关闭"));
+            updateRowDescription =
+                    () -> row.setContentDescription(title + (isChecked() ? "，已开启" : "，已关闭"));
             updateRowDescription.run();
         }
 

@@ -77,9 +77,15 @@ final class TvEmbyConnectDialog {
     /** Pure-JVM focus graph for QR mode so automated tests can verify 100% D-pad reachability. */
     static Map<Integer, FocusLinks> qrFocusGraph() {
         Map<Integer, FocusLinks> g = new LinkedHashMap<>();
-        g.put(ID_QR_REFRESH, new FocusLinks(ID_QR_REFRESH, ID_QR_REFRESH, ID_QR_REFRESH, ID_QR_TO_MANUAL));
-        g.put(ID_QR_TO_MANUAL, new FocusLinks(ID_QR_TO_MANUAL, ID_QR_TO_MANUAL, ID_QR_REFRESH, ID_QR_CANCEL));
-        g.put(ID_QR_CANCEL, new FocusLinks(ID_QR_CANCEL, ID_QR_CANCEL, ID_QR_TO_MANUAL, ID_QR_CANCEL));
+        g.put(
+                ID_QR_REFRESH,
+                new FocusLinks(ID_QR_REFRESH, ID_QR_REFRESH, ID_QR_REFRESH, ID_QR_TO_MANUAL));
+        g.put(
+                ID_QR_TO_MANUAL,
+                new FocusLinks(ID_QR_TO_MANUAL, ID_QR_TO_MANUAL, ID_QR_REFRESH, ID_QR_CANCEL));
+        g.put(
+                ID_QR_CANCEL,
+                new FocusLinks(ID_QR_CANCEL, ID_QR_CANCEL, ID_QR_TO_MANUAL, ID_QR_CANCEL));
         return Collections.unmodifiableMap(g);
     }
 
@@ -87,17 +93,41 @@ final class TvEmbyConnectDialog {
     static Map<Integer, FocusLinks> manualFocusGraph(boolean httpsActive) {
         int protoAnchor = httpsActive ? ID_MANUAL_HTTPS : ID_MANUAL_HTTP;
         Map<Integer, FocusLinks> g = new LinkedHashMap<>();
-        g.put(ID_MANUAL_HTTP, new FocusLinks(ID_MANUAL_HTTP, ID_MANUAL_HOST, ID_MANUAL_HTTP, ID_MANUAL_HTTPS));
-        g.put(ID_MANUAL_HTTPS, new FocusLinks(ID_MANUAL_HTTPS, ID_MANUAL_HOST, ID_MANUAL_HTTP, ID_MANUAL_HTTPS));
-        g.put(ID_MANUAL_HOST, new FocusLinks(protoAnchor, ID_MANUAL_PORT, ID_MANUAL_HOST, ID_MANUAL_HOST));
-        g.put(ID_MANUAL_PORT, new FocusLinks(ID_MANUAL_HOST, ID_MANUAL_USER, ID_MANUAL_PORT, ID_MANUAL_PATH));
-        g.put(ID_MANUAL_PATH, new FocusLinks(ID_MANUAL_HOST, ID_MANUAL_PASS, ID_MANUAL_PORT, ID_MANUAL_PATH));
-        g.put(ID_MANUAL_USER, new FocusLinks(ID_MANUAL_PORT, ID_MANUAL_NAME, ID_MANUAL_USER, ID_MANUAL_PASS));
-        g.put(ID_MANUAL_PASS, new FocusLinks(ID_MANUAL_PATH, ID_MANUAL_NAME, ID_MANUAL_USER, ID_MANUAL_PASS));
-        g.put(ID_MANUAL_NAME, new FocusLinks(ID_MANUAL_USER, ID_MANUAL_SUBMIT, ID_MANUAL_NAME, ID_MANUAL_NAME));
-        g.put(ID_MANUAL_TO_QR, new FocusLinks(ID_MANUAL_NAME, ID_MANUAL_TO_QR, ID_MANUAL_TO_QR, ID_MANUAL_SUBMIT));
-        g.put(ID_MANUAL_SUBMIT, new FocusLinks(ID_MANUAL_NAME, ID_MANUAL_SUBMIT, ID_MANUAL_TO_QR, ID_MANUAL_CANCEL));
-        g.put(ID_MANUAL_CANCEL, new FocusLinks(ID_MANUAL_NAME, ID_MANUAL_CANCEL, ID_MANUAL_SUBMIT, ID_MANUAL_CANCEL));
+        g.put(
+                ID_MANUAL_HTTP,
+                new FocusLinks(ID_MANUAL_HTTP, ID_MANUAL_HOST, ID_MANUAL_HTTP, ID_MANUAL_HTTPS));
+        g.put(
+                ID_MANUAL_HTTPS,
+                new FocusLinks(ID_MANUAL_HTTPS, ID_MANUAL_HOST, ID_MANUAL_HTTP, ID_MANUAL_HTTPS));
+        g.put(
+                ID_MANUAL_HOST,
+                new FocusLinks(protoAnchor, ID_MANUAL_PORT, ID_MANUAL_HOST, ID_MANUAL_HOST));
+        g.put(
+                ID_MANUAL_PORT,
+                new FocusLinks(ID_MANUAL_HOST, ID_MANUAL_USER, ID_MANUAL_PORT, ID_MANUAL_PATH));
+        g.put(
+                ID_MANUAL_PATH,
+                new FocusLinks(ID_MANUAL_HOST, ID_MANUAL_PASS, ID_MANUAL_PORT, ID_MANUAL_PATH));
+        g.put(
+                ID_MANUAL_USER,
+                new FocusLinks(ID_MANUAL_PORT, ID_MANUAL_NAME, ID_MANUAL_USER, ID_MANUAL_PASS));
+        g.put(
+                ID_MANUAL_PASS,
+                new FocusLinks(ID_MANUAL_PATH, ID_MANUAL_NAME, ID_MANUAL_USER, ID_MANUAL_PASS));
+        g.put(
+                ID_MANUAL_NAME,
+                new FocusLinks(ID_MANUAL_USER, ID_MANUAL_SUBMIT, ID_MANUAL_NAME, ID_MANUAL_NAME));
+        g.put(
+                ID_MANUAL_TO_QR,
+                new FocusLinks(ID_MANUAL_NAME, ID_MANUAL_TO_QR, ID_MANUAL_TO_QR, ID_MANUAL_SUBMIT));
+        g.put(
+                ID_MANUAL_SUBMIT,
+                new FocusLinks(
+                        ID_MANUAL_NAME, ID_MANUAL_SUBMIT, ID_MANUAL_TO_QR, ID_MANUAL_CANCEL));
+        g.put(
+                ID_MANUAL_CANCEL,
+                new FocusLinks(
+                        ID_MANUAL_NAME, ID_MANUAL_CANCEL, ID_MANUAL_SUBMIT, ID_MANUAL_CANCEL));
         return Collections.unmodifiableMap(g);
     }
 
@@ -150,7 +180,8 @@ final class TvEmbyConnectDialog {
 
     private TvEmbyConnectDialog() {}
 
-    static void show(MainActivity a, Cms.Site existingSite, MainActivity.Done<Cms.Site> onConnected) {
+    static void show(
+            MainActivity a, Cms.Site existingSite, MainActivity.Done<Cms.Site> onConnected) {
         if (a == null || a.isFinishing()) return;
         if (a.privateMode) {
             a.notice("隐私空间中不可新增或修改 Emby 媒体库");
@@ -166,7 +197,8 @@ final class TvEmbyConnectDialog {
         }
         final TvEmbyConnectServer.Prefill initialPrefill =
                 existingSite != null
-                        ? TvEmbyConnectServer.Prefill.fromExisting(existingSite.name, savedSessionRaw)
+                        ? TvEmbyConnectServer.Prefill.fromExisting(
+                                existingSite.name, savedSessionRaw)
                         : TvEmbyConnectServer.Prefill.empty();
 
         final boolean[] alive = {true};
@@ -246,14 +278,14 @@ final class TvEmbyConnectDialog {
         qrRight.addView(qrSteps);
         a.gap(qrRight, 10);
 
-        TextView qrSecBadge =
-                a.text("短时一次性配对（5 分钟有效 · 密码不写入二维码、网址或日志）", 11.5f, 0xff8fa3bf);
+        TextView qrSecBadge = a.text("短时一次性配对（5 分钟有效 · 密码不写入二维码、网址或日志）", 11.5f, 0xff8fa3bf);
         qrRight.addView(qrSecBadge);
         a.gap(qrRight, 10);
 
         final TextView qrStatus = a.text("等待手机扫码打开配置页…", 13f, 0xff9ad0ff);
         qrStatus.setPadding(a.dp(12), a.dp(9), a.dp(12), a.dp(9));
-        qrStatus.setBackground(TvV17Surface.rounded(0x1f0a84ff, a.dp(10), 0x440a84ff, Math.max(1, a.dp(1))));
+        qrStatus.setBackground(
+                TvV17Surface.rounded(0x1f0a84ff, a.dp(10), 0x440a84ff, Math.max(1, a.dp(1))));
         qrRight.addView(qrStatus, new LinearLayout.LayoutParams(-1, -2));
 
         qrSplit.addView(qrRight, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -292,10 +324,7 @@ final class TvEmbyConnectDialog {
         manualPane.setVisibility(View.GONE);
 
         TextView manualSub =
-                a.text(
-                        "使用遥控器方向键切换字段，按确认键调出输入法。支持直接粘贴完整服务器网址，连接失败时保留已填内容。",
-                        12f,
-                        0xffb8c2d4);
+                a.text("使用遥控器方向键切换字段，按确认键调出输入法。支持直接粘贴完整服务器网址，连接失败时保留已填内容。", 12f, 0xffb8c2d4);
         manualPane.addView(manualSub);
         a.gap(manualPane, 10);
 
@@ -454,8 +483,7 @@ final class TvEmbyConnectDialog {
                 () -> {
                     styleProtocolPill(a, httpBtn, !useHttps[0], httpBtn.hasFocus());
                     styleProtocolPill(a, httpsBtn, useHttps[0], httpsBtn.hasFocus());
-                    portInput.setHint(
-                            useHttps[0] ? "端口（选填，默认 443）" : "端口（选填，默认 8096）");
+                    portInput.setHint(useHttps[0] ? "端口（选填，默认 443）" : "端口（选填，默认 8096）");
                     applyFocusGraph(manualViews, manualFocusGraph(useHttps[0]));
                 };
         httpBtn.setOnFocusChangeListener(
@@ -507,107 +535,102 @@ final class TvEmbyConnectDialog {
         // =========================================================================
         final ConnectVerifier verifyAndSaveBlocking =
                 sub -> {
-                            String rawHost = sub.host;
-                            if (rawHost.isEmpty()) {
-                                return TvEmbyConnectServer.ConnectResult.failure("请输入 Emby 服务器地址");
-                            }
-                            if (sub.username.isEmpty()) {
-                                return TvEmbyConnectServer.ConnectResult.failure("请输入 Emby 用户名");
-                            }
-                            String device = prefs.getString("device", "");
-                            if (device == null || device.trim().isEmpty()) {
-                                device = UUID.randomUUID().toString();
-                                prefs.edit().putString("device", device).apply();
-                            }
-                            String accessToken = "";
-                            try {
-                                String address =
-                                        EmbyLibrary.composeServerAddress(
-                                                sub.useHttps, rawHost, sub.port, sub.path);
-                                JSONObject session =
-                                        EmbyLibrary.login(address, sub.username, sub.password, device);
-                                accessToken = session.optString("token", "");
-                                // Store non-secret username for future reconnect prefill; NEVER password.
-                                session.put("username", sub.username);
-                                String key = EmbyLibrary.accountKey(session);
-                                String api = EmbyLibrary.PREFIX + key;
-                                String finalName =
-                                        resolveDisplayName(
-                                                sub.displayName,
-                                                initialPrefill.displayName,
-                                                sub.username);
-                                JSONObject siteJson =
-                                        new JSONObject()
-                                                .put("key", "emby_" + key)
-                                                .put("name", finalName)
-                                                .put("type", 1)
-                                                .put("api", api);
+                    String rawHost = sub.host;
+                    if (rawHost.isEmpty()) {
+                        return TvEmbyConnectServer.ConnectResult.failure("请输入 Emby 服务器地址");
+                    }
+                    if (sub.username.isEmpty()) {
+                        return TvEmbyConnectServer.ConnectResult.failure("请输入 Emby 用户名");
+                    }
+                    String device = prefs.getString("device", "");
+                    if (device == null || device.trim().isEmpty()) {
+                        device = UUID.randomUUID().toString();
+                        prefs.edit().putString("device", device).apply();
+                    }
+                    String accessToken = "";
+                    try {
+                        String address =
+                                EmbyLibrary.composeServerAddress(
+                                        sub.useHttps, rawHost, sub.port, sub.path);
+                        JSONObject session =
+                                EmbyLibrary.login(address, sub.username, sub.password, device);
+                        accessToken = session.optString("token", "");
+                        // Store non-secret username for future reconnect prefill; NEVER password.
+                        session.put("username", sub.username);
+                        String key = EmbyLibrary.accountKey(session);
+                        String api = EmbyLibrary.PREFIX + key;
+                        String finalName =
+                                resolveDisplayName(
+                                        sub.displayName, initialPrefill.displayName, sub.username);
+                        JSONObject siteJson =
+                                new JSONObject()
+                                        .put("key", "emby_" + key)
+                                        .put("name", finalName)
+                                        .put("type", 1)
+                                        .put("api", api);
 
-                                CountDownLatch uiLatch = new CountDownLatch(1);
-                                AtomicReference<String> uiErr = new AtomicReference<>(null);
-                                AtomicReference<Cms.Site> savedSiteRef = new AtomicReference<>(null);
-                                a.ui.post(
-                                        () -> {
+                        CountDownLatch uiLatch = new CountDownLatch(1);
+                        AtomicReference<String> uiErr = new AtomicReference<>(null);
+                        AtomicReference<Cms.Site> savedSiteRef = new AtomicReference<>(null);
+                        a.ui.post(
+                                () -> {
+                                    try {
+                                        if (!alive[0] || a.isFinishing()) {
+                                            uiErr.set("电视配置页面已关闭");
+                                            return;
+                                        }
+                                        prefs.edit().putString(api, session.toString()).apply();
+                                        Cms.Config parsedCfg =
+                                                Cms.parseConfig(
+                                                        new JSONObject()
+                                                                .put(
+                                                                        "sites",
+                                                                        new JSONArray()
+                                                                                .put(siteJson))
+                                                                .toString(),
+                                                        "");
+                                        Cms.Site resolved = TvPersonalMedia.site(parsedCfg);
+                                        savedSiteRef.set(resolved);
+                                        passInput.setText("");
+                                        if (dialogRef[0] != null) dialogRef[0].dismiss();
+                                        a.notice("已连接 Emby：" + finalName);
+                                        if (onConnected != null && resolved != null) {
                                             try {
-                                                if (!alive[0] || a.isFinishing()) {
-                                                    uiErr.set("电视配置页面已关闭");
-                                                    return;
-                                                }
-                                                prefs.edit()
-                                                        .putString(api, session.toString())
-                                                        .apply();
-                                                Cms.Config parsedCfg =
-                                                        Cms.parseConfig(
-                                                                new JSONObject()
-                                                                        .put(
-                                                                                "sites",
-                                                                                new JSONArray()
-                                                                                        .put(siteJson))
-                                                                        .toString(),
-                                                                "");
-                                                Cms.Site resolved=TvPersonalMedia.site(parsedCfg);
-                                                savedSiteRef.set(resolved);
-                                                passInput.setText("");
-                                                if (dialogRef[0] != null) dialogRef[0].dismiss();
-                                                a.notice("已连接 Emby：" + finalName);
-                                                if (onConnected != null && resolved != null) {
-                                                    try {
-                                                        onConnected.accept(resolved);
-                                                    } catch (Throwable ignoredCb) {
-                                                    }
-                                                }
-                                            } catch (Throwable ex) {
-                                                uiErr.set(
-                                                        TvEmbyConnectServer.sanitizeSecret(
-                                                                ex.getMessage() == null
-                                                                        ? "保存 Emby 配置失败"
-                                                                        : ex.getMessage(),
-                                                                sub.password,
-                                                                session.optString("token", "")));
-                                            } finally {
-                                                uiLatch.countDown();
+                                                onConnected.accept(resolved);
+                                            } catch (Throwable ignoredCb) {
                                             }
-                                        });
-                                if (!uiLatch.await(12, TimeUnit.SECONDS)) {
-                                    return TvEmbyConnectServer.ConnectResult.failure("电视保存响应超时，请重试");
-                                }
-                                String saveError = uiErr.get();
-                                if (saveError != null) {
-                                    return TvEmbyConnectServer.ConnectResult.failure(saveError);
-                                }
-                                return TvEmbyConnectServer.ConnectResult.success(
-                                        finalName, "已连接并保存");
-                            } catch (Throwable ex) {
-                                String rawMsg =
-                                        ex.getMessage() != null && !ex.getMessage().trim().isEmpty()
-                                                ? ex.getMessage().trim()
-                                                : "连接 Emby 服务器失败，请检查地址与网络";
-                                String safeMsg =
-                                        TvEmbyConnectServer.sanitizeSecret(
-                                                rawMsg, sub.password, accessToken);
-                                return TvEmbyConnectServer.ConnectResult.failure(safeMsg);
-                            }
-                        };
+                                        }
+                                    } catch (Throwable ex) {
+                                        uiErr.set(
+                                                TvEmbyConnectServer.sanitizeSecret(
+                                                        ex.getMessage() == null
+                                                                ? "保存 Emby 配置失败"
+                                                                : ex.getMessage(),
+                                                        sub.password,
+                                                        session.optString("token", "")));
+                                    } finally {
+                                        uiLatch.countDown();
+                                    }
+                                });
+                        if (!uiLatch.await(12, TimeUnit.SECONDS)) {
+                            return TvEmbyConnectServer.ConnectResult.failure("电视保存响应超时，请重试");
+                        }
+                        String saveError = uiErr.get();
+                        if (saveError != null) {
+                            return TvEmbyConnectServer.ConnectResult.failure(saveError);
+                        }
+                        return TvEmbyConnectServer.ConnectResult.success(finalName, "已连接并保存");
+                    } catch (Throwable ex) {
+                        String rawMsg =
+                                ex.getMessage() != null && !ex.getMessage().trim().isEmpty()
+                                        ? ex.getMessage().trim()
+                                        : "连接 Emby 服务器失败，请检查地址与网络";
+                        String safeMsg =
+                                TvEmbyConnectServer.sanitizeSecret(
+                                        rawMsg, sub.password, accessToken);
+                        return TvEmbyConnectServer.ConnectResult.failure(safeMsg);
+                    }
+                };
 
         // =========================================================================
         // 5. EPHEMERAL QR SERVER START / REFRESH / SHUTDOWN
@@ -641,7 +664,8 @@ final class TvEmbyConnectDialog {
                         setQrStatus(qrStatus, "未检测到局域网 Wi-Fi，请切换「改为电视手动填写」完成登录。", true, a);
                         return;
                     }
-                    // Carry any non-secret fields currently in the manual form into the phone prefill
+                    // Carry any non-secret fields currently in the manual form into the phone
+                    // prefill
                     TvEmbyConnectServer.Prefill livePrefill =
                             new TvEmbyConnectServer.Prefill(
                                     initialPrefill.reconnectMode,
@@ -676,15 +700,18 @@ final class TvEmbyConnectDialog {
                                                 a.ui.post(
                                                         () -> {
                                                             if (!alive[0]) return;
-                                                            // Mirror non-secret fields to manual draft in case user switches back
+                                                            // Mirror non-secret fields to manual
+                                                            // draft in case user switches back
                                                             if (!preview.host.isEmpty()) {
                                                                 useHttps[0] = preview.useHttps;
                                                                 hostInput.setText(preview.host);
                                                                 portInput.setText(preview.port);
                                                                 pathInput.setText(preview.path);
                                                                 userInput.setText(preview.username);
-                                                                if (!preview.displayName.isEmpty()) {
-                                                                    nameInput.setText(preview.displayName);
+                                                                if (!preview.displayName
+                                                                        .isEmpty()) {
+                                                                    nameInput.setText(
+                                                                            preview.displayName);
                                                                 }
                                                                 syncProtoUi.run();
                                                             }
@@ -825,9 +852,7 @@ final class TvEmbyConnectDialog {
                                                         manualSubmitBtn.setEnabled(true);
                                                         manualSubmitBtn.setText("连接并保存");
                                                         showManualStatus(
-                                                                manualStatus,
-                                                                res.message,
-                                                                true);
+                                                                manualStatus, res.message, true);
                                                         manualSubmitBtn.requestFocus();
                                                     });
                                         }
@@ -841,11 +866,7 @@ final class TvEmbyConnectDialog {
         // =========================================================================
         String dialogTitle = initialPrefill.reconnectMode ? "重新连接 Emby" : "连接 Emby";
         AppDialog dlg =
-                new AppDialog.Builder(a)
-                        .setTitle(dialogTitle)
-                        .setWide(true)
-                        .setView(root)
-                        .create();
+                new AppDialog.Builder(a).setTitle(dialogTitle).setWide(true).setView(root).create();
         dialogRef[0] = dlg;
         dlg.setOnDismissListener(
                 d -> {
@@ -925,7 +946,8 @@ final class TvEmbyConnectDialog {
         return b;
     }
 
-    private static void styleActionButton(MainActivity a, Button b, boolean primary, boolean focused) {
+    private static void styleActionButton(
+            MainActivity a, Button b, boolean primary, boolean focused) {
         if (focused) {
             b.setTextColor(0xff0b0e14);
             b.setBackground(
@@ -963,11 +985,13 @@ final class TvEmbyConnectDialog {
         return b;
     }
 
-    private static void styleProtocolPill(MainActivity a, Button b, boolean active, boolean focused) {
+    private static void styleProtocolPill(
+            MainActivity a, Button b, boolean active, boolean focused) {
         if (active && focused) {
             b.setTextColor(Color.WHITE);
             b.setBackground(
-                    TvV17Surface.rounded(0xff0a84ff, a.dp(12), Color.WHITE, Math.max(2, a.dp(2.5f))));
+                    TvV17Surface.rounded(
+                            0xff0a84ff, a.dp(12), Color.WHITE, Math.max(2, a.dp(2.5f))));
             b.setScaleX(1.03f);
             b.setScaleY(1.03f);
         } else if (active) {
@@ -1070,7 +1094,8 @@ final class TvEmbyConnectDialog {
         v.post(
                 () -> {
                     if (v.getWidth() > 0 && v.getHeight() > 0) {
-                        v.requestRectangleOnScreen(new Rect(0, 0, v.getWidth(), v.getHeight()), false);
+                        v.requestRectangleOnScreen(
+                                new Rect(0, 0, v.getWidth(), v.getHeight()), false);
                     }
                 });
     }
@@ -1111,7 +1136,8 @@ final class TvEmbyConnectDialog {
                 try {
                     InputMethodManager imm =
                             (InputMethodManager)
-                                    getContext().getSystemService(MainActivity.INPUT_METHOD_SERVICE);
+                                    getContext()
+                                            .getSystemService(MainActivity.INPUT_METHOD_SERVICE);
                     if (imm != null && getWindowToken() != null) {
                         imm.hideSoftInputFromWindow(getWindowToken(), 0);
                     }

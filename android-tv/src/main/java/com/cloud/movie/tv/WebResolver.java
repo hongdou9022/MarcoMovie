@@ -198,18 +198,21 @@ public final class WebResolver {
                                     : new LegacyClient()));
             created.loadUrl(address, headers);
         } catch (Throwable unavailable) {
-            AppLog.w("WebResolver", "System WebView unavailable: "
-                    + unavailable.getClass().getSimpleName(), null);
+            AppLog.w(
+                    "WebResolver",
+                    "System WebView unavailable: " + unavailable.getClass().getSimpleName(),
+                    null);
             TvWebViewCompat.destroy(created);
             created = null;
         }
         view = created;
         if (view == null) {
-            main.post(() -> {
-                if (stopped) return;
-                stop();
-                callback.failed("系统 WebView 无法打开网页，请切换线路或更新系统 WebView。");
-            });
+            main.post(
+                    () -> {
+                        if (stopped) return;
+                        stop();
+                        callback.failed("系统 WebView 无法打开网页，请切换线路或更新系统 WebView。");
+                    });
             return;
         }
         main.postDelayed(

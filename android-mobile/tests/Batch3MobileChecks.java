@@ -877,8 +877,10 @@ public final class Batch3MobileChecks {
         String settings = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
         String account = readUtf8(new File(srcRoot, "MobileAccountPage.java"));
         String ratings = readUtf8(new File(srcRoot, "TrackingRatingService.java"));
-        String keyReader = ratings.substring(ratings.indexOf("private static String mdblistKey("),
-                ratings.indexOf("static boolean hasMdblistKey("));
+        String keyReader =
+                ratings.substring(
+                        ratings.indexOf("private static String mdblistKey("),
+                        ratings.indexOf("static boolean hasMdblistKey("));
         check(
                 settings.contains("MobileAccountPage.openMedia(a)")
                         && settings.contains("TmdbService.website(a).revision")
@@ -886,7 +888,9 @@ public final class Batch3MobileChecks {
                         && !settings.contains("仅保存在本机加密偏好中")
                         && !settings.contains("SECRET_MDBLIST_API_KEY"),
                 "P4: metadata settings point to the administrator-managed website configuration");
-        check(keyReader.contains("TmdbService.website(a)") && keyReader.contains("return w.listKey;")
+        check(
+                keyReader.contains("TmdbService.website(a)")
+                        && keyReader.contains("return w.listKey;")
                         && !keyReader.contains("getString("),
                 "P4: MDBList consumes the website key without a local preferences fallback");
 
@@ -929,8 +933,7 @@ public final class Batch3MobileChecks {
                                 ex,
                                 401,
                                 "application/json",
-                                "{\"error\":\"Invalid API key\"}"
-                                        .getBytes(StandardCharsets.UTF_8));
+                                "{\"error\":\"Invalid API key\"}".getBytes(StandardCharsets.UTF_8));
                     }
                 });
         mdbServer.start();
@@ -1034,9 +1037,11 @@ public final class Batch3MobileChecks {
         final byte[] fullPayload = new byte[100_000];
         for (int i = 0; i < fullPayload.length; i++) fullPayload[i] = (byte) ((i * 31) & 0xff);
         final String fullSha = sha256Hex(fullPayload);
-        final JSONObject releaseJson = makeDedicatedMobileFeed("0.7.1", 101, 23)
-                .put("channel", "stable");
-        releaseJson.getJSONObject("artifacts").getJSONObject(testAbi())
+        final JSONObject releaseJson =
+                makeDedicatedMobileFeed("0.7.1", 101, 23).put("channel", "stable");
+        releaseJson
+                .getJSONObject("artifacts")
+                .getJSONObject(testAbi())
                 .put("size", fullPayload.length)
                 .put("sha256", fullSha);
         final UpdateManager.Release release =
@@ -1413,11 +1418,16 @@ public final class Batch3MobileChecks {
 
         String detailSrc = readUtf8(new File(srcRoot, "MobileDetailScreen.java"));
         int recovery = detailSrc.indexOf("trySameSiteRecoverRef[0] =");
-        String sameSite = detailSrc.substring(recovery,
-                detailSrc.indexOf("if (ready == null && MobileCuratedDiscovery.isCuratedSite(s))", recovery));
+        String sameSite =
+                detailSrc.substring(
+                        recovery,
+                        detailSrc.indexOf(
+                                "if (ready == null && MobileCuratedDiscovery.isCuratedSite(s))",
+                                recovery));
         check(
                 sameSite.contains("MobileHistoryRecovery.sameWork(openingBookmark, finalVideo)")
-                        && sameSite.contains("HistoryResumeMatcher.matchEpisode(finalVideo, openingBookmark) != null")
+                        && sameSite.contains(
+                                "HistoryResumeMatcher.matchEpisode(finalVideo, openingBookmark) != null")
                         && sameSite.contains("a.historyFallbackBookmark = rebound")
                         && !sameSite.contains("enqueueUpsert"),
                 "P6: same-site recovery binds the matching work and episode without saving before playback");
@@ -1485,11 +1495,15 @@ public final class Batch3MobileChecks {
             throws Exception {
         JSONObject artifacts = new JSONObject();
         for (String abi : new String[] {"arm64-v8a", "armeabi-v7a"}) {
-            artifacts.put(abi, new JSONObject()
-                    .put("size", 1024L)
-                    .put("sha256", new String(new char[64]).replace('\0',
-                            "arm64-v8a".equals(abi) ? 'a' : 'b'))
-                    .put("url", UpdatePolicy.artifact(version, true, abi)));
+            artifacts.put(
+                    abi,
+                    new JSONObject()
+                            .put("size", 1024L)
+                            .put(
+                                    "sha256",
+                                    new String(new char[64])
+                                            .replace('\0', "arm64-v8a".equals(abi) ? 'a' : 'b'))
+                            .put("url", UpdatePolicy.artifact(version, true, abi)));
         }
         return new JSONObject()
                 .put("schema", 2)
@@ -1606,8 +1620,11 @@ public final class Batch3MobileChecks {
         }
 
         // 7a3. An obsolete schema from the current endpoint must fail even on an old client.
-        byte[] oldSchema = makeDedicatedMobileFeed("0.7.31", 131, 23)
-                .put("schema", 1).toString().getBytes(StandardCharsets.UTF_8);
+        byte[] oldSchema =
+                makeDedicatedMobileFeed("0.7.31", 131, 23)
+                        .put("schema", 1)
+                        .toString()
+                        .getBytes(StandardCharsets.UTF_8);
         File dirA3 = new File(base, "legacy-old-device");
         dirA3.mkdirs();
         Context ctxA3 =
@@ -1687,7 +1704,8 @@ public final class Batch3MobileChecks {
                     !mgrB.setChannel("mirror") && !mgrB.shouldAutoCheckOnOpen(now + 5_000L),
                     "P7: unknown channels preserve existing cooldown");
             check(
-                    mgrB.setChannel("stable") && "stable".equals(mgrB.channel())
+                    mgrB.setChannel("stable")
+                            && "stable".equals(mgrB.channel())
                             && mgrB.shouldAutoCheckOnOpen(now + 5_000L),
                     "P7: changing channel clears cooldown for immediate recheck");
             // Explicit "off" mode suppresses auto-check on open
@@ -1699,7 +1717,8 @@ public final class Batch3MobileChecks {
             mgrB.worker.shutdownNow();
         }
 
-        // 7c. Upgrade constructor (code > old) clears last_attempt, metadata, partial_sha, release.apk & release.part
+        // 7c. Upgrade constructor (code > old) clears last_attempt, metadata, partial_sha,
+        // release.apk & release.part
         File dirC = new File(base, "upgrade-clean");
         File updatesDirC = new File(dirC, "updates");
         updatesDirC.mkdirs();
@@ -1794,7 +1813,8 @@ public final class Batch3MobileChecks {
         }
 
         // 7e. Newer offer found via checkOnScreenOpen in "download" mode -> discovers offer
-        //     without unsolicited download; 5m offer cooldown & backwards clock; ready() blocks recheck.
+        //     without unsolicited download; 5m offer cooldown & backwards clock; ready() blocks
+        // recheck.
         File dirE = new File(base, "offer-cooldown");
         dirE.mkdirs();
         Context ctxE =
@@ -1843,8 +1863,14 @@ public final class Batch3MobileChecks {
             File readyApk = mgrE.apk();
             readyApk.getParentFile().mkdirs();
             Files.write(readyApk.toPath(), new byte[1024]);
-            prefsE.edit().putString("download_sha", offerJson.getJSONObject("artifacts")
-                    .getJSONObject(testAbi()).getString("sha256")).apply();
+            prefsE.edit()
+                    .putString(
+                            "download_sha",
+                            offerJson
+                                    .getJSONObject("artifacts")
+                                    .getJSONObject(testAbi())
+                                    .getString("sha256"))
+                    .apply();
             check(
                     mgrE.ready()
                             && !mgrE.shouldAutoCheckOnOpen(

@@ -115,9 +115,7 @@ final class BackupManager {
         StringBuilder sb = new StringBuilder();
         if (sizeBytes > 0L) {
             if (sizeBytes >= 1024L * 1024L) {
-                sb.append(
-                        String.format(
-                                Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0)));
+                sb.append(String.format(Locale.US, "%.1f MB", sizeBytes / (1024.0 * 1024.0)));
             } else if (sizeBytes >= 1024L) {
                 sb.append(String.format(Locale.US, "%.1f KB", sizeBytes / 1024.0));
             } else {
@@ -317,13 +315,7 @@ final class BackupManager {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "导出配置备份",
-                        "仅导出公开片源、订阅、收藏、历史与偏好，不包含密钥或网盘 Cookie",
-                        null,
-                        null,
-                        body,
-                        true);
+                        a, "导出配置备份", "仅导出公开片源、订阅、收藏、历史与偏好，不包含密钥或网盘 Cookie", null, null, body, true);
     }
 
     /** Shows mobile restore source sheet: Local JSON, WebDAV, logged-in Netdisks, and AList. */
@@ -423,12 +415,7 @@ final class BackupManager {
                                 AccountPanel.show(a, null);
                             }));
         }
-        addSheetGroup(
-                a,
-                body,
-                "已登录网盘",
-                netdiskRows,
-                "可直接从已登录网盘的 MarcoMovieBackups 目录读取历史备份文件");
+        addSheetGroup(a, body, "已登录网盘", netdiskRows, "可直接从已登录网盘的 MarcoMovieBackups 目录读取历史备份文件");
 
         // Group 3: Mounted AList servers
         List<AlistEngine.MountConfig> alistMounts = AlistAccounts.list(a);
@@ -452,13 +439,7 @@ final class BackupManager {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "从备份恢复配置",
-                        "还原不会覆盖本机网盘账号与本地 API 密钥",
-                        null,
-                        null,
-                        body,
-                        true);
+                        a, "从备份恢复配置", "还原不会覆盖本机网盘账号与本地 API 密钥", null, null, body, true);
     }
 
     private static void addSheetGroup(
@@ -544,8 +525,7 @@ final class BackupManager {
                         !alreadyConfigured,
                         checked -> saveFlag[0] = checked);
         LinearLayout saveCard =
-                MobileSectionGroup.create(
-                        a, null, "密码仅通过 Android KeyStore 加密保存在本机", saveToggle);
+                MobileSectionGroup.create(a, null, "密码仅通过 Android KeyStore 加密保存在本机", saveToggle);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
         slp.topMargin = a.dp(4);
         slp.bottomMargin = a.dp(14);
@@ -579,8 +559,7 @@ final class BackupManager {
                 });
         box.addView(submitBtn, new LinearLayout.LayoutParams(-1, -2));
 
-        handleRef[0] =
-                MobileBottomSheet.showHandle(a, title, subtitle, null, null, box, true);
+        handleRef[0] = MobileBottomSheet.showHandle(a, title, subtitle, null, null, box, true);
     }
 
     private static TextView fieldLabel(MainActivity a, MobileTheme.Palette p, String label) {
@@ -621,7 +600,8 @@ final class BackupManager {
         a.worker.execute(
                 () -> {
                     try {
-                        byte[] bytes = buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
+                        byte[] bytes =
+                                buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
                         String fileName =
                                 defaultBackupFileName(a.isTvDevice(), System.currentTimeMillis());
                         CloudSync.uploadWebdavBackup(rawUrl, user, pass, fileName, bytes);
@@ -647,11 +627,11 @@ final class BackupManager {
         a.worker.execute(
                 () -> {
                     try {
-                        byte[] bytes = buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
+                        byte[] bytes =
+                                buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
                         String fileName =
                                 defaultBackupFileName(a.isTvDevice(), System.currentTimeMillis());
-                        new PersonalNetdiskLibrary(a)
-                                .uploadConfigBackup(driveKey, fileName, bytes);
+                        new PersonalNetdiskLibrary(a).uploadConfigBackup(driveKey, fileName, bytes);
                         a.ui.post(
                                 () ->
                                         a.toast(
@@ -662,7 +642,10 @@ final class BackupManager {
                                                         + "/"
                                                         + fileName));
                     } catch (Exception error) {
-                        AppLog.w("BackupManager", "Netdisk backup upload failed: " + driveKey, error);
+                        AppLog.w(
+                                "BackupManager",
+                                "Netdisk backup upload failed: " + driveKey,
+                                error);
                         String msg =
                                 error.getMessage() != null && !error.getMessage().trim().isEmpty()
                                         ? error.getMessage().trim()
@@ -682,7 +665,8 @@ final class BackupManager {
         a.worker.execute(
                 () -> {
                     try {
-                        byte[] bytes = buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
+                        byte[] bytes =
+                                buildBackupPayload(a).toString(2).getBytes(StandardCharsets.UTF_8);
                         String fileName =
                                 defaultBackupFileName(a.isTvDevice(), System.currentTimeMillis());
                         AlistEngine.Client client = new AlistEngine.Client(mount);
@@ -691,13 +675,7 @@ final class BackupManager {
                                         mount.rootPath, PersonalNetdiskLibrary.BACKUP_FOLDER_NAME);
                         client.mkdir(dir);
                         client.uploadBytes(AlistEngine.joinPath(dir, fileName), bytes);
-                        a.ui.post(
-                                () ->
-                                        a.toast(
-                                                "已备份到 AList · "
-                                                        + mount.name
-                                                        + "："
-                                                        + fileName));
+                        a.ui.post(() -> a.toast("已备份到 AList · " + mount.name + "：" + fileName));
                     } catch (Exception error) {
                         AppLog.w("BackupManager", "AList backup upload failed", error);
                         String msg =
@@ -718,10 +696,7 @@ final class BackupManager {
                         final List<CloudSync.RemoteBackupFile> files =
                                 CloudSync.listWebdavBackups(rawUrl, user, pass);
                         if (files.isEmpty()) {
-                            a.ui.post(
-                                    () ->
-                                            a.notice(
-                                                    "WebDAV 中未找到 .json 备份文件（已检查 backups/ 与根目录）。"));
+                            a.ui.post(() -> a.notice("WebDAV 中未找到 .json 备份文件（已检查 backups/ 与根目录）。"));
                             return;
                         }
                         final List<String> titles = new ArrayList<>();
@@ -834,9 +809,10 @@ final class BackupManager {
                                                             () -> {
                                                                 try {
                                                                     String raw =
-                                                                            lib.downloadConfigBackup(
-                                                                                    driveKey,
-                                                                                    picked);
+                                                                            lib
+                                                                                    .downloadConfigBackup(
+                                                                                            driveKey,
+                                                                                            picked);
                                                                     parseAndConfirmRestore(
                                                                             a,
                                                                             raw,
@@ -919,7 +895,8 @@ final class BackupManager {
                                                 titles,
                                                 metas,
                                                 idx -> {
-                                                    final AlistEngine.FsItem picked = files.get(idx);
+                                                    final AlistEngine.FsItem picked =
+                                                            files.get(idx);
                                                     a.toast("正在读取 " + picked.name + "…");
                                                     a.worker.execute(
                                                             () -> {
@@ -1010,8 +987,7 @@ final class BackupManager {
             rows.add(row);
         }
         LinearLayout card = MobileSectionGroup.create(a, null, null, rows);
-        handleRef[0] =
-                MobileBottomSheet.showHandle(a, title, subtitle, null, null, card, true);
+        handleRef[0] = MobileBottomSheet.showHandle(a, title, subtitle, null, null, card, true);
     }
 
     static void saveWallpaper(MainActivity a, InputStream stream) throws Exception {
@@ -1086,9 +1062,7 @@ final class BackupManager {
         if (settings != null) {
             for (String key :
                     new String[] {
-                        Prefs.WATCH_HISTORY,
-                        Prefs.FAVORITES,
-                        Prefs.GLOBAL_SEARCH_HISTORY
+                        Prefs.WATCH_HISTORY, Prefs.FAVORITES, Prefs.GLOBAL_SEARCH_HISTORY
                     }) {
                 if (!settings.has(key) || settings.isNull(key)) continue;
                 JSONArray rows = new JSONArray(String.valueOf(settings.get(key)));
@@ -1104,8 +1078,7 @@ final class BackupManager {
                 }
             }
         }
-        return new ParsedBackup(
-                "", backupScope, null, settings, mobileSettings, null);
+        return new ParsedBackup("", backupScope, null, settings, mobileSettings, null);
     }
 
     static JSONObject buildBackupPayload(MainActivity a) throws Exception {
@@ -1120,9 +1093,7 @@ final class BackupManager {
                         .put("version", 2)
                         .put("deviceScope", tv ? Prefs.SCOPE_TV : Prefs.SCOPE_MOBILE)
                         .put("origin", "")
-                        .put(
-                                "config",
-                                JSONObject.NULL);
+                        .put("config", JSONObject.NULL);
         JSONObject settings = new JSONObject();
         for (String key : Prefs.KEYS) {
             if (!tv
@@ -1250,8 +1221,14 @@ final class BackupManager {
             URI u2 = URI.create(bUrl.trim());
             if (u1.getScheme() == null || u2.getScheme() == null) return false;
             if (u1.getHost() == null || u2.getHost() == null) return false;
-            int p1 = u1.getPort() > 0 ? u1.getPort() : ("https".equalsIgnoreCase(u1.getScheme()) ? 443 : 80);
-            int p2 = u2.getPort() > 0 ? u2.getPort() : ("https".equalsIgnoreCase(u2.getScheme()) ? 443 : 80);
+            int p1 =
+                    u1.getPort() > 0
+                            ? u1.getPort()
+                            : ("https".equalsIgnoreCase(u1.getScheme()) ? 443 : 80);
+            int p2 =
+                    u2.getPort() > 0
+                            ? u2.getPort()
+                            : ("https".equalsIgnoreCase(u2.getScheme()) ? 443 : 80);
             return u1.getScheme().equalsIgnoreCase(u2.getScheme())
                     && u1.getHost().equalsIgnoreCase(u2.getHost())
                     && p1 == p2;
@@ -1341,7 +1318,8 @@ final class BackupManager {
                 String cleanHistory =
                         sanitizeBackupUserData(
                                 Prefs.WATCH_HISTORY, settings.opt(Prefs.WATCH_HISTORY));
-                final boolean validCandidate = WatchHistory.validateBackupJson(cleanHistory) != null;
+                final boolean validCandidate =
+                        WatchHistory.validateBackupJson(cleanHistory) != null;
                 if (!validCandidate) {
                     a.notice("备份中的观看历史格式错误，未能恢复观看历史。");
                 }

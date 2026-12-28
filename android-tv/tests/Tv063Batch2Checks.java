@@ -101,8 +101,7 @@ public final class Tv063Batch2Checks {
 
         String stylerSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PluginDialogStyler.java");
-        String focusSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/FocusMotion.java");
+        String focusSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/FocusMotion.java");
         check(
                 stylerSrc.contains("enforceVerticalBounds(")
                         && stylerSrc.contains("wrapChildrenInScrollView(")
@@ -346,8 +345,7 @@ public final class Tv063Batch2Checks {
 
         String settingsSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
-        String homeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
+        String homeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
         check(
                 settingsSrc.contains("自定义导航栏顺序与名称")
                         && settingsSrc.contains("TvNavCustomizeDialog.show(")
@@ -426,10 +424,8 @@ public final class Tv063Batch2Checks {
                 "8.7".equals(parsedVid.doubanScore) && "26647087".equals(parsedVid.doubanId),
                 "Item6 Cms.video parses rating aliases and vod_douban_id");
 
-        String homeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
-        String catSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
+        String homeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
+        String catSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
         String searchSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/GlobalSearchScreen.java");
         check(

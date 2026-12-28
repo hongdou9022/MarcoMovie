@@ -54,7 +54,8 @@ public final class MobilePythonCacheChecks {
         if (java.io.File.separatorChar == '\\') {
             check((Boolean) Files.getAttribute(SSL, "dos:readonly"), "writable extension");
         } else {
-            check(!Files.getPosixFilePermissions(SSL).contains(PosixFilePermission.OWNER_WRITE),
+            check(
+                    !Files.getPosixFilePermissions(SSL).contains(PosixFilePermission.OWNER_WRITE),
                     "writable extension");
         }
     }
@@ -122,7 +123,8 @@ public final class MobilePythonCacheChecks {
         expectFailure(false);
         Files.write(archive, complete);
         initialize();
-        check(Arrays.equals(original, Files.readAllBytes(SPIDER)) && Files.size(SSL) > 0,
+        check(
+                Arrays.equals(original, Files.readAllBytes(SPIDER)) && Files.size(SSL) > 0,
                 "repair after asset failure");
 
         failNative = true;
@@ -139,11 +141,13 @@ public final class MobilePythonCacheChecks {
         int before = extracts;
         int beforeCalls = calls;
         CountDownLatch start = new CountDownLatch(1);
-        FutureTask<Void> other = new FutureTask<>(() -> {
-            start.await();
-            initialize();
-            return null;
-        });
+        FutureTask<Void> other =
+                new FutureTask<>(
+                        () -> {
+                            start.await();
+                            initialize();
+                            return null;
+                        });
         new Thread(other, "mobile-python-cache-reentry").start();
         start.countDown();
         initialize();
@@ -155,7 +159,9 @@ public final class MobilePythonCacheChecks {
         boolean baseline = "baseline".equals(args[0]);
         String abi = args[1];
         System.setProperty("test.process64", Boolean.toString("arm64-v8a".equals(abi)));
-        init = NativePythonEngine.class.getDeclaredMethod("ensureRuntimeInitialized", Application.class);
+        init =
+                NativePythonEngine.class.getDeclaredMethod(
+                        "ensureRuntimeInitialized", Application.class);
         init.setAccessible(true);
         ready = NativePythonEngine.class.getDeclaredField("runtimeReady");
         ready.setAccessible(true);
@@ -176,20 +182,28 @@ public final class MobilePythonCacheChecks {
             recover(SPIDER, true, baseline);
             recover(SSL, false, baseline);
             if (baseline) {
-                System.out.println("BASE reproduced reuse of missing/empty base/spider.py and missing _ssl");
+                System.out.println(
+                        "BASE reproduced reuse of missing/empty base/spider.py and missing _ssl");
                 return;
             }
             recover(SSL, true, false);
             checkPermissions();
             if ("current".equals(args[0])) {
-                for (String relative : new String[] {
-                        ".version", "stdlib-pyc.zip", "runner/android_runner.py",
-                        "site-packages/certifi/cacert.pem",
-                        "site-packages/requests/__init__.py", "site-packages/urllib3/__init__.py",
-                        "lib-dynload/_hashlib.cpython-311.so", "lib-dynload/_json.cpython-311.so",
-                        "lib-dynload/_sqlite3.cpython-311.so", "lib-dynload/_ctypes.cpython-311.so",
-                        "lib-dynload/zlib.cpython-311.so", "lib-dynload/_socket.cpython-311.so"
-                }) {
+                for (String relative :
+                        new String[] {
+                            ".version",
+                            "stdlib-pyc.zip",
+                            "runner/android_runner.py",
+                            "site-packages/certifi/cacert.pem",
+                            "site-packages/requests/__init__.py",
+                            "site-packages/urllib3/__init__.py",
+                            "lib-dynload/_hashlib.cpython-311.so",
+                            "lib-dynload/_json.cpython-311.so",
+                            "lib-dynload/_sqlite3.cpython-311.so",
+                            "lib-dynload/_ctypes.cpython-311.so",
+                            "lib-dynload/zlib.cpython-311.so",
+                            "lib-dynload/_socket.cpython-311.so"
+                        }) {
                     recover(ROOT.resolve(relative), false, false);
                     recover(ROOT.resolve(relative), true, false);
                 }
@@ -209,7 +223,8 @@ public final class MobilePythonCacheChecks {
                 check("armeabi-v7a".equals(text(SSL)), "wrong 32-bit extension");
             }
             check(Files.readAllBytes(sibling)[0] == 9, "touched unrelated file");
-            System.out.println("PASS " + args[0] + " " + abi + " extracts=" + extracts + " init=" + calls);
+            System.out.println(
+                    "PASS " + args[0] + " " + abi + " extracts=" + extracts + " init=" + calls);
         } finally {
             NativePythonEngine.makeWritableRecursive(ROOT.toFile());
         }
