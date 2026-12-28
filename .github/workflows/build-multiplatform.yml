@@ -673,7 +673,7 @@ jobs:
             macos/dist/macos-verification-artifacts/**
 
   build-ios:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
+    if: github.event_name != 'workflow_dispatch'
     needs: [verify-and-checks]
     uses: ./.github/workflows/build-ios-ipa.yml
 
@@ -681,7 +681,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
     name: Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)
     needs: [verify-and-checks]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       MARCOMOVIE_IOS_MIN_TARGET: "14.0"
@@ -825,7 +825,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
     name: Verify iOS & iPadOS Simulator (iPhone + iPad Portrait/Landscape HD Screenshots)
     needs: [verify-and-checks]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
