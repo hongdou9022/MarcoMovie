@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+> [CT-109、110](android-library/ct109-110.md) · TV 首次加载片库、旧系统重启与分包命令回归。另见[待办](android-library/TODO.md)和[实机清单](android-library/待验证.md)。
+
 > [CT-106～108](android-library/ct106-108.md) · 6.0、7.0 登录与重启、TV 片库失败返回和双端片名评分对照。6.0 首次联网耗时另见[后续](android-library/TODO.md)，实机按[待验证](android-library/待验证.md)回填。
 
 > [CT-104、105](android-library/ct104-105.md)　移动端收藏回读、TV 直达点播收藏、隔离站双向同步与旧电视遥控测试。片库未就绪时的返回停顿见[下轮](android-library/TODO.md)。

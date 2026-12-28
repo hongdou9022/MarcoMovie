@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-28）
 
+- [CT-109、110 合并复测](docs/client-upgrade/android-library/ct109-110.md)至 `97f0e509`。TV 6.0 首次片库与制包入口修复。254 组回归、16 项预检通过。两台 32 位 ARM 模拟器均测覆盖登录、重开、长按。后续 [CT-111～113](docs/client-upgrade/android-library/TODO.md) 处理重复解压及缓存缺件。[家庭电视](docs/client-upgrade/android-library/待验证.md)待用户回填。原站、两项冲突、CT-51 和 CT-52 保留。
+
 - [CT-106～108 合并复测](docs/client-upgrade/android-library/ct106-108.md)合至 `6601366c`，检查修正至 `bfe0d6a1`。TV 片库失败、加载中返回和两端片名、评分匹配复测完成。252 组回归和 16 项制包预检通过。6.0、7.0 旧系统均覆盖首登、重开、长按和点播收藏。[下轮 CT-109](docs/client-upgrade/android-library/TODO.md)处理 6.0 TV 首次加载片库时重复遍历系统证书。家庭设备见[待验证](docs/client-upgrade/android-library/待验证.md)。保留原站、两条未决冲突和独立 CT-51、52。
 
 - [CT-104、105 合并复测](docs/client-upgrade/android-library/ct104-105.md)合至 `d5655488`。移动端收藏回读、TV 直达播放收藏、隔离站双向回读、237 组回归、16 项制包预检和 6.0 / 7.0 首页重启通过。[待办](docs/client-upgrade/android-library/TODO.md)接续 CT-106～108 的片库失败返回和标题匹配耗时。[家庭电视](docs/client-upgrade/android-library/待验证.md)由用户另测。CT-51、52 独立，原站和两条未决冲突保留。
