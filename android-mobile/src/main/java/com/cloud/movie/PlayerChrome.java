@@ -499,6 +499,13 @@ final class PlayerChrome {
             boolean multiEpisode,
             String scrapedTitle,
             int fallbackEpNumber) {
+        return formatMobileHeaderTitle(videoTitle, episodeName, multiEpisode, scrapedTitle,
+                fallbackEpNumber, null);
+    }
+
+    private static String formatMobileHeaderTitle(
+            String videoTitle, String episodeName, boolean multiEpisode, String scrapedTitle,
+            int fallbackEpNumber, Cms.Video video) {
         String base = videoTitle == null ? "" : videoTitle.trim();
         String rawEp = episodeName == null ? "" : episodeName.trim();
         if (rawEp.isEmpty() || rawEp.equalsIgnoreCase(base)) {
@@ -507,6 +514,8 @@ final class PlayerChrome {
         if (!multiEpisode && isGenericEpisodeLabel(rawEp)) {
             return base.isEmpty() ? rawEp : base;
         }
+        String issue = MobileEpisodeLabel.issue(video, rawEp);
+        if (!issue.isEmpty()) return issue.startsWith(base) ? issue : base + " · " + issue;
         EpisodeNameCleaner.CleanedEpisode cleaned =
                 EpisodeNameCleaner.clean(rawEp, base, Math.max(1, fallbackEpNumber));
         String epPart =
@@ -689,7 +698,7 @@ final class PlayerChrome {
                                                     video,
                                                     episode,
                                                     Math.max(0, resolvedEpIdx)),
-                                    resolvedFallbackEp),
+                                    resolvedFallbackEp, video),
                             15.5f,
                             MainActivity.WHITE);
             titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -2567,7 +2576,8 @@ final class PlayerChrome {
             out = title;
         } else {
             boolean rawFilename =
-                    ep.length() > 26 || LOADING_RAW_RELEASE_PATTERN.matcher(ep).find();
+                    (ep.length() > 26 || LOADING_RAW_RELEASE_PATTERN.matcher(ep).find())
+                            && MobileEpisodeLabel.issue(null, ep).isEmpty();
             if (rawFilename) {
                 String epMarker = extractEpisodeMarker(ep);
                 String sizeTag = extractSizeTag(ep);
@@ -2991,7 +3001,7 @@ final class PlayerChrome {
                                                 chromeVideo,
                                                 episode,
                                                 Math.max(0, nextEpIdx)),
-                                nextFallbackEp);
+                                nextFallbackEp, chromeVideo);
                 if (!nextHeaderTitle.contentEquals(titleView.getText())) {
                     titleView.setText(nextHeaderTitle);
                 }

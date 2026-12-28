@@ -187,7 +187,8 @@ final class MobileWatchPage {
         nextEpisode.setTextColor(tint);
         nextEpisode.setTag("watch-next");
         noteHeader.addView(nextEpisode,box(px(79),px(40)));
-        note.addView(noteHeader,box(-1,px(40)));
+        noteHeader.setMinimumHeight(px(40));
+        note.addView(noteHeader,box(-1,-2));
         episodeNote=text("",13,colors.textSecondary,false);
         episodeNote.setSingleLine(false);
         episodeNote.setMaxLines(4);
@@ -417,11 +418,15 @@ final class MobileWatchPage {
         facts.setVisibility(info.isEmpty()?View.GONE:View.VISIBLE);
         String overview="",caption="";
         if (episode!=null && at>=0 && !singleFeature()) {
-            caption=MobileDetailScreen.resolveActiveEpisodeTitle(a,site,video,episode,at);
+            caption=MobileEpisodeLabel.issue(video,episode.name);
             String label=episode.name==null?"":episode.name.trim();
-            if (TextUtils.isEmpty(caption) || caption.equals(label)) caption=WatchSpecs.episode(label);
-            else if (!caption.contains(label)) caption=WatchSpecs.episode(label)+"   "+caption;
-            else caption=WatchSpecs.episode(caption);
+            currentEpisode.setSingleLine(caption.isEmpty());
+            if (caption.isEmpty()) {
+                caption=MobileDetailScreen.resolveActiveEpisodeTitle(a,site,video,episode,at);
+                if (TextUtils.isEmpty(caption) || caption.equals(label)) caption=WatchSpecs.episode(label);
+                else if (!caption.contains(label)) caption=WatchSpecs.episode(label)+"   "+caption;
+                else caption=WatchSpecs.episode(caption);
+            } else currentEpisode.setMaxLines(3);
             overview=MobileDetailScreen.episodeSynopsis(a,site,video,episode,at);
         }
         if (TextUtils.isEmpty(overview)) overview=MobileDetailScreen.sanitizeSynopsisText(video.description);
@@ -450,7 +455,11 @@ final class MobileWatchPage {
     // the play action. Keep episode controls for a series with a partial line.
     private boolean singleFeature() {
         if (validLines.isEmpty() || (!TextUtils.isEmpty(video.tmdbSeriesId) && !"0".equals(video.tmdbSeriesId))) return false;
-        for (int i : validLines) if (video.lines.get(i).episodes.size()!=1) return false;
+        for (int i : validLines) {
+            Cms.Line candidate=video.lines.get(i);
+            if (candidate.episodes.size()!=1
+                    || !MobileEpisodeLabel.issue(video,candidate.episodes.get(0).name).isEmpty()) return false;
+        }
         return true;
     }
 
@@ -534,8 +543,15 @@ final class MobileWatchPage {
 
     private void grid(LinearLayout target,Cms.Line candidate,int start,int end,Dialog[] sheet) {
         int total=candidate.episodes.size();
-        int perRow=total==1?1:columns;
         final boolean reverse=descending;
+        int perRow=total==1?1:MobileEpisodeLabel.columns(video,candidate,start,end,reverse,
+                columns, Math.min(columns*56, sheet==null?710:480));
+        // Keep two preview rows around the active episode, even after reversing a long series.
+        if (sheet==null && perRow<columns) {
+            int offset=at<0?0:reverse?total-1-at:at;
+            start=Math.max(start,Math.min(start+(offset-start)/perRow*perRow,end-2*perRow));
+            end=Math.min(end,start+2*perRow);
+        }
         for(int r=start; r<end; r+=perRow) {
             LinearLayout row=new WatchEpisodeRow(a,perRow);
             for(int col=0;col<perRow;col++) {
@@ -547,9 +563,7 @@ final class MobileWatchPage {
                 Cms.Episode ep=candidate.episodes.get(index);
                 boolean active=candidate==line && index==at;
                 String name=ep.name==null?"":ep.name.trim();
-                String label=name.replaceFirst("^(?:第\\s*)?0*(\\d+)(?:\\s*[集话期])?$","$1");
-                if (total==1 && label.isEmpty()) label="播放正片";
-                if (label.isEmpty() || (total>1 && label.length()>5)) label=Integer.toString(index+1);
+                String label=MobileEpisodeLabel.cell(video,name,index,total==1?0:5);
                 TextView choice=chip((active?"▸ ":"")+label,active,() -> {
                     if (sheet!=null && sheet[0]!=null) sheet[0].dismiss();
                     if (candidate==line && index==at && a.inlinePlayer!=null && !a.inlinePlayer.isClosed()) {
@@ -557,6 +571,7 @@ final class MobileWatchPage {
                     }
                     choose(candidate,index,0,candidate!=line);
                 });
+                if (perRow<columns) WatchEpisodeRow.wrapLabel(choice,px(7),px(43));
                 if (sheet!=null && !active) choice.setBackground(a.bg(colors.bgCanvas,12));
                 choice.setTag("watch-episode-"+index);
                 choice.setContentDescription((active?"正在播放 ":"")+(name.isEmpty()?"第"+(index+1)+"集":name));

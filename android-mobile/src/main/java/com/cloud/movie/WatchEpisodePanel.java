@@ -172,7 +172,8 @@ final class WatchEpisodePanel {
         grid.removeAllViews();
         scroll.scrollTo(0,0);
         selection=null;
-        int cols=5;
+        int cols=MobileEpisodeLabel.columns(controls.video,line,start,end,reverse,5,
+                Math.min(480,Math.round(a.windowWidth()/unit)-36));
         List<TextView> cells=new ArrayList<>();
         for (int r=start;r<end;r+=cols) {
             LinearLayout row=new WatchEpisodeRow(a,cols);
@@ -184,10 +185,13 @@ final class WatchEpisodePanel {
                 int index=displayIndex(offset);
                 Cms.Episode episode=line.episodes.get(index);
                 String name=WatchSpecs.clean(episode.name);
-                String number=name.replaceFirst("^(?:第\\s*)?0*(\\d+)(?:\\s*[集话期])?$","$1");
-                if (number.isEmpty() || number.length()>4) number=Integer.toString(index+1);
+                String label=MobileEpisodeLabel.cell(controls.video,name,index,4);
                 boolean playing=index==current;
-                TextView item=action((playing?"▸ ":"")+number,playing,true,()->choose(index));
+                TextView item=action((playing?"▸ ":"")+label,playing,true,()->choose(index));
+                if (cols<5) {
+                    WatchEpisodeRow.wrapLabel(item,px(7),p.height);
+                    p.height=-2;
+                }
                 item.setTag("watch-panel-episode-"+index);
                 item.setContentDescription((playing?"正在播放 ":"")+(name.isEmpty()?"第 "+(index+1)+" 集":name));
                 if (playing) selection=item;

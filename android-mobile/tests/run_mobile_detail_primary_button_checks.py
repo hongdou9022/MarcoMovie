@@ -75,6 +75,17 @@ STUBS["android/view/View.java"] = STUBS["android/view/View.java"].replace(
     public void setBackgroundColor(int color) {}
     public void setOverScrollMode(int m) {}
     public void setSelected(boolean s) {}
+    public interface OnFocusChangeListener { void onFocusChange(View v, boolean focused); }
+    private static int ids;
+    private int id;
+    public static int generateViewId() { return ++ids; }
+    public void setId(int id) { this.id = id; }
+    public int getId() { return id; }
+    public void setNextFocusLeftId(int id) {}
+    public void setNextFocusRightId(int id) {}
+    public void setNextFocusUpId(int id) {}
+    public void setNextFocusDownId(int id) {}
+    public void setOnFocusChangeListener(OnFocusChangeListener listener) {}
     public boolean requestFocus() { return true; }
     public boolean hasFocus() { return false; }
     public void setFocusableInTouchMode(boolean f) {}
@@ -276,8 +287,10 @@ public class TextView extends View {
     public void setTypeface(Typeface tf) {}
     public void setTypeface(Typeface tf, int style) {}
     public void setGravity(int g) {}
-    public void setMaxLines(int m) {}
-    public void setSingleLine(boolean s) {}
+    private int maxLines = Integer.MAX_VALUE;
+    public void setMaxLines(int m) { maxLines = m; }
+    public int getMaxLines() { return maxLines; }
+    public void setSingleLine(boolean s) { maxLines = s ? 1 : Integer.MAX_VALUE; }
     public void setEllipsize(TextUtils.TruncateAt t) {}
     public void setShadowLayer(float r, float dx, float dy, int c) {}
     public void setIncludeFontPadding(boolean b) {}
@@ -743,6 +756,13 @@ public final class MainActivity extends Activity {
     SharedPreferences secretPrefsObj = new MemPrefs();
     Cms.Line activeLine;
     Cms.Episode activeEpisode;
+    PlaybackControls playbackControls;
+    TouchPlayerGesture touchPlayerGesture;
+    Runnable hideControls;
+    void scheduleHide() {}
+    void changeEpisode(Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep, int position) {
+        recordPlay("change", s, v, line, ep, line.episodes.indexOf(ep) + 1, position);
+    }
     int resumeAt;
     WatchHistory.Entry historyFallbackBookmark;
     MobileHistoryRecovery historyRecovery;
@@ -914,6 +934,18 @@ public final class MainActivity extends Activity {
     void toast(String msg) { toasts.add(msg); }
     void notice(String msg) { notices.add(msg); }
 }
+
+// Keep the real landscape panel, replacing only its playback and window owners.
+final class PlaybackControls {
+    MainActivity a;
+    Cms.Site site;
+    Cms.Video video;
+    android.app.Dialog activeDialog;
+    com.cloud.movie.hud.SkipCountdownPill skipCountdownPill;
+    boolean dialogOpen;
+    void hideButtonTooltip(boolean immediate) {}
+    static void markSleepTimerInPlaceSwitch() {}
+}
 """
 
 IMMERSIVE_POSTER_OVERRIDE = r"""package com.cloud.movie;
@@ -943,6 +975,9 @@ final class MobileBottomSheet {
         String actionLabel = "";
         boolean actionVisible;
         boolean dismissed;
+
+        Dialog dialog() { return dialog; }
+        boolean isActive() { return !dismissed && dialog.isShowing(); }
 
         void dismiss() {
             dismissed = true;
@@ -1013,6 +1048,13 @@ final class MobileBottomSheet {
         Runnable cb = lastConfirmCallback;
         lastConfirmCallback = null;
         cb.run();
+    }
+
+    static SheetHandle showPlayerHandle(MainActivity a, String title, View content,
+            boolean side, Runnable back, boolean scroll) {
+        SheetHandle h = showHandle(a, title, null, null, null, content, scroll);
+        h.dialog.show();
+        return h;
     }
 
     static Dialog show(MainActivity a, String title, View content) {
@@ -1283,6 +1325,104 @@ public final class MobileDetailPrimaryButtonChecks {
                 "CT-104: empty favorites explain the watch action and fullscreen return");
     }
 
+    private static void checkIssueLabels(Cms.Site site) {
+        String upper = "20261218 第九期（上） 嘉宾小林";
+        String lower = "20261218 第九期（下） 嘉宾小林";
+        String extra = "2026-12-19 加更版";
+        Cms.Line episodes = line("测试线路", ep(upper, "https://fixture.invalid/up"),
+                ep(lower, "https://fixture.invalid/down"), ep(extra, "https://fixture.invalid/more"));
+        MainActivity watch = new MainActivity();
+        watch.exerciseLegacyControls = false;
+        watch.setupForTest(site, Collections.emptyList(), video("issues", "周末见", episodes), 0);
+        watch.detail(site, watch.readyDetailVideo);
+        android.os.Handler.flushPending();
+        TextView first = (TextView) watch.root.findViewWithTag("watch-episode-0");
+        check(first != null && first.getText().toString().contains(upper)
+                        && first.getMaxLines() > 1 && ((android.view.ViewGroup) first.getParent()).getChildCount() == 1,
+                "CT-119: the visible watch chip keeps the date, part and guest without genre metadata");
+        watch.root.findViewWithTag("episodes-order").performClick();
+        watch.root.findViewWithTag("episodes-all-grid").performClick();
+        android.os.Handler.flushPending();
+        View sheet = MobileBottomSheet.lastContent;
+        TextView bonus = (TextView) sheet.findViewWithTag("watch-episode-2");
+        TextView second = (TextView) sheet.findViewWithTag("watch-episode-1");
+        check(bonus != null && extra.contentEquals(bonus.getText())
+                        && second != null && lower.contentEquals(second.getText())
+                        && watch.playCalls.size() == 1,
+                "CT-119: descending full picker displays the source names without starting playback");
+        second.performClick();
+        android.os.Handler.flushPending();
+        check(watch.playCalls.size() == 2 && watch.playCalls.get(1).ep == episodes.episodes.get(1)
+                        && lower.equals(episodes.episodes.get(1).name) && watch.playCalls.get(1).resumeAt == 0,
+                "CT-119: the lower part selects the original episode once, without rewriting it");
+
+        MainActivity wide = new MainActivity();
+        wide.windowW = 2400;
+        wide.windowH = 1080;
+        Cms.Line season = numberedLine("测试线路", "https://fixture.invalid/", 53);
+        season.episodes.get(50).name = upper;
+        season.episodes.get(51).name = lower;
+        season.episodes.get(52).name = extra;
+        wide.activeLine = season;
+        PlaybackControls owner = wide.playbackControls = new PlaybackControls();
+        owner.a = wide;
+        owner.site = site;
+        owner.video = video("long-season", "周末见", season);
+        WatchEpisodePanel.open(owner, season, 50, null);
+        android.os.Handler.flushPending();
+        View panel = MobileBottomSheet.lastContent;
+        TextView current = (TextView) panel.findViewWithTag("watch-panel-episode-50");
+        check(current.getText().toString().contains(upper) && current.getMaxLines() > 1
+                        && ((android.view.ViewGroup) current.getParent()).getChildCount() == 1
+                        && panel.findViewWithTag("watch-panel-episode-49") == null,
+                "CT-119: landscape page two keeps the active name and 50-item boundary");
+        panel.findViewWithTag("watch-episode-sort").performClick();
+        android.os.Handler.flushPending();
+        TextView picked = (TextView) panel.findViewWithTag("watch-panel-episode-51");
+        check(lower.contentEquals(picked.getText()) && extra.contentEquals(
+                        ((TextView) panel.findViewWithTag("watch-panel-episode-52")).getText()),
+                "CT-119: landscape reversal keeps both the part and the bonus label");
+        picked.performClick();
+        check(wide.playCalls.size() == 1 && wide.playCalls.get(0).ep == season.episodes.get(51),
+                "CT-119: landscape choice stays on the original source index");
+
+        wide.activeLine = numberedLine("普通剧", "https://fixture.invalid/drama/", 8);
+        owner.video = video("short-season", "普通剧", wide.activeLine);
+        WatchEpisodePanel.open(owner, wide.activeLine, 0, null);
+        TextView plain = (TextView) MobileBottomSheet.lastContent.findViewWithTag("watch-panel-episode-1");
+        check("2".contentEquals(plain.getText()) && plain.getMaxLines() == 1
+                        && ((android.view.ViewGroup) plain.getParent()).getChildCount() == 5,
+                "CT-119: ordinary drama keeps the compact five-column layout");
+        MobileBottomSheet.lastHandle.dismiss();
+
+        MainActivity partial = new MainActivity();
+        partial.exerciseLegacyControls = false;
+        partial.setupForTest(site, Collections.emptyList(),
+                video("one-issue", "周末见", line("测试线路", ep(extra, "https://fixture.invalid/more"))), 0);
+        partial.detail(site, partial.readyDetailVideo);
+        android.os.Handler.flushPending();
+        TextView only = (TextView) partial.root.findViewWithTag("watch-episode-0");
+        check(only != null && only.getText().toString().contains(extra),
+                "CT-119: a single dated issue is not hidden as a movie stream");
+
+        MainActivity details = new MainActivity();
+        details.setupForTest(site, Collections.emptyList(), watch.readyDetailVideo, 0);
+        details.detail(site, details.readyDetailVideo);
+        TextView pill = (TextView) details.root.findViewWithTag("episode:测试线路:1");
+        TextView card = (TextView) details.root.findViewWithTag("ep-card-title:1");
+        check(pill != null && lower.contentEquals(pill.getText())
+                        && card != null && lower.contentEquals(card.getText()),
+                "CT-119: advanced episode strip and card agree on the original lower part");
+        pill.performClick();
+        check(((Button) details.root.findViewWithTag("detail-play")).getText().toString().contains(lower)
+                        && details.playCalls.isEmpty(),
+                "CT-119: advanced selection updates the play label without auto-playing");
+        details.root.findViewWithTag("episodes-all-grid").performClick();
+        check(findTextViewContaining(MobileBottomSheet.lastContent, lower) != null,
+                "CT-119: advanced all-episodes view keeps the date and part");
+        MobileBottomSheet.resetForTest();
+    }
+
     public static void main(String[] args) throws Exception {
         Cms.Site site = new Cms.Site();
         site.key = "site_main";
@@ -1308,6 +1448,7 @@ public final class MobileDetailPrimaryButtonChecks {
         // Real watch surface, using an independent local library source in the offline fixture.
         Cms.Site local = new Cms.Site();
         local.key = site.key; local.name = site.name; local.api = "cloudlib://fixture";
+        checkIssueLabels(local);
         MainActivity film = new MainActivity();
         film.exerciseLegacyControls=false;
         film.setupForTest(local, Collections.<WatchHistory.Entry>emptyList(),

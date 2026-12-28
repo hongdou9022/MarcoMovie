@@ -1871,6 +1871,15 @@ final class MobileInlinePlayer {
         DlnaCastClient.showCastDevicePicker(a, spec, this::pause);
     }
 
+    static String inlineTitle(Cms.Video video, Cms.Episode episode, int number, boolean watchMode) {
+        String title = video == null || video.title == null ? "" : video.title;
+        String raw = episode == null ? "" : episode.name;
+        String label = MobileEpisodeLabel.issue(video, raw);
+        if (!label.isEmpty() && label.startsWith(title)) return label;
+        if (label.isEmpty()) label = EpisodeNameCleaner.clean(raw, title, number).shortLabel;
+        return watchMode ? label : title + " · " + label;
+    }
+
     void startEpisode(
             Cms.Site s,
             Cms.Video v,
@@ -2007,9 +2016,7 @@ final class MobileInlinePlayer {
             replaceSurfaceOutput(new VideoOutput(a, true), false);
         }
 
-        EpisodeNameCleaner.CleanedEpisode cleaned =
-                EpisodeNameCleaner.clean(ep.name, v.title, this.epNum);
-        titleLabel.setText(watchMode ? cleaned.shortLabel : v.title + " · " + cleaned.shortLabel);
+        titleLabel.setText(inlineTitle(v, ep, this.epNum, watchMode));
         setNextEpVisible(hasNextEpisode());
         updateInlineTimeLabels(0, 0);
         if (resolved == null) {
@@ -2165,10 +2172,7 @@ final class MobileInlinePlayer {
         a.inlinePlayer = this;
         a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        EpisodeNameCleaner.CleanedEpisode cleaned =
-                EpisodeNameCleaner.clean(
-                        ep != null ? ep.name : "", v != null ? v.title : "", this.epNum);
-        titleLabel.setText(watchMode ? cleaned.shortLabel : (v != null ? v.title : "") + " · " + cleaned.shortLabel);
+        titleLabel.setText(inlineTitle(v, ep, this.epNum, watchMode));
         setNextEpVisible(hasNextEpisode());
         hideInlineStatus();
 

@@ -1911,6 +1911,7 @@ final class MobileDetailScreen {
         final String yearPrefix;
         final String specBadge;
         final String fallbackHeadline;
+        final boolean namedIssue;
 
         EpisodeCardHolder(
                 View cardView,
@@ -1927,7 +1928,8 @@ final class MobileDetailScreen {
                 String rawEpName,
                 String yearPrefix,
                 String specBadge,
-                String fallbackHeadline) {
+                String fallbackHeadline,
+                boolean namedIssue) {
             this.cardViewRef = new java.lang.ref.WeakReference<>(cardView);
             this.ePillRef = new java.lang.ref.WeakReference<>(ePill);
             this.playIconRef = new java.lang.ref.WeakReference<>(playIcon);
@@ -1943,6 +1945,7 @@ final class MobileDetailScreen {
             this.yearPrefix = yearPrefix == null ? "" : yearPrefix;
             this.specBadge = specBadge;
             this.fallbackHeadline = fallbackHeadline == null ? "" : fallbackHeadline;
+            this.namedIssue = namedIssue;
         }
 
         void bindMetadata(
@@ -1955,13 +1958,13 @@ final class MobileDetailScreen {
             TextView overviewTv = overviewTvRef.get();
             TmdbService.EpisodeStill tmdbEp =
                     (episodeNumber > 0 && episodes != null) ? episodes.get(episodeNumber) : null;
-            String subMeta =
+            String subMeta = namedIssue ? "" :
                     formatEpisodeCardSubMeta(
                             yearPrefix, displayPos, episodeNumber, multiEpisode, specBadge, tmdbEp);
             if (subMetaTv != null && !subMeta.contentEquals(subMetaTv.getText())) {
                 subMetaTv.setText(subMeta);
             }
-            String headline =
+            String headline = namedIssue ? fallbackHeadline :
                     resolveEpisodeDisplayTitle(
                             episodeNumber,
                             fallbackHeadline,
@@ -1981,7 +1984,7 @@ final class MobileDetailScreen {
                     overviewTv.setText(overview);
                     overviewTv.setVisibility(View.VISIBLE);
                     final String sheetTitle =
-                            multiEpisode
+                            multiEpisode && !namedIssue
                                     ? ("第 "
                                             + (episodeNumber > 0 ? episodeNumber : displayPos)
                                             + " 集"
@@ -2706,7 +2709,8 @@ final class MobileDetailScreen {
             playBtn.setOnClickListener(view -> promptReselectLineOrEpisode(a));
             return;
         }
-        playBtn.setText(buildPlayButtonLabel(a, p.accentOnFill, action.buttonLabel));
+        String issue = MobileEpisodeLabel.issue(video, action.episode.name);
+        playBtn.setText(buildPlayButtonLabel(a, p.accentOnFill, issue.isEmpty() ? action.buttonLabel : issue));
         playBtn.setOnClickListener(
                 view -> {
                     a.resumeAt = action.resumePositionMs;
@@ -2787,7 +2791,8 @@ final class MobileDetailScreen {
             if (playBtnView instanceof Button) {
                 Button playBtn = (Button) playBtnView;
                 MobileTheme.Palette p = MobileTheme.of(a);
-                String playLbl = formatPlayEpisodeLabel(ep.name, epNumber);
+                String playLbl = MobileEpisodeLabel.issue(video, ep.name);
+                if (playLbl.isEmpty()) playLbl = formatPlayEpisodeLabel(ep.name, epNumber);
                 final int savedResume = a.resumeAt;
                 playBtn.setText(buildPlayButtonLabel(a, p.accentOnFill, playLbl));
                 playBtn.setOnClickListener(
@@ -3023,6 +3028,8 @@ final class MobileDetailScreen {
                     rawName == null || rawName.trim().isEmpty() ? ("E" + epNumber) : rawName.trim();
             return new EpisodeDisplay(raw, null);
         }
+        String issue = MobileEpisodeLabel.issue(null, rawName);
+        if (!issue.isEmpty()) return new EpisodeDisplay(issue, null);
         EpisodeNameCleaner.CleanedEpisode c = EpisodeNameCleaner.clean(rawName, "", epNumber);
         String label =
                 (c.subtitle != null && !c.subtitle.isEmpty() && !c.shortLabel.contains(c.subtitle))
@@ -3050,6 +3057,7 @@ final class MobileDetailScreen {
 
     private static String formatPlayEpisodeLabel(EpisodeDisplay disp, int epNumber) {
         String clean = disp.cleanTitle == null ? "" : disp.cleanTitle.trim();
+        if (!MobileEpisodeLabel.issue(null, clean).isEmpty()) return clean;
         Matcher mEp = PLAY_LABEL_CN_EP_PATTERN.matcher(clean);
         if (mEp.find()) {
             return "第 " + mEp.group(1) + " " + mEp.group(2);
@@ -8112,11 +8120,17 @@ final class MobileDetailScreen {
                 final Cms.Episode ep = line.episodes.get(posIdx);
                 boolean isCurrent = posIdx == activeEpIdx;
 
+                String issue = MobileEpisodeLabel.issue(video, ep.name);
                 TextView numPill =
                         a.text(
-                                PlaybackLineSelection.displayLocator(ep.name, posIdx, false),
+                                issue.isEmpty() ? PlaybackLineSelection.displayLocator(ep.name, posIdx, false) : issue,
                                 13f,
                                 isCurrent ? p.accentOnFill : p.textPrimary);
+                if (!issue.isEmpty()) {
+                    numPill.setMaxWidth(a.dp(320));
+                    numPill.setSingleLine(true);
+                    numPill.setEllipsize(TextUtils.TruncateAt.END);
+                }
                 numPill.setTag("episode:" + line.name + ":" + posIdx);
                 numPill.setTypeface(null, Typeface.BOLD);
                 numPill.setGravity(Gravity.CENTER);
@@ -8229,7 +8243,8 @@ final class MobileDetailScreen {
             EpisodeDisplay disp =
                     parseEpisodeDisplay(
                             ep.name, posIdx + 1, renderStoredCleanMode);
-            String eBadgeText = PlaybackLineSelection.displayLocator(ep.name, posIdx, true);
+            String issue = MobileEpisodeLabel.issue(video, ep.name);
+            String eBadgeText = issue.isEmpty() ? PlaybackLineSelection.displayLocator(ep.name, posIdx, true) : "";
 
             LinearLayout cardWrap = a.vertical();
             cardWrap.setTag("ep-card:" + line.name + ":" + posIdx);
@@ -8367,7 +8382,7 @@ final class MobileDetailScreen {
                     MobileIcons.create(
                             a, MobileIcons.IC_PLAY, 9.5f, isCurrent ? p.accentOnFill : Color.WHITE);
             LinearLayout.LayoutParams epiLp = new LinearLayout.LayoutParams(a.dp(9.5f), a.dp(9.5f));
-            epiLp.rightMargin = a.dp(3);
+            epiLp.rightMargin = issue.isEmpty() ? a.dp(3) : 0;
             ePill.addView(epPlayIc, epiLp);
             TextView epTagTv = a.text(eBadgeText, 10.5f, isCurrent ? p.accentOnFill : Color.WHITE);
             epTagTv.setTypeface(null, Typeface.BOLD);
@@ -8397,22 +8412,22 @@ final class MobileDetailScreen {
                             ? video.year.trim() + " · "
                             : "";
             TextView subMetaTv = a.text("", 11f, p.textSecondary);
+            if (!issue.isEmpty()) subMetaTv.setVisibility(View.GONE);
             subMetaTv.setSingleLine(true);
             subMetaTv.setEllipsize(TextUtils.TruncateAt.END);
             subMetaTv.setPadding(a.dp(2), a.dp(7), a.dp(2), 0);
             cardWrap.addView(subMetaTv);
 
-            String fallbackHeadline =
-                    !multiEpisode
-                            ? disp.cleanTitle
-                            : (disp.cleanTitle.startsWith("第")
-                                    ? disp.cleanTitle
-                                    : "第 " + (posIdx + 1) + " 集 · " + disp.cleanTitle);
+            String fallbackHeadline = issue.isEmpty() ? disp.cleanTitle : issue;
+            if (issue.isEmpty() && multiEpisode && !fallbackHeadline.startsWith("第")) {
+                fallbackHeadline = "第 " + (posIdx + 1) + " 集 · " + fallbackHeadline;
+            }
             TextView headlineTv =
                     a.text(fallbackHeadline, 13.5f, isCurrent ? p.accent : p.textPrimary);
             headlineTv.setTag("ep-card-title:" + posIdx);
             headlineTv.setTypeface(null, Typeface.BOLD);
-            headlineTv.setSingleLine(true);
+            headlineTv.setSingleLine(issue.isEmpty());
+            if (!issue.isEmpty()) headlineTv.setMaxLines(3);
             headlineTv.setEllipsize(TextUtils.TruncateAt.END);
             headlineTv.setPadding(a.dp(2), a.dp(2), a.dp(2), 0);
             cardWrap.addView(headlineTv);
@@ -8443,7 +8458,8 @@ final class MobileDetailScreen {
                             ep.name,
                             yearPrefix,
                             disp.specBadge,
-                            fallbackHeadline);
+                            fallbackHeadline,
+                            !issue.isEmpty());
             holder.bindMetadata(a, video.title, activeTmdbEpisodes, boundWork);
             selectionState.cards.put(posIdx, holder);
 
@@ -8785,6 +8801,9 @@ final class MobileDetailScreen {
         int cols =
                 MobileLargeScreenPolicy.detailEpisodeColumns(
                         sheetAvailDp, hasRichEpisodeMeta, hasLongTitles);
+        if (!hasRichEpisodeMeta) {
+            cols = MobileEpisodeLabel.columns(video, line, 0, total, descending, cols, (int) sheetAvailDp);
+        }
         final int precomputedGridMatchedIdx =
                 (selectedEpisodeIndex >= 0
                                 && selectedEpisodeIndex < total
@@ -8799,12 +8818,13 @@ final class MobileDetailScreen {
             final int posIdx = descending ? (total - 1 - i) : i;
             final Cms.Episode ep = line.episodes.get(posIdx);
             boolean isCurrent = (posIdx == precomputedGridMatchedIdx);
+            String issue = MobileEpisodeLabel.issue(video, ep.name);
             EpisodeDisplay disp =
                     parseEpisodeDisplay(ep.name, posIdx + 1, gridStoredCleanMode);
             if (hasRichEpisodeMeta) {
                 int epNum = resolveEpisodeNumberForStill(ep, posIdx, epOffset, video.title);
                 TmdbService.EpisodeStill tmdbEp = epNum > 0 ? activeTmdbEpisodes.get(epNum) : null;
-                String epTitle =
+                String epTitle = !issue.isEmpty() ? issue :
                         resolveEpisodeDisplayTitle(
                                 epNum,
                                 disp.cleanTitle,
@@ -8842,11 +8862,12 @@ final class MobileDetailScreen {
                         isCurrent ? MobileTheme.accentPillBg(a, 6) : MobileTheme.cardBg(a, 6));
                 LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
                 bLp.rightMargin = a.dp(8);
-                topLine.addView(badge, bLp);
+                if (issue.isEmpty()) topLine.addView(badge, bLp);
 
                 TextView titleTv = a.text(epTitle, 13.5f, isCurrent ? p.accent : p.textPrimary);
                 titleTv.setTypeface(null, Typeface.BOLD);
-                titleTv.setSingleLine(true);
+                titleTv.setSingleLine(issue.isEmpty());
+                if (!issue.isEmpty()) titleTv.setMaxLines(3);
                 titleTv.setEllipsize(TextUtils.TruncateAt.END);
                 topLine.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -8898,10 +8919,15 @@ final class MobileDetailScreen {
                 disableClippingCompat(currentRow);
                 grid.addView(currentRow, new LinearLayout.LayoutParams(-1, -2));
             }
-            TextView cell = a.text(disp.cleanTitle, 13, isCurrent ? p.accentOnFill : p.textPrimary);
+            TextView cell = a.text(issue.isEmpty() ? disp.cleanTitle : issue, 13,
+                    isCurrent ? p.accentOnFill : p.textPrimary);
             cell.setTypeface(null, isCurrent ? Typeface.BOLD : Typeface.NORMAL);
             cell.setGravity(cols == 1 ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
-            cell.setSingleLine(true);
+            cell.setSingleLine(issue.isEmpty());
+            if (!issue.isEmpty()) {
+                cell.setMaxLines(3);
+                cell.setMinimumHeight(a.dp(42));
+            }
             cell.setEllipsize(TextUtils.TruncateAt.END);
             cell.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
             cell.setBackground(
@@ -8928,7 +8954,7 @@ final class MobileDetailScreen {
                                 discoveredSeasons,
                                 discoveredLabels);
                     });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, a.dp(42), 1f);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, issue.isEmpty() ? a.dp(42) : -2, 1f);
             lp.setMargins(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
             EpisodeProgressMarks.bind(a, site.key, video.id, ep.name, posIdx, cell);
             currentRow.addView(cell, lp);

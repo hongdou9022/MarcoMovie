@@ -5188,6 +5188,8 @@ final class PlaybackControls {
     private String formatEpisodePickerLabel(Cms.Episode ep, int epIndex) {
         if (ep == null) return "";
         String raw = ep.name == null ? "" : ep.name;
+        String issue = MobileEpisodeLabel.issue(video, raw);
+        if (!issue.isEmpty()) return issue;
         if (a != null && !a.isTvDevice()) {
             String title =
                     MobileDetailScreen.resolveActiveEpisodeTitle(a, site, video, ep, epIndex);
