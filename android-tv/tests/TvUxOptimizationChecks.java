@@ -2471,7 +2471,7 @@ public final class TvUxOptimizationChecks {
                         && welcomeSrc.contains("\"welcome-account\"")
                         && welcomeSrc.contains("登录后获取订阅")
                         && welcomeSrc.contains("刷新网站订阅")
-                        && welcomeSrc.contains("CloudTvTvReceiver.refresh(a,true)")
+                        && welcomeSrc.contains("CloudTvTvReceiver.refresh(a, true)")
                         && welcomeSrc.contains("CloudTvTvReceiver.show(a)")
                         && !welcomeSrc.contains("\"cloud-sync-open\"")
                         && !welcomeSrc.contains("多端同步"),

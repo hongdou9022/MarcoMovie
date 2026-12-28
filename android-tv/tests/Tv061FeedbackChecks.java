@@ -470,7 +470,7 @@ public final class Tv061FeedbackChecks {
                         null)) {
             String endpoint = server.address("127.0.0.1");
 
-            // 1. Mixed valid + file:// multi-line submission must be rejected with 400
+            // LAN config form import is retired: website subscription is the only source path.
             int badCode =
                     postForm(
                             endpoint,
@@ -480,11 +480,9 @@ public final class Tv061FeedbackChecks {
                                             "UTF-8")
                                     + "&merge=1");
             check(
-                    badCode == 400 && receivedAddr.get() == null,
-                    "Multi-line submission with file:// rejected (400)");
+                    badCode == 405 && receivedAddr.get() == null,
+                    "Retired LAN config form with file:// rejected (405)");
 
-            // 2. Valid multi-line submission with merge=1 succeeds (200) and forwards
-            // appendMerge=true
             int okCode =
                     postForm(
                             endpoint,
@@ -494,11 +492,8 @@ public final class Tv061FeedbackChecks {
                                             "UTF-8")
                                     + "&merge=1");
             check(
-                    okCode == 200
-                            && receivedMerge.get()
-                            && "源1,https://a.example/1.json\n源2,https://b.example/2.json"
-                                    .equals(receivedAddr.get()),
-                    "Valid multi-line batch submission with merge=1 accepted and normalized");
+                    okCode == 405 && receivedAddr.get() == null && !receivedMerge.get(),
+                    "Retired multi-line LAN config form import remains disabled");
         }
     }
 
