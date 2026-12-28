@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-111～116 合并复测](android-library/ct111-116.md)　双端 Python 缓存与 Android 6.0 加载、TV 首页遥控和再缓冲暂停。含开发包摘要、模拟器结果与未闭环项。
+
 > [CT-109、110](android-library/ct109-110.md) · TV 首次加载片库、旧系统重启与分包命令回归。另见[待办](android-library/TODO.md)和[实机清单](android-library/待验证.md)。
 
 > [CT-106～108](android-library/ct106-108.md) · 6.0、7.0 登录与重启、TV 片库失败返回和双端片名评分对照。6.0 首次联网耗时另见[后续](android-library/TODO.md)，实机按[待验证](android-library/待验证.md)回填。

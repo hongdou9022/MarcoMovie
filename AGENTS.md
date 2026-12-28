@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-28）
 
+- [CT-111～116 合并复测](docs/client-upgrade/android-library/ct111-116.md)。双端稳定内置 Python 资源、关键缺件恢复、6.0 兼容库，TV 降低缓冲重复工作、修复再缓冲期间的暂停意图。CT-115 合入 1c0f078d，TV CT-116 合入 94c61b24。主机 259 组含一组修正替身后重测，CT-116 另验 34 组。家庭电视待用户回填，7.0 模拟器有声播放中菜单慢、6.0 首次解析、MuMu #2 偶发崩溃保留。原 8787 及两项冲突保留。按用户安排本批只写回和验证，暂停后续任务。
+
 - [CT-109、110 合并复测](docs/client-upgrade/android-library/ct109-110.md)至 `97f0e509`。TV 6.0 首次片库与制包入口修复。254 组回归、16 项预检通过。两台 32 位 ARM 模拟器均测覆盖登录、重开、长按。后续 [CT-111～113](docs/client-upgrade/android-library/TODO.md) 处理重复解压及缓存缺件。[家庭电视](docs/client-upgrade/android-library/待验证.md)待用户回填。原站、两项冲突、CT-51 和 CT-52 保留。
 
 - [CT-106～108 合并复测](docs/client-upgrade/android-library/ct106-108.md)合至 `6601366c`，检查修正至 `bfe0d6a1`。TV 片库失败、加载中返回和两端片名、评分匹配复测完成。252 组回归和 16 项制包预检通过。6.0、7.0 旧系统均覆盖首登、重开、长按和点播收藏。[下轮 CT-109](docs/client-upgrade/android-library/TODO.md)处理 6.0 TV 首次加载片库时重复遍历系统证书。家庭设备见[待验证](docs/client-upgrade/android-library/待验证.md)。保留原站、两条未决冲突和独立 CT-51、52。
