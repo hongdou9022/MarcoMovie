@@ -69,24 +69,33 @@ final class NetworkSpeedMonitor {
     }
 
     void start() {
+        start(true);
+    }
+
+    void start(boolean sampleUidBaseline) {
         if (running) return;
         running = true;
-        resetSession();
+        resetSession(sampleUidBaseline);
     }
 
     /** Clears previous playback session rate immediately without stopping active sampling. */
     void resetSession() {
+        resetSession(true);
+    }
+
+    private void resetSession(boolean sampleUidBaseline) {
         uid.reset();
         sessionId = rateSource.sessionId();
         dispatch(-1L);
         if (running) {
-            if (!rateSource.localMedia()) uid.sample(null);
+            if (sampleUidBaseline && !rateSource.localMedia()) uid.sample(null);
             handler.removeCallbacks(ticker);
             handler.postDelayed(ticker, SAMPLE_INTERVAL_MS);
         }
     }
 
     void stop() {
+        if (!running) return;
         running = false;
         handler.removeCallbacks(ticker);
         uid.reset();

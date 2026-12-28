@@ -1364,7 +1364,7 @@ final class PlayerChrome {
                 new NetworkSpeedMonitor(
                         a,
                         (bps, formatted) -> {
-                            if (loadingSpeedText != null) {
+                            if (loadingSpeedText != null && !formatted.contentEquals(loadingSpeedText.getText())) {
                                 loadingSpeedText.setText(formatted);
                             }
                         });
@@ -2386,9 +2386,10 @@ final class PlayerChrome {
 
     void setLoadingStatus(String headline, String subtitle) {
         if (loadingText != null && headline != null && !headline.trim().isEmpty()) {
-            loadingText.setText(clampLoadingText(headline, 22));
-            if (loadingPill != null) {
-                loadingPill.setContentDescription(clampLoadingText(headline, 22));
+            String title = clampLoadingText(headline, 22);
+            if (!title.contentEquals(loadingText.getText())) loadingText.setText(title);
+            if (loadingPill != null && !title.equals(loadingPill.getContentDescription())) {
+                loadingPill.setContentDescription(title);
             }
         }
         if (loadingSubText != null && subtitle != null) {
@@ -3081,8 +3082,13 @@ final class PlayerChrome {
             loadingPill.setVisibility(showSpinner ? View.VISIBLE : View.GONE);
         }
         if (loadingSpeedMonitor != null) {
-            if (showSpinner) loadingSpeedMonitor.start();
-            else loadingSpeedMonitor.stop();
+            if (showSpinner) {
+                boolean rebuffer = a.isTvDevice() && !isLiveStream && a.prepared && buffering
+                        && !loading && !waitingForFirstFrame && a.player != null;
+                loadingSpeedMonitor.start(!rebuffer || a.player.needsRebufferUidBaseline());
+            } else {
+                loadingSpeedMonitor.stop();
+            }
         }
         if (brandLoader != null) {
             brandLoader.setReducedMotion(a.reduced);
@@ -3106,11 +3112,15 @@ final class PlayerChrome {
 
     private void updateMediaInfo() {
         if (a.player != null && a.prepared) {
-            String res = a.player.videoResolution();
-            if (!res.contentEquals(resolution.getText())) {
-                resolution.setText(res);
+            // Modern TV VOD shows WatchStreamInfo instead of the separate badge row.
+            // The start banner still gets its own track snapshot in resolution().
+            if (resolution.getVisibility() != View.GONE || isLiveStream) {
+                String res = a.player.videoResolution();
+                if (!res.contentEquals(resolution.getText())) {
+                    resolution.setText(res);
+                }
             }
-            if (a.isTvDevice() && badgeRow != null) {
+            if (a.isTvDevice() && badgeRow != null && (!modernTv || isLiveStream)) {
                 String lineName =
                         a.activeLine != null && a.activeLine.name != null ? a.activeLine.name : "";
                 String epName =
@@ -3144,10 +3154,11 @@ final class PlayerChrome {
     }
 
     private void syncPlaybackStatus(boolean showSpinner) {
+        boolean hideStatus = modernTv && !isLiveStream && a.prepared && !terminalError && a.controlsVisible;
         if (a.playStatus != null) {
             if (a.isTvDevice()) {
                 a.playStatus.setVisibility(
-                        overlayState.shouldShowTvStatus(a.prepared, a.playing)
+                        !hideStatus && overlayState.shouldShowTvStatus(a.prepared, a.playing)
                                 ? View.VISIBLE
                                 : View.GONE);
             } else {
@@ -3159,21 +3170,20 @@ final class PlayerChrome {
             }
         }
         int stateVis =
-                (showSpinner || terminalError)
+                (hideStatus || showSpinner || terminalError)
                         ? View.GONE
                         : (progressOnlyMode
                                 ? View.INVISIBLE
                                 : (a.isTvDevice() && a.prepared && a.playing
                                         ? View.GONE
                                         : View.VISIBLE));
-        if (modernTv && !isLiveStream && a.prepared && !terminalError && a.controlsVisible) {
-            if (a.playStatus!=null) a.playStatus.setVisibility(View.GONE);
-            stateVis=View.GONE;
-        }
         state.setVisibility(stateVis);
         if (centerRow != null) centerRow.setVisibility(stateVis);
-        state.setContentDescription(!a.prepared ? "正在准备" : a.playing ? "正在播放，确认暂停" : "已暂停，确认继续");
-        state.invalidate();
+        String description = !a.prepared ? "正在准备" : a.playing ? "正在播放，确认暂停" : "已暂停，确认继续";
+        if (!description.equals(state.getContentDescription())) {
+            state.setContentDescription(description);
+            state.invalidate();
+        }
     }
 
     /** Subtle unobtrusive frosted pause circle shown when TV pauses without opening HUD. */

@@ -26,7 +26,6 @@ final class MobileClearLogoAudit {
 
     static final int MIN_WORK_MATCH_SCORE = 45;
 
-    private static final Pattern YEAR_PATTERN = Pattern.compile("((?:19|20)\\d{2})");
     private static final Pattern CN_SEASON_QUALIFIER =
             Pattern.compile("[\\s·:：\\-—]*第\\s*[一二三四五六七八九十百零〇\\d]+\\s*[季部]");
     private static final Pattern EN_SEASON_QUALIFIER =
@@ -38,10 +37,6 @@ final class MobileClearLogoAudit {
     private static final Pattern TRAILING_SEQUEL_NUM =
             Pattern.compile(
                     "^([\\u4e00-\\u9fa5A-Za-z][\\u4e00-\\u9fa5A-Za-z\\s·:：\\-—]{0,28}?[\\u4e00-\\u9fa5A-Za-z])\\s*(?:([2-9])|(VIII|VII|III|IX|IV|VI|II|V))\\s*$");
-    private static final Pattern SEQUEL_PREFIX_SUBTITLE =
-            Pattern.compile(
-                    "^([\\u4e00-\\u9fa5A-Za-z]{2,14}\\s*(?:[2-9]|VIII|VII|III|IX|IV|VI|II|V|第\\s*[二三四五六七八九2-9]\\s*[季部]))\\s*(?:[：:·\\-—]\\s*|\\s+)[\\u4e00-\\u9fa5A-Za-z0-9]{2,}.*$");
-
     private static final Pattern CHINESE_AREA_HINT =
             Pattern.compile("(?i)(中国|大陆|内地|国产|香港|台湾|港台|华语|粤语|陆剧|港剧|台剧|\\bCN\\b|\\bHK\\b|\\bTW\\b)");
     private static final Pattern FOREIGN_AREA_HINT =
@@ -818,7 +813,7 @@ final class MobileClearLogoAudit {
         }
 
         String normWantAlt =
-                normalizeForStrictCompare(extractSequelPrefixBeforeSubtitle(wantTitle));
+                normalizeForStrictCompare(MobileTitleMatch.sequelPrefix(wantTitle));
         String normWantBase = normalizeForStrictCompare(stripSeasonQualifier(wantTitle));
         String normCandBase = normalizeForStrictCompare(stripSeasonQualifier(candTitle));
         String normOrigBase = normalizeForStrictCompare(stripSeasonQualifier(candOrigTitle));
@@ -907,21 +902,15 @@ final class MobileClearLogoAudit {
     }
 
     static String normalizeForStrictCompare(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        String noHtml = raw.replaceAll("<[^>]*>", " ");
-        String formatTag = extractMediaFormatQualifier(noHtml);
-        String cleaned =
-                noHtml.replaceAll(
-                                "(?i)\\b(2160p|1080p|720p|4k|hdr10\\+?|hdr|dv|hq|hd|bd|remux|bluray|web-?dl|webrip|mp4|mkv|x264|x265|hevc|h264|h265)\\b",
-                                " ")
-                        .replaceAll(
-                                "【(?![^】]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^】]*】|\\[(?![^\\]]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^\\]]*\\]|\\((?![^)]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^)]*\\)|（(?![^）]*(?:第\\s*[一二三四五六七八九十2-9]+\\s*[季部]|(?i)season\\s*\\d))[^）]*）",
-                                " ")
-                        .replaceAll("(?:动态漫|短漫|漫剧|漫画|真人版|真人剧)", "")
-                        .replaceAll("(全集|高清|超清|未删减|国语|粤语|双语|中字|特效字幕|完结|更新至.*)", "")
-                        .replaceAll("(?<=[\\u4e00-\\u9fa5A-Za-z])\\s*(?:19|20)\\d{2}\\s*$", "");
-        String canonical = SearchVariants.canonicalSearchKey(cleaned);
-        return (canonical + formatTag).trim();
+        return MobileTitleMatch.strictKey(raw, true);
+    }
+
+    private static final class SeasonSuffix {
+        static final Pattern TRAILING = Pattern.compile("[\\s·:：\\-—]+$");
+        static final Pattern SPACES = Pattern.compile("\\s{2,}");
+        static final Pattern FIRST_CN = Pattern.compile("[\\s·:：\\-—]*第\\s*[一1]\\s*[季部]");
+        static final Pattern FIRST_EN =
+                Pattern.compile("(?i)[\\s·:：\\-—]*(?:\\bSeason\\s*0*1\\b|\\bS0*1\\b)");
     }
 
     static String stripSeasonQualifier(String title) {
@@ -931,12 +920,13 @@ final class MobileClearLogoAudit {
         String working = SearchVariants.normalizeUnicodeRoman(trimmed);
         working = CN_SEASON_QUALIFIER.matcher(working).replaceAll(" ");
         working = EN_SEASON_QUALIFIER.matcher(working).replaceAll(" ");
-        working = working.replaceAll("[\\s·:：\\-—]+$", "").replaceAll("\\s{2,}", " ").trim();
+        working = SeasonSuffix.TRAILING.matcher(working).replaceAll("");
+        working = SeasonSuffix.SPACES.matcher(working).replaceAll(" ").trim();
         Matcher trail = TRAILING_SEQUEL_NUM.matcher(working);
         if (trail.matches()) {
-            String candidateBase = trail.group(1).replaceAll("[\\s·:：\\-—]+$", "").trim();
+            String candidateBase = SeasonSuffix.TRAILING.matcher(trail.group(1)).replaceAll("").trim();
             if (candidateBase.length() >= 2
-                    && !candidateBase.matches("(?i).*(?:1080|720|2160|4k)$")) {
+                    && !SearchVariants.hasQualitySuffix(candidateBase)) {
                 working = candidateBase;
             }
         }
@@ -950,40 +940,14 @@ final class MobileClearLogoAudit {
                 || EN_SEQUEL_SEASON_GT1.matcher(norm).find()) {
             return true;
         }
-        String withoutFirstSeason =
-                norm.replaceAll("[\\s·:：\\-—]*第\\s*[一1]\\s*[季部]", "")
-                        .replaceAll("(?i)[\\s·:：\\-—]*(?:\\bSeason\\s*0*1\\b|\\bS0*1\\b)", "")
-                        .trim();
+        String withoutFirstSeason = SeasonSuffix.FIRST_CN.matcher(norm).replaceAll("");
+        withoutFirstSeason = SeasonSuffix.FIRST_EN.matcher(withoutFirstSeason).replaceAll("").trim();
         String stripped = stripSeasonQualifier(withoutFirstSeason);
         return !stripped.isEmpty() && !stripped.equalsIgnoreCase(withoutFirstSeason);
     }
 
-    private static String extractSequelPrefixBeforeSubtitle(String s) {
-        if (s == null) return "";
-        String noHtml = s.replaceAll("<[^>]*>", "").trim();
-        String formatTag = extractMediaFormatQualifier(noHtml);
-        String normalized = SearchVariants.normalizeUnicodeRoman(noHtml);
-        Matcher m = SEQUEL_PREFIX_SUBTITLE.matcher(normalized);
-        if (m.matches()) {
-            return m.group(1).trim() + formatTag;
-        }
-        return s;
-    }
-
-    private static String extractMediaFormatQualifier(String text) {
-        if (text == null || text.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        if (text.contains("动态漫")) sb.append("#dongtaiman");
-        else if (text.contains("短漫") || text.contains("漫剧")) sb.append("#manju");
-        else if (text.contains("漫画")) sb.append("#manhua");
-        if (text.contains("真人")) sb.append("#liveaction");
-        return sb.toString();
-    }
-
     static String extractFourDigitYear(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        Matcher m = YEAR_PATTERN.matcher(raw);
-        return m.find() ? m.group(1) : "";
+        return MobileTitleMatch.extractFourDigitYear(raw);
     }
 
     static int parseYearInt(String raw) {

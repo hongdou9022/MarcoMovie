@@ -256,6 +256,8 @@ class DesktopPlayerHud extends StatefulWidget {
   final VoidCallback? onAudioLoudnessTap;
   final ValueChanged<AudioLoudnessPreset>? onAudioLoudnessChanged;
   final Widget topHeader;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
   final Widget? lockButton;
   final Widget? progressBar;
   final Widget transportButtons;
@@ -314,6 +316,8 @@ class DesktopPlayerHud extends StatefulWidget {
     this.onAudioLoudnessTap,
     this.onAudioLoudnessChanged,
     required this.topHeader,
+    this.isFavorite = false,
+    this.onToggleFavorite,
     this.lockButton,
     required this.progressBar,
     required this.transportButtons,
@@ -389,6 +393,16 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
   @override
   Widget build(BuildContext context) {
     _scheduleMeasureBottomControls();
+    final favorite = widget.onToggleFavorite == null || widget.isLive
+        ? null
+        : IconButton(
+            tooltip: widget.isFavorite ? '取消收藏' : '收藏',
+            onPressed: widget.onToggleFavorite,
+            icon: Icon(
+              widget.isFavorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+              color: widget.isFavorite ? Colors.pinkAccent : Colors.white,
+            ),
+          );
     if (widget.embedded) {
       return ExcludeFocus(
         child: Stack(
@@ -411,6 +425,7 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                       ),
                     ),
                   ),
+                  if (favorite != null) favorite,
                   IconButton(
                     tooltip: '停止播放',
                     onPressed: widget.onExit,
@@ -682,7 +697,9 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                     24,
                     24,
                   ),
-                  child: widget.topHeader,
+                  child: favorite == null
+                      ? widget.topHeader
+                      : Row(children: [Expanded(child: widget.topHeader), favorite]),
                 ),
               ),
             ),

@@ -275,10 +275,10 @@ func accountMediaBrowser(c *C) string {
 func accountMediaRow(c *C, uid string) M {
 	return one(c.DB, "SELECT revision,ciphertext,updated_at FROM account_media_settings WHERE user_id=?", uid)
 }
-func privateDeviceOwner(c *C) M {
+func privateSettingsDevice(c *C) M {
 	accountMediaTransport(c)
 	// session() only accepts a device session via the bearer channel.
-	return accountDevice(c, "android_phone", "android_pad", "android_tv", "ios_phone", "ios_pad")
+	return accountDevice(c, "android_phone", "android_pad", "android_tv", "windows", "ios_phone", "ios_pad")
 }
 func privateDeviceTag(c *C, schema string, revision int64) bool {
 	tag := "\"" + schema + "-" + digest(stringify([]any{c.Actor["id"], c.Actor["kind"], revision})) + "\""
@@ -324,7 +324,7 @@ func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 		return accountMediaDescribe(next, current+1, n)
 	})
 	s.handle(m, "GET /api/v2/me/media-settings/device", func(c *C) any {
-		a := privateDeviceOwner(c)
+		a := privateSettingsDevice(c)
 		kind := str(a["kind"])
 		// Member profiles from older Go versions stay stored but never supply devices.
 		row := one(c.DB, "SELECT m.user_id,m.revision,m.ciphertext,m.updated_at FROM users u JOIN account_media_settings m ON m.user_id=u.id WHERE u.role='admin' AND u.enabled=1")

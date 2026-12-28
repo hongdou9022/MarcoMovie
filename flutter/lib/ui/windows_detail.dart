@@ -28,8 +28,8 @@ extension _WindowsDetail on _DetailScreenState {
 
   Widget _buildWindowsDetail(BuildContext context) {
     final saved = _findBookmark();
-    final bookmark = _video.lines.isNotEmpty &&
-            saved?.line ==
+    final bookmark = widget.storage.windowsLibrary?.owns(_activeSite.key) == true ||
+            _video.lines.isNotEmpty && saved?.line ==
                 _video
                     .lines[_selectedLine.clamp(0, _video.lines.length - 1)].name
         ? saved
@@ -186,8 +186,11 @@ extension _WindowsDetail on _DetailScreenState {
     final activeLine = hasLines
         ? _video.lines[_selectedLine.clamp(0, _video.lines.length - 1)]
         : null;
-    final douban = _effectiveDoubanScore();
-    final rt = _effectiveRtScore();
+    final profile = widget.storage.windowsCatalog;
+    final flags = profile?.ratings;
+    final scores = profile?.scores;
+    final douban = flags?['douban'] == false ? null : _effectiveDoubanScore();
+    final rt = flags?['rotten'] == false ? null : _effectiveRtScore();
     final specBadges =
         OhosRuntime.isOhos ? const <MediaBadge>[] : _specBadgesForHero(activeLine);
     final synopsis = _cleanWindowsSynopsis(_effectiveSeriesSynopsis());
@@ -197,6 +200,15 @@ extension _WindowsDetail on _DetailScreenState {
     final detailArtwork =
         _activeSite.isEffectivelyPrivate ? null : _windowsDetailArtwork;
 
+    final library = widget.storage.windowsLibrary;
+    final films = library?.filmsFor(_activeSite.key, _video.id) ?? const [];
+    final selected = _activeSite.key == widget.site.key &&
+            films.any((f) => f['id'] == widget.windowsMedia)
+        ? widget.windowsMedia
+        : null;
+    final favorite = selected == null
+        ? _isFavorite
+        : library!.isFavorite('${_activeSite.key}\n${_video.id}', media: selected);
     final actionButtons = Wrap(
       spacing: 10,
       runSpacing: 8,
@@ -228,12 +240,51 @@ extension _WindowsDetail on _DetailScreenState {
           ),
         ),
         _windowsHeroPillAction(
-          label: _isFavorite ? '已收藏' : '收藏',
-          icon: _isFavorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-          active: _isFavorite,
+          label: favorite ? '已收藏' : '收藏',
+          icon: favorite ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+          active: favorite,
           onPressed: () async {
-            final value = await widget.storage.toggleFavorite(_activeSite, _video);
-            if (mounted) _updateWindowsState(() => _isFavorite = value);
+            final site = _activeSite, video = _video;
+            final generation = widget.storage.windowsAccountChanged.value;
+            bool current() => mounted && generation == widget.storage.windowsAccountChanged.value &&
+                _activeSite.key == site.key && _video.id == video.id;
+            try {
+              if (library == null || !library.owns(site.key)) {
+                final value = await widget.storage.toggleFavorite(site, video);
+                if (current()) _updateWindowsState(() => _isFavorite = value);
+                return;
+              }
+              String? media = selected;
+              if (media == null && films.length > 1) {
+                media = await showDialog<String>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('选择要更改收藏的影片'),
+                    children: [
+                      for (final film in films)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, film['id']),
+                          child: Text([
+                            film['title'],
+                            if (film['scope']?['from'] != null)
+                              "${film['scope']['from']} 至 ${film['scope']['to']}",
+                            library.isFavorite('${site.key}\n${video.id}', media: film['id'])
+                                ? '取消收藏' : '收藏',
+                          ].join(' · ')),
+                        ),
+                    ],
+                  ),
+                );
+                if (!current() || media == null || !library.active) return;
+              }
+              await library.toggle(site, video, media: media);
+              if (current()) {
+                _updateWindowsState(() => _isFavorite =
+                    library.isFavorite('${site.key}\n${video.id}'));
+              }
+            } catch (error) {
+              if (current()) _toast(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
+            }
           },
         ),
         _windowsHeroPillAction(
@@ -242,6 +293,12 @@ extension _WindowsDetail on _DetailScreenState {
           icon: CupertinoIcons.arrow_2_squarepath,
           onPressed: _searchOtherSources,
         ),
+        if (widget.storage.windowsLibrary case final library? when library.owns(_activeSite.key))
+          _windowsHeroPillAction(
+            label: '关联影片',
+            icon: CupertinoIcons.link,
+            onPressed: () => showWindowsSources(context, library,site:_activeSite,video:_video),
+          ),
         _windowsHeroPillAction(
           label: '下载',
           icon: CupertinoIcons.arrow_down_to_line,
@@ -323,6 +380,24 @@ extension _WindowsDetail on _DetailScreenState {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                ),
+              if (scores != null && detailArtwork?.identity?.source == 'tmdb')
+                FutureBuilder<Map<String, String>>(
+                  key: ValueKey((scores, detailArtwork!.identity!.externalId)),
+                  future: scores.lookup(detailArtwork.identity!),
+                  builder: (context, snapshot) {
+                    final data = snapshot.data;
+                    if (data == null || widget.storage.windowsCatalog?.scores != scores) {
+                      return const SizedBox.shrink();
+                    }
+                    return Wrap(spacing: 8, runSpacing: 4, children: [
+                      for (final label in ['TMDB', 'MDBList', if (rt == null) '烂番茄'])
+                        if (data[label] != null)
+                          Text('$label ${data[label]}',
+                            style: const TextStyle(color: Color(0xFFE0ECFB),
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                    ]);
+                  },
                 ),
               if (douban != null && douban >= 2 && douban <= 10)
                 Container(

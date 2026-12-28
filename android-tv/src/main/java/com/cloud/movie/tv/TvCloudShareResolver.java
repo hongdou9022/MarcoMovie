@@ -1111,8 +1111,7 @@ final class TvCloudShareResolver {
         }
     }
 
-    static Object[] resolveLease(String leaseId, Map<String, String> requestHeaders)
-            throws IOException {
+    private static StreamLease activeLease(String leaseId) {
         if (leaseId == null || leaseId.isEmpty()) return null;
         StreamLease lease = LEASES.get(leaseId);
         if (lease == null) return null;
@@ -1121,6 +1120,21 @@ final class TvCloudShareResolver {
             LEASES.remove(leaseId);
             return null;
         }
+        return lease;
+    }
+
+    static boolean isActiveLeaseUrl(String url) {
+        String prefix = ProxyAddress.base() + "/proxy?do=" + ACTION + "&lease=";
+        if (url == null || !url.startsWith(prefix)) return false;
+        int end = url.indexOf('&', prefix.length());
+        String id = url.substring(prefix.length(), end < 0 ? url.length() : end);
+        return activeLease(id) != null;
+    }
+
+    static Object[] resolveLease(String leaseId, Map<String, String> requestHeaders)
+            throws IOException {
+        StreamLease lease = activeLease(leaseId);
+        if (lease == null) return null;
         String rawRange = null;
         if (requestHeaders != null) {
             rawRange = requestHeaders.get("range");
@@ -2731,6 +2745,64 @@ final class TvCloudShareResolver {
         return null;
     }
 
+    // Personal files are already owned. Neither listing nor playback enters the share
+    // transfer path, which can create or clean a temporary folder in the user's account.
+    static final int PERSONAL_PAGE_SIZE = 50;
+
+    static JSONObject listPersonalFolder(String drive, String cookie, String parent, int page,
+            AccessGuard guard) throws IOException {
+        if (page < 1 || parent == null || parent.isEmpty()) throw new IOException("网盘目录无效");
+        Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(cookie));
+        return personalRequest(drive, cookies,
+                "sort", "&pdir_fid=" + urlEncode(parent) + "&_page=" + page
+                        + "&_size=" + PERSONAL_PAGE_SIZE
+                        + "&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc",
+                null, guard);
+    }
+
+    static String playPersonalFile(String drive, String cookie, String fid, long expectedSize,
+            AccessGuard guard) throws IOException, JSONException {
+        if (fid == null || fid.isEmpty()) throw new IOException("网盘文件无效");
+        Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(cookie));
+        JSONObject response = personalRequest(drive, cookies, "download", "",
+                new JSONObject().put("fids", new JSONArray().put(fid)).toString(), guard);
+        JSONArray files = response.optJSONArray("data");
+        JSONObject file = files != null && files.length() == 1 ? files.optJSONObject(0) : null;
+        if (file == null || (!file.isNull("fid") && !fid.equals(file.optString("fid"))))
+            throw new IOException("没有取得指定文件");
+        long size = file.optLong("size", 0);
+        if (expectedSize > 0 && size > 0 && size != expectedSize)
+            throw new IOException("网盘文件已变更，请刷新目录");
+        String url = normalizeHttpsUrl(file.optString("download_url", ""));
+        if (url == null) throw new IOException("网盘未提供原画地址");
+        if ("quark".equals(drive))
+            return registerLease(url, buildQuarkMediaHeaders(url, cookies), ".quark.cn", guard);
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", UC_UA);
+        headers.put("Referer", UC_ORIGIN + "/");
+        headers.put("Cookie", formatCookieMap(cookies));
+        return registerLease(url, headers, ".uc.cn", guard);
+    }
+
+    private static JSONObject personalRequest(String drive, Map<String, String> cookies,
+            String operation, String query, String body, AccessGuard guard) throws IOException {
+        boolean quark = "quark".equals(drive);
+        if ((!quark && !"uc".equals(drive)) || cookies.isEmpty() || !guard.isCurrent())
+            throw new IOException("网盘配置不可用");
+        String url = (quark ? QUARK_DRIVE_BASE : UC_API_BASE) + "/1/clouddrive/file/"
+                + operation + (quark ? "?pr=ucpro&fr=pc" : "?pr=UCBrowser&fr=pc") + query;
+        HttpRes res = httpRequest(body == null ? "GET" : "POST", url,
+                quark ? quarkCookieHeaders(cookies, body != null) : ucHeaders(cookies, body != null),
+                body, cookies, false);
+        if (!guard.isCurrent()) throw new IOException("网盘配置已变更");
+        if (quark) checkQuarkAuthFailure(res);
+        else checkUcAuthFailure(res);
+        JSONObject json = parseJsonSafe(res.body);
+        if (res.code != 200 || json == null || json.optInt("status", 200) != 200
+                || json.optInt("code") != 0) throw new IOException("网盘请求失败");
+        return json;
+    }
+
     // ---- Shared HTTP / cookie / string utilities ----
 
     private static Map<String, String> quarkCookieHeaders(
@@ -2780,12 +2852,19 @@ final class TvCloudShareResolver {
             String jsonBody,
             Map<String, String> cookieJar)
             throws IOException {
+        return httpRequest(method, urlStr, headers, jsonBody, cookieJar, true);
+    }
+
+    private static HttpRes httpRequest(
+            String method, String urlStr, Map<String, String> headers, String jsonBody,
+            Map<String, String> cookieJar, boolean followRedirects) throws IOException {
         HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(urlStr));
         try {
+            RequestScope.attach(conn);
             conn.setRequestMethod(method);
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(15_000);
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(followRedirects);
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
@@ -2837,6 +2916,7 @@ final class TvCloudShareResolver {
                 return new HttpRes(code, new String(baos.toByteArray(), StandardCharsets.UTF_8));
             }
         } finally {
+            RequestScope.detach(conn);
             conn.disconnect();
         }
     }

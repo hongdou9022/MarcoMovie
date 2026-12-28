@@ -15,7 +15,8 @@ import '../core/ai_service.dart';
 import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
-import '../core/cloudtv_windows.dart';
+import '../core/windows_routes.dart';
+import '../core/windows_library.dart' show WindowsPlaybackStart;
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
 import '../core/container_metadata_reader.dart';
@@ -161,6 +162,8 @@ class PlayerScreen extends StatefulWidget {
   final bool isLive;
   final List<LiveGroup> liveGroups;
   final LiveChannel? initialLiveChannel;
+  final bool windowsReplay;
+  final void Function(LiveChannel, int)? onWindowsLiveSelection;
   final bool embedded;
   final VoidCallback? onEmbeddedClose;
   final VoidCallback? onEmbeddedExpand;
@@ -229,6 +232,8 @@ class PlayerScreen extends StatefulWidget {
     this.isLive = false,
     this.liveGroups = const [],
     this.initialLiveChannel,
+    this.windowsReplay = false,
+    this.onWindowsLiveSelection,
     this.embedded = false,
     this.onEmbeddedClose,
     this.onEmbeddedExpand,
@@ -788,6 +793,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   bool _isSliderDragging = false;
   double _sliderDragPosMs = 0;
   int _playSession = 0;
+  WindowsRouteAttempt? _windowsAttempt;
+  CmsEpisode? _windowsPlayingEpisode;
+  WindowsPlaybackStart? _windowsPlayback;
   Completer<void>? _sourceAbort;
   final _cloudMedia = PlayerCloudMediaSession();
   final _localMedia = PlayerLocalMediaSession();
@@ -1686,6 +1694,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   final Set<String> _failedQualityUrls = <String>{};
   bool _liveDirectFallbackTried = false;
   bool _activeEpisodeUsedLocalProxy = false;
+  LiveSource? _windowsLiveOrigin;
   bool _liveSessionHasProgress = false;
   _LiveStartupPhase _liveStartupPhase = _LiveStartupPhase.tracksUnknown;
   int _liveSessionVideoOutputCount = 0;
@@ -1790,6 +1799,14 @@ class _PlayerScreenState extends State<PlayerScreen>
       WindowsTrayService.registerBeforeExitHook(_prepareForWindowExit);
     }
     _activeSite = widget.site;
+    if (Platform.isWindows && widget.site.subscriptionId.startsWith('cloudtv-managed:')) {
+      _windowsLiveOrigin = widget.storage.windowsCatalog?.liveById(widget.site.subscriptionId);
+      widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
+    } else if (Platform.isWindows && widget.site.key.startsWith('desktop_') &&
+        (widget.site.api.startsWith('cloudlib://account/') ||
+            widget.site.api.startsWith('alist://account/'))) {
+      widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
+    }
     _activeVideo = WoggSource.normalizeCachedVideoLabels(
       widget.site,
       widget.video,
@@ -1970,6 +1987,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       _activeVideo.id,
       forPrivate: _activeSite.isEffectivelyPrivate,
     );
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.addListener(_refreshWindowsFavorite);
+      _isFavorite = _readWindowsFavorite();
+    }
     _liveCompanionGroupNotifier.value = widget.initialLiveChannel?.group ?? '';
     if (_canUseIosAvPlayerEngine) {
       final avCtrl = widget.debugIosAvPlayerController ?? IosAvPlayerController();
@@ -2676,6 +2697,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         if (_playing &&
             !_buffering &&
             pos.inMilliseconds > _episodeResumeAnchorMs + 250) {
+          _windowsAttempt?.frame(_videoWidth,_videoHeight);
           _markCurrentEpisodePlaybackConfirmed();
         }
         if (_currentEpisodePlaybackConfirmed && !_initialHistoryRecorded) {
@@ -2685,6 +2707,11 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
       if (_isLiveStream && pos > Duration.zero && !_liveSessionHasProgress) {
         _liveSessionHasProgress = true;
+        final channel = _activeLiveChannel;
+        final source = _windowsLiveOrigin;
+        if (source != null && channel != null) {
+          unawaited(widget.storage.rememberWindowsChannel(source, channel));
+        }
       }
       final liveReady = _liveSessionReadyForDisplay;
       final shouldClearLoading = pos > Duration.zero && _loading && liveReady;
@@ -2915,6 +2942,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           buffering: buffering,
           userPaused: _userPausedPlayback,
         );
+        if(!_userPausedPlayback)_windowsAttempt?.buffering(buffering);
         setState(() => _buffering = buffering);
         if (!buffering) {
           _midPlaybackStallTimer?.cancel();
@@ -4469,9 +4497,18 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   WatchHistoryEntry? _historyForCurrentEpisode() {
     if (_activeSite.isEffectivelyPrivate) return null;
-    for (final entry in widget.storage.getWatchHistory()) {
+    for (final entry in widget.storage.getWatchHistory(windowsSite: _activeSite.key)) {
       if (!widget.storage.matchesHistorySite(entry, _activeSite) || entry.id != _activeVideo.id) continue;
       final wogg = WoggSource.supports(_activeSite);
+      final library = widget.storage.windowsLibrary;
+      if (!wogg && library != null && library.owns(_activeSite.key)) {
+        if (!library.disputed(entry) && library.matchesVideo(entry, _activeVideo) &&
+            WindowsEpisodes.resume(_lines, entry, _lineIndex, manual: true) ==
+                (_lineIndex, _episodeIndex)) {
+          return entry;
+        }
+        continue;
+      }
       if (wogg || _isIosPlayerPlatform || _usesOhosAvPlayer) {
         final video = CmsVideo(id: _activeVideo.id, title: _activeVideo.title, lines: _lines);
         final target = wogg
@@ -4507,6 +4544,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _stepEpisode(1);
       } else if (_repeatMode == 'all' && _currentLine.episodes.isNotEmpty) {
         final order = _visibleOrderedEpisodeIndices();
+        if (Platform.isWindows && !_isLiveStream &&
+            !order.contains(_windowsCurrentIndex())) return;
         final firstVisible = order.isNotEmpty ? order.first : 0;
         _userNavigationGen++;
         _saveProgress(immediate: true, syncImmediate: false);
@@ -4604,9 +4643,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_lines.length > 1 && _failedLinesForEpisode.length < 6) {
       _failedLinesForEpisode.add(_lineIndex);
       final totalLines = _lines.length;
+      final order=[for(int i=1;i<totalLines;i++)(_lineIndex+i)%totalLines];
+      final candidates=widget.storage.windowsCatalog?.routes.rank(_activeSite.key,_activeVideo.id,_lines,order,episode:_currentEpisode.name)??order;
       for (int pass = 0; pass < 2; pass++) {
-        for (int step = 1; step < totalLines; step++) {
-          final nextLineIdx = (_lineIndex + step) % totalLines;
+        for (final nextLineIdx in candidates) {
           if (_failedLinesForEpisode.contains(nextLineIdx)) continue;
           final nextLine = _lines[nextLineIdx];
           if (nextLine.episodes.isEmpty) continue;
@@ -4668,6 +4708,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _failPlayback([Object? error]) {
     if (!mounted) return;
+    _windowsAttempt?.fail();
     _startup.cancel();
     _midPlaybackStallTimer?.cancel();
     _midPlaybackStallEpochsMs.clear();
@@ -4915,6 +4956,15 @@ class _PlayerScreenState extends State<PlayerScreen>
       }
     }
     _liveSessionHasProgress = false;
+    if (widget.onWindowsLiveSelection != null && _activeLiveChannel != null) {
+      final selected = _activeLiveChannel!;
+      final line = _episodeIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && selected == _activeLiveChannel && line == _episodeIndex) {
+          widget.onWindowsLiveSelection?.call(selected, line);
+        }
+      });
+    }
     _liveStartupPhase = _LiveStartupPhase.tracksUnknown;
     _liveSessionVideoOutputCount = 0;
     _liveVoConfigured = false;
@@ -4949,6 +4999,15 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? _sourceAbort!
         : (_sourceAbort = Completer<void>());
     final session = ++_playSession;
+    if (Platform.isWindows) {
+      _windowsPlayingEpisode = _isLiveStream || _lines.isEmpty ||
+          _currentLine.episodes.isEmpty ? null : _currentEpisode;
+      _isFavorite = _readWindowsFavorite();
+    }
+    final routes=widget.storage.windowsCatalog?.routes;
+    _windowsAttempt=routes!=null&&!_isLiveStream && widget.storage.windowsLibrary?.owns(_activeSite.key)==true?
+        WindowsRouteAttempt(routes,_activeSite.key,_activeVideo.id,_currentLine,_currentEpisode.name):null;
+    if(_windowsAttempt!=null)unawaited(routes!.refresh());
     if (armPendingPipForThisSession) {
       _armPendingAutoStartPip(session: session, mediaId: null);
     }
@@ -4999,6 +5058,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final effectiveResumeMs =
         _isLiveStream ? 0 : (resumeMs ?? history?.resumePosition ?? 0);
     _intendedStartPositionMs = effectiveResumeMs > 0 ? effectiveResumeMs : 0;
+    final library = widget.storage.windowsLibrary;
+    _windowsPlayback = !_isLiveStream && library != null && library.owns(_activeSite.key)
+        ? WindowsPlaybackStart(library, _intendedStartPositionMs) : null;
     _hasVideoOutputForSession = false;
     _pendingResumeMs = _intendedStartPositionMs;
     _episodeResumeAnchorMs = _pendingResumeMs;
@@ -5413,7 +5475,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
         return;
       }
-      _allowHistory = true;
+      _allowHistory = !widget.windowsReplay;
       await _engineSetRate(_isLiveStream ? 1.0 : _normalSpeed);
       if (!mounted || session != _playSession) return;
       _probeCurrentEpisodeContainerTags(session);
@@ -5503,8 +5565,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         }
       }
     }
-    await widget.storage.upsertWatchHistory(
-      WatchHistoryEntry(
+    final entry = WatchHistoryEntry(
         site: _activeSite.key,
         sourceId: _usesOhosAvPlayer ? _activeSite.historySourceId : '',
         id: _activeVideo.id,
@@ -5518,7 +5579,17 @@ class _PlayerScreenState extends State<PlayerScreen>
         position: effectivePosMs,
         duration: effectiveDurMs,
         updated: DateTime.now().millisecondsSinceEpoch,
-      ),
+      );
+    final playback = _windowsPlayback;
+    if (playback != null && _activeSite.key.startsWith('ct@')) {
+      if (widget.storage.windowsLibrary == playback.library) {
+        await playback.library.record(entry, event: immediate, playback: playback,
+            video: WoggSource.supports(_activeSite) ? null : _activeVideo);
+      }
+      return;
+    }
+    await widget.storage.upsertWatchHistory(
+      entry,
       immediate: immediate,
       triggerSync: triggerSync,
       syncImmediate: syncImmediate,
@@ -5835,6 +5906,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       ? (_desktopWindow?.fullscreen == true ? '退出全屏' : '全屏')
       : (isLandscape ? '竖屏' : '全屏');
 
+  void _leaveExpiredWindowsSession() {
+    if (!mounted) return;
+    final profile = widget.storage.windowsCatalog;
+    if (profile != null &&
+        (_activeSite.subscriptionId == profile.subscription ||
+         _activeSite.subscriptionId.startsWith('${profile.subscription}:'))) {
+      return;
+    }
+    _exitPlayer();
+  }
+
   void _exitPlayer() {
     _cancelTransientInteractions(GestureInterruptReason.backExit);
     if (widget.embedded) { widget.onEmbeddedClose?.call(); }
@@ -6010,10 +6092,59 @@ class _PlayerScreenState extends State<PlayerScreen>
     _showHud('已退出投屏，恢复本机播放');
   }
 
-  Future<void> _handleFavoriteTap(Rect? anchorRect) async {
-    final next = await widget.storage.toggleFavorite(_activeSite, _activeVideo);
+  String? _windowsFavoriteMedia() {
+    final lib = widget.storage.windowsLibrary;
+    if (lib == null || !lib.owns(_activeSite.key) || _lines.isEmpty ||
+        _currentLine.episodes.isEmpty) {
+      return null;
+    }
+    return lib.playbackMedia(WatchHistoryEntry(
+      site: _activeSite.key, id: _activeVideo.id, title: _activeVideo.title,
+      episode: _currentEpisode.name, index: _episodeIndex,
+    ));
+  }
+
+  bool _readWindowsFavorite() {
+    final media = _windowsFavoriteMedia();
+    if (media != null) {
+      return widget.storage.windowsLibrary!.isFavorite(
+          '${_activeSite.key}\n${_activeVideo.id}', media: media);
+    }
+    return widget.storage.isFavorite(_activeSite.key, _activeVideo.id,
+        forPrivate: _activeSite.isEffectivelyPrivate);
+  }
+
+  void _refreshWindowsFavorite() {
     if (!mounted) return;
+    final value = _readWindowsFavorite();
+    if (value != _isFavorite) setState(() => _isFavorite = value);
+  }
+
+  Future<void> _handleFavoriteTap(Rect? anchorRect) async {
+    final site = _activeSite, video = _activeVideo;
+    final generation = widget.storage.windowsAccountChanged.value;
+    final media = Platform.isWindows ? _windowsFavoriteMedia() : null;
+    bool current() => mounted && (!Platform.isWindows ||
+        media == _windowsFavoriteMedia() &&
+        (generation == widget.storage.windowsAccountChanged.value &&
+        _activeSite.key == site.key && _activeVideo.id == video.id));
+    final bool next;
+    try {
+      next = media == null
+          ? await widget.storage.toggleFavorite(site, video)
+          : await widget.storage.windowsLibrary!.toggle(site, video, media: media);
+    } catch (error) {
+      if (!Platform.isWindows) rethrow;
+      if (current()) _showHud(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
+      return;
+    }
+    if (!mounted || !current()) return;
     setState(() => _isFavorite = next);
+    if (Platform.isWindows) {
+      _showHud(next ? '已收藏' : '已取消收藏');
+      _scheduleHide();
+      return;
+    }
     if (next) {
       unawaited(
         FavoritePostcardFlightOverlay.show(
@@ -6615,6 +6746,10 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.removeListener(_refreshWindowsFavorite);
+      widget.storage.windowsAccountChanged.removeListener(_leaveExpiredWindowsSession);
+    }
     _releaseRootTabSuppression?.call();
     _releaseRootTabSuppression = null;
     WindowsTrayService.hideToTrayRevision.removeListener(_onHideToTray);
@@ -7389,13 +7524,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _danmuBoundForEpisode = false;
     final ownsNextProvider = widget.debugDanmuProvider == null;
-    final cloudDanmu = Platform.isWindows && !_activeSite.isEffectivelyPrivate && !_isPrivateBackdrop
-            && _danmuSettings.serverUrls.trim().isEmpty && _danmuSettings.appId.isEmpty && _danmuSettings.appSecret.isEmpty
-        ? CloudTvWindows.danmuOriginFor(_activeSite.subscriptionId) : null;
     final DanmuProvider provider = widget.debugDanmuProvider ??
         (widget.debugDanmuProviderFactory != null
             ? widget.debugDanmuProviderFactory!(_danmuSettings)
-            : cloudDanmu == null ? _danmuSettings.buildProvider() : DandanplayProvider(multilineServerUrls: cloudDanmu));
+            : _danmuSettings.buildProvider());
     _danmuProvider = provider;
     _ownsDanmuProvider = ownsNextProvider;
     final cache = DanmuSegmentCache(provider: provider)
@@ -7506,17 +7638,26 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
+  int? _windowsCurrentIndex() {
+    final playing = _windowsPlayingEpisode;
+    return playing == null ? _episodeIndex :
+        WindowsEpisodes.playingIndex(_currentLine.episodes, playing);
+  }
+
   int? _adjacentVisibleEpisodeIndex(int delta) {
     if (delta == 0) return null;
     final order = _visibleOrderedEpisodeIndices();
     if (order.isEmpty) return null;
-    final pos = order.indexOf(_episodeIndex);
+    final strict = Platform.isWindows && !_isLiveStream;
+    final current = strict ? _windowsCurrentIndex() : _episodeIndex;
+    if (current == null) return null;
+    final pos = order.indexOf(current);
     if (pos >= 0) {
       final targetPos = pos + delta;
       if (targetPos < 0 || targetPos >= order.length) return null;
       return order[targetPos];
     }
-    if (delta > 0) return order.first;
+    if (!strict && delta > 0) return order.first;
     return null;
   }
 
@@ -7567,6 +7708,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         seasonConflict: false,
         conflictSummary: '',
       );
+    }
+    if(widget.storage.windowsLibrary?.owns(_activeSite.key)==true){
+      final compatible = WindowsEpisodes.sameLine(
+          _activeVideo.title, _currentLine.name, targetLine.name);
+      final index = _currentEpisode.nameIsGenerated || !compatible
+          ? null : WindowsEpisodes.find(targetLine, _currentEpisode.name);
+      return (matchedIndex:index,seasonConflict:index==null,conflictSummary:index==null?'未匹配到唯一同集，已保留当前播放，请手动选集':'');
     }
     final srcInfo = _currentScrapedEpisodeInfo();
     final targetScrape = _scrapeLineEpisodesFor(targetLine);
@@ -7850,7 +7998,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         : _lastKnownDurationMs;
     final year = (override != null && override.matchedYear.isNotEmpty)
         ? override.matchedYear
-        : widget.video.year;
+        : Platform.isWindows ? _activeVideo.year : widget.video.year;
     final query = DanmuMatchQuery(
       title: effectiveTitle,
       episodeTitle: epInfo != null &&
@@ -8059,6 +8207,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       query = DanmuMatchQuery(
         title: _effectiveScrapeTitle,
         episodeTitle: scrapedEp.danmuEpisodeTitle,
+        year:Platform.isWindows?_activeVideo.year:'',
         episodeIndex:
             scrapedEp.isSpecial ? 0 : scrapedEp.effectiveEpisodeNumber,
         durationSec: effectiveDurMs > 0 ? effectiveDurMs ~/ 1000 : 0,
@@ -8155,7 +8304,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         _matchedDanmuCandidate = best;
         _pendingDanmuCandidates = const <DanmuCandidate>[];
         _danmuBoundForEpisode = true;
-        cache.onPlaybackTick(_position.inMilliseconds, playing: _playing);
+        cache.onPlaybackTick(Platform.isWindows && _position.inMilliseconds==0 ?
+            math.max(_pendingResumeMs,_lastKnownPositionMs):_position.inMilliseconds, playing: _playing);
         if (mounted) setState(() {});
       } catch (_) {
         // Isolated danmu fetch failure must never disturb video playback.
@@ -12848,6 +12998,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _winQualityController.isAvailableForPlayer(_player);
     return DesktopPlayerHud(
       embedded: widget.embedded,
+      isFavorite: _isFavorite,
+      onToggleFavorite: Platform.isWindows && !_isLiveStream
+          ? () => unawaited(_handleFavoriteTap(null)) : null,
       title: _displayTitle,
       playing: _playing,
       isLive: _isLiveStream,
@@ -17918,12 +18071,17 @@ class _PlayerScreenState extends State<PlayerScreen>
 
       late final int matchedEpIndex;
       late final bool shouldInheritProgress;
+      final strictWindows=widget.storage.windowsLibrary?.owns(prevSite.key)==true;
+      final strictIndex = strictWindows && !_currentEpisode.nameIsGenerated &&
+              WindowsEpisodes.sameVideo(prevVideo, targetVideo) &&
+              WindowsEpisodes.sameLine(prevVideo.title, _currentLine.name, targetLine.name)
+          ? WindowsEpisodes.find(targetLine, _currentEpisode.name) : null;
       if (explicitEpisodeIndex != null) {
         matchedEpIndex =
             explicitEpisodeIndex.clamp(0, targetLine.episodes.length - 1);
         shouldInheritProgress =
-            match.isMatched && match.episodeIndex == matchedEpIndex;
-      } else if (!match.isMatched) {
+            match.isMatched && match.episodeIndex == matchedEpIndex && (!strictWindows||strictIndex==matchedEpIndex);
+      } else if (!match.isMatched || (strictWindows && (strictIndex==null || strictIndex!=match.episodeIndex))) {
         final notice = match.kind == CrossLineEpisodeMatchKind.ambiguous
             ? '「${targetRef.site.name} · ${targetLine.name}」存在多个候选剧集，请手动选择要播放的剧集'
             : '未能在「${targetRef.site.name} · ${targetLine.name}」中唯一匹配当前剧集，请手动选集';

@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'windows_routes.dart';
+import 'windows_drive_search.dart';
+import 'windows_live.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting, compute;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -42,6 +45,14 @@ import 'storage_service.dart';
 import 'web_media_resolver.dart';
 
 export 'doh_resolver.dart';
+
+typedef _DetailFlight = ({
+  Future<CmsVideo> future,
+  bool forceRefresh,
+  int reqId,
+  Completer<void>? owner,
+  int generation,
+});
 
 /// HTTP CMS client with TVBox `okhttp/3.15` User-Agent parity, system certificate validation for third-party
 /// CMS hosts, multi-depot (`urls`/`storeHouse`) resolution, and bounded concurrent search.
@@ -281,15 +292,53 @@ class CmsClient {
     return message;
   }
 
+  // Bind website drive access to the actual desktop account for the duration
+  // of this operation. StorageService.init() alone only sees local credentials.
+  static final _driveScope = Object();
+  static Future<T> _withDrives<T>(CmsSite site, Future<T> Function() run) {
+    final StorageService? session;
+    try {
+      if (Platform.isWindows) AlistNasLibrary.checkWindowsShortcut(site);
+      session = StorageService.windowsStorageFor(site);
+    } on StateError catch (e, stack) {
+      return Future<T>.error(e, stack);
+    }
+    final storage = session;
+    if (storage == null) return run();
+    final revision = storage.windowsDrivesChanged.value;
+    StorageService current() {
+      if (revision != storage.windowsDrivesChanged.value ||
+          StorageService.windowsStorageFor(site) != storage) {
+        throw StateError('网盘授权或账号已更改，请重新打开');
+      }
+      return storage;
+    }
+    return runZoned(() async {
+      final result = await run();
+      current();
+      return result;
+    }, zoneValues: {_driveScope:current});
+  }
+  Future<StorageService> _driveStorage() async {
+    final current = Zone.current[_driveScope] as StorageService Function()?;
+    if (current == null) return StorageService.init();
+    return current();
+  }
   Future<String> _cloudCredential(String provider) async =>
-      (await StorageService.init()).netdiskCredential(provider);
+      (await _driveStorage()).netdiskCredential(provider);
+  Future<void> _saveLocalCredential(String provider,String value) async {
+    final storage = await _driveStorage();
+    if (storage.windowsCatalog?.drives.containsKey(provider) == true) return;
+    await storage.setNetdiskCredential(provider,value);
+  }
 
   Future<PersonalCloudLibrary> _openPersonalCloudLibrary(CmsSite site) async {
-    final storage = await StorageService.init();
+    final root = Platform.isWindows ? PersonalCloudLibrary.windowsRoot(site) : null;
+    if (root != null) return root;
+    final storage = await _driveStorage();
     final cloudClient = PersonalCloudDriveClient(
       credentialReader: _cloudCredential,
-      credentialWriter: (provider, value) =>
-          storage.setNetdiskCredential(provider, value),
+      credentialWriter: _saveLocalCredential,
       quarkAccounts: storage.quarkAccounts,
       quarkClient: _quark,
       httpClient: _http,
@@ -307,8 +356,7 @@ class CmsClient {
     }
     if (AliShareClient.supportsShare(url)) {
       final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
+          credentialWriter: _saveLocalCredential);
       try { return await cloud.listShare(url); } finally { cloud.close(); }
     }
     final uri = Uri.tryParse(url);
@@ -497,6 +545,7 @@ class CmsClient {
     String defaultUa = tvBoxUserAgent,
     int byteLimit = maxResponseBytes,
     Map<String, String>? form,
+    bool requireFullList = false,
     bool allowLocalVirtualFile = false,
     void Function(Uri, Map<String, String>)? onResponse,
   }) async {
@@ -665,6 +714,11 @@ class CmsClient {
           throw FormatException('响应体超过大小上限（${byteLimit ~/ (1024 * 1024)} MB）');
         }
         data.add(bytes);
+      }
+      if (requireFullList && (response.statusCode==206 || response.headers.containsKey('content-range') ||
+          response.contentLength!=null&&response.headers['content-encoding']==null&&
+              response.contentLength!=data.length)){
+        throw const HttpException('直播列表不完整');
       }
       onResponse?.call(current, Map<String, String>.of(requestHeaders));
       return data.takeBytes();
@@ -1934,11 +1988,55 @@ class CmsClient {
     );
     return CspBridge.mergeChildListings(children, page);
   }
+  static final _windowsSearchAttempt = Object();
+  static CmsListing _parseSearch(String raw) {
+    final attempt = Zone.current[_windowsSearchAttempt] as WindowsSearchAttempt?;
+    if (attempt == null) return CmsParser.parseListing(raw);
+    return CmsParser.parseListing(raw, observeEnvelope:(decoded) {
+      if (decoded == null) {
+        attempt.envelope = WindowsSearchOutcome.failure;
+        return;
+      }
+      try {
+        final msg = [decoded['msg'], decoded['message'], decoded['error'], decoded['errmsg']].join(' ');
+        final status = [decoded['code'], decoded['status']].map((s)=>s.toString());
+        if (status.contains('401') || status.contains('403') ||
+            RegExp('验证码|人机验证|captcha|verification_required',caseSensitive:false).hasMatch(msg)) {
+          attempt.envelope = WindowsSearchOutcome.ignore;
+        } else {
+          final list = CmsParser.extractRawVideoList(decoded);
+          if (list is! List || status.any((s)=>(int.tryParse(s)??0)>=400)) {
+            attempt.envelope = WindowsSearchOutcome.failure;
+          } else {
+            _validateCmsJsonEnvelope(decoded,hasVideos:list.isNotEmpty);
+          }
+        }
+      } catch (_) {
+        attempt.envelope = WindowsSearchOutcome.failure;
+      }
+    });
+  }
+
   Future<CmsListing> fetchSearch(
     CmsSite site,
     String keyword, {
     int page = 1,
-  }) async {
+  }) {
+    if (!Platform.isWindows || WindowsRoutes.owners[site] == null) {
+      return _fetchSearch(site, keyword, page);
+    }
+    return _withDrives(site, () async {
+      final storage = StorageService.windowsStorageFor(site);
+      final listing = await _fetchSearch(site, keyword, page);
+      if (storage == null) return listing;
+      final videos = WindowsDriveSearch(storage.windowsConfiguredDrives)
+          .filter(site, listing.videos);
+      return CmsListing(page: listing.page, pageCount: listing.pageCount,
+          sourceFiltered: listing.sourceFiltered, videos: videos);
+    });
+  }
+
+  Future<CmsListing> _fetchSearch(CmsSite site, String keyword, int page) async {
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
@@ -1946,11 +2044,11 @@ class CmsClient {
         'wd': keyword.trim(),
         'pg': page,
       });
-      return CmsParser.parseListing(_wrapJsEpisodeIds(raw, scheme: 'mmgw'));
+      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmgw'));
     }
     if (_isHttpT4(site)) {
       final raw = await _callT4(site, {'wd': keyword.trim(), 'quick': 'false', 'pg': '$page'});
-      return CmsParser.parseListing(_wrapJsEpisodeIds(raw, scheme: 'mmt4'));
+      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmt4'));
     }
     if (site.isEmby) return (await EmbyLibrary.open(site)).list('', keyword, page);
     if (PersonalCloudLibrary.isSupportedSite(site)) {
@@ -1965,7 +2063,7 @@ class CmsClient {
       return ExternalMediaLibrary.list(site, '', keyword, page);
     }
     if (_usesJs(site)) {
-      return CmsParser.parseListing(await _callJs(site, 'search', [keyword, false, page]));
+      return _parseSearch(await _callJs(site, 'search', [keyword, false, page]));
     }
     if (site.isM3uVodApi) {
       final content = await _resolveM3uVodPayload(site);
@@ -1991,7 +2089,7 @@ class CmsClient {
       ).toString(),
       headers: site.headers,
     );
-    return CmsParser.parseListing(raw);
+    return _parseSearch(raw);
   }
   /// Match a catalogue-only item to a playable item from the user's visible
   /// subscriptions, or recover a same-site sibling card on a netdisk source
@@ -2344,8 +2442,7 @@ class CmsClient {
   // the video as authoritatively delisted, yet still forces ordinary re-entry
   // and DetailScreen to bypass stale embedded card lines and re-query upstream.
   final Map<String, DateTime> _detailPendingRetryCache = {};
-  final Map<String, ({Future<CmsVideo> future, bool forceRefresh, int reqId})>
-      _detailInFlight = {};
+  final Map<String, _DetailFlight> _detailInFlight = {};
   // Tracks latest request ownership strictly while at least one request for a
   // cache key is in flight; entries are removed immediately when activeCount
   // drops to 0 so memory stays bounded to active requests only.
@@ -2450,6 +2547,8 @@ class CmsClient {
   }
 
   String _detailCacheKey(CmsSite site, CmsVideo fallback) => jsonEncode([
+        if (Platform.isWindows && WindowsRoutes.owners[site] != null)
+          StorageService.windowsDriveRevision(site),
         JsSourceHost.generation,
         _pythonHost.generation,
         SpiderPluginRegistry.instance.enabledRuleCount,
@@ -2488,6 +2587,11 @@ class CmsClient {
     CmsSite site,
     CmsVideo fallback, {
     bool forceRefresh = false,
+  }) => _withDrives(site, () => _fetchDetail(site, fallback, forceRefresh: forceRefresh));
+
+  Future<CmsVideo> _fetchDetail(CmsSite site, CmsVideo fallback, {
+    required bool forceRefresh,
+    bool allowRecovery = true,
   }) async {
     _requireSourceAdapter(site);
     if (fallback.id.trim().isEmpty) {
@@ -2542,7 +2646,48 @@ class CmsClient {
     final existingFlight = _detailInFlight[cacheKey];
     final callerAbort = Zone.current[_cancelKey] as Completer<void>?;
     final canJoinExisting = existingFlight != null &&
+        (!Platform.isWindows || existingFlight.generation == _detailCacheGeneration) &&
         (!forceRefresh || existingFlight.forceRefresh);
+    if (canJoinExisting && Platform.isWindows) {
+      final wait = Stopwatch()..start();
+      final owner = existingFlight.owner;
+      try {
+        final joined = await Future.any([
+          existingFlight.future,
+          for (final abort in [callerAbort, owner])
+            if (abort != null)
+              abort.future.then<CmsVideo>((_) => throw StateError('片源加载已取消')),
+        ]);
+        return _mergeDetail(joined, fallback);
+      } catch (error) {
+        final remaining = timeout - wait.elapsed;
+        if (!allowRecovery || error is TimeoutException ||
+            owner?.isCompleted != true || _sourceCancelled() ||
+            remaining <= Duration.zero ||
+            existingFlight.generation != _detailCacheGeneration ||
+            _detailCacheKey(site, fallback) != cacheKey) {
+          rethrow;
+        }
+        // Only the first surviving caller retires the abandoned request.
+        // Others re-enter the map and join its replacement, even when the
+        // original network operation cannot be interrupted.
+        StorageService.windowsStorageFor(site);
+        if (identical(_detailInFlight[cacheKey], existingFlight)) {
+          _detailInFlight.remove(cacheKey);
+        }
+        final stop = Completer<void>();
+        final timer = Timer(remaining, () => stop.complete());
+        try {
+          return await runSourceOperation(
+            () => _fetchDetail(site, fallback, forceRefresh: forceRefresh,
+                allowRecovery: false),
+            cancellation: stop,
+          );
+        } finally {
+          timer.cancel();
+        }
+      }
+    }
     if (canJoinExisting) {
       try {
         final joined = await Future.any([
@@ -2576,8 +2721,7 @@ class CmsClient {
         ? Map<String, List<CmsEpisode>>.of(_detailShareCache[cacheKey]!)
         : null;
 
-    late final ({Future<CmsVideo> future, bool forceRefresh, int reqId})
-        flightEntry;
+    late final _DetailFlight flightEntry;
     final flight = () async {
       try {
         final CmsVideo fetched;
@@ -2599,6 +2743,9 @@ class CmsClient {
           }
           rethrow;
         }
+        if (Platform.isWindows && _sourceCancelled()) {
+          throw StateError('片源加载已取消');
+        }
         final partialDetailCb = Zone.current[_partialDetailKey]
             as void Function(CmsSite owner, CmsVideo partial)?;
         final expandResult = await _expandMmShareLines(
@@ -2612,7 +2759,8 @@ class CmsClient {
         final expanded = expandResult.video;
         final hasPlayable = expanded.lines.any((l) => l.episodes.isNotEmpty);
         final tracker = _detailFlightTracker[cacheKey];
-        final isLatest = cacheGen == _detailCacheGeneration &&
+        final isLatest = (!Platform.isWindows || !_sourceCancelled()) &&
+            cacheGen == _detailCacheGeneration &&
             tracker != null &&
             tracker.latestRequestId == reqId;
 
@@ -2729,7 +2877,8 @@ class CmsClient {
         }
       }
     }();
-    flightEntry = (future: flight, forceRefresh: forceRefresh, reqId: reqId);
+    flightEntry = (future: flight, forceRefresh: forceRefresh, reqId: reqId,
+        owner: Platform.isWindows ? callerAbort : null, generation: cacheGen);
     _detailInFlight[cacheKey] = flightEntry;
     try {
       return await flight;
@@ -2849,14 +2998,14 @@ class CmsClient {
     var hasCustomOrder = false;
     final loggedInProviders = <String>{};
     try {
-      final storage = await StorageService.init();
+      final storage = await _driveStorage();
       preferredOrder = storage.driveOrder;
       prioritizeLoggedIn = storage.prioritizeLoggedInDrives;
       hasCustomOrder = storage.hasCustomDriveOrder;
-      if (storage.quarkCookie.trim().isNotEmpty) loggedInProviders.add('quark');
-      if (storage.ucCookie.trim().isNotEmpty) loggedInProviders.add('uc');
-      if (storage.baiduCookie.trim().isNotEmpty) loggedInProviders.add('baidu');
-      if (storage.aliToken.trim().isNotEmpty) loggedInProviders.add('ali');
+      if (storage.getNetdiskCred('quark').trim().isNotEmpty) loggedInProviders.add('quark');
+      if (storage.getNetdiskCred('uc').trim().isNotEmpty) loggedInProviders.add('uc');
+      if (storage.getNetdiskCred('baidu').trim().isNotEmpty) loggedInProviders.add('baidu');
+      if (storage.getNetdiskCred('ali').trim().isNotEmpty) loggedInProviders.add('ali');
     } catch (_) {
       // Unit tests without initialized platform storage keep original order.
     }
@@ -3801,6 +3950,8 @@ class CmsClient {
     final payload = Map<String, dynamic>.from(rawPayload);
     final rawUrlObj = payload['url'];
     final rawUrl = rawUrlObj is String ? rawUrlObj.trim() : '';
+    final issue = SourcePlayback.windowsMediaIssue(rawUrl);
+    if (issue != null) throw FormatException(issue);
     if (rawUrl.isNotEmpty && _isDirectStreamUrl(rawUrl)) {
       payload['parse'] = 0;
       payload['jx'] = 0;
@@ -3965,8 +4116,15 @@ class CmsClient {
     List<CmsParse> parses = const [],
     List<CmsSniffRule> rules = const [],
     List<String> ads = const [],
-  }) async {
+  }) => _withDrives(site, () => _resolveEpisodeForPlayback(site, episode, parses, rules, ads));
+
+  Future<CmsEpisode> _resolveEpisodeForPlayback(
+    CmsSite site, CmsEpisode episode, List<CmsParse> parses,
+    List<CmsSniffRule> rules, List<String> ads,
+  ) async {
     site = site.resolvedAdapterSite;
+    final issue = SourcePlayback.windowsMediaIssue(episode.url);
+    if (issue != null) throw FormatException(issue);
     if (episode.url.startsWith('mmshare://') ||
         episode.url.toLowerCase().startsWith('push://') ||
         ResilientHttpClient.cloudProviderForShare(episode.url) != null) {
@@ -3986,21 +4144,20 @@ class CmsClient {
     }
     if (AliShareClient.supportsEpisode(episode.url)) {
       final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
+          credentialWriter: _saveLocalCredential);
       late final CmsEpisode played;
       try { played = await cloud.resolve(episode); } finally { cloud.close(); }
       return _wrapAliMediaLease(played);
     }
     if (episode.url.startsWith('mmquark://')) {
       final drive = _quark ?? QuarkDriveClient(
-          accounts: (await StorageService.init()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
+          accounts: (await _driveStorage()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
       try { return await drive.resolve(episode); }
       finally { if (_quark == null) drive.close(); }
     }
     if (episode.url.startsWith('mmwogg://quark?')) {
       final drive = _quark ?? QuarkDriveClient(
-          accounts: (await StorageService.init()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
+          accounts: (await _driveStorage()).quarkAccounts, httpClient: _http, isCancelled: _sourceCancelled);
       try { return await drive.resolveWoggShare(episode); }
       finally { if (_quark == null) drive.close(); }
     }
@@ -4172,6 +4329,8 @@ class CmsClient {
       );
       if (shareResolved != null) return shareResolved;
     }
+    final resolvedIssue = SourcePlayback.windowsMediaIssue(resolved.url);
+    if (resolvedIssue != null) throw FormatException(resolvedIssue);
     final unsupportedPushOrShare = _unsupportedPushOrShareReason(resolved.url);
     final resolvedUri = Uri.tryParse(resolved.url);
     final ownedLocalProxy = resolvedUri != null &&
@@ -4293,6 +4452,44 @@ class CmsClient {
       sourceHeaders: site.headers, sourceOrigin: _sourceCredentialOrigin(site)));
   }
 
+  Future<Uint8List> _liveBytes(
+    String url, {
+    Map<String, String> headers = const {},
+    required bool managed,
+    void Function(Uri, Map<String, String>)? onResponse,
+  }) async {
+    if (!managed)
+      return _getBytes(url, headers: headers, onResponse: onResponse);
+    final timer = Stopwatch()..start();
+    try {
+      return await _getBytes(url,
+          headers: headers, onResponse: onResponse, requireFullList: true);
+    } catch (e) {
+      if (e is! http.ClientException && e is! HttpException) rethrow;
+      if (e is HttpException && e.message.startsWith('HTTP ')) rethrow;
+      final remaining = timeout - timer.elapsed;
+      if (remaining <= Duration.zero || _sourceCancelled()) rethrow;
+      return _getBytes(url,
+          headers: {...headers, 'Accept-Encoding': 'identity'},
+          requestTimeout: remaining,
+          requireFullList: true,
+          onResponse: onResponse);
+    }
+  }
+
+  Future<WindowsGuide> windowsProgramGuide(
+      String endpoint, String channel, DateTime day) async {
+    final u = Uri.parse(endpoint);
+    if (!Platform.isWindows ||
+        !const {'http', 'https'}.contains(u.scheme) ||
+        u.host.isEmpty ||
+        u.userInfo.isNotEmpty) {
+      throw const FormatException('节目单地址无效');
+    }
+    final bytes = await _liveBytes(endpoint, managed: true);
+    return compute(WindowsLive.guide, (bytes: bytes, channel: channel, day: day));
+  }
+
   Future<List<LiveGroup>> fetchLiveGroups(LiveSource source) async {
     final u = source.url.trim();
     String raw;
@@ -4312,22 +4509,31 @@ class CmsClient {
       final b64Idx = u.indexOf('base64,');
       if (b64Idx < 0) throw const FormatException('内嵌直播列表格式无效');
       final b64 = u.substring(b64Idx + 7).trim();
-      if (b64.length > maxResponseBytes * 4 ~/ 3 + 4) throw const FormatException('直播列表超过 16 MB');
+      if (b64.length > maxResponseBytes * 4 ~/ 3 + 4)
+        throw const FormatException('直播列表超过 16 MB');
       raw = utf8.decode(base64Decode(b64), allowMalformed: true);
     } else {
-      final targetUrl =
-          LiveCatalogParser.directoryUrl(u, origin: origin) ?? u;
+      final targetUrl = LiveCatalogParser.directoryUrl(u, origin: origin) ?? u;
       if (LiveCatalogParser.isLocalPluginProxy(targetUrl)) {
         throw const FormatException('该直播线路依赖本地代理插件，当前设备暂不支持，请切换其他直播源');
       }
-      raw = CmsParser.decodeConfigDocument(await _getBytes(targetUrl, headers: source.headers,
-        onResponse: (uri, headers) {
-          origin = uri.toString();
-          playbackHeaders = headers..removeWhere((key, _) =>
-              key.toLowerCase() == 'accept' && !source.headers.keys.any((k) => k.toLowerCase() == 'accept'));
-        }));
+      raw = CmsParser.decodeConfigDocument(await _liveBytes(targetUrl,
+          headers: source.headers,
+          managed: Platform.isWindows && WindowsLive.managed(source),
+          onResponse: (uri, headers) {
+        origin = uri.toString();
+        playbackHeaders = headers
+          ..removeWhere((key, _) =>
+              key.toLowerCase() == 'accept' &&
+              !source.headers.keys.any((k) => k.toLowerCase() == 'accept'));
+      }));
     }
-    final groups = CmsParser.parseLivePlaylist(raw, origin: origin, headers: playbackHeaders);
+    if (Platform.isWindows && WindowsLive.managed(source))
+      WindowsLive.validate(raw);
+    final groups = CmsParser.parseLivePlaylist(raw,
+        windowsSourceId: Platform.isWindows && WindowsLive.managed(source)
+            ? source.subscriptionId : '',
+        origin: origin, headers: playbackHeaders);
     if (groups.isEmpty) throw const FormatException('来源未返回可播放的直播频道，请重试或切换直播来源');
     return groups;
   }
@@ -4337,6 +4543,7 @@ class CmsClient {
     int maxConcurrency = defaultSearchConcurrency,
     void Function(CmsSite site, Object error)? onSourceError,
   }) {
+    final scope = Platform.isWindows ? WindowsSearchScope.current : null;
     late final StreamController<(CmsSite, List<CmsVideo>)> controller;
     bool cancelled = false;
     final requests = <Completer<void>>{};
@@ -4352,6 +4559,10 @@ class CmsClient {
     final runnableSites = <CmsSite>[];
     for (final s in sites) {
       if (!s.supported || !s.searchable) continue;
+      if (Platform.isWindows && WindowsRoutes.owners[s]!=null) {
+        if (seenBackends.add('${s.subscriptionId}:${s.key}')) runnableSites.add(s);
+        continue;
+      }
       if (CspBridge.isDoubanSite(s) ||
           CspBridge.isMyDriveSite(s) ||
           CspBridge.isHuyaSite(s) ||
@@ -4399,26 +4610,36 @@ class CmsClient {
           inFlight < concurrency &&
           nextIndex < runnableSites.length) {
         final site = runnableSites[nextIndex++];
+        final journal=Platform.isWindows?WindowsRoutes.owners[site]:null;
+        final attempt = scope == null ? null : journal?.searchBook.begin(scope, site.key, keyword);
+        final hit = attempt?.cached();
         inFlight++;
         final abort = Completer<void>();
         requests.add(abort);
         final perSiteTimeout = Duration(
           seconds: (_usesJs(site) || site.isCatPaw) ? 20 : 12,
         );
-        runZoned(() => fetchSearch(site, keyword), zoneValues: {_cancelKey: abort})
-            .timeout(perSiteTimeout)
-            .then((listing) {
-          if (!cancelled && !controller.isClosed && listing.videos.isNotEmpty) {
-            controller.add((site, listing.videos));
-          }
+        final response = hit != null
+            ? Future.value(CmsListing(videos: hit))
+            : runZoned(() => fetchSearch(site, keyword), zoneValues: {
+                _cancelKey: abort, if (attempt != null) _windowsSearchAttempt: attempt
+              });
+        response.timeout(perSiteTimeout).then((listing) {
+          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
+          final videos = hit ?? attempt?.delivered(listing.videos) ?? listing.videos;
+          if (videos.isNotEmpty) controller.add((site, videos));
         }).catchError((Object error) {
-          if (!cancelled && !controller.isClosed) onSourceError?.call(site, error);
+          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
+          attempt?.error(error, verification: needsSourceVerification(site,error));
+          onSourceError?.call(site, error);
         }).whenComplete(() {
           if (!abort.isCompleted) abort.complete();
           requests.remove(abort);
           inFlight--;
           if (cancelled || controller.isClosed) return;
-          if (nextIndex < runnableSites.length) {
+          if (scope?.accepts() == false) {
+            controller.close();
+          } else if (nextIndex < runnableSites.length) {
             pump();
           } else if (inFlight <= 0 && !controller.isClosed) {
             controller.close();

@@ -429,7 +429,7 @@ final class AlistAccounts {
         return et;
     }
 
-    private static void openMountInApp(MainActivity a, AlistEngine.MountConfig mount) {
+    static void openMountInApp(MainActivity a, AlistEngine.MountConfig mount) {
         if (a == null || mount == null) return;
         Cms.Site target;
         try{target=TvPersonalMedia.site(Cms.parseConfig(new JSONObject().put("sites",new JSONArray().put(toSiteJson(mount))).toString(),""));}

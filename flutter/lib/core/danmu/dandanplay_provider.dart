@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpClient;
+import 'dart:io' show HttpClient,Platform;
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
@@ -251,6 +251,12 @@ class DandanplayProvider implements DanmuProvider {
   /// positively confirms the full `(work, season, episode)` identity while
   /// another candidate omits season info (e.g. `S02E10` vs unseasoned `第10集`),
   /// the unique fully-confirmed candidate wins cleanly.
+  static bool yearMatches(String year,String label) {
+    if(!RegExp(r'^(19|20)\d{2}$').hasMatch(year.trim()))return true;
+    final tagged=RegExp(r'(?:[\[（(【 ]|^)((?:19|20)\d{2})(?:[\]）)】 ]|年|$)').firstMatch(label);
+    return tagged==null||tagged[1]==year.trim()||tagged[0]==label;
+  }
+
   static DanmuCandidate? selectUniqueAutoBindCandidate(
     List<DanmuCandidate> candidates, {
     required DanmuMatchQuery query,
@@ -260,6 +266,7 @@ class DandanplayProvider implements DanmuProvider {
         .where(
           (c) =>
               c.boundEpisodeId.trim().isNotEmpty &&
+              (!Platform.isWindows||yearMatches(query.year,c.animeTitle)) &&
               c.confidence >= autoBindMinConfidence,
         )
         .toList();
@@ -328,11 +335,15 @@ class DandanplayProvider implements DanmuProvider {
 
   bool _closed = false;
 
+  // A server segment can span several display windows. Limit reuse to
+  // this provider instance, episode and exact signed segment URL.
+  final _hotSegments=<String,List<DanmuItem>>{};
   bool get isClosed => _closed;
 
   void close() {
     if (_closed) return;
     _closed = true;
+    _hotSegments.clear();
     if (_ownsClient) {
       _client.close();
       _ownedIoHttpClient?.close(force: true);
@@ -1221,13 +1232,22 @@ class DandanplayProvider implements DanmuProvider {
     for (final seg in overlapping) {
       cancelToken?.throwIfCancelled();
       final validUri = _validateSegmentUri(seg.segmentUrl, bound.origin);
-      final body = await _executeHttp(
-        originKey: bound.origin,
-        uri: validUri,
-        method: 'GET',
-        cancelToken: cancelToken,
-      );
-      final parsed = parseDanmuPayload(body, maxItems: maxFullEpisodeItems);
+      final cacheKey='${session.boundEpisodeId}\n$validUri';
+      var parsed=Platform.isWindows?_hotSegments.remove(cacheKey):null;
+      if(parsed==null){
+        final body = await _executeHttp(
+          originKey: bound.origin,
+          uri: validUri,
+          method: 'GET',
+          cancelToken: cancelToken,
+        );
+        cancelToken?.throwIfCancelled();
+        parsed = parseDanmuPayload(body, maxItems: maxFullEpisodeItems);
+      }
+      if(Platform.isWindows&&!_closed&&parsed.isNotEmpty){
+        _hotSegments[cacheKey]=parsed;
+        if(_hotSegments.length>3)_hotSegments.remove(_hotSegments.keys.first);
+      }
       for (final item in parsed) {
         if (item.timeMs >= windowStartMs && item.timeMs < windowEndMs) {
           collected.add(item);
@@ -1254,14 +1274,14 @@ class DandanplayProvider implements DanmuProvider {
       }
     }
     final out = <DanmuItem>[];
-    for (var i = lo; i < sorted.length && out.length < maxWindowItems; i++) {
+    for (var i = lo; i < sorted.length && (Platform.isWindows || out.length < maxWindowItems); i++) {
       final item = sorted[i];
       if (item.timeMs >= windowEndMs) break;
       if (item.timeMs >= windowStartMs) {
         out.add(item);
       }
     }
-    return out;
+    return Platform.isWindows?spreadDanmu(out,maxWindowItems):out;
   }
 
   // ---------------------------------------------------------------------------
@@ -1812,10 +1832,11 @@ class DandanplayProvider implements DanmuProvider {
     for (final item in sorted) {
       if (!dedup.containsKey(item.id)) {
         dedup[item.id] = item;
-        if (dedup.length >= maxItems) break;
+        if (!Platform.isWindows && dedup.length >= maxItems) break;
       }
     }
-    return dedup.values.toList(growable: false);
+    final result=dedup.values.toList(growable:false);
+    return Platform.isWindows?spreadDanmu(result,maxItems):result;
   }
 
   static String _buildCleanFileName(DanmuMatchQuery query) {

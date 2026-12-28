@@ -1227,8 +1227,9 @@ final class MobileDynamicPill {
             List<Favorites.Entry> favs =
                     Favorites.read(a.prefs != null ? a.prefs.getString(Prefs.FAVORITES, "[]") : "[]");
             if (favs.isEmpty()) {
+                MobileRootShell.librarySubTab = 1;
                 shell.switchTab(MobileRootShell.TAB_LIBRARY);
-                a.toast("暂无收藏影片，在详情页点爱心即可收藏");
+                a.toast(MobileLibraryPage.FAVORITE_GUIDE);
                 return;
             }
             final MobileTheme.Palette p = MobileTheme.of(a);
@@ -1322,6 +1323,7 @@ final class MobileDynamicPill {
                 moreBtn.setOnClickListener(
                         v -> {
                             if (handleRef[0] != null) handleRef[0].dismiss();
+                            MobileRootShell.librarySubTab = 1;
                             shell.switchTab(MobileRootShell.TAB_LIBRARY);
                         });
                 list.addView(moreBtn, new LinearLayout.LayoutParams(-1, -2));

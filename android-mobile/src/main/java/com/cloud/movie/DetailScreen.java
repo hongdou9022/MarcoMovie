@@ -1278,7 +1278,7 @@ final class DetailScreen {
                             () -> {
                                 try {
                                     List<Cms.Video> found =
-                                            Cms.listing(
+                                            MobileDriveSearch.listing(a, site,
                                                             SourceController.engine(a, site)
                                                                     .search(curMeta.baseTitle, 1))
                                                     .videos;

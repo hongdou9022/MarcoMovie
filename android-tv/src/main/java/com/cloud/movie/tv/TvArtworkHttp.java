@@ -46,22 +46,19 @@ final class TvArtworkHttp {
             Dispatcher dispatcher = new Dispatcher(exec);
             dispatcher.setMaxRequests(48);
             dispatcher.setMaxRequestsPerHost(12);
-            OkHttpClient.Builder builder =
-                    new OkHttpClient.Builder()
-                            .connectionPool(new ConnectionPool(24, 5, TimeUnit.MINUTES))
-                            .dispatcher(dispatcher)
-                            .dns(TvDualStackHttp.dualStackSystemDns())
-                            .proxySelector(TvDualStackHttp.dynamicProxySelector())
-                            .connectionSpecs(TvDualStackHttp.tlsConnectionSpecs())
+            sharedClient =
+                    TvDualStackHttp.newClientBuilder(
+                                    dispatcher,
+                                    TvDualStackHttp.dualStackSystemDns(),
+                                    new ConnectionPool(24, 5, TimeUnit.MINUTES))
                             .connectTimeout(2200, TimeUnit.MILLISECONDS)
                             .readTimeout(2800, TimeUnit.MILLISECONDS)
                             .callTimeout(4000, TimeUnit.MILLISECONDS)
                             .followRedirects(true)
                             .followSslRedirects(true)
                             .retryOnConnectionFailure(true)
-                            .fastFallback(true);
-            TvDualStackHttp.applyApi23TrustIfNeeded(builder);
-            sharedClient = builder.build();
+                            .fastFallback(true)
+                            .build();
             return sharedClient;
         }
     }

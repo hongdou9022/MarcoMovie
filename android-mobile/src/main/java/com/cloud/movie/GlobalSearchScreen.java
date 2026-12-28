@@ -33,6 +33,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
     long lastInputClickMs;
     boolean resultPrivateMode;
     TvSearchContext pageContext;
+    long driveRevision;
     boolean contextDiscarded;
     final TvSearchPageSlot pageRequests = new TvSearchPageSlot();
     String pageFailureSource = "", pageFailureReason = "";
@@ -81,6 +82,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
 
     private static final class Snapshot {
         final TvSearchContext context;
+        final long driveRevision;
         final String query, filter;
         final long time;
         final List<String> variants;
@@ -94,6 +96,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
 
         Snapshot(GlobalSearchScreen screen) {
             context = screen.pageContext;
+            driveRevision = screen.driveRevision;
             query = screen.submitted;
             filter = screen.activeFilter;
             time = screen.resultTime;
@@ -146,6 +149,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         if (results.isEmpty()
                 && saved != null
                 && saved.context != null
+                && saved.driveRevision == NetdiskStore.revision()
                 && !a.privateMode
                 && saved.context.matches(a.config, a.privateMode, a.engineEpoch)
                 && System.currentTimeMillis() - saved.time >= 0
@@ -201,6 +205,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         moreResults = null;
         pageTicket = a.generation;
         pageContext = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+        driveRevision = NetdiskStore.revision();
         if (!a.isTvDevice()) {
             a.root.setBackgroundColor(0xff101013);
             if (a.root.getChildAt(0) instanceof ImageLoader.Atmosphere) a.root.removeViewAt(0);
@@ -580,7 +585,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
     }
 
     boolean contextMatches() {
-        return pageContext != null && pageContext.matches(a.config, a.privateMode, a.engineEpoch);
+        return pageContext != null && driveRevision == NetdiskStore.revision()
+                && pageContext.matches(a.config, a.privateMode, a.engineEpoch);
     }
 
     boolean current() {
@@ -1408,7 +1414,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                 || a.phonetic.matches(title, query),
                 term -> {
                     try {
-                        return Cms.listing(a.engine(site).search(term, 1)).videos;
+                        return MobileDriveSearch.listing(a, site, a.engine(site).search(term, 1)).videos;
                     } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
                         if ("drpy_verification_required".equals(error.code))
                             throw new SearchCoordinator.VerificationRequiredException();
@@ -1450,7 +1456,7 @@ public final class GlobalSearchScreen implements AutoCloseable {
         if (!context.matches(a.config, a.privateMode, a.engineEpoch)
                 || Thread.currentThread().isInterrupted()) throw new InterruptedException();
         try {
-            return Cms.listing(engine.search(term, page));
+            return MobileDriveSearch.listing(a, site, engine.search(term, page));
         } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
             if ("drpy_verification_required".equals(error.code))
                 throw new SearchCoordinator.VerificationRequiredException();

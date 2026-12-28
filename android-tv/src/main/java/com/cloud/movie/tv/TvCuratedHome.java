@@ -591,6 +591,14 @@ final class TvCuratedHome {
         return out;
     }
 
+    private static final class MetadataPatterns {
+        static final Pattern ID = Pattern.compile("^\\d{5,12}$");
+        static final Pattern SLASH = Pattern.compile("\\s*/\\s*");
+        static final Pattern TOKENS = Pattern.compile("[,，、/|;；\\s]+");
+        static final Pattern LINES = Pattern.compile("[\\r\\n]+");
+        static final Pattern SPACES = Pattern.compile("\\s{2,}");
+    }
+
     static List<Cms.Video> parseCollectionVideos(String json, boolean isMovie) {
         return parseCollectionVideos(json, isMovie ? TAG_MOVIE : TAG_DRAMA);
     }
@@ -630,7 +638,7 @@ final class TvCuratedHome {
                 Cms.Video v = new Cms.Video();
                 String id = item.optString("id", "").trim();
                 v.id = id.isEmpty() ? ("curated:" + idPrefix + i) : ("curated:" + id);
-                v.doubanId = id.matches("^\\d{5,12}$") ? id : "";
+                v.doubanId = MetadataPatterns.ID.matcher(id).matches() ? id : "";
                 v.title = title;
 
                 JSONObject pic = item.optJSONObject("pic");
@@ -694,7 +702,7 @@ final class TvCuratedHome {
                 v.year = year;
 
                 if (!cardSub.isEmpty()) {
-                    String[] parts = cardSub.split("\\s*/\\s*");
+                    String[] parts = MetadataPatterns.SLASH.split(cardSub);
                     int offset = 0;
                     if (parts.length > 0 && YEAR_PATTERN.matcher(parts[0].trim()).matches()) {
                         offset = 1;
@@ -741,7 +749,8 @@ final class TvCuratedHome {
                 }
                 // Collapse multiline editorial synopses cleanly for single-paragraph TV display.
                 if (!desc.isEmpty()) {
-                    desc = desc.replaceAll("[\\r\\n]+", " ").replaceAll("\\s{2,}", " ").trim();
+                    desc = MetadataPatterns.LINES.matcher(desc).replaceAll(" ");
+                    desc = MetadataPatterns.SPACES.matcher(desc).replaceAll(" ").trim();
                 }
                 v.description = desc;
 
@@ -763,7 +772,7 @@ final class TvCuratedHome {
 
     static String deduplicateMetadataSegment(String raw, String sep, int maxItems) {
         if (raw == null || raw.trim().isEmpty()) return "";
-        String[] tokens = raw.trim().split("[,，、/|;；\\s]+");
+        String[] tokens = MetadataPatterns.TOKENS.split(raw.trim());
         java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
         StringBuilder out = new StringBuilder();
         int count = 0;
@@ -785,9 +794,9 @@ final class TvCuratedHome {
     static boolean looksLikeMetadataSubtitle(String text) {
         if (text == null) return false;
         String trimmed = text.trim();
-        if (trimmed.isEmpty()) return false;
-        String[] slashes = trimmed.split("\\s*/\\s*");
-        if (slashes.length >= 3 && trimmed.length() <= 140) {
+        if (trimmed.length() > 140 || trimmed.indexOf('/') < 0) return false;
+        String[] slashes = MetadataPatterns.SLASH.split(trimmed);
+        if (slashes.length >= 3) {
             if (YEAR_PATTERN.matcher(slashes[0].trim()).matches()) {
                 return true;
             }
@@ -885,22 +894,31 @@ final class TvCuratedHome {
         return true;
     }
 
+    private static final class MatchPatterns {
+        static final Pattern BRACKETS = Pattern.compile("[\\[(（【][^\\])）】]{0,18}[\\])）】]");
+        static final Pattern QUALITY =
+                Pattern.compile("(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
+        static final Pattern PUNCTUATION = Pattern.compile("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+");
+    }
+
     /** Normalized title key for matching curated titles against user-added CMS sources. */
     static String normalizeTitleForMatch(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().toLowerCase(Locale.ROOT);
-        s = s.replaceAll("[\\[(（【][^\\])）】]{0,18}[\\])）】]", " ");
-        s =
-                s.replaceAll(
-                        "(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b", " ");
-        s = s.replaceAll("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+", "");
-        return s;
+        String s = raw.trim();
+        // A plain Han/digit title has no case, brackets, quality tokens or separators.
+        if (TvTitleNormalizer.Chars.plainHan(s, true)) return s;
+        s = s.toLowerCase(Locale.ROOT);
+        if (TvTitleNormalizer.Chars.hasOpeningBracket(s)) {
+            s = MatchPatterns.BRACKETS.matcher(s).replaceAll(" ");
+        }
+        s = MatchPatterns.QUALITY.matcher(s).replaceAll(" ");
+        return MatchPatterns.PUNCTUATION.matcher(s).replaceAll("");
     }
 
     static int extractSeasonNumber(String title) {
         if (title == null || title.isEmpty()) return 0;
-        Matcher cn = SEASON_CN_PATTERN.matcher(title);
-        if (cn.find()) {
+        Matcher cn = title.indexOf('第') >= 0 ? SEASON_CN_PATTERN.matcher(title) : null;
+        if (cn != null && cn.find()) {
             String token = cn.group(1);
             switch (token) {
                 case "一":
@@ -942,6 +960,7 @@ final class TvCuratedHome {
 
     static int extractYearInt(String raw) {
         if (raw == null || raw.isEmpty()) return 0;
+        if (!raw.contains("19") && !raw.contains("20")) return 0;
         Matcher m = YEAR_PATTERN.matcher(raw);
         if (m.find()) {
             try {

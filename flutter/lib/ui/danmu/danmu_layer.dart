@@ -140,6 +140,7 @@ class DanmuActiveEntry {
   final int durationMs;
   final double width;
   final double velocityPxPerMs;
+  final int visibleFromMs;
   double x = 0;
   double y = 0;
 
@@ -149,11 +150,22 @@ class DanmuActiveEntry {
     required this.durationMs,
     required this.width,
     required this.velocityPxPerMs,
+    this.visibleFromMs = 0,
   });
 }
 
 /// Collision-free linear kinematics danmu lane allocator (`>= 24px` right-entry & tail-exit gap).
 class DanmuLayoutEngine {
+  DanmuLayoutEngine({this.avoidMixedOverlap=false});
+  final bool avoidMixedOverlap;
+  int _physicalRows=0;
+  bool _occupied(int row,int startMs,{bool pinned=false}){
+    if(!avoidMixedOverlap)return false;
+    final bottom=_physicalRows-1-row;
+    if(row<0||bottom<0)return true;
+    if(row<maxSupportedLanes&&(_topPinnedUntilMs[row]>startMs||(pinned&&_tailExitTimeMs[row]>startMs)))return true;
+    return bottom<maxSupportedLanes&&_bottomPinnedUntilMs[bottom]>startMs;
+  }
   static const int minRows = 2;
   static const int maxSupportedLanes = 24;
   static const double clearancePx = 24.0;
@@ -185,9 +197,60 @@ class DanmuLayoutEngine {
   double _lastTopInset = -1;
   double _lastBottomSafeInset = -1;
 
-  List<DanmuActiveEntry> get activeEntries => _active.values.toList(growable: false);
-  Iterable<DanmuActiveEntry> get activeIterable => _active.values;
-  int get activeCount => _active.length;
+  List<DanmuActiveEntry> get activeEntries => activeIterable.toList(growable: false);
+  Iterable<DanmuActiveEntry> get activeIterable => avoidMixedOverlap
+      ? _active.values.where((e) => e.visibleFromMs <= (_lastEffectiveMs ?? -1))
+      : _active.values;
+  int get activeCount => avoidMixedOverlap ? activeIterable.length : _active.length;
+  final _safeAfter = List<int>.filled(maxSupportedLanes, 0);
+  final _fresh = List<DanmuActiveEntry?>.filled(maxSupportedLanes, null);
+  double _lastArea = -1;
+
+  // No row is permanently reserved. A pin can replace a never-painted scroll
+  // during reconstruction, or wait for the centre to clear in its original life.
+  (int, int)? _windowsPin(DanmuItem pin, double width, double viewWidth,
+      int rows, int now, int alreadyPainted) {
+    if (rows < 4 || (pin.mode == 4 && _physicalRows != rows) || pin.timeMs + pinnedDurationMs - now < 1000) return null;
+    _fresh.fillRange(0, rows, null);
+    _safeAfter.fillRange(0, rows, now);
+    final room = math.max(0.0, (viewWidth - width) / 2 - clearancePx);
+    var index = 0;
+    for (final e in _active.values) {
+      if (e.item.mode == 4 || e.item.mode == 5) return null;
+      final r = e.lane;
+      final fresh = index++ >= alreadyPainted;
+      if (r >= rows) continue;
+      final clear = (e.item.timeMs + e.durationMs - room / e.velocityPxPerMs).ceil();
+      if (clear <= now) continue;
+      if (fresh && _fresh[r] == null) {
+        _fresh[r] = e;
+      } else {
+        _safeAfter[r] = math.max(_safeAfter[r], clear);
+      }
+    }
+    int lane = -1, start = pin.timeMs + pinnedDurationMs - 999;
+    for (var i = 0; i < rows; i++) {
+      final r = pin.mode == 4 ? rows - 1 - i : i;
+      if (_safeAfter[r] < start) {
+        lane = r;
+        start = _safeAfter[r];
+      }
+    }
+    if (lane < 0) return null;
+    final displaced = _fresh[lane];
+    if (displaced != null) {
+      _active.remove(displaced.item.id);
+      _recordDropped(displaced.item.id);
+      _entryClearTimeMs[lane] = double.negativeInfinity;
+      _tailExitTimeMs[lane] = double.negativeInfinity;
+      _prevVelocity[lane] = 0;
+    }
+    final bottom = pin.mode == 4;
+    final slot = bottom ? rows - 1 - lane : lane;
+    (bottom ? _bottomPinnedUntilMs : _topPinnedUntilMs)[slot] =
+        pin.timeMs + pinnedDurationMs;
+    return (slot, start);
+  }
 
   static int computeMaxRows({
     required double viewHeight,
@@ -235,11 +298,11 @@ class DanmuLayoutEngine {
     required int durationMs,
     required int maxRows,
   }) {
-    final rows = maxRows.clamp(minRows, maxSupportedLanes);
+    final rows = maxRows.clamp(avoidMixedOverlap ? 1 : minRows, maxSupportedLanes);
     final vCurr = (viewWidth + textWidth) / durationMs;
     final arriveLeftMs = startMs + (viewWidth / vCurr);
     for (var r = 0; r < rows; r++) {
-      if (startMs < _entryClearTimeMs[r]) continue;
+      if (_occupied(r,startMs) || startMs < _entryClearTimeMs[r]) continue;
       if (vCurr > _prevVelocity[r] && arriveLeftMs < _tailExitTimeMs[r]) {
         continue;
       }
@@ -252,8 +315,9 @@ class DanmuLayoutEngine {
   }
 
   int allocateTopLane(int startMs, int maxRows) {
-    final rows = maxRows.clamp(minRows, maxSupportedLanes);
+    final rows = maxRows.clamp(avoidMixedOverlap ? 1 : minRows, maxSupportedLanes);
     for (var r = 0; r < rows; r++) {
+      if (_occupied(r,startMs,pinned:true)) continue;
       if (_topPinnedUntilMs[r] < 0 || startMs >= _topPinnedUntilMs[r]) {
         _topPinnedUntilMs[r] = startMs + pinnedDurationMs;
         return r;
@@ -263,8 +327,9 @@ class DanmuLayoutEngine {
   }
 
   int allocateBottomLane(int startMs, int maxRows) {
-    final rows = maxRows.clamp(minRows, maxSupportedLanes);
+    final rows = maxRows.clamp(avoidMixedOverlap ? 1 : minRows, maxSupportedLanes);
     for (var r = 0; r < rows; r++) {
+      if (_occupied(_physicalRows-1-r,startMs,pinned:true)) continue;
       if (_bottomPinnedUntilMs[r] < 0 || startMs >= _bottomPinnedUntilMs[r]) {
         _bottomPinnedUntilMs[r] = startMs + pinnedDurationMs;
         return r;
@@ -275,7 +340,34 @@ class DanmuLayoutEngine {
 
   void purgeBlocked(DanmuBlockFilter filter) {
     if (filter.isEmpty || _active.isEmpty) return;
-    _active.removeWhere((_, entry) => filter.isBlocked(entry.item.text));
+    if (!avoidMixedOverlap) {
+      _active.removeWhere((_, entry) => filter.isBlocked(entry.item.text));
+      return;
+    }
+    final removedScrollLanes = <int>{};
+    _active.removeWhere((_, entry) {
+      if (!filter.isBlocked(entry.item.text)) return false;
+      if (entry.item.mode == 4 || entry.item.mode == 5) {
+        final until = entry.item.mode == 4 ? _bottomPinnedUntilMs : _topPinnedUntilMs;
+        until[entry.lane] = -1;
+      } else {
+        removedScrollLanes.add(entry.lane);
+      }
+      return true;
+    });
+    // Preserve the last remaining scroll's headway when a newer one is blocked.
+    for (final r in removedScrollLanes) {
+      _entryClearTimeMs[r] = _tailExitTimeMs[r] = double.negativeInfinity;
+      _prevVelocity[r] = 0;
+    }
+    for (final entry in _active.values) {
+      final r = entry.lane;
+      if (!removedScrollLanes.contains(r) || entry.item.mode == 4 || entry.item.mode == 5) continue;
+      final v = entry.velocityPxPerMs;
+      _entryClearTimeMs[r] = entry.item.timeMs + (entry.width + clearancePx) / v;
+      _tailExitTimeMs[r] = entry.item.timeMs + entry.durationMs + clearancePx / v;
+      _prevVelocity[r] = v;
+    }
   }
 
   void step({
@@ -300,7 +392,18 @@ class DanmuLayoutEngine {
       return;
     }
 
-    final maxRows = computeMaxRows(
+    final lineHeight = fontSize * lineHeightFactor;
+    final safeBottom = math.max(minBottomSafeInset, bottomSafeInset);
+    final available = math.max(0.0, viewHeight - topInset - safeBottom);
+    final selectedHeight = math.min(available, (viewHeight - topInset) * area.clamp(0.0, 1.0));
+    _physicalRows = lineHeight > 0 ? (selectedHeight / lineHeight).floor() : 0;
+    if (avoidMixedOverlap && (_physicalRows < 1 || rowCap < 1)) {
+      reset();
+      return;
+    }
+    final maxRows = avoidMixedOverlap
+        ? math.min(_physicalRows, math.min(rowCap, maxSupportedLanes))
+        : computeMaxRows(
       viewHeight: viewHeight,
       topInset: topInset,
       bottomSafeInset: bottomSafeInset,
@@ -320,7 +423,8 @@ class DanmuLayoutEngine {
         (effectiveMs < _lastEffectiveMs! - 100 ||
             effectiveMs > _lastEffectiveMs! + 3000);
 
-    if (geometryChanged || timeJumped) {
+    if (geometryChanged || timeJumped || (avoidMixedOverlap && area != _lastArea)) {
+      _lastArea = area;
       reset();
       _lastViewW = viewWidth;
       _lastViewH = viewHeight;
@@ -339,7 +443,15 @@ class DanmuLayoutEngine {
         final modeDisabled = (item.mode == 1 && !showScroll) ||
             (item.mode == 5 && !showTop) ||
             (item.mode == 4 && !showBottom);
-        if (modeDisabled || age < 0 || age > entry.value.durationMs) {
+        final waiting = avoidMixedOverlap && effectiveMs < entry.value.visibleFromMs;
+        final cancel = waiting && (entry.value.lane >= maxRows || _active.length > maxOnScreenItems);
+        if (modeDisabled || cancel || age < 0 || age > entry.value.durationMs ||
+            (avoidMixedOverlap && age == entry.value.durationMs)) {
+          if (avoidMixedOverlap && (item.mode == 4 || item.mode == 5)) {
+            final until = item.mode == 4 ? _bottomPinnedUntilMs : _topPinnedUntilMs;
+            until[entry.value.lane] = -1;
+            if (cancel) _recordDropped(item.id);
+          }
           expired.add(entry.key);
         }
       }
@@ -348,6 +460,8 @@ class DanmuLayoutEngine {
       }
     }
 
+    final alreadyPainted = _active.length;
+    var triedPin = false;
     // 2. Admit newly arriving candidates
     for (final item in candidates) {
       final age = effectiveMs - item.timeMs;
@@ -357,7 +471,7 @@ class DanmuLayoutEngine {
       if (item.mode == 4 && !showBottom) continue;
       final duration =
           (item.mode == 4 || item.mode == 5) ? pinnedDurationMs : scrollDurationMs;
-      if (age > duration) continue;
+      if (age > duration || (avoidMixedOverlap && age == duration)) continue;
       if (_active.containsKey(item.id) || _droppedIds.contains(item.id)) {
         continue;
       }
@@ -366,7 +480,9 @@ class DanmuLayoutEngine {
         continue;
       }
       final width = measureWidth(item);
-      final int lane;
+      if (avoidMixedOverlap && (!width.isFinite || width <= 0)) continue;
+      var visibleFrom = item.timeMs;
+      int lane;
       if (item.mode == 5) {
         lane = allocateTopLane(item.timeMs, maxRows);
       } else if (item.mode == 4) {
@@ -380,6 +496,15 @@ class DanmuLayoutEngine {
           maxRows: maxRows,
         );
       }
+      if (lane < 0 && avoidMixedOverlap && !triedPin &&
+          (item.mode == 4 || item.mode == 5)) {
+        triedPin = true;
+        final slot = _windowsPin(item, width, viewWidth, maxRows, effectiveMs, alreadyPainted);
+        if (slot != null) {
+          lane = slot.$1;
+          visibleFrom = slot.$2;
+        }
+      }
       if (lane < 0) {
         _recordDropped(item.id);
         continue;
@@ -390,12 +515,11 @@ class DanmuLayoutEngine {
         durationMs: duration,
         width: width,
         velocityPxPerMs: (viewWidth + width) / duration,
+        visibleFromMs: visibleFrom,
       );
     }
 
     // 3. Update draw coordinates
-    final lineHeight = fontSize * lineHeightFactor;
-    final safeBottom = math.max(minBottomSafeInset, bottomSafeInset);
     for (final entry in _active.values) {
       final age = effectiveMs - entry.item.timeMs;
       if (entry.item.mode == 5) {
@@ -403,7 +527,9 @@ class DanmuLayoutEngine {
         entry.y = topInset + entry.lane * lineHeight;
       } else if (entry.item.mode == 4) {
         entry.x = (viewWidth - entry.width) * 0.5;
-        entry.y = viewHeight - safeBottom - (entry.lane + 1) * lineHeight;
+        entry.y = avoidMixedOverlap
+            ? topInset + (_physicalRows - entry.lane - 1) * lineHeight
+            : viewHeight - safeBottom - (entry.lane + 1) * lineHeight;
       } else {
         entry.x = viewWidth - entry.velocityPxPerMs * age;
         entry.y = topInset + entry.lane * lineHeight;
@@ -414,7 +540,7 @@ class DanmuLayoutEngine {
   void _recordDropped(String id) {
     if (_droppedIds.add(id)) {
       _droppedOrder.addLast(id);
-      if (_droppedOrder.length > 512) {
+      if (_droppedOrder.length > (avoidMixedOverlap ? 4096 : 512)) {
         _droppedIds.remove(_droppedOrder.removeFirst());
       }
     }
@@ -613,7 +739,7 @@ class DanmuClockInterpolator {
 
 class _DanmuLayerState extends State<DanmuLayer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  final DanmuLayoutEngine _layoutEngine = DanmuLayoutEngine();
+  final DanmuLayoutEngine _layoutEngine = DanmuLayoutEngine(avoidMixedOverlap:!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows);
   final DanmuTextPainterPool _painterPool = DanmuTextPainterPool();
   final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
   late final DanmuClockInterpolator _clock;
@@ -807,7 +933,7 @@ class _DanmuLayerState extends State<DanmuLayer>
     final effectiveMs =
         DanmuSegmentCache.computeEffectiveMs(rawPosMs, widget.settings.timeOffsetMs);
     if (effectiveMs < 0) return const <DanmuItem>[];
-    final minTimeMs = effectiveMs - DanmuSegmentCache.maxCommentLifetimeMs;
+    final minTimeMs = effectiveMs - DanmuSegmentCache.visibleLifetimeMs;
     var lo = 0;
     var hi = widget.items.length;
     while (lo < hi) {

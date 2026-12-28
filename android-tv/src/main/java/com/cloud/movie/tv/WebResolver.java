@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
@@ -147,7 +146,7 @@ public final class WebResolver {
         callback = listener;
         WebView created = null;
         try {
-            created = new WebView(activity);
+            created = TvWebViewCompat.create(activity);
             WebSettings settings = created.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -197,20 +196,20 @@ public final class WebResolver {
                             : (Build.VERSION.SDK_INT >= 21
                                     ? new Api21Client()
                                     : new LegacyClient()));
+            created.loadUrl(address, headers);
         } catch (Throwable unavailable) {
-            AppLog.w("WebResolver", "System WebView unavailable", unavailable);
-            if (created != null) {
-                try {
-                    created.destroy();
-                } catch (Throwable ignored) {
-                }
-                created = null;
-            }
+            AppLog.w("WebResolver", "System WebView unavailable: "
+                    + unavailable.getClass().getSimpleName(), null);
+            TvWebViewCompat.destroy(created);
+            created = null;
         }
         view = created;
         if (view == null) {
-            stopped = true;
-            main.post(() -> callback.failed("当前系统缺少 WebView 组件，无法网页嗅探此播放地址。"));
+            main.post(() -> {
+                if (stopped) return;
+                stop();
+                callback.failed("系统 WebView 无法打开网页，请切换线路或更新系统 WebView。");
+            });
             return;
         }
         main.postDelayed(
@@ -220,7 +219,6 @@ public final class WebResolver {
                     }
                 },
                 30000);
-        view.loadUrl(address, headers);
     }
 
     public WebView view() {
@@ -343,18 +341,22 @@ public final class WebResolver {
         main.postDelayed(
                 () -> {
                     if (!stopped && view != null) {
-                        view.evaluateJavascript(js, null);
+                        try {
+                            view.evaluateJavascript(js, null);
+                        } catch (Throwable unavailable) {
+                            failWebView();
+                        }
                     }
                 },
                 600L);
     }
 
     void scan() {
-        if (stopped || view == null) return;
-        if (Build.VERSION.SDK_INT >= 19) {
+        if (stopped || view == null || Build.VERSION.SDK_INT < 19) return;
+        try {
             view.evaluateJavascript(
-                    "(function(){var u=[];"
-                            + "document.querySelectorAll('video,audio,source').forEach(function(v){var s=v.currentSrc||v.src;if(s)u.push(s);});"
+                    "(function(){var u=[],vs=document.querySelectorAll('video,audio,source');"
+                            + "for(var i=0;i<vs.length;i++){var v=vs[i],s=v.currentSrc||v.src;if(s)u.push(s);}"
                             + "return JSON.stringify(u);})()",
                     value -> {
                         if (stopped || view == null) return;
@@ -373,7 +375,15 @@ public final class WebResolver {
                         }
                         main.postDelayed(this::scan, 1500);
                     });
+        } catch (Throwable unavailable) {
+            failWebView();
         }
+    }
+
+    private void failWebView() {
+        if (stopped) return;
+        stop();
+        callback.failed("网页播放组件不可用，请重试或切换线路。");
     }
 
     void found(String url, Map<String, String> captured) {
@@ -386,9 +396,14 @@ public final class WebResolver {
                     headers.remove("host");
                     headers.remove("Range");
                     headers.remove("range");
-                    headers.put("User-Agent", view.getSettings().getUserAgentString());
-                    if (!headers.containsKey("Referer") && !headers.containsKey("referer"))
-                        headers.put("Referer", view.getUrl() == null ? origin : view.getUrl());
+                    try {
+                        headers.put("User-Agent", view.getSettings().getUserAgentString());
+                        if (!headers.containsKey("Referer") && !headers.containsKey("referer"))
+                            headers.put("Referer", view.getUrl() == null ? origin : view.getUrl());
+                    } catch (Throwable unavailable) {
+                        failWebView();
+                        return;
+                    }
                     try {
                         String cookie = CookieManager.getInstance().getCookie(url);
                         if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
@@ -403,10 +418,6 @@ public final class WebResolver {
         if (stopped) return;
         stopped = true;
         main.removeCallbacksAndMessages(null);
-        if (view == null) return;
-        view.stopLoading();
-        view.loadUrl("about:blank");
-        if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
-        view.destroy();
+        TvWebViewCompat.destroy(view);
     }
 }

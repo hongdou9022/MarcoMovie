@@ -1,0 +1,357 @@
+// Android-free adapters for the real More menu builders and their action indices.
+class TextView {
+    String label;
+    void setText(String text) { label=text; }
+}
+class Player { int position; void seekTo(int n) {} void start() {} }
+class TvSeries {
+    final MainActivity a;
+    TvSeries(MainActivity a) { this.a=a; }
+    Object followed(Cms.Video v) { return a.following ? v : null; }
+}
+class Dialog {
+    interface Keys { boolean key(Dialog d,int code,KeyEvent event); }
+    Keys keys;
+    void setOnKeyListener(Keys listener) { keys=listener; }
+    boolean showing=true;
+    boolean isShowing() { return showing; }
+    void dismiss() { showing=false; }
+}
+class KeyEvent {
+    static final int KEYCODE_BACK=4, ACTION_UP=1;
+    int getAction(){ return ACTION_UP; }
+}
+
+class PlaybackControls {
+    final MainActivity a;
+    Cms.Site site;
+    Cms.Video video;
+    Cms.Episode resolved;
+    final TvScopedFavorite.Selection favoriteSelection = new TvScopedFavorite.Selection();
+    Dialog activeDialog;
+    int focus, pendingResumeMs, restarts, edits;
+    List<TvPlayerMoreSheet.Item> items;
+    List<PlayerBubble.Row> rows;
+    PlayerBubble.IntAction dispatch;
+    PlaybackControls(MainActivity host, boolean tv, int count) {
+        a=host;
+        a.tv=tv;
+        a.playbackControls=this;
+        site=a.site;
+        video=a.video;
+        resolved=a.activeEpisode;
+        for(int i=0;i<count;i++) a.activeLine.episodes.add(new Cms.Episode());
+    }
+    boolean step(int n) { throw new AssertionError("unexpected step"); }
+    void message(String text,Runnable action) { throw new AssertionError(); }
+    void chooseCastDevice() { throw new AssertionError(); }
+    void editSeries() { edits++; }
+    void recordUserSeek(int n) { throw new AssertionError(); }
+    void reload(boolean reset) { restarts++; }
+    void showAppleTvMoreSheet(String title,String sub,List<TvPlayerMoreSheet.Section> sections,int target) {
+        int[] loc=TvPlayerMoreSheet.findInitialTabAndItem(sections,target);
+        TvFavoriteLockProbe.check(loc[0]==0 && sections.get(0).title.equals("剧集与时间"),"episode tab");
+        items=sections.get(0).items;
+        focus=loc[1];
+        activeDialog=new Dialog();
+        TvPlayerMoreSheet.keys(activeDialog);
+    }
+    void showStructuredBubble(String title,String status,List<PlayerBubble.Row> all,int index,
+                              PlayerBubble.IntAction choose,String message,boolean heading,Runnable back) {
+        activeDialog=new Dialog();
+        focus=index;
+        dispatch=choose;
+        rows=new ArrayList<>(all);
+    }
+    void updateStructuredBubble(Dialog dialog,String title,String status,List<PlayerBubble.Row> all,
+                                PlayerBubble.IntAction choose) {
+        TvFavoriteLockProbe.check(dialog==activeDialog && dialog.showing,"stale bubble");
+        for (int i=0;i<rows.size();i++) {
+            TvFavoriteLockProbe.check(rows.get(i).key.equals(all.get(i).key),"bubble changed focus key");
+        }
+        rows=all;
+        dispatch=choose;
+    }
+    void more(int initialFocusActionIndex) {
+        boolean offerCast=!a.isTvDevice() && !a.privateMode && !a.isCast();
+        // MENU
+    String label(int index) {
+        if(a.tv) return items.get(index).title;
+        for(PlayerBubble.Row r:rows) if(!r.header && r.actionIndex==index) return r.label;
+        throw new AssertionError("missing index "+index);
+    }
+    void click(int index) {
+        focus=index;
+        if(a.tv) TvPlayerMoreSheet.click(items.get(index),activeDialog);
+        else {
+            for(PlayerBubble.Row r:rows)
+                if(!r.header && r.actionIndex==index && r.dismissOnClick) activeDialog.dismiss();
+            dispatch.accept(index);
+        }
+    }
+}
+
+class TvPlayerFavoriteProbe extends TvFavoriteLockProbe {
+    static void menu(int wire,boolean tv,int count) throws Exception {
+        MainActivity a=new MainActivity(wire);
+        PlaybackControls c=new PlaybackControls(a,tv,count);
+        int start=tv ? 0 : 1; // compact menu also offers casting
+        int index=start+(count>1 ? 2 : 1);
+        synchronized(a.raw) {
+            c.more(0);
+            check(c.focus==0 && c.label(start).startsWith(count>1 ? "上一集":"加入追剧"),"initial focus");
+            check(c.label(index-1).equals("加入追剧") && c.label(index+1).startsWith("从头重播"),"neighbors");
+            check(c.label(index).equals(TvPlayerFavorite.LOADING),"deferred status");
+            c.click(index);
+            check(c.activeDialog.isShowing() && a.commits==0 && a.uiLists==0,"no blind press or UI read");
+            check(a.messages.size()==1 && a.messages.get(0).contains("正在读取"),"loading feedback");
+            a.messages.clear();
+        }
+        drain(a);
+        check(c.focus==index && c.label(index).equals("加入收藏"),"loaded without moving focus");
+        synchronized(a.raw) {
+            for(int i=0;i<7;i++) c.click(index);
+            check(!c.activeDialog.isShowing() && a.messages.isEmpty(),"close once without optimistic success");
+            c.more(index);
+            check(c.focus==index && c.label(index).equals(TvPlayerFavorite.LOADING),"return focus");
+        }
+        drain(a);
+        check(a.commits==1 && a.has("tap") && !a.event("tap").getBoolean("remove"),"one add");
+        check(a.messages.equals(Arrays.asList("已加入收藏")) && c.label(index).equals("取消收藏"),"reopen");
+        if(tv) check(c.items.get(index).subtitle.equals("保留观看进度"),"remove explanation");
+        a.fail=true;
+        c.click(index);
+        drain(a);
+        check(a.has("tap") && a.pushes==1 && a.messages.get(1).contains("未能保存"),"failed remove");
+        a.fail=false;
+        c.more(index);
+        drain(a);
+        check(c.label(index).equals("取消收藏"),"rollback re-read");
+        c.click(index);
+        drain(a);
+        check(!a.has("tap") && a.event("tap").getBoolean("remove") && a.pushes==2
+                && a.messages.get(2).equals("已取消收藏"),"remove");
+        a.following=true;
+        c.more(index-1);
+        drain(a);
+        check(c.label(index).equals("加入收藏") && c.label(c.focus).equals("管理追剧"),"follow independent");
+        c.click(c.focus);
+        c.more(index+1);
+        c.click(c.focus);
+        drain(a);
+        check(c.edits==1 && c.restarts==1 && a.uiLists==0 && a.pushes==2,"adjacent actions");
+    }
+
+    static void invalidatePlayer(MainActivity a,int n) {
+        switch(n) {
+            case 14: a.playbackSessionId++; break;
+            case 15: a.activeLine=new Cms.Line(); break;
+            case 16: a.activeEpisode=new Cms.Episode(); break;
+            case 17: a.playbackResolveSerial++; break;
+            case 18: a.playbackControls=null; break;
+            case 19: a.available=false; break;
+            case 20: a.miniMode=true; break;
+            default: invalidate(a,n);
+        }
+    }
+
+    static void stalePlayer(int wire) throws Exception {
+        for(int n=0;n<=20;n++) for(int stage=0;stage<3;stage++) {
+            MainActivity a=new MainActivity(wire);
+            PlaybackControls c=new PlaybackControls(a,true,1);
+            c.more(0);
+            if(stage==0) {
+                invalidatePlayer(a,n);
+                drain(a);
+                check(c.label(1).equals("收藏暂不可用") && c.items.get(1).subtitle.contains("重新打开"),
+                        "stale menu must not keep loading or display a previous result "+n);
+            } else {
+                drain(a);
+                synchronized(a.raw) {
+                    c.click(1);
+                    if(stage==1) invalidatePlayer(a,n);
+                }
+                WatchHistory.STORAGE_EXECUTOR.submit(()->{}).get();
+                ViewingLibrary.IO.submit(()->{}).get();
+                if(stage==2) invalidatePlayer(a,n);
+                drain(a);
+            }
+            check(a.has("tap")== (stage==2) && a.commits==(stage==2?1:0),"ownership "+n+"/"+stage);
+            check(a.uiLists==0 && a.messages.isEmpty() && a.pushes==0,"late callbacks "+n+"/"+stage);
+        }
+    }
+
+    static void unavailable() throws Exception {
+        for(int n=0;n<12;n++) {
+            MainActivity a=new MainActivity(1);
+            PlaybackControls c=new PlaybackControls(a,true,1);
+            switch(n) {
+                case 0: a.privateMode=true; break;
+                case 1: a.site.key="live"; break;
+                case 2: a.site.key="cast"; a.site.api=""; break;
+                case 3: a.site.key="download"; a.site.api=""; break;
+                case 4: a.video.id=" "; break;
+                case 5: a.video.title=null; break;
+                case 6: a.station.epoch++; break;
+                case 7: a.config.sites.clear(); break;
+                case 8: a.available=false; break;
+                case 9: a.current.player=false; break;
+                case 10: a.site.key="ct_legacy"; break;
+                case 11: a.site.api=""; break;
+            }
+            c.more(0);
+            for(TvPlayerMoreSheet.Item item:c.items) check(!item.title.contains("收藏"),"ineligible "+n);
+        }
+    }
+
+    static void slowSync(int wire) throws Exception {
+        MainActivity a=new MainActivity(wire);
+        PlaybackControls c=new PlaybackControls(a,true,1);
+        CountDownLatch started=new CountDownLatch(1),release=new CountDownLatch(1);
+        Future<?> sync=ViewingLibrary.IO.submit(()->{started.countDown();await(release);});
+        await(started);
+        try {
+            c.more(0);
+            c.focus=1;
+            TextView[] row=TvPlayerMoreSheet.labels(c.items.get(c.focus));
+            ViewingLibrary.READS.submit(()->{}).get(3,TimeUnit.SECONDS);
+            a.ui.drain();
+            check(c.focus==1 && "加入收藏".equals(row[0].label) && "保存到我的收藏".equals(row[1].label)
+                    && a.uiLists==0,"local status while sync blocked");
+            check(TvPlayerMoreSheet.labels(c.items.get(1))[0].label.equals(row[0].label),"return from adjacent tab");
+            Dialog d=c.activeDialog;
+            check(d.keys.key(d,KeyEvent.KEYCODE_BACK,new KeyEvent()) && !d.showing && a.current.player,"Back");
+            c.more(1);
+            ViewingLibrary.READS.submit(()->{}).get(3,TimeUnit.SECONDS);
+            a.ui.drain();
+            c.click(1);
+            c.more(1);
+            ViewingLibrary.READS.submit(()->{}).get(3,TimeUnit.SECONDS);
+            a.ui.drain();
+            check(c.label(1).equals(TvPlayerFavorite.LOADING) && !sync.isDone() && a.commits==0,
+                    "second menu waits for receipt, UI remains responsive");
+        } finally { release.countDown(); }
+        sync.get();
+        drain(a);
+        check(c.focus==1 && c.label(1).contains("取消收藏") && a.commits==1,"queued status");
+    }
+
+    static void projection(int wire) throws Exception {
+        MainActivity a=new MainActivity(wire);
+        PlaybackControls c=new PlaybackControls(a,true,8);
+        CountDownLatch locked=new CountDownLatch(1),release=new CountDownLatch(1);
+        Future<?> writer=ViewingLibrary.IO.submit(()->{
+            synchronized(a.raw) {
+                locked.countDown();
+                await(release);
+                a.disk.put(Prefs.FAVORITES,Favorites.toggle("[]",a.site.key,a.video));
+            }
+        });
+        await(locked);
+        try {
+            c.more(0);
+            c.click(2);
+            check(!writer.isDone() && c.activeDialog.showing && a.uiLists==0 && a.commits==0,
+                    "menu and confirm responsive with projection lock held");
+        } finally { release.countDown(); }
+        writer.get();
+        drain(a);
+        check(c.focus==2 && c.label(2).equals("取消收藏") && a.commits==0,"projection visible after unlock");
+    }
+
+    static void changedSinceOpen() throws Exception {
+        MainActivity a=new MainActivity(1);
+        PlaybackControls c=new PlaybackControls(a,true,1);
+        c.more(0);
+        drain(a);
+        a.disk.put(Prefs.FAVORITES,Favorites.toggle("[]",a.site.key,a.video));
+        c.click(1);
+        drain(a);
+        check(a.has("tap") && a.commits==0 && a.messages.get(0).contains("已变化"),"Add never removes");
+        c.more(0);
+        drain(a);
+        a.disk.put(Prefs.FAVORITES,"[]");
+        c.click(1);
+        drain(a);
+        check(!a.has("tap") && a.commits==0 && a.messages.size()==2,"Remove never adds");
+        c.more(0);
+        List<TvPlayerMoreSheet.Item> old=c.items;
+        c.activeDialog.dismiss();
+        c.more(0);
+        drain(a);
+        old.get(1).onClick.run();
+        drain(a);
+        check(old.get(1).title.equals(TvPlayerFavorite.LOADING) && c.activeDialog.showing && a.commits==0,
+                "back and immediate reopen ignore stale lookup and click");
+    }
+
+    static void seasons() throws Exception {
+        new File("library-"+OWNER+".db").createNewFile();
+        MainActivity a=new MainActivity(2);
+        PlaybackControls c=new PlaybackControls(a,true,8);
+        SQLiteDatabase db=SQLiteDatabase.instance;
+        for(String id:new String[]{"s1","s2"}) {
+            db.rows.add(new JSONObject().put("sourceId",id).put("lineId","line").put("vodId","tap")
+                    .put("mediaId",id).put("_rev",1).put("scope",new JSONObject().put("kind","absolute")));
+            db.owners.put(id,new JSONObject().put("mediaId",id).put("title",id).put("_rev",1));
+        }
+        c.more(0);
+        drain(a);
+        check(c.label(2).contains("选择分季"),"season action");
+        c.click(2);
+        c.more(0);
+        c.activeDialog.dismiss();
+        c.activeDialog=null;
+        drain(a);
+        check(TvWebsiteDialog.shows==0,"late chooser cannot reopen after leaving a newer menu");
+        c.more(0);
+        drain(a);
+        for(int i:new int[]{0,1,0}) {
+            c.click(2);
+            drain(a);
+            check(TvWebsiteDialog.labels.length==2,"season count");
+            TvWebsiteDialog.click(i);
+            drain(a);
+            c.more(0);
+            drain(a);
+            check(c.label(2).equals("管理分季收藏"),"aggregate state");
+        }
+        String list=(String)a.disk.get(Prefs.FAVORITES);
+        check(Favorites.read(list).size()==1 && Favorites.contains(list,"ct@"+OWNER+"@ct_library-only","s2")
+                && a.messages.get(2).equals("已取消收藏") && !a.has("tap"),"specific season feedback");
+        c.click(2);
+        drain(a);
+        a.activeEpisode=new Cms.Episode();
+        TvWebsiteDialog.click(1);
+        drain(a);
+        check(a.commits==3 && a.pushes==3,"stale season choice");
+        db.rows.get(0).put("status","disputed");
+        a.disk.put(SETTING+"excluded.s2",true);
+        c.more(0);
+        drain(a);
+        check(c.label(2).equals("收藏暂不可用"),"no blind whole-video fallback");
+        c.click(2);
+        drain(a);
+        check(a.commits==3 && a.uiLists==0,"excluded");
+    }
+
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        try {
+            for(int wire:new int[]{1,2}) {
+                for(boolean tv:new boolean[]{true,false}) for(int count:new int[]{1,8}) menu(wire,tv,count);
+                slowSync(wire);
+                projection(wire);
+                stalePlayer(wire);
+            }
+            unavailable();
+            changedSinceOpen();
+            seasons();
+            System.out.println("PASS TV player favorites "+checks+" checks");
+        } finally {
+            ViewingLibrary.READS.shutdownNow();
+            ViewingLibrary.IO.shutdownNow();
+            WatchHistory.STORAGE_EXECUTOR.shutdownNow();
+        }
+    }
+}

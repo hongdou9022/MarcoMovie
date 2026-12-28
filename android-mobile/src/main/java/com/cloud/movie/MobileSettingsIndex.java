@@ -195,7 +195,7 @@ final class MobileSettingsIndex {
                 "弹幕样式与屏蔽设置",
                 "弹幕 屏蔽词 样式 行数 字体 字体样式 粗细 字重 颜色 配色 渐变 区域 透明度 不透明度 滚动 速度 高级");
         add(SUB_SUBTITLE, "ms-danmaku-src", "字幕与弹幕", "弹幕源管理与测速", "弹弹play dandan logvar 测速 弹幕源");
-        add(SUB_SERVICES, "ms-netdisk", "媒体库与刮削", "我的云盘", "夸克 阿里 百度 uc 115 123 139 189 迅雷 PikPak 网盘 扫码 账号 授权 云盘 网站 同步 凭证");
+        add(SUB_SERVICES, "ms-netdisk", "媒体库与刮削", "网盘配置", "我的云盘 夸克 阿里 百度 uc 115 123 139 189 迅雷 PikPak 网盘 扫码 账号 授权 云盘 网站 同步 凭证");
         add(
                 SUB_SERVICES,
                 "ms-media-badges",

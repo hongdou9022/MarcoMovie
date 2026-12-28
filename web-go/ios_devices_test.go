@@ -18,7 +18,7 @@ func TestIOSMemberDeviceSettingsAndSchedule(t *testing.T) {
 	accountExpect(t, accountTestCall(h, "PATCH", media, M{"revision": 0, "tmdb": M{"mode": "enabled", "apiKey": key}}, ah, admin.cookies...), 200)
 	accountExpect(t, accountTestCall(h, "PATCH", drives, M{"revision": 0, "drives": M{"quark": cookie}}, mh, member.cookies...), 200)
 	for _, path := range []string{media + "/device", drives + "/device", schedule} {
-		accountExpect(t, accountTestCall(h, "GET", path, nil, accountBearer(str(win["accessToken"]))), 403)
+		accountExpect(t, accountTestCall(h, "GET", path, nil, accountBearer(str(win["accessToken"]))), 200)
 		accountExpect(t, accountTestCall(h, "GET", path, nil, nil, member.cookies...), 403)
 	}
 	for _, login := range []M{phone, pad, other} {

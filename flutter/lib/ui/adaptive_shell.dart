@@ -53,6 +53,14 @@ import 'windows/windows_nav_rail.dart';
 import 'windows/windows_source_health_panel.dart';
 import 'windows/windows_tmdb_settings_card.dart';
 import 'windows/windows_cloudtv_card.dart';
+import 'windows/windows_records.dart';
+import '../core/cloudtv_windows.dart';
+import '../core/windows_live.dart';
+import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
+import 'windows/windows_search_stats.dart';
+import 'windows/windows_drive_browser.dart';
+import 'windows/windows_title_suggestions.dart';
+import 'windows/windows_programs.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';
 import '../core/work_aggregation.dart';
@@ -827,6 +835,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   LiveChannel? _windowsLiveChannel;
   int _windowsLiveLine = 0;
   int _windowsLiveRevision = 0;
+  String? _windowsGuideId;
+  DateTime? _windowsGuideAt;
+  WindowsGuide? _windowsGuide;
   String _windowsSettings = '背景与外观';
   CmsConfig? _config;
   CmsSite? _activeSite;
@@ -881,6 +892,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   final Map<String, String> _searchNotices = {};
   final Map<String, CmsSite> _searchVerificationSites = {};
   String _searchKeyword = '';
+  bool _windowsExactSearch = false;
   String _searchSiteFilterKey = '';
   bool _searchPerformed = false;
   bool _searching = false;
@@ -1395,6 +1407,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   List<LiveSource> get _visibleLives {
     final cfg = _config;
     if (cfg == null) return const [];
+    final aggregate = widget.storage.windowsCatalog?.aggregate;
+    if (aggregate != null) return [aggregate, ...cfg.publicSupportedLives];
     return _privateSessionUnlocked
         ? cfg.privateSupportedLives
         : cfg.publicSupportedLives;
@@ -1445,6 +1459,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             widget.storage.glassBlurStrength <= 0.02;
     GlassworkBackdrop.intensity.value = widget.storage.glassBlurStrength;
     widget.storage.watchHistoryRevision.addListener(_onWatchHistoryRevision);
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
+      widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
+      widget.storage.windowsMountsChanged.addListener(_onWindowsMountsChanged);
+      widget.storage.windowsFavoritesChanged.addListener(_onWindowsMountsChanged);
+    }
     widget.storage.historyCorruptionNotifier.addListener(_onHistoryCorruption);
     widget.storage.subscriptionsCorruptionNotifier.addListener(
       _onSubscriptionsCorruption,
@@ -1464,6 +1484,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _onCredentialMigrationFailure();
     }
     _reloadSavedConfig();
+    if (widget.storage.windowsCatalog != null) {
+      unawaited(_refreshWindowsAccount());
+    }
     IosLiquidGlassBridge.available.addListener(_onRootChromeDependencyChanged);
     IosLiquidGlassBridge.sceneActiveNotifier.addListener(
       _onSceneActivationChanged,
@@ -2358,7 +2381,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   Future<void> _deleteWindowsHistoryEntryWithUndo(
     WatchHistoryEntry entry,
   ) async {
-    await widget.storage.removeWatchHistoryItem(entry.site, entry.id);
+    final library = widget.storage.windowsLibrary;
+    if (library != null && library.owns(entry.site)) {
+      await library.remove(entry.key, entry: entry);
+    } else {
+      await widget.storage.removeWatchHistoryItem(entry.site, entry.id);
+    }
     if (!mounted) return;
     _cachedWatchHistory = widget.storage.getWatchHistory();
     setState(() {});
@@ -2668,6 +2696,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   void _openSyncedMediaEntry({
     WatchHistoryEntry? history,
+    String? windowsMedia,
     bool fromLibrary = false,
     required String siteKey,
     required String videoId,
@@ -2713,10 +2742,21 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _openVideoDetail(
         matched,
         video,
+        windowsMedia: windowsMedia ?? (history == null ? null : widget.storage.windowsLibrary?.cardMedia(history)),
         sourceContext: sourceContext,
         sourceRadius: sourceRadius,
         sourceCardId: sourceCardId,
       );
+      return;
+    }
+    if (widget.storage.windowsCatalog!=null){
+      if(pool.isEmpty){
+        _showAppleNotice('网站暂无点播线路','记录已保留，请在账号与设备中刷新网站订阅。');
+      }else{
+        _searchController.text=title;
+        _windowsNavigate('search');
+        _runGlobalSearch(title);
+      }
       return;
     }
     final availablePool = pool.where((s) => s.supported).toList();
@@ -2931,9 +2971,30 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       unawaited(widget.storage.flushPendingHistory());
       widget.storage.scheduleAutoWebdavSync(immediate: true);
     } else if (state == AppLifecycleState.resumed) {
+      if(widget.storage.windowsCatalog!=null)unawaited(_refreshWindowsAccount(recordsOnly:true));
       unawaited(CatPawHost.instance.onAppResumed());
       unawaited(CmsClient.onAppResumed());
     }
+  }
+
+  void _onWindowsMountsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onWindowsDrivesChanged() {
+    if (!mounted) return;
+    widget.client.clearDetailCache();
+    if (widget.storage.windowsCatalog != null && (_searchPerformed || _searching)) {
+      _resetGlobalSearch();
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _onWindowsAccountChanged() {
+    if (!mounted) return;
+    _privateSessionUnlocked = false;
+    _reloadSavedConfig(bypassHomeSnapshot: true);
   }
 
   void _onWatchHistoryRevision() {
@@ -2950,6 +3011,16 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     super.didUpdateWidget(oldWidget);
     if (widget.storage != oldWidget.storage) {
       oldWidget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
+      if (Platform.isWindows) {
+        oldWidget.storage.windowsMountsChanged.removeListener(_onWindowsMountsChanged);
+        oldWidget.storage.windowsFavoritesChanged.removeListener(_onWindowsMountsChanged);
+        widget.storage.windowsMountsChanged.addListener(_onWindowsMountsChanged);
+        widget.storage.windowsFavoritesChanged.addListener(_onWindowsMountsChanged);
+        oldWidget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
+        widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
+        oldWidget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
+        widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
+      }
       oldWidget.storage.historyCorruptionNotifier.removeListener(_onHistoryCorruption);
       oldWidget.storage.subscriptionsCorruptionNotifier.removeListener(
         _onSubscriptionsCorruption,
@@ -3012,6 +3083,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     );
     widget.storage.historyCorruptionNotifier.removeListener(_onHistoryCorruption);
     widget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
+      widget.storage.windowsMountsChanged.removeListener(_onWindowsMountsChanged);
+      widget.storage.windowsFavoritesChanged.removeListener(_onWindowsMountsChanged);
+      widget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
+    }
     unawaited(_flushPendingHistoryForCloseOrDispose());
     widget.storage.cancelPendingAutoSync();
     if (_windowListenerAttached) {
@@ -3103,9 +3180,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     _searchPerformed = false;
     _searching = false;
     _windowsLiveChannel = null;
+    _windowsGuideId = null;
+    _windowsGuide = null;
+    _windowsGuideAt = null;
     final saved = widget.storage.loadSavedConfig();
     _config = saved;
-    if (saved != null && saved.sites.isNotEmpty) {
+    if (widget.storage.windowsCatalog == null && saved != null && saved.sites.isNotEmpty) {
       final visibleSites = saved.sites
           .where((s) => _privateSessionUnlocked || !s.isEffectivelyPrivate)
           .toList(growable: false);
@@ -3172,7 +3252,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     }
     final lives = _visibleLives;
     if (lives.isNotEmpty) {
-      _loadLivePlaylist(0);
+      final last=widget.storage.windowsLastSource;
+      _loadLivePlaylist(last.isEmpty?0:math.max(0,lives.indexWhere((s)=>s.subscriptionId==last)));
     } else {
       _liveGroups = const [];
       _liveLoading = false;
@@ -4048,7 +4129,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final trimmed = keyword.trim();
     if (trimmed.isEmpty || _config == null) return;
     final epoch = ++_searchEpoch;
+    final profile = widget.storage.windowsCatalog;
     await _searchSubscription?.cancel();
+    if (profile != null) {
+      await profile.routes.refresh();
+      if (!mounted || epoch != _searchEpoch || widget.storage.windowsCatalog != profile) return;
+    }
     _searchSubscription = null;
     await widget.storage.addSearchKeyword(
       trimmed,
@@ -4074,7 +4160,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _searchPerformed = true;
     });
     _notifySearchUi();
-    _searchSubscription = widget.client
+    Stream<(CmsSite,List<CmsVideo>)> start() => widget.client
         .searchAcrossSites(
           orderedSites,
           trimmed,
@@ -4089,8 +4175,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             });
             _notifySearchUi();
           },
-        )
-        .listen(
+        );
+    final catalog = profile?.config;
+    final scope = profile == null ? null : WindowsSearchScope(
+        () => mounted && epoch == _searchEpoch && widget.storage.windowsCatalog == profile &&
+            identical(catalog, profile.config),
+        exact: _windowsExactSearch);
+    _searchSubscription = (scope == null ? start() : scope.run(start)).listen(
           (batch) {
             if (!mounted || epoch != _searchEpoch) return;
             final (site, videos) = batch;
@@ -4221,40 +4312,76 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final epoch = ++_liveEpoch;
     final source = lives[sourceIndex];
     final standalone = widget.storage.findStandaloneLiveSourceForLive(source);
-    final autoCat = standalone?.autoCategorize ?? widget.storage.liveAutoCategorize;
+    final autoCat =
+        standalone?.autoCategorize ?? widget.storage.liveAutoCategorize;
     final logoTemplate = standalone?.logoTemplate ?? '';
 
-    final cached = !forceRefresh ? widget.storage.loadLiveSnapshot(source) : null;
-    if (cached != null && cached.isNotEmpty) {
+    final managed = Platform.isWindows && WindowsLive.managed(source);
+    final catalog = widget.storage.windowsCatalog;
+    bool currentSource() => !managed || widget.storage.windowsCatalog?.ownsLive(source) == true;
+    if (!currentSource()) return;
+    final aggregate = source == catalog?.aggregate;
+    final cached = managed || !forceRefresh
+        ? widget.storage.loadLiveSnapshot(source)
+        : null;
+    final lastChannel =
+        managed ? widget.storage.windowsLastChannel(source.subscriptionId) : '';
+    int preferredGroup(List<LiveGroup> groups) {
+      if (lastChannel.isEmpty) return 0;
+      return math.max(
+          0,
+          groups.indexWhere((g) => g.channels
+              .any((c) => jsonEncode([c.group, c.name]) == lastChannel)));
+    }
+
+    final keepPlaying = managed &&
+        forceRefresh &&
+        _selectedLiveSource == sourceIndex &&
+        _windowsLiveChannel != null;
+    if (keepPlaying) {
+      setState(() {
+        _liveLoading = true;
+        _liveError = null;
+      });
+    } else if (cached != null && cached.isNotEmpty) {
+      setState(() {
+        _selectedLiveSource = sourceIndex;
+        _windowsLiveChannel = null;
+        _selectedLiveGroup = preferredGroup(cached);
+        _liveGroups = cached;
+        _liveLoading = managed;
+        _liveError = null;
+      });
+      if (!managed) {
+        if (autoProbeAfterLoad) unawaited(_probeCurrentLiveGroups());
+        return;
+      }
+    } else {
       setState(() {
         _selectedLiveSource = sourceIndex;
         _windowsLiveChannel = null;
         _selectedLiveGroup = 0;
-        _liveGroups = cached;
-        _liveLoading = false;
+        _liveGroups = const [];
+        _liveLoading = true;
         _liveError = null;
       });
-      if (autoProbeAfterLoad) {
-        unawaited(_probeCurrentLiveGroups());
-      }
-      return;
     }
-
-    setState(() {
-      _selectedLiveSource = sourceIndex;
-      _windowsLiveChannel = null;
-      _selectedLiveGroup = 0;
-      _liveGroups = const [];
-      _liveLoading = true;
-      _liveError = null;
-    });
     try {
+      var partial = false;
       final rawGroups = await widget.client.runSourceOperation(
-        () => widget.client.fetchLiveGroups(source),
+        () async {
+          if (!aggregate) return widget.client.fetchLiveGroups(source);
+          final result = await WindowsLive.combine(
+              catalog!.config.publicSupportedLives,
+              widget.client.fetchLiveGroups);
+          partial = result.partial;
+          return result.groups;
+        },
         cancellation: abort,
       );
       if (!mounted ||
           epoch != _liveEpoch ||
+          !currentSource() ||
           _selectedLiveSource != sourceIndex) {
         return;
       }
@@ -4263,8 +4390,30 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         autoCategorize: autoCat,
         logoTemplate: logoTemplate,
       );
-      unawaited(widget.storage.saveLiveSnapshot(source, organized));
+      if (managed && organized.every((g) => g.channels.isEmpty))
+        throw const FormatException('直播列表不完整');
+      if (!partial)
+        unawaited(widget.storage.saveLiveSnapshot(source, organized));
       setState(() {
+        if (managed) {
+          _selectedLiveGroup = preferredGroup(organized);
+          final playing = _windowsLiveChannel;
+          if (playing != null) {
+            final replacement = organized
+                .expand((g) => g.channels)
+                .where(
+                    (c) => c.name == playing.name && c.group == playing.group)
+                .firstOrNull;
+            _windowsLiveChannel = replacement;
+            if (replacement != null) {
+              _windowsLiveLine = math.min(
+                  _windowsLiveLine, math.max(0, replacement.urls.length - 1));
+              if (jsonEncode(playing.toJson()) !=
+                  jsonEncode(replacement.toJson())) _windowsLiveRevision++;
+            }
+          }
+        }
+        if (partial) _liveError = '部分来源未加载，已保留上次完整缓存';
         _liveGroups = organized;
         _liveLoading = false;
       });
@@ -4275,17 +4424,20 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       if (!mounted ||
           abort.isCompleted ||
           epoch != _liveEpoch ||
+          !currentSource() ||
           _selectedLiveSource != sourceIndex) {
         return;
       }
       setState(() {
-        _liveGroups = const [];
+        if (!keepPlaying)
+          _liveGroups = managed && cached != null ? cached : const [];
         _liveLoading = false;
-        _liveError = _formatLiveError(source.name, e);
+        _liveError = managed && (keepPlaying || cached != null)
+            ? '更新未完成，正在使用上次列表'
+            : _formatLiveError(source.name, e);
       });
     }
   }
-
   Future<void> _probeCurrentLiveGroups() async {
     final lives = _visibleLives;
     if (_liveGroups.isEmpty ||
@@ -4331,7 +4483,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         },
       );
       if (!mounted || epoch != _liveEpoch) return;
-      unawaited(widget.storage.saveLiveSnapshot(source, probed));
+      // Probing must never extend the lifetime of a stale or partial directory.
+      if (!Platform.isWindows || !WindowsLive.managed(source)) {
+        unawaited(widget.storage.saveLiveSnapshot(source, probed));
+      }
       setState(() {
         _liveGroups = probed;
         _liveProbing = false;
@@ -4354,6 +4509,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   void _openVideoDetail(
     CmsSite site,
     CmsVideo video, {
+    String? windowsMedia,
     BuildContext? sourceContext,
     double sourceRadius = 14.0,
     String? sourceCardId,
@@ -4441,12 +4597,16 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       setState(() => _loadingMore = false);
     }
     Widget detailBuilder(BuildContext _) => DetailScreen(
+          windowsMedia: windowsMedia,
           site: site,
           initialVideo: video,
           client: widget.client,
           storage: widget.storage,
           initialSources: initialSources,
-          playOnOpen: playOnOpen,
+          playOnOpen: playOnOpen || (Platform.isWindows &&
+              site.subscriptionId.startsWith('cloudtv-managed:') &&
+              !CspBridge.isBannerNoticeSite(site) &&
+              !CuratedDiscoveryService.isCuratedSite(site)),
           initialPoster: painted,
         );
     final usePosterExpand =

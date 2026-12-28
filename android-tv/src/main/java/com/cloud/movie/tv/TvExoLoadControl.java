@@ -71,7 +71,8 @@ final class TvExoLoadControl extends DefaultLoadControl {
         Runtime heap = Runtime.getRuntime();
         long used = heap.totalMemory() - heap.freeMemory();
         long headroom = Math.min(heap.maxMemory(), (long) memoryClassMb * MIB) - used;
-        selectedBytes = targetBytes(baseBytes, demandingVideo, memoryClassMb, lowRam, headroom);
+        int target = targetBytes(baseBytes, demandingVideo, memoryClassMb, lowRam, headroom);
+        selectedBytes = clampToLiveHeadroom(target, memoryClassMb, lowRam, headroom);
         return selectedBytes;
     }
 
@@ -106,6 +107,20 @@ final class TvExoLoadControl extends DefaultLoadControl {
         if (!demanding || lowRam || heapMb < 256) return base;
         long budget = Math.min(96L, heapMb / 4) * MIB;
         return (int) Math.max(base, Math.min(budget, headroom / 3));
+    }
+
+    /**
+     * Dynamic live-heap safety clamp for 128–192MB TVs: when available Java heap headroom is tight
+     * during playback startup (e.g. 128MB MiTV4 API 23 with search/home structures resident), caps
+     * ExoPlayer's allocator target to half the remaining headroom (floor 4 MiB) to prevent OOM/LMK
+     * kills without reducing the buffer when headroom is healthy.
+     */
+    static int clampToLiveHeadroom(int targetBytes, int heapMb, boolean lowRam, long headroomBytes) {
+        if (targetBytes <= 4 * MIB) return targetBytes;
+        if (!(lowRam || (heapMb > 0 && heapMb <= 192))) return targetBytes;
+        // Zero/negative headroom must not increase the cap compared with one byte left.
+        long safeHalf = Math.max(4L * MIB, headroomBytes / 2L);
+        return (int) Math.min(targetBytes, safeHalf);
     }
 
     @Override

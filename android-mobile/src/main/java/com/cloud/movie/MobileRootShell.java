@@ -627,7 +627,15 @@ final class MobileRootShell {
     }
 
     void setTopBarActions(List<MobileEditorialChrome.TopActionSpec> specs) {
-        int slot = resolveTargetChromeSlot();
+        setTopBarActions(resolveTargetChromeSlot(), specs);
+    }
+
+    // A background vault refresh may finish while another cached swipe tab is visible.
+    void setLibraryTopActions(List<MobileEditorialChrome.TopActionSpec> specs) {
+        setTopBarActions(MobileEditorialChrome.indexOfPrimaryTab(TAB_LIBRARY), specs);
+    }
+
+    private void setTopBarActions(int slot, List<MobileEditorialChrome.TopActionSpec> specs) {
         if (slot >= 0) {
             tabChrome[slot].useBrandHub = false;
             tabChrome[slot].actionSpecs = specs;

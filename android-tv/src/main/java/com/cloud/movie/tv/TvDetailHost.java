@@ -414,7 +414,16 @@ final class TvDetailHost {
     }
 
     static List<SourceCandidate> getCachedAggregatedSources(MainActivity a, Cms.Video target) {
-        return getCachedAggregatedSources(a != null ? a.engineEpoch : 0, target);
+        List<SourceCandidate> cached =
+                getCachedAggregatedSources(a != null ? a.engineEpoch : 0, target);
+        if (a == null || cached.isEmpty()) return cached;
+        int drives = TvDriveSearch.current(a);
+        for (java.util.Iterator<SourceCandidate> it = cached.iterator(); it.hasNext(); ) {
+            SourceCandidate candidate = it.next();
+            if (!new TvDriveSearch(candidate.site, drives, null).test(candidate.effectiveVideo()))
+                it.remove();
+        }
+        return cached;
     }
 
     static List<SourceCandidate> getCachedAggregatedSources(int epoch, Cms.Video target) {
@@ -636,6 +645,16 @@ final class TvDetailHost {
                 }
             }
             byKey.put(k, old == null ? cand : mergeSameCandidate(old, cand));
+            return true;
+        }
+
+        // Some aggregators only identify a provider when the detail returns.
+        synchronized boolean hideUnconfigured(MainActivity a, SourceCandidate candidate,
+                Cms.Video detail) {
+            if (new TvDriveSearch(candidate.site, TvDriveSearch.current(a), null).test(detail))
+                return false;
+            candidate.resolvedDetail = detail;
+            byKey.remove(candidate.key());
             return true;
         }
 
@@ -1375,6 +1394,11 @@ final class TvDetailHost {
                             return;
                         }
                         mergeListingFallback(loaded, cand.listing);
+                        if (session.hideUnconfigured(a, cand, loaded)) {
+                            ui.updateSourceCandidates(session.snapshot(activeSite[0].key));
+                            if (onFailedCallback != null) onFailedCallback.run();
+                            return;
+                        }
                         mergeListingFallback(loaded, prevVideo, false);
                     }
                     if (loaded != null
@@ -1922,6 +1946,10 @@ final class TvDetailHost {
                             || !session.accepts(cand, detail)
                             || !sameEdition(session.queryWork, detail)) return;
                     mergeListingFallback(detail, cand.listing);
+                    if (session.hideUnconfigured(a, cand, detail)) {
+                        ui.updateSourceCandidates(session.snapshot(activeSite[0].key));
+                        return;
+                    }
                     SourceCandidate resolved = cand.withResolvedDetail(detail, 0L);
                     session.upsert(resolved);
                     publishAggregatedSource(cacheEpoch, title, session.queryWork, resolved);

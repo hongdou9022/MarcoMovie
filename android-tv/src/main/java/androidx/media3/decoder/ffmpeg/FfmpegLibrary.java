@@ -33,6 +33,8 @@ public final class FfmpegLibrary {
 
   private static final String TAG = "FfmpegLibrary";
 
+  private static volatile boolean loaded;
+
   private static final LibraryLoader LOADER =
       new LibraryLoader("ffmpegJNI") {
         @Override
@@ -59,9 +61,18 @@ public final class FfmpegLibrary {
     LOADER.setLibraries(libraries);
   }
 
+  /** Returns whether the underlying library is already loaded without triggering dlopen. */
+  public static boolean isLoaded() {
+    return loaded;
+  }
+
   /** Returns whether the underlying library is available, loading it if necessary. */
   public static boolean isAvailable() {
-    return LOADER.isAvailable();
+    // The application may configure more than one native library. Publish success only when
+    // LibraryLoader has successfully loaded all of them.
+    boolean available = LOADER.isAvailable();
+    loaded = available;
+    return available;
   }
 
   /** Returns the version of the underlying library if available, or null otherwise. */

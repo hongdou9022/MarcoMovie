@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { admin, fail, json, one, revision, type AppEnv, type C } from "./common";
-import { privateDeviceOwner, browserOwner, deviceTag, openPrivate, readPrivate, writePrivate } from "./private-settings";
+import { managedDeviceOwner, browserOwner, deviceTag, openPrivate, readPrivate, writePrivate } from "./private-settings";
 
 type Mode = "enabled" | "disabled";
 type Provider = { mode: Mode; apiKey: string };
@@ -117,7 +117,7 @@ export function mediaSettingsRoutes(app:Hono<AppEnv>) {
     return c.json(describe(next,current+1,time));
   });
   app.get(base+"/device",async c=>{
-    const a=privateDeviceOwner(c);
+    const a=managedDeviceOwner(c);
     const row=await siteMetadata(c), rev=row?.revision??0;
     // Discard pre-upgrade private responses even if both revisions are equal.
     if (await deviceTag(c,"media-3",rev)) return c.body(null,304);

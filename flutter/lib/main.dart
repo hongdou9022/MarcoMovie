@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'core/cloudtv_windows.dart';
 import 'dart:io';
 import 'dart:ui' show DisplayFeatureType, PlatformDispatcher, PointerDeviceKind;
 import 'package:window_manager/window_manager.dart';
@@ -55,6 +56,13 @@ Future<MarcoAppBootstrapResult> _defaultBootstrapApp() async {
   final storage = await StorageService.init(
     deferSecureCredentialHydration: !kIsWeb && Platform.isIOS,
   );
+  if (!kIsWeb && Platform.isWindows) {
+    try {
+      await CloudTvWindows(storage).load();
+    } on FileSystemException {
+      // A locked or read-only profile must not block local playback.
+    }
+  }
   // Let the tiny curated snapshot JSON finish hydrating before Frame 1 builds
   // (bounded tightly so cold launch is never blocked on slow storage).
   try {

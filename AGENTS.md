@@ -1,6 +1,20 @@
 # Marco Movie 仓库开发规范
 
-## CloudTV 客户端升级项目记忆（2026-12-27）
+## CloudTV 客户端升级项目记忆（2026-12-28）
+
+- [CT-118 网盘搜索与个人目录](docs/client-upgrade/android-library/ct118.md)。Android 双端按盘筛选，网盘和 AList 都无可浏览项时「我的」隐藏入口。TV 首页网盘页签默认隐藏。配置在设置内。主机 271 组及 MuMu 双端模拟挂载通过，真实网盘和家庭电视见[待验证](docs/client-upgrade/android-library/待验证.md)。
+
+- [CT-117 Android 上游移植](docs/client-upgrade/android-library/ct117.md)。上游截止 `b2aafe4d`，仅选择性移植。TV 列表、低内存、旧系统网页与解码、外接音频、分类防抖和回环媒体，移动端小平板、离线拼音、请求和切集，共享 CatPaw。未放开客户端订阅。真机验证见[待验证](docs/client-upgrade/android-library/待验证.md)。
+
+- [CT-111～116 合并复测](docs/client-upgrade/android-library/ct111-116.md)。双端稳定内置 Python 资源、关键缺件恢复、6.0 兼容库，TV 降低缓冲重复工作、修复再缓冲期间的暂停意图。CT-115 合入 1c0f078d，TV CT-116 合入 94c61b24。主机 259 组含一组修正替身后重测，CT-116 另验 34 组。家庭电视待用户回填，7.0 模拟器有声播放中菜单慢、6.0 首次解析、MuMu #2 偶发崩溃保留。原 8787 及两项冲突保留。按用户安排本批只写回和验证，暂停后续任务。
+
+- [CT-109、110 合并复测](docs/client-upgrade/android-library/ct109-110.md)至 `97f0e509`。TV 6.0 首次片库与制包入口修复。254 组回归、16 项预检通过。两台 32 位 ARM 模拟器均测覆盖登录、重开、长按。后续 [CT-111～113](docs/client-upgrade/android-library/TODO.md) 处理重复解压及缓存缺件。[家庭电视](docs/client-upgrade/android-library/待验证.md)待用户回填。原站、两项冲突、CT-51 和 CT-52 保留。
+
+- [CT-106～108 合并复测](docs/client-upgrade/android-library/ct106-108.md)合至 `6601366c`，检查修正至 `bfe0d6a1`。TV 片库失败、加载中返回和两端片名、评分匹配复测完成。252 组回归和 16 项制包预检通过。6.0、7.0 旧系统均覆盖首登、重开、长按和点播收藏。[下轮 CT-109](docs/client-upgrade/android-library/TODO.md)处理 6.0 TV 首次加载片库时重复遍历系统证书。家庭设备见[待验证](docs/client-upgrade/android-library/待验证.md)。保留原站、两条未决冲突和独立 CT-51、52。
+
+- [CT-104、105 合并复测](docs/client-upgrade/android-library/ct104-105.md)合至 `d5655488`。移动端收藏回读、TV 直达播放收藏、隔离站双向回读、237 组回归、16 项制包预检和 6.0 / 7.0 首页重启通过。[待办](docs/client-upgrade/android-library/TODO.md)接续 CT-106～108 的片库失败返回和标题匹配耗时。[家庭电视](docs/client-upgrade/android-library/待验证.md)由用户另测。CT-51、52 独立，原站和两条未决冲突保留。
+
+- [CT-100～103 合并复测](docs/client-upgrade/android-library/ct100-103.md)合至 `fadf3c5a`。手机、平板与 TV 分别修正固定弹幕满轨和收藏等锁、覆盖。236 组回归与 16 项制包预检通过，旧电视首页另见 [CT-74～81](docs/client-upgrade/android-library/ct74-81.md)。两台 MuMu 在隔离站完成收藏互通。接续 CT-104、105 的空列表指引与 TV 直达播放收藏。见[待办](docs/client-upgrade/android-library/TODO.md)及[真机清单](docs/client-upgrade/android-library/待验证.md)。CT-51、52 独立，原 8787 和未决冲突保留。
 
 - [CT-94～99](docs/client-upgrade/android-library/ct94-99.md) 合至 `b3cc1572`。两台 ARM32 镜像各 54 次方向切换、3 次长按、4 次进程重启和 11 项移动端布局通过。播放恢复另用注入条件验证。212 组主机回归、16 项预检通过。待测[家庭电视](docs/client-upgrade/android-library/待验证.md)，下轮分端复查固定弹幕、点播和网盘收藏。
 

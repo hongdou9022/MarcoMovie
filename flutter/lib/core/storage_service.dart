@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'windows_catalog.dart';
+import 'windows_library.dart';
+import 'personal_netdisk_library.dart' show PersonalCloudLibrary;
+import 'windows_routes.dart' show WindowsRoutes;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -22,6 +26,7 @@ import 'local_media_proxy.dart';
 import 'macos_window_bounds.dart';
 import 'mdk_platform_player.dart';
 import 'models.dart';
+import 'media_library_connectors.dart' show AlistNasLibrary;
 import 'quark_account.dart';
 import 'netdisk_session.dart';
 import 'ohos_runtime.dart';
@@ -128,6 +133,83 @@ class _EpochTrackingPrefs implements SharedPreferences {
 
 /// Persistent preferences and backup serializer compatible with Android `Prefs.java`.
 class StorageService {
+  WindowsCatalog? _windowsCatalog;
+  WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
+  final windowsAccountChanged = ValueNotifier<int>(0);
+  final windowsDrivesChanged = ValueNotifier<int>(0);
+  final windowsFavoritesChanged = ValueNotifier<int>(0);
+  final windowsMountsChanged = ValueNotifier<int>(0);
+  static final _windowsSessions = Expando<StorageService>();
+  static int? windowsDriveRevision(CmsSite site) {
+    if (!Platform.isWindows) return null;
+    final routes = WindowsRoutes.owners[site];
+    return routes == null ? null : _windowsSessions[routes]?.windowsDrivesChanged.value;
+  }
+
+  static StorageService? windowsStorageFor(CmsSite site) {
+    if (!Platform.isWindows) return null;
+    final routes = WindowsRoutes.owners[site];
+    if (routes == null) return null;
+    final storage = _windowsSessions[routes];
+    if (storage != null && (storage.windowsCatalog?.routes != routes ||
+        storage.windowsCatalog!.config.sites.every((s) => !identical(site, s)))) {
+      throw StateError('账号或来源已更改，请重新打开');
+    }
+    return storage;
+  }
+
+  void _drivesChanged() {
+    if (!Platform.isWindows) return;
+    windowsCatalog?.routes.searchBook.invalidate();
+    windowsDrivesChanged.value++;
+  }
+
+  Set<String> get windowsConfiguredDrives => {
+    for (final key in const ['quark','uc','baidu','ali'])
+      if (isNetdiskLoggedIn(key)) key,
+    for (final key in const ['115','189','139','123','thunder','pikpak','guangya'])
+      if (windowsCatalog?.drives[key]?.isNotEmpty == true) key,
+  };
+  WindowsLibrary? windowsLibrary;
+  void useWindowsCatalog(WindowsCatalog? value, {WindowsLibrary? library}) {
+    if (!Platform.isWindows) return;
+    final changed = _windowsCatalog != value;
+    if (changed) {
+      _windowsCatalog?.routes.searchBook.invalidate();
+      _windowsCatalog?.onDrivesChanged = null;
+      _windowsQuark?.invalidate();
+      _windowsQuark = null;
+      if (value != null) {
+        _windowsSessions[value.routes] = this;
+        value.onDrivesChanged = () {
+          quarkAccounts.invalidate();
+          _drivesChanged();
+        };
+      }
+      windowsLibrary?.active = false;
+      windowsLibrary?.onFavoritesChanged = null;
+      windowsLibrary = library;
+      library?.onFavoritesChanged = () => windowsFavoritesChanged.value++;
+    }
+    _windowsCatalog = value;
+    _invalidateConfigCache();
+    quarkAccounts.invalidate();
+    HeroArtworkCoordinator.instance.updateTmdbConfig(tmdbConfig);
+    if (changed) {
+      windowsAccountChanged.value++;
+      _drivesChanged();
+    }
+  }
+
+  Future<void> writeWindowsCache(String name, Map data) async {
+    final large = data['rows'] is Map && data['rows'].length > 200 ||
+        data['searchStats'] is List && data['searchStats'].length > 200;
+    final text = large ? await compute(_encodeWindowsSnapshot, data) : jsonEncode(data);
+    await _atomicWriteFile(name, text);
+  }
+
+  static String _encodeWindowsSnapshot(Map data) => jsonEncode(data);
+
   static const String syncSchema = 'marco-movie-sync';
   static const int syncVersion = 2;
   static const String defaultSyncFileName = 'marco-movie-sync.json';
@@ -460,10 +542,14 @@ class StorageService {
   int get lastHistoryAutoPushMsForTesting => _lastHistoryAutoPushMs;
   static final Expando<QuarkAccountProvider> _quarkProviders = Expando();
   static final Expando<Map<String, String>> _credentialCaches = Expando();
-  QuarkAccountProvider get quarkAccounts => _quarkProviders[_prefs.raw] ??=
-      QuarkAccountProvider(
+  QuarkAccountProvider? _windowsQuark;
+  QuarkAccountProvider get quarkAccounts => windowsCatalog != null
+      ? (_windowsQuark ??= _makeQuarkProvider())
+      : (_quarkProviders[_prefs.raw] ??= _makeQuarkProvider());
+  QuarkAccountProvider _makeQuarkProvider() => QuarkAccountProvider(
         readCredential: () => getNetdiskCred('quark'),
         writeCredential: (value) async {
+          if (windowsCatalog?.drives.containsKey('quark') == true) return;
           await _writeSecret(keyQuarkCookie, value);
           unawaited(
             CatPawHost.instance
@@ -499,6 +585,10 @@ class StorageService {
         _credentialCache.remove(key);
       }
       rethrow;
+    }
+    if (Platform.isWindows && previousValue != value &&
+        const {keyQuarkCookie, keyUcCookie, keyBaiduCookie, keyAliToken}.contains(key)) {
+      _drivesChanged();
     }
   }
   @visibleForTesting
@@ -1095,6 +1185,7 @@ class StorageService {
   }
   String get cardSubtitleMode =>
       _prefs.getString(keyCardSubtitleMode) ?? 'remarks';
+  bool get windowsAutomaticQuality => !_prefs.containsKey(keyPreferredQuality)||preferredQuality=='auto';
   String get preferredQuality =>
       _prefs.getString(keyPreferredQuality) ?? '4k_netdisk';
   bool get autoHardwareQualityEnabled =>
@@ -1231,7 +1322,7 @@ class StorageService {
     return _prefs.setString(keyWindowsCatalogViewMode, normalized);
   }
 
-  TmdbUserConfig get tmdbConfig => TmdbUserConfig(
+  TmdbUserConfig get tmdbConfig => windowsCatalog?.tmdb ?? TmdbUserConfig(
         enabled: _prefs.getBool(keyTmdbEnabled) ?? true,
         apiKey: (_prefs.getString(keyTmdbApiKey) ?? '').trim(),
         apiBaseUrl: TmdbUserConfig.normalizeBaseUrl(
@@ -1353,13 +1444,13 @@ class StorageService {
       await writeString(keyCmsAds, jsonEncode(config.ads), 'CMS 广告规则缓存');
     }
   }
-  String get quarkCookie =>
+  String get quarkCookie => windowsCatalog?.drives['quark'] ??
       _credentialCache[keyQuarkCookie] ?? _prefs.getString(keyQuarkCookie) ?? '';
-  String get ucCookie =>
+  String get ucCookie => windowsCatalog?.drives['uc'] ??
       _credentialCache[keyUcCookie] ?? _prefs.getString(keyUcCookie) ?? '';
-  String get baiduCookie =>
+  String get baiduCookie => windowsCatalog?.drives['baidu'] ??
       _credentialCache[keyBaiduCookie] ?? _prefs.getString(keyBaiduCookie) ?? '';
-  String get aliToken =>
+  String get aliToken => windowsCatalog?.drives['ali'] ??
       _credentialCache[keyAliToken] ?? _prefs.getString(keyAliToken) ?? '';
   List<String> get driveOrder {
     const defaults = defaultDriveOrder;
@@ -1849,6 +1940,72 @@ class StorageService {
     return groups;
   }
 
+  String get windowsMountScope => 'windows.alist.${windowsCatalog?.owner ?? 'local'}';
+  Map<String, String> get windowsFolderLinks {
+    final raw = _prefs.getString(windowsMountScope);
+    if (raw == null) return const {};
+    return Map<String,String>.from(jsonDecode(raw));
+  }
+
+  Future<void> setWindowsFolderLink(String key,String? label) async {
+    if (!Platform.isWindows || !RegExp(r'^alist_[0-9a-f]{64}$').hasMatch(key)) {
+      throw const FormatException('挂载信息无效');
+    }
+    final scope = windowsMountScope;
+    final links = {...windowsFolderLinks};
+    if (label == null) {
+      if (links.remove(key) == null) return;
+    } else {
+      links[key] = label;
+    }
+    if (!await _prefs.setString(scope, jsonEncode(links))) {
+      throw StateError('未保存挂载');
+    }
+    if (label == null) await _prefs.remove('alist.account.${key.substring(6)}');
+    windowsMountsChanged.value++;
+  }
+
+  List<CmsSite> get windowsAlistMounts {
+    if (!Platform.isWindows) return const [];
+    final mounts = <CmsSite>[];
+    final generation = windowsAccountChanged.value;
+    final revision = windowsMountsChanged.value;
+    try {
+      for (final item in windowsFolderLinks.entries) {
+        final id = item.key.substring(6);
+        if (_prefs.getString('alist.account.$id') == null) continue;
+        final site = CmsSite(key:'desktop_${item.key}_${windowsCatalog?.owner ?? 'local'}',
+            name:item.value,type:1,api:'alist://account/$id');
+        mounts.add(AlistNasLibrary.bindWindowsShortcut(site, () =>
+            generation == windowsAccountChanged.value &&
+            revision == windowsMountsChanged.value));
+      }
+    } catch (_) {
+      // A malformed shortcut list must not prevent access to manual mounts.
+    }
+    for (final entry in getSubscriptions()) {
+      if (!entry.enabled || entry.isEffectivelyPrivate || entry.format != 'AList' ||
+          !entry.id.startsWith('alist_')) {
+        continue;
+      }
+      final id = entry.id.substring(6);
+      final raw = _prefs.getString('alist.account.$id');
+      if (raw == null || id.isEmpty) continue;
+      try {
+        final mount = jsonDecode(raw);
+        final url = Uri.tryParse(mount['base'] as String);
+        if (url == null || url.host.isEmpty || !{'https','http'}.contains(url.scheme)) continue;
+        final source = (jsonDecode(entry.rawContent)['sites'] as List).single;
+        if (source['api'] != 'alist://account/$id') continue;
+        mounts.add(CmsSite(key:entry.id,name:entry.name,type:1,
+            api:'alist://account/$id',subscriptionId:entry.id));
+      } catch (_) {
+        // An incomplete mount cannot be opened. Leave its local data intact.
+      }
+    }
+    return mounts;
+  }
+
   Future<void> saveSubscriptions(List<SubscriptionEntry> subs) async {
     if (!_subscriptionsCorrupted &&
         _subscriptionsCache == null &&
@@ -1911,6 +2068,7 @@ class StorageService {
     }
 
     _subscriptionsCache = List<SubscriptionEntry>.unmodifiable(subs);
+    if (Platform.isWindows) windowsMountsChanged.value++;
   }
 
   Future<CmsConfig?> upsertSubscriptions(
@@ -2668,7 +2826,38 @@ class StorageService {
     _invalidateConfigCache();
   }
 
+  String get windowsLastSource {
+    final profile = windowsCatalog;
+    if (profile == null) return '';
+    final id = _prefs.getString('windows.live.${profile.owner}');
+    return profile.liveInfo.containsKey(id) ? id! : '';
+  }
+
+  String windowsLastChannel(String id) =>
+      windowsCatalog?.liveInfo.containsKey(id) == true
+          ? _prefs.getString('windows.channel.$id') ?? ''
+          : '';
+
+  Future<void> rememberWindowsChannel(LiveSource source, LiveChannel channel) async {
+    final profile = windowsCatalog;
+    if (profile == null || !profile.ownsLive(source)) return;
+    final id = source.subscriptionId;
+    await _prefs.setString('windows.channel.$id', jsonEncode([channel.group, channel.name]));
+    if (windowsCatalog == profile && profile.ownsLive(source)) {
+      await _prefs.setString('windows.live.${profile.owner}', id);
+    }
+  }
+
+  bool _canUseLiveSnapshot(LiveSource source) =>
+      !Platform.isWindows ||
+      !source.subscriptionId.startsWith('cloudtv-managed:') ||
+      windowsCatalog?.ownsLive(source) == true;
+
   String _liveSnapshotKey(LiveSource source) {
+    if (Platform.isWindows && source.subscriptionId.startsWith('cloudtv-managed:')) {
+      // Managed IDs already cover owner, line, playlist and effective headers.
+      return '$keyLiveSnapshotPrefix${sha256.convert(utf8.encode(source.subscriptionId))}';
+    }
     final sortedHeaders = source.headers.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     final headerSig = [
@@ -2692,11 +2881,18 @@ class StorageService {
   }
 
   List<LiveGroup>? loadLiveSnapshot(LiveSource source) {
+    if (!_canUseLiveSnapshot(source)) return null;
     final raw = _prefs.getString(_liveSnapshotKey(source));
     if (raw == null || raw.trim().isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
+      if (windowsCatalog != null && source.subscriptionId.startsWith('cloudtv-managed:')) {
+        final updated = decoded['updatedAt'];
+        if (updated is! int) return null;
+        final age = DateTime.now().millisecondsSinceEpoch - updated;
+        if (age < 0 || age > const Duration(days: 7).inMilliseconds) return null;
+      }
       final groupsRaw = decoded['groups'];
       if (groupsRaw is! List) return null;
       final groups = <LiveGroup>[];
@@ -2714,7 +2910,7 @@ class StorageService {
     LiveSource source,
     List<LiveGroup> groups,
   ) async {
-    if (groups.isEmpty) return;
+    if (groups.isEmpty || !_canUseLiveSnapshot(source)) return;
     try {
       final encoded = jsonEncode({
         'updatedAt': DateTime.now().millisecondsSinceEpoch,
@@ -2726,10 +2922,13 @@ class StorageService {
   }
 
   Future<void> clearLiveSnapshot(LiveSource source) async {
+    if (!_canUseLiveSnapshot(source)) return;
     await _prefs.remove(_liveSnapshotKey(source));
   }
 
   CmsConfig? loadSavedConfig() {
+    final cloud = windowsCatalog;
+    if (cloud != null) return cloud.config;
     if (_cachedConfig != null) return _cachedConfig;
     final standaloneLives = getStandaloneLiveSources()
         .where((s) => s.enabled)
@@ -2853,7 +3052,8 @@ class StorageService {
   }
 
   CmsConfig? _loadImportedConfig() {
-    final subs = getSubscriptions().where((s) => s.enabled).toList();
+    final subs = getSubscriptions().where((s) => s.enabled &&
+        !(Platform.isWindows && s.id.startsWith('cloudtv-managed:'))).toList();
     final savedDepots = getSavedDepots();
     final aliases = _savedAliases();
     final owners = OhosRuntime.isOhos ? _historyOwners() : const <String, String>{};
@@ -3649,6 +3849,8 @@ class StorageService {
     return firstNonEmptyOrZero();
   }
   String getNetdiskCred(String driveKey) {
+    final managed = windowsCatalog?.drives[driveKey];
+    if (managed != null) return managed;
     switch (driveKey) {
       case 'quark':
         return quarkCookie;
@@ -4180,7 +4382,43 @@ class StorageService {
     }
   }
 
-  List<WatchHistoryEntry> getWatchHistory({bool forPrivate = false}) {
+  // Shortcuts have no subscription and must never contribute local paths
+  // or personal file IDs to the public history/favorites sync payload.
+  static final _shortcutSite = RegExp(
+      r'^desktop_(quark|uc|baidu|ali|alist_[0-9a-f]{64})_(.+)$');
+  bool _isWindowsShortcut(String site) =>
+      Platform.isWindows && _shortcutSite.hasMatch(site);
+
+  bool _shortcutAvailable(String site) {
+    final match = _shortcutSite.firstMatch(site);
+    if (match == null || match[2] != (windowsCatalog?.owner ?? 'local')) return false;
+    final provider = match[1]!;
+    return provider.startsWith('alist_')
+        ? windowsFolderLinks.containsKey(provider)
+        : isNetdiskLoggedIn(provider);
+  }
+
+  List<WatchHistoryEntry> _shortcutHistory(String site) {
+    final raw = _prefs.getString('windows.history.$site') ?? '[]';
+    return (jsonDecode(raw) as List)
+        .map((v) => WatchHistoryEntry.fromJson(v as Map<String,dynamic>))
+        .where((v) => v.site == site).toList();
+  }
+
+  List<WatchHistoryEntry> getWatchHistory({bool forPrivate = false, String? windowsSite}) {
+    if (windowsSite != null && _isWindowsShortcut(windowsSite)) {
+      if (!_shortcutAvailable(windowsSite)) return const [];
+      try {
+        return _shortcutHistory(windowsSite);
+      } on Object {
+        return const [];
+      }
+    }
+    if(!forPrivate && windowsLibrary!=null)return windowsLibrary!.history;
+    return _localHistory(forPrivate:forPrivate);
+  }
+
+  List<WatchHistoryEntry> _localHistory({bool forPrivate = false}) {
     if (!forPrivate && _historyCache != null) return _historyCache!;
     final rawList = _readRawWatchHistory();
     final privKeys = _privateSiteKeySet();
@@ -4317,6 +4555,20 @@ class StorageService {
     bool triggerSync = true,
     bool? syncImmediate,
   }) {
+    if (_isWindowsShortcut(entry.site)) {
+      final revision = windowsDrivesChanged.value;
+      return _runSequentialMutation(() async {
+        if (revision != windowsDrivesChanged.value || !_shortcutAvailable(entry.site)) return;
+        final rows = CmsParser.upsertHistory(_shortcutHistory(entry.site), entry);
+        if (await _prefs.setString('windows.history.${entry.site}',
+            jsonEncode(rows.map((v) => v.toJson()).toList()))) {
+          watchHistoryRevision.value++;
+        }
+      });
+    }
+    if(Platform.isWindows && entry.site.startsWith('ct@')){
+      return windowsLibrary?.record(entry,event:immediate)??Future.value();
+    }
     return _runSequentialMutation(() async {
       if (_historyCorrupted) {
         return;
@@ -4372,6 +4624,7 @@ class StorageService {
   /// while preserving the user's exact playback position, duration, and media
   /// identity so subsequent cross-device sync converges to the restored state.
   Future<void> restoreWatchHistoryEntry(WatchHistoryEntry entry) {
+    if(Platform.isWindows && entry.site.startsWith('ct@'))return windowsLibrary?.record(entry,event:true)??Future.value();
     return _runSequentialMutation(() async {
       if (_historyCorrupted) return;
       final tombs = _readSyncTombstones();
@@ -4444,6 +4697,7 @@ class StorageService {
   }
 
   Future<void> removeWatchHistoryItem(String siteKey, String videoId) {
+    if(Platform.isWindows && siteKey.startsWith('ct@'))return windowsLibrary?.remove('$siteKey\n$videoId')??Future.value();
     return _runSequentialMutation(() async {
       if (_historyCorrupted) return;
       final targetKey = '$siteKey\n$videoId';
@@ -4480,6 +4734,8 @@ class StorageService {
   }
 
   Future<void> clearWatchHistory() {
+    final library=windowsLibrary;
+    if(library!=null)return Future.forEach(library.history.toList(),(WatchHistoryEntry h)=>library.remove(h.key,entry:h));
     return _runSequentialMutation(() async {
       final existing = _allHistoryCache ?? _readRawWatchHistory();
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -4510,6 +4766,11 @@ class StorageService {
   }
 
   List<FavoriteEntry> getFavorites({bool forPrivate = false}) {
+    if(!forPrivate && windowsLibrary!=null)return windowsLibrary!.favorites;
+    return _localFavorites(forPrivate:forPrivate);
+  }
+
+  List<FavoriteEntry> _localFavorites({bool forPrivate = false}) {
     final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
     final raw = _prefs.getString(storageKey) ?? '[]';
     try {
@@ -4527,31 +4788,103 @@ class StorageService {
     }
   }
 
+  Set<String> _shortcutFavorites(String site) {
+    if (!_shortcutAvailable(site)) return const {};
+    try {
+      final raw = _prefs.getString('windows.favorites.$site') ?? '[]';
+      return (jsonDecode(raw) as List)
+          .map((v) => (v as Map)['id'] as String).toSet();
+    } on Object {
+      return const {};
+    }
+  }
+
+  Set<String> windowsFileFavorites(CmsSite site) {
+    if (_isWindowsShortcut(site.key)) return _shortcutFavorites(site.key);
+    final private = site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
+    return _localFavorites(forPrivate: private)
+        .where((f) => f.site == site.key).map((f) => f.id).toSet();
+  }
+
   bool isFavorite(
     String siteKey,
     String videoId, {
     bool forPrivate = false,
   }) {
+    if (_isWindowsShortcut(siteKey)) return _shortcutFavorites(siteKey).contains(videoId);
+    if(windowsLibrary?.owns(siteKey)==true)return windowsLibrary!.isFavorite('$siteKey\n$videoId');
     final effectivePrivate = forPrivate || _privateSiteKeySet().contains(siteKey);
     final target = '$siteKey\n$videoId';
-    return getFavorites(forPrivate: effectivePrivate)
-        .any((f) => f.key == target);
+    final localFile = Platform.isWindows &&
+        (videoId.startsWith('mmcloudlib://') || siteKey.startsWith('alist_'));
+    return (localFile ? _localFavorites(forPrivate:effectivePrivate) :
+        getFavorites(forPrivate: effectivePrivate)).any((f) => f.key == target);
   }
 
-  Future<bool> toggleFavorite(CmsSite site, CmsVideo video) {
+  Future<bool> removeWindowsFavorite(CmsSite site, CmsVideo video) =>
+      _toggleFavorite(site,video,removeOnly:true);
+
+  Future<bool> toggleFavorite(CmsSite site, CmsVideo video) =>
+      _toggleFavorite(site, video);
+
+  Future<bool> _toggleFavorite(CmsSite site, CmsVideo video,{bool removeOnly=false}) {
+    if(Platform.isWindows && WindowsCatalog.managed(site)){
+      if(windowsLibrary?.owns(site.key)!=true)return Future.value(false);
+      return windowsLibrary!.toggle(site,video,removeOnly:removeOnly);
+    }
+    final windows = Platform.isWindows;
+    final generation = windowsAccountChanged.value;
+    final shortcut = _isWindowsShortcut(site.key);
+    final file = windows && video.id.startsWith('mmcloudlib://play?');
+    final uri = file ? Uri.tryParse(video.id) : null;
+    final provider = uri?.queryParameters['provider'] ?? '';
+    final auth = file ? getNetdiskCred(provider) : '';
+    const prefix = 'cloudlib://account/';
+    final configKey = file && site.api.startsWith(prefix)
+        ? 'cloudlib.account.${site.api.substring(prefix.length)}' : '';
+    final config = configKey.isEmpty ? null : _prefs.getString(configKey);
     return _runSequentialMutation(() async {
+      if (windows && generation != windowsAccountChanged.value) return false;
+      if (shortcut && !_shortcutAvailable(site.key)) {
+        throw const FormatException('目录或账号已更改，请重新打开');
+      }
+      if (file && !removeOnly) {
+        final account = uri?.queryParameters['account'] ?? '';
+        final root = PersonalCloudLibrary.windowsRoot(site);
+        final profile = root == null
+            ? (config == null ? null : jsonDecode(config))
+            : {'provider':root.provider.key,'accountId':root.accountId};
+        if (profile is! Map || provider.isEmpty || account.isEmpty ||
+            profile['provider'] != provider || auth.isEmpty ||
+            getNetdiskCred(provider) != auth || _prefs.getString(configKey) != config ||
+            ![profile['accountId'],profile['legacyAccountId'],
+              if (profile['verifiedCookieAccountIds'] is List) ...profile['verifiedCookieAccountIds']
+            ].contains(account)) {
+          throw const FormatException('网盘账号或目录已变更，请重新打开目录');
+        }
+      }
       final forPrivate =
           site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
-      final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
-      final current = getFavorites(forPrivate: forPrivate).toList();
+      final storageKey = shortcut ? 'windows.favorites.${site.key}'
+          : forPrivate ? keyPrivateFavorites : keyFavorites;
+      final original = windows ? _prefs.getString(storageKey) : null;
+      final raw = windows ? jsonDecode(original ?? '[]') as List : null;
+      final current = raw == null ? _localFavorites(forPrivate: forPrivate).toList()
+          : raw.map((e)=>FavoriteEntry.fromJson(e as Map<String,dynamic>)).toList();
       final targetKey = '${site.key}\n${video.id}';
+      if (windows && current.where((e)=>e.key==targetKey).length>1) {
+        throw const FormatException('存在重复记录，请先核对收藏');
+      }
       final existingIdx = current.indexWhere((f) => f.key == targetKey);
       final now = DateTime.now().millisecondsSinceEpoch;
       bool nowFav;
       if (existingIdx >= 0) {
+        raw?.removeAt(existingIdx);
         current.removeAt(existingIdx);
         nowFav = false;
       } else {
+        if (removeOnly) return false;
+        if (windows && current.length >= 500) throw const FormatException('收藏已满 500 部');
         current.insert(
           0,
           FavoriteEntry(
@@ -4563,16 +4896,30 @@ class StorageService {
             updated: now,
           ),
         );
-        if (current.length > CmsParser.maxFavoriteEntries) {
+        raw?.insert(0,current.first.toJson());
+        if (!windows && current.length > CmsParser.maxFavoriteEntries) {
           current.removeRange(CmsParser.maxFavoriteEntries, current.length);
         }
         nowFav = true;
       }
-      await _prefs.setString(
-        storageKey,
-        jsonEncode(current.map((e) => e.toJson()).toList()),
-      );
-      if (!forPrivate) {
+      final encoded = jsonEncode(raw ?? current.map((e) => e.toJson()).toList());
+      try {
+        final ok = await _prefs.setString(storageKey, encoded);
+        if (windows && !ok) throw StateError('本机保存失败');
+      } catch (_) {
+        if (windows && _prefs.getString(storageKey) == encoded) {
+          if (original == null) {
+            await _prefs.remove(storageKey);
+          } else {
+            await _prefs.setString(storageKey, original);
+          }
+        }
+        rethrow;
+      }
+      if (windows && generation == windowsAccountChanged.value) {
+        windowsFavoritesChanged.value++;
+      }
+      if (!forPrivate && !file && !shortcut) {
         final tombs = _readSyncTombstones();
         if (nowFav) {
           tombs['add:$targetKey'] = now;
@@ -4885,7 +5232,7 @@ class StorageService {
   ];
 
   List<Map<String, dynamic>> _exportWatchHistory() {
-    final history = getWatchHistory();
+    final history = _localHistory();
     if (!OhosRuntime.isOhos) return history.map((h) => h.toJson()).toList();
     final owners = _historyOwners();
     final sites = {for (final site in loadSavedConfig()?.publicAvailableSites ?? const <CmsSite>[]) site.key: site};
@@ -5843,6 +6190,7 @@ class StorageService {
   }
 
   bool _isLocalOnlySubscription(SubscriptionEntry s) =>
+      (Platform.isWindows && s.id.startsWith('cloudtv-managed:')) ||
       _isLocalFileSubscription(s.url, s.rawContent) ||
       _isEmbyCloudSyncDisabled(s);
 
@@ -6131,7 +6479,7 @@ class StorageService {
     final Map<String, int> tombs;
     if (syncHistory) {
       hist = _exportWatchHistory();
-      final localFavEntries = getFavorites(forPrivate: false);
+      final localFavEntries = _localFavorites(forPrivate: false);
       favs = localFavEntries.map((f) => f.toJson()).toList();
       tombs = _readSyncTombstones();
       for (final f in localFavEntries) {
@@ -6244,8 +6592,8 @@ class StorageService {
       }
     }
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final localHist = getWatchHistory();
-    final localFavs = getFavorites(forPrivate: false);
+    final localHist = _localHistory();
+    final localFavs = _localFavorites(forPrivate: false);
     final localTombs = _readSyncTombstones();
     for (final f in localFavs) {
       if (f.updated > 0) {
@@ -6714,7 +7062,7 @@ class StorageService {
           allLocalHist.where((e) => privKeys.contains(e.site)).toList();
       final localPublicHist =
           allLocalHist.where((e) => !privKeys.contains(e.site)).toList();
-      final currentLocalFavs = getFavorites(forPrivate: false);
+      final currentLocalFavs = _localFavorites(forPrivate: false);
 
       final currentLocalTombs = _readSyncTombstones();
       for (final f in currentLocalFavs) {

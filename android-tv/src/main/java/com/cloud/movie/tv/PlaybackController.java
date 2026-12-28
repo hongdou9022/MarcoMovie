@@ -1885,6 +1885,13 @@ final class PlaybackController {
             }
         }
         a.tvDanmu.warm(resolveDanmuCtx, s, v, line, ep, a.resumeAt);
+        // A personal file has already resolved to an account-bound local stream. Never
+        // forward the private lease to a source plugin or a website parser.
+        if ("cloudlib://quark".equals(s.api) || "cloudlib://uc".equals(s.api)) {
+            if (TvCloudShareResolver.isActiveLeaseUrl(ep.url)) openPlayer(a, s, v, ep);
+            else failInPlaceSwitch(a, "网盘播放地址已过期，请返回目录重新打开");
+            return;
+        }
         if (s.supported()) {
             String rewrittenEpUrl = LocalProxy.rewrite(ep.url);
             if (directCmsStream(s, rewrittenEpUrl)) {
@@ -6394,15 +6401,17 @@ final class PlaybackController {
                 action = PlaybackOutputState.WatchdogAction.REPORT_STALLED;
             }
             // A settled overlay would run the same full chrome update again below.
-            if (a.playerChrome != null
-                    && (a.playerChrome.loading
-                            || a.playerChrome.waitingForFirstFrame
-                            || a.playerChrome.buffering
-                            || a.playerChrome.terminalError
-                            || action != PlaybackOutputState.WatchdogAction.NONE
-                            || outputState.resolveOverlayMode(mpvVoOk)
-                                    != PlaybackOutputState.UiOverlayMode.READY_CLEAN)) {
-                syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+            if (a.playerChrome != null) {
+                PlayerChrome chrome = a.playerChrome;
+                PlaybackOutputState.UiOverlayMode mode = outputState.resolveOverlayMode(mpvVoOk);
+                boolean settled = chrome.buffering
+                        ? a.isTvDevice() && !chrome.isLiveStream
+                                && mode == PlaybackOutputState.UiOverlayMode.PLAYBACK_BUFFERING
+                        : mode == PlaybackOutputState.UiOverlayMode.READY_CLEAN;
+                if (!settled || chrome.loading || chrome.waitingForFirstFrame || chrome.terminalError
+                        || action != PlaybackOutputState.WatchdogAction.NONE) {
+                    syncChromeLoadingForOutputState(a, a.player, outputState, curSurface);
+                }
             }
             if (action == PlaybackOutputState.WatchdogAction.REPORT_STALLED) {
                 AppLog.w(
@@ -6453,24 +6462,49 @@ final class PlaybackController {
     }
 
     static void togglePlayback(MainActivity a) {
+        requestPlayback(a, null);
+    }
+
+    private static boolean isMedia3Vod(MainActivity a) {
+        if (!a.player.isStandardMedia3()) return false;
+        return a.playbackControls == null || a.playbackControls.site == null
+                || (!a.isLive() && !a.isCast());
+    }
+
+    static void handleMediaPlaybackKey(MainActivity a, int key) {
+        if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            togglePlayback(a);
+        } else if (key == KeyEvent.KEYCODE_MEDIA_PLAY || key == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            if (a.player == null || !a.prepared) return;
+            boolean play = key == KeyEvent.KEYCODE_MEDIA_PLAY;
+            if (isMedia3Vod(a)) requestPlayback(a, play);
+            else if (play != a.playing) togglePlayback(a);
+        }
+    }
+
+    // A null target toggles. Decide only once, after any pending seek has reached the player.
+    static void requestPlayback(MainActivity a, Boolean play) {
         if (a.player == null || !a.prepared) return;
         finishAndFlushSeek(a);
-        if (a.embyReporter == null
-                && a.playbackControls != null
-                && a.playbackControls.site != null
-                && a.playbackControls.site.api != null
-                && a.playbackControls.site.api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)) {
-            a.resumeAt = -1;
-            resolvePlayer(
-                    a,
-                    a.playbackControls.site,
-                    a.playbackControls.video,
-                    a.activeLine,
-                    a.activeEpisode);
-            return;
-        }
         try {
-            if (a.player.isPlaying()) {
+            boolean wantsPlayback =
+                    a.player.isPlaying() || (isMedia3Vod(a) && a.player.isRebufferingWithPlayIntent());
+            if (play != null && play == wantsPlayback) return;
+            if (a.embyReporter == null
+                    && a.playbackControls != null
+                    && a.playbackControls.site != null
+                    && a.playbackControls.site.api != null
+                    && a.playbackControls.site.api.startsWith(com.pilipala.emby.EmbyLibrary.PREFIX)) {
+                a.resumeAt = -1;
+                resolvePlayer(
+                        a,
+                        a.playbackControls.site,
+                        a.playbackControls.video,
+                        a.activeLine,
+                        a.activeEpisode);
+                return;
+            }
+            if (wantsPlayback) {
                 observePendingHistoryMigration(a);
                 a.player.pause();
                 a.playing = false;
@@ -6508,7 +6542,7 @@ final class PlaybackController {
             if (a.embyReporter != null)
                 a.embyReporter.update(a.player.getCurrentPosition(), !a.playing);
         } catch (Exception error) {
-            AppLog.w("PlaybackController", "togglePlayback failed", error);
+            AppLog.w("PlaybackController", "requestPlayback failed", error);
         }
     }
 
@@ -7726,9 +7760,7 @@ final class PlaybackController {
                 || key == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (down && event.getRepeatCount() == 0) {
                 boolean wasVisible = a.controlsVisible;
-                if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                        || (key == KeyEvent.KEYCODE_MEDIA_PLAY && !a.playing)
-                        || (key == KeyEvent.KEYCODE_MEDIA_PAUSE && a.playing)) togglePlayback(a);
+                handleMediaPlaybackKey(a, key);
                 if (shouldShowHudOnPauseToggle(a.isTvDevice(), wasVisible, a.playing)) {
                     showControls(a, true);
                 } else {

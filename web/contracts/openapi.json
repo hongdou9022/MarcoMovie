@@ -3199,8 +3199,8 @@
             "description": "Schedule has not changed."
           }
         },
-        "x-authorization": "bound-android",
-        "description": "Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
+        "x-authorization": "bound-android-ios-or-windows",
+        "description": "Account schedule for bound Android, iOS and Windows VIP devices. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
       },
       "patch": {
         "operationId": "patch_api_v2_me_series_schedule",
@@ -3248,7 +3248,7 @@
             "description": "A quoted revision is required."
           }
         },
-        "x-authorization": "bound-android",
+        "x-authorization": "bound-android-ios-or-windows",
         "requestBody": {
           "required": true,
           "content": {
@@ -3259,7 +3259,7 @@
             }
           }
         },
-        "description": "Account schedule only. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
+        "description": "Account schedule for bound Android, iOS and Windows VIP devices. Titles are unique. Public managed site and video identifiers must be provided together. Devices check release status locally."
       }
     },
     "/api/v2/me/media-settings": {
@@ -3418,15 +3418,15 @@
             }
           },
           "403": {
-            "description": "Requires a bound Android device."
+            "description": "Requires a bound Android, iOS or Windows VIP device."
           },
           "304": {
             "description": "The authorized device already has the current settings."
           }
         },
-        "x-authorization": "bound-android",
+        "x-authorization": "bound-android-ios-or-windows",
         "x-required-role": "vip",
-        "description": "Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phone and tablet also receive MDBList and rating visibility. Only enabled providers include a key."
+        "description": "Only Android phones, tablets, TVs, iPhones, iPads and Windows desktops bound to the signed-in VIP account. No shared caching. Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phones, tablets and Windows also receive MDBList and rating visibility. Only enabled providers include a key."
       }
     },
     "/api/v2/me/drive-settings": {
@@ -3631,8 +3631,8 @@
             "description": "Requires the signed-in VIP account and the indicated session type."
           }
         },
-        "x-authorization": "bound-android",
-        "description": "Only Android phones, tablets and TVs bound to the signed-in VIP account. No shared caching. Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.",
+        "x-authorization": "bound-android-ios-or-windows",
+        "description": "Only Android phones, tablets, TVs, iPhones, iPads and Windows desktops bound to the signed-in VIP account. No shared caching. Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.",
         "x-required-role": "vip"
       }
     },

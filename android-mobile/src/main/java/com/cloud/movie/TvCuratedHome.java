@@ -326,16 +326,20 @@ final class TvCuratedHome {
         return new Catalog(hero, safeDramas, safeMovies, live);
     }
 
+    private static final class TitleMatch {
+        static final Pattern BRACKETS = Pattern.compile("[\\[(（【][^\\])）】]{0,18}[\\])）】]");
+        static final Pattern QUALITY =
+                Pattern.compile("(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
+        static final Pattern PUNCTUATION = Pattern.compile("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+");
+    }
+
     /** Normalized title key for matching curated titles against user-added CMS sources. */
     static String normalizeTitleForMatch(String raw) {
         if (raw == null) return "";
         String s = raw.trim().toLowerCase(Locale.ROOT);
-        s = s.replaceAll("[\\[(（【][^\\])）】]{0,18}[\\])）】]", " ");
-        s =
-                s.replaceAll(
-                        "(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b", " ");
-        s = s.replaceAll("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+", "");
-        return s;
+        s = TitleMatch.BRACKETS.matcher(s).replaceAll(" ");
+        s = TitleMatch.QUALITY.matcher(s).replaceAll(" ");
+        return TitleMatch.PUNCTUATION.matcher(s).replaceAll("");
     }
 
     static int extractSeasonNumber(String title) {

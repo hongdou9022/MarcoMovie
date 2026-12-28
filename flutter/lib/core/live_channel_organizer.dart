@@ -402,6 +402,7 @@ class LiveChannelOrganizer {
                   name: '线路 ${mergedStreams.length + 1}',
                   url: s.url,
                   headers: s.headers,
+                  windowsGuide: s.windowsGuide,
                 ),
               );
             }
@@ -1115,18 +1116,21 @@ class LiveStreamProber {
                   : '线路 ${i + 1}',
               url: reachableLines[i].ep.url,
               headers: reachableLines[i].ep.headers,
+              windowsGuide: reachableLines[i].ep.windowsGuide,
             ),
           for (var i = 0; i < unprobed.length; i++)
             CmsEpisode(
               name: '线路 ${reachableLines.length + i + 1}',
               url: unprobed[i].url,
               headers: unprobed[i].headers,
+              windowsGuide: unprobed[i].windowsGuide,
             ),
           for (var i = 0; i < deadLines.length; i++)
             CmsEpisode(
               name: '线路 ${reachableLines.length + unprobed.length + i + 1} (不可用)',
               url: deadLines[i].ep.url,
               headers: deadLines[i].ep.headers,
+              windowsGuide: deadLines[i].ep.windowsGuide,
             ),
         ];
 

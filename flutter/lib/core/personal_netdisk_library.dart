@@ -1769,6 +1769,31 @@ class PersonalCloudLibrary {
   }
 
   static bool isSupportedSite(CmsSite site) => site.api.startsWith(prefix);
+
+  // A Windows shortcut opens a verified account root without adding a
+  // subscription or writing a folder credential into preferences.
+  static final _roots = Expando<PersonalCloudLibrary>();
+  bool Function()? _rootCurrent;
+  static PersonalCloudLibrary? windowsRoot(CmsSite site) {
+    final root = _roots[site];
+    if (root != null && root._rootCurrent?.call() != true) {
+      throw const PersonalCloudException('stale_directory','目录或授权已更改，请重新打开');
+    }
+    return root;
+  }
+
+  static CmsSite bindWindowsRoot(PersonalCloudProvider provider, String owner,
+      PersonalCloudDriveClient client, bool Function() current) {
+    final key = 'desktop_${provider.key}_$owner';
+    final site = CmsSite(key:key, name:provider.displayName,type:1,api:'$prefix$key',
+        searchable:false);
+    _roots[site] = PersonalCloudLibrary._(
+      key:key,provider:provider,folderId:provider.rootFolderId,
+      folderName:provider.rootLabel,driveId:'',accountId:'',
+      client:client,ownsClient:false,
+    ).._rootCurrent = current;
+    return site;
+  }
   static bool isPlayableScheme(String url) => url.startsWith('$playScheme://play?');
 
   static String deterministicKey({
@@ -2144,6 +2169,7 @@ class PersonalCloudLibrary {
         ..clear()
         ..addAll(nextVerifiedCookies);
     }
+    if (_rootCurrent != null) return;
     final prefs = await SharedPreferences.getInstance();
     final prefKey = 'cloudlib.account.$key';
     if (prefs.getString(prefKey) != null) {
@@ -2247,6 +2273,10 @@ class PersonalCloudLibrary {
       throw const PersonalCloudException('invalid_episode', '个人网盘播放引用无效');
     }
     final p = uri.queryParameters;
+    if (_rootCurrent != null && (_rootCurrent!() != true ||
+        p['provider'] != provider.key || _accountId.isEmpty)) {
+      throw const PersonalCloudException('stale_directory', '目录或授权已更改，请重新打开');
+    }
     final targetProvider =
         PersonalCloudProvider.fromKey(p['provider'] ?? '') ?? provider;
     final urlAccount = (p['account'] ?? '').trim();

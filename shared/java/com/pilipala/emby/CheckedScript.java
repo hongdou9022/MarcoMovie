@@ -100,9 +100,187 @@ public final class CheckedScript {
 
     /** Shared with the local service host; Lite can classify without linking that API 21+ host. */
     public static boolean isBundle(String code) {
-        return code != null
-                && code.contains("catServerFactory")
-                && (code.contains("catDartServerPort") || START.matcher(code).find());
+        if (code == null || code.isEmpty()) return false;
+        if (code.contains("catServerFactory")
+                && (code.contains("catDartServerPort")
+                        || START.matcher(code).find()
+                        || hasModuleExportProp(code, "start"))) {
+            return true;
+        }
+        return (code.contains("exports") || code.contains("module"))
+                && hasModuleExportProp(code, "start")
+                && hasModuleExportProp(code, "stop");
+    }
+
+    private static boolean isIdentChar(char c) {
+        return (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '_'
+                || c == '$';
+    }
+
+    private static int skipWs(String s, int i, int limit) {
+        while (i < limit) {
+            char c = s.charAt(i);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') i++;
+            else break;
+        }
+        return i;
+    }
+
+    /**
+     * Evaluates a bracket string expression such as {@code ['exports']} or {@code ['expor'+'ts']}.
+     * Returns the index immediately after {@code ]}, or -1 if it is not a simple literal concat.
+     */
+    private static int parseBracketStringExpr(String code, int openBracket, StringBuilder out) {
+        int limit = Math.min(code.length(), openBracket + 96);
+        int i = skipWs(code, openBracket + 1, limit);
+        int parts = 0;
+        while (i < limit && parts < 6) {
+            char quote = code.charAt(i);
+            if (quote != '\'' && quote != '"') return -1;
+            i++;
+            int start = i;
+            while (i < limit && code.charAt(i) != quote) {
+                char ch = code.charAt(i);
+                if (ch == '\\' || ch == '\r' || ch == '\n') return -1;
+                i++;
+            }
+            if (i >= limit) return -1;
+            out.append(code, start, i);
+            i++;
+            parts++;
+            i = skipWs(code, i, limit);
+            if (i < limit && code.charAt(i) == ']') return i + 1;
+            if (i < limit && code.charAt(i) == '+') {
+                i = skipWs(code, i + 1, limit);
+                continue;
+            }
+            return -1;
+        }
+        return -1;
+    }
+
+    private static boolean matchesObjectKey(String code, int pos, int limit, String prop) {
+        int len = prop.length();
+        if (pos >= limit) return false;
+        char first = code.charAt(pos);
+        int after;
+        if (first == '[') {
+            StringBuilder key = new StringBuilder();
+            after = parseBracketStringExpr(code, pos, key);
+            if (after < 0 || !prop.equals(key.toString())) return false;
+        } else if (first == '\'' || first == '"') {
+            if (pos + 1 + len >= limit) return false;
+            if (!code.regionMatches(pos + 1, prop, 0, len)) return false;
+            if (code.charAt(pos + 1 + len) != first) return false;
+            after = pos + 2 + len;
+        } else {
+            if (pos + len > limit) return false;
+            if (!code.regionMatches(pos, prop, 0, len)) return false;
+            after = pos + len;
+            if (after < limit && isIdentChar(code.charAt(after))) return false;
+        }
+        after = skipWs(code, after, limit);
+        if (after >= limit) return false;
+        char sep = code.charAt(after);
+        return sep == ':' || sep == ',' || sep == '}';
+    }
+
+    private static boolean objectLiteralHasProperty(String code, int openBrace, String prop) {
+        int limit = Math.min(code.length(), openBrace + 2048);
+        int depth = 1;
+        boolean expectKey = true;
+        int i = openBrace + 1;
+        while (i < limit && depth > 0) {
+            if (depth == 1 && expectKey) {
+                i = skipWs(code, i, limit);
+                if (i >= limit) return false;
+                if (code.charAt(i) == '}') return false;
+                if (matchesObjectKey(code, i, limit, prop)) return true;
+                expectKey = false;
+            }
+            char c = code.charAt(i);
+            if (c == '\'' || c == '"') {
+                char quote = c;
+                i++;
+                while (i < limit) {
+                    char ch = code.charAt(i);
+                    if (ch == '\\') {
+                        i += 2;
+                        continue;
+                    }
+                    if (ch == quote) break;
+                    i++;
+                }
+            } else if (c == '{' || c == '[' || c == '(') {
+                depth++;
+            } else if (c == '}' || c == ']' || c == ')') {
+                depth--;
+            } else if (depth == 1 && c == ',') {
+                expectKey = true;
+            }
+            i++;
+        }
+        return false;
+    }
+
+    private static boolean matchesExportAssignmentRhs(String code, int afterTarget, String prop) {
+        int limit = Math.min(code.length(), afterTarget + 2100);
+        int i = skipWs(code, afterTarget, limit);
+        if (i >= limit) return false;
+        char c = code.charAt(i);
+        if (c == '=') {
+            if (i + 1 < limit && code.charAt(i + 1) == '=') return false;
+            int rhs = skipWs(code, i + 1, limit);
+            return rhs < limit
+                    && code.charAt(rhs) == '{'
+                    && objectLiteralHasProperty(code, rhs, prop);
+        }
+        if (c == '.') {
+            int p = skipWs(code, i + 1, limit);
+            int len = prop.length();
+            if (p + len > limit || !code.regionMatches(p, prop, 0, len)) return false;
+            int after = p + len;
+            if (after < limit && isIdentChar(code.charAt(after))) return false;
+            after = skipWs(code, after, limit);
+            return after < limit
+                    && code.charAt(after) == '='
+                    && (after + 1 >= limit || code.charAt(after + 1) != '=');
+        }
+        if (c == '[') {
+            StringBuilder key = new StringBuilder();
+            int afterBracket = parseBracketStringExpr(code, i, key);
+            if (afterBracket < 0 || !prop.equals(key.toString())) return false;
+            int after = skipWs(code, afterBracket, limit);
+            return after < limit
+                    && code.charAt(after) == '='
+                    && (after + 1 >= limit || code.charAt(after + 1) != '=');
+        }
+        return false;
+    }
+
+    private static boolean hasModuleExportProp(String code, String prop) {
+        int len = code.length();
+        for (int pos = code.indexOf("exports"); pos >= 0; pos = code.indexOf("exports", pos + 7)) {
+            if (pos > 0 && isIdentChar(code.charAt(pos - 1))) continue;
+            int end = pos + 7;
+            if (end < len && isIdentChar(code.charAt(end))) continue;
+            if (matchesExportAssignmentRhs(code, end, prop)) return true;
+        }
+        for (int pos = code.indexOf("module"); pos >= 0; pos = code.indexOf("module", pos + 6)) {
+            if (pos > 0 && isIdentChar(code.charAt(pos - 1))) continue;
+            int end = pos + 6;
+            if (end < len && isIdentChar(code.charAt(end))) continue;
+            int bracket = skipWs(code, end, Math.min(len, end + 16));
+            if (bracket >= len || code.charAt(bracket) != '[') continue;
+            StringBuilder target = new StringBuilder();
+            int afterBracket = parseBracketStringExpr(code, bracket, target);
+            if (afterBracket < 0 || !"exports".equals(target.toString())) continue;
+            if (matchesExportAssignmentRhs(code, afterBracket, prop)) return true;
+        }
+        return false;
     }
 
     // A URL is never attached to an error: parser, redirect and transport exceptions may echo it.

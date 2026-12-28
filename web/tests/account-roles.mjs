@@ -32,9 +32,14 @@ export async function checkRoles({api,db,login,pw,admin,member,viewer,phone}) {
     await api("me",browser);
   }
   const native=await login("primary","windows");
+  const otherPlatform=await login("primary","ios_phone");
+  for(const path of [drives+"/device","me/media-settings/device","me/series-schedule"]){
+    await api(path,otherPlatform.accessToken,undefined,"GET",200);
+    await api(path,{Cookie:"__Host-ct-session="+otherPlatform.accessToken},undefined,"GET",401);
+  }
   await api("me",{Cookie:"__Host-ct-session="+native.accessToken},undefined,"GET",401);
   await api("auth/refresh",{Origin:admin.Origin,Cookie:"__Host-ct-refresh="+native.refreshToken},{},"POST",401);
-  await api(drives+"/device",native.accessToken,undefined,"GET",403);
+  assert.deepEqual((await api(drives+"/device",native.accessToken)).data.drives,{});
   const updated=(await api("auth/refresh",null,{refreshToken:native.refreshToken})).data;
   const denied=async()=>{
     await api("me",updated.accessToken,undefined,"GET",401);
@@ -56,4 +61,5 @@ export async function checkRoles({api,db,login,pw,admin,member,viewer,phone}) {
   await api("me",phone);
   await api("me",member);
   console.log("PASS VIP-only devices, Web-only administrator, owner binding, channel separation and upgrade");
+  return otherPlatform.accessToken;
 }

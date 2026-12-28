@@ -620,6 +620,14 @@ public class MoviePlayer {
         }
     }
 
+    // Media3 posts both buffering edges from main. If READY is already queued, the
+    // monitor will stop before its first tick. A measured transfer counter also stays
+    // nonnegative for this preparation, so its first tick needs no UID fallback.
+    final boolean needsRebufferUidBaseline() {
+        if (getClass() != MoviePlayer.class || !readySent) return true;
+        return bufferingActive && (!transferCounterInstalled || lastMeasuredBytesPerSec < 0L);
+    }
+
     public long networkSpeedBytesPerSec() {
         if (!transferCounterInstalled) {
             return -1L;
@@ -1755,8 +1763,14 @@ public class MoviePlayer {
                                             || fullLower.contains("type=m3u8")
                                             || fullLower.contains("format=m3u8")
                                             || fullLower.contains("/hls/"));
+                    // Route opaque script responses through the same cancellable worker as
+                    // other ambiguous media. A display name like "episode.mp4" can hide an MPD.
+                    boolean scriptProxy = ProxyAddress.isLoopbackHost(address.getHost())
+                            && MediaContentProbe.loopbackRoute(fullLower)
+                                    == MediaContentProbe.LoopbackRoute.SCRIPT;
                     boolean knownContainer =
-                            !hintedHls
+                            !scriptProxy
+                                    && !hintedHls
                                     && !explicitDash
                                     && !detectKnownContainer(epName, address).isEmpty();
                     boolean cloudOrLocalProxy =
@@ -2157,8 +2171,11 @@ public class MoviePlayer {
     private static boolean isCloudDriveOrLocalProxyHost(String host, String fullLower) {
         if (fullLower == null || fullLower.isEmpty()) return false;
         if (fullLower.contains("m3u8") || fullLower.contains(".mpd")) return false;
-        if (("127.0.0.1".equals(host) || "localhost".equals(host))
-                && (fullLower.contains("/proxy") || fullLower.contains("/bluray/"))) {
+        if (ProxyAddress.isLoopbackHost(host)
+                && (MediaContentProbe.loopbackRoute(fullLower)
+                                == MediaContentProbe.LoopbackRoute.NETDISK
+                        || ProxyAddress.isInProcessMediaProxy(fullLower)
+                        || fullLower.contains("/bluray/"))) {
             return true;
         }
         return host.contains("quark.cn")
@@ -2357,6 +2374,18 @@ public class MoviePlayer {
 
     public boolean isPlaying() {
         return onMain(() -> !released && exo != null && exo.isPlaying());
+    }
+
+    boolean isStandardMedia3() {
+        return getClass() == MoviePlayer.class && !ijkMode && !dv5GlToneMap;
+    }
+
+    // During a rebuffer there is no output, but pause must still cancel automatic resume.
+    boolean isRebufferingWithPlayIntent() {
+        return onMain(
+                () -> !released && readySent && exo != null
+                        && exo.getPlaybackState() == Player.STATE_BUFFERING
+                        && exo.getPlayerError() == null && exo.getPlayWhenReady());
     }
 
     public int getCurrentPosition() {

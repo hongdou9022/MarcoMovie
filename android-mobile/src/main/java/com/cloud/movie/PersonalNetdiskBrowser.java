@@ -1045,11 +1045,21 @@ final class PersonalNetdiskBrowser {
     }
 
     static void openDriveFiles(final MainActivity a, final String rawProvider) {
+        openDriveFiles(a, rawProvider, true);
+    }
+
+    static void openConfiguredFiles(MainActivity a, String provider) {
+        openDriveFiles(a, provider, false);
+    }
+
+    private static void openDriveFiles(
+            final MainActivity a, final String rawProvider, boolean offerLogin) {
         if (a == null || a.isFinishing()) return;
         final String provider = NetdiskStore.normalizeDriveKey(rawProvider);
         if (provider.isEmpty()) return;
         if (!NetdiskStore.isLoggedIn(NetdiskStore.personalStore(a), provider)) {
-            showQrLoginSheet(a, provider, () -> openDriveFiles(a, provider));
+            if (offerLogin) showQrLoginSheet(a, provider, () -> openDriveFiles(a, provider));
+            else a.toast("网盘授权已失效，请在设置中重新授权");
             return;
         }
         final List<FolderBreadcrumb> stack = new ArrayList<>();

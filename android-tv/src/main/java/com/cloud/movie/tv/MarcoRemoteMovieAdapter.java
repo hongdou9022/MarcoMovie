@@ -669,19 +669,12 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             if (a.player == null || !a.prepared || a.playbackControls == null) {
                 return makeResult("rejected", "unsupported_surface", null);
             }
-            if ("play".equals(op) || "pause".equals(op) || "toggle".equals(op)
-                    || "seekTo".equals(op)) PlaybackController.finishAndFlushSeek(a);
-            if ("play".equals(op)) {
-                if (!a.player.isPlaying()) {
-                    PlaybackController.togglePlayback(a);
-                }
-            } else if ("pause".equals(op)) {
-                if (a.player.isPlaying()) {
-                    PlaybackController.togglePlayback(a);
-                }
+            if ("play".equals(op) || "pause".equals(op)) {
+                PlaybackController.requestPlayback(a, "play".equals(op));
             } else if ("toggle".equals(op)) {
                 PlaybackController.togglePlayback(a);
             } else if ("seekTo".equals(op)) {
+                PlaybackController.finishAndFlushSeek(a);
                 Object val = payload.get("value");
                 if (!MarcoRemoteCodec.isExactInt(val) || MarcoRemoteCodec.asLong(val) < 0L) {
                     return makeResult("rejected", "invalid_payload", null);

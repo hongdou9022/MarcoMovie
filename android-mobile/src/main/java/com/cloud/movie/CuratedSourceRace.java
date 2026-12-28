@@ -186,7 +186,7 @@ final class CuratedSourceRace {
     private static String cacheKey(int engineEpoch, String title) {
         String norm = MobileCuratedDiscovery.normalizeMatchKey(title);
         if (norm.isEmpty()) return "";
-        return engineEpoch + "|" + norm;
+        return engineEpoch + "|" + NetdiskStore.revision() + "|" + norm;
     }
 
     static Match getCached(int engineEpoch, String title, Cms.Config config) {
@@ -233,7 +233,7 @@ final class CuratedSourceRace {
         String norm = MobileCuratedDiscovery.normalizeMatchKey(title);
         if (norm.isEmpty()) return "";
         String dep = depotId == null ? "" : depotId.trim();
-        return engineEpoch + "|" + dep + "|" + norm;
+        return engineEpoch + "|" + NetdiskStore.revision() + "|" + dep + "|" + norm;
     }
 
     static List<Match> getAllCached(int engineEpoch, String depotId, String title) {

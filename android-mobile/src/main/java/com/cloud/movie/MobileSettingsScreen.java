@@ -2007,7 +2007,7 @@ final class MobileSettingsScreen {
                                 a,
                                 MobileIcons.IC_NETDISK,
                                 TINT_BLUE,
-                                "我的云盘",
+                                "网盘配置",
                                 websiteDrives > 0 ? "网站管理 " + websiteDrives + " 项"
                                         : loggedDrives > 0 ? ("已登 " + loggedDrives + " 项") : "网站配置或本机授权",
                                 () -> AccountPanel.show(a, null)),

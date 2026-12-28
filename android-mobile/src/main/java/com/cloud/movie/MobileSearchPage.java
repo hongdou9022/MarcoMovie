@@ -89,6 +89,7 @@ final class MobileSearchPage {
         final boolean privateMode;
         final Object config;
         final int engineEpoch;
+        final long driveRevision = NetdiskStore.revision();
         int generation;
         final int totalSites;
         final boolean exactMode;
@@ -152,7 +153,7 @@ final class MobileSearchPage {
         }
 
         private String cacheKey(Cms.Site site) {
-            return engineEpoch + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
+            return engineEpoch + ":" + driveRevision + ":" + (privateMode ? "1" : "0") + ":" + site.key + ":"
                     + (site.quickSearch ? "q" : "f") + ":" + normalizedCacheQuery;
         }
 
@@ -289,7 +290,8 @@ final class MobileSearchPage {
         }
 
         synchronized boolean matchesContext(boolean curPrivate, Object curConfig, int curEpoch) {
-            return privateMode == curPrivate && config == curConfig && engineEpoch == curEpoch;
+            return privateMode == curPrivate && config == curConfig && engineEpoch == curEpoch
+                    && driveRevision == NetdiskStore.revision();
         }
 
         synchronized boolean acceptSiteBatch(
@@ -307,6 +309,7 @@ final class MobileSearchPage {
                     || privateMode != curPrivate
                     || config != curConfig
                     || engineEpoch != curEpoch
+                    || driveRevision != NetdiskStore.revision()
                     || generation != curGeneration) {
                 return false;
             }
@@ -1709,10 +1712,19 @@ final class MobileSearchPage {
                         ? (shell.getTopDockClearancePx() + a.dp(10))
                         : (a.statusBarHeight() + a.dp(10));
         page.setPadding(padH, topPad, padH, 0);
+        // A website refresh can revoke access while this tab is still on screen.
+        final Runnable driveChanged = () -> a.ui.post(() -> {
+            SearchSession cur = displayedSession[0];
+            if (cur == null || cur.driveRevision == NetdiskStore.revision()
+                    || !UiCompat.isAttached(page) || owner != a.current) return;
+            if (cur == activeSession) invalidateSession();
+            if (onReattachSync[0] != null) onReattachSync[0].run();
+        });
         page.addOnAttachStateChangeListener(
                 new View.OnAttachStateChangeListener() {
                     @Override
                     public void onViewAttachedToWindow(View v) {
+                        NetdiskStore.addListener(driveChanged);
                         // The outgoing animation also attaches the old root behind detail.
                         if (route(owner, a.current, a.back, MobileRootShell.activeTab)
                                 != Route.VISIBLE) {
@@ -1730,6 +1742,7 @@ final class MobileSearchPage {
 
                     @Override
                     public void onViewDetachedFromWindow(View v) {
+                        NetdiskStore.removeListener(driveChanged);
                         if (PAGE_TOKEN.get() != pageTokenHolder[0]) return;
                         SearchSession s = displayedSession[0];
                         if (s != null
@@ -1877,6 +1890,12 @@ final class MobileSearchPage {
                     modeHint.setText(exact ? "仅保留原始完整片名完全一致的结果" : "精确命中优先 · 跨源聚合");
                 };
         updateModePills.run();
+
+        final HorizontalScrollView suggestions = new HorizontalScrollView(a);
+        suggestions.setHorizontalScrollBarEnabled(false);
+        suggestions.setTag("search-pinyin-suggestions");
+        suggestions.setVisibility(View.GONE);
+        controls.addView(suggestions, new LinearLayout.LayoutParams(-1, -2));
 
         // 2. History chips + status row
         final LinearLayout historySection = a.vertical();
@@ -2470,26 +2489,7 @@ final class MobileSearchPage {
                         HorizontalScrollView hsv = new HorizontalScrollView(a);
                         hsv.setHorizontalScrollBarEnabled(false);
                         hsv.setPadding(0, a.dp(8), 0, 0);
-                        LinearLayout pills = a.row();
-                        for (final String kw : hist) {
-                            TextView chip = a.text(kw, 12.5f, p.textPrimary);
-                            chip.setMinWidth(a.dp(48));
-                            chip.setMinHeight(a.dp(48));
-                            chip.setGravity(Gravity.CENTER);
-                            chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
-                            chip.setBackground(MobileTheme.subtleBg(a, 999));
-                            MobileMotion.bindPress(chip, 0.94f);
-                            chip.setOnClickListener(
-                                    v -> {
-                                        input.setText(kw);
-                                        input.setSelection(kw.length());
-                                        runSearch[0].run();
-                                    });
-                            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                            lp.rightMargin = a.dp(8);
-                            pills.addView(chip, lp);
-                        }
-                        hsv.addView(pills);
+                        hsv.addView(titleChips(a, input, hist, runSearch[0]));
                         historySection.addView(hsv);
                     }
                 };
@@ -2643,9 +2643,13 @@ final class MobileSearchPage {
                                     }
                                 }
                             };
+                    // Apply the same predicate to fresh and cached pages before the coordinator
+                    // de-duplicates or cuts the list to the per-site result limit.
+                    final SearchCoordinator.Runner runner = session.cachedRunner(fetch);
                     final SearchCoordinator coordinator =
                             new SearchCoordinator(
-                                    session.cachedRunner(fetch),
+                                    (site, term) -> MobileDriveSearch.results(
+                                            a, site, runner.search(site, term)),
                                     (site, videos, outcome) -> {
                                         SiteBatch batch =
                                                 new SiteBatch(session, site, videos, outcome,
@@ -2696,8 +2700,11 @@ final class MobileSearchPage {
                     coordinator.start(searchable, q);
                 };
 
+        final LocalSuggestions local = new LocalSuggestions(
+                a, owner, input, suggestions, () -> runSearch[0].run());
         runSearch[0] =
                 () -> {
+                    local.clear();
                     final String q = input.getText().toString().trim();
                     if (q.isEmpty()) {
                         MobileMotion.shakeInvalid(input);
@@ -2771,6 +2778,8 @@ final class MobileSearchPage {
                 };
         fuzzyPill.setOnClickListener(switchMode);
         exactPill.setOnClickListener(switchMode);
+        input.addTextChangedListener(local);
+        input.addOnAttachStateChangeListener(local);
         goBtn.setOnClickListener(v -> runSearch[0].run());
         input.setOnEditorActionListener(
                 (v, actionId, event) -> {
@@ -2847,6 +2856,106 @@ final class MobileSearchPage {
                             }
                         });
             }
+        }
+    }
+
+    private static LinearLayout titleChips(
+            MainActivity a, EditText input, List<String> titles, Runnable submit) {
+        MobileTheme.Palette p = MobileTheme.of(a);
+        LinearLayout pills = a.row();
+        for (final String kw : titles) {
+            TextView chip = a.text(kw, 12.5f, p.textPrimary);
+            chip.setMinWidth(a.dp(48));
+            chip.setMinHeight(a.dp(48));
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
+            chip.setBackground(MobileTheme.subtleBg(a, 999));
+            MobileMotion.bindPress(chip, 0.94f);
+            chip.setOnClickListener(
+                    v -> {
+                        input.setText(kw);
+                        input.setSelection(kw.length());
+                        submit.run();
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = a.dp(8);
+            pills.addView(chip, lp);
+        }
+        return pills;
+    }
+
+    /** Offline suggestions never rewrite a literal search or launch a source request while typing. */
+    private static final class LocalSuggestions
+            implements android.text.TextWatcher, View.OnAttachStateChangeListener, Runnable {
+        private final MainActivity a;
+        private final MainActivity.Screen owner;
+        private final EditText input;
+        private final HorizontalScrollView strip;
+        private final Runnable submit;
+        private int sequence;
+
+        LocalSuggestions(MainActivity a, MainActivity.Screen owner, EditText input,
+                HorizontalScrollView strip, Runnable submit) {
+            this.a = a;
+            this.owner = owner;
+            this.input = input;
+            this.strip = strip;
+            this.submit = submit;
+        }
+
+        void clear() {
+            sequence++;
+            a.ui.removeCallbacks(this);
+            strip.removeAllViews();
+            strip.setVisibility(View.GONE);
+        }
+
+        @Override public void onViewDetachedFromWindow(View v) { clear(); }
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+        @Override
+        public void afterTextChanged(android.text.Editable s) {
+            clear();
+            if (s.length() >= 2 && s.length() <= 48 && input.hasFocus()) {
+                a.ui.postDelayed(this, 150);
+            }
+        }
+
+        private boolean active() {
+            return owner == a.current && !a.switchingPrivacy && !a.isFinishing()
+                    && !a.isDestroyed() && UiCompat.isAttached(input);
+        }
+
+        @Override
+        public void run() {
+            if (!active()) return;
+            String query = input.getText().toString().trim().replace("'", "").replace("’", "");
+            if (!query.matches("(?=.*[a-zA-Z])[a-zA-Z0-9 ]{2,48}")) return;
+            final int request = sequence;
+            final TvSearchContext space = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+            a.phoneticWork.execute(() -> {
+                if (a.phonetic == null) {
+                    try {
+                        a.phoneticReady.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException cancelled) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                PhoneticSearchIndex index = a.phonetic;
+                if (index == null) return;
+                List<String> hits = index.suggestTitles(query, 6, true);
+                if (hits.isEmpty()) return;
+                a.ui.post(() -> {
+                    if (sequence != request || !active() || a.phonetic != index
+                            || !space.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                    strip.addView(titleChips(a, input, hits, submit));
+                    strip.scrollTo(0, 0);
+                    strip.setVisibility(View.VISIBLE);
+                });
+            });
         }
     }
 

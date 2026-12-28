@@ -168,10 +168,18 @@ public final class MobileCatPawImportChecks {
         }
     }
 
-    private static void reject(Context context, String url, int requests) {
+    private static String verifiedFixture(Context context, String address) throws Exception {
+        CheckedScript script = CheckedScript.read(address);
+        java.lang.reflect.Method install = SourceController.class.getDeclaredMethod(
+                "installOrWrapCheckedScript", Context.class, CheckedScript.class);
+        install.setAccessible(true);
+        return (String) install.invoke(null, context, script);
+    }
+
+    private static void reject(String url, int requests) {
         calls.clear();
         try {
-            SourceController.fetchImport(context, url);
+            CheckedScript.read(url);
             throw new AssertionError("expected rejection");
         } catch (IOException expected) {
             String message = expected.getMessage();
@@ -189,6 +197,18 @@ public final class MobileCatPawImportChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        check(CheckedScript.isBundle(BUNDLE), "classic factory bundle");
+        check(CheckedScript.isBundle(
+                        "module['ex' + 'ports'] = {['st'+'art']: f, ['stop']: g};"),
+                "bracketed lifecycle exports");
+        check(CheckedScript.isBundle(
+                        "const catServerFactory = {}; module.exports['start'] = f;"),
+                "factory and bracket start");
+        check(!CheckedScript.isBundle("module.exports = {start:f}; const stop = g;")
+                        && !CheckedScript.isBundle("module.exports = {restart:f,stop:g};")
+                        && !CheckedScript.isBundle("module.exports = {nested:{start:f,stop:g}};")
+                        && !CheckedScript.isBundle(RULE),
+                "ordinary scripts do not expose the bundle lifecycle");
         URL.setURLStreamHandlerFactory(
                 protocol -> {
                     if (!"https".equals(protocol) && !"http".equals(protocol)) return null;
@@ -225,7 +245,14 @@ public final class MobileCatPawImportChecks {
                 UiWidgets.importPreview(BASE + "/normal.json").equals(BASE + "/normal.json"),
                 "ordinary URL preview unchanged");
         String scriptUrl = Cms.normalizeHttp(ENTRY + "#private");
-        String config = SourceController.fetchImport(context, scriptUrl);
+        try {
+            SourceController.fetchImport(context, scriptUrl);
+            throw new AssertionError("website-only CloudTV accepted a direct subscription");
+        } catch (IOException expected) {
+            check(calls.isEmpty() && expected.getMessage().contains("登录网站"),
+                    "direct subscription blocked before network access");
+        }
+        String config = verifiedFixture(context, scriptUrl);
         String origin = SourceController.importOrigin(scriptUrl);
         check(origin.isEmpty(), "do not remember authenticated URL");
         check(
@@ -239,6 +266,8 @@ public final class MobileCatPawImportChecks {
                 parsed.sites.size() == 1
                         && parsed.sites.get(0).api.equals("catpaw://" + hash + "/api/video"),
                 "mobile import produces local CatPaw route");
+        check("paw_fixture".equals(parsed.sites.get(0).key),
+                "existing CatPaw station keeps the favorite lookup key");
         check(
                 parsed.danmakuUrls.contains("https://dm.example.test/api?url={url}")
                         && parsed.parses.size() == 1,
@@ -251,7 +280,7 @@ public final class MobileCatPawImportChecks {
                 "only verified payload staged");
 
         // .cjs.md5 with GNU checksum format
-        String cjsCfg = SourceController.fetchImport(context, BASE + "/cjs/index.cjs.md5");
+        String cjsCfg = verifiedFixture(context, BASE + "/cjs/index.cjs.md5");
         check(
                 Cms.parseConfig(cjsCfg, "")
                         .sites
@@ -262,7 +291,8 @@ public final class MobileCatPawImportChecks {
 
         // index.config.js resolves companion index.js.md5 (JSON digest format)
         check(CheckedScript.isConfigJs(BASE + "/cfg/index.config.js"), "isConfigJs matches");
-        String companionCfg = SourceController.fetchImport(context, BASE + "/cfg/index.config.js");
+        String companionCfg = verifiedFixture(context,
+                CheckedScript.companionBundleCandidates(BASE + "/cfg/index.config.js")[0]);
         check(
                 Cms.parseConfig(companionCfg, "")
                         .sites
@@ -272,7 +302,7 @@ public final class MobileCatPawImportChecks {
                 "index.config.js resolves companion bundle via JSON digest");
 
         // Direct unauthenticated index.js CatPaw bundle (without .md5)
-        String directCfg = SourceController.fetchImport(context, BASE + "/direct/index.js");
+        String directCfg = new CatPawHost(context).install(Cms.fetchImport(BASE + "/direct/index.js"));
         check(
                 Cms.parseConfig(directCfg, "")
                         .sites
@@ -291,7 +321,7 @@ public final class MobileCatPawImportChecks {
                 "authenticated direct index.js never persists credentials in origin");
 
         // Plain JS spider stays on JS route
-        String plain = SourceController.fetchImport(context, BASE + "/rule.js.md5");
+        String plain = verifiedFixture(context, BASE + "/rule.js.md5");
         check(
                 new JSONObject(plain)
                         .getJSONArray("sites")
@@ -322,10 +352,10 @@ public final class MobileCatPawImportChecks {
                         && openCfg.parses.size() == 1,
                 "CatVodOpen config_open.json video.sites/parses/danmaku parsed cleanly");
 
-        reject(context, ENTRY.replace("/s/", "/broken/"), 2);
-        reject(context, ENTRY.replace("/s/", "/foreign/"), 1);
-        reject(context, ENTRY.replace("/s/", "/denied/"), 1);
-        reject(context, ENTRY.replace("https:", "http:"), 0);
+        reject(ENTRY.replace("/s/", "/broken/"), 2);
+        reject(ENTRY.replace("/s/", "/foreign/"), 1);
+        reject(ENTRY.replace("/s/", "/denied/"), 1);
+        reject(ENTRY.replace("https:", "http:"), 0);
         System.out.println(
                 "PASS mobile CatPaw authenticated & CatVodOpen import: " + checks + " checks");
     }

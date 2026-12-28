@@ -1,0 +1,115 @@
+class DrawingParent {
+    int normalDraws;
+    protected void dispatchDraw(Object canvas) { normalDraws++; }
+}
+
+final class TvViewportBufferProbe extends DrawingParent {
+    static final int MIB = 1024 * 1024, GONE = 8, VERTICAL = 1, CULL_CHILD_THRESHOLD = 16;
+    static int checks;
+    static void check(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+        checks++;
+    }
+    // BUFFER
+
+    static final class View {
+        final int index;
+        View(int i) { index = i; }
+        int getTop() { return index * 10; }
+        int getBottom() { return getTop() + 10; }
+        int getVisibility() { return index == 9 ? GONE : 0; }
+    }
+    TvViewportBufferProbe viewport = this;
+    int previousBottom, firstBottom, lastTop, nextTop, overscanPx, drawn, children = 64;
+    int lastFirst = Integer.MIN_VALUE, lastLast = Integer.MIN_VALUE;
+    int getHeight() { return 720; }
+    int getOrientation() { return VERTICAL; }
+    int getScrollY() { return 0; }
+    int getChildCount() { return children; }
+    int computeOffsetYInViewport() { return 0; }
+    long getDrawingTime() { return 10L; }
+    View getChildAt(int index) {
+        if (index < 0 || index >= children) throw new AssertionError("stale index " + index);
+        return index == 4 ? null : new View(index);
+    }
+    void drawChild(Object canvas, View v, long time) { drawn++; }
+    // SCROLL
+
+    static final class SystemClock { static long elapsedRealtime() { return 42; } }
+    static final class TvDanmuPlayback { static void trace(String value) {} }
+    static final class State {
+        long position;
+        int resets;
+        void reset() { resets++; }
+        void onSeekSettled(long target) { position = target; }
+    }
+    final State smoothClock = new State(), layoutEngine = new State(), segmentCache = new State();
+    boolean pausedFramePending, closed, tracedVisible, enabled = true;
+    long visibleMountWallMs, nextRenderTraceWallMs;
+    Runnable queued;
+    int invalidations, animations, scheduled;
+    boolean isShown() { return true; }
+    void invalidate() { invalidations++; }
+    void postInvalidateOnAnimation() { animations++; }
+    void removeCallbacks(Runnable r) { if (queued == r) queued = null; }
+    boolean postDelayed(Runnable callback, long delay) {
+        check(queued == null && delay == 250L, "one delayed wakeup at 250ms");
+        scheduled++;
+        queued = callback;
+        return true;
+    }
+    // DANMU
+
+    void exercise() {
+        dispatchDraw(null);
+        check(drawn == 62 && lastLast == 63, "full range skips detached and gone children");
+        children = 18;
+        drawn = 0;
+        dispatchDraw(null);
+        check(drawn == 16, "shorter list bounded before next layout");
+        children = 0;
+        dispatchDraw(null);
+        check(normalDraws == 1, "empty list draws normally");
+        children = 24;
+        lastFirst = Integer.MIN_VALUE;
+        drawn = 0;
+        dispatchDraw(null);
+        check(drawn == 22, "return after layout");
+        int target = 24 * MIB;
+        check(clampToLiveHeadroom(target, 128, false, 12L * MIB) == 6 * MIB, "128 MiB");
+        check(clampToLiveHeadroom(target, 192, false, 64L * MIB) == target, "healthy 192 MiB");
+        check(clampToLiveHeadroom(target, 193, false, 0) == target, "larger heap");
+        check(clampToLiveHeadroom(target, 256, true, 0) == 4 * MIB, "low RAM override");
+        check(clampToLiveHeadroom(2 * MIB, 128, true, 0) == 2 * MIB, "smaller target");
+        int previous = 0;
+        for (int mb = -1; mb <= 64; mb++) {
+            int cap = clampToLiveHeadroom(target, 192, false, (long) mb * MIB);
+            check(cap >= previous && cap >= 4 * MIB && cap <= target, "monotonic at " + mb);
+            previous = cap;
+        }
+        scheduleFrame(false);
+        for (int i = 1; i <= 8; i++) {
+            onSeekSettled(i * 30000L);
+            scheduleFrame(false);
+        }
+        check(scheduled == 1 && segmentCache.position == 240000 && invalidations == 8,
+                "buffering and repeated seeks share a wakeup and keep the final target");
+        check(smoothClock.resets == 8 && layoutEngine.resets == 8, "no old tracks after seek");
+        Runnable next = queued;
+        queued = null;
+        next.run();
+        check(!pausedFramePending && invalidations == 9, "paused frame wakes");
+        scheduleFrame(false);
+        cancelPausedFrame();
+        scheduleFrame(true);
+        check(queued == null && animations == 1, "resume removes stale timer");
+        closed = true;
+        scheduleFrame(true);
+        scheduleFrame(false);
+        check(queued == null && animations == 1, "closed view stays idle");
+    }
+    public static void main(String[] args) {
+        new TvViewportBufferProbe().exercise();
+        System.out.println("PASS TV viewport, heap and danmu scheduling: " + checks);
+    }
+}

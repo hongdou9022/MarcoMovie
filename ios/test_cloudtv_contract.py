@@ -28,11 +28,12 @@ class CloudTVContractTests(unittest.TestCase):
         for path in ("me/devices", "auth/tv/approve", "me/subscription/config"):
             self.assertIn("/api/v2/" + path, account)
         private = (WORKER / "private-settings.ts").read_text("utf-8")
-        schedule = (WORKER / "clients.ts").read_text("utf-8").split("series-schedule", 1)[1]
-        self.assertIn("privateDeviceOwner", private)
+        schedule = (WORKER / "clients.ts").read_text("utf-8").split("const scheduleOwner", 1)[1]
+        self.assertIn("managedDeviceOwner", private)
         for kind in ("ios_phone", "ios_pad"):
             self.assertIn(f'"{kind}"', private)
-        self.assertEqual(schedule.count('device(c, [...mobilenew, "android_tv"])'), 2)
+        self.assertIn('device(c, [...mobilenew, "android_tv"])', schedule)
+        self.assertEqual(schedule.count("const a = scheduleOwner(c)"), 2)
 
     def test_mobile_wiring(self):
         settings = (APP / "Features/Settings/SettingsSplitViewController.swift").read_text("utf-8")

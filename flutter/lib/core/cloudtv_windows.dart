@@ -4,7 +4,9 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
-import 'package:path_provider/path_provider.dart';
+import 'windows_catalog.dart';
+import 'desktop_webview_js_bridge.dart';
+import 'windows_library.dart';
 
 import 'models.dart';
 import 'danmu/danmu_prefs.dart';
@@ -13,11 +15,17 @@ import 'secure_credential_store.dart';
 
 /// Opt-in Windows data-station adapter. Not initialized by Harmony, macOS or mobile.
 class CloudTvWindows {
-  CloudTvWindows(this.storage);
+  CloudTvWindows(this.storage, {CloudRequest? request})
+      : _request = request ?? _network;
+  final CloudRequest _request;
+  String get deviceId => _active?['deviceId'] ?? '';
+  String get origin => _active?['origin'] ?? '';
+  WindowsCatalog? get catalog => storage.windowsCatalog;
+  int get count =>
+      (catalog?.config.sites.length ?? 0) + (catalog?.config.lives.length ?? 0);
+
   final StorageService storage;
-  static final Map<String, String> _danmuOrigins = {};
-  static String? danmuOriginFor(String subscriptionId) =>
-      Platform.isWindows ? _danmuOrigins[subscriptionId] : null;
+  static final _cooldowns = <String, DateTime>{};
   String get _profileKey => sha256
       .convert(utf8.encode(storage.dataDirectory.absolute.path.toLowerCase()))
       .toString();
@@ -34,15 +42,16 @@ class CloudTvWindows {
   static bool isManaged(SubscriptionEntry e) =>
       e.id.startsWith('cloudtv-managed:') && e.format == 'CloudTV';
   Future<T> _serial<T>(Future<T> Function() fn) {
-    if (!Platform.isWindows)
+    if (!Platform.isWindows) {
       return Future<T>.error(UnsupportedError('Windows only'));
+    }
     final result = _pending.then((_) async {
       final folder = Directory(
-        '${(await getApplicationSupportDirectory()).path}/cloudtv',
+        '${storage.dataDirectory.path}/cloudtv',
       );
       await folder.create(recursive: true);
-      final file = await File('${folder.path}/session.lock')
-          .open(mode: FileMode.append);
+      final file =
+          await File('${folder.path}/session.lock').open(mode: FileMode.append);
       bool locked = false;
       try {
         await file.lock(FileLock.blockingExclusive);
@@ -52,17 +61,14 @@ class CloudTvWindows {
           _memoryOnly = false;
           _active = null;
           _installation = null;
-          _danmuOrigins.clear();
           _currentProfile = _profileKey;
         }
         if (!_memoryOnly) {
-          final priorOwner = _active == null ? null : _owner;
           _loaded = false;
           _active = null;
           await _load();
-          if (priorOwner != (_active == null ? null : _owner))
-            _danmuOrigins.clear();
         }
+        await _attach();
         return await fn();
       } finally {
         try {
@@ -84,6 +90,106 @@ class CloudTvWindows {
   }
 
   Future<void> load() => _serial(_load);
+
+  String get _snapshot => 'windows-catalog-$_owner.json';
+  Future<void> _attach() async {
+    if (!loggedIn) {
+      if (catalog != null) {
+        storage.useWindowsCatalog(null);
+        await DesktopWebViewJsBridge.instance.selectWindowsAccount('');
+      }
+      return;
+    }
+    if (catalog?.owner == _owner) return;
+    await DesktopWebViewJsBridge.instance.selectWindowsAccount(_owner);
+    final profile = WindowsCatalog(_owner);
+    final journal = 'windows-routes-$_owner.json';
+    profile.routes.save = (data) => storage.writeWindowsCache(journal, data);
+    try {
+      final f = File('${storage.dataDirectory.path}/$journal');
+      if (await f.exists()) {
+        final data = jsonDecode(await f.readAsString());
+        profile.routes.searchBook.restore(data['searchStats']);
+        final rows = data['samples'] as List;
+        profile.routes.samples =
+            rows.whereType<Map<String, dynamic>>().take(600).toList();
+      }
+    } catch (_) {}
+    unawaited(profile.routes.refresh());
+    try {
+      final file = File('${storage.dataDirectory.path}/$_snapshot');
+      if (await file.exists()) {
+        final cache = jsonDecode(await file.readAsString()) as Map;
+        if (cache['owner'] == _owner) {
+          profile.seen.addAll(Map<String, String>.from(cache['seen']));
+          profile.replace(cache['body'], cache['etag']);
+        }
+      } else {
+        // The previous client stored the account snapshot in its public registry.
+        // Never fall back to a different account or to a manual subscription.
+        for (final sub in storage.getSubscriptions()) {
+          if (sub.id == _managedId && isManaged(sub)) {
+            profile.replace(sub.rawContent, null);
+          }
+        }
+      }
+    } catch (_) {/* A malformed cache must force an unconditional GET. */}
+    final name = 'windows-library-$_owner.json';
+    Timer? timer;
+    final library = WindowsLibrary(
+        profile, (data) => storage.writeWindowsCache(name, data), () {
+      timer?.cancel();
+      timer = Timer(const Duration(milliseconds: 300), () {
+        if (catalog == profile) {
+          unawaited(syncRecords(profile,
+                  schedule: storage.windowsLibrary?.scheduleDirty == true)
+              .catchError((Object _) {}));
+        }
+      });
+    });
+    final f = File('${storage.dataDirectory.path}/$name');
+    try {
+      if (await f.exists()) library.restore(jsonDecode(await f.readAsString()));
+    } catch (_) {
+      library.readable = false;
+      library.status = '记录文件无法读取，已停止覆盖';
+    }
+    library.addListener(() => storage.watchHistoryRevision.value++);
+    storage.useWindowsCatalog(profile, library: library);
+  }
+
+  Future<void> syncRecords(WindowsCatalog current, {bool schedule = false}) =>
+      _serial(() async {
+        if (catalog != current) return;
+        await _records(schedule: schedule);
+      });
+
+  Future<void> _records({required bool schedule}) async {
+    final library = storage.windowsLibrary;
+    if (library == null || !library.readable) return;
+    if (deviceId.isEmpty) {
+      _active!['deviceId'] =
+          (await _auth('GET', '/api/v2/me', null)).checked()['deviceId'];
+      await _persist();
+    }
+    await library.sync(_auth, deviceId);
+    if (schedule && library.active) {
+      try {
+        await library.syncSchedule(_auth);
+      } catch (_) {
+        library.scheduleStatus = '暂未同步，已保留本机排期';
+      }
+      library.project();
+    }
+  }
+
+  Future<void> _forget() async {
+    _active = null;
+    storage.useWindowsCatalog(null);
+    await _persist();
+    await DesktopWebViewJsBridge.instance.selectWindowsAccount('');
+  }
+
   Future<void> _load() async {
     if (_loaded) return;
     try {
@@ -94,7 +200,6 @@ class CloudTvWindows {
         _active = data;
       }
     } catch (_) {
-      _danmuOrigins.clear();
       _active = null;
     }
     _loaded = true;
@@ -107,8 +212,9 @@ class CloudTvWindows {
         u.userInfo.isNotEmpty ||
         u.hasQuery ||
         u.hasFragment ||
-        (u.path != '' && u.path != '/'))
+        (u.path != '' && u.path != '/')) {
       throw const FormatException('请输入 HTTPS 服务地址，不含路径或凭据');
+    }
     return u.replace(path: '');
   }
 
@@ -131,7 +237,7 @@ class CloudTvWindows {
   String get _owner => sha256
       .convert(utf8.encode("${_active!['origin']}\n${_active!['userId']}"))
       .toString();
-  String get _managedId => 'cloudtv-managed:' + _owner;
+  String get _managedId => 'cloudtv-managed:$_owner';
   Future<void> login(String origin, String name, String pass) =>
       _serial(() async {
         await _load();
@@ -140,22 +246,34 @@ class CloudTvWindows {
         try {
           _installation ??= await _readFresh(keyInstall);
         } catch (_) {}
-        ;
         _installation ??= base64Url.encode(
           List<int>.generate(24, (_) => Random.secure().nextInt(256)),
         );
         try {
           await storage.cloudTvVault.write(keyInstall, _installation!);
         } catch (_) {}
-        final r = await _request(base, 'POST', '/api/v2/auth/login', {
-          'username': name.trim(),
-          'password': pass,
-          'clientKind': 'windows',
-          'installationId': _installation,
-        }, null);
+        final r = await _request(
+            base,
+            'POST',
+            '/api/v2/auth/login',
+            {
+              'username': name.trim(),
+              'password': pass,
+              'clientKind': 'windows',
+              'installationId': _installation,
+            },
+            null);
         final j = r.checked();
         final u = j['user'] as Map;
+        if (u['role'] != 'vip' ||
+            u['id'] is! String ||
+            j['deviceId'] is! String ||
+            j['accessToken'] is! String ||
+            j['refreshToken'] is! String) {
+          throw const CloudFailure(403, 'vip_required');
+        }
         _active = {
+          'deviceId': j['deviceId'],
           'origin': base,
           'userId': u['id'],
           'username': u['username'],
@@ -163,17 +281,25 @@ class CloudTvWindows {
           'refresh': j['refreshToken'],
         };
         await _persist();
+        await _attach();
       });
-  Future<_Reply> _auth(
+  Future<CloudReply> _auth(
     String method,
     String path,
     Map<String, dynamic>? data, {
     String? etag,
     String? ifMatch,
+    int? schema,
   }) async {
     final a = _active;
     if (a == null) throw StateError('请先登录');
     final base = a['origin'] as String;
+    final bucket = '$_owner/${Uri.parse(path).path}';
+    final wait = _cooldowns[bucket];
+    if (wait != null && wait.isAfter(DateTime.now())) {
+      throw const CloudFailure(429, 'rate_limited');
+    }
+    _cooldowns.remove(bucket);
     var r = await _request(
       base,
       method,
@@ -182,16 +308,19 @@ class CloudTvWindows {
       a['access'] as String,
       etag: etag,
       ifMatch: ifMatch,
+      schema: schema,
     );
     if (r.status == 401) {
-      final rotated = await _request(base, 'POST', '/api/v2/auth/refresh', {
-        'refreshToken': a['refresh'],
-      }, null);
+      final rotated = await _request(
+          base,
+          'POST',
+          '/api/v2/auth/refresh',
+          {
+            'refreshToken': a['refresh'],
+          },
+          null);
       if (rotated.status == 401 || rotated.status == 403) {
-        await storage.removeSubscription(_managedId);
-        _danmuOrigins.clear();
-        _active = null;
-        await _persist();
+        await _forget();
         throw StateError('登录已失效');
       }
       final v = rotated.checked();
@@ -206,73 +335,120 @@ class CloudTvWindows {
         a['access'] as String,
         etag: etag,
         ifMatch: ifMatch,
+        schema: schema,
       );
+    }
+    if (r.status == 401) {
+      await _forget();
+      throw const CloudFailure(401, 'unauthenticated');
+    }
+    if (r.status == 429) {
+      _cooldowns[bucket] = DateTime.now()
+          .add(Duration(seconds: (r.retryAfter ?? 60).clamp(1, 3600)));
     }
     return r;
   }
 
-  Future<int> sync() => _serial(() async {
-    await _load();
-    if (!loggedIn) throw StateError('请先登录');
-    final a = _active!;
-    try {
-      final p = (await _auth(
-        'GET',
-        '/api/v2/me/danmu-provider',
-        null,
-      )).checked();
-      final raw = p['origin'];
-      if (p['credentials'] == 'none' && raw is String) {
-        _danmuOrigins[_managedId] = _origin(raw).toString();
-      } else {
-        _danmuOrigins.remove(_managedId);
+  Future<List<Map>> devices() => _serial(() async {
+        if (deviceId.isEmpty) {
+          final me = (await _auth('GET', '/api/v2/me', null)).checked();
+          _active!['deviceId'] = me['deviceId'];
+          await _persist();
+        }
+        final r = await _auth('GET', '/api/v2/me/devices', null);
+        r.checkStatus();
+        return (jsonDecode(r.body) as List).cast<Map>();
+      });
+
+  Future<void> revoke(String id, String owner) => _serial(() async {
+        if (!loggedIn || owner != _owner || id.isEmpty || id == deviceId) {
+          throw StateError('请重新选择设备');
+        }
+        (await _auth('DELETE', '/api/v2/me/devices/${Uri.encodeComponent(id)}',
+                null))
+            .checkStatus();
+      });
+
+  Future<void> changePassword(String current, String next, String owner) =>
+      _serial(() async {
+        if (!loggedIn || owner != _owner) throw StateError('账号已切换');
+        (await _auth('POST', '/api/v2/me/password',
+                {'currentPassword': current, 'newPassword': next}))
+            .checkStatus();
+        await _forget();
+      });
+
+  Future<void> _privateSettings(WindowsCatalog profile) async {
+    for (final media in [true, false]) {
+      try {
+        final r = await _auth(
+            'GET',
+            media
+                ? '/api/v2/me/media-settings/device'
+                : '/api/v2/me/drive-settings/device',
+            null);
+        if (r.status == 403 || r.status == 404) {
+          if (media) {
+            profile.applyMedia({
+              'schemaVersion': 1,
+              'revision': 0,
+              'tmdb': {'mode': 'disabled'}
+            });
+            profile.mediaStatus = '网站未对 Windows 开放影视元数据';
+          } else {
+            profile.applyDrives({
+              'schemaVersion': 1,
+              'revision': 0,
+              'drives': <String, String>{}
+            });
+            profile.driveStatus = '网站未对 Windows 开放网盘，使用本机授权';
+          }
+        } else if (media) {
+          profile.applyMedia(r.checked());
+        } else {
+          profile.applyDrives(r.checked());
+        }
+      } catch (_) {
+        if (!loggedIn) rethrow;
+        if (media) {
+          profile.mediaStatus = '影视元数据暂未更新';
+        } else {
+          profile.driveStatus = '网盘授权暂未更新';
+        }
       }
-    } catch (_) {
-      _danmuOrigins.clear();
     }
-    final retained = storage.getSubscriptions().any((s) => s.id == _managedId);
-    final r = await _auth(
-      'GET',
-      '/api/v2/me/subscription/config',
-      null,
-      etag: retained || (a['count'] == 0) ? a['etag'] as String? : null,
-    );
-    if (r.status == 304) {
-      await _preferences();
-      return (a['count'] as int?) ?? 0;
-    }
-    final j = r.checked();
-    final sites = j['sites'];
-    if (sites is! List) throw const FormatException('订阅格式无效');
-    final keys = <String>{};
-    for (final x in sites) {
-      if (x is! Map ||
-          x['key'] is! String ||
-          !(x['key'] as String).startsWith('ct_') ||
-          !keys.add(x['key'] as String))
-        throw const FormatException('线路身份无效');
-    }
-    if (sites.isEmpty) {
-      await storage.removeSubscription(_managedId);
-    } else {
-      await storage.upsertSubscriptions([
-        SubscriptionEntry(
-          id: _managedId,
-          name: 'CloudTV · ' + username,
-          format: 'CloudTV',
-          group: 'CloudTV',
-          rawContent: r.body,
-          siteCount: sites.length,
-          updatedAt: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ]);
-    }
-    a['etag'] = r.etag;
-    a['count'] = sites.length;
-    await _persist();
-    await _preferences();
-    return sites.length;
-  });
+    storage.useWindowsCatalog(profile);
+  }
+
+  Future<int> sync() => _serial(() async {
+        await _load();
+        if (!loggedIn) throw StateError('请先登录');
+        final profile = catalog!;
+        final r = await _auth('GET', '/api/v2/me/subscription/config', null,
+            etag: profile.body == null ? null : profile.etag);
+        if (r.status != 304) {
+          if (r.status == 403) {
+            profile.replace('{"sites":[],"lives":[]}', null);
+          } else {
+            r.checkStatus();
+            profile.replace(r.body, r.etag);
+          }
+          await storage.writeWindowsCache(_snapshot, {
+            'owner': _owner,
+            'seen': profile.seen,
+            'etag': profile.etag,
+            'body': profile.body
+          });
+          r.checkStatus();
+        } else if (profile.body == null) {
+          throw const FormatException('本机没有有效目录');
+        }
+        await _privateSettings(profile);
+        await _records(schedule: true);
+        await _preferences();
+        return count;
+      });
+
   Future<Map<String, dynamic>> _local() async {
     final d = await DanmuPrefs.load();
     return {
@@ -280,10 +456,8 @@ class CloudTvWindows {
       'danmuSize': (d.fontSize / 20).clamp(0.5, 3.0),
       'danmuOpacity': d.opacity,
       'danmuArea': d.displayArea.clamp(0.1, 1.0),
-      'danmuBlockedWords': d.blockRules
-          .where((w) => w.length <= 80)
-          .take(100)
-          .toList(),
+      'danmuBlockedWords':
+          d.blockRules.where((w) => w.length <= 80).take(100).toList(),
       'playbackSpeed': storage.playSpeed,
       'videoEngine': storage.windowsPlaybackEngine,
       'skipIntroSeconds': storage.skipIntroSec,
@@ -302,12 +476,14 @@ class CloudTvWindows {
     final delta = <String, dynamic>{};
     if (baseline is Map)
       for (final e in local.entries) {
-        if (jsonEncode(baseline[e.key]) != jsonEncode(e.value))
+        if (jsonEncode(baseline[e.key]) != jsonEncode(e.value)) {
           delta[e.key] = e.value;
+        }
       }
     var profile = (await _auth('POST', '/api/v2/me/settings/bootstrap', {
       'fields': local,
-    })).checked();
+    }))
+        .checked();
     if (resolution == 2) delta.clear();
     final expected = s['remoteBaseline'] ?? baseline;
     if (delta.isNotEmpty) {
@@ -334,7 +510,8 @@ class CloudTvWindows {
             'GET',
             '/api/v2/me/settings/windows',
             null,
-          )).checked();
+          ))
+              .checked();
           continue;
         }
         profile = r.checked();
@@ -346,8 +523,9 @@ class CloudTvWindows {
     await storage.setSkipIntroSec(f['skipIntroSeconds'] as int);
     await storage.setSkipOutroSec(f['skipOutroSeconds'] as int);
     await storage.setAppThemeMode(f['theme'] as String);
-    if (f['videoEngine'] == 'mpv' || f['videoEngine'] == 'mdk')
+    if (f['videoEngine'] == 'mpv' || f['videoEngine'] == 'mdk') {
       await storage.setWindowsPlaybackEngine(f['videoEngine'] as String);
+    }
     final d = await DanmuPrefs.load();
     await DanmuPrefs.saveDisplayPreferences(
       d.copyWith(
@@ -357,9 +535,8 @@ class CloudTvWindows {
             : 20 * (f['danmuSize'] as num).toDouble(),
         opacity: (f['danmuOpacity'] as num?)?.toDouble(),
         displayArea: (f['danmuArea'] as num?)?.toDouble(),
-        blockRules: (f['danmuBlockedWords'] as List?)
-            ?.whereType<String>()
-            .toList(),
+        blockRules:
+            (f['danmuBlockedWords'] as List?)?.whereType<String>().toList(),
       ),
     );
     s['remoteBaseline'] = Map<String, dynamic>.from(f);
@@ -368,29 +545,23 @@ class CloudTvWindows {
   }
 
   Future<void> logout() => _serial(() async {
-    await _load();
-    if (!loggedIn) return;
-    final a = _active!;
-    try {
-      await _request(
-        a['origin'],
-        'POST',
-        '/api/v2/auth/logout',
-        {},
-        a['access'],
-      );
-    } catch (_) {
-    } finally {
-      try {
-        await storage.removeSubscription(_managedId);
-      } finally {
-        _danmuOrigins.clear();
-        _active = null;
-        await _persist();
-      }
-    }
-  });
-  static Future<_Reply> _request(
+        await _load();
+        if (!loggedIn) return;
+        final a = _active!;
+        try {
+          await _request(
+            a['origin'],
+            'POST',
+            '/api/v2/auth/logout',
+            {},
+            a['access'],
+          );
+        } catch (_) {
+        } finally {
+          await _forget();
+        }
+      });
+  static Future<CloudReply> _network(
     String base,
     String method,
     String path,
@@ -398,6 +569,7 @@ class CloudTvWindows {
     String? token, {
     String? etag,
     String? ifMatch,
+    int? schema,
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
@@ -405,8 +577,12 @@ class CloudTvWindows {
           .openUrl(method, _origin(base).resolve(path))
           .timeout(const Duration(seconds: 10));
       req.followRedirects = false;
-      if (token != null)
-        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ' + token);
+      if (schema != null) {
+        req.headers.set('X-Library-Schema', schema.toString());
+      }
+      if (token != null) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
       if (etag != null) req.headers.set(HttpHeaders.ifNoneMatchHeader, etag);
       if (ifMatch != null) req.headers.set(HttpHeaders.ifMatchHeader, ifMatch);
       if (body != null) {
@@ -416,14 +592,16 @@ class CloudTvWindows {
       final resp = await req.close().timeout(const Duration(seconds: 12));
       final bytes = <int>[];
       await for (final part in resp.timeout(const Duration(seconds: 12))) {
-        if (bytes.length + part.length > 4 * 1024 * 1024)
+        if (bytes.length + part.length > 4 * 1024 * 1024) {
           throw const FormatException('响应过大');
+        }
         bytes.addAll(part);
       }
-      return _Reply(
+      return CloudReply(
         resp.statusCode,
         utf8.decode(bytes),
         resp.headers.value('etag'),
+        retryAfter: int.tryParse(resp.headers.value('retry-after') ?? ''),
       );
     } finally {
       client.close(force: true);
@@ -435,14 +613,44 @@ class CloudTvPreferenceConflict implements Exception {
   const CloudTvPreferenceConflict();
 }
 
-class _Reply {
-  const _Reply(this.status, this.body, this.etag);
+class CloudReply {
+  const CloudReply(this.status, this.body, this.etag, {this.retryAfter});
+  final int? retryAfter;
   final int status;
   final String body;
   final String? etag;
+  void checkStatus() {
+    if (status >= 200 && status < 300) return;
+    String code = '';
+    try {
+      code = jsonDecode(body)['error'] as String;
+    } catch (_) {}
+    throw CloudFailure(status, code);
+  }
+
   Map<String, dynamic> checked() {
-    if (status < 200 || status >= 300)
-      throw StateError('CloudTV 请求失败（$status）');
+    checkStatus();
     return jsonDecode(body) as Map<String, dynamic>;
   }
+}
+
+typedef CloudRequest = Future<CloudReply> Function(String base, String method,
+    String path, Map<String, dynamic>? body, String? token,
+    {String? etag, String? ifMatch, int? schema});
+
+class CloudFailure implements Exception {
+  const CloudFailure(this.status, this.code);
+  final int status;
+  final String code;
+  String get message => switch (code) {
+        'vip_required' => '请使用大会员账号，管理员仅限网页登录',
+        'password_policy' => '新密码须为 7 至 256 个字符',
+        _ => switch (status) {
+            401 => '用户名或密码错误，或登录已失效',
+            403 => '当前账号或设备无此权限',
+            429 => '请求频繁，请稍后重试',
+            503 => '网站尚未就绪，保留已有数据',
+            _ => '请求未完成（$status）',
+          },
+      };
 }

@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
@@ -2215,12 +2216,13 @@ class CmsParser {
     return '';
   }
 
-  static CmsListing parseListing(String rawJson) {
+  static CmsListing parseListing(String rawJson, {void Function(Map<String,dynamic>? value)? observeEnvelope}) {
     final trimmed = rawJson.trimLeft();
     if (trimmed.startsWith('<')) {
       return _parseXmlListing(trimmed);
     }
     final decoded = jsonDecode(stripJsonComments(rawJson));
+    observeEnvelope?.call(decoded is Map<String,dynamic> ? decoded : null);
     if (decoded is! Map<String, dynamic>) return const CmsListing();
     final page = int.tryParse((decoded['page'] ??
                 (decoded['data'] is Map ? (decoded['data'] as Map)['page'] : null) ??
@@ -2340,6 +2342,7 @@ class CmsParser {
           tag: (item['vod_tag'] ?? '').toString().trim(),
           doubanScore: doubanScore,
           rtScore: rtScore,
+          searchPlayFrom: Platform.isWindows ? playFrom : '',
           sourceWarnings: item['wogg_share_errors'] is List
               ? (item['wogg_share_errors'] as List).whereType<Map>()
                   .map((error) => '${error['line'] ?? '网盘线路'}：${error['message'] ?? '读取失败'}').toList()
@@ -3089,9 +3092,10 @@ class CmsParser {
     return lines;
   }
   static List<LiveGroup> parseLivePlaylist(String content, {
+    String windowsSourceId = '',
     String origin = '', Map<String, String> headers = const {},
   }) => LiveCatalogParser.parse(content.length <= LiveCatalogParser.maxBytes ? unpackConfigText(content) : content, origin: origin,
-      sourceHeaders: headers, resolve: resolveUrl);
+      windowsSourceId: windowsSourceId, sourceHeaders: headers, resolve: resolveUrl);
   static int pageForEpisode(int index, int totalCount, bool descending) {
     if (totalCount <= 0) return 0;
     final clamped = index.clamp(0, totalCount - 1);

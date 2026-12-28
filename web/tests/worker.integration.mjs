@@ -625,8 +625,9 @@ try {
       (await read(pad)).b.items?.[0].days === 65 && (await save(pad,[],2)).status === 412 &&
       (await save(pad,[],3)).b.revision === 4 && (await read(ios)).b.items.length === 0,
       "iPhone and iPad share schedule revisions");
-    check((await read(windows)).status === 403 && (await save(windows,[],4)).status === 403,
-      "schedule remains unavailable to unsupported clients");
+    check((await read(windows)).b.revision === 4 && (await save(windows,[item],3)).status === 412 &&
+      (await save(windows,[item],4)).b.revision === 5 && (await read(ios)).b.items?.[0].days === 65,
+      "Windows sees the iPad revision, stale edits fail and iPhone sees the next save");
   }
   for (const [who, speed] of [
     [b, 1.25],

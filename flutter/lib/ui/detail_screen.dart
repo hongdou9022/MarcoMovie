@@ -1,4 +1,7 @@
 import 'dart:async';
+import '../core/windows_routes.dart';
+import '../core/windows_library.dart' show WindowsBindings;
+import 'windows/windows_sources.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -66,6 +69,7 @@ part 'windows_detail.dart';
 ///   360 Baike `tvplot`, Bilibili PGC, and Bangumi, with honest non-repetitive display
 class DetailScreen extends StatefulWidget {
   final bool playOnOpen;
+  final String? windowsMedia;
   final VoidCallback? onCloseDetail;
   final ImageProvider? initialPoster;
   final CmsSite site;
@@ -110,6 +114,7 @@ class DetailScreen extends StatefulWidget {
     required this.storage,
     this.initialSources = const [],
     this.playOnOpen = false,
+    this.windowsMedia,
     this.onCloseDetail,
     this.initialPoster,
     this.debugPlayerBuilder,
@@ -681,6 +686,9 @@ class _DetailScreenState extends State<DetailScreen> {
       _video.id,
       forPrivate: _activeSite.isEffectivelyPrivate,
     );
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.addListener(_refreshWindowsFavorite);
+    }
     _loadScrapeOverride();
     _seedCachedExternalFields();
     _windowsHeroHasLandscape = !_activeSite.isEffectivelyPrivate &&
@@ -826,8 +834,19 @@ class _DetailScreenState extends State<DetailScreen> {
     return PlayerEnterTransition.decodePosterBytes(bytes);
   }
 
+  void _refreshWindowsFavorite() {
+    if (!mounted) return;
+    setState(() {
+      _isFavorite = widget.storage.isFavorite(_activeSite.key, _video.id,
+          forPrivate: _activeSite.isEffectivelyPrivate);
+    });
+  }
+
   @override
   void dispose() {
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.removeListener(_refreshWindowsFavorite);
+    }
     if (_windowsDarkSurfaceApplied) {
       _windowsDarkSurfaceApplied = false;
       scheduleMicrotask(() {
@@ -1507,6 +1526,15 @@ class _DetailScreenState extends State<DetailScreen> {
   }) {
     if (lines.isEmpty) return 0;
     final picked = widget.storage.pickRecommendedLineIndex(lines);
+    final journal=widget.storage.windowsCatalog?.routes;
+    if(journal!=null && widget.storage.preferredLineName.isEmpty &&
+        widget.storage.windowsAutomaticQuality && !widget.storage.hasCustomDriveOrder) {
+      final order=<int>{picked,...List.generate(lines.length,(i)=>i)}.toList();
+      final ranked=journal.rank((siteOverride??_activeSite).key,_video.id,lines,order);
+      for(final i in ranked){
+        if(lines[i].episodes.isNotEmpty&&_lineUnavailableReason(lines[i],siteOverride:siteOverride)==null)return i;
+      }
+    }
     if (_lineUnavailableReason(lines[picked], siteOverride: siteOverride) ==
         null) {
       return picked;
@@ -2653,7 +2681,13 @@ class _DetailScreenState extends State<DetailScreen> {
   WatchHistoryEntry? _findBookmark([CmsVideo? currentVideo]) {
     if (_activeSite.isEffectivelyPrivate) return null;
     final video = currentVideo ?? _video;
-    final history = widget.storage.getWatchHistory();
+    final history = widget.storage.getWatchHistory(windowsSite: _activeSite.key);
+    final library = widget.storage.windowsLibrary;
+    if (library != null && library.owns(_activeSite.key) &&
+        widget.windowsMedia != null && _activeSite.key == widget.site.key &&
+        !WoggSource.supports(_activeSite)) {
+      return library.resumeCard(_activeSite.key, video.id, widget.windowsMedia!);
+    }
     for (final item in history) {
       if (widget.storage.matchesHistorySite(item, _activeSite) && item.id == video.id) {
         final bookmark = WoggSource.normalizeCachedBookmark(_activeSite, video, item);
@@ -2672,7 +2706,7 @@ class _DetailScreenState extends State<DetailScreen> {
         }
       }
     }
-    return null;
+    return widget.storage.windowsLibrary?.boundResume(_activeSite.key, video.id);
   }
 
   Color _resolveBaseAmbientColor() {
@@ -3450,7 +3484,11 @@ class _DetailScreenState extends State<DetailScreen> {
         final target = WoggSource.supports(targetSite)
             ? WoggSource.resolveCachedBookmarkTarget(targetSite, targetVideo, bm)
             : null;
-        final matches = WoggSource.supports(targetSite)
+        final matches = widget.storage.windowsLibrary?.owns(targetSite.key)==true
+            ? widget.storage.windowsLibrary!.matchesVideo(bm, targetVideo) &&
+                WindowsEpisodes.sameLine(bm.title, bm.line, line.name) &&
+                WindowsEpisodes.find(line,bm.episode,mediaId:bm.effectiveMediaId,exactLabel:bm.line==line.name)==safeEp
+            : WoggSource.supports(targetSite)
             ? target?.$1 == safeLine && target?.$2 == safeEp
             : ((_isIosDetail || OhosRuntime.isOhos)
                 ? _resolvePlayedEpisodeIndexForLine(
@@ -3462,7 +3500,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     safeEp
                 : (bm.line == line.name && bm.index == safeEp) ||
                     bm.episode == ep.name);
-        if (matches) {
+        if (matches && widget.storage.windowsLibrary?.disputed(bm) != true) {
           effectiveResumeMs = bm.resumePosition;
         }
       }
@@ -3647,6 +3685,30 @@ class _DetailScreenState extends State<DetailScreen> {
   void _playPrimaryAction(WatchHistoryEntry? bookmark) {
     if (_loading || _video.lines.isEmpty) return;
     final safeSelected = _selectedLine.clamp(0, _video.lines.length - 1);
+    final library = widget.storage.windowsLibrary;
+    if (bookmark != null && library?.disputed(bookmark) == true) {
+      _toast('此集进度待确认，请前往“追剧与同步”核对或手动选集');
+      return;
+    }
+    if (bookmark == null && library != null && library.owns(_activeSite.key) &&
+        widget.windowsMedia != null && _activeSite.key == widget.site.key &&
+        !library.hasWholeFilm(_activeSite.key, _video.id, widget.windowsMedia!)) {
+      _toast('来源范围已变更或没有可用进度，请手动选集');
+      return;
+    }
+    if(bookmark!=null && widget.storage.windowsLibrary?.owns(_activeSite.key)==true && !WoggSource.supports(_activeSite)) {
+      if (!library!.matchesVideo(bookmark, _video)) {
+        _toast('影片、年份、季或版本已变化，已保留原进度，请手动选集');
+        return;
+      }
+      final target=WindowsEpisodes.resume(_video.lines,bookmark,safeSelected,manual:_manualLineSelection!=null);
+      if(target==null){
+        _toast('未找到唯一的同集版本，已保留记录，请手动选集');
+        return;
+      }
+      _openPlayer(target.$1,target.$2,resumeMs:bookmark.resumePosition);
+      return;
+    }
     if (bookmark != null && (WoggSource.supports(_activeSite) || _isIosDetail || OhosRuntime.isOhos)) {
       final target = _iosBookmarkTarget(_video, bookmark);
       if (target == null) {

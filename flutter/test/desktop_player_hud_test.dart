@@ -552,6 +552,7 @@ void main() {
 
         var currentQuality = WindowsQualityPreset.balancedHq;
         var currentLoudness = AudioLoudnessPreset.off;
+        var favorite = false;
         var moreOpen = false;
         var wheelLeakCount = 0;
         final focusNode = FocusNode();
@@ -584,6 +585,8 @@ void main() {
                       },
                       child: DesktopPlayerHud(
                         embedded: false,
+                        isFavorite: favorite,
+                        onToggleFavorite: () => setState(() => favorite = !favorite),
                         title: '4K HDR 测试影片',
                         playing: true,
                         isLive: false,
@@ -640,6 +643,12 @@ void main() {
           ),
         );
         await tester.pump();
+        await tester.tap(find.byTooltip('收藏'));
+        await tester.pump();
+        expect(find.byTooltip('取消收藏'), findsOneWidget);
+        await tester.tap(find.byTooltip('取消收藏'));
+        await tester.pump();
+        expect(favorite, isFalse);
 
         // Both bar buttons visible at 1280px with current preset labels
         final qualityBtn = find.byKey(const Key('desktop-video-quality-button'));

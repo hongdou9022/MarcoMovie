@@ -132,8 +132,15 @@ public final class WebViewJsEngine implements SourceEngine {
 
     public WebViewJsEngine(Application application, Cms.Config config, Cms.Site selected)
             throws Exception {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            throw new IOException("WebView JS 引擎只能从后台线程初始化");
+        }
         this.app = application;
         this.site = selected;
+        if (!app.getSharedPreferences(Prefs.FILE, 0).getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true)
+                || !TvWebViewCompat.supportsJsFallback(app)) {
+            throw new IOException("WebView JS 兜底已关闭或系统内核版本不兼容");
+        }
         this.approvedNetdiskCredentials = NetdiskCookieSync.approvedCredentials(app, config, site);
         this.storage = app.getSharedPreferences("wvjs-source-" + sha16(site.key), 0);
         String sourceCode = loadSourceScript(selected);
@@ -188,8 +195,10 @@ public final class WebViewJsEngine implements SourceEngine {
         final PendingSlot ready = new PendingSlot();
         main.post(
                 () -> {
+                    if (closed) return;
                     try {
-                        WebView wv = new WebView(app);
+                        WebView wv = TvWebViewCompat.create(app);
+                        webView = wv;
                         WebSettings settings = wv.getSettings();
                         settings.setJavaScriptEnabled(true);
                         settings.setDomStorageEnabled(true);
@@ -200,7 +209,6 @@ public final class WebViewJsEngine implements SourceEngine {
                         }
                         wv.addJavascriptInterface(new HostBridge(), "__mmBridge");
                         wv.setWebViewClient(createWebViewClient(ready, cryptoJs, hostJs));
-                        webView = wv;
                         wv.loadDataWithBaseURL(
                                 "https://localhost/",
                                 "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>",
@@ -226,7 +234,7 @@ public final class WebViewJsEngine implements SourceEngine {
     }
 
     private class BaseWebViewClient extends WebViewClient {
-        private final PendingSlot ready;
+        final PendingSlot ready;
         private final String cryptoJs;
         private final String hostJs;
 
@@ -271,10 +279,14 @@ public final class WebViewJsEngine implements SourceEngine {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (ready.isDone()) return;
+            if (closed || ready.isDone()) return;
             if (Build.VERSION.SDK_INT >= 19) {
-                view.evaluateJavascript(
-                        cryptoJs + "\n;" + hostJs + "\n;'ready';", val -> ready.complete("ok"));
+                try {
+                    view.evaluateJavascript(
+                            cryptoJs + "\n;" + hostJs + "\n;'ready';", val -> ready.complete("ok"));
+                } catch (Throwable error) {
+                    ready.completeExceptionally(error);
+                }
             } else {
                 ready.completeExceptionally(new IOException("WebView API 版本过低"));
             }
@@ -288,6 +300,7 @@ public final class WebViewJsEngine implements SourceEngine {
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            ready.completeExceptionally(new IOException("WebView JS 渲染进程已异常退出"));
             failAllPending("WebView JS 渲染进程已异常退出");
             close();
             return true;
@@ -448,7 +461,12 @@ public final class WebViewJsEngine implements SourceEngine {
         main.post(
                 () -> {
                     if (!closed && webView != null && Build.VERSION.SDK_INT >= 19) {
-                        webView.evaluateJavascript(js, null);
+                        try {
+                            webView.evaluateJavascript(js, null);
+                        } catch (Throwable unavailable) {
+                            failAllPending("WebView JS 执行环境不可用");
+                            close();
+                        }
                     }
                 });
     }
@@ -585,14 +603,7 @@ public final class WebViewJsEngine implements SourceEngine {
                 () -> {
                     WebView wv = webView;
                     webView = null;
-                    if (wv != null) {
-                        try {
-                            wv.stopLoading();
-                            wv.loadUrl("about:blank");
-                            wv.destroy();
-                        } catch (Throwable ignored) {
-                        }
-                    }
+                    TvWebViewCompat.destroy(wv);
                 });
     }
 

@@ -1,0 +1,9 @@
+{
+    global:
+        lockf;
+        preadv;
+        pwritev;
+        if_nameindex;
+        if_freenameindex;
+    local: *;
+};

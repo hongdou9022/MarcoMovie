@@ -436,44 +436,66 @@ final class TvSeriesScraper {
         return WorkForm.REGULAR;
     }
 
+    private static final class WorkTitlePatterns {
+        static final Pattern CONTROLS = Pattern.compile("[\\p{Cntrl}]+");
+        static final Pattern SEPARATORS = Pattern.compile("[._\\s]+");
+        static final Pattern SPACES = Pattern.compile("\\s+");
+        static final Pattern EMPTY_BRACKETS = Pattern.compile("\\s*[\\[【(（]\\s*[\\]】)）]\\s*");
+    }
+
     static String normalizeSequelNumerals(String raw) {
         if (raw == null) return "";
-        return raw.replace("Ⅳ", "4").replace("Ⅲ", "3").replace("Ⅱ", "2").replace("Ⅰ", "1");
+        return raw.replace('Ⅳ', '4').replace('Ⅲ', '3').replace('Ⅱ', '2').replace('Ⅰ', '1');
     }
 
     static String cleanWorkTitle(String raw) {
-        if (raw == null) return "";
-        String s = normalizeSequelNumerals(raw).replaceAll("[\\p{Cntrl}]+", " ").trim();
-        s = TITLE_NOISE_TAGS.matcher(s).replaceAll(" ");
-        s = BRACKET_YEAR_PATTERN.matcher(s).replaceAll(" ");
-        String techTrimmed =
-                TECH_NOISE_PATTERN
-                        .matcher(s)
-                        .replaceAll(" ")
-                        .replaceAll("[._]+", " ")
-                        .replaceAll("\\s+", " ")
-                        .trim();
-        if (!techTrimmed.isEmpty()) {
-            s = techTrimmed;
+        if (raw == null || raw.isEmpty()) return "";
+        boolean plainHan = TvTitleNormalizer.Chars.plainHan(raw, false);
+        String s = raw;
+        if (!plainHan) {
+            s = WorkTitlePatterns.CONTROLS.matcher(normalizeSequelNumerals(raw))
+                    .replaceAll(" ").trim();
         }
+        s = TITLE_NOISE_TAGS.matcher(s).replaceAll(" ");
+        // All technical tokens require at least one non-Han character (including digits).
+        if (plainHan && raw.equals(s)) return raw;
+        if (s.contains("19") || s.contains("20")) {
+            s = BRACKET_YEAR_PATTERN.matcher(s).replaceAll(" ");
+        }
+        // Both runs of dots/underscores and whitespace become a single space.
+        String withoutTech = TECH_NOISE_PATTERN.matcher(s).replaceAll(" ");
+        String techTrimmed = WorkTitlePatterns.SEPARATORS.matcher(withoutTech).replaceAll(" ").trim();
+        if (!techTrimmed.isEmpty()) s = techTrimmed;
+
         // Only strip delimited release years (e.g. "三体 2023" / "三体.2023") while preserving
         // integral year titles such as "请回答1988" or "1923".
-        String yearTrimmed =
-                DELIMITED_YEAR_PATTERN.matcher(s).replaceAll(" ").replaceAll("\\s+", " ").trim();
-        if (!yearTrimmed.isEmpty()) {
-            s = yearTrimmed;
+        if (s.contains("19") || s.contains("20")) {
+            String withoutYear = DELIMITED_YEAR_PATTERN.matcher(s).replaceAll(" ");
+            if (!withoutYear.equals(s)) {
+                String trimmed = WorkTitlePatterns.SPACES.matcher(withoutYear).replaceAll(" ").trim();
+                if (!trimmed.isEmpty()) s = trimmed;
+            }
         }
-        s = s.replaceAll("\\s*[\\[【(（]\\s*[\\]】)）]\\s*", " ");
-        s = s.replaceAll("[._]+", " ");
-        s = s.replaceAll("\\s+", " ").trim();
-        if (s.isEmpty()) {
-            return raw.replaceAll("[\\p{Cntrl}]+", " ").replaceAll("\\s+", " ").trim();
+        if (TvTitleNormalizer.Chars.hasOpeningBracket(s)) {
+            s = WorkTitlePatterns.EMPTY_BRACKETS.matcher(s).replaceAll(" ");
         }
-        return s;
+        // Only the all-noise fallback can still contain dots or underscores. Adjacent empty
+        // bracket pairs can also leave several spaces, so keep the final collapse in that case.
+        if (techTrimmed.isEmpty() || s.contains("  ")) {
+            s = WorkTitlePatterns.SEPARATORS.matcher(s).replaceAll(" ");
+        }
+        s = s.trim();
+        if (!s.isEmpty()) return s;
+        String fallback = WorkTitlePatterns.CONTROLS.matcher(raw).replaceAll(" ");
+        return WorkTitlePatterns.SPACES.matcher(fallback).replaceAll(" ").trim();
     }
 
     static String normalizeCoreKey(String raw) {
-        String cleaned = cleanWorkTitle(raw);
+        return compactCleanTitle(cleanWorkTitle(raw));
+    }
+
+    static String compactCleanTitle(String cleaned) {
+        if (TvTitleNormalizer.Chars.plainHan(cleaned, true)) return cleaned;
         return COMPACT_CLEAN_PATTERN
                 .matcher(cleaned)
                 .replaceAll("")
@@ -2345,7 +2367,9 @@ final class TvSeriesScraper {
         String clean = cleanWorkTitle(rawTitle);
         if (!clean.isEmpty()) out.add(clean);
         String noSeason =
-                SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" ").replaceAll("\\s+", " ").trim();
+                WorkTitlePatterns.SPACES.matcher(SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" "))
+                        .replaceAll(" ")
+                        .trim();
         if (!noSeason.isEmpty()) out.add(noSeason);
         if (rawTitle != null && !rawTitle.trim().isEmpty()) out.add(rawTitle.trim());
         return new ArrayList<>(out);

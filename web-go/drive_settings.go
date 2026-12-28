@@ -272,7 +272,7 @@ func (s *Server) driveSettingsRoutes(m *http.ServeMux) {
 	})
 	s.handle(m, "PATCH "+base, func(c *C) any { return saveDrives(c, driveBrowserOwner(c), c.body(131072)) })
 	s.handle(m, "GET "+base+"/device", func(c *C) any {
-		a := privateDeviceOwner(c)
+		a := privateSettingsDevice(c)
 		u := str(a["id"])
 		row := driveRow(c, u)
 		rev := num(row["revision"])

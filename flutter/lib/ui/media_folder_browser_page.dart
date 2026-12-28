@@ -332,6 +332,11 @@ class _MediaFolderBrowserPageState extends State<MediaFolderBrowserPage> {
       );
     }
 
+    final folderFavorites = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows &&
+            PersonalCloudLibrary.isSupportedSite(widget.site)
+        ? widget.storage.getFavorites(forPrivate:widget.site.isEffectivelyPrivate)
+            .where((e)=>e.site==widget.site.key).map((e)=>e.id).toSet()
+        : null;
     final hasMore = _page < _pageCount;
     final listView = ListView.separated(
       padding: EdgeInsets.fromLTRB(
@@ -524,6 +529,26 @@ class _MediaFolderBrowserPageState extends State<MediaFolderBrowserPage> {
                     },
                   ),
                 ),
+                if (!isFolder && folderFavorites != null &&
+                    PersonalCloudLibrary.isPlayableScheme(item.id))
+                  IconButton(
+                    tooltip:folderFavorites.contains(item.id)?'取消收藏':'收藏文件',
+                    icon:Icon(folderFavorites.contains(item.id)?CupertinoIcons.heart_fill:CupertinoIcons.heart),
+                    onPressed:()async{
+                      final site=widget.site, epoch=widget.storage.windowsAccountChanged.value;
+                      bool current()=>mounted && widget.site.key==site.key && _items.contains(item) &&
+                          widget.storage.windowsAccountChanged.value==epoch;
+                      try{
+                        await widget.storage.toggleFavorite(site,item);
+                        if(current())setState((){});
+                      }catch(_){
+                        if (context.mounted && current()) {
+                          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                            const SnackBar(content: Text('收藏未保存，请确认网盘账号和本机存储')));
+                        }
+                      }
+                    },
+                  ),
                 Icon(
                   isFolder
                       ? CupertinoIcons.chevron_right

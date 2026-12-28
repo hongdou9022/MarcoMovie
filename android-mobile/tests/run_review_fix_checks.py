@@ -8,7 +8,13 @@ def java_tool(name):
     if not found:raise RuntimeError('Set JAVA_HOME or MARCOMOVIE_JDK to JDK 17')
     return found
 folder=ROOT/'android-mobile/build/review-fix-check';folder.mkdir(parents=True,exist_ok=True)
-sources=[ROOT/'android-mobile/src/main/java/com/cloud/movie'/n for n in ('SingleFlight.java','EpisodeSelection.java','ImageDecodePolicy.java','TvLayoutPolicy.java','Prefs.java','AppLog.java','ListingRoute.java','EpisodeNameCleaner.java')]
+sources=[ROOT/'android-mobile/src/main/java/com/cloud/movie'/n for n in ('SingleFlight.java','RequestScope.java','EpisodeSelection.java','ImageDecodePolicy.java','TvLayoutPolicy.java','Prefs.java','AppLog.java','ListingRoute.java','EpisodeNameCleaner.java')]
 subprocess.run([java_tool('javac'),'-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-d',str(folder),*map(str,sources),str(ROOT/'android-mobile/tests/ReviewFixChecks.java')],check=True)
 result=subprocess.run([java_tool('java'),'-cp',str(folder),'com.cloud.movie.ReviewFixChecks'],check=True,text=True,encoding='utf8',capture_output=True)
 print(result.stdout)
+main_activity = (ROOT/'android-mobile/src/main/java/com/cloud/movie/MainActivity.java').read_text(encoding='utf-8')
+if ('realDisplayMetrics(base, deviceMetrics)' not in main_activity
+        or 'realDisplayMetrics(this, rawScreen)' not in main_activity
+        or 'out.setTo(android.content.res.Resources.getSystem().getDisplayMetrics())' not in main_activity):
+    raise AssertionError('form factor detection must read real display metrics and keep an unmodified system-metrics fallback')
+print('PASS form factor detection uses real display metrics instead of window-only metrics')

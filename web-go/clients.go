@@ -180,7 +180,7 @@ func accountSchedule(v any) []any {
 }
 func (s *Server) clientRoutes(m *http.ServeMux) {
 	s.handle(m, "GET /api/v2/me/series-schedule", func(c *C) any {
-		a := accountDevice(c, "android_phone", "android_pad", "android_tv", "ios_phone", "ios_pad")
+		a := accountDevice(c, "android_phone", "android_pad", "android_tv", "windows", "ios_phone", "ios_pad")
 		r := one(c.DB, "SELECT revision,fields FROM client_settings WHERE user_id=? AND kind='series_schedule'", a["id"])
 		rev := int64(0)
 		var items any = []any{}
@@ -194,7 +194,7 @@ func (s *Server) clientRoutes(m *http.ServeMux) {
 		return M{"revision": rev, "items": items}
 	})
 	s.handle(m, "PATCH /api/v2/me/series-schedule", func(c *C) any {
-		a := accountDevice(c, "android_phone", "android_pad", "android_tv", "ios_phone", "ios_pad")
+		a := accountDevice(c, "android_phone", "android_pad", "android_tv", "windows", "ios_phone", "ios_pad")
 		expected := accountMatch(c)
 		b := c.body(196608)
 		if len(b) != 1 {

@@ -1133,7 +1133,7 @@ final class SettingsScreen {
             link("片库视图", "浏览已连接的媒体库或订阅片源", "settings-library-view",
                     () -> TvMediaLibraryPicker.chooseView(a));
         }
-        link("网盘与账号", "查看网站凭证、管理本机授权与顺序", "settings-accounts",
+        link("网盘与账号", "管理网站与本机授权，支持文件浏览的网盘会显示在「我的」", "settings-accounts",
                 () -> AccountPanel.show(a, null));
         link("挂载 AList 网盘 / 媒体库", AlistAccounts.statusSummary(a),
                 "settings-alist-mount", () -> AlistAccounts.openManager(a, a::refresh));
@@ -1148,17 +1148,21 @@ final class SettingsScreen {
         link("线路评分", "查看当前账号与连接的本机观测及重置", "setting-route-scores", () -> TvRouteScores.show(a));
         toggle("自动恢复上次播放位置", "cloudtv.resume", true, null);
         TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
-        TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a);
+        TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a, true);
         a.paragraph("本机硬件探测：" + hwReport.snapshot.summaryLabel() + "。不满足从容使用条件的高负载项已自动关闭并置灰。");
         if (hwReport.hdrToneMapping.marginal) {
             addBorderlineOverrideRowIfNeeded(hwReport, "setting-tv-borderline-playback");
         }
-        toggle(
-                "MPV · HDMI 音频直通",
-                "仅透传 HDMI 设备声明支持的音轨；关闭后由电视解码",
+        toggleRow(
+                "音频直通增强（Exo / MPV）",
+                hwReport.snapshot.hasHdmiPassthrough
+                        ? "已探测 " + hwReport.snapshot.hdmiFormatsSummary + " · 使用原声音效且关闭音量增强时生效"
+                        : "仅在接入支持直通的 HDMI、ARC、eARC 或光纤功放后开启",
                 Prefs.TV_MPV_PASSTHROUGH,
                 false,
-                null);
+                null,
+                null,
+                hwReport.hdmiPassthrough);
         // Row 1: 默认倍速（电视端按剧集连播会话保持，返回主页或切换其他剧集自动重置 1.0×）
         if (a.prefs != null && Math.abs(a.prefs.getFloat(Prefs.PLAY_SPEED, 1f) - 1f) > 0.001f) {
             a.prefs.edit().putFloat(Prefs.PLAY_SPEED, 1f).apply();
@@ -4432,9 +4436,15 @@ final class SettingsScreen {
     private MobileShell.IosSwitchView toggleRow(
             String title, String subtitleNote, String key, boolean defaultValue, Runnable after,
             TvNavConfig.Module tab) {
+        TvHardwareCapability.Gate gate =
+                a.isTvDevice() && tab == null ? TvHardwareCapability.gateFor(a, key) : null;
+        return toggleRow(title, subtitleNote, key, defaultValue, after, tab, gate);
+    }
+
+    private MobileShell.IosSwitchView toggleRow(
+            String title, String subtitleNote, String key, boolean defaultValue, Runnable after,
+            TvNavConfig.Module tab, TvHardwareCapability.Gate hwGate) {
         boolean tv = a.isTvDevice();
-        final TvHardwareCapability.Gate hwGate =
-                tv && tab == null ? TvHardwareCapability.gateFor(a, key) : null;
         final boolean hwUnlocked =
                 hwGate == null || TvHardwareCapability.isGateUnlocked(hwGate, a.prefs);
         final boolean hwLocked = !hwUnlocked;

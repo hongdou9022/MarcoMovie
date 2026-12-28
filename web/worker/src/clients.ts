@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { managedDeviceOwner } from "./private-settings";
 import { checkedPage, lanPairRoutes } from "./lan-pairs";
 import {
   type C,
@@ -82,8 +83,11 @@ export function clientRoutes(app: Hono<AppEnv>) {
   lanPairRoutes(app);
   // One account-wide schedule. Device profiles have independent revisions and
   // bootstrap defaults, so this record never participates in profile inheritance.
+  const scheduleOwner = (c: C) => actor(c).kind === "windows"
+    ? managedDeviceOwner(c)
+    : device(c, [...mobilenew, "android_tv"]);
   app.get("/api/v2/me/series-schedule", async (c) => {
-    const a = device(c, [...mobilenew, "android_tv"]);
+    const a = scheduleOwner(c);
     const row = await one(c.env,
       "SELECT revision,fields FROM client_settings WHERE user_id=? AND kind='series_schedule'", a.id);
     const rev = row?.revision ?? 0;
@@ -93,7 +97,7 @@ export function clientRoutes(app: Hono<AppEnv>) {
     return c.json({ revision: rev, items: row ? JSON.parse(row.fields) : [] });
   });
   app.patch("/api/v2/me/series-schedule", async (c) => {
-    const a = device(c, [...mobilenew, "android_tv"]);
+    const a = scheduleOwner(c);
     const hdr = c.req.header("If-Match") || "";
     if (!/^"\d+"$/.test(hdr)) fail(428, "if_match_required");
     const expected = revision(Number(hdr.slice(1, -1)));

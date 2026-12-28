@@ -11,7 +11,7 @@ assert "!a.privateMode && !a.switchingPrivacy" in listener
 assert "entry.site = site.key" in listener
 assert "entry.id = video.id" in listener
 assert "entry.episode = rawEpisode.name" in listener
-assert "entry.index = activeLine.episodes.indexOf(rawEpisode)" in listener
+assert "entry.index = resolveEpisodeIndex(activeLine, rawEpisode)" in listener
 assert listener.index("ViewingLibrary.userSeek(a, entry, target)") < listener.index(
     "player.seekToFast(target)"
 )

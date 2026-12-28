@@ -1,0 +1,297 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+import java.util.concurrent.Callable;
+import static com.cloud.movie.tv.TvRebufferPauseProbe.KeyEvent.*;
+import static com.cloud.movie.tv.TvRebufferPauseProbe.Player.*;
+
+class TvRebufferPauseProbe {
+    static void check(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+    }
+
+    // Matches the pinned BasePlayer.isPlaying() contract. play/pause change intent immediately,
+    // but only the test's next state event can restore actual output.
+    static class Player {
+        static final int STATE_IDLE=1, STATE_BUFFERING=2, STATE_READY=3, STATE_ENDED=4;
+        int state=STATE_IDLE;
+        boolean intent, suppressed, error;
+        String calls="";
+        final MoviePlayer owner;
+        Player(MoviePlayer owner) {this.owner=owner;}
+        void setPlayWhenReady(boolean play) {
+            if (intent == play) return;
+            intent=play;
+            owner.onPlayWhenReadyChanged(play, 1);
+        }
+        int getPlaybackState() {return state;}
+        boolean getPlayWhenReady() {return intent;}
+        Object getPlayerError() {return error ? this : null;}
+        boolean isPlaying() {return state == STATE_READY && intent && !suppressed;}
+        void play() {calls+="start "; setPlayWhenReady(true);}
+        void pause() {calls+="pause "; setPlayWhenReady(false);}
+        long getTotalBufferedDuration() {return 12000;}
+    }
+
+    static class MoviePlayer {
+        Player exo=new Player(this);
+        boolean released, readySent, ijkMode, dv5GlToneMap, bufferingActive, unsupportedVideo, exoSeekDiscontinuitySeen;
+        int bufferedUnderruns, audioRebuffers, exoPendingSeekGen, pendingHlsResume, prepares, position=4400;
+        long minBufferedMs;
+        MoviePlayer loadControl=this, preparedListener=this, completionListener=this;
+        void state(int next) {exo.state=next; onPlaybackStateChanged(next);}
+        void finishInitialTransfer() {}
+        int completedSeekGeneration() {return 0;}
+        void confirmSeekCompleted(int gen) {}
+        void notifyBufferingChanged(boolean active, int pct) {bufferingActive=active;}
+        void notifyFileOpened() {}
+        void onPrepared(MoviePlayer player) {prepares++;}
+        void onCompletion(MoviePlayer player) {}
+        void notifyPlayIntent(boolean play) {TvRebufferPauseProbe.check(play == exo.intent, "intent notification");}
+        void check() {if (released) throw new IllegalStateException();}
+        int getDuration() {return 90000;}
+        int getCurrentPosition() {return position;}
+        void seekTo(int ms) {position=ms; exo.calls+="seek"+ms+" "; state(STATE_BUFFERING);}
+        float getSpeed() {return 1f;}
+        void setSpeed(float speed) {}
+        <T> T onMain(Callable<T> work) {
+            try {return work.call();} catch (Exception e) {throw new AssertionError(e);}
+        }
+        // PLAYER
+    }
+
+    static class KeyEvent {
+        static final int KEYCODE_DPAD_CENTER=23, KEYCODE_ENTER=66, KEYCODE_MEDIA_PLAY_PAUSE=85,
+                KEYCODE_MEDIA_PLAY=126, KEYCODE_MEDIA_PAUSE=127;
+        int repeat;
+        int getRepeatCount() {return repeat;}
+    }
+    static class SystemClock {static long elapsedRealtime() {return 1000;}}
+    static class AppLog {static void w(String tag, String why, Throwable error) {throw new AssertionError(error);}}
+    static class LiveController {
+        static final String TV_LIVE_PLAY_STATUS="live";
+        // IS_LIVE
+    }
+    static class LiveCatalog {static class Channel {String name;}}
+    static class Ui {
+        String title, name, key, api, text="";
+        boolean terminalError;
+        List<LiveCatalog.Channel> channels=Collections.emptyList();
+        List<Object> episodes;
+        int index;
+        boolean owns(Ui session) {return true;}
+        void update() {}
+        void update(int position, boolean paused) {}
+        void setText(String value) {text=value;}
+    }
+    static class PlaybackControls {
+        Ui site=new Ui(), video=new Ui(), timeline=new Ui();
+        static final PlaybackControls TV_DRAMA_SPEED_SESSION=new PlaybackControls();
+        int reloads, lastSeek=-1;
+        void reload(boolean reset) {reloads++;}
+        void recordUserSeek(int ms) {lastSeek=ms;}
+        void setSpeedForDrama(Ui site, Ui video, float speed) {}
+        int displayPosition(int ms) {return ms;}
+        int episodeIndex() {return 0;}
+    }
+    static class MainActivity {
+        MoviePlayer player=new MoviePlayer();
+        boolean prepared=true, playing=true, controlsVisible;
+        int resumeAt, saves, pendingSeek=-1, resolves;
+        Ui playStatus=new Ui(), playerChrome=new Ui(), root=new Ui(), embyReporter, activeEpisode, activeLine, liveSession, liveOsd;
+        PlaybackControls playbackControls=new PlaybackControls();
+        PlaybackOutputState playbackOutputState=new PlaybackOutputState(1, false, true);
+        // SITE
+        boolean isTvDevice() {return true;}
+        void showControls(boolean visible) {controlsVisible=visible;}
+        void togglePlayback() {PlaybackController.togglePlayback(this);}
+    }
+
+    static class PlaybackController {
+        static void finishAndFlushSeek(MainActivity a) {
+            if (a.pendingSeek >= 0) {a.player.seekTo(a.pendingSeek); a.pendingSeek=-1;}
+        }
+        static void remoteSeekDelta(MainActivity a, long ms) {}
+        static void resolvePlayer(MainActivity a, Ui site, Ui video, Ui line, Ui episode) {a.resolves++;}
+        static void observePendingHistoryMigration(MainActivity a) {}
+        static void notifyPendingHistoryMigrationSeek(MainActivity a, int ms) {}
+        static void savePlaybackHistory(MainActivity a, boolean force) {a.saves++;}
+        static void showControls(MainActivity a, boolean visible) {a.showControls(visible);}
+        // CONTROLLER
+        static boolean key(MainActivity a, int key, boolean down, int repeat) {
+            KeyEvent event=new KeyEvent();
+            event.repeat=repeat;
+            Ui focus=a.root;
+            // KEYS
+            return false;
+        }
+    }
+
+    MainActivity a=new MainActivity();
+    int stateRevision;
+    Set<String> mediaCaps=MarcoRemoteCodec.VALID_MEDIA_OPS;
+    String surface="player";
+    // PILL
+    // STATE
+    void schedulePostActionStatePush() {}
+    String makeResult(String result, String reason, Map<String,Object> updated) {
+        if (updated != null) check((Boolean) updated.get("playing") == a.player.exo.isPlaying(), "remote output");
+        return result;
+    }
+    String remote(String operation) {
+        String cmdType="media.command";
+        Map<String,Object> payload=Collections.singletonMap("op", operation);
+        // MEDIA
+        throw new AssertionError(operation);
+    }
+
+    TvRebufferPauseProbe() {
+        a.player.state(STATE_READY);
+        a.player.start();
+        check(a.player.isPlaying(), "initial output");
+        a.playbackOutputState.onPlayStateChanged(true, true, 0);
+        a.player.exo.calls="";
+        a.player.bufferedUnderruns=3;
+        a.player.state(STATE_BUFFERING);
+        check(!a.player.isPlaying() && a.player.exo.intent && a.player.readySent, "rebuffer");
+    }
+
+    void send(String input) {
+        if (input.startsWith("remote ")) {
+            check(remote(input.substring(7)).equals("applied"), input);
+            return;
+        }
+        int key=input.endsWith("play") ? KEYCODE_MEDIA_PLAY : input.endsWith("pause") ? KEYCODE_MEDIA_PAUSE
+                : input.equals("OK") ? KEYCODE_DPAD_CENTER : input.equals("Enter") ? KEYCODE_ENTER
+                : KEYCODE_MEDIA_PLAY_PAUSE;
+        if (input.startsWith("pill ")) onTvMediaKey(key);
+        else {
+            check(PlaybackController.key(a, key, true, 0), input);
+            check(PlaybackController.key(a, key, true, 1), input+" repeat");
+            check(PlaybackController.key(a, key, false, 0), input+" up");
+        }
+    }
+
+    void expect(String expected, String name) {
+        String actual=a.player.exo.calls.trim();
+        check(expected.equals(actual), name+": expected ["+expected+"], got ["+actual+"]");
+    }
+
+    static void exercise(boolean baseline) {
+        for (String input : new String[]{"OK","Enter","key toggle","pill toggle","remote toggle",
+                                        "key pause","pill pause","remote pause","key play","pill play","remote play"}) {
+            TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+            p.send(input);
+            MoviePlayer mp=p.a.player;
+            boolean play=input.endsWith("play");
+            System.out.println(input+" -> ["+mp.exo.calls.trim()+"], intent="+mp.exo.intent+", output="+mp.isPlaying());
+            if (baseline) {
+                p.expect(input.equals("remote pause") || (play && !input.startsWith("remote")) ? "" : "start", input);
+                check(mp.exo.intent && !mp.isPlaying(), input);
+                continue;
+            }
+            p.expect(play ? "" : "pause", input);
+            check(!mp.isPlaying() && mp.exo.intent == play && p.a.playing == play, input+" state");
+            check(p.a.playbackOutputState.userWantsPlay == play && p.a.saves == (play ? 0 : 1), input+" effects");
+            check(mp.bufferedUnderruns == (play ? 3 : 0), input+" underrun reset");
+            if (!play) check(p.a.playStatus.text.startsWith("已暂停"), input+" status");
+            mp.state(STATE_READY);
+            check(mp.isPlaying() == play && mp.prepares == 1, input+" after READY");
+        }
+        if (baseline) return;
+        for (String path : new String[]{"key ", "pill ", "remote "}) {
+            TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+            for (String op : new String[]{"play","pause","pause","play","play","toggle","toggle"}) p.send(path+op);
+            p.expect("pause start pause start", path+" idempotence");
+            check(p.a.saves == 2 && p.a.player.exo.intent && !p.a.player.isPlaying(), path+" side effects");
+            p.a.player.state(STATE_READY);
+            check(p.a.player.isPlaying(), path+" resumed");
+            p.send(path+"play");
+            p.send(path+"pause");
+            p.send(path+"pause");
+            p.expect("pause start pause start pause", path+" ready");
+            p=new TvRebufferPauseProbe();
+            p.a.playing=false;
+            p.send(path+"play");
+            p.expect("", path+" stale UI play");
+            p.send(path+"pause");
+            p.expect("pause", path+" stale paused UI");
+            p.a.playing=true;
+            p.send(path+"pause");
+            p.send(path+"play");
+            p.expect("pause start", path+" stale playing UI");
+        }
+        TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+        p.a.player.position=89999;
+        p.send("remote play");
+        p.send("OK");
+        p.expect("pause", "buffering within 300ms of EOF");
+        check(p.a.playbackControls.lastSeek == -1, "no false replay");
+        p=new TvRebufferPauseProbe();
+        p.a.player.state(STATE_READY);
+        p.a.pendingSeek=42000;
+        p.send("key pause");
+        p.send("remote play");
+        p.send("OK");
+        p.send("remote toggle");
+        p.expect("seek42000 pause start pause start", "seek, mixed controls");
+    }
+
+    static void boundaries(boolean baseline) {
+        for (String input : new String[]{"OK","key play","remote play"}) {
+            TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+            p.a.player.state(STATE_ENDED);
+            p.a.player.position=89999;
+            p.a.playing=false;
+            p.send(input);
+            p.expect("seek0 start", input+" EOF with retained intent");
+            check(p.a.playbackControls.lastSeek == 0, "EOF checkpoint");
+        }
+        TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+        p.a.prepared=false;
+        p.a.playerChrome.terminalError=true;
+        p.send("OK");
+        p.send("key pause");
+        check(p.remote("play").equals("rejected") && p.a.playbackControls.reloads == 1, "retry");
+        p.expect("", "unprepared");
+        p=new TvRebufferPauseProbe();
+        p.a.playbackControls.site=null;
+        p.send("key pause");
+        p.expect(baseline ? "start" : "pause", "missing site");
+        p=new TvRebufferPauseProbe();
+        p.a.player=null;
+        p.send("key play");
+        check(p.remote("pause").equals("rejected"), "detached");
+        p=new TvRebufferPauseProbe();
+        p.a.playbackControls.site.api="emby://account/1";
+        p.send("OK");
+        check(p.a.resolves == 1 && p.a.resumeAt == -1, "Emby replay");
+        p.expect("", "Emby re-resolve");
+        for (String kind : new String[]{"live","cast","ijk","dv5","other","idle","initial","error","suppressed"}) {
+            p=new TvRebufferPauseProbe();
+            MoviePlayer mp=p.a.player;
+            switch (kind) {
+                case "live": p.a.playbackControls.site.key="live"; p.surface="live"; break;
+                case "cast": p.a.playbackControls.site.key="cast"; break;
+                case "ijk": mp.ijkMode=true; break;
+                case "dv5": mp.dv5GlToneMap=true; break;
+                case "other": mp=p.a.player=new MoviePlayer(){};
+                    mp.state(STATE_READY); mp.exo.intent=true; mp.state(STATE_BUFFERING); break;
+                case "idle": mp.state(STATE_IDLE); break;
+                case "initial": mp.readySent=false; break;
+                case "error": mp.exo.error=true; break;
+                case "suppressed": mp.state(STATE_READY); mp.exo.suppressed=true; break;
+            }
+            p.send("remote pause");
+            p.expect("", kind+" pause");
+            p.send("OK");
+            p.expect("start", kind+" toggle");
+        }
+    }
+
+    public static void main(String[] args) {
+        boundaries(Boolean.parseBoolean(args[0]));
+        exercise(Boolean.parseBoolean(args[0]));
+        System.out.println("PASS "+(Boolean.parseBoolean(args[0]) ? "pre-CT116 reproduction" : "TV rebuffer controls"));
+    }
+}
