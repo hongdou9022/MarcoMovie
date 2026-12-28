@@ -48,6 +48,29 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   /** The default input buffer size. */
   private static final int DEFAULT_INPUT_BUFFER_SIZE = 960 * 6;
 
+  private volatile boolean deferStandardAospAudio;
+
+  /**
+   * When enabled (used on pre-API-26 / <=192MB TVs in EXTENSION_RENDERER_MODE_ON), skips eager
+   * {@code dlopen("libffmpegJNI.so")} probing for stereo standard AOSP-decoded audio formats while
+   * keeping FFmpeg immediately available for AC-3/E-AC-3/DTS/TrueHD/multichannel fallback.
+   */
+  public void setDeferStandardAospAudio(boolean defer) {
+    this.deferStandardAospAudio = defer;
+  }
+
+  public static boolean isStandardPlatformAudioMime(@Nullable String mimeType) {
+    if (mimeType == null) return false;
+    return MimeTypes.AUDIO_AAC.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG_L1.equals(mimeType)
+        || MimeTypes.AUDIO_MPEG_L2.equals(mimeType)
+        || MimeTypes.AUDIO_OPUS.equals(mimeType)
+        || MimeTypes.AUDIO_VORBIS.equals(mimeType)
+        || MimeTypes.AUDIO_FLAC.equals(mimeType)
+        || MimeTypes.AUDIO_RAW.equals(mimeType);
+  }
+
   public FfmpegAudioRenderer() {
     this(/* eventHandler= */ null, /* eventListener= */ null);
   }
@@ -95,8 +118,15 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     String mimeType = Assertions.checkNotNull(format.sampleMimeType);
     if (!MimeTypes.isAudio(mimeType)) {
       return C.FORMAT_UNSUPPORTED_TYPE;
-    } else if (FfmpegLibrary.getCodecName(mimeType) == null
-        || !FfmpegLibrary.isAvailable()
+    } else if (FfmpegLibrary.getCodecName(mimeType) == null) {
+      return C.FORMAT_UNSUPPORTED_SUBTYPE;
+    } else if (deferStandardAospAudio
+        && !FfmpegLibrary.isLoaded()
+        && isStandardPlatformAudioMime(mimeType)
+        && format.channelCount > 0
+        && format.channelCount <= 2) {
+      return C.FORMAT_UNSUPPORTED_SUBTYPE;
+    } else if (!FfmpegLibrary.isAvailable()
         || !FfmpegLibrary.supportsFormat(mimeType)
         || (!sinkSupportsFormat(format, C.ENCODING_PCM_16BIT)
             && !sinkSupportsFormat(format, C.ENCODING_PCM_FLOAT))) {
@@ -151,9 +181,15 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
    * Returns whether the renderer's {@link AudioSink} supports the PCM format that will be output
    * from the decoder for the given input format and requested output encoding.
    */
+  private static Format normalizedPcmProbeFormat(
+      Format inputFormat, @C.PcmEncoding int pcmEncoding) {
+    int channels = inputFormat.channelCount > 0 ? inputFormat.channelCount : 2;
+    int sampleRate = inputFormat.sampleRate > 0 ? inputFormat.sampleRate : 48000;
+    return Util.getPcmFormat(pcmEncoding, channels, sampleRate);
+  }
+
   private boolean sinkSupportsFormat(Format inputFormat, @C.PcmEncoding int pcmEncoding) {
-    return sinkSupportsFormat(
-        Util.getPcmFormat(pcmEncoding, inputFormat.channelCount, inputFormat.sampleRate));
+    return sinkSupportsFormat(normalizedPcmProbeFormat(inputFormat, pcmEncoding));
   }
 
   private boolean shouldOutputFloat(Format inputFormat) {
@@ -164,9 +200,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
 
     @SinkFormatSupport
     int formatSupport =
-        getSinkFormatSupport(
-            Util.getPcmFormat(
-                C.ENCODING_PCM_FLOAT, inputFormat.channelCount, inputFormat.sampleRate));
+        getSinkFormatSupport(normalizedPcmProbeFormat(inputFormat, C.ENCODING_PCM_FLOAT));
     switch (formatSupport) {
       case SINK_FORMAT_SUPPORTED_DIRECTLY:
         // AC-3 is always 16-bit, so there's no point using floating point. Assume that it's worth

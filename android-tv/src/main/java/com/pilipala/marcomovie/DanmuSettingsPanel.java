@@ -397,13 +397,18 @@ public final class DanmuSettingsPanel {
                 isTv);
     }
 
-    private interface ScopeChoice { void accept(String series); }
+    private interface ScopeChoice {
+        void accept(String series);
+    }
 
     private static final String SERIES_PREFIX = "danmu_series_enabled:";
 
     private static SharedPreferences preferences(Context context) {
-        return context.getSharedPreferences(context instanceof MainActivity && ((MainActivity) context).privateMode
-                ? "movie-private" : PREFS_FILE, Context.MODE_PRIVATE);
+        return context.getSharedPreferences(
+                context instanceof MainActivity && ((MainActivity) context).privateMode
+                        ? "movie-private"
+                        : PREFS_FILE,
+                Context.MODE_PRIVATE);
     }
 
     static boolean isExplicitlyDisabled(Context context, String series) {
@@ -443,8 +448,7 @@ public final class DanmuSettingsPanel {
         }
         SharedPreferences.Editor editor = prefs.edit();
         if (saveEnabled) editor.putBoolean(KEY_ENABLED, config.enabled);
-        editor
-                .putString(KEY_SERVER_URLS, config.serverUrls)
+        editor.putString(KEY_SERVER_URLS, config.serverUrls)
                 .putString(KEY_APP_ID, config.appId)
                 .putString(KEY_APP_SECRET, config.appSecret)
                 .putFloat(KEY_OPACITY, config.opacity)
@@ -473,8 +477,12 @@ public final class DanmuSettingsPanel {
         return showAppDialog(ma, isTv, "", listener, afterDismiss);
     }
 
-    static AppDialog showAppDialog(final MainActivity ma, boolean isTv, String series,
-            OnConfigChangedListener listener, DialogInterface.OnDismissListener afterDismiss) {
+    static AppDialog showAppDialog(
+            final MainActivity ma,
+            boolean isTv,
+            String series,
+            OnConfigChangedListener listener,
+            DialogInterface.OnDismissListener afterDismiss) {
         DisplayMetrics dm = ma.getResources().getDisplayMetrics();
         Rect visibleRect = new Rect();
         if (ma.getWindow() != null && ma.getWindow().getDecorView() != null) {
@@ -638,8 +646,7 @@ public final class DanmuSettingsPanel {
         final DanmuConfig[] state = new DanmuConfig[] {loadConfig(context, isTv, series)};
         final int[] activeTab = new int[] {0};
         final float d = context.getResources().getDisplayMetrics().density;
-        final SharedPreferences prefs =
-                preferences(context);
+        final SharedPreferences prefs = preferences(context);
         final boolean reducedMotion = prefs.getBoolean(Prefs.REDUCED, false);
         final boolean reducedTransparency = prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
 
@@ -715,6 +722,7 @@ public final class DanmuSettingsPanel {
         headerTop.setGravity(Gravity.CENTER_VERTICAL);
         headerTop.setClipChildren(false);
         headerTop.setClipToPadding(false);
+        headerTop.setPadding(dp(d, 2), dp(d, 4), dp(d, 4), dp(d, 4));
         headerTop.addView(
                 titleCol,
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -772,8 +780,8 @@ public final class DanmuSettingsPanel {
         if (context instanceof MainActivity) {
             scroll = new TvScrollView((MainActivity) context);
             scroll.setVerticalScrollBarEnabled(false);
-            scroll.setClipChildren(false);
-            scroll.setClipToPadding(false);
+            scroll.setClipChildren(true);
+            scroll.setClipToPadding(true);
             scroll.setPadding(dp(d, 4), dp(d, 4), dp(d, 4), dp(d, 4));
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             FrameLayout scrollCap =
@@ -788,8 +796,9 @@ public final class DanmuSettingsPanel {
                             super.onMeasure(widthMeasureSpec, capped);
                         }
                     };
-            scrollCap.setClipChildren(false);
-            scrollCap.setClipToPadding(false);
+            scrollCap.setTag("scroll-viewport-clip");
+            scrollCap.setClipChildren(true);
+            scrollCap.setClipToPadding(true);
             scrollCap.addView(
                     scroll,
                     new FrameLayout.LayoutParams(
@@ -814,8 +823,8 @@ public final class DanmuSettingsPanel {
                         }
                     };
             scroll.setVerticalScrollBarEnabled(false);
-            scroll.setClipChildren(false);
-            scroll.setClipToPadding(false);
+            scroll.setClipChildren(true);
+            scroll.setClipToPadding(true);
             scroll.setPadding(dp(d, 4), dp(d, 4), dp(d, 4), dp(d, 4));
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             shell.addView(
@@ -1043,11 +1052,20 @@ public final class DanmuSettingsPanel {
         serverCard.setPadding(dp(d, 14), dp(d, 12), dp(d, 14), dp(d, 12));
 
         final TextView serverBadge = makeValueBadge(context, d);
-        serverCard.addView(makeCardHeader(context, "自定义兼容弹幕服务", serverBadge, d));
-        serverCard.addView(makeCardCaption(context, "每行填写一个 HTTP / HTTPS 地址（最多 8 个），默认留空", d));
+        serverCard.addView(makeCardHeader(context, "自定义兼容弹幕服务（含 danmu_api）", serverBadge, d));
+        serverCard.addView(
+                makeCardCaption(
+                        context,
+                        "支持弹弹play v2 / huangxd danmu_api，每行一个地址（可带 /{TOKEN}，最多 8 个），默认留空",
+                        d));
 
         final EditText serverUrlsInput =
-                makeInput(context, state[0].serverUrls, "https://danmu.example", true, d);
+                makeInput(
+                        context,
+                        state[0].serverUrls,
+                        "https://danmu.example 或 https://danmu.example/87654321",
+                        true,
+                        d);
         LinearLayout.LayoutParams urlsLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1120,6 +1138,7 @@ public final class DanmuSettingsPanel {
         serverFooter.setGravity(Gravity.CENTER_VERTICAL);
         serverFooter.setClipChildren(false);
         serverFooter.setClipToPadding(false);
+        serverFooter.setPadding(dp(d, 2), dp(d, 4), dp(d, 4), dp(d, 4));
         LinearLayout.LayoutParams sfLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1130,6 +1149,35 @@ public final class DanmuSettingsPanel {
         serverFooter.addView(
                 saveServerBtn,
                 new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34)));
+        final TextView testServerBtn =
+                makePill(context, "测试连接", d, isTv, reducedMotion, PillStyle.SUBTLE);
+        testServerBtn.setContentDescription("测试弹幕服务连接");
+        testServerBtn.setPadding(dp(d, 14), 0, dp(d, 14), 0);
+        LinearLayout.LayoutParams testLp =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34));
+        testLp.leftMargin = dp(d, 8);
+        serverFooter.addView(testServerBtn, testLp);
+        if (hostActivity != null && isTv && !hostActivity.privateMode) {
+            TextView wechatDanmuBtn =
+                    makePill(context, "微信扫码配置", d, isTv, reducedMotion, PillStyle.SUBTLE);
+            wechatDanmuBtn.setContentDescription("微信扫码配置弹幕服务与屏蔽规则");
+            wechatDanmuBtn.setPadding(dp(d, 14), 0, dp(d, 14), 0);
+            wechatDanmuBtn.setOnClickListener(
+                    v -> {
+                        if (onClose != null) onClose.run();
+                        TvRemoteConfigDialog.show(
+                                hostActivity,
+                                "danmu",
+                                () -> {
+                                    DanmuConfig reloaded = loadConfig(hostActivity, true);
+                                    if (listener != null) listener.onDanmuConfigChanged(reloaded);
+                                });
+                    });
+            LinearLayout.LayoutParams wxLp =
+                    new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 34));
+            wxLp.leftMargin = dp(d, 8);
+            serverFooter.addView(wechatDanmuBtn, wxLp);
+        }
         final TextView serverFeedback = new TextView(context);
         serverFeedback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         serverFeedback.setTextColor(COLOR_GREEN);
@@ -1182,6 +1230,7 @@ public final class DanmuSettingsPanel {
         ruleActions.setGravity(Gravity.CENTER_VERTICAL);
         ruleActions.setClipChildren(false);
         ruleActions.setClipToPadding(false);
+        ruleActions.setPadding(dp(d, 2), dp(d, 4), dp(d, 4), dp(d, 4));
         LinearLayout.LayoutParams raLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1358,18 +1407,23 @@ public final class DanmuSettingsPanel {
                     @Override
                     public void onClick(View v) {
                         final boolean enable = !state[0].enabled;
-                        ScopeChoice apply = scope -> {
-                            setEnabled(context, scope, enable);
-                            state[0] = loadConfig(context, isTv, series);
-                            if (listener != null) listener.onDanmuConfigChanged(state[0]);
-                            refreshAll.run();
-                        };
+                        ScopeChoice apply =
+                                scope -> {
+                                    setEnabled(context, scope, enable);
+                                    state[0] = loadConfig(context, isTv, series);
+                                    if (listener != null) listener.onDanmuConfigChanged(state[0]);
+                                    refreshAll.run();
+                                };
                         if (series.isEmpty()) apply.accept("");
-                        else new AppDialog.Builder((MainActivity) context)
-                                .setTitle(enable ? "开启弹幕" : "关闭弹幕")
-                                .setItems(new String[] {"本剧集", "全局"},
-                                        (dialog, index) -> apply.accept(index == 0 ? series : ""))
-                                .setNegativeButton("取消", null).show();
+                        else
+                            new AppDialog.Builder((MainActivity) context)
+                                    .setTitle(enable ? "开启弹幕" : "关闭弹幕")
+                                    .setItems(
+                                            new String[] {"本剧集", "全局"},
+                                            (dialog, index) ->
+                                                    apply.accept(index == 0 ? series : ""))
+                                    .setNegativeButton("取消", null)
+                                    .show();
                     }
                 });
 
@@ -1603,11 +1657,32 @@ public final class DanmuSettingsPanel {
                     }
                 });
 
+        final int[] probeTicket = {0};
+        final DanmuProvider.CancellationToken[] activeProbeToken = {null};
+        shell.addOnAttachStateChangeListener(
+                new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {}
+
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                        probeTicket[0]++;
+                        DanmuProvider.CancellationToken prev = activeProbeToken[0];
+                        activeProbeToken[0] = null;
+                        if (prev != null) prev.cancel();
+                    }
+                });
+
         // Save server config
         saveServerBtn.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
+                        probeTicket[0]++;
+                        DanmuProvider.CancellationToken prev = activeProbeToken[0];
+                        activeProbeToken[0] = null;
+                        if (prev != null) prev.cancel();
+                        testServerBtn.setText("测试连接");
                         DanmuConfig.Builder b = state[0].toBuilder();
                         b.serverUrls = serverUrlsInput.getText().toString().trim();
                         b.appId = appIdInput.getText().toString().trim();
@@ -1621,6 +1696,100 @@ public final class DanmuSettingsPanel {
                                 origins > 0 ? COLOR_GREEN : COLOR_TEXT_SECONDARY);
                         serverFeedback.setVisibility(View.VISIBLE);
                         refreshAll.run();
+                    }
+                });
+
+        // Test connection against configured Dandanplay v2 / huangxd danmu_api server(s)
+        testServerBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        final String urls = serverUrlsInput.getText().toString().trim();
+                        final String appIdVal = appIdInput.getText().toString().trim();
+                        final String appSecretVal = appSecretInput.getText().toString().trim();
+                        final DandanplayProvider probeProvider =
+                                new DandanplayProvider(urls, appIdVal, appSecretVal);
+                        final List<String> origins = probeProvider.getConfiguredOrigins();
+                        if (origins.isEmpty()) {
+                            serverFeedback.setText("请先填写有效的 HTTP / HTTPS 弹幕服务地址");
+                            serverFeedback.setTextColor(0xFFFFD60A);
+                            serverFeedback.setVisibility(View.VISIBLE);
+                            return;
+                        }
+                        final int ticket = ++probeTicket[0];
+                        DanmuProvider.CancellationToken prev = activeProbeToken[0];
+                        if (prev != null) prev.cancel();
+                        final DanmuProvider.CancellationToken probeToken =
+                                new DanmuProvider.CancellationToken();
+                        activeProbeToken[0] = probeToken;
+                        testServerBtn.setText("测试中…");
+                        serverFeedback.setText("正在探测 " + origins.size() + " 个弹幕服务…");
+                        serverFeedback.setTextColor(COLOR_TEXT_SECONDARY);
+                        serverFeedback.setVisibility(View.VISIBLE);
+                        Runnable probeTask =
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        int okCount = 0;
+                                        long bestMs = Long.MAX_VALUE;
+                                        String lastErr = "";
+                                        for (String origin : origins) {
+                                            if (probeToken.isCancelled()) return;
+                                            DandanplayProvider.ProbeResult res =
+                                                    probeProvider.testOriginConnection(
+                                                            origin, probeToken);
+                                            if (probeToken.isCancelled()) return;
+                                            if (res.ok) {
+                                                okCount++;
+                                                if (res.latencyMs < bestMs) {
+                                                    bestMs = res.latencyMs;
+                                                }
+                                            } else if (lastErr.isEmpty()) {
+                                                lastErr = res.detail;
+                                            }
+                                        }
+                                        final int finalOk = okCount;
+                                        final int total = origins.size();
+                                        final long finalMs = bestMs == Long.MAX_VALUE ? 0L : bestMs;
+                                        final String finalErr = lastErr;
+                                        serverFeedback.post(
+                                                new Runnable() {
+                                                    @Override
+                                                    public void run() {
+                                                        if (ticket != probeTicket[0]
+                                                                || probeToken.isCancelled()
+                                                                || !serverFeedback
+                                                                        .isAttachedToWindow()
+                                                                || (hostActivity != null
+                                                                        && hostActivity
+                                                                                .isFinishing())) {
+                                                            return;
+                                                        }
+                                                        testServerBtn.setText("测试连接");
+                                                        if (finalOk > 0) {
+                                                            serverFeedback.setText(
+                                                                    "✓ 连接成功（" + finalOk + "/"
+                                                                            + total + " 可用 · "
+                                                                            + finalMs + "ms）");
+                                                            serverFeedback.setTextColor(
+                                                                    COLOR_GREEN);
+                                                        } else {
+                                                            serverFeedback.setText(
+                                                                    "✗ 连接失败：" + finalErr);
+                                                            serverFeedback.setTextColor(0xFFFF6961);
+                                                        }
+                                                        serverFeedback.setVisibility(View.VISIBLE);
+                                                    }
+                                                });
+                                    }
+                                };
+                        if (hostActivity != null) {
+                            hostActivity.worker.execute(probeTask);
+                        } else {
+                            Thread t = new Thread(probeTask, "danmu-probe");
+                            t.setDaemon(true);
+                            t.start();
+                        }
                     }
                 });
 
@@ -1731,7 +1900,7 @@ public final class DanmuSettingsPanel {
         track.setGravity(Gravity.CENTER_VERTICAL);
         track.setClipChildren(false);
         track.setClipToPadding(false);
-        int p = dp(d, 2);
+        int p = dp(d, 4);
         track.setPadding(p, p, p, p);
         UiCompat.setBackground(
                 track,
@@ -1963,6 +2132,9 @@ public final class DanmuSettingsPanel {
         UiCompat.setBackground(pill, bg);
         pill.setTextColor(textColor);
         pill.setTypeface(null, bold ? Typeface.BOLD : Typeface.NORMAL);
+        if (focused && isTv) {
+            FocusMotion.unclipAncestors(pill);
+        }
         float scale = (focused && isTv && !reducedMotion) ? 1.04f : 1.0f;
         pill.setScaleX(scale);
         pill.setScaleY(scale);

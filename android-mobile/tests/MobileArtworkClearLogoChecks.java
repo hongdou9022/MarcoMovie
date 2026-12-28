@@ -351,16 +351,37 @@ public final class MobileArtworkClearLogoChecks {
         // tags ("zh-CN" + "CN") still receive the exact preferredLang boost.
         int cnWideNoVotes =
                 MobileClearLogoAudit.scoreTmdbLogoCandidate(
-                        "zh-CN", "CN", "/tcw6rQ33n0wmwPKRO462o3rfkGt.png", 1964, 298, 0.0, false, "zh-CN");
+                        "zh-CN",
+                        "CN",
+                        "/tcw6rQ33n0wmwPKRO462o3rfkGt.png",
+                        1964,
+                        298,
+                        0.0,
+                        false,
+                        "zh-CN");
         int cnInlineOnly =
                 MobileClearLogoAudit.scoreTmdbLogoCandidate(
-                        "zh-CN", "", "/tcw6rQ33n0wmwPKRO462o3rfkGt.png", 1964, 298, 0.0, false, "zh-CN");
+                        "zh-CN",
+                        "",
+                        "/tcw6rQ33n0wmwPKRO462o3rfkGt.png",
+                        1964,
+                        298,
+                        0.0,
+                        false,
+                        "zh-CN");
         int sgIdeal =
                 MobileClearLogoAudit.scoreTmdbLogoCandidate(
                         "zh", "SG", "/sg.png", 1000, 300, 9.5, false, "zh-CN");
         int twIdeal =
                 MobileClearLogoAudit.scoreTmdbLogoCandidate(
-                        "zh", "TW", "/oa2fEu1sOMqVQDeu2ewIsvs7ytf.png", 2200, 581, 9.5, false, "zh-CN");
+                        "zh",
+                        "TW",
+                        "/oa2fEu1sOMqVQDeu2ewIsvs7ytf.png",
+                        2200,
+                        581,
+                        9.5,
+                        false,
+                        "zh-CN");
         int hkIdeal =
                 MobileClearLogoAudit.scoreTmdbLogoCandidate(
                         "zh", "HK", "/hk.png", 1000, 300, 9.5, false, "zh-CN");
@@ -374,8 +395,10 @@ public final class MobileArtworkClearLogoChecks {
     }
 
     private static void testPublicGalleryRegionDisambiguation() throws Exception {
-        // 1. Parse current 2026 TMDB gallery HTML (<li data-image-kind="title_logo" data-language="zh-TW/zh-CN">)
-        // plus legacy <input data-kind="title_logo" data-region="CN">, while rejecting spoofed hosts & .jpg.
+        // 1. Parse current 2026 TMDB gallery HTML (<li data-image-kind="title_logo"
+        // data-language="zh-TW/zh-CN">)
+        // plus legacy <input data-kind="title_logo" data-region="CN">, while rejecting spoofed
+        // hosts & .jpg.
         String sampleHtml =
                 "<section class='user_images'><div class='results'><ul class='images logos'>"
                         + "<li data-image-kind='title_logo' data-language='zh-TW' data-image-width='2200' data-image-height='581' "
@@ -390,16 +413,20 @@ public final class MobileArtworkClearLogoChecks {
         org.json.JSONArray parsed = TmdbService.parsePublicLogoGalleryHtml(sampleHtml, "");
         check(
                 parsed.length() == 3
-                        && "/oa2fEu1sOMqVQDeu2ewIsvs7ytf.png".equals(parsed.getJSONObject(0).getString("file_path"))
+                        && "/oa2fEu1sOMqVQDeu2ewIsvs7ytf.png"
+                                .equals(parsed.getJSONObject(0).getString("file_path"))
                         && "TW".equals(parsed.getJSONObject(0).getString("iso_3166_1"))
-                        && "/tcw6rQ33n0wmwPKRO462o3rfkGt.png".equals(parsed.getJSONObject(1).getString("file_path"))
+                        && "/tcw6rQ33n0wmwPKRO462o3rfkGt.png"
+                                .equals(parsed.getJSONObject(1).getString("file_path"))
                         && "CN".equals(parsed.getJSONObject(1).getString("iso_3166_1"))
                         && "/legacy_sg.png".equals(parsed.getJSONObject(2).getString("file_path"))
                         && "SG".equals(parsed.getJSONObject(2).getString("iso_3166_1")),
                 "Gallery 1: parses 2026 & legacy TMDB gallery region tags and rejects spoofed hosts / .jpg");
 
-        // 2. End-to-end 《我的有罪之人》 (tv/303745) scenario: TMDB v3 /images returns both logos as bare "zh"
-        // without iso_3166_1. Before disambiguation TW wins on aspect ratio; after merge CN wins #1.
+        // 2. End-to-end 《我的有罪之人》 (tv/303745) scenario: TMDB v3 /images returns both logos as bare
+        // "zh"
+        // without iso_3166_1. Before disambiguation TW wins on aspect ratio; after merge CN wins
+        // #1.
         org.json.JSONArray apiLogos =
                 new org.json.JSONArray()
                         .put(
@@ -474,7 +501,8 @@ public final class MobileArtworkClearLogoChecks {
                 requestedUrls.size() == 2
                         && paginated != null
                         && paginated.length() == 2
-                        && "/cn_paginated.png".equals(paginated.getJSONObject(1).getString("file_path"))
+                        && "/cn_paginated.png"
+                                .equals(paginated.getJSONObject(1).getString("file_path"))
                         && "CN".equals(paginated.getJSONObject(1).getString("iso_3166_1")),
                 "Gallery 3a: paginated gallery fetches image_region=CN and recovers Simplified logo");
 
@@ -877,7 +905,8 @@ public final class MobileArtworkClearLogoChecks {
         // Orientation auto-switching across phone, wide foldable, big foldable, and tablet
         check(
                 !MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(false, 1080, 1920)
-                        && !MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(false, 1320, 1750)
+                        && !MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(
+                                false, 1320, 1750)
                         && MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(false, 2120, 1180)
                         && !MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(true, 1020, 1500)
                         && MobileHeroArtworkResolver.shouldPreferLandscapeForSlot(false, 1600, 1120)
@@ -887,13 +916,34 @@ public final class MobileArtworkClearLogoChecks {
         // Dynamic TMDB HD tier selection matched to physical slot size & RAM budget
         check(
                 "original".equals(MobileHeroArtworkResolver.selectTmdbBackdropSize(2360, false))
-                        && "w1280".equals(MobileHeroArtworkResolver.selectTmdbBackdropSize(1280, false))
-                        && "w780".equals(MobileHeroArtworkResolver.selectTmdbBackdropSize(720, false))
-                        && "w780".equals(MobileHeroArtworkResolver.selectTmdbBackdropSize(2360, true))
-                        && "original".equals(MobileHeroArtworkResolver.selectTmdbPosterSize(1080, 1620, false))
-                        && "w780".equals(MobileHeroArtworkResolver.selectTmdbPosterSize(640, 960, false))
-                        && "w500".equals(MobileHeroArtworkResolver.selectTmdbPosterSize(400, 600, false))
-                        && "w500".equals(MobileHeroArtworkResolver.selectTmdbPosterSize(1080, 1620, true)),
+                        && "w1280"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbBackdropSize(
+                                                1280, false))
+                        && "w780"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbBackdropSize(
+                                                720, false))
+                        && "w780"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbBackdropSize(
+                                                2360, true))
+                        && "original"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbPosterSize(
+                                                1080, 1620, false))
+                        && "w780"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbPosterSize(
+                                                640, 960, false))
+                        && "w500"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbPosterSize(
+                                                400, 600, false))
+                        && "w500"
+                                .equals(
+                                        MobileHeroArtworkResolver.selectTmdbPosterSize(
+                                                1080, 1620, true)),
                 "TMDB HD backdrop & poster size tiers scale cleanly from w500/w780 to w1280/original");
 
         // Direct URL upgrading for tablets, foldables, and phones
@@ -955,7 +1005,8 @@ public final class MobileArtworkClearLogoChecks {
                                 1920, 1080, true, 1000, 1500, false, false, 1080),
                 "Tablet Detail backdrop replacement guard blocks low-res CMS fallback, cached grid preview, and stretched w780 landscape downgrades");
 
-        // 2. Decode plan keeps 2.6K-4K tablet backdrops sharp (no power-of-2 halving of 2800x1575 to 1400x787)
+        // 2. Decode plan keeps 2.6K-4K tablet backdrops sharp (no power-of-2 halving of 2800x1575
+        // to 1400x787)
         MobileHeroArtworkResolver.DecodePlan plan2800 =
                 MobileHeroArtworkResolver.computeDecodePlan(2800, 1575, 2880, 1000, false);
         MobileHeroArtworkResolver.DecodePlan plan4k =

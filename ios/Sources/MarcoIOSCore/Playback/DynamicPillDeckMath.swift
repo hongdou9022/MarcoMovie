@@ -557,6 +557,25 @@ public enum DynamicPillDeckMath {
         return bestIndex
     }
 
+    /// Accumulate small movements across display frames. Track the furthest
+    /// point in the current direction so reversing within one drag works too.
+    public static func resolveScrollMinimizedState(
+        offsetY: Double,
+        dragAnchorY: inout Double,
+        currentlyMinimized: Bool
+    ) -> Bool {
+        guard offsetY.isFinite else { return currentlyMinimized }
+        let next = resolveScrollMinimizedState(
+            offsetY: offsetY, deltaY: offsetY - dragAnchorY, currentlyMinimized: currentlyMinimized
+        )
+        if next != currentlyMinimized {
+            dragAnchorY = offsetY
+        } else {
+            dragAnchorY = next ? max(dragAnchorY, offsetY) : min(dragAnchorY, offsetY)
+        }
+        return next
+    }
+
     /// Determines whether downward Home feed scrolling should morph the Dynamic Pill into its
     /// compact slim Logo+Text capsule. Returns `true` when scrolling downward past `24pt`,
     /// `false` near top (`<= 14pt`) or on intentional upward scroll (`deltaY <= -6pt`),

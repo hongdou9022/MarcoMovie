@@ -37,6 +37,9 @@ struct MarcoDetailView: View {
   @State private var isSynopsisExpanded: Bool = false
   @State private var showBatchDownloadSheet: Bool = false
   @State private var showScrapeSheet: Bool = false
+  @State private var singleEpisodeScrapeTarget: MarcoSingleEpisodeScrapeTarget? = nil
+  @State private var sortByScrapedEpisode: Bool = true
+  @State private var multiPlatformRating: MarcoMultiPlatformRating? = nil
   @State private var primaryHovered = false
   @State private var heroScrollY: CGFloat = 0
   @State private var heroPointerNorm: CGPoint = .zero
@@ -167,15 +170,78 @@ struct MarcoDetailView: View {
     return lines[idx]
   }
 
+  private var orderedIndexedEpisodes: [(originalIndex: Int, episode: MarcoEpisode)] {
+    guard let line = activeLine else { return [] }
+    let raw = line.episodes.enumerated().map { (originalIndex: $0.offset, episode: $0.element) }
+    let hideSpecials = payload?.scrapeOverride?.hideSpecials ?? false
+    let visible = hideSpecials ? raw.filter { !$0.episode.isSpecial } : raw
+    let hasScrapedNumbers = visible.filter { $0.episode.effectiveEpisodeNumber != nil }.count >= 2
+    guard sortByScrapedEpisode && hasScrapedNumbers else {
+      return visible
+    }
+    let distinctSeasons = Set(
+      visible.compactMap { $0.episode.effectiveSeasonNumber }.filter { $0 > 0 }
+    )
+    let hasMultiSeasons = distinctSeasons.count >= 2
+    return visible.sorted { a, b in
+      let aSpec = a.episode.isSpecial
+      let bSpec = b.episode.isSpecial
+      if aSpec != bSpec { return !aSpec }
+      let aNum = a.episode.effectiveEpisodeNumber
+      let bNum = b.episode.effectiveEpisodeNumber
+      switch (aNum, bNum) {
+      case let (na?, nb?):
+        if hasMultiSeasons {
+          let aSeason = a.episode.effectiveSeasonNumber ?? 0
+          let bSeason = b.episode.effectiveSeasonNumber ?? 0
+          if aSeason != bSeason { return aSeason < bSeason }
+        }
+        if na != nb { return na < nb }
+        return a.originalIndex < b.originalIndex
+      case (_?, nil):
+        return true
+      case (nil, _?):
+        return false
+      case (nil, nil):
+        return a.originalIndex < b.originalIndex
+      }
+    }
+  }
+
+  private func resolvedEpisodeMeta(for episode: MarcoEpisode) -> MarcoEpisodeMeta? {
+    let calTitle = episode.calibratedEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    let calSummary = episode.calibratedEpisodeSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+    let calCover = episode.calibratedEpisodeCoverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+    let baseMeta: MarcoEpisodeMeta? = episode.effectiveEpisodeNumber.flatMap { store.detailEpisodeMeta[$0] }
+    if !calTitle.isEmpty || !calSummary.isEmpty || !calCover.isEmpty {
+      return MarcoEpisodeMeta(
+        episodeNumber: episode.effectiveEpisodeNumber ?? baseMeta?.episodeNumber ?? 0,
+        title: !calTitle.isEmpty ? calTitle : (baseMeta?.title ?? ""),
+        summary: !calSummary.isEmpty ? calSummary : (baseMeta?.summary ?? ""),
+        coverUrl: !calCover.isEmpty ? calCover : (baseMeta?.coverUrl ?? "")
+      )
+    }
+    return baseMeta
+  }
+
+  private var directedIndexedEpisodes: [(originalIndex: Int, episode: MarcoEpisode)] {
+    let ordered = orderedIndexedEpisodes
+    return isDescending ? Array(ordered.reversed()) : ordered
+  }
+
   private var episodeRangeGroups: [(id: Int, label: String, range: Range<Int>)] {
-    guard let line = activeLine, line.episodes.count > episodeGroupSize else { return [] }
-    let total = line.episodes.count
+    let directed = directedIndexedEpisodes
+    guard directed.count > episodeGroupSize else { return [] }
+    let total = directed.count
     var groups: [(id: Int, label: String, range: Range<Int>)] = []
     var start = 0
     var idx = 0
     while start < total {
       let end = min(start + episodeGroupSize, total)
-      groups.append((id: idx, label: "\(start + 1)-\(end)", range: start..<end))
+      let firstEp = directed[start].episode.effectiveEpisodeNumber ?? (start + 1)
+      let lastEp = directed[end - 1].episode.effectiveEpisodeNumber ?? end
+      let label = "\(firstEp)-\(lastEp)"
+      groups.append((id: idx, label: label, range: start..<end))
       start = end
       idx += 1
     }
@@ -183,30 +249,28 @@ struct MarcoDetailView: View {
   }
 
   private var displayedEpisodes: [(originalIndex: Int, episode: MarcoEpisode)] {
-    guard let line = activeLine else { return [] }
-    let indexed = line.episodes.enumerated().map { (originalIndex: $0.offset, episode: $0.element) }
+    let directed = directedIndexedEpisodes
+    guard !directed.isEmpty else { return [] }
     let query = episodeFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if !query.isEmpty {
-      let filtered = indexed.filter { pair in
-        let epNum = pair.originalIndex + 1
-        let meta = store.detailEpisodeMeta[epNum]
+      return directed.filter { pair in
+        let epNum = pair.episode.effectiveEpisodeNumber
+        let meta = resolvedEpisodeMeta(for: pair.episode)
         return pair.episode.name.lowercased().contains(query)
-          || String(epNum).contains(query)
+          || pair.episode.originalFileName.lowercased().contains(query)
+          || pair.episode.formattedSeasonEpisode.lowercased().contains(query)
+          || (epNum.map { String($0).contains(query) } ?? false)
           || (meta?.title.lowercased().contains(query) ?? false)
           || (meta?.summary.lowercased().contains(query) ?? false)
       }
-      return isDescending ? Array(filtered.reversed()) : filtered
     }
 
     let groups = episodeRangeGroups
-    let scoped: [(originalIndex: Int, episode: MarcoEpisode)]
     if !groups.isEmpty && selectedEpisodeGroupIndex >= 0 && selectedEpisodeGroupIndex < groups.count {
       let range = groups[selectedEpisodeGroupIndex].range
-      scoped = Array(indexed[range])
-    } else {
-      scoped = indexed
+      return Array(directed[range])
     }
-    return isDescending ? Array(scoped.reversed()) : scoped
+    return directed
   }
 
   var body: some View {
@@ -272,6 +336,26 @@ struct MarcoDetailView: View {
       selectedEpisodeGroupIndex = 0
       highlightedEpisodeOriginalIndex = nil
     }
+    .task(id: "\(effectiveSiteKey)|\(effectiveVideo.id)|\(effectiveVideo.title)") {
+      multiPlatformRating = nil
+      let title = effectiveVideo.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !title.isEmpty else { return }
+      let isLikelyTv = effectiveVideo.lines.contains { $0.episodes.count > 1 }
+        || effectiveVideo.remarks.contains("集")
+        || effectiveVideo.remarks.contains("季")
+      let rating = await store.lookupMultiPlatformRatings(
+        title: title,
+        year: effectiveVideo.year,
+        siteKey: effectiveSiteKey,
+        videoId: effectiveVideo.id,
+        isTv: isLikelyTv,
+        knownDouban: effectiveVideo.doubanScore ?? 0
+      )
+      guard !Task.isCancelled else { return }
+      if let rating, rating.hasAnyScore {
+        multiPlatformRating = rating
+      }
+    }
     .sheet(isPresented: $showBatchDownloadSheet) {
       MarcoBatchDownloadSheet(
         store: store,
@@ -285,6 +369,17 @@ struct MarcoDetailView: View {
         store: store,
         siteKey: effectiveSiteKey,
         video: effectiveVideo,
+        existingOverride: payload?.scrapeOverride
+      )
+    }
+    .sheet(item: $singleEpisodeScrapeTarget) { epTarget in
+      MarcoSingleEpisodeScrapeSheet(
+        store: store,
+        siteKey: effectiveSiteKey,
+        video: effectiveVideo,
+        line: epTarget.line,
+        originalIndex: epTarget.originalIndex,
+        episode: epTarget.episode,
         existingOverride: payload?.scrapeOverride
       )
     }
@@ -635,6 +730,13 @@ struct MarcoDetailView: View {
           )
           .font(.system(size: 10.5, design: .monospaced))
           .foregroundStyle(Color.white.opacity(0.78))
+
+          if let p = payload, !p.crossSourceResumeFromSite.isEmpty {
+            let badge = p.crossSourceMatchLabel.isEmpty ? "跨源" : "跨源·\(p.crossSourceMatchLabel)"
+            Text("已衔接\(badge)进度")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(Color.cyan.opacity(0.92))
+          }
         }
         .padding(.leading, 6)
       }
@@ -651,13 +753,34 @@ struct MarcoDetailView: View {
   }
 
   private func metadataPillsRow(video: MarcoVideo) -> some View {
-    ScrollView(.horizontal, showsIndicators: false) {
+    let mp = multiPlatformRating
+    let effectiveDouban = (video.doubanScore ?? 0) > 0 ? (video.doubanScore ?? 0) : (mp?.douban ?? 0)
+    let effectiveRt = (video.rtScore ?? 0) > 0 ? (video.rtScore ?? 0) : (mp?.rottenTomatoes ?? 0)
+    return ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
-        if let score = video.doubanScore, score > 0 {
-          heroBadge("★ 豆瓣 \(String(format: "%.1f", score))", fill: Color(red: 0.88, green: 0.56, blue: 0.08).opacity(0.88))
+        if effectiveDouban > 0 {
+          heroBadge("★ 豆瓣 \(String(format: "%.1f", effectiveDouban))", fill: Color(red: 0.88, green: 0.56, blue: 0.08).opacity(0.88))
         }
-        if let rt = video.rtScore, rt > 0 {
-          heroBadge("烂番茄 \(rt)%", fill: Color.red.opacity(0.82))
+        if let tmdb = mp?.tmdb, tmdb > 0 {
+          heroBadge("TMDB \(String(format: "%.1f", tmdb))", fill: Color(red: 0.05, green: 0.56, blue: 0.72).opacity(0.86))
+        }
+        if let bgm = mp?.bangumi, bgm > 0 {
+          heroBadge("BGM \(String(format: "%.1f", bgm))", fill: Color(red: 0.88, green: 0.34, blue: 0.52).opacity(0.86))
+        }
+        if let imdb = mp?.imdb, imdb > 0 {
+          heroBadge("IMDb \(String(format: "%.1f", imdb))", fill: Color(red: 0.76, green: 0.58, blue: 0.06).opacity(0.90))
+        }
+        if effectiveRt > 0 {
+          heroBadge("烂番茄 \(effectiveRt)%", fill: Color.red.opacity(0.82))
+        }
+        if let rtAud = mp?.rtAudience, rtAud > 0 {
+          heroBadge("爆米花 \(rtAud)%", fill: Color.orange.opacity(0.80))
+        }
+        if let mc = mp?.metacritic, mc > 0 {
+          heroBadge("MC \(mc)", fill: Color.green.opacity(0.76))
+        }
+        if let trakt = mp?.trakt, trakt > 0 {
+          heroBadge("Trakt \(String(format: "%.1f", trakt))", fill: Color.purple.opacity(0.78))
         }
         if !video.year.isEmpty {
           heroBadge(video.year)
@@ -691,12 +814,83 @@ struct MarcoDetailView: View {
       .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.65))
   }
 
-  private func primaryPlayButtonTitle(history: MarcoHistoryItem?) -> String {
-    if let hist = history, !hist.episode.isEmpty {
-      return "续播 · \(hist.episode)"
+  private func conciseEpisodeLabel(for ep: MarcoEpisode, fallbackIndex: Int) -> String {
+    if ep.isSpecial {
+      let tag = ep.specialTag.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !tag.isEmpty { return tag }
+      let lbl = ep.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+      return lbl.isEmpty ? "特别篇" : lbl
     }
-    if let firstEp = activeLine?.episodes.first, !firstEp.name.isEmpty {
-      return "立即播放 · \(firstEp.name)"
+    if let epNum = ep.effectiveEpisodeNumber, epNum > 0 {
+      let base: String
+      if let s = ep.effectiveSeasonNumber, s > 1 {
+        base = String(format: "S%02dE%02d", s, epNum)
+      } else {
+        base = "第 \(epNum) 集"
+      }
+      let epTitle = (store.detailEpisodeMeta[epNum]?.title ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if !epTitle.isEmpty && epTitle != base && !MarcoHistoryItem.isGenericEpisodeName(epTitle) {
+        return "\(base) · \(epTitle)"
+      }
+      return base
+    }
+    let lbl = ep.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !lbl.isEmpty && !MarcoHistoryItem.isGenericEpisodeName(lbl) && !lbl.contains("/") {
+      return lbl
+    }
+    let raw = ep.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !raw.isEmpty && !MarcoHistoryItem.isGenericEpisodeName(raw) && !raw.contains("/") && raw.count <= 24 {
+      return raw
+    }
+    return "第 \(max(1, fallbackIndex + 1)) 集"
+  }
+
+  private func resolveResumedLineIndex(for hist: MarcoHistoryItem, in lines: [MarcoLine]) -> Int? {
+    if !hist.line.isEmpty, let exact = lines.firstIndex(where: { $0.name == hist.line }) {
+      return exact
+    }
+    // Cross-device netdisk drive equivalence (e.g. Android `夸父智1` <-> macOS `夸克网盘`),
+    // preferring a compatible line that also contains a matching episode.
+    let compatIndices = lines.indices.filter { hist.matchesLine(lines[$0]) }
+    if let withEp = compatIndices.first(where: { hist.bestMatchingEpisodeIndex(in: lines[$0]) != nil }) {
+      return withEp
+    }
+    return compatIndices.first
+  }
+
+  private func resolveResumedEpisode(for hist: MarcoHistoryItem) -> (line: MarcoLine, episode: MarcoEpisode, originalIndex: Int, fallbackIndex: Int)? {
+    let lines = effectiveVideo.lines
+    guard !lines.isEmpty else { return nil }
+    let lineIdx = resolveResumedLineIndex(for: hist, in: lines) ?? max(0, min(selectedLineIndex, lines.count - 1))
+    let line = lines[lineIdx]
+    guard !line.episodes.isEmpty else { return nil }
+    if let matchedIdx = hist.bestMatchingEpisodeIndex(in: line) {
+      return (line, line.episodes[matchedIdx], matchedIdx, matchedIdx)
+    }
+    if sortByScrapedEpisode && line.name == activeLine?.name {
+      let ordered = orderedIndexedEpisodes
+      if !ordered.isEmpty {
+        let clamped = max(0, min(hist.index, ordered.count - 1))
+        return (line, ordered[clamped].episode, ordered[clamped].originalIndex, clamped)
+      }
+    }
+    let clamped = max(0, min(hist.index, line.episodes.count - 1))
+    return (line, line.episodes[clamped], clamped, clamped)
+  }
+
+  private func primaryPlayButtonTitle(history: MarcoHistoryItem?) -> String {
+    if let hist = history {
+      if let matched = resolveResumedEpisode(for: hist) {
+        return "续播 · \(conciseEpisodeLabel(for: matched.episode, fallbackIndex: matched.fallbackIndex))"
+      }
+      return "续播 · \(hist.friendlyEpisodeLabel)"
+    }
+    if sortByScrapedEpisode, let firstOrdered = orderedIndexedEpisodes.first {
+      return "立即播放 · \(conciseEpisodeLabel(for: firstOrdered.episode, fallbackIndex: 0))"
+    }
+    if let firstEp = activeLine?.episodes.first {
+      return "立即播放 · \(conciseEpisodeLabel(for: firstEp, fallbackIndex: 0))"
     }
     return "立即播放"
   }
@@ -931,7 +1125,29 @@ struct MarcoDetailView: View {
         .overlay(Capsule().strokeBorder(marcoDetailGlassBorder(isDark: isDark), lineWidth: 0.8))
 
         Button {
+          withAnimation(.easeInOut(duration: 0.18)) {
+            sortByScrapedEpisode.toggle()
+          }
+        } label: {
+          HStack(spacing: 5) {
+            Image(systemName: sortByScrapedEpisode ? "number" : "list.bullet")
+              .font(.system(size: 11, weight: .semibold))
+            Text(sortByScrapedEpisode ? "按集号" : "按原序")
+              .font(.system(size: 12, weight: .medium))
+          }
+          .padding(.horizontal, 11)
+          .frame(height: 32)
+          .background(marcoDetailGlassFill(isDark: isDark), in: Capsule())
+          .overlay(Capsule().strokeBorder(marcoDetailGlassBorder(isDark: isDark), lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .help("切换按文件名识别集号排序 / 按资源原始文件顺序")
+
+        Button {
           isDescending.toggle()
+          if selectedEpisodeGroupIndex >= 0 {
+            selectedEpisodeGroupIndex = 0
+          }
         } label: {
           HStack(spacing: 5) {
             Image(systemName: "arrow.up.arrow.down")
@@ -1067,6 +1283,28 @@ struct MarcoDetailView: View {
       }
 
       if let line = activeLine {
+        if line.hasMissingNumbers && !line.missingEpisodeNumbers.isEmpty {
+          let previewNums = line.missingEpisodeNumbers.prefix(10).map(String.init).joined(separator: "、")
+          let suffix = line.missingEpisodeNumbers.count > 10 ? " 等 \(line.missingEpisodeNumbers.count) 集" : " 集"
+          HStack(spacing: 8) {
+            Image(systemName: "sparkles.rectangle.stack")
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(Color.orange)
+            Text("已按文件名精准识别集号 · 当前线路缺失第 \(previewNums)\(suffix)（右键或点击单集卡片右上角魔棒可手动刮削校准）")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
+            Spacer(minLength: 4)
+          }
+          .padding(.horizontal, 13)
+          .padding(.vertical, 8)
+          .background(Color.orange.opacity(isDark ? 0.12 : 0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+              .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.8)
+          )
+        }
+
         if displayedEpisodes.isEmpty {
           Text("未找到匹配「\(episodeFilter)」的剧集")
             .font(.subheadline)
@@ -1074,12 +1312,12 @@ struct MarcoDetailView: View {
             .padding(.vertical, 20)
         } else if useCompactEpisodeGrid {
           LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 112, maximum: 168), spacing: 12)],
+            columns: [GridItem(.adaptive(minimum: 128, maximum: 186), spacing: 12)],
             spacing: 12
           ) {
             ForEach(displayedEpisodes, id: \.originalIndex) { pair in
-              let epNum = pair.originalIndex + 1
-              let meta = store.detailEpisodeMeta[epNum]
+              let epNum = pair.episode.effectiveEpisodeNumber
+              let meta = resolvedEpisodeMeta(for: pair.episode)
               let isResumed = isResumedEpisode(line: line, originalIndex: pair.originalIndex, episode: pair.episode)
               let isHighlighted = highlightedEpisodeOriginalIndex == pair.originalIndex
               let epFallbackBackdrop = effectiveVideo.preferredHeroCleanBackdropUrl.isEmpty
@@ -1087,6 +1325,7 @@ struct MarcoDetailView: View {
                 : effectiveVideo.preferredHeroCleanBackdropUrl
               MarcoEpisodeCompactTile(
                 episodeNumber: epNum,
+                fallbackIndex: pair.originalIndex + 1,
                 episode: pair.episode,
                 meta: meta,
                 fallbackPoster: epFallbackBackdrop,
@@ -1107,6 +1346,13 @@ struct MarcoDetailView: View {
                       episodes: [(index: pair.originalIndex, episode: pair.episode)]
                     )
                   }
+                },
+                onManualScrape: {
+                  singleEpisodeScrapeTarget = MarcoSingleEpisodeScrapeTarget(
+                    line: line,
+                    originalIndex: pair.originalIndex,
+                    episode: pair.episode
+                  )
                 }
               )
               .id("ep_\(pair.originalIndex)")
@@ -1119,8 +1365,8 @@ struct MarcoDetailView: View {
             spacing: 16
           ) {
             ForEach(displayedEpisodes, id: \.originalIndex) { pair in
-              let epNum = pair.originalIndex + 1
-              let meta = store.detailEpisodeMeta[epNum]
+              let epNum = pair.episode.effectiveEpisodeNumber
+              let meta = resolvedEpisodeMeta(for: pair.episode)
               let isResumed = isResumedEpisode(line: line, originalIndex: pair.originalIndex, episode: pair.episode)
               let isHighlighted = highlightedEpisodeOriginalIndex == pair.originalIndex
               let epFallbackBackdrop = effectiveVideo.preferredHeroCleanBackdropUrl.isEmpty
@@ -1132,6 +1378,7 @@ struct MarcoDetailView: View {
                   : [:]
               MarcoEpisodeRichCard(
                 episodeNumber: epNum,
+                fallbackIndex: pair.originalIndex + 1,
                 episode: pair.episode,
                 meta: meta,
                 fallbackPoster: epFallbackBackdrop,
@@ -1153,6 +1400,13 @@ struct MarcoDetailView: View {
                       episodes: [(index: pair.originalIndex, episode: pair.episode)]
                     )
                   }
+                },
+                onManualScrape: {
+                  singleEpisodeScrapeTarget = MarcoSingleEpisodeScrapeTarget(
+                    line: line,
+                    originalIndex: pair.originalIndex,
+                    episode: pair.episode
+                  )
                 }
               )
               .id("ep_\(pair.originalIndex)")
@@ -1165,35 +1419,44 @@ struct MarcoDetailView: View {
   }
 
   private func performNumericEpisodeJump(scrollProxy: ScrollViewProxy) {
-    guard let line = activeLine, !line.episodes.isEmpty else { return }
+    let directed = directedIndexedEpisodes
+    guard !directed.isEmpty else { return }
     let digits = episodeJumpText.filter(\.isNumber)
     guard let targetNumber = Int(digits), targetNumber >= 1 else { return }
-    let clampedIndex = min(max(0, targetNumber - 1), line.episodes.count - 1)
+    let matchedPos = directed.firstIndex(where: { $0.episode.effectiveEpisodeNumber == targetNumber })
+      ?? min(max(0, targetNumber - 1), directed.count - 1)
+    let targetOrigIdx = directed[matchedPos].originalIndex
     episodeFilter = ""
     let groups = episodeRangeGroups
     if !groups.isEmpty {
-      let groupIdx = clampedIndex / episodeGroupSize
+      let groupIdx = matchedPos / episodeGroupSize
       if groupIdx < groups.count {
         selectedEpisodeGroupIndex = groupIdx
       }
     }
-    highlightedEpisodeOriginalIndex = clampedIndex
+    highlightedEpisodeOriginalIndex = targetOrigIdx
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
       withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-        scrollProxy.scrollTo("ep_\(clampedIndex)", anchor: .center)
+        scrollProxy.scrollTo("ep_\(targetOrigIdx)", anchor: .center)
       }
     }
   }
 
   private func isResumedEpisode(line: MarcoLine, originalIndex: Int, episode: MarcoEpisode) -> Bool {
     guard let hist = effectiveHistory else { return false }
-    if !hist.line.isEmpty && hist.line != line.name {
+    if !hist.matchesLine(line) {
       return false
     }
-    if hist.index == originalIndex {
-      return true
+    if let matchedIdx = hist.bestMatchingEpisodeIndex(in: line) {
+      return matchedIdx == originalIndex
     }
-    return !hist.episode.isEmpty && hist.episode == episode.name
+    if sortByScrapedEpisode && line.name == activeLine?.name {
+      let ordered = orderedIndexedEpisodes
+      if hist.index >= 0 && hist.index < ordered.count {
+        return ordered[hist.index].originalIndex == originalIndex
+      }
+    }
+    return hist.index == originalIndex
   }
 
   private func syncLineSelectionWithHistory() {
@@ -1204,11 +1467,11 @@ struct MarcoDetailView: View {
       return
     }
     if let hist = detail.history,
-       !hist.line.isEmpty,
-       let matchedIdx = lines.firstIndex(where: { $0.name == hist.line }) {
+       let matchedIdx = resolveResumedLineIndex(for: hist, in: lines) {
       selectedLineIndex = matchedIdx
+      let epIdx = hist.bestMatchingEpisodeIndex(in: lines[matchedIdx]) ?? hist.index
       if lines[matchedIdx].episodes.count > episodeGroupSize {
-        selectedEpisodeGroupIndex = max(0, hist.index / episodeGroupSize)
+        selectedEpisodeGroupIndex = max(0, epIdx / episodeGroupSize)
       }
       return
     }
@@ -1226,19 +1489,41 @@ struct MarcoDetailView: View {
   private func triggerPrimaryPlay() {
     let lines = effectiveVideo.lines
     guard !lines.isEmpty else { return }
-    if let hist = effectiveHistory {
-      let lineIdx = lines.firstIndex(where: { $0.name == hist.line }) ?? max(0, min(selectedLineIndex, lines.count - 1))
-      let line = lines[lineIdx]
-      guard !line.episodes.isEmpty else { return }
-      let epIdx = max(0, min(hist.index, line.episodes.count - 1))
-      launchPlayback(line: line, episodeIndex: epIdx, resumeMs: effectiveResumeMs(for: hist))
+    if let hist = effectiveHistory,
+       let matched = resolveResumedEpisode(for: hist) {
+      launchPlayback(
+        line: matched.line,
+        episodeIndex: matched.originalIndex,
+        resumeMs: effectiveResumeMs(for: hist)
+      )
       return
     }
     guard let line = activeLine, !line.episodes.isEmpty else { return }
-    launchPlayback(line: line, episodeIndex: 0, resumeMs: 0)
+    let startIdx: Int
+    if sortByScrapedEpisode, let firstOrdered = orderedIndexedEpisodes.first {
+      startIdx = firstOrdered.originalIndex
+    } else {
+      startIdx = 0
+    }
+    launchPlayback(line: line, episodeIndex: startIdx, resumeMs: 0)
   }
 
   private func launchPlayback(line: MarcoLine, episodeIndex: Int, resumeMs: Int) {
+    let playbackEpisodes: [MarcoEpisode]
+    let playbackStartIndex: Int
+    if sortByScrapedEpisode && line.name == activeLine?.name {
+      let ordered = orderedIndexedEpisodes
+      if let mappedIdx = ordered.firstIndex(where: { $0.originalIndex == episodeIndex }) {
+        playbackEpisodes = ordered.map(\.episode)
+        playbackStartIndex = mappedIdx
+      } else {
+        playbackEpisodes = line.episodes
+        playbackStartIndex = episodeIndex
+      }
+    } else {
+      playbackEpisodes = line.episodes
+      playbackStartIndex = episodeIndex
+    }
     let req = MarcoPlaybackRequest(
       siteKey: effectiveSiteKey,
       siteName: effectiveSiteName,
@@ -1246,11 +1531,12 @@ struct MarcoDetailView: View {
       title: effectiveVideo.title,
       poster: effectiveVideo.poster,
       lineName: line.name,
-      episodes: line.episodes,
-      initialEpisodeIndex: episodeIndex,
+      episodes: playbackEpisodes,
+      initialEpisodeIndex: playbackStartIndex,
       isLive: false,
       initialResumeMs: resumeMs,
-      scrapeOverride: payload?.scrapeOverride
+      scrapeOverride: payload?.scrapeOverride,
+      episodeMetaByNumber: store.detailEpisodeMeta
     )
     store.startPlayback(request: req)
   }
@@ -1766,7 +2052,8 @@ private struct MarcoDetailGlassActionPill: View {
 
 @MainActor
 private struct MarcoEpisodeRichCard: View {
-  let episodeNumber: Int
+  let episodeNumber: Int?
+  let fallbackIndex: Int
   let episode: MarcoEpisode
   let meta: MarcoEpisodeMeta?
   let fallbackPoster: String
@@ -1777,30 +2064,77 @@ private struct MarcoEpisodeRichCard: View {
   let isHighlighted: Bool
   let onPlay: () -> Void
   let onDownload: () -> Void
+  let onManualScrape: () -> Void
 
   @Environment(\.colorScheme) private var colorScheme
   @State private var isHovered = false
   @State private var showMiniPreview = false
 
+  private var badgeText: String {
+    if episode.isSpecial {
+      let tag = episode.specialTag.trimmingCharacters(in: .whitespacesAndNewlines)
+      return tag.isEmpty ? "SP" : tag
+    }
+    if episode.needsConfirmation && episodeNumber == nil {
+      return "待确认"
+    }
+    if let n = episodeNumber {
+      if let s = episode.effectiveSeasonNumber, s > 1 {
+        return "S\(String(format: "%02d", s))E\(String(format: "%02d", n))"
+      }
+      return String(format: "%02d", n)
+    }
+    return String(format: "%02d", fallbackIndex)
+  }
+
+  private var badgeTint: Color {
+    if isResumed { return Color.cyan }
+    if episode.isSpecial { return Color.purple.opacity(0.84) }
+    if episode.needsConfirmation && episodeNumber == nil { return Color.orange.opacity(0.86) }
+    return Color.black.opacity(0.68)
+  }
+
   private var displayTitle: String {
     let baseName = episode.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let realTitle = meta?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if !realTitle.isEmpty {
-      if realTitle.contains("第\(episodeNumber)集") {
-        return realTitle
-      }
-      return "第 \(episodeNumber) 集 · \(realTitle)"
+    if episode.isSpecial {
+      return baseName.isEmpty ? (episode.displayLabel.isEmpty ? "特别篇" : episode.displayLabel) : baseName
     }
-    return baseName.isEmpty ? "第 \(episodeNumber) 集" : baseName
+    if episode.needsConfirmation && episodeNumber == nil {
+      return baseName.isEmpty ? episode.originalFileName : baseName
+    }
+    let realTitle = meta?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if let n = episodeNumber {
+      let prefix = (episode.effectiveSeasonNumber ?? 0) > 1
+        ? "S\(String(format: "%02d", episode.effectiveSeasonNumber!))E\(String(format: "%02d", n))"
+        : "第 \(n) 集"
+      if !realTitle.isEmpty {
+        if realTitle.contains("第\(n)集") || realTitle.contains("第 \(n) 集") {
+          return realTitle
+        }
+        return "\(prefix) · \(realTitle)"
+      }
+      return prefix
+    }
+    return baseName.isEmpty ? "第 \(fallbackIndex) 集" : baseName
   }
 
   private var displaySummary: String {
     let sum = meta?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     if !sum.isEmpty { return sum }
+    if !episode.calibratedWorkTitle.isEmpty {
+      return "已手动绑定：\(episode.calibratedWorkTitle)"
+    }
     if !episode.originalFileName.isEmpty {
       return episode.originalFileName
     }
-    return "\(lineName.isEmpty ? "高清播放线路" : lineName) · 点击立即播放，或点击右侧图标小窗查看分集详情"
+    if !episode.name.isEmpty && episode.name != displayTitle {
+      return episode.name
+    }
+    return "\(lineName.isEmpty ? "高清播放线路" : lineName) · 右键或点击魔棒可单集手动刮削"
+  }
+
+  private var hasDedicatedStill: Bool {
+    !(meta?.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
   }
 
   private var stillUrl: String {
@@ -1814,11 +2148,11 @@ private struct MarcoEpisodeRichCard: View {
       ZStack(alignment: .topLeading) {
         MarcoPosterImageView(
           urlString: stillUrl,
-          headers: stillUrl == fallbackPoster ? fallbackHeaders : [:],
-          title: videoTitle,
-          isLandscape: true,
+          headers: hasDedicatedStill ? [:] : fallbackHeaders,
+          title: hasDedicatedStill ? "" : videoTitle,
+          isLandscape: !hasDedicatedStill,
           cornerRadius: 10,
-          decodeTier: .landscape
+          decodeTier: hasDedicatedStill ? .card : .landscape
         )
         .frame(width: 140, height: 84)
 
@@ -1831,15 +2165,21 @@ private struct MarcoEpisodeRichCard: View {
         .allowsHitTesting(false)
 
         HStack(spacing: 4) {
-          Text(String(format: "%02d", episodeNumber))
-            .font(.system(size: 11, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
+          Text(badgeText)
+            .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+            .foregroundStyle(isResumed ? Color.black : Color.white)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(
-              isResumed ? Color.cyan : Color.black.opacity(0.68),
-              in: Capsule()
-            )
+            .background(badgeTint, in: Capsule())
+
+          if episode.hasManualOverride {
+            Image(systemName: "wand.and.stars")
+              .font(.system(size: 9, weight: .bold))
+              .foregroundStyle(.white)
+              .padding(4)
+              .background(Color.accentColor.opacity(0.9), in: Circle())
+              .help("已手动刮削校准")
+          }
 
           if isResumed {
             Text("续播")
@@ -1868,15 +2208,30 @@ private struct MarcoEpisodeRichCard: View {
       }
       .frame(width: 140, height: 84)
 
-      // Text Metadata Block + Mini-Window Preview Trigger
+      // Text Metadata Block + Single-Episode Scrape + Mini-Window Preview Trigger
       VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: 5) {
           Text(displayTitle)
             .font(.system(size: 13.5, weight: .bold))
             .foregroundStyle(isResumed ? Color.cyan : Color.primary)
             .lineLimit(1)
 
           Spacer(minLength: 4)
+
+          Button {
+            onManualScrape()
+          } label: {
+            Image(systemName: "wand.and.stars")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(episode.hasManualOverride ? Color.accentColor : Color.secondary)
+              .frame(width: 24, height: 24)
+              .background(
+                (episode.hasManualOverride ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.08)),
+                in: Circle()
+              )
+          }
+          .buttonStyle(.plain)
+          .help("单集手动搜索刮削 / 校准集号")
 
           Button {
             showMiniPreview.toggle()
@@ -1891,11 +2246,12 @@ private struct MarcoEpisodeRichCard: View {
           .help("小窗查看本集剧情与详情")
           .popover(isPresented: $showMiniPreview, arrowEdge: .top) {
             MarcoEpisodeMiniPreviewPopover(
-              episodeNumber: episodeNumber,
+              episodeNumber: episodeNumber ?? fallbackIndex,
               title: displayTitle,
               summary: displaySummary,
               stillUrl: stillUrl,
-              stillHeaders: stillUrl == fallbackPoster ? fallbackHeaders : [:],
+              stillHeaders: hasDedicatedStill ? [:] : fallbackHeaders,
+              hasDedicatedStill: hasDedicatedStill,
               videoTitle: videoTitle,
               lineName: lineName,
               cloudProvider: episode.cloudProvider,
@@ -1924,7 +2280,7 @@ private struct MarcoEpisodeRichCard: View {
               .font(.system(size: 10, weight: .semibold))
               .foregroundStyle(Color.cyan)
           } else {
-            Text(episode.name.isEmpty ? "第 \(episodeNumber) 集" : episode.name)
+            Text(episode.originalFileName.isEmpty ? episode.name : episode.originalFileName)
               .font(.system(size: 10.5, weight: .medium))
               .foregroundStyle(.tertiary)
               .lineLimit(1)
@@ -1972,12 +2328,30 @@ private struct MarcoEpisodeRichCard: View {
     .onTapGesture {
       onPlay()
     }
+    .contextMenu {
+      Button {
+        onPlay()
+      } label: {
+        Label("立即播放", systemImage: "play.fill")
+      }
+      Button {
+        onManualScrape()
+      } label: {
+        Label("单集手动搜索刮削…", systemImage: "wand.and.stars")
+      }
+      Button {
+        onDownload()
+      } label: {
+        Label("加入离线下载", systemImage: "arrow.down.circle")
+      }
+    }
   }
 }
 
 @MainActor
 private struct MarcoEpisodeCompactTile: View {
-  let episodeNumber: Int
+  let episodeNumber: Int?
+  let fallbackIndex: Int
   let episode: MarcoEpisode
   let meta: MarcoEpisodeMeta?
   let fallbackPoster: String
@@ -1987,40 +2361,70 @@ private struct MarcoEpisodeCompactTile: View {
   let isHighlighted: Bool
   let onPlay: () -> Void
   let onDownload: () -> Void
+  let onManualScrape: () -> Void
 
   @Environment(\.colorScheme) private var colorScheme
   @State private var isHovered = false
   @State private var showMiniPreview = false
 
+  private var badgeText: String {
+    if episode.isSpecial {
+      let tag = episode.specialTag.trimmingCharacters(in: .whitespacesAndNewlines)
+      return tag.isEmpty ? "SP" : tag
+    }
+    if episode.needsConfirmation && episodeNumber == nil {
+      return "待定"
+    }
+    if let n = episodeNumber {
+      return String(format: "%02d", n)
+    }
+    return String(format: "%02d", fallbackIndex)
+  }
+
   private var displayTitle: String {
     let realTitle = meta?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if !realTitle.isEmpty { return "第 \(episodeNumber) 集 · \(realTitle)" }
-    return episode.name.isEmpty ? "第 \(episodeNumber) 集" : episode.name
+    if let n = episodeNumber {
+      if !realTitle.isEmpty { return "第 \(n) 集 · \(realTitle)" }
+      return "第 \(n) 集"
+    }
+    return episode.name.isEmpty ? "第 \(fallbackIndex) 集" : episode.name
   }
 
   private var displaySummary: String {
     let sum = meta?.summary.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return sum.isEmpty ? "\(lineName) · 第 \(episodeNumber) 集" : sum
+    return sum.isEmpty ? "\(lineName) · \(displayTitle)" : sum
   }
 
   var body: some View {
-    HStack(spacing: 8) {
-      Text(String(format: "%02d", episodeNumber))
-        .font(.system(size: 12.5, weight: .heavy, design: .rounded))
-        .foregroundStyle(isResumed ? Color.black : Color.cyan)
+    HStack(spacing: 6) {
+      Text(badgeText)
+        .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+        .foregroundStyle(isResumed ? Color.black : (episode.needsConfirmation && episodeNumber == nil ? Color.orange : Color.cyan))
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
-          isResumed ? Color.cyan : Color.cyan.opacity(0.14),
+          isResumed
+            ? Color.cyan
+            : (episode.needsConfirmation && episodeNumber == nil ? Color.orange.opacity(0.16) : Color.cyan.opacity(0.14)),
           in: Capsule()
         )
 
-      Text(episode.name.isEmpty ? "第 \(episodeNumber) 集" : episode.name)
-        .font(.system(size: 12.5, weight: isResumed ? .semibold : .medium))
+      Text(displayTitle)
+        .font(.system(size: 12, weight: isResumed ? .semibold : .medium))
         .foregroundStyle(isResumed ? Color.cyan : Color.primary)
         .lineLimit(1)
 
       Spacer(minLength: 2)
+
+      Button {
+        onManualScrape()
+      } label: {
+        Image(systemName: "wand.and.stars")
+          .font(.system(size: 10.5))
+          .foregroundStyle(episode.hasManualOverride ? Color.accentColor : Color.secondary)
+      }
+      .buttonStyle(.plain)
+      .help("单集手动刮削")
 
       Button {
         showMiniPreview.toggle()
@@ -2033,7 +2437,7 @@ private struct MarcoEpisodeCompactTile: View {
       .help("小窗查看剧情")
       .popover(isPresented: $showMiniPreview, arrowEdge: .top) {
         MarcoEpisodeMiniPreviewPopover(
-          episodeNumber: episodeNumber,
+          episodeNumber: episodeNumber ?? fallbackIndex,
           title: displayTitle,
           summary: displaySummary,
           stillUrl: (meta?.coverUrl.isEmpty == false) ? (meta?.coverUrl ?? fallbackPoster) : fallbackPoster,
@@ -2052,7 +2456,7 @@ private struct MarcoEpisodeCompactTile: View {
         )
       }
     }
-    .padding(.horizontal, 12)
+    .padding(.horizontal, 10)
     .frame(height: 46)
     .background(
       RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -2077,6 +2481,23 @@ private struct MarcoEpisodeCompactTile: View {
     .onTapGesture {
       onPlay()
     }
+    .contextMenu {
+      Button {
+        onPlay()
+      } label: {
+        Label("立即播放", systemImage: "play.fill")
+      }
+      Button {
+        onManualScrape()
+      } label: {
+        Label("单集手动搜索刮削…", systemImage: "wand.and.stars")
+      }
+      Button {
+        onDownload()
+      } label: {
+        Label("加入离线下载", systemImage: "arrow.down.circle")
+      }
+    }
   }
 }
 
@@ -2087,6 +2508,7 @@ private struct MarcoEpisodeMiniPreviewPopover: View {
   let summary: String
   let stillUrl: String
   let stillHeaders: [String: String]
+  var hasDedicatedStill: Bool = false
   let videoTitle: String
   let lineName: String
   let cloudProvider: String
@@ -2099,10 +2521,10 @@ private struct MarcoEpisodeMiniPreviewPopover: View {
         MarcoPosterImageView(
           urlString: stillUrl,
           headers: stillHeaders,
-          title: videoTitle,
-          isLandscape: true,
+          title: hasDedicatedStill ? "" : videoTitle,
+          isLandscape: !hasDedicatedStill,
           cornerRadius: 12,
-          decodeTier: .landscape
+          decodeTier: hasDedicatedStill ? .card : .landscape
         )
         .frame(height: 186)
 
@@ -2366,9 +2788,12 @@ struct MarcoSeriesScrapeSheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @State private var searchKeyword = ""
+  @State private var searchFilter = "all"
   @State private var candidates: [MarcoScrapeCandidate] = []
   @State private var isSearching = false
   @State private var overrideTitle = ""
+  @State private var overrideSource = ""
+  @State private var overrideSubjectId = ""
   @State private var seasonText = ""
   @State private var episodeOffset = 0
   @State private var hideSpecials = false
@@ -2376,195 +2801,38 @@ struct MarcoSeriesScrapeSheet: View {
   @State private var danmuAnimeId = ""
   @State private var isSaving = false
 
+  private struct ScrapeFilterOption: Identifiable {
+    let id: String
+    let label: String
+  }
+
+  private static let scrapeFilterOptions: [ScrapeFilterOption] = [
+    ScrapeFilterOption(id: "all", label: "全部"),
+    ScrapeFilterOption(id: "tv", label: "剧集"),
+    ScrapeFilterOption(id: "movie", label: "电影"),
+  ]
+
   var body: some View {
     VStack(spacing: 0) {
-      HStack {
-        Label("剧集刮削与弹幕校准", systemImage: "wand.and.stars")
-          .font(.headline)
-        Spacer()
-        Button {
-          dismiss()
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-      }
-      .padding(18)
-
+      scrapeSheetHeader
       Divider()
-
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          VStack(alignment: .leading, spacing: 8) {
-            Text("搜索标准剧集条目")
-              .font(.subheadline.weight(.semibold))
-            HStack(spacing: 8) {
-              TextField("输入标准片名检索候选…", text: $searchKeyword)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                  runCandidateSearch()
-                }
-              Button {
-                runCandidateSearch()
-              } label: {
-                if isSearching {
-                  ProgressView().controlSize(.small)
-                } else {
-                  Text("搜索候选")
-                }
-              }
-              .buttonStyle(.bordered)
-              .disabled(isSearching || searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-
-            if !candidates.isEmpty {
-              VStack(spacing: 6) {
-                ForEach(candidates.prefix(6)) { candidate in
-                  Button {
-                    overrideTitle = candidate.title
-                    if danmuAnimeTitle.isEmpty {
-                      danmuAnimeTitle = candidate.title
-                    }
-                  } label: {
-                    HStack(spacing: 10) {
-                      MarcoPosterImageView(
-                        urlString: candidate.poster,
-                        title: candidate.title,
-                        year: candidate.year,
-                        cornerRadius: 5
-                      )
-                        .frame(width: 30, height: 42)
-                      VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                          Text(candidate.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.primary)
-                          if !candidate.year.isEmpty {
-                            Text(candidate.year)
-                              .font(.caption)
-                              .foregroundStyle(.secondary)
-                          }
-                          if !candidate.mediaType.isEmpty {
-                            Text(candidate.mediaType)
-                              .font(.system(size: 10, weight: .medium))
-                              .foregroundStyle(Color.accentColor)
-                              .padding(.horizontal, 6)
-                              .padding(.vertical, 1.5)
-                              .background(Color.accentColor.opacity(0.12), in: Capsule())
-                          }
-                        }
-                        if !candidate.subtitle.isEmpty {
-                          Text(candidate.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        }
-                      }
-                      Spacer()
-                      if overrideTitle == candidate.title {
-                        Image(systemName: "checkmark.circle.fill")
-                          .foregroundStyle(Color.accentColor)
-                      }
-                    }
-                    .padding(8)
-                    .background(
-                      RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(overrideTitle == candidate.title ? 0.08 : 0.03))
-                    )
-                  }
-                  .buttonStyle(.plain)
-                }
-              }
-            }
-          }
-
+          candidateSearchSection
           Divider()
-
-          VStack(alignment: .leading, spacing: 12) {
-            Text("手动覆盖参数")
-              .font(.subheadline.weight(.semibold))
-
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-              GridRow {
-                Text("校准片名")
-                  .foregroundStyle(.secondary)
-                TextField("留空沿用原始标题", text: $overrideTitle)
-                  .textFieldStyle(.roundedBorder)
-              }
-              GridRow {
-                Text("指定季号")
-                  .foregroundStyle(.secondary)
-                TextField("例如：1（留空自动识别）", text: $seasonText)
-                  .textFieldStyle(.roundedBorder)
-              }
-              GridRow {
-                Text("集数偏移")
-                  .foregroundStyle(.secondary)
-                Stepper(value: $episodeOffset, in: -50...50) {
-                  Text(episodeOffset == 0 ? "0（不偏移）" : (episodeOffset > 0 ? "+\(episodeOffset) 集" : "\(episodeOffset) 集"))
-                    .monospacedDigit()
-                }
-              }
-              GridRow {
-                Text("特别篇过滤")
-                  .foregroundStyle(.secondary)
-                Toggle("隐藏 SP / 预告 / 番外剧集", isOn: $hideSpecials)
-                  .toggleStyle(.checkbox)
-              }
-              GridRow {
-                Text("弹幕剧名")
-                  .foregroundStyle(.secondary)
-                TextField("自定义弹幕匹配标题（可选）", text: $danmuAnimeTitle)
-                  .textFieldStyle(.roundedBorder)
-              }
-              GridRow {
-                Text("弹幕番剧 ID")
-                  .foregroundStyle(.secondary)
-                TextField("番剧 ID（可选）", text: $danmuAnimeId)
-                  .textFieldStyle(.roundedBorder)
-              }
-            }
-          }
+          manualOverrideSection
         }
         .padding(18)
       }
-
       Divider()
-
-      HStack {
-        Button("重置为默认") {
-          resetToDefault()
-        }
-        .buttonStyle(.bordered)
-        .disabled(isSaving)
-
-        Spacer()
-
-        Button("取消") {
-          dismiss()
-        }
-        .keyboardShortcut(.cancelAction)
-
-        Button {
-          saveCalibration()
-        } label: {
-          if isSaving {
-            ProgressView().controlSize(.small)
-          } else {
-            Text("保存校准")
-          }
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(isSaving)
-        .keyboardShortcut(.defaultAction)
-      }
-      .padding(16)
+      scrapeSheetFooter
     }
     .frame(width: 560, height: 540)
     .onAppear {
       searchKeyword = existingOverride?.title.isEmpty == false ? (existingOverride?.title ?? video.title) : video.title
       overrideTitle = existingOverride?.title ?? ""
+      overrideSource = existingOverride?.source ?? ""
+      overrideSubjectId = existingOverride?.subjectId ?? ""
       if let s = existingOverride?.seasonNumber {
         seasonText = String(s)
       }
@@ -2575,18 +2843,244 @@ struct MarcoSeriesScrapeSheet: View {
     }
   }
 
+  private var scrapeSheetHeader: some View {
+    HStack {
+      Label("剧集刮削与弹幕校准", systemImage: "wand.and.stars")
+        .font(.headline)
+      Spacer()
+      Button {
+        dismiss()
+      } label: {
+        Image(systemName: "xmark.circle.fill")
+          .foregroundStyle(.secondary)
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(18)
+  }
+
+  private var candidateSearchSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("搜索标准剧集条目")
+        .font(.subheadline.weight(.semibold))
+      HStack(spacing: 8) {
+        TextField("输入标准片名检索候选…", text: $searchKeyword)
+          .textFieldStyle(.roundedBorder)
+          .onSubmit {
+            runCandidateSearch()
+          }
+        Button {
+          runCandidateSearch()
+        } label: {
+          if isSearching {
+            ProgressView().controlSize(.small)
+          } else {
+            Text("搜索候选")
+          }
+        }
+        .buttonStyle(.bordered)
+        .disabled(isSearching || searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+      candidateFilterBar
+      if !candidates.isEmpty {
+        candidateResultsList
+      }
+    }
+  }
+
+  private var candidateFilterBar: some View {
+    HStack(spacing: 6) {
+      ForEach(Self.scrapeFilterOptions) { option in
+        let active = searchFilter == option.id
+        Button {
+          guard searchFilter != option.id else { return }
+          searchFilter = option.id
+          runCandidateSearch()
+        } label: {
+          Text(option.label)
+            .font(.system(size: 11, weight: active ? .bold : .medium))
+            .foregroundStyle(active ? Color.white : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(active ? Color.accentColor : Color.primary.opacity(0.07), in: Capsule())
+        }
+        .buttonStyle(.plain)
+      }
+      Spacer()
+      if !candidates.isEmpty {
+        Text("共 \(candidates.count) 条候选")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+
+  private var candidateResultsList: some View {
+    let visibleCandidates = Array(candidates.prefix(24))
+    return ScrollView {
+      LazyVStack(spacing: 6) {
+        ForEach(visibleCandidates) { candidate in
+          candidateRow(candidate)
+        }
+      }
+    }
+    .frame(maxHeight: 220)
+  }
+
+  private func candidateRow(_ candidate: MarcoScrapeCandidate) -> some View {
+    let isSelected = (overrideSource == candidate.source && !overrideSubjectId.isEmpty && overrideSubjectId == candidate.subjectId)
+      || (overrideSubjectId.isEmpty && overrideTitle == candidate.title)
+    return Button {
+      overrideTitle = candidate.title
+      overrideSource = candidate.source
+      overrideSubjectId = candidate.subjectId
+      if danmuAnimeTitle.isEmpty {
+        danmuAnimeTitle = candidate.title
+      }
+    } label: {
+      HStack(spacing: 10) {
+        MarcoPosterImageView(
+          urlString: candidate.poster,
+          title: candidate.title,
+          year: candidate.year,
+          cornerRadius: 5
+        )
+        .frame(width: 30, height: 42)
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(candidate.title)
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+            if !candidate.year.isEmpty {
+              Text(candidate.year)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if !candidate.mediaType.isEmpty {
+              Text(candidate.mediaType)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
+          }
+          if !candidate.subtitle.isEmpty {
+            Text(candidate.subtitle)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        Spacer()
+        if isSelected {
+          Image(systemName: "checkmark.circle.fill")
+            .foregroundStyle(Color.accentColor)
+        }
+      }
+      .padding(8)
+      .background(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(Color.primary.opacity(isSelected ? 0.09 : 0.03))
+      )
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var manualOverrideSection: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("手动覆盖参数")
+        .font(.subheadline.weight(.semibold))
+
+      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+        GridRow {
+          Text("校准片名")
+            .foregroundStyle(.secondary)
+          TextField("留空沿用原始标题", text: $overrideTitle)
+            .textFieldStyle(.roundedBorder)
+        }
+        GridRow {
+          Text("指定季号")
+            .foregroundStyle(.secondary)
+          TextField("例如：1（留空自动识别）", text: $seasonText)
+            .textFieldStyle(.roundedBorder)
+        }
+        GridRow {
+          Text("集数偏移")
+            .foregroundStyle(.secondary)
+          Stepper(value: $episodeOffset, in: -50...50) {
+            Text(episodeOffset == 0 ? "0（不偏移）" : (episodeOffset > 0 ? "+\(episodeOffset) 集" : "\(episodeOffset) 集"))
+              .monospacedDigit()
+          }
+        }
+        GridRow {
+          Text("特别篇过滤")
+            .foregroundStyle(.secondary)
+          Toggle("隐藏 SP / 预告 / 番外剧集", isOn: $hideSpecials)
+            .toggleStyle(.checkbox)
+        }
+        GridRow {
+          Text("弹幕剧名")
+            .foregroundStyle(.secondary)
+          TextField("自定义弹幕匹配标题（可选）", text: $danmuAnimeTitle)
+            .textFieldStyle(.roundedBorder)
+        }
+        GridRow {
+          Text("弹幕番剧 ID")
+            .foregroundStyle(.secondary)
+          TextField("番剧 ID（可选）", text: $danmuAnimeId)
+            .textFieldStyle(.roundedBorder)
+        }
+      }
+    }
+  }
+
+  private var scrapeSheetFooter: some View {
+    HStack {
+      Button("重置为默认") {
+        resetToDefault()
+      }
+      .buttonStyle(.bordered)
+      .disabled(isSaving)
+
+      Spacer()
+
+      Button("取消") {
+        dismiss()
+      }
+      .keyboardShortcut(.cancelAction)
+
+      Button {
+        saveCalibration()
+      } label: {
+        if isSaving {
+          ProgressView().controlSize(.small)
+        } else {
+          Text("保存校准")
+        }
+      }
+      .buttonStyle(.borderedProminent)
+      .disabled(isSaving)
+      .keyboardShortcut(.defaultAction)
+    }
+    .padding(16)
+  }
+
   private func runCandidateSearch() {
     let trimmed = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     isSearching = true
     Task {
-      candidates = await store.searchScrapeCandidates(keyword: trimmed)
+      candidates = await store.searchScrapeCandidates(keyword: trimmed, filter: searchFilter)
       isSearching = false
     }
   }
 
   private func resetToDefault() {
     overrideTitle = ""
+    overrideSource = ""
+    overrideSubjectId = ""
     seasonText = ""
     episodeOffset = 0
     hideSpecials = false
@@ -2606,6 +3100,8 @@ struct MarcoSeriesScrapeSheet: View {
     let trimmedDanmuId = danmuAnimeId.trimmingCharacters(in: .whitespacesAndNewlines)
     let model = MarcoScrapeOverride(
       title: overrideTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+      source: overrideSource,
+      subjectId: overrideSubjectId,
       seasonNumber: parsedSeason,
       episodeOffset: episodeOffset,
       hideSpecials: hideSpecials,
@@ -2616,6 +3112,649 @@ struct MarcoSeriesScrapeSheet: View {
       await store.saveScrapeOverride(siteKey: siteKey, videoId: video.id, override: model)
       isSaving = false
       dismiss()
+    }
+  }
+}
+
+// MARK: - Feiniu-Style Single-Episode Manual Search & Scrape Sheet
+
+private struct MarcoSingleEpisodeScrapeTarget: Identifiable {
+  let line: MarcoLine
+  let originalIndex: Int
+  let episode: MarcoEpisode
+
+  var id: String { "\(line.name)|\(originalIndex)|\(episode.id)" }
+}
+
+@MainActor
+private struct MarcoSingleEpisodeScrapeSheet: View {
+  @ObservedObject var store: MarcoAppStore
+  let siteKey: String
+  let video: MarcoVideo
+  let line: MarcoLine
+  let originalIndex: Int
+  let episode: MarcoEpisode
+  let existingOverride: MarcoScrapeOverride?
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var searchKeyword = ""
+  @State private var searchFilter = "all"
+  @State private var candidates: [MarcoScrapeCandidate] = []
+  @State private var selectedCandidate: MarcoScrapeCandidate? = nil
+  @State private var isSearchingWork = false
+
+  @State private var seasonsPayload: MarcoCandidateEpisodesPayload? = nil
+  @State private var selectedSeasonNumber: Int = 1
+  @State private var isLoadingEpisodes = false
+
+  @State private var selectedEpisodeEntry: MarcoCandidateEpisodeEntry? = nil
+  @State private var manualSeasonText: String = ""
+  @State private var manualEpisodeText: String = ""
+  @State private var markAsSpecial: Bool = false
+  @State private var cascadeFollowing: Bool = false
+  @State private var isSaving: Bool = false
+
+  private var displayFileName: String {
+    if !episode.originalFileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return episode.originalFileName
+    }
+    return episode.name.isEmpty ? "第 \(originalIndex + 1) 项" : episode.name
+  }
+
+  private var followingUncalibratedCount: Int {
+    guard originalIndex + 1 < line.episodes.count else { return 0 }
+    return line.episodes[(originalIndex + 1)...].filter { !$0.hasManualOverride }.count
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      // Header
+      HStack(spacing: 10) {
+        Label("单集手动搜索刮削", systemImage: "wand.and.stars")
+          .font(.headline)
+        Spacer()
+        if episode.hasManualOverride {
+          Text("已手动校准")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+        }
+        Button {
+          dismiss()
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+      }
+      .padding(16)
+
+      Divider()
+
+      // Target File Summary Strip
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 8) {
+          Image(systemName: "film")
+            .foregroundStyle(Color.accentColor)
+          Text(displayFileName)
+            .font(.system(size: 13, weight: .semibold))
+            .lineLimit(2)
+          Spacer()
+          if !episode.formattedSeasonEpisode.isEmpty {
+            Text("当前：\(episode.formattedSeasonEpisode)")
+              .font(.system(size: 11.5, weight: .medium, design: .rounded))
+              .foregroundStyle(.secondary)
+          }
+        }
+        if !episode.directoryPath.isEmpty || !episode.evidenceSource.isEmpty {
+          Text([
+            episode.directoryPath.isEmpty ? nil : "目录：\(episode.directoryPath)",
+            episode.evidenceSource.isEmpty ? nil : "识别依据：\(episode.evidenceSource)",
+          ].compactMap { $0 }.joined(separator: "  ·  "))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+        }
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 10)
+      .background(Color.primary.opacity(0.03))
+
+      Divider()
+
+      HStack(spacing: 0) {
+        // Left Column: Step 1 — Search & Select Target Work (Supports Cross-Work Matching)
+        VStack(alignment: .leading, spacing: 10) {
+          Text("1. 搜索匹配作品")
+            .font(.subheadline.weight(.semibold))
+
+          HStack(spacing: 6) {
+            TextField("输入剧名搜索 TMDB / 豆瓣…", text: $searchKeyword)
+              .textFieldStyle(.roundedBorder)
+              .onSubmit { runWorkSearch() }
+            Button {
+              runWorkSearch()
+            } label: {
+              if isSearchingWork {
+                ProgressView().controlSize(.small)
+              } else {
+                Text("搜索")
+              }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isSearchingWork || searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+
+          ScrollView {
+            LazyVStack(spacing: 6) {
+              ForEach(candidates.prefix(12)) { cand in
+                let isSelected = selectedCandidate?.id == cand.id
+                Button {
+                  selectCandidateWork(cand)
+                } label: {
+                  HStack(spacing: 9) {
+                    MarcoPosterImageView(
+                      urlString: cand.poster,
+                      title: cand.title,
+                      year: cand.year,
+                      cornerRadius: 5
+                    )
+                    .frame(width: 32, height: 46)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(cand.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                      HStack(spacing: 5) {
+                        if !cand.year.isEmpty {
+                          Text(cand.year)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
+                        if !cand.mediaType.isEmpty {
+                          Text(cand.mediaType)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        }
+                      }
+                      if !cand.subtitle.isEmpty {
+                        Text(cand.subtitle)
+                          .font(.caption2)
+                          .foregroundStyle(.secondary)
+                          .lineLimit(1)
+                      }
+                    }
+                    Spacer(minLength: 2)
+                    if isSelected {
+                      Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    }
+                  }
+                  .padding(7)
+                  .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                      .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.03))
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                      .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                  )
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          }
+        }
+        .padding(14)
+        .frame(width: 268)
+
+        Divider()
+
+        // Right Column: Step 2 — Pick Season & Exact Episode (Visual Stills + Manual Input)
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Text("2. 选择对应季与集")
+              .font(.subheadline.weight(.semibold))
+            Spacer()
+            Toggle("标记为特别篇 / 预告", isOn: $markAsSpecial)
+              .toggleStyle(.checkbox)
+              .font(.caption)
+          }
+
+          // Quick Manual Season / Episode Inputs (works even offline or when metadata lacks that episode)
+          HStack(spacing: 10) {
+            HStack(spacing: 6) {
+              Text("季号")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              TextField("1", text: $manualSeasonText)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 56)
+                .disabled(markAsSpecial)
+            }
+            HStack(spacing: 6) {
+              Text("集号")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              TextField("如 5", text: $manualEpisodeText)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 72)
+                .disabled(markAsSpecial)
+            }
+            Spacer()
+            if followingUncalibratedCount > 0 && !markAsSpecial {
+              Toggle("顺延后续 \(followingUncalibratedCount) 个未校准文件", isOn: $cascadeFollowing)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .help("按顺序将本文件之后的未校准文件依次设为 N+1、N+2…")
+            }
+          }
+
+          if !store.tmdbConfig.configured {
+            HStack(spacing: 6) {
+              Image(systemName: "info.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              Text("未配置 TMDB API Key，当前使用豆瓣 / Bangumi / B站数据源；在「设置 → TMDB」填入 Key 可获取更完整的每集官方剧照与简介")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          }
+
+          // Season Pills + Metadata Source Badge
+          if let payload = seasonsPayload, !payload.seasons.isEmpty, !markAsSpecial {
+            HStack(spacing: 8) {
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                  ForEach(payload.seasons) { season in
+                    let active = season.seasonNumber == selectedSeasonNumber
+                    Button {
+                      guard selectedSeasonNumber != season.seasonNumber else { return }
+                      selectedSeasonNumber = season.seasonNumber
+                      manualSeasonText = season.seasonNumber > 0 ? String(season.seasonNumber) : ""
+                      loadSeasonEpisodes(seasonNumber: season.seasonNumber)
+                    } label: {
+                      Text(season.episodeCount > 0 ? "\(season.name) (\(season.episodeCount))" : season.name)
+                        .font(.system(size: 11.5, weight: active ? .bold : .medium))
+                        .foregroundStyle(active ? Color.white : Color.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                          active ? Color.accentColor : Color.primary.opacity(0.07),
+                          in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                  }
+                }
+              }
+              if !payload.source.isEmpty {
+                Text(metadataSourceLabel(payload.source))
+                  .font(.system(size: 10.5, weight: .semibold))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 8)
+                  .padding(.vertical, 3)
+                  .background(Color.primary.opacity(0.07), in: Capsule())
+              }
+            }
+          }
+
+          // Visual Episode Picker List
+          if markAsSpecial {
+            VStack(spacing: 8) {
+              Spacer()
+              Image(systemName: "sparkles")
+                .font(.system(size: 26))
+                .foregroundStyle(.purple)
+              Text("该文件将标记为特别篇 / 预告，不参与正片集号顺排")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+              Spacer()
+            }
+            .frame(maxWidth: .infinity)
+          } else if isLoadingEpisodes {
+            VStack(spacing: 10) {
+              Spacer()
+              ProgressView()
+              Text("正在拉取分集剧照、单集剧名与简介…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              Spacer()
+            }
+            .frame(maxWidth: .infinity)
+          } else if let episodes = seasonsPayload?.episodes, !episodes.isEmpty {
+            let workFallbackCover: String = {
+              if let p = selectedCandidate?.poster, !p.isEmpty { return p }
+              let cleanHero = video.preferredHeroCleanBackdropUrl
+              return cleanHero.isEmpty ? video.poster : cleanHero
+            }()
+            let workDisplayTitle = selectedCandidate?.title ?? video.title
+            ScrollViewReader { proxy in
+              ScrollView {
+                LazyVStack(spacing: 8) {
+                  ForEach(episodes) { entry in
+                    let isPicked = selectedEpisodeEntry?.episodeNumber == entry.episodeNumber
+                      && manualEpisodeText == String(entry.episodeNumber)
+                    Button {
+                      selectedEpisodeEntry = entry
+                      manualEpisodeText = String(entry.episodeNumber)
+                      if selectedSeasonNumber > 0 {
+                        manualSeasonText = String(selectedSeasonNumber)
+                      }
+                    } label: {
+                      HStack(spacing: 10) {
+                        let hasEpStill = !entry.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        MarcoPosterImageView(
+                          urlString: hasEpStill ? entry.coverUrl : workFallbackCover,
+                          title: hasEpStill ? "" : workDisplayTitle,
+                          isLandscape: !hasEpStill,
+                          cornerRadius: 6,
+                          decodeTier: .card
+                        )
+                        .frame(width: 96, height: 56)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                          HStack(spacing: 6) {
+                            Text("第 \(entry.episodeNumber) 集")
+                              .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                              .foregroundStyle(isPicked ? Color.white : Color.accentColor)
+                              .padding(.horizontal, 6)
+                              .padding(.vertical, 1.5)
+                              .background(
+                                isPicked ? Color.accentColor : Color.accentColor.opacity(0.14),
+                                in: Capsule()
+                              )
+                            if !entry.title.isEmpty {
+                              Text(entry.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            } else {
+                              Text("暂无单集剧名")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if !entry.airDate.isEmpty {
+                              Text(entry.airDate)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            }
+                          }
+                          if !entry.summary.isEmpty {
+                            Text(entry.summary)
+                              .font(.caption)
+                              .foregroundStyle(.secondary)
+                              .lineLimit(2)
+                          } else {
+                            Text("该数据源暂未收录此集剧情简介")
+                              .font(.caption2)
+                              .foregroundStyle(.tertiary)
+                              .lineLimit(1)
+                          }
+                        }
+
+                        if isPicked {
+                          Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                        }
+                      }
+                      .padding(8)
+                      .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                          .fill(isPicked ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.03))
+                      )
+                      .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                          .strokeBorder(isPicked ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08), lineWidth: 1)
+                      )
+                    }
+                    .buttonStyle(.plain)
+                    .id("pick_ep_\(entry.episodeNumber)")
+                  }
+                }
+              }
+              .onAppear {
+                if let targetEp = Int(manualEpisodeText.trimmingCharacters(in: .whitespacesAndNewlines)), targetEp > 0 {
+                  proxy.scrollTo("pick_ep_\(targetEp)", anchor: .center)
+                }
+              }
+            }
+          } else {
+            VStack(spacing: 8) {
+              Spacer()
+              Image(systemName: "rectangle.stack.badge.magnifyingglass")
+                .font(.system(size: 24))
+                .foregroundStyle(.secondary)
+              Text("在左侧搜索并选择作品以浏览分集列表，或直接在上方输入季号与集号")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+              Spacer()
+            }
+            .frame(maxWidth: .infinity)
+          }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+
+      Divider()
+
+      // Footer Actions
+      HStack {
+        if episode.hasManualOverride {
+          Button("恢复自动识别") {
+            clearSingleCalibration()
+          }
+          .buttonStyle(.bordered)
+          .disabled(isSaving)
+        }
+        Spacer()
+        Button("取消") {
+          dismiss()
+        }
+        .keyboardShortcut(.cancelAction)
+
+        Button {
+          saveSingleCalibration()
+        } label: {
+          if isSaving {
+            ProgressView().controlSize(.small)
+          } else {
+            Text("保存单集绑定")
+          }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(isSaving || (!markAsSpecial && (Int(manualEpisodeText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) <= 0))
+        .keyboardShortcut(.defaultAction)
+      }
+      .padding(14)
+    }
+    .frame(width: 780, height: 590)
+    .onAppear {
+      let baseTitle = !episode.calibratedWorkTitle.isEmpty
+        ? episode.calibratedWorkTitle
+        : ((existingOverride?.title.isEmpty == false ? existingOverride?.title : nil) ?? video.title)
+      searchKeyword = baseTitle
+      markAsSpecial = episode.isSpecial
+      if let s = episode.effectiveSeasonNumber ?? existingOverride?.seasonNumber, s > 0 {
+        selectedSeasonNumber = s
+        manualSeasonText = String(s)
+      }
+      if let e = episode.effectiveEpisodeNumber, e > 0 {
+        manualEpisodeText = String(e)
+      }
+      runWorkSearch(autoSelectFirst: true)
+    }
+  }
+
+  private func runWorkSearch(autoSelectFirst: Bool = false) {
+    let trimmed = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    isSearchingWork = true
+    Task {
+      let results = await store.searchScrapeCandidates(keyword: trimmed)
+      candidates = results
+      isSearchingWork = false
+      if autoSelectFirst, let first = results.first {
+        selectCandidateWork(first)
+      } else if results.isEmpty {
+        loadFallbackCurrentSeriesEpisodes(title: trimmed)
+      }
+    }
+  }
+
+  private func selectCandidateWork(_ cand: MarcoScrapeCandidate) {
+    selectedCandidate = cand
+    let initialSeason = Int(manualSeasonText.trimmingCharacters(in: .whitespacesAndNewlines))
+    loadSeasonEpisodes(seasonNumber: initialSeason, forCandidate: cand)
+  }
+
+  private func metadataSourceLabel(_ raw: String) -> String {
+    switch raw.lowercased() {
+    case "tmdb": return "TMDB"
+    case "douban": return "豆瓣"
+    case "bangumi": return "Bangumi"
+    case "bilibili": return "B站官方"
+    default: return raw
+    }
+  }
+
+  private func loadSeasonEpisodes(seasonNumber: Int?, forCandidate overrideCand: MarcoScrapeCandidate? = nil) {
+    let cand = overrideCand ?? selectedCandidate
+    let targetTitle = cand?.title ?? searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !targetTitle.isEmpty else { return }
+    let maxEpHint = max(
+      episode.effectiveEpisodeNumber ?? 0,
+      Int(manualEpisodeText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0,
+      line.episodes.compactMap(\.effectiveEpisodeNumber).max() ?? 0,
+      line.episodes.count
+    )
+    isLoadingEpisodes = true
+    Task {
+      let res = await store.fetchCandidateEpisodes(
+        source: cand?.source ?? "",
+        subjectId: cand?.subjectId ?? "",
+        title: targetTitle,
+        year: cand?.year ?? video.year,
+        seasonNumber: seasonNumber,
+        episodeCount: max(cand?.episodeCount ?? 0, line.episodes.count),
+        maxEpisodeNumber: maxEpHint
+      )
+      seasonsPayload = res
+      if let res = res {
+        selectedSeasonNumber = res.selectedSeason
+        if let curEp = Int(manualEpisodeText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+          selectedEpisodeEntry = res.episodes.first(where: { $0.episodeNumber == curEp })
+        }
+      }
+      isLoadingEpisodes = false
+    }
+  }
+
+  private func loadFallbackCurrentSeriesEpisodes(title: String) {
+    loadSeasonEpisodes(seasonNumber: selectedSeasonNumber, forCandidate: nil)
+  }
+
+  private func clearSingleCalibration() {
+    isSaving = true
+    Task {
+      let ok = await store.saveEpisodeCalibration(
+        siteKey: siteKey,
+        videoId: video.id,
+        stableKey: episode.stableKey,
+        rawName: episode.name,
+        calibration: nil,
+        clear: true
+      )
+      isSaving = false
+      if ok { dismiss() }
+    }
+  }
+
+  private func saveSingleCalibration() {
+    let parsedSeason = Int(manualSeasonText.trimmingCharacters(in: .whitespacesAndNewlines))
+    let parsedEpisode = Int(manualEpisodeText.trimmingCharacters(in: .whitespacesAndNewlines))
+    guard markAsSpecial || (parsedEpisode != nil && parsedEpisode! > 0) else { return }
+
+    let matchedEntry: MarcoCandidateEpisodeEntry? = (!markAsSpecial && parsedEpisode != nil)
+      ? (selectedEpisodeEntry?.episodeNumber == parsedEpisode
+        ? selectedEpisodeEntry
+        : seasonsPayload?.episodes.first(where: { $0.episodeNumber == parsedEpisode }))
+      : nil
+
+    let workTitle = selectedCandidate?.title ?? seasonsPayload?.seriesTitle ?? ""
+    let workSource = selectedCandidate?.source ?? seasonsPayload?.source ?? ""
+    let workSubjectId = selectedCandidate?.subjectId ?? seasonsPayload?.subjectId ?? ""
+
+    let input = MarcoEpisodeCalibrationInput(
+      seasonNumber: markAsSpecial ? nil : parsedSeason,
+      episodeNumber: markAsSpecial ? nil : parsedEpisode,
+      isSpecial: markAsSpecial,
+      workTitle: workTitle,
+      workSource: workSource,
+      workSubjectId: workSubjectId,
+      episodeTitle: matchedEntry?.title ?? "",
+      episodeSummary: matchedEntry?.summary ?? "",
+      episodeCoverUrl: matchedEntry?.coverUrl ?? ""
+    )
+
+    var cascade: [[String: Any]] = []
+    if cascadeFollowing, !markAsSpecial, let startEp = parsedEpisode, originalIndex + 1 < line.episodes.count {
+      var nextEp = startEp + 1
+      let episodesByNum: [Int: MarcoCandidateEpisodeEntry] = Dictionary(
+        uniqueKeysWithValues: (seasonsPayload?.episodes ?? []).map { ($0.episodeNumber, $0) }
+      )
+      for idx in (originalIndex + 1)..<line.episodes.count {
+        let ep = line.episodes[idx]
+        if ep.hasManualOverride { continue }
+        let entry = episodesByNum[nextEp]
+        var dict: [String: Any] = [
+          "stableKey": ep.stableKey,
+          "rawName": ep.name,
+          "isSpecial": false,
+          "episodeNumber": nextEp,
+          "workTitle": workTitle,
+          "workSource": workSource,
+          "workSubjectId": workSubjectId,
+          "episodeTitle": entry?.title ?? "",
+          "episodeSummary": entry?.summary ?? "",
+          "episodeCoverUrl": entry?.coverUrl ?? "",
+        ]
+        if let s = parsedSeason, s > 0 {
+          dict["seasonNumber"] = s
+        }
+        cascade.append(dict)
+        nextEp += 1
+      }
+    }
+
+    isSaving = true
+    Task {
+      let ok = await store.saveEpisodeCalibration(
+        siteKey: siteKey,
+        videoId: video.id,
+        stableKey: episode.stableKey,
+        rawName: episode.name,
+        calibration: input,
+        clear: false,
+        cascadeItems: cascade
+      )
+      isSaving = false
+      if ok { dismiss() }
     }
   }
 }
@@ -3054,7 +4193,7 @@ private struct MarcoHistoryRowView: View {
         }
 
         HStack(spacing: 10) {
-          Text(item.episode.isEmpty ? "第 \(item.index + 1) 集" : item.episode)
+          Text(item.friendlyEpisodeLabel)
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(Color.cyan)
 

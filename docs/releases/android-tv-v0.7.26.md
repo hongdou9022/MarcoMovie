@@ -6,9 +6,8 @@
 
 ## 核心更新
 
-- **全新双通道 OTA 升级 + 云端远程公告与强升门禁**：
-  - 应用内更新通道切换至 `android-tv-ota.json` 与 `/movie/ota/` 官网代理路线。
-  - 新增 `RemoteNoticeManager`（复用 `shared/java` `RemoteNoticePolicy`），支持按版本定向下发一次性公告或不可关闭强升门禁；纳入 `MainActivity.isOwnModalDialogShowing()` 防止遥控器焦点切换漏键，并在强升时自动关闭既有账号面板、选源框与扫码气泡，确保更新页清晰操作。
+- **全新双通道 OTA 升级架构**：
+  - 应用内更新通道切换至 `android-tv-ota.json` 与 `/movie/ota/` 官网代理路线，兼容后续应用内与官网网盘同步发布。
 - **播放 / 搜索 / 详情大屏交互全面改版**：
   - 新增真实解码参数播放详情弹窗（`TvPlaybackDetailsDialog` / `TvPlaybackTelemetry`）、播放器「更多」整合面板（`TvPlayerMoreSheet`）、单色高清规格徽章包（`TvMediaBadgePacks`）、详情页侧滑选源抽屉（`TvDetailSourceDrawer`）、跨源观看历史智能合并（`TvCrossSourceHistoryMerger`）、在线搜索联想（`TvOnlineSuggest`）与软解缩略图预览帧提取（`TvSoftwareFrameExtractor`）。
   - 支持首页片库自动展开，并增强硬件解码能力探测（`TvHardwareCapability`）。

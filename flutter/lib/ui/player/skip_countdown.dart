@@ -131,7 +131,9 @@ class SkipCountdownOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveReduce = reduceTransparency ||
+    final win = isWindowsDesktopUi;
+    final effectiveReduce = win ||
+        reduceTransparency ||
         IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
@@ -139,19 +141,22 @@ class SkipCountdownOverlay extends StatelessWidget {
     final label = kind == SkipCountdownKind.intro
         ? '即将跳过片头 (${remainingSeconds}s)'
         : '即将跳过片尾 (${remainingSeconds}s)';
-    final bgColor =
-        effectiveReduce ? const Color(0xF51E1E22) : const Color(0xCC16161C);
-    final borderColor = Colors.white.withValues(
-      alpha: effectiveReduce ? 0.45 : 0.24,
-    );
+    final bgColor = win
+        ? const Color(0xF51A1B1F)
+        : (effectiveReduce ? const Color(0xF51E1E22) : const Color(0xCC16161C));
+    final borderColor = win
+        ? const Color(0x28FFF7EB)
+        : Colors.white.withValues(alpha: effectiveReduce ? 0.45 : 0.24);
+    final cardRadius = win ? 10.0 : 18.0;
+    final btnRadius = win ? 6.0 : 999.0;
 
     return Container(
       key: const Key('skip-countdown-overlay'),
       constraints: const BoxConstraints(maxWidth: 310),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: borderColor, width: 0.8),
+        borderRadius: BorderRadius.circular(cardRadius),
+        border: Border.all(color: borderColor, width: win ? 1.0 : 0.8),
         boxShadow: const [
           BoxShadow(
             color: Color(0x52000000),
@@ -161,7 +166,7 @@ class SkipCountdownOverlay extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(cardRadius),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -199,7 +204,7 @@ class SkipCountdownOverlay extends StatelessWidget {
                     ),
                     minimumSize: const Size(0, 28),
                     color: AppleColors.systemBlue,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(btnRadius),
                     onPressed: onSkipNow,
                     child: const Text(
                       '立即跳过',
@@ -218,8 +223,10 @@ class SkipCountdownOverlay extends StatelessWidget {
                       vertical: 4.5,
                     ),
                     minimumSize: const Size(0, 28),
-                    color: const Color(0x30FFFFFF),
-                    borderRadius: BorderRadius.circular(999),
+                    color: win
+                        ? const Color(0xFF28292F)
+                        : const Color(0x30FFFFFF),
+                    borderRadius: BorderRadius.circular(btnRadius),
                     onPressed: onCancel,
                     child: const Text(
                       '取消',

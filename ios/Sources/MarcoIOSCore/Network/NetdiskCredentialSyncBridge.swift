@@ -514,18 +514,23 @@ public enum NetdiskCredentialSyncBridge {
             return data
         }
         let decodedText = ConfigDecoder.decodeText(data)
-        let stripped = ConfigDecoder.stripJsonComments(decodedText)
-        guard let strippedData = stripped.data(using: .utf8),
-              let jsonObj = (try? JSONSerialization.jsonObject(with: strippedData)) as? [String: Any]
-        else {
+        guard let jsonObj = parseJsonDictionaryFast(decodedText) else {
             return data
         }
-        var (merged, _) = injectIntoJsonObject(jsonObj, creds: creds, isPrivate: isPrivate, storage: storage)
+        let ucDual = resolvedUcDualSyncFields(creds: creds, isPrivate: isPrivate, storage: storage)
+        let driveOrderStr = normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
+        var (merged, _) = injectIntoJsonObject(
+            jsonObj,
+            creds: creds,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr,
+            depth: 0
+        )
         _ = overlayAllLoggedInDriveFields(
             into: &merged,
             creds: creds,
-            isPrivate: isPrivate,
-            storage: storage,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr,
             includeGenericFallbacks: true
         )
         guard JSONSerialization.isValidJSONObject(merged),
@@ -964,6 +969,45 @@ public enum NetdiskCredentialSyncBridge {
 
     // MARK: - 2. Lossless Credential Injection (Strict Privacy Isolation)
 
+    fileprivate typealias UcDualSyncTuple = (
+        cookie: String,
+        token: String,
+        refreshToken: String,
+        accessToken: String,
+        deviceId: String,
+        rawTvToken: String,
+        ut: String
+    )
+
+    private static func parseJsonDictionaryFast(_ text: String) -> [String: Any]? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("{") && trimmed.hasSuffix("}"),
+           let rawData = trimmed.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any]
+        {
+            return obj
+        }
+        guard trimmed.contains("{") && trimmed.contains("}") else { return nil }
+        let stripped = ConfigDecoder.stripJsonComments(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stripped.hasPrefix("{") && stripped.hasSuffix("}"),
+              let strippedData = stripped.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: strippedData)) as? [String: Any]
+        else {
+            return nil
+        }
+        return obj
+    }
+
+    fileprivate static func resolvedUcDualSyncFields(
+        creds: [String: String],
+        isPrivate: Bool,
+        storage: IOSStorageManager
+    ) -> UcDualSyncTuple {
+        let rawUcStored = storage.netdiskCredential(for: "uc", isPrivate: isPrivate)
+        return extractUcDualSyncFields(rawUcStored.isEmpty ? (creds["uc"] ?? "") : rawUcStored)
+    }
+
     public static func injectNetdiskCredentials(
         into site: CmsSite,
         storage: IOSStorageManager = .shared
@@ -972,9 +1016,24 @@ public enum NetdiskCredentialSyncBridge {
         if targetIsPrivate && !storage.isPrivateSpaceActive {
             return site
         }
-        let injectedExt = injectNetdiskCredentials(intoRawExt: site.ext, isPrivate: targetIsPrivate, storage: storage)
+        let creds = activeCredentialMap(isPrivate: targetIsPrivate, storage: storage)
+        guard !creds.isEmpty else { return site }
+        let ucDual = resolvedUcDualSyncFields(creds: creds, isPrivate: targetIsPrivate, storage: storage)
+        let driveOrderStr = normalizedDriveOrder(isPrivate: targetIsPrivate, storage: storage).joined(separator: ",")
+
+        let injectedExt = injectNetdiskCredentialsInternal(
+            intoRawExt: site.ext,
+            creds: creds,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr
+        )
         let injectedRawExt = site.rawExtension.map {
-            injectNetdiskCredentials(intoRawExt: $0, isPrivate: targetIsPrivate, storage: storage)
+            injectNetdiskCredentialsInternal(
+                intoRawExt: $0,
+                creds: creds,
+                ucDual: ucDual,
+                driveOrderStr: driveOrderStr
+            )
         }
         if injectedExt == site.ext && injectedRawExt == site.rawExtension {
             return site
@@ -996,16 +1055,36 @@ public enum NetdiskCredentialSyncBridge {
         }
         let creds = activeCredentialMap(isPrivate: isPrivate, storage: storage)
         guard !creds.isEmpty else { return rawExt }
+        let ucDual = resolvedUcDualSyncFields(creds: creds, isPrivate: isPrivate, storage: storage)
+        let driveOrderStr = normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
+        return injectNetdiskCredentialsInternal(
+            intoRawExt: rawExt,
+            creds: creds,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr
+        )
+    }
+
+    private static func injectNetdiskCredentialsInternal(
+        intoRawExt rawExt: String,
+        creds: [String: String],
+        ucDual: UcDualSyncTuple,
+        driveOrderStr: String
+    ) -> String {
+        guard !creds.isEmpty else { return rawExt }
 
         let trimmed = rawExt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return rawExt }
 
         // 1. JSON object string (`{...}`)
-        if trimmed.hasPrefix("{") && trimmed.hasSuffix("}"),
-           let data = ConfigDecoder.stripJsonComments(trimmed).data(using: .utf8),
-           let jsonObj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        {
-            let (updated, changed) = injectIntoJsonObject(jsonObj, creds: creds, isPrivate: isPrivate, storage: storage)
+        if let jsonObj = parseJsonDictionaryFast(trimmed) {
+            let (updated, changed) = injectIntoJsonObject(
+                jsonObj,
+                creds: creds,
+                ucDual: ucDual,
+                driveOrderStr: driveOrderStr,
+                depth: 0
+            )
             guard changed,
                   let serialized = try? JSONSerialization.data(withJSONObject: updated, options: [.sortedKeys]),
                   let output = String(data: serialized, encoding: .utf8)
@@ -1016,12 +1095,17 @@ public enum NetdiskCredentialSyncBridge {
         }
 
         // 2. `base64://...` or raw Base64-encoded JSON object
-        if let base64Injected = tryInjectBase64Json(trimmed, creds: creds, isPrivate: isPrivate, storage: storage) {
+        if let base64Injected = tryInjectBase64Json(
+            trimmed,
+            creds: creds,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr
+        ) {
             return base64Injected
         }
 
         // 3. Template placeholders (`{{...}}`) and pipe-delimited / virtual local config URLs (`token|domain`)
-        var working = replaceTemplatePlaceholders(in: rawExt, creds: creds, isPrivate: isPrivate, storage: storage)
+        var working = replaceTemplatePlaceholders(in: rawExt, creds: creds, ucDual: ucDual)
 
         if working.contains("|") {
             let parts = working.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
@@ -1030,8 +1114,8 @@ public enum NetdiskCredentialSyncBridge {
                 if let replaced = resolveSingleSegmentVirtualUrl(
                     segment,
                     creds: creds,
-                    isPrivate: isPrivate,
-                    storage: storage
+                    ucDual: ucDual,
+                    driveOrderStr: driveOrderStr
                 ) {
                     mutated = true
                     return replaced
@@ -1044,8 +1128,8 @@ public enum NetdiskCredentialSyncBridge {
         } else if let replaced = resolveSingleSegmentVirtualUrl(
             working,
             creds: creds,
-            isPrivate: isPrivate,
-            storage: storage
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr
         ) {
             working = replaced
         }
@@ -1204,11 +1288,8 @@ public enum NetdiskCredentialSyncBridge {
     private static func decodeJsonObjectFromExt(_ rawExt: String) -> [String: Any]? {
         let trimmed = rawExt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("{") && trimmed.hasSuffix("}"),
-           let data = ConfigDecoder.stripJsonComments(trimmed).data(using: .utf8),
-           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        {
-            return obj
+        if let direct = parseJsonDictionaryFast(trimmed) {
+            return direct
         }
         let lower = trimmed.lowercased()
         let hasPrefix = lower.hasPrefix("base64://")
@@ -1235,14 +1316,7 @@ public enum NetdiskCredentialSyncBridge {
         else {
             return nil
         }
-        let stripped = ConfigDecoder.stripJsonComments(text).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard stripped.hasPrefix("{") && stripped.hasSuffix("}"),
-              let jsonData = stripped.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any]
-        else {
-            return nil
-        }
-        return obj
+        return parseJsonDictionaryFast(text)
     }
 
     private static func collectCredentialsFromJsonObject(
@@ -1357,7 +1431,7 @@ public enum NetdiskCredentialSyncBridge {
         }
     }
 
-    private static func normalizedDriveOrder(
+    fileprivate static func normalizedDriveOrder(
         isPrivate: Bool,
         storage: IOSStorageManager
     ) -> [String] {
@@ -1434,8 +1508,8 @@ public enum NetdiskCredentialSyncBridge {
     private static func resolveSingleSegmentVirtualUrl(
         _ segment: String,
         creds: [String: String],
-        isPrivate: Bool,
-        storage: IOSStorageManager
+        ucDual: UcDualSyncTuple,
+        driveOrderStr: String
     ) -> String? {
         let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isVirtualLocalConfigUrl(trimmed) else { return nil }
@@ -1444,8 +1518,6 @@ public enum NetdiskCredentialSyncBridge {
                 let fileName = (virtualPath as NSString).lastPathComponent
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .lowercased()
-                let rawUcStored = storage.netdiskCredential(for: "uc", isPrivate: isPrivate)
-                let ucDual = extractUcDualSyncFields(rawUcStored.isEmpty ? (creds["uc"] ?? "") : rawUcStored)
                 let resolved: String
                 if fileName == "uc_token.txt" {
                     let tvTok = ucWexPanToken(from: ucDual)
@@ -1464,7 +1536,7 @@ public enum NetdiskCredentialSyncBridge {
             }
         }
         if isOrderVirtualUrl(trimmed) {
-            return normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
+            return driveOrderStr
         }
         return nil
     }
@@ -1472,16 +1544,12 @@ public enum NetdiskCredentialSyncBridge {
     private static func replaceTemplatePlaceholders(
         in text: String,
         creds: [String: String],
-        isPrivate: Bool = false,
-        storage: IOSStorageManager = .shared
+        ucDual: UcDualSyncTuple
     ) -> String {
         guard text.contains("{{") else { return text }
         let nsText = text as NSString
         let matches = templatePlaceholderRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
         guard !matches.isEmpty else { return text }
-
-        let rawUcStored = storage.netdiskCredential(for: "uc", isPrivate: isPrivate)
-        let ucDual = extractUcDualSyncFields(rawUcStored.isEmpty ? (creds["uc"] ?? "") : rawUcStored)
 
         var result = text
         for match in matches.reversed() {
@@ -1504,8 +1572,8 @@ public enum NetdiskCredentialSyncBridge {
     private static func tryInjectBase64Json(
         _ trimmed: String,
         creds: [String: String],
-        isPrivate: Bool,
-        storage: IOSStorageManager
+        ucDual: UcDualSyncTuple,
+        driveOrderStr: String
     ) -> String? {
         let lower = trimmed.lowercased()
         let hasPrefix = lower.hasPrefix("base64://")
@@ -1536,15 +1604,17 @@ public enum NetdiskCredentialSyncBridge {
             return nil
         }
 
-        let decodedTrimmed = decodedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard decodedTrimmed.hasPrefix("{") && decodedTrimmed.hasSuffix("}"),
-              let jsonData = ConfigDecoder.stripJsonComments(decodedTrimmed).data(using: .utf8),
-              let jsonObj = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any]
-        else {
+        guard let jsonObj = parseJsonDictionaryFast(decodedText) else {
             return nil
         }
 
-        let (updated, changed) = injectIntoJsonObject(jsonObj, creds: creds, isPrivate: isPrivate, storage: storage)
+        let (updated, changed) = injectIntoJsonObject(
+            jsonObj,
+            creds: creds,
+            ucDual: ucDual,
+            driveOrderStr: driveOrderStr,
+            depth: 0
+        )
         guard changed,
               let serialized = try? JSONSerialization.data(withJSONObject: updated, options: [.sortedKeys])
         else {
@@ -1578,8 +1648,8 @@ public enum NetdiskCredentialSyncBridge {
     private static func overlayAllLoggedInDriveFields(
         into result: inout [String: Any],
         creds: [String: String],
-        isPrivate: Bool,
-        storage: IOSStorageManager,
+        ucDual: UcDualSyncTuple,
+        driveOrderStr: String,
         includeGenericFallbacks: Bool
     ) -> Bool {
         var changed = false
@@ -1599,8 +1669,6 @@ public enum NetdiskCredentialSyncBridge {
             changed = true
         }
 
-        let rawUcStored = storage.netdiskCredential(for: "uc", isPrivate: isPrivate)
-        let ucDual = extractUcDualSyncFields(rawUcStored.isEmpty ? (creds["uc"] ?? "") : rawUcStored)
         let ucWexToken = ucWexPanToken(from: ucDual)
 
         let siblingKeysByDrive: [(drive: String, keys: [String])] = [
@@ -1740,7 +1808,7 @@ public enum NetdiskCredentialSyncBridge {
         }
 
         if result["panOrder"] == nil {
-            result["panOrder"] = normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
+            result["panOrder"] = driveOrderStr
             changed = true
         }
 
@@ -1750,14 +1818,14 @@ public enum NetdiskCredentialSyncBridge {
     private static func injectIntoJsonObject(
         _ dict: [String: Any],
         creds: [String: String],
-        isPrivate: Bool,
-        storage: IOSStorageManager
+        ucDual: UcDualSyncTuple,
+        driveOrderStr: String,
+        depth: Int = 0
     ) -> ([String: Any], Bool) {
+        guard depth <= 6 else { return (dict, false) }
         var result = dict
         var changed = false
         var sawCompoundConfigRef = false
-        let rawUcStored = storage.netdiskCredential(for: "uc", isPrivate: isPrivate)
-        let ucDual = extractUcDualSyncFields(rawUcStored.isEmpty ? (creds["uc"] ?? "") : rawUcStored)
 
         for (rawKey, rawVal) in dict {
             let lk = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1860,8 +1928,9 @@ public enum NetdiskCredentialSyncBridge {
                 let (updatedNested, nestedChanged) = injectIntoJsonObject(
                     nestedDict,
                     creds: creds,
-                    isPrivate: isPrivate,
-                    storage: storage
+                    ucDual: ucDual,
+                    driveOrderStr: driveOrderStr,
+                    depth: depth + 1
                 )
                 if nestedChanged {
                     result[rawKey] = updatedNested
@@ -1890,8 +1959,8 @@ public enum NetdiskCredentialSyncBridge {
             if let resolvedVirtual = resolveSingleSegmentVirtualUrl(
                 trimmedVal,
                 creds: creds,
-                isPrivate: isPrivate,
-                storage: storage
+                ucDual: ucDual,
+                driveOrderStr: driveOrderStr
             ), !isOrderVirtualUrl(trimmedVal) {
                 if strVal != resolvedVirtual {
                     result[rawKey] = resolvedVirtual
@@ -1902,9 +1971,8 @@ public enum NetdiskCredentialSyncBridge {
 
             // 2) `pan_order.txt` virtual URL
             if isOrderVirtualUrl(trimmedVal) {
-                let orderStr = normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
-                if strVal != orderStr {
-                    result[rawKey] = orderStr
+                if strVal != driveOrderStr {
+                    result[rawKey] = driveOrderStr
                     changed = true
                 }
                 continue
@@ -1919,7 +1987,7 @@ public enum NetdiskCredentialSyncBridge {
             }
 
             // 4) Template placeholders inside string value (`{{quark_cookie}}`, etc.)
-            let templateResolved = replaceTemplatePlaceholders(in: strVal, creds: creds, isPrivate: isPrivate, storage: storage)
+            let templateResolved = replaceTemplatePlaceholders(in: strVal, creds: creds, ucDual: ucDual)
             if templateResolved != strVal {
                 result[rawKey] = templateResolved
                 changed = true
@@ -1966,7 +2034,7 @@ public enum NetdiskCredentialSyncBridge {
 
             // 7) Order keys
             if (lk == "panorder" || lk == "pan_order"), trimmedVal.isEmpty {
-                result[rawKey] = normalizedDriveOrder(isPrivate: isPrivate, storage: storage).joined(separator: ",")
+                result[rawKey] = driveOrderStr
                 changed = true
             }
         }
@@ -1975,8 +2043,8 @@ public enum NetdiskCredentialSyncBridge {
             if overlayAllLoggedInDriveFields(
                 into: &result,
                 creds: creds,
-                isPrivate: isPrivate,
-                storage: storage,
+                ucDual: ucDual,
+                driveOrderStr: driveOrderStr,
                 includeGenericFallbacks: false
             ) {
                 changed = true
@@ -2152,10 +2220,10 @@ public struct SourceConfigCenterStatus: Equatable, Sendable {
 extension NetdiskCredentialSyncBridge {
     /// Returns all detected source-bundled Config Center sites in stable order.
     public static func detectConfigCenterSites(in sites: [CmsSite]) -> [CmsSite] {
-        var seen = Set<String>()
+        var seen = Set<[String]>()
         var result: [CmsSite] = []
         for site in sites where CspBridge.isConfigCenterSite(site) {
-            if seen.insert(site.key).inserted {
+            if seen.insert([site.subscriptionId, site.key, String(site.isEffectivelyPrivate)]).inserted {
                 result.append(site)
             }
         }
@@ -2248,64 +2316,96 @@ extension NetdiskCredentialSyncBridge {
         return .generic
     }
 
-    /// Audits a single source-bundled Config Center site, inspecting its `ext` injection, virtual config
-    /// references, and actual on-disk CatPaw / Python sandbox files to show truthful per-drive sync status.
-    public static func inspectSourceConfigCenter(
-        _ site: CmsSite,
-        subscriptions: [SubscriptionEntry] = [],
-        storage: IOSStorageManager = .shared,
-        catpawRootOverride: URL? = nil,
-        pythonStateDirOverride: URL? = nil
-    ) -> SourceConfigCenterStatus {
-        let kind = classifyConfigCenterKind(for: site)
-        let isPrivate = site.isEffectivelyPrivate
-        let globalCreds = activeCredentialMap(isPrivate: isPrivate, storage: storage)
+    fileprivate struct SandboxAuditSummary {
+        let drives: [String: String]
+        let fileByDrive: [String: String]
+        let verifiedFiles: [String]
+        static let empty = SandboxAuditSummary(drives: [:], fileByDrive: [:], verifiedFiles: [])
+    }
 
-        let subscriptionName: String = {
-            if !site.subscriptionId.isEmpty,
-               let sub = subscriptions.first(where: { $0.id == site.subscriptionId })
-            {
+    private final class SourceConfigBatchAuditContext {
+        let subscriptionNamesById: [String: String]
+        let activeSpaceIsPrivate: Bool
+        private var credsByPrivacy: [Bool: [String: String]] = [:]
+        private var ucDualByPrivacy: [Bool: UcDualSyncTuple] = [:]
+        private var driveOrderByPrivacy: [Bool: String] = [:]
+        private var catpawAudit: SandboxAuditSummary?
+        private var pythonAudit: SandboxAuditSummary?
+        private var combinedAudit: SandboxAuditSummary?
+
+        init(subscriptions: [SubscriptionEntry], storage: IOSStorageManager) {
+            var map: [String: String] = [:]
+            map.reserveCapacity(subscriptions.count)
+            for sub in subscriptions {
                 let name = sub.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { return name }
+                if !sub.id.isEmpty && !name.isEmpty && map[sub.id] == nil {
+                    map[sub.id] = name
+                }
             }
-            let grp = site.group.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !grp.isEmpty { return grp }
-            return isPrivate ? "隐私订阅" : "默认订阅"
-        }()
+            self.subscriptionNamesById = map
+            self.activeSpaceIsPrivate = storage.isPrivateSpaceActive
+        }
 
-        let rawExtSource = (site.rawExtension?.isEmpty == false ? site.rawExtension! : site.ext)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let injectedSite = injectNetdiskCredentials(into: site, storage: storage)
-        let effectiveExt = injectedSite.ext.trimmingCharacters(in: .whitespacesAndNewlines)
+        func credentials(isPrivate: Bool, storage: IOSStorageManager) -> [String: String] {
+            if let cached = credsByPrivacy[isPrivate] {
+                return cached
+            }
+            let fresh = NetdiskCredentialSyncBridge.activeCredentialMap(isPrivate: isPrivate, storage: storage)
+            credsByPrivacy[isPrivate] = fresh
+            return fresh
+        }
 
-        let originalEmbedded = extractCredentialsByDrive(fromExtText: rawExtSource, originalExt: rawExtSource)
-        let injectedByDrive = extractCredentialsByDrive(fromExtText: effectiveExt, originalExt: rawExtSource)
+        func ucDual(isPrivate: Bool, creds: [String: String], storage: IOSStorageManager) -> UcDualSyncTuple {
+            if let cached = ucDualByPrivacy[isPrivate] {
+                return cached
+            }
+            let fresh = NetdiskCredentialSyncBridge.resolvedUcDualSyncFields(
+                creds: creds,
+                isPrivate: isPrivate,
+                storage: storage
+            )
+            ucDualByPrivacy[isPrivate] = fresh
+            return fresh
+        }
 
-        let hasVirtualRef = containsVirtualOrRemoteNetdiskConfigRef(rawExtSource)
-            || containsVirtualOrRemoteNetdiskConfigRef(site.ext)
+        func driveOrder(isPrivate: Bool, storage: IOSStorageManager) -> String {
+            if let cached = driveOrderByPrivacy[isPrivate] {
+                return cached
+            }
+            let fresh = NetdiskCredentialSyncBridge.normalizedDriveOrder(
+                isPrivate: isPrivate,
+                storage: storage
+            ).joined(separator: ",")
+            driveOrderByPrivacy[isPrivate] = fresh
+            return fresh
+        }
 
-        // Inspect actual on-disk sandbox files when operating in the active privacy space
-        var sandboxDrives: [String: String] = [:]
-        var sandboxFilesByDrive: [String: String] = [:]
-        var verifiedFiles: [String] = []
-        let canReadRuntimeSandbox = (isPrivate == storage.isPrivateSpaceActive)
-
-        if canReadRuntimeSandbox {
+        func sandboxAudit(
+            for kind: SourceConfigCenterKind,
+            catpawRootOverride: URL?,
+            pythonStateDirOverride: URL?
+        ) -> SandboxAuditSummary {
             switch kind {
             case .catpaw:
+                if let cached = catpawAudit { return cached }
                 let root = catpawRootOverride ?? CatpawSourceHost.defaultRootDirectory()
-                let audit = inspectSandboxDirectories(forCatpawRoot: root)
-                sandboxDrives = audit.drives
-                sandboxFilesByDrive = audit.fileByDrive
-                verifiedFiles = audit.verifiedFiles
+                let fresh = NetdiskCredentialSyncBridge.inspectSandboxDirectories(forCatpawRoot: root)
+                catpawAudit = fresh
+                return fresh
             case .python:
+                if let cached = pythonAudit { return cached }
+                let fresh: SandboxAuditSummary
                 if let pyDir = pythonStateDirOverride ?? PythonSourceHost.sandboxStateDirectory() {
-                    let audit = inspectSandboxDirectories(baseDirectories: [pyDir, pyDir.appendingPathComponent("TVBox", isDirectory: true)])
-                    sandboxDrives = audit.drives
-                    sandboxFilesByDrive = audit.fileByDrive
-                    verifiedFiles = audit.verifiedFiles
+                    fresh = NetdiskCredentialSyncBridge.inspectSandboxDirectories(
+                        baseDirectories: [pyDir, pyDir.appendingPathComponent("TVBox", isDirectory: true)]
+                    )
+                } else {
+                    fresh = .empty
                 }
+                pythonAudit = fresh
+                return fresh
             case .wex, .csp, .javascript, .generic:
+                if let cached = combinedAudit { return cached }
                 var candidateDirs: [URL] = []
                 let catRoot = catpawRootOverride ?? CatpawSourceHost.defaultRootDirectory()
                 candidateDirs.append(catRoot)
@@ -2314,12 +2414,119 @@ extension NetdiskCredentialSyncBridge {
                     candidateDirs.append(pyDir)
                     candidateDirs.append(pyDir.appendingPathComponent("TVBox", isDirectory: true))
                 }
-                let audit = inspectSandboxDirectories(baseDirectories: candidateDirs)
-                sandboxDrives = audit.drives
-                sandboxFilesByDrive = audit.fileByDrive
-                verifiedFiles = audit.verifiedFiles
+                let fresh = NetdiskCredentialSyncBridge.inspectSandboxDirectories(baseDirectories: candidateDirs)
+                combinedAudit = fresh
+                return fresh
             }
         }
+    }
+
+    /// Audits a single source-bundled Config Center site, inspecting its `ext` injection, virtual config
+    /// references, and actual on-disk CatPaw / Python sandbox files to show truthful per-drive sync status.
+    public static func inspectSourceConfigCenter(
+        _ site: CmsSite,
+        subscriptions: [SubscriptionEntry] = [],
+        storage: IOSStorageManager = .shared,
+        catpawRootOverride: URL? = nil,
+        pythonStateDirOverride: URL? = nil,
+        includeMaskedExtPreview: Bool = true
+    ) -> SourceConfigCenterStatus {
+        let context = SourceConfigBatchAuditContext(subscriptions: subscriptions, storage: storage)
+        return inspectSourceConfigCenterInternal(
+            site,
+            context: context,
+            storage: storage,
+            catpawRootOverride: catpawRootOverride,
+            pythonStateDirOverride: pythonStateDirOverride,
+            includeMaskedExtPreview: includeMaskedExtPreview
+        )
+    }
+
+    public static func inspectAllSourceConfigCenters(
+        in sites: [CmsSite],
+        subscriptions: [SubscriptionEntry] = [],
+        storage: IOSStorageManager = .shared,
+        catpawRootOverride: URL? = nil,
+        pythonStateDirOverride: URL? = nil,
+        includeMaskedExtPreview: Bool = true
+    ) -> [SourceConfigCenterStatus] {
+        let detected = detectConfigCenterSites(in: sites)
+        guard !detected.isEmpty else { return [] }
+        let context = SourceConfigBatchAuditContext(subscriptions: subscriptions, storage: storage)
+        return detected.map { site in
+            inspectSourceConfigCenterInternal(
+                site,
+                context: context,
+                storage: storage,
+                catpawRootOverride: catpawRootOverride,
+                pythonStateDirOverride: pythonStateDirOverride,
+                includeMaskedExtPreview: includeMaskedExtPreview
+            )
+        }
+    }
+
+    private static func inspectSourceConfigCenterInternal(
+        _ site: CmsSite,
+        context: SourceConfigBatchAuditContext,
+        storage: IOSStorageManager,
+        catpawRootOverride: URL?,
+        pythonStateDirOverride: URL?,
+        includeMaskedExtPreview: Bool
+    ) -> SourceConfigCenterStatus {
+        let kind = classifyConfigCenterKind(for: site)
+        let isPrivate = site.isEffectivelyPrivate
+        let globalCreds = context.credentials(isPrivate: isPrivate, storage: storage)
+
+        let subscriptionName: String = {
+            if !site.subscriptionId.isEmpty,
+               let name = context.subscriptionNamesById[site.subscriptionId]
+            {
+                return name
+            }
+            let grp = site.group.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !grp.isEmpty { return grp }
+            return isPrivate ? "隐私订阅" : "默认订阅"
+        }()
+
+        let rawExtSource = (site.rawExtension?.isEmpty == false ? site.rawExtension! : site.ext)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveExt: String = {
+            if isPrivate && !context.activeSpaceIsPrivate {
+                return site.ext.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !globalCreds.isEmpty else {
+                return site.ext.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let ucDual = context.ucDual(isPrivate: isPrivate, creds: globalCreds, storage: storage)
+            let driveOrderStr = context.driveOrder(isPrivate: isPrivate, storage: storage)
+            return injectNetdiskCredentialsInternal(
+                intoRawExt: site.ext,
+                creds: globalCreds,
+                ucDual: ucDual,
+                driveOrderStr: driveOrderStr
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+
+        let originalEmbedded = extractCredentialsByDrive(fromExtText: rawExtSource, originalExt: rawExtSource)
+        let injectedByDrive = (effectiveExt == rawExtSource)
+            ? originalEmbedded
+            : extractCredentialsByDrive(fromExtText: effectiveExt, originalExt: rawExtSource)
+
+        let hasVirtualRef = containsVirtualOrRemoteNetdiskConfigRef(rawExtSource)
+            || containsVirtualOrRemoteNetdiskConfigRef(site.ext)
+
+        // Inspect actual on-disk sandbox files when operating in the active privacy space (cached per batch)
+        let canReadRuntimeSandbox = (isPrivate == context.activeSpaceIsPrivate)
+        let sandboxAudit: SandboxAuditSummary = canReadRuntimeSandbox
+            ? context.sandboxAudit(
+                for: kind,
+                catpawRootOverride: catpawRootOverride,
+                pythonStateDirOverride: pythonStateDirOverride
+            )
+            : .empty
+        let sandboxDrives = sandboxAudit.drives
+        let sandboxFilesByDrive = sandboxAudit.fileByDrive
+        let verifiedFiles = sandboxAudit.verifiedFiles
 
         let usesLiveVirtualBridge: Bool = {
             if hasVirtualRef { return true }
@@ -2432,7 +2639,7 @@ extension NetdiskCredentialSyncBridge {
             }
         }()
 
-        let maskedExtPreview = buildMaskedExtPreview(effectiveExt)
+        let maskedExtPreview = includeMaskedExtPreview ? buildMaskedExtPreview(effectiveExt) : ""
         let supportsLiveItems = site.supported || CspBridge.isMyDriveSite(site) || site.isCatPaw || site.isPythonSource || site.hasQuickJsAdapter
 
         return SourceConfigCenterStatus(
@@ -2450,24 +2657,6 @@ extension NetdiskCredentialSyncBridge {
             hasVirtualLocalConfigRef: hasVirtualRef,
             supportsLiveConfigItems: supportsLiveItems
         )
-    }
-
-    public static func inspectAllSourceConfigCenters(
-        in sites: [CmsSite],
-        subscriptions: [SubscriptionEntry] = [],
-        storage: IOSStorageManager = .shared,
-        catpawRootOverride: URL? = nil,
-        pythonStateDirOverride: URL? = nil
-    ) -> [SourceConfigCenterStatus] {
-        detectConfigCenterSites(in: sites).map { site in
-            inspectSourceConfigCenter(
-                site,
-                subscriptions: subscriptions,
-                storage: storage,
-                catpawRootOverride: catpawRootOverride,
-                pythonStateDirOverride: pythonStateDirOverride
-            )
-        }
     }
 
     // MARK: - Private Per-Source Audit Helpers
@@ -2539,10 +2728,17 @@ extension NetdiskCredentialSyncBridge {
         return merged
     }
 
-    private static func inspectSandboxDirectories(
+    private static let maxSandboxJsonBytes = 512 * 1024
+    private static let maxSandboxTextBytes = 128 * 1024
+
+    fileprivate static func inspectSandboxDirectories(
         forCatpawRoot root: URL
-    ) -> (drives: [String: String], fileByDrive: [String: String], verifiedFiles: [String]) {
+    ) -> SandboxAuditSummary {
         let fm = FileManager.default
+        var rootIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: root.path, isDirectory: &rootIsDir), rootIsDir.boolValue else {
+            return .empty
+        }
         var dirs: [URL] = [root, root.appendingPathComponent("TVBox", isDirectory: true)]
         if let children = try? fm.contentsOfDirectory(
             at: root,
@@ -2562,9 +2758,9 @@ extension NetdiskCredentialSyncBridge {
         return inspectSandboxDirectories(baseDirectories: dirs)
     }
 
-    private static func inspectSandboxDirectories(
+    fileprivate static func inspectSandboxDirectories(
         baseDirectories: [URL]
-    ) -> (drives: [String: String], fileByDrive: [String: String], verifiedFiles: [String]) {
+    ) -> SandboxAuditSummary {
         let fm = FileManager.default
         var drives: [String: String] = [:]
         var fileByDrive: [String: String] = [:]
@@ -2584,11 +2780,41 @@ extension NetdiskCredentialSyncBridge {
             "token.json",
             "tokentemplate.json",
         ]
+        let orderedTxtFiles: [(String, String)] = [
+            ("quark_cookie.txt", "quark"),
+            ("uc_cookie.txt", "uc"),
+            ("uc_token.txt", "uc"),
+            ("ali_token.txt", "ali"),
+            ("token.txt", "ali"),
+            ("baidu_cookie.txt", "baidu"),
+            ("115_cookie.txt", "115"),
+            ("xunlei_cookie.txt", "xunlei"),
+            ("guangya_cookie.txt", "guangya"),
+            ("tianyi_cookie.txt", "tianyi"),
+            ("189_cookie.txt", "tianyi"),
+            ("yidong_cookie.txt", "yidong"),
+            ("139_cookie.txt", "yidong"),
+            ("pan123_cookie.txt", "pan123"),
+            ("123_cookie.txt", "pan123"),
+            ("pikpak_token.txt", "pikpak"),
+        ]
         for dir in baseDirectories {
+            var dirIsDir: ObjCBool = false
+            guard fm.fileExists(atPath: dir.path, isDirectory: &dirIsDir), dirIsDir.boolValue else {
+                continue
+            }
             for fileName in orderedJsonFiles {
-                let url = dir.appendingPathComponent(fileName)
-                guard fm.fileExists(atPath: url.path),
-                      let data = try? Data(contentsOf: url),
+                let resolvedUrl = dir.appendingPathComponent(fileName).resolvingSymlinksInPath()
+                guard fm.fileExists(atPath: resolvedUrl.path) else { continue }
+                if let values = try? resolvedUrl.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
+                    if values.isRegularFile == false { continue }
+                    if let fileSize = values.fileSize, fileSize <= 0 || fileSize > maxSandboxJsonBytes {
+                        continue
+                    }
+                }
+                guard let data = try? Data(contentsOf: resolvedUrl),
+                      !data.isEmpty,
+                      data.count <= maxSandboxJsonBytes,
                       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 else {
                     continue
@@ -2607,28 +2833,19 @@ extension NetdiskCredentialSyncBridge {
                 }
             }
 
-            let orderedTxtFiles: [(String, String)] = [
-                ("quark_cookie.txt", "quark"),
-                ("uc_cookie.txt", "uc"),
-                ("uc_token.txt", "uc"),
-                ("ali_token.txt", "ali"),
-                ("token.txt", "ali"),
-                ("baidu_cookie.txt", "baidu"),
-                ("115_cookie.txt", "115"),
-                ("xunlei_cookie.txt", "xunlei"),
-                ("guangya_cookie.txt", "guangya"),
-                ("tianyi_cookie.txt", "tianyi"),
-                ("189_cookie.txt", "tianyi"),
-                ("yidong_cookie.txt", "yidong"),
-                ("139_cookie.txt", "yidong"),
-                ("pan123_cookie.txt", "pan123"),
-                ("123_cookie.txt", "pan123"),
-                ("pikpak_token.txt", "pikpak"),
-            ]
             for (fileName, driveKey) in orderedTxtFiles {
-                let url = dir.appendingPathComponent(fileName)
-                guard fm.fileExists(atPath: url.path),
-                      let rawText = try? String(contentsOf: url, encoding: .utf8)
+                let resolvedUrl = dir.appendingPathComponent(fileName).resolvingSymlinksInPath()
+                guard fm.fileExists(atPath: resolvedUrl.path) else { continue }
+                if let values = try? resolvedUrl.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
+                    if values.isRegularFile == false { continue }
+                    if let fileSize = values.fileSize, fileSize <= 0 || fileSize > maxSandboxTextBytes {
+                        continue
+                    }
+                }
+                guard let data = try? Data(contentsOf: resolvedUrl),
+                      !data.isEmpty,
+                      data.count <= maxSandboxTextBytes,
+                      let rawText = String(data: data, encoding: .utf8)
                 else {
                     continue
                 }
@@ -2642,7 +2859,7 @@ extension NetdiskCredentialSyncBridge {
             }
         }
 
-        return (drives, fileByDrive, verifiedFiles)
+        return SandboxAuditSummary(drives: drives, fileByDrive: fileByDrive, verifiedFiles: verifiedFiles)
     }
 
     private static func buildMaskedExtPreview(_ rawExt: String) -> String {

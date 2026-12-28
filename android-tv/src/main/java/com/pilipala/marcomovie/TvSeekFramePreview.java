@@ -53,30 +53,53 @@ final class TvSeekFramePreview {
     private boolean readingIndex;
     private volatile boolean transientFailure;
     private final int width, height;
-    private final LruCache<Integer, Bitmap> cache = new LruCache<>(12);
+    private final LruCache<Integer, Bitmap> cache = new LruCache<>(48);
     private final Runnable dispatch = this::startLatest;
+    private final Runnable deferredWarmup = this::runDeferredWarmup;
+    private final Runnable bgPreSampleTick = this::runNextBackgroundPreSample;
     private final android.util.SparseBooleanArray missing = new android.util.SparseBooleanArray();
+    private final java.util.HashSet<Integer> bgFailedKeys = new java.util.HashSet<>();
     private LinearLayout panel;
     private FrameLayout imageFrame;
     private ImageView image;
     private TextView loadingHint;
     private TextView caption;
     private volatile boolean closed;
-    private boolean busy, extractionFailedNoFrame;
-    private int wanted = -1, shown = -1, lastReady = -1, target, duration;
+    private volatile boolean mainPlaybackBuffering;
+    private boolean busy,
+            bgSampling,
+            bgSamplePending,
+            extractionFailedNoFrame,
+            hardUnsupported,
+            warmupScheduled;
+    private int consecutiveFailures, bgConsecutiveFailures;
+    private int wanted = -1, shown = -1, lastReady = -1, target;
+    private volatile int duration;
+    private volatile int playheadMs = -1;
     private long nextRead, retryAfter, readMs;
     private SeekGesture remoteGesture;
     private volatile int gesture;
     private volatile int latestTargetMs;
-    private TvPreviewRangeFile.Budget budget;
-    private TvPreviewRangeFile.Pages sessionPages;
-    // Persistent warm MediaMetadataRetriever kept across seeks for the active episode (worker
-    // thread only).
+    private volatile TvPreviewRangeFile.Budget budget;
+    private volatile TvPreviewRangeFile.Budget bgSampleBudget;
+    private volatile TvPreviewRangeFile.Pages sessionPages;
+    // Persistent warm native FFmpeg session (primary) and MediaMetadataRetriever (fallback) kept
+    // across seeks for the active episode (worker thread only).
     private volatile TvPreviewRangeFile.Budget warmBudget;
-    private volatile boolean preferSoftwareDecoder;
+    private volatile boolean ffmpegReady;
+    private TvFfmpegFrameExtractor.Session warmFfmpeg;
+    private boolean ffmpegDisabledForSession;
+    // Default to explicit software single-I-frame decoding during active TV playback so
+    // MediaMetadataRetriever never preempts or steals a TV SoC's sole hardware 4K/HEVC VPU slot
+    // from the active main player (which causes main-screen blackouts during rapid FF/RW).
+    private volatile boolean preferSoftwareDecoder = shouldPreferSoftwareDecoderDuringPlayback();
     private MediaMetadataRetriever warmRetriever;
     private MediaDataSource warmSource;
     private TvPreviewRangeFile warmFile;
+
+    static boolean shouldPreferSoftwareDecoderDuringPlayback() {
+        return true;
+    }
 
     static final class PreviewVariant {
         final String url;
@@ -173,8 +196,184 @@ final class TvSeekFramePreview {
         return new PreviewVariant(activeAddress, activeHeaders, false);
     }
 
+    /**
+     * Resolves the effective network playback URL and headers for seek-preview extraction:
+     * 1) If a lighter lower-resolution variant exists for a 4K stream, prefer it to reduce bytes;
+     * 2) Otherwise prefer {@code preparedPlayUrl} when it points to an in-process media proxy
+     *    ({@link HlsStreamProxy} with ad-stripping / headers baked in, or {@link MediaDiskCache}
+     *    with cached header/body blocks) or normalized HTTP/HTTPS URL.
+     */
+    static PreviewVariant resolvePlaybackTarget(
+            String rawAddress,
+            Map<String, String> rawHeaders,
+            String preparedPlayUrl,
+            Map<String, String> preparedHeaders,
+            org.json.JSONArray qualities,
+            int activeQualityIdx) {
+        PreviewVariant variant =
+                selectPreviewVariant(rawAddress, rawHeaders, qualities, activeQualityIdx);
+        if (variant.lowerResFallback) {
+            return variant;
+        }
+        if (preparedPlayUrl != null
+                && !preparedPlayUrl.isEmpty()
+                && !BlurayIsoProxy.isBlurayProxyUrl(preparedPlayUrl)) {
+            if (ProxyAddress.isInProcessMediaProxy(preparedPlayUrl)) {
+                Map<String, String> effHeaders =
+                        preparedHeaders != null
+                                ? preparedHeaders
+                                : java.util.Collections.emptyMap();
+                return new PreviewVariant(preparedPlayUrl, effHeaders, false);
+            }
+            if ((preparedPlayUrl.startsWith("http://") || preparedPlayUrl.startsWith("https://"))
+                    && !preparedPlayUrl.equals(rawAddress)) {
+                Map<String, String> effHeaders;
+                if (preparedHeaders != null && !preparedHeaders.isEmpty()) {
+                    effHeaders = preparedHeaders;
+                } else {
+                    boolean sameOrigin = false;
+                    try {
+                        sameOrigin =
+                                TvPreviewRangeFile.isSameOrigin(
+                                        new URL(rawAddress), new URL(preparedPlayUrl));
+                    } catch (Exception ignored) {
+                    }
+                    effHeaders = sameOrigin ? rawHeaders : java.util.Collections.emptyMap();
+                }
+                return new PreviewVariant(preparedPlayUrl, effHeaders, false);
+            }
+        }
+        return variant;
+    }
+
+    /**
+     * Pure-JVM decision gate for scheduling a frame extraction. Allows extraction during normal
+     * scrubbing AND permits a single settled-target read inside {@link TvSeekCommitWindow} when
+     * no exact frame has been rendered yet (fixing quick D-pad taps hanging on "提取画面…").
+     */
+    /**
+     * Pure-JVM planner for background idle thumbnail pre-sampling so clicking FF/RW at any time
+     * hits an already-decoded RAM frame immediately (0 ms).
+     *
+     * <p>Priority order:
+     * 1) Immediate D-pad tap neighborhood around current playhead: {@code +15s, -15s, +30s, +45s,
+     *    -30s, +60s, -45s, +90s};
+     * 2) For progressive/local streams, an outward-expanding sparse timeline strip across the
+     *    episode (~24 evenly spaced keyframes) so long scrubs also get an instant visual frame.
+     */
+    interface KeyMapper {
+        int map(int timeMs);
+    }
+
+    static int pickNextBackgroundSampleKey(
+            int playheadMs,
+            int durationMs,
+            int bucketMs,
+            boolean isHls,
+            java.util.Set<Integer> cachedKeys,
+            java.util.Set<Integer> failedKeys) {
+        return pickNextBackgroundSampleKey(
+                playheadMs, durationMs, bucketMs, isHls, cachedKeys, failedKeys, null);
+    }
+
+    static int pickNextBackgroundSampleKey(
+            int playheadMs,
+            int durationMs,
+            int bucketMs,
+            boolean isHls,
+            java.util.Set<Integer> cachedKeys,
+            java.util.Set<Integer> failedKeys,
+            KeyMapper mapper) {
+        if (durationMs <= 0 || bucketMs <= 0) return -1;
+        int maxValid = Math.max(0, durationMs - 1);
+        int anchor = Math.max(0, Math.min(playheadMs >= 0 ? playheadMs : 0, maxValid));
+        int[] neighborOffsets =
+                isHls
+                        ? new int[] {15_000, -15_000, 20_000, 30_000, -20_000, -30_000}
+                        : new int[] {
+                            15_000, -15_000, 20_000, 30_000, -20_000, 45_000, -30_000, 60_000,
+                            -45_000, 90_000, 0
+                        };
+        for (int delta : neighborOffsets) {
+            long cand = (long) anchor + delta;
+            if (cand < 0L || cand > maxValid) continue;
+            int key =
+                    mapper != null ? mapper.map((int) cand) : (((int) cand / bucketMs) * bucketMs);
+            if (key < 0) continue;
+            if ((cachedKeys == null || !cachedKeys.contains(key))
+                    && (failedKeys == null || !failedKeys.contains(key))) {
+                return key;
+            }
+        }
+        if (isHls) return -1;
+        // Tier 2: sparse timeline strip across the episode, strictly capped at <= 24 frames
+        // regardless of video duration so Tier 1 (11) + Tier 2 (<= 24) <= 35 < LruCache(48)
+        // and never triggers LRU eviction thrashing on 2-3 hour movies.
+        int minStep = Math.max(30_000, (int) (((long) durationMs + 23L) / 24L));
+        int step = ((minStep + bucketMs - 1) / bucketMs) * bucketMs;
+        int bestKey = -1;
+        int bestDist = Integer.MAX_VALUE;
+        for (int t = 0; t <= maxValid; t += step) {
+            int key = mapper != null ? mapper.map(t) : ((t / bucketMs) * bucketMs);
+            if (key < 0) continue;
+            if ((cachedKeys != null && cachedKeys.contains(key))
+                    || (failedKeys != null && failedKeys.contains(key))) {
+                continue;
+            }
+            int dist = Math.abs(key - anchor);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestKey = key;
+            }
+        }
+        return bestKey;
+    }
+
+    /**
+     * Pure-JVM nearest-key lookup across cached thumbnails so any seek instantly shows the
+     * closest available frame (0 ms) while exact-target extraction refines it silently in-place.
+     */
+    static int findNearestCachedKey(
+            java.util.Set<Integer> cachedKeys, int targetMs, int maxDeltaMs) {
+        if (cachedKeys == null || cachedKeys.isEmpty() || maxDeltaMs < 0) return -1;
+        int bestKey = -1;
+        int bestDist = Integer.MAX_VALUE;
+        for (Integer keyObj : cachedKeys) {
+            if (keyObj == null || keyObj < 0) continue;
+            int key = keyObj;
+            int dist = Math.abs(key - targetMs);
+            if (dist <= maxDeltaMs && dist < bestDist) {
+                bestDist = dist;
+                bestKey = key;
+            }
+        }
+        return bestKey;
+    }
+
+    static boolean shouldDispatchExtraction(
+            boolean commitActive,
+            boolean busy,
+            boolean missing,
+            long nowMs,
+            long retryAfterMs,
+            boolean hasExactFrame) {
+        if (busy || missing || nowMs < retryAfterMs) return false;
+        if (!commitActive) return true;
+        return !hasExactFrame;
+    }
+
     static TvSeekFramePreview create(
             MainActivity host, Cms.Site site, Cms.Episode episode, TvSeekPreviewAnchor anchor) {
+        return create(host, site, episode, null, null, anchor);
+    }
+
+    static TvSeekFramePreview create(
+            MainActivity host,
+            Cms.Site site,
+            Cms.Episode episode,
+            String preparedPlayUrl,
+            Map<String, String> preparedHeaders,
+            TvSeekPreviewAnchor anchor) {
         if (host == null
                 || host.playbackLayer == null
                 || host.switchingPrivacy
@@ -204,7 +403,8 @@ final class TvSeekFramePreview {
         }
         if (!episode.media.optString("_blurayLeaseId", "").isEmpty()
                 || BlurayIsoProxy.isIsoTarget(address, episode)
-                || BlurayIsoProxy.isBlurayProxyUrl(address)) {
+                || BlurayIsoProxy.isBlurayProxyUrl(address)
+                || (preparedPlayUrl != null && BlurayIsoProxy.isBlurayProxyUrl(preparedPlayUrl))) {
             TvSeekPerf.rejected("iso_disc");
             return null;
         }
@@ -249,11 +449,14 @@ final class TvSeekFramePreview {
             Cms.mergeHeaders(headers, episode.headers);
             String declaredMime = MediaOptions.mime(episode.media);
             int qIdx = episode.media.optInt("_qualityIdx", 0);
-            PreviewVariant variant = selectPreviewVariant(address, headers, qualities, qIdx);
-            if (variant.lowerResFallback) {
+            PreviewVariant variant =
+                    resolvePlaybackTarget(
+                            address, headers, preparedPlayUrl, preparedHeaders, qualities, qIdx);
+            if (variant.url != null && !variant.url.isEmpty() && !variant.url.equals(address)) {
+                String altMime = variant.lowerResFallback ? "" : declaredMime;
                 TvHlsFramePreview altHls =
-                        TvHlsFramePreview.forPlayback(variant.url, variant.headers, "");
-                if (altHls != null || TvPreviewRangeFile.isPlaybackMedia(variant.url, "")) {
+                        TvHlsFramePreview.forPlayback(variant.url, variant.headers, altMime);
+                if (altHls != null || TvPreviewRangeFile.isPlaybackMedia(variant.url, altMime)) {
                     previewAddress = variant.url;
                     headers = variant.headers;
                     hls = altHls;
@@ -289,21 +492,289 @@ final class TvSeekFramePreview {
         perf =
                 new TvSeekPerf(
                         track != null ? "vtt" : hls != null ? "hls" : network ? "mp4" : "local");
-        // HLS reads include a segment fetch and a cold TS decoder, unlike progressive Range reads.
-        readMs = hls != null ? 1800 : network ? 400 : 100;
+        // Native FFmpeg single-I-frame extraction is substantially faster than cold MediaExtractor.
+        readMs = hls != null ? 900 : network ? 280 : 80;
         width = PlayerChrome.vp(host, 192);
         height = PlayerChrome.vp(host, 108);
         perf.report(TvSeekPerf.Event.CREATED, "eligible", 0, 0, 0L, width, height);
     }
 
+    String activeAddress() {
+        return address;
+    }
+
+    boolean isSeekingActive() {
+        return budget != null || commit.active();
+    }
+
+    /**
+     * Schedules a low-priority container/index pre-warm shortly after playback starts so the very
+     * first D-pad seek hits an already-open FFmpeg demuxer (or parsed HLS/VTT index) without
+     * waiting seconds for MKV Cues / MP4 moov discovery.
+     */
+    void onPlaybackPrepared() {
+        if (closed || warmupScheduled || hardUnsupported) return;
+        warmupScheduled = true;
+        ui.removeCallbacks(deferredWarmup);
+        ui.postDelayed(deferredWarmup, network ? 500L : 150L);
+    }
+
+    /**
+     * Pauses background thumbnail pre-sampling whenever the main player is actively rebuffering
+     * so we never compete for network bandwidth during playback stalls.
+     */
+    void setMainPlaybackBuffering(boolean buffering) {
+        if (closed || this.mainPlaybackBuffering == buffering) return;
+        this.mainPlaybackBuffering = buffering;
+        if (buffering) {
+            cancelBackgroundPreSample();
+        } else if (!isExtractorWarm() && !warmupScheduled && !hardUnsupported) {
+            onPlaybackPrepared();
+        } else if (!busy
+                && !bgSampling
+                && !bgSamplePending
+                && !isSeekingActive()
+                && isExtractorWarm()
+                && bgConsecutiveFailures < 3) {
+            scheduleBackgroundPreSample(700L);
+        }
+    }
+
+    /**
+     * Keeps the background pre-sampler anchored to the live playback head so tapping FF/RW at any
+     * point during viewing hits a pre-decoded RAM thumbnail immediately.
+     */
+    void onPlaybackProgress(int positionMs, int durationMs) {
+        if (closed || durationMs <= 0) return;
+        this.playheadMs = Math.max(0, Math.min(positionMs, durationMs - 1));
+        this.duration = durationMs;
+        if (!hardUnsupported
+                && !mainPlaybackBuffering
+                && !busy
+                && !bgSampling
+                && !bgSamplePending
+                && !isSeekingActive()
+                && isExtractorWarm()
+                && bgConsecutiveFailures < 3) {
+            scheduleBackgroundPreSample(300L);
+        }
+    }
+
+    private void cancelBackgroundPreSample() {
+        bgSamplePending = false;
+        ui.removeCallbacks(bgPreSampleTick);
+        TvPreviewRangeFile.Budget bg = bgSampleBudget;
+        if (bg != null) {
+            if (!closed && bg.sharedPages != null) sessionPages = bg.sharedPages;
+            bg.cancel();
+            bgSampleBudget = null;
+        }
+    }
+
+    private void scheduleBackgroundPreSample(long delayMs) {
+        if (closed
+                || hardUnsupported
+                || mainPlaybackBuffering
+                || storyboard != null
+                || bgConsecutiveFailures >= 3) return;
+        ui.removeCallbacks(bgPreSampleTick);
+        bgSamplePending = true;
+        ui.postDelayed(bgPreSampleTick, delayMs);
+    }
+
+    private void runNextBackgroundPreSample() {
+        bgSamplePending = false;
+        if (closed
+                || hardUnsupported
+                || mainPlaybackBuffering
+                || busy
+                || bgSampling
+                || isSeekingActive()
+                || storyboard != null
+                || !isExtractorWarm()
+                || bgConsecutiveFailures >= 3) {
+            return;
+        }
+        int dur = duration;
+        if (dur <= 0) return;
+        if (hls != null && !hls.matchesDuration(dur)) return;
+        int bucketMs = network ? 5000 : 2000;
+        java.util.Set<Integer> snapshotKeys = cache.snapshot().keySet();
+        KeyMapper mapper = hls != null ? (t -> hls.startAt(t, dur)) : null;
+        final int targetKey =
+                pickNextBackgroundSampleKey(
+                        playheadMs, dur, bucketMs, hls != null, snapshotKeys, bgFailedKeys, mapper);
+        if (targetKey < 0 || cache.get(targetKey) != null || bgFailedKeys.contains(targetKey)) {
+            return;
+        }
+        final TvPreviewRangeFile.Budget bgBudget =
+                TvPreviewRangeFile.Budget.forPlayback(
+                        hls == null ? null : hls.userAgent,
+                        hls != null,
+                        playbackHeaders,
+                        sessionPages);
+        bgSampleBudget = bgBudget;
+        bgSampling = true;
+        final boolean isNeighbor = Math.abs(targetKey - Math.max(0, playheadMs)) <= 95_000;
+        WORKER.execute(
+                () -> {
+                    Bitmap decoded = null;
+                    try {
+                        if (!closed
+                                && !mainPlaybackBuffering
+                                && !bgBudget.cancelled()
+                                && !isSeekingActive()) {
+                            decoded = extract(targetKey, bgBudget, true);
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (!closed && bgBudget.sharedPages != null) {
+                            sessionPages = bgBudget.sharedPages;
+                        }
+                    }
+                    final Bitmap result = decoded;
+                    ui.post(
+                            () -> {
+                                bgSampling = false;
+                                if (bgSampleBudget == bgBudget) bgSampleBudget = null;
+                                if (closed) return;
+                                if (result != null) {
+                                    bgConsecutiveFailures = 0;
+                                    cache.put(targetKey, result);
+                                } else if (!bgBudget.cancelled()
+                                        && !mainPlaybackBuffering
+                                        && !isSeekingActive()) {
+                                    bgFailedKeys.add(targetKey);
+                                    bgConsecutiveFailures++;
+                                }
+                                if (!isSeekingActive()
+                                        && !mainPlaybackBuffering
+                                        && bgConsecutiveFailures < 3) {
+                                    scheduleBackgroundPreSample(
+                                            isNeighbor ? (network ? 300L : 80L) : 1100L);
+                                }
+                            });
+                });
+    }
+
+    private boolean isExtractorWarm() {
+        if (storyboard != null) return storyboard.ready();
+        if (hls != null) return hls.ready();
+        return ffmpegReady || warmRetriever != null;
+    }
+
+    private void runDeferredWarmup() {
+        if (closed || busy || isExtractorWarm() || hardUnsupported) return;
+        if (mainPlaybackBuffering) {
+            warmupScheduled = false;
+            return;
+        }
+        WORKER.execute(
+                () -> {
+                    if (closed || mainPlaybackBuffering || isExtractorWarm()) return;
+                    TvPreviewRangeFile.Budget wb =
+                            TvPreviewRangeFile.Budget.forWarmup(
+                                    hls == null ? null : hls.userAgent,
+                                    hls != null,
+                                    playbackHeaders,
+                                    sessionPages);
+                    if (storyboard != null || hls != null) {
+                        warmBudget = wb;
+                        if (closed) {
+                            wb.cancel();
+                            warmBudget = null;
+                            return;
+                        }
+                    }
+                    try {
+                        if (storyboard != null) {
+                            if (!storyboard.ready()) {
+                                List<TvSeekStoryboard.Cue> cues = storyboard.load(wb);
+                                if (!closed && cues != null) {
+                                    ui.post(
+                                            () -> {
+                                                if (!closed && !storyboard.ready()) {
+                                                    storyboard.install(cues);
+                                                }
+                                            });
+                                }
+                            }
+                        } else if (hls != null) {
+                            if (!hls.ready()) {
+                                hls.prepare(wb);
+                            }
+                        } else if (TvFfmpegFrameExtractor.isAvailable()
+                                && !ffmpegDisabledForSession) {
+                            ensureWarmFfmpegSession(wb);
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (!closed) {
+                            if (warmBudget != null && warmBudget.sharedPages != null) {
+                                sessionPages = warmBudget.sharedPages;
+                            } else if (wb.sharedPages != null) {
+                                sessionPages = wb.sharedPages;
+                            }
+                        }
+                        if (warmBudget == wb) warmBudget = null;
+                    }
+                    if (!closed && isExtractorWarm()) {
+                        ui.post(() -> scheduleBackgroundPreSample(250L));
+                    }
+                });
+    }
+
+    /**
+     * Continues an active seek preview seamlessly when the user taps FF/RW again during the
+     * commit hold window, preserving the rendered thumbnail and in-flight worker instead of
+     * flashing back to "提取画面…".
+     */
+    private void resumeFromCommit() {
+        if (!commit.active()) return;
+        commit.clear();
+        ui.removeCallbacks(expireCommit);
+        if (budget != null) {
+            if (!budget.active()) {
+                if (!closed && budget.sharedPages != null) sessionPages = budget.sharedPages;
+                budget = null;
+            } else {
+                budget.refillForNextFrame();
+            }
+        }
+    }
+
+    /**
+     * Cancels an in-flight opposite-direction predicted decode when the user reverses seek
+     * direction mid-hold without blanking the currently displayed thumbnail.
+     */
+    void onDirectionReversed() {
+        if (closed) return;
+        cancelBackgroundPreSample();
+        if (commit.active()) {
+            commit.clear();
+            ui.removeCallbacks(expireCommit);
+        }
+        gesture++;
+        ui.removeCallbacks(dispatch);
+        TvPreviewRangeFile.Budget old = budget;
+        if (old != null) {
+            if (!closed && old.sharedPages != null) sessionPages = old.sharedPages;
+            old.cancel();
+            budget = null;
+        }
+        nextRead = 0;
+    }
+
     void request(int positionMs, int durationMs) {
-        endCommit();
+        cancelBackgroundPreSample();
+        resumeFromCommit();
         remoteGesture = null;
         update(positionMs, durationMs);
     }
 
     void requestRemote(SeekGesture remote) {
-        endCommit();
+        cancelBackgroundPreSample();
+        resumeFromCommit();
         remoteGesture = remote;
         update(remote.target, remote.duration);
     }
@@ -369,7 +840,14 @@ final class TvSeekFramePreview {
         latestTargetMs = target;
         wanted = keyAt(target);
         if (budget == null) {
-            extractionFailedNoFrame = false;
+            long nowInit = SystemClock.uptimeMillis();
+            if (!hardUnsupported || nowInit >= retryAfter) {
+                extractionFailedNoFrame = false;
+                if (nowInit >= retryAfter) {
+                    hardUnsupported = false;
+                    consecutiveFailures = 0;
+                }
+            }
             budget =
                     TvPreviewRangeFile.Budget.forPlayback(
                             hls == null ? null : hls.userAgent,
@@ -378,7 +856,6 @@ final class TvSeekFramePreview {
                             sessionPages);
             ensurePanel();
             anchor.preparePicture(panel);
-            showPendingPlaceholder();
             perf.report(
                     TvSeekPerf.Event.REQUEST,
                     remoteGesture == null ? "touch" : "remote",
@@ -410,11 +887,13 @@ final class TvSeekFramePreview {
             if (!commit.active()
                     || Math.abs((long) sampleTime(wanted) - target) <= SeekGesture.TAP_MS * 2L) {
                 show(wanted, hit);
+                if (remoteGesture == null || !remoteGesture.accelerated(SystemClock.uptimeMillis()))
+                    return;
             } else {
+                if (image != null) image.setImageDrawable(null);
+                shown = -1;
                 showPendingPlaceholder();
             }
-            if (remoteGesture == null || !remoteGesture.accelerated(SystemClock.uptimeMillis()))
-                return;
         } else {
             long now = SystemClock.uptimeMillis();
             int closest = near(shown, now) ? shown : -1;
@@ -423,20 +902,46 @@ final class TvSeekFramePreview {
                             || Math.abs((long) sampleTime(lastReady) - target)
                                     < Math.abs((long) sampleTime(closest) - target)))
                 closest = lastReady;
-            if (closest < 0 && lastReady >= 0 && cache.get(lastReady) != null) {
-                closest = lastReady;
+            if (storyboard == null) {
+                int maxNearestDelta =
+                        commit.active()
+                                ? 60_000
+                                : (remoteGesture != null && remoteGesture.accelerated(now)
+                                        ? 180_000
+                                        : 90_000);
+                int nearestCached =
+                        findNearestCachedKey(cache.snapshot().keySet(), target, maxNearestDelta);
+                if (nearestCached >= 0
+                        && (closest < 0
+                                || Math.abs((long) sampleTime(nearestCached) - target)
+                                        < Math.abs((long) sampleTime(closest) - target))) {
+                    closest = nearestCached;
+                }
+            }
+            if (!commit.active() && storyboard == null) {
+                if (closest < 0 && lastReady >= 0 && cache.get(lastReady) != null) {
+                    closest = lastReady;
+                }
+                if (closest < 0 && shown >= 0 && cache.get(shown) != null) {
+                    closest = shown;
+                }
             }
             Bitmap nearby = closest < 0 ? null : cache.get(closest);
             if (nearby != null) show(closest, nearby);
             else showPendingPlaceholder();
         }
-        if (!busy && !missing.get(wanted) && SystemClock.uptimeMillis() >= retryAfter) {
+        long now = SystemClock.uptimeMillis();
+        if (shouldDispatchExtraction(
+                commit.active(), busy, missing.get(wanted), now, retryAfter, shown == wanted)) {
             // Keep a single pending dispatch. Repeated key pulses replace the target, never queue
-            // work.
+            // work. Inside commit.active(), TvSeekCommitWindow.reserve() strictly bounds work to
+            // at most one settled-target frame read so quick taps never freeze on "提取画面…".
             ui.removeCallbacks(dispatch);
-            long time = SystemClock.uptimeMillis();
-            if (nextRead == 0) nextRead = time + (network ? 175 : 32);
-            ui.postAtTime(dispatch, Math.max(time, nextRead));
+            boolean warm = isExtractorWarm();
+            if (nextRead == 0) {
+                nextRead = now + (network ? (warm ? 45L : 110L) : 16L);
+            }
+            ui.postAtTime(dispatch, Math.max(now, nextRead));
         }
     }
 
@@ -447,6 +952,10 @@ final class TvSeekFramePreview {
                 || budget == null
                 || SystemClock.uptimeMillis() < retryAfter) return;
         if (!budget.active()) {
+            if (!budget.cancelled() && shown < 0 && lastReady < 0) {
+                extractionFailedNoFrame = true;
+                showPendingPlaceholder();
+            }
             perf.report(
                     TvSeekPerf.Event.FAILURE,
                     budget.cancelled() ? "cancelled" : "byte_budget",
@@ -471,7 +980,12 @@ final class TvSeekFramePreview {
         final TvPreviewRangeFile.Budget currentBudget = budget;
         boolean index =
                 (storyboard != null && !storyboard.ready()) || (hls != null && !hls.ready());
-        if (!commit.reserve(index, now)) return;
+        if (!commit.reserve(index, now)) {
+            if (shown < 0 && lastReady < 0 && imageFrame != null) {
+                imageFrame.setVisibility(View.GONE);
+            }
+            return;
+        }
         readingKey = key;
         readingGesture = gesture;
         readingIndex = index;
@@ -505,7 +1019,17 @@ final class TvSeekFramePreview {
                                     if (closed || wanted < 0) return;
                                     if (token == gesture) {
                                         if (cues == null && !(hls != null && hls.ready())) {
-                                            retryAfter = SystemClock.uptimeMillis() + 3000;
+                                            consecutiveFailures++;
+                                            if (shown < 0 && lastReady < 0) {
+                                                extractionFailedNoFrame = true;
+                                                if (!transientFailure || consecutiveFailures >= 2) {
+                                                    hardUnsupported = true;
+                                                }
+                                                showPendingPlaceholder();
+                                            }
+                                            retryAfter =
+                                                    SystemClock.uptimeMillis()
+                                                            + (hardUnsupported ? 15000L : 3000L);
                                             return;
                                         }
                                         if (cues != null) storyboard.install(cues);
@@ -525,35 +1049,15 @@ final class TvSeekFramePreview {
             return;
         }
         final long started = now;
-        nextRead = now + (network && storyboard == null ? 240 : 130);
+        boolean warm = isExtractorWarm();
+        nextRead =
+                now + (network && storyboard == null ? (warm ? 95L : 180L) : (warm ? 50L : 100L));
         WORKER.execute(
                 () -> {
                     Bitmap frame = null;
                     int decodedKey = key;
                     if (!closed && token == gesture) {
-                        frame = extract(key, currentBudget);
-                        // If warm container header init took time and the user scrubbed further,
-                        // immediately decode the freshest target using the now-warm retriever.
-                        int freshTarget = latestTargetMs;
-                        int freshKey =
-                                keyAt(
-                                        Math.min(
-                                                Math.max(0, freshTarget),
-                                                Math.max(0, duration - 1)));
-                        if (frame != null
-                                && !closed
-                                && token == gesture
-                                && storyboard == null
-                                && hls == null
-                                && (warmRetriever != null || preferSoftwareDecoder)
-                                && freshKey >= 0
-                                && freshKey != decodedKey) {
-                            Bitmap newer = extract(freshKey, currentBudget);
-                            if (newer != null) {
-                                frame = newer;
-                                decodedKey = freshKey;
-                            }
-                        }
+                        frame = extract(key, currentBudget, false);
                     }
                     final Bitmap result = frame;
                     final int finalKey = decodedKey;
@@ -563,8 +1067,13 @@ final class TvSeekFramePreview {
                                 if (!closed && token == gesture) {
                                     if (result != null) {
                                         extractionFailedNoFrame = false;
+                                        hardUnsupported = false;
+                                        consecutiveFailures = 0;
                                         cache.put(finalKey, result);
                                         lastReady = finalKey;
+                                        long elapsed =
+                                                Math.max(1L, SystemClock.uptimeMillis() - started);
+                                        readMs = Math.min(2500L, (readMs * 2L + elapsed) / 3L);
                                         perf.report(
                                                 TvSeekPerf.Event.DECODED,
                                                 "ready",
@@ -583,25 +1092,35 @@ final class TvSeekFramePreview {
                                                     started,
                                                     0,
                                                     0);
-                                        readMs =
-                                                Math.min(
-                                                        3000L,
-                                                        SystemClock.uptimeMillis() - started);
                                     } else if (network) {
-                                        if (!transientFailure && shown < 0 && lastReady < 0) {
+                                        consecutiveFailures++;
+                                        if (shown < 0
+                                                && lastReady < 0
+                                                && (!transientFailure
+                                                        || consecutiveFailures >= 2)) {
                                             extractionFailedNoFrame = true;
+                                            if (!transientFailure || consecutiveFailures >= 3) {
+                                                hardUnsupported = true;
+                                            }
+                                            showPendingPlaceholder();
                                         }
                                         // One failure must not trigger a request storm on a server
-                                        // without Range.
+                                        // without Range; collapse cleanly instead of hanging.
                                         retryAfter =
                                                 transientFailure
                                                                 && commit.active()
                                                                 && finalKey != wanted
                                                         ? 0
-                                                        : SystemClock.uptimeMillis() + 2500;
+                                                        : SystemClock.uptimeMillis()
+                                                                + (hardUnsupported
+                                                                        ? 15000L
+                                                                        : 2500L);
                                     } else {
+                                        consecutiveFailures++;
                                         if (shown < 0 && lastReady < 0) {
                                             extractionFailedNoFrame = true;
+                                            if (consecutiveFailures >= 2) hardUnsupported = true;
+                                            showPendingPlaceholder();
                                         }
                                         missing.put(finalKey, true);
                                     }
@@ -621,17 +1140,23 @@ final class TvSeekFramePreview {
     }
 
     private void releaseWarmRetrieverOnWorker() {
+        TvFfmpegFrameExtractor.Session ff = warmFfmpeg;
         MediaMetadataRetriever r = warmRetriever;
         MediaDataSource s = warmSource;
         TvPreviewRangeFile f = warmFile;
         TvPreviewRangeFile.Budget wb = warmBudget;
+        warmFfmpeg = null;
+        ffmpegReady = false;
         warmRetriever = null;
         warmSource = null;
         warmFile = null;
         warmBudget = null;
         if (wb != null) {
-            if (wb.sharedPages != null) sessionPages = wb.sharedPages;
+            if (!closed && wb.sharedPages != null) sessionPages = wb.sharedPages;
             wb.cancel();
+        }
+        if (ff != null) {
+            ff.close();
         }
         if (r != null) {
             try {
@@ -650,12 +1175,13 @@ final class TvSeekFramePreview {
         }
     }
 
-    private Bitmap extract(int position, TvPreviewRangeFile.Budget currentBudget) {
+    private Bitmap extract(
+            int position, TvPreviewRangeFile.Budget currentBudget, boolean background) {
         long started = SystemClock.uptimeMillis();
         if (storyboard != null) {
             Bitmap picture =
                     TvStoryboardImage.decode(storyboard, storyboard.cue(position), currentBudget);
-            if (picture == null)
+            if (picture == null && !background)
                 perf.report(
                         TvSeekPerf.Event.FAILURE,
                         "cue_image",
@@ -667,12 +1193,19 @@ final class TvSeekFramePreview {
             return picture;
         }
         try {
-            if (hls != null) return hls.frame(position, currentBudget, perf);
+            if (hls != null) return hls.frame(position, currentBudget, background ? null : perf);
             if (closed) return null;
+            // Primary path: pure-CPU FFmpeg 7.1 persistent demuxer + keyframe-only software
+            // decoder (4K/10-bit HEVC/H.264/AV1/VP9, MKV/MP4/TS, zero VPU contention).
+            if (TvFfmpegFrameExtractor.isAvailable() && !ffmpegDisabledForSession) {
+                Bitmap ffFrame = extractWithFfmpeg(position, currentBudget);
+                if (ffFrame != null) return ffFrame;
+                if (closed || currentBudget.cancelled()) return null;
+            }
             if (preferSoftwareDecoder) {
                 Bitmap swDirect = extractWithSoftwareFallback(position, currentBudget);
                 if (swDirect != null) return swDirect;
-                if (!closed && !currentBudget.cancelled()) {
+                if (!background && !closed && !currentBudget.cancelled()) {
                     perf.report(
                             TvSeekPerf.Event.FAILURE, "decoder_frame", position, 0, started, 0, 0);
                 }
@@ -736,22 +1269,29 @@ final class TvSeekFramePreview {
                     releaseWarmRetrieverOnWorker();
                     return swFrame;
                 }
-                perf.report(TvSeekPerf.Event.FAILURE, "decoder_frame", position, 0, started, 0, 0);
+                if (!background) {
+                    perf.report(
+                            TvSeekPerf.Event.FAILURE, "decoder_frame", position, 0, started, 0, 0);
+                }
             }
             return result;
         } catch (Exception | OutOfMemoryError unreadable) {
-            releaseWarmRetrieverOnWorker();
-            if (!closed && !currentBudget.cancelled()) {
-                transientFailure = TvSeekPerf.isTransient(unreadable);
+            if (!currentBudget.cancelled() || warmFfmpeg == null || !warmFfmpeg.isOpen()) {
+                releaseWarmRetrieverOnWorker();
             }
-            perf.report(
-                    TvSeekPerf.Event.FAILURE,
-                    TvSeekPerf.failure(unreadable),
-                    position,
-                    0,
-                    started,
-                    0,
-                    0);
+            if (!background) {
+                if (!closed && !currentBudget.cancelled()) {
+                    transientFailure = TvSeekPerf.isTransient(unreadable);
+                }
+                perf.report(
+                        TvSeekPerf.Event.FAILURE,
+                        TvSeekPerf.failure(unreadable),
+                        position,
+                        0,
+                        started,
+                        0,
+                        0);
+            }
             return null;
         }
     }
@@ -791,18 +1331,104 @@ final class TvSeekFramePreview {
         warmSource = remote;
     }
 
+    private void ensureWarmFfmpegSession(TvPreviewRangeFile.Budget callBudget) throws IOException {
+        if (warmFfmpeg != null && warmFfmpeg.isOpen()) {
+            if (warmFile != null) warmFile.resetFrameBudget();
+            ffmpegReady = true;
+            return;
+        }
+        if (warmFfmpeg != null) {
+            warmFfmpeg.close();
+            warmFfmpeg = null;
+            ffmpegReady = false;
+        }
+        TvFfmpegFrameExtractor.CancelledCheck cancelCheck =
+                () -> closed || (callBudget != null && callBudget.cancelled());
+        TvFfmpegFrameExtractor.Session opened;
+        if (network) {
+            ensureWarmNetworkSource();
+            warmFile.setActiveCallBudget(callBudget);
+            try {
+                opened =
+                        TvFfmpegFrameExtractor.openRangeFile(
+                                warmFile,
+                                TvFfmpegFrameExtractor.DEFAULT_MAX_W,
+                                TvFfmpegFrameExtractor.DEFAULT_MAX_H,
+                                cancelCheck);
+            } finally {
+                warmFile.setActiveCallBudget(null);
+            }
+        } else {
+            opened =
+                    TvFfmpegFrameExtractor.openLocalFile(
+                            app,
+                            address,
+                            TvFfmpegFrameExtractor.DEFAULT_MAX_W,
+                            TvFfmpegFrameExtractor.DEFAULT_MAX_H,
+                            cancelCheck);
+        }
+        if (closed) {
+            if (opened != null) opened.close();
+            return;
+        }
+        if (opened != null) {
+            warmFfmpeg = opened;
+            ffmpegReady = true;
+        }
+    }
+
+    private Bitmap extractWithFfmpeg(int position, TvPreviewRangeFile.Budget currentBudget)
+            throws IOException {
+        if (closed || currentBudget.cancelled()) return null;
+        ensureWarmFfmpegSession(currentBudget);
+        if (warmFfmpeg == null || !warmFfmpeg.isOpen()) {
+            // Native FFmpeg could not open this stream (e.g., unsupported container/codec);
+            // disable for this episode and fall through to Android software extractor.
+            if (!closed && !currentBudget.cancelled()) {
+                ffmpegDisabledForSession = true;
+            }
+            return null;
+        }
+        TvFfmpegFrameExtractor.CancelledCheck cancelCheck =
+                () -> closed || currentBudget.cancelled();
+        if (warmFile != null) {
+            warmFile.resetFrameBudget();
+            warmFile.setActiveCallBudget(currentBudget);
+        }
+        try {
+            return warmFfmpeg.decodeAt(position * 1000L, cancelCheck);
+        } catch (IOException fatalSeekErr) {
+            if (warmFfmpeg != null) {
+                warmFfmpeg.close();
+                warmFfmpeg = null;
+                ffmpegReady = false;
+            }
+            if (closed || currentBudget.cancelled()) return null;
+            throw fatalSeekErr;
+        } finally {
+            if (warmFile != null) {
+                warmFile.setActiveCallBudget(null);
+            }
+        }
+    }
+
     private Bitmap extractWithSoftwareFallback(
             int position, TvPreviewRangeFile.Budget currentBudget) {
         try {
             if (closed || currentBudget.cancelled()) return null;
             if (network) {
                 ensureWarmNetworkSource();
-                return TvSoftwareFrameExtractor.decodeFromDataSource(
-                        warmSource,
-                        position * 1000L,
-                        256,
-                        144,
-                        () -> closed || currentBudget.cancelled());
+                warmFile.setActiveCallBudget(currentBudget);
+                try {
+                    return TvSoftwareFrameExtractor.decodeFromDataSource(
+                            warmSource,
+                            position * 1000L,
+                            256,
+                            144,
+                            () -> closed || currentBudget.cancelled());
+                } finally {
+                    warmFile.setActiveCallBudget(null);
+                }
             }
             return TvSoftwareFrameExtractor.decodeFromLocalFile(
                     app,
@@ -856,7 +1482,7 @@ final class TvSeekFramePreview {
                             long now = SystemClock.uptimeMillis();
                             if (commit.expired(now)) return;
                             super.dispatchDraw(canvas);
-                            if (shown >= 0 && commit.drew(now)) {
+                            if (shown >= 0 && shown == wanted && commit.drew(now)) {
                                 perf.report(
                                         TvSeekPerf.Event.COMMIT_DRAW,
                                         "drawn",
@@ -886,10 +1512,19 @@ final class TvSeekFramePreview {
             panel.setGravity(Gravity.CENTER_HORIZONTAL);
             panel.setImportantForAccessibility(
                     View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(0xEE12151C);
-            background.setCornerRadius(Math.max(4, width / 20));
-            panel.setBackground(background);
+            float cornerRadius = Math.max(8, width / 16f);
+            if (context instanceof MainActivity && ((MainActivity) context).isTvDevice()) {
+                MainActivity host = (MainActivity) context;
+                panel.setBackground(
+                        TvGlassTier.createLiquidPanel(
+                                host, cornerRadius, TvGlassTier.currentTier(host)));
+            } else {
+                GradientDrawable background = new GradientDrawable();
+                background.setColor(0xD8141923);
+                background.setCornerRadius(cornerRadius);
+                background.setStroke(Math.max(1, (int) (width / 120f)), 0x58FFFFFF);
+                panel.setBackground(background);
+            }
             panel.setClipToOutline(true);
             imageFrame = new FrameLayout(context);
             imageFrame.setBackgroundColor(0xFF151922);
@@ -929,7 +1564,10 @@ final class TvSeekFramePreview {
                 imageFrame.setVisibility(View.GONE);
             } else {
                 imageFrame.setVisibility(View.VISIBLE);
-                if (loadingHint != null) loadingHint.setVisibility(View.VISIBLE);
+                if (loadingHint != null) {
+                    boolean hasPicture = image != null && image.getDrawable() != null;
+                    loadingHint.setVisibility(hasPicture ? View.GONE : View.VISIBLE);
+                }
             }
         }
         anchor.showPicture(panel);
@@ -941,9 +1579,13 @@ final class TvSeekFramePreview {
         if (loadingHint != null) loadingHint.setVisibility(View.GONE);
         if (changed) {
             image.setImageBitmap(frame);
+        }
+        if (key == wanted) {
             caption.setText(
                     (storyboard == null ? "约 " : "")
                             + PlaybackController.formatTime(sampleTime(key)));
+        } else {
+            caption.setText(PlaybackController.formatTime(target));
         }
         shown = key;
         String placement = anchor.showPicture(panel);
@@ -977,7 +1619,7 @@ final class TvSeekFramePreview {
         gesture++;
         ui.removeCallbacks(dispatch);
         if (budget != null) {
-            if (budget.sharedPages != null) sessionPages = budget.sharedPages;
+            if (!closed && budget.sharedPages != null) sessionPages = budget.sharedPages;
             budget.cancel();
         }
         budget = null;
@@ -986,11 +1628,16 @@ final class TvSeekFramePreview {
         remoteGesture = null;
         nextRead = 0;
         hide();
+        if (!closed && isExtractorWarm() && bgConsecutiveFailures < 3) {
+            scheduleBackgroundPreSample(900L);
+        }
     }
 
     void close() {
         if (closed) return;
         closed = true;
+        ui.removeCallbacks(deferredWarmup);
+        cancelBackgroundPreSample();
         sessionPages = null;
         TvPreviewRangeFile.Budget wb = warmBudget;
         if (wb != null) wb.cancel();

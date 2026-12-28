@@ -7,6 +7,7 @@ import 'package:flutter/material.dart'
         Colors,
         Divider,
         IconButton,
+        Icons,
         InkWell,
         Material,
         MaterialType,
@@ -107,13 +108,15 @@ class DesktopScrubPreviewCapsule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveReduce = reduceTransparency ||
+    final win = isWindowsDesktopUi;
+    final effectiveReduce = win ||
+        reduceTransparency ||
         IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         MediaQuery.highContrastOf(context);
-    final bgColor = effectiveReduce || isWindowsDesktopUi
-        ? const Color(0xEB16161C)
-        : const Color(0xCC16161C);
+    final bgColor = win
+        ? const Color(0xF51A1B1F)
+        : (effectiveReduce ? const Color(0xEB16161C) : const Color(0xCC16161C));
     final arrow = direction >= 0 ? '⏩' : '⏪';
     final speedPart =
         isHoldPreview ? ' · ${speedSecPerSec.round()}s/s' : '';
@@ -123,17 +126,26 @@ class DesktopScrubPreviewCapsule extends StatelessWidget {
         key: const Key('desktop-scrub-preview-capsule'),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(18),
+          gradient: win
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xF025221F), Color(0xF6181614)],
+                )
+              : null,
+          color: win ? null : bgColor,
+          borderRadius: BorderRadius.circular(win ? 12 : 18),
           border: Border.all(
-            color: Colors.white.withValues(alpha: effectiveReduce ? 0.45 : 0.22),
-            width: 0.85,
+            color: win
+                ? const Color(0x2CFFF5E6)
+                : Colors.white.withValues(alpha: effectiveReduce ? 0.45 : 0.22),
+            width: win ? 1.0 : 0.85,
           ),
           boxShadow: const [
             BoxShadow(
-              color: Color(0x52000000),
-              blurRadius: 18,
-              offset: Offset(0, 6),
+              color: Color(0x5A000000),
+              blurRadius: 20,
+              offset: Offset(0, 7),
             ),
           ],
         ),
@@ -272,6 +284,7 @@ class DesktopPlayerHud extends StatefulWidget {
   final VoidCallback onToggleMore;
   final VoidCallback? onCloseMore;
   final VoidCallback onToggleExpand;
+  final VoidCallback? onPictureInPicture;
   final ValueChanged<double>? onBottomControlsHeightChanged;
 
   const DesktopPlayerHud({
@@ -330,6 +343,7 @@ class DesktopPlayerHud extends StatefulWidget {
     required this.onToggleMore,
     this.onCloseMore,
     required this.onToggleExpand,
+    this.onPictureInPicture,
     this.onBottomControlsHeightChanged,
   });
 
@@ -541,18 +555,24 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
       bool highlighted = false,
       Key? key,
     }) {
+      final win = isWindowsDesktopUi;
       return TextButton.icon(
         key: key,
         onPressed: action,
         style: TextButton.styleFrom(
           foregroundColor:
-              highlighted ? AppleColors.systemCyan : const Color(0xEEFFFFFF),
+              highlighted ? (win ? const Color(0xFFF2CD93) : AppleColors.systemCyan) : const Color(0xEEFFFFFF),
           backgroundColor: highlighted
-              ? Colors.white.withValues(alpha: 0.12)
+              ? (win
+                  ? const Color(0xFF392F22)
+                  : Colors.white.withValues(alpha: 0.12))
               : Colors.transparent,
           overlayColor: Colors.white.withValues(alpha: 0.12),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           minimumSize: const Size(0, 36),
+          side: win && highlighted
+              ? const BorderSide(color: Color(0x66E2BD82), width: 1)
+              : null,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
@@ -584,7 +604,7 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
             icon,
             size: 18,
             color: highlighted
-                ? AppleColors.systemCyan
+                ? (isWindowsDesktopUi ? const Color(0xFFF2CD93) : AppleColors.systemCyan)
                 : const Color(0xEEFFFFFF),
           ),
         ),
@@ -767,6 +787,13 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               ],
                               Row(
                         children: [
+                          if (isWindowsDesktopUi && width >= 680)
+                            iconAction(
+                              key: const Key('windows-player-toggle-play'),
+                              icon: widget.playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+                              tooltip: widget.playing ? '暂停 (Space)' : '播放 (Space)',
+                              onPressed: widget.onPlayPause,
+                            ),
                           if (widget.hasPrevEpisode &&
                               widget.onPrevEpisode != null)
                             iconAction(
@@ -781,6 +808,9 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               tooltip: widget.isLive ? '下一源 (N)' : '下一集 (N)',
                               onPressed: widget.onNextEpisode!,
                             ),
+                          if (isWindowsDesktopUi && width >= 760)
+                            Container(width: 1, height: 14, margin: const EdgeInsets.symmetric(horizontal: 8),
+                              color: const Color(0x40FFF7EB)),
                           buildVolumeControl(),
                           const Spacer(),
                           if (visibility.showSpeed)
@@ -790,7 +820,28 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               widget.onSpeedTap,
                               highlighted: widget.normalSpeed != 1.0,
                             ),
-                          if (visibility.showDanmu)
+                          if (visibility.showDanmu && widget.onDanmuSettingsTap != null) ...[
+                            iconAction(
+                              key: const Key('desktop-danmu-toggle-button'),
+                              tooltip: widget.danmuEnabled ? '关闭弹幕' : '开启弹幕',
+                              icon: widget.danmuEnabled
+                                  ? CupertinoIcons.chat_bubble_text_fill
+                                  : CupertinoIcons.chat_bubble_text,
+                              onPressed: widget.onDanmuToggle!,
+                              highlighted: widget.danmuEnabled,
+                            ),
+                            iconAction(
+                              key: const Key('desktop-danmu-settings-button'),
+                              tooltip: '弹幕设置 · 手动匹配与滚动速度',
+                              icon: CupertinoIcons.slider_horizontal_3,
+                              onPressed: () {
+                                if (_activeQuickMenu != null) {
+                                  setState(() => _activeQuickMenu = null);
+                                }
+                                widget.onDanmuSettingsTap!();
+                              },
+                            ),
+                          ] else if (visibility.showDanmu)
                             barButton(
                               widget.danmuEnabled ? '弹幕开' : '弹幕',
                               widget.danmuEnabled
@@ -885,6 +936,13 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                             key: const Key('desktop-more-button'),
                           ),
                           const SizedBox(width: 2),
+                          if (widget.onPictureInPicture != null)
+                            iconAction(
+                              key: const Key('windows-pip-toggle'),
+                              icon: Icons.picture_in_picture_alt_rounded,
+                              tooltip: '画中画 (Ctrl+P)',
+                              onPressed: widget.onPictureInPicture!,
+                            ),
                           iconAction(
                             key: const Key('player-fullscreen-toggle'),
                             icon: widget.isFullscreen
@@ -1081,13 +1139,41 @@ class DesktopPlayerMorePopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final win = isWindowsDesktopUi;
+    final radius = win ? 14.0 : 16.0;
+    final Widget innerContent = Material(
+      type: MaterialType.transparency,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < sections.length; i++) ...[
+              if (i > 0)
+                Divider(
+                  height: 14,
+                  indent: 14,
+                  endIndent: 14,
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              sections[i],
+            ],
+          ],
+        ),
+      ),
+    );
     return Container(
       key: const Key('desktop-more-menu-popover'),
       width: 312,
       decoration: BoxDecoration(
-        color: const Color(0xF2141821),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        color: win ? null : const Color(0xF2141821),
+        borderRadius: BorderRadius.circular(radius),
+        border: win
+            ? null
+            : Border.all(
+                color: Colors.white.withValues(alpha: 0.14),
+              ),
         boxShadow: const [
           BoxShadow(
             color: Color(0x7A000000),
@@ -1097,29 +1183,21 @@ class DesktopPlayerMorePopover extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: Material(
-          type: MaterialType.transparency,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < sections.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 14,
-                      indent: 14,
-                      endIndent: 14,
-                      color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(radius),
+        child: win
+            ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFC24211E), Color(0xFC171513)],
                     ),
-                  sections[i],
-                ],
-              ],
-            ),
-          ),
-        ),
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: const Color(0x2EFFF5E6)),
+                  ),
+                  child: innerContent,
+              )
+            : innerContent,
       ),
     );
   }
@@ -1154,7 +1232,7 @@ class DesktopMoreMenuRow extends StatelessWidget {
             Icon(
               icon,
               size: 16,
-              color: active ? AppleColors.systemCyan : const Color(0xCCFFFFFF),
+              color: active ? (isWindowsDesktopUi ? const Color(0xFFF2CD93) : AppleColors.systemCyan) : const Color(0xCCFFFFFF),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -1163,7 +1241,7 @@ class DesktopMoreMenuRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: active ? AppleColors.systemCyan : Colors.white,
+                  color: active ? (isWindowsDesktopUi ? const Color(0xFFF2CD93) : AppleColors.systemCyan) : Colors.white,
                   fontSize: 13,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                 ),
@@ -1247,7 +1325,7 @@ class DesktopVideoQualitySection extends StatelessWidget {
                 style: TextStyle(
                   color: currentPreset == WindowsQualityPreset.ecoCompat
                       ? const Color(0x88FFFFFF)
-                      : AppleColors.systemCyan,
+                      : (isWindowsDesktopUi ? const Color(0xFFF2CD93) : AppleColors.systemCyan),
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
                 ),
@@ -1268,10 +1346,10 @@ class DesktopVideoQualitySection extends StatelessWidget {
                       key: Key(
                         'desktop-quality-preset-${WindowsQualityPreset.values[i].id}',
                       ),
-                      label: WindowsQualityPreset.values[i].shortLabelZh,
+                      label: WindowsVideoQualityController.locked(WindowsQualityPreset.values[i]) ? '旗舰 · 未解锁' : WindowsQualityPreset.values[i].shortLabelZh,
                       selected:
                           currentPreset == WindowsQualityPreset.values[i],
-                      onTap: () => onSelected(WindowsQualityPreset.values[i]),
+                      onTap: WindowsVideoQualityController.locked(WindowsQualityPreset.values[i]) ? null : () => onSelected(WindowsQualityPreset.values[i]),
                     ),
                   ),
                 ),
@@ -1336,7 +1414,7 @@ class DesktopAudioLoudnessSection extends StatelessWidget {
                 style: TextStyle(
                   color: currentPreset == AudioLoudnessPreset.off
                       ? const Color(0x88FFFFFF)
-                      : AppleColors.systemCyan,
+                      : (isWindowsDesktopUi ? const Color(0xFFF2CD93) : AppleColors.systemCyan),
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
                 ),
@@ -1386,7 +1464,7 @@ class DesktopAudioLoudnessSection extends StatelessWidget {
 class _DesktopSegmentPill extends StatelessWidget {
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   const _DesktopSegmentPill({
     super.key,
@@ -1397,8 +1475,9 @@ class _DesktopSegmentPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = isWindowsDesktopUi ? 10.0 : 8.0;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(radius),
       onTap: onTap,
       child: Container(
         height: 34,
@@ -1406,13 +1485,17 @@ class _DesktopSegmentPill extends StatelessWidget {
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: selected
-              ? const Color(0xFF2D4364)
-              : Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(8),
+              ? (isWindowsDesktopUi ? const Color(0xFF3B3022) : const Color(0xFF2D4364))
+              : (isWindowsDesktopUi
+                  ? const Color(0xFF26221E)
+                  : Colors.white.withValues(alpha: 0.06)),
+          borderRadius: BorderRadius.circular(radius),
           border: Border.all(
             color: selected
-                ? const Color(0xFF4C9AFF)
-                : Colors.white.withValues(alpha: 0.08),
+                ? (isWindowsDesktopUi ? const Color(0x99E2BD82) : const Color(0xFF4C9AFF))
+                : (isWindowsDesktopUi
+                    ? const Color(0x22FFF7EB)
+                    : Colors.white.withValues(alpha: 0.08)),
           ),
         ),
         child: FittedBox(
@@ -1420,7 +1503,7 @@ class _DesktopSegmentPill extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              color: selected ? Colors.white : const Color(0xCCFFFFFF),
+              color: onTap==null ? const Color(0x91FFFFFF) : selected && isWindowsDesktopUi ? const Color(0xFFF4D59F) : selected ? Colors.white : const Color(0xCCFFFFFF),
               fontSize: 12,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             ),

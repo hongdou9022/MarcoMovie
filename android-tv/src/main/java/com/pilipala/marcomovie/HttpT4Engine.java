@@ -77,6 +77,11 @@ public final class HttpT4Engine implements SourceEngine {
         return call("play", id, "flag", flag);
     }
 
+    @Override
+    public boolean supportsCustomAction() {
+        return false;
+    }
+
     public boolean requiresExternalRuntime() {
         return false;
     }

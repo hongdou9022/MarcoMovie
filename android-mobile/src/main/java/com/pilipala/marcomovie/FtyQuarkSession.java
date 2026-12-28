@@ -35,6 +35,7 @@ final class FtyQuarkSession {
     private static final int MAX_DEX_FILES = 8;
     private static final WeakHashMap<Object, RestoredAccount> RESTORED = new WeakHashMap<>();
     private static final WeakHashMap<Class<?>, Binding> BINDINGS = new WeakHashMap<>();
+    private static final Binding NO_BINDING = new Binding("", "", "", "");
 
     private FtyQuarkSession() {}
 
@@ -51,7 +52,8 @@ final class FtyQuarkSession {
             File jar,
             String sha,
             String refreshedWebCookie) {
-        if (!site.api.toLowerCase(java.util.Locale.ROOT).endsWith("guard")) return;
+        if (site == null || site.api == null || !site.api.regionMatches(true, 0, "csp_", 0, 4))
+            return;
         // The credential grant is per imported source. Never infer consent from the adapter name.
         MainActivity activity = MainActivity.activeActivity;
         if (activity == null || activity.privateMode) return;
@@ -85,6 +87,7 @@ final class FtyQuarkSession {
             synchronized (BINDINGS) {
                 binding = BINDINGS.get(cloud);
             }
+            if (binding == NO_BINDING) return;
             if (binding == null) {
                 File contract =
                         loader == spider.getClass().getClassLoader()
@@ -94,6 +97,9 @@ final class FtyQuarkSession {
                 if (binding == null && loader != spider.getClass().getClassLoader())
                     binding = packagedBinding(jar);
                 if (binding == null) {
+                    synchronized (BINDINGS) {
+                        BINDINGS.put(cloud, NO_BINDING);
+                    }
                     AppLog.i(
                             "CloudPlayback",
                             "FTY Quark layout unavailable; plugin="

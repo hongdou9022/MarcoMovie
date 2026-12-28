@@ -677,12 +677,14 @@ public enum WorkAggregationService {
     private final class WorkBucket {
         var identity: WorkIdentity
         let firstSeenIndex: Int
+        let isBrowsableFolder: Bool
         var sources: [WorkSourceRef] = []
         var seenSourceIds = Set<String>()
 
-        init(identity: WorkIdentity, firstSeenIndex: Int) {
+        init(identity: WorkIdentity, firstSeenIndex: Int, isBrowsableFolder: Bool = false) {
             self.identity = identity
             self.firstSeenIndex = firstSeenIndex
+            self.isBrowsableFolder = isBrowsableFolder
         }
     }
 
@@ -733,8 +735,25 @@ public enum WorkAggregationService {
         }
 
         var buckets: [WorkBucket] = []
+        var seenFolderKeys = Set<String>()
         for entry in ordered {
-            let compatible = buckets.filter { isSameWorkIdentity($0.identity, entry.identity) }
+            if entry.ref.video.isBrowsableFolderItem {
+                // Keep each netdisk/media search folder distinct per site+folderId so e.g.
+                // `搜索|全盘`'s `夸克 (300)` and `搜索|盘搜`'s `夸克 (300)` stay independently browsable.
+                let folderKey = "folder|\(entry.ref.siteIdentityKey)|\(entry.ref.video.id)"
+                if seenFolderKeys.insert(folderKey).inserted {
+                    let bucket = WorkBucket(
+                        identity: entry.identity,
+                        firstSeenIndex: entry.index,
+                        isBrowsableFolder: true
+                    )
+                    bucket.seenSourceIds.insert(entry.ref.id)
+                    bucket.sources.append(entry.ref)
+                    buckets.append(bucket)
+                }
+                continue
+            }
+            let compatible = buckets.filter { !$0.isBrowsableFolder && isSameWorkIdentity($0.identity, entry.identity) }
             var target: WorkBucket?
             if compatible.count == 1 {
                 target = compatible[0]
@@ -783,7 +802,9 @@ public enum WorkAggregationService {
             var bestRemarksScore = -1
             var bestDouban: Double?
             var bestRt: Int?
-            var bestDisplayTitle = bucket.identity.displayTitle
+            var bestDisplayTitle = bucket.isBrowsableFolder
+                ? primary.video.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                : bucket.identity.displayTitle
 
             for ref in sortedSources {
                 let v = ref.video
@@ -817,13 +838,15 @@ public enum WorkAggregationService {
                 if let rts = v.rtScore, (bestRt == nil || rts > bestRt!) {
                     bestRt = rts
                 }
-                let clean = cleanDisplayTitle(v.title)
-                if !clean.isEmpty
-                    && (bestDisplayTitle.isEmpty
-                        || (clean.count < bestDisplayTitle.count
-                            && extractIdentity(from: v).normalizedTitleKey == bucket.identity.normalizedTitleKey))
-                {
-                    bestDisplayTitle = clean
+                if !bucket.isBrowsableFolder {
+                    let clean = cleanDisplayTitle(v.title)
+                    if !clean.isEmpty
+                        && (bestDisplayTitle.isEmpty
+                            || (clean.count < bestDisplayTitle.count
+                                && extractIdentity(from: v).normalizedTitleKey == bucket.identity.normalizedTitleKey))
+                    {
+                        bestDisplayTitle = clean
+                    }
                 }
             }
             if bestPoster.isEmpty {
@@ -833,8 +856,11 @@ public enum WorkAggregationService {
                 bestDisplayTitle = primary.video.title.trimmingCharacters(in: .whitespacesAndNewlines)
             }
 
+            let groupId = bucket.isBrowsableFolder
+                ? "folder|\(primary.siteIdentityKey)|\(primary.video.id)"
+                : bucket.identity.identityKey
             let group = AggregatedWorkGroup(
-                id: bucket.identity.identityKey,
+                id: groupId,
                 identity: bucket.identity,
                 displayTitle: bestDisplayTitle,
                 poster: bestPoster,

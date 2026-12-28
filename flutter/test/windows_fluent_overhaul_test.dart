@@ -576,8 +576,15 @@ void main() {
           closeTo(WindowsFluentNavRail.compactWidth, 1.0),
         );
 
-        // 2. Zero enabled BackdropFilter across the entire shell!
-        for (final bf in tester.widgetList<BackdropFilter>(find.byType(BackdropFilter))) {
+        // 2. Zero BackdropFilter on scrolling stage content (floating ceramic
+        // nav rail capsules use restrained matte frost outside the stage).
+        final stageFinder = find.byKey(const ValueKey('windows-fluent-stage'));
+        for (final bf in tester.widgetList<BackdropFilter>(
+          find.descendant(
+            of: stageFinder,
+            matching: find.byType(BackdropFilter),
+          ),
+        )) {
           expect(bf.enabled, isFalse);
         }
 
@@ -936,6 +943,7 @@ void main() {
 
         // Switch Home catalog view: poster -> landscape -> list -> poster
         await tester.ensureVisible(find.byKey(const ValueKey('win-cat-view-home-landscape')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('win-cat-view-home-landscape')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('windows-catalog-view-landscape')), findsOneWidget);
@@ -1310,9 +1318,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Seamless alpha mask replaces hard bottom seam (0 BackdropFilter!)
+        // Seamless alpha mask replaces hard bottom seam (0 BackdropFilter on Hero stage!)
         expect(find.byKey(const ValueKey('windows-hero-seamless-mask')), findsOneWidget);
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('windows-home-hero-row')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
 
         // Open Settings -> 蜘蛛扩展与网关
         await tester.tap(find.byKey(const ValueKey('win-nav-settings')));

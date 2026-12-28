@@ -432,6 +432,24 @@ final class PlayerChrome {
                 (!isLiveStream && !cleanTitle.isEmpty())
                         ? ImmersivePoster.peekResolvedLogoUrl(a, artworkSiteKey, video)
                         : "";
+        if (!isLiveStream
+                && cachedLogo.isEmpty()
+                && primaryTarget != null
+                && primaryTarget.isShowingClearLogo()
+                && displayTitle.equals(primaryTarget.getTitleText())) {
+            return;
+        }
+        AppLog.i(
+                "PlayerLogo",
+                "bind title="
+                        + cleanTitle
+                        + " year="
+                        + cleanYear
+                        + " cached="
+                        + !cachedLogo.isEmpty()
+                        + " bmpHot="
+                        + (!cachedLogo.isEmpty()
+                                && TvClearLogoResolver.peekCachedLogoBitmap(cachedLogo) != null));
         if (primaryTarget != null) {
             primaryTarget.setTitleContent(displayTitle, "", cleanYear, cachedLogo);
         }
@@ -451,6 +469,17 @@ final class PlayerChrome {
                                     && video.lines.get(0) != null
                                     && video.lines.get(0).episodes != null
                                     && video.lines.get(0).episodes.size() > 1);
+            final java.util.List<String> playbackAltTitles = new java.util.ArrayList<>();
+            if (itemSnap != null) {
+                playbackAltTitles.addAll(ImmersivePoster.collectArtworkAltTitles(itemSnap, null));
+            }
+            String epTitleHint =
+                    episode != null
+                            ? TvTitleNormalizer.extractTitleHintFromEpisodeName(episode.name)
+                            : "";
+            if (!epTitleHint.isEmpty() && !playbackAltTitles.contains(epTitleHint)) {
+                playbackAltTitles.add(epTitleHint);
+            }
             TvClearLogoResolver.LOGO_POOL.execute(
                     () -> {
                         String resolved = "";
@@ -462,10 +491,21 @@ final class PlayerChrome {
                                             itemSnap,
                                             cleanTitle,
                                             cleanYear,
-                                            likelySeries);
+                                            likelySeries,
+                                            playbackAltTitles);
                         } catch (Throwable ignored) {
                         }
+                        AppLog.i(
+                                "PlayerLogo",
+                                "async title="
+                                        + cleanTitle
+                                        + " year="
+                                        + cleanYear
+                                        + " resolved="
+                                        + (resolved != null && !resolved.isEmpty()));
                         if (resolved == null || resolved.isEmpty()) return;
+                        ImmersivePoster.mergeResolvedLogoIntoBundle(
+                                cleanTitle, cleanYear, resolved);
                         final String finalLogo = resolved;
                         a.ui.post(
                                 () -> {
@@ -2686,6 +2726,56 @@ final class PlayerChrome {
         setLoadingStatus("正在切换剧集…", loadingSub);
         overlayState.resetForEpisodeSwitch();
         mirrorOverlayFields();
+        update();
+    }
+
+    /**
+     * Lightweight header/chrome synchronization for 0ms in-place Media3 gapless transitions:
+     * updates title, episode badge, and artwork cleanly without flashing loading status, without
+     * mutating {@code preserveSleepTimerForInPlaceSwitch}, and without resetting transient state
+     * already owned by {@link PlaybackControls#onInPlaceEpisodeTransition}.
+     */
+    void switchEpisodeSeamless(Cms.Episode episode, Cms.Line line) {
+        cancelEpisodeHoldSwitch();
+        a.seekGestureSerial++;
+        hideLightSeekCapsuleNow();
+        resetLoadingSpeedSession();
+        if (startSpecBanner != null) startSpecBanner.resetEpisode();
+        if (mobileSpecBadgeRow != null) {
+            mobileSpecBadgeRow.removeAllViews();
+            mobileSpecBadgeRow.setVisibility(View.GONE);
+        }
+        if (a.touchPlayerGesture != null) {
+            a.touchPlayerGesture.onEpisodeSwitch();
+        }
+        String lineName = line == null || line.name == null ? "" : line.name;
+        String epName = episode == null || episode.name == null ? "" : episode.name;
+        String siteName = activeSiteName();
+        lastVideoWidth = 0;
+        lastVideoHeight = 0;
+        lastBadgeSignature = "";
+        if (style1ResolutionSubline != null) {
+            style1ResolutionSubline.setText("");
+            style1ResolutionSubline.setVisibility(View.GONE);
+        }
+        episodeLabel.setText(epName + (lineName.isEmpty() ? "" : "  ·  " + lineName));
+        if (a.isTvDevice() && !modernTv && titleView != null) {
+            titleView.setText(
+                    formatStyle1HeaderTitle(
+                            chromeVideo != null ? chromeVideo.title : "",
+                            epName,
+                            siteName,
+                            lineName));
+        }
+        if (cardTitleView != null) {
+            cardTitleView.setText(formatCardTitle(chromeVideo, episode));
+        }
+        bindPlaybackArtisticTitle(chromeVideo, episode);
+        if (a.isTvDevice() && badgeRow != null) {
+            renderBadgePills(buildHudBadgeLabels(null, 0, 0, lineName, epName, isLiveStream));
+        }
+        quietStartup = false;
+        setLoading(false);
         update();
     }
 

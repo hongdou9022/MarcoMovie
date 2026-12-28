@@ -447,6 +447,22 @@ final class NetdiskStore {
         return "";
     }
 
+    // Capture storage identity only after validating the actual credential. Media proxy reads
+    // can check revocation on every packet without repeatedly invoking Android Keystore.
+    static CloudMediaProxy.AccessGuard credentialGuard(
+            KeyValueStore store, String drive, String grant) {
+        String key = normalizeDriveKey(drive);
+        if (store == null || key.isEmpty() || grant == null || grant.isEmpty()) return () -> false;
+        long epoch = SecureStorage.keyEpoch();
+        String encrypted = store.getString(KEY_CRED_ENC_PREFIX + key, "");
+        String plain = store.getString(KEY_CRED_PREFIX + key, "");
+        if (!grant.equals(getCredential(store, key))) return () -> false;
+        return () ->
+                epoch == SecureStorage.keyEpoch()
+                        && encrypted.equals(store.getString(KEY_CRED_ENC_PREFIX + key, ""))
+                        && plain.equals(store.getString(KEY_CRED_PREFIX + key, ""));
+    }
+
     static boolean isLoggedIn(Context context, String driveKey) {
         return isLoggedIn(storeFor(context), driveKey);
     }
@@ -708,8 +724,7 @@ final class NetdiskStore {
         final String deviceId;
         final long expiresAtMs;
 
-        UcTvCredential(
-                String refreshToken, String accessToken, String deviceId, long expiresAtMs) {
+        UcTvCredential(String refreshToken, String accessToken, String deviceId, long expiresAtMs) {
             this.refreshToken = refreshToken == null ? "" : refreshToken.trim();
             this.accessToken = accessToken == null ? "" : accessToken.trim();
             this.deviceId = deviceId == null ? "" : deviceId.trim();
@@ -837,11 +852,14 @@ final class NetdiskStore {
             return true;
         }
         UcTvCredential prev = getUcTvCredential(store);
-        UcTvCredential parsed =
-                parseUcTvCredential(raw, prev != null ? prev.deviceId : "");
+        UcTvCredential parsed = parseUcTvCredential(raw, prev != null ? prev.deviceId : "");
         if (parsed == null || !parsed.isValid()) return false;
         return setUcTvCredential(
-                store, parsed.refreshToken, parsed.accessToken, parsed.deviceId, parsed.expiresAtMs);
+                store,
+                parsed.refreshToken,
+                parsed.accessToken,
+                parsed.deviceId,
+                parsed.expiresAtMs);
     }
 
     static boolean setUcTvCredential(

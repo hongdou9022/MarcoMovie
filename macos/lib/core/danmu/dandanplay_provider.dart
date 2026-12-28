@@ -30,8 +30,8 @@ class DandanplayProvider implements DanmuProvider {
   static const String defaultServerUrls = '';
   static const int maxServers = 8;
   static const int defaultMaxConcurrency = 4;
-  static const Duration connectTimeout = Duration(milliseconds: 5000);
-  static const Duration readTimeout = Duration(milliseconds: 8000);
+  static const Duration connectTimeout = Duration(milliseconds: 8000);
+  static const Duration readTimeout = Duration(milliseconds: 18000);
   static const int defaultMinRequestIntervalMs = 200;
   static const int defaultRetryAfterMs = 2000;
   static const int windowDurationMs = 30000;
@@ -251,6 +251,76 @@ class DandanplayProvider implements DanmuProvider {
   /// positively confirms the full `(work, season, episode)` identity while
   /// another candidate omits season info (e.g. `S02E10` vs unseasoned `第10集`),
   /// the unique fully-confirmed candidate wins cleanly.
+  static String _extractPlatformTag(String animeTitle) {
+    final m = RegExp(
+      r'\bfrom\s+([A-Za-z0-9_.\-]+)\s*$',
+      caseSensitive: false,
+    ).firstMatch(animeTitle.trim());
+    return (m?.group(1) ?? '').trim().toLowerCase();
+  }
+
+  static int _platformPriorityRank(String platform) {
+    switch (platform) {
+      case 'tencent':
+      case 'qq':
+      case 'bilibili':
+      case 'bili':
+      case 'youku':
+      case 'iqiyi':
+      case 'mgtv':
+      case 'mango':
+        return 0;
+      case 'renren':
+      case 'hanju':
+        return 1;
+      case '360':
+      case 'baidu':
+        return 2;
+      default:
+        return platform.isEmpty ? 1 : 2;
+    }
+  }
+
+  static bool _isSameEpisodePlatformMirror(
+    DanmuCandidate a,
+    DanmuCandidate b,
+    DanmuMatchQuery query,
+  ) {
+    final platA = _extractPlatformTag(a.animeTitle);
+    final platB = _extractPlatformTag(b.animeTitle);
+    if (platA.isEmpty || platB.isEmpty || platA == platB) {
+      return false;
+    }
+    final coreA = SeriesScraper.normalizeWorkCoreTitle(a.animeTitle);
+    final coreB = SeriesScraper.normalizeWorkCoreTitle(b.animeTitle);
+    if (coreA.isEmpty || coreB.isEmpty || coreA != coreB) {
+      return false;
+    }
+    final sA = _extractCandidateSeason(a.animeTitle, a.episodeTitle);
+    final sB = _extractCandidateSeason(b.animeTitle, b.episodeTitle);
+    if (sA != null && sB != null && sA != sB) {
+      return false;
+    }
+    if ((sA != null && sA > 1 && sB == null) ||
+        (sB != null && sB > 1 && sA == null)) {
+      return false;
+    }
+    if (query.episodeIndex > 0) {
+      final epA = SeriesScraper.scrapeEpisodeName(
+        a.episodeTitle,
+        seriesTitle: a.animeTitle,
+      ).resolvedEpisodeNumber;
+      final epB = SeriesScraper.scrapeEpisodeName(
+        b.episodeTitle,
+        seriesTitle: b.animeTitle,
+      ).resolvedEpisodeNumber;
+      if (epA == null || epB == null || epA != epB || epA != query.episodeIndex) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static DanmuCandidate? selectUniqueAutoBindCandidate(
     List<DanmuCandidate> candidates, {
     required DanmuMatchQuery query,
@@ -285,6 +355,9 @@ class DandanplayProvider implements DanmuProvider {
       if (confDiff != 0 && (b.confidence - a.confidence).abs() >= 0.001) {
         return confDiff;
       }
+      final pDiff = _platformPriorityRank(_extractPlatformTag(a.animeTitle))
+          .compareTo(_platformPriorityRank(_extractPlatformTag(b.animeTitle)));
+      if (pDiff != 0) return pDiff;
       final oDiff = originRank(a.sourceOrigin).compareTo(originRank(b.sourceOrigin));
       if (oDiff != 0) return oDiff;
       return a.boundEpisodeId.compareTo(b.boundEpisodeId);
@@ -303,8 +376,12 @@ class DandanplayProvider implements DanmuProvider {
         continue;
       }
       // Multiple distinct episodes from the SAME origin tied near top score:
-      // refuse to guess based on server response ordering.
+      // allow ONLY when they are platform mirrors (`from tencent` vs `from 360`)
+      // of the exact same work, compatible season, and exact same episode.
       if (other.sourceOrigin == best.sourceOrigin) {
+        if (_isSameEpisodePlatformMirror(best, other, query)) {
+          continue;
+        }
         return null;
       }
       // Conflicting explicit seasons across top candidates (e.g. S01 vs S02):
@@ -1022,49 +1099,73 @@ class DandanplayProvider implements DanmuProvider {
         !SeriesScraper.isMotionComicText(cleanTitle)) {
       cleanTitle = '$cleanTitle 动态漫画';
     }
-    final sb = StringBuffer('$origin/api/v2/search/episodes?anime=')
-      ..write(percentEncode(cleanTitle));
-    if (query.episodeIndex > 0) {
-      sb.write('&episode=${query.episodeIndex}');
-    }
-    final body = await _executeHttp(
-      originKey: origin,
-      uri: Uri.parse(sb.toString()),
-      method: 'GET',
-      cancelToken: cancelToken,
-    );
-    final decoded = jsonDecode(body);
-    if (decoded is! Map<String, dynamic>) return const <DanmuCandidate>[];
-    final animes = decoded['animes'];
-    if (animes is! List) return const <DanmuCandidate>[];
-    final out = <DanmuCandidate>[];
-    for (final anime in animes) {
-      if (anime is! Map) continue;
-      final animeId = _stringifyId(anime['animeId']);
-      final animeTitle = anime['animeTitle']?.toString() ?? '';
-      final episodes = anime['episodes'];
-      if (episodes is! List) continue;
-      for (final ep in episodes) {
-        if (ep is! Map) continue;
-        final epId = _stringifyId(ep['episodeId']);
-        if (epId.isEmpty) continue;
-        final epTitle = ep['episodeTitle']?.toString() ?? '';
-        final conf = _scoreCandidate(
-          query,
-          animeTitle: animeTitle,
-          episodeTitle: epTitle,
-          baseConfidence: 0.68,
-        );
-        out.add(
-          DanmuCandidate(
-            sourceOrigin: origin,
-            animeId: animeId,
-            animeTitle: animeTitle,
-            boundEpisodeId: encodeBoundEpisodeId(origin, epId),
-            episodeTitle: epTitle,
-            confidence: conf,
+
+    final strippedBase = cleanTitle
+        .replaceAll(
+          RegExp(
+            r'[\s·\-—:：]*(?:最终季|第\s*[0-9一二三四五六七八九十百零〇]+\s*[季部]|(?:The\s+)?Final\s+Season|Season[\s._\-]*0*\d{1,2}|[Ss]0*\d{1,2})\s*$',
+            caseSensitive: false,
           ),
-        );
+          '',
+        )
+        .trim();
+    final queriesToTry = <String>[
+      cleanTitle,
+      if (strippedBase.isNotEmpty && strippedBase != cleanTitle) strippedBase,
+    ];
+
+    final out = <DanmuCandidate>[];
+    final seenBound = <String>{};
+
+    for (final searchName in queriesToTry) {
+      final sb = StringBuffer('$origin/api/v2/search/episodes?anime=')
+        ..write(percentEncode(searchName));
+      if (query.episodeIndex > 0) {
+        sb.write('&episode=${query.episodeIndex}');
+      }
+      final body = await _executeHttp(
+        originKey: origin,
+        uri: Uri.parse(sb.toString()),
+        method: 'GET',
+        cancelToken: cancelToken,
+      );
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) continue;
+      final animes = decoded['animes'];
+      if (animes is! List || animes.isEmpty) continue;
+      for (final anime in animes) {
+        if (anime is! Map) continue;
+        final animeId = _stringifyId(anime['animeId']);
+        final animeTitle = anime['animeTitle']?.toString() ?? '';
+        final episodes = anime['episodes'];
+        if (episodes is! List) continue;
+        for (final ep in episodes) {
+          if (ep is! Map) continue;
+          final epId = _stringifyId(ep['episodeId']);
+          if (epId.isEmpty) continue;
+          final epTitle = ep['episodeTitle']?.toString() ?? '';
+          final boundId = encodeBoundEpisodeId(origin, epId);
+          if (!seenBound.add(boundId)) continue;
+          final conf = _scoreCandidate(
+            query,
+            animeTitle: animeTitle,
+            episodeTitle: epTitle,
+            baseConfidence: 0.68,
+          );
+          out.add(
+            DanmuCandidate(
+              sourceOrigin: origin,
+              animeId: animeId,
+              animeTitle: animeTitle,
+              boundEpisodeId: boundId,
+              episodeTitle: epTitle,
+              confidence: conf,
+            ),
+          );
+        }
+      }
+      if (out.any((c) => c.confidence >= autoBindMinConfidence)) {
+        break;
       }
     }
     out.sort((a, b) => b.confidence.compareTo(a.confidence));
@@ -1832,7 +1933,17 @@ class DandanplayProvider implements DanmuProvider {
         final sPad = query.seasonNumber! < 10
             ? '0${query.seasonNumber}'
             : '${query.seasonNumber}';
-        return '$t S${sPad}E$padded';
+        final baseNoSeason = t
+            .replaceAll(
+              RegExp(
+                r'[\s·\-—:：]*(?:第\s*[0-9一二三四五六七八九十百零〇]+\s*[季部]|Season[\s._\-]*0*\d{1,2}|[Ss]0*\d{1,2})\s*$',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+        final effectiveBase = baseNoSeason.isNotEmpty ? baseNoSeason : t;
+        return '$effectiveBase S${sPad}E$padded';
       }
       return '$t E$padded';
     }

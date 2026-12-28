@@ -40,6 +40,7 @@ public final class TvNativeCheckService extends Service {
         pool.allowCoreThreadTimeOut(true);
         return pool;
     }
+
     private final Messenger inbox =
             new Messenger(
                     new Handler(
@@ -251,8 +252,7 @@ public final class TvNativeCheckService extends Service {
                                 if (!TvNativeSearchPage.canRun(
                                         until, android.os.SystemClock.elapsedRealtime()))
                                     return null;
-                                long remainingMs =
-                                        until - android.os.SystemClock.elapsedRealtime();
+                                long remainingMs = until - android.os.SystemClock.elapsedRealtime();
                                 RequestScope scope = new RequestScope();
                                 String raw =
                                         scope.call(

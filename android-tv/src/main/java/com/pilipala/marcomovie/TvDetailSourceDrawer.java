@@ -141,7 +141,7 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
         }
         if (siteName.length() > 10) siteName = siteName.substring(0, 10);
         if (lineName.length() > 10) lineName = lineName.substring(0, 10);
-        StringBuilder sb = new StringBuilder("⇄ ");
+        StringBuilder sb = new StringBuilder();
         sb.append(siteName);
         if (!lineName.isEmpty() && !lineName.equalsIgnoreCase(siteName)) {
             sb.append(" · ").append(lineName);
@@ -149,7 +149,6 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
         if (matchedSourceCount > 1) {
             sb.append(" (").append(matchedSourceCount).append("源)");
         }
-        sb.append(" ▾");
         return sb.toString();
     }
 
@@ -218,7 +217,8 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
         View spacer = new View(a);
         header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
-        closeBtn = makePillButton(a, "✕ 关闭", "drawer-close", false, this::dismiss);
+        closeBtn = makePillButton(a, "关闭", "drawer-close", false, this::dismiss);
+        TvUiIcon.attach(a, closeBtn, TvUiIcon.Kind.CLOSE, 11, 5);
         header.addView(closeBtn, new LinearLayout.LayoutParams(-2, a.dp(34)));
         root.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
@@ -244,6 +244,9 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
 
         LinearLayout leftHeader = a.row();
         leftHeader.setGravity(Gravity.CENTER_VERTICAL);
+        leftHeader.setClipChildren(false);
+        leftHeader.setClipToPadding(false);
+        leftHeader.setPadding(a.dp(2), a.dp(4), a.dp(4), a.dp(4));
         TextView leftTitle = a.text("片源列表 (" + displayCandidates.size() + ")", 13f, 0xc8ebebf5);
         leftTitle.setTypeface(null, Typeface.BOLD);
         leftTitle.setSingleLine(true);
@@ -252,41 +255,70 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
         warehouseBtn =
                 makePillButton(
                         a,
-                        "⌂ " + truncate(this.warehouseLabel, 8) + " ▾",
+                        truncate(this.warehouseLabel, 8),
                         "drawer-warehouse-switch",
                         false,
                         () -> {
                             dismiss();
                             if (callback != null) callback.onWarehouseSwitch();
                         });
+        TvUiIcon.attach(
+                a, warehouseBtn, TvUiIcon.Kind.WAREHOUSE, TvUiIcon.Kind.CHEVRON_DOWN, 11, 5);
         leftHeader.addView(warehouseBtn, new LinearLayout.LayoutParams(-2, a.dp(32)));
         leftPane.addView(leftHeader, new LinearLayout.LayoutParams(-1, -2));
 
+        final FrameLayout leftViewport =
+                new FrameLayout(a) {
+                    @Override
+                    protected void dispatchDraw(android.graphics.Canvas c) {
+                        int save = c.save();
+                        c.clipRect(0, 0, getWidth(), getHeight());
+                        super.dispatchDraw(c);
+                        c.restoreToCount(save);
+                    }
+                };
+        leftViewport.setTag("scroll-viewport-clip");
+        leftViewport.setClipChildren(true);
+        leftViewport.setClipToPadding(true);
+        GradientDrawable leftWellBg = new GradientDrawable();
+        leftWellBg.setColor(0x26060911);
+        leftWellBg.setCornerRadius(a.dp(14));
+        leftWellBg.setStroke(Math.max(1, a.dp(0.8f)), 0x1effffff);
+        leftViewport.setBackground(leftWellBg);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            leftViewport.setClipToOutline(true);
+        }
+
         ScrollView leftScroll = new ScrollView(a);
         leftScroll.setVerticalScrollBarEnabled(false);
-        leftScroll.setClipChildren(false);
-        leftScroll.setClipToPadding(false);
+        leftScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        leftScroll.setVerticalFadingEdgeEnabled(true);
+        leftScroll.setFadingEdgeLength(a.dp(16));
+        leftScroll.setClipChildren(true);
+        leftScroll.setClipToPadding(true);
         sourceListCol = a.vertical();
         sourceListCol.setClipChildren(false);
         sourceListCol.setClipToPadding(false);
-        sourceListCol.setPadding(a.dp(2), a.dp(8), a.dp(4), a.dp(8));
+        sourceListCol.setPadding(a.dp(7), a.dp(7), a.dp(7), a.dp(7));
         leftScroll.addView(sourceListCol, new FrameLayout.LayoutParams(-1, -2));
+        leftViewport.addView(leftScroll, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout.LayoutParams leftScrollLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        leftScrollLp.topMargin = a.dp(4);
-        leftPane.addView(leftScroll, leftScrollLp);
+        leftScrollLp.topMargin = a.dp(8);
+        leftPane.addView(leftViewport, leftScrollLp);
 
         allSearchBtn =
                 makePillButton(
                         a,
-                        "🔍 全源聚合搜索更多片源…",
+                        "全源聚合搜索更多片源…",
                         "drawer-all-source-search",
                         false,
                         () -> {
                             dismiss();
                             if (callback != null) callback.onAllSourceSearch();
                         });
+        TvUiIcon.attach(a, allSearchBtn, TvUiIcon.Kind.SEARCH, 13, 6);
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(-1, a.dp(38));
-        searchLp.topMargin = a.dp(8);
+        searchLp.topMargin = a.dp(10);
         leftPane.addView(allSearchBtn, searchLp);
 
         // Vertical hairline divider
@@ -305,6 +337,9 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
 
         LinearLayout rightHeader = a.row();
         rightHeader.setGravity(Gravity.CENTER_VERTICAL);
+        rightHeader.setClipChildren(false);
+        rightHeader.setClipToPadding(false);
+        rightHeader.setPadding(a.dp(2), a.dp(4), a.dp(4), a.dp(4));
         rightTitleView = a.text("播放线路", 13.5f, 0xfff5f5f7);
         rightTitleView.setTypeface(null, Typeface.BOLD);
         rightTitleView.setSingleLine(true);
@@ -316,18 +351,44 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
         rightHeader.addView(menuHint, new LinearLayout.LayoutParams(-2, -2));
         rightPane.addView(rightHeader, new LinearLayout.LayoutParams(-1, -2));
 
+        final FrameLayout rightViewport =
+                new FrameLayout(a) {
+                    @Override
+                    protected void dispatchDraw(android.graphics.Canvas c) {
+                        int save = c.save();
+                        c.clipRect(0, 0, getWidth(), getHeight());
+                        super.dispatchDraw(c);
+                        c.restoreToCount(save);
+                    }
+                };
+        rightViewport.setTag("scroll-viewport-clip");
+        rightViewport.setClipChildren(true);
+        rightViewport.setClipToPadding(true);
+        GradientDrawable rightWellBg = new GradientDrawable();
+        rightWellBg.setColor(0x1f060911);
+        rightWellBg.setCornerRadius(a.dp(14));
+        rightWellBg.setStroke(Math.max(1, a.dp(0.8f)), 0x1affffff);
+        rightViewport.setBackground(rightWellBg);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            rightViewport.setClipToOutline(true);
+        }
+
         ScrollView rightScroll = new ScrollView(a);
         rightScroll.setVerticalScrollBarEnabled(false);
-        rightScroll.setClipChildren(false);
-        rightScroll.setClipToPadding(false);
+        rightScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        rightScroll.setVerticalFadingEdgeEnabled(true);
+        rightScroll.setFadingEdgeLength(a.dp(16));
+        rightScroll.setClipChildren(true);
+        rightScroll.setClipToPadding(true);
         lineListCol = a.vertical();
         lineListCol.setClipChildren(false);
         lineListCol.setClipToPadding(false);
-        lineListCol.setPadding(a.dp(2), a.dp(8), a.dp(4), a.dp(8));
+        lineListCol.setPadding(a.dp(7), a.dp(7), a.dp(7), a.dp(7));
         rightScroll.addView(lineListCol, new FrameLayout.LayoutParams(-1, -2));
+        rightViewport.addView(rightScroll, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout.LayoutParams rightScrollLp = new LinearLayout.LayoutParams(-1, 0, 1f);
-        rightScrollLp.topMargin = a.dp(4);
-        rightPane.addView(rightScroll, rightScrollLp);
+        rightScrollLp.topMargin = a.dp(8);
+        rightPane.addView(rightViewport, rightScrollLp);
 
         renderSourceList();
         renderRightLines(0);
@@ -345,7 +406,7 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
             w.setLayout(panelW, panelH);
             w.setGravity(Gravity.CENTER);
             WindowManager.LayoutParams lp = w.getAttributes();
-            lp.dimAmount = 0.62f;
+            lp.dimAmount = 0.34f;
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setAttributes(lp);
         }
@@ -512,8 +573,9 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
             UiCompat.setDefaultFocusHighlightEnabled(loadCard, false);
             loadCard.setPadding(host.dp(16), host.dp(16), host.dp(16), host.dp(16));
 
-            TextView title = host.text("⚡ 确认切换到「" + siteName + "」并加载线路", 14.5f, 0xfff5f5f7);
+            TextView title = host.text("确认切换到「" + siteName + "」并加载线路", 14.5f, 0xfff5f5f7);
             title.setTypeface(null, Typeface.BOLD);
+            TvUiIcon.attach(host, title, TvUiIcon.Kind.BOLT, 14, 6);
             loadCard.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
             String sub = buildSourceSubtitle(cand);
@@ -567,21 +629,30 @@ final class TvDetailSourceDrawer extends TvRemoteDialog {
             top.setGravity(Gravity.CENTER_VERTICAL);
             String cleanName = TvSeriesScraper.cleanLineDisplayName(line.name);
             if (cleanName.isEmpty()) cleanName = "线路 " + (lineIdx + 1);
-            if (isPreferred) cleanName = "★ " + cleanName;
             TextView nameTv = host.text(cleanName, 14.5f, 0xfff5f5f7);
             nameTv.setTypeface(null, Typeface.BOLD);
             nameTv.setSingleLine(true);
             nameTv.setEllipsize(TextUtils.TruncateAt.END);
+            if (isPreferred) {
+                TvUiIcon.attach(host, nameTv, TvUiIcon.Kind.STAR, 13, 6);
+            }
             top.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
             TextView actionPill =
                     host.text(
-                            isActiveLine ? "✓ 使用中" : "确认切换 ›",
+                            isActiveLine ? "使用中" : "确认切换",
                             11f,
                             isActiveLine ? 0xff7cc4ff : 0xcce2eaf8);
             actionPill.setTypeface(null, Typeface.BOLD);
             actionPill.setSingleLine(true);
             actionPill.setPadding(host.dp(9), host.dp(3), host.dp(9), host.dp(3));
+            TvUiIcon.attach(
+                    host,
+                    actionPill,
+                    isActiveLine ? TvUiIcon.Kind.CHECK : null,
+                    isActiveLine ? null : TvUiIcon.Kind.CHEVRON_RIGHT,
+                    10,
+                    4);
             GradientDrawable apBg = new GradientDrawable();
             apBg.setColor(isActiveLine ? 0x320a84ff : 0x1effffff);
             apBg.setCornerRadius(host.dp(999));

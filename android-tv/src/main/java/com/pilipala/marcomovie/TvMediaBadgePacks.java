@@ -1279,7 +1279,7 @@ final class TvMediaBadgePacks {
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout grid = new LinearLayout(a);
         grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setPadding(a.dp(4), a.dp(14), a.dp(4), a.dp(6));
+        grid.setPadding(a.dp(6), a.dp(14), a.dp(6), a.dp(6));
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
         scroll.setClipChildren(false);

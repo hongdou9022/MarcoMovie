@@ -116,14 +116,19 @@ final class HotTitleCatalog {
                                         "https://m.douban.com/rexxar/api/v2/subject_collection/"
                                                 + col
                                                 + "/items?start=0&count=50";
-                                String body = httpGet(url, col.startsWith("movie_")
-                                        ? "https://m.douban.com/movie/" : "https://m.douban.com/tv/");
+                                String body =
+                                        httpGet(
+                                                url,
+                                                col.startsWith("movie_")
+                                                        ? "https://m.douban.com/movie/"
+                                                        : "https://m.douban.com/tv/");
                                 for (String t : parseDoubanCollectionJson(body)) {
                                     merged.add(t);
                                 }
                                 if (!merged.isEmpty() && memoryCache.isEmpty()) {
                                     // Display the first usable chart while the rest load.
-                                    memoryCache = Collections.unmodifiableList(new ArrayList<>(merged));
+                                    memoryCache =
+                                            Collections.unmodifiableList(new ArrayList<>(merged));
                                     applyToIndex(a, null);
                                 }
                                 if (merged.size() >= 320) break;
@@ -149,8 +154,9 @@ final class HotTitleCatalog {
     static List<String> rankedTitles(TvCuratedHome.Catalog home, List<String> cached) {
         Set<String> ranked = new LinkedHashSet<>();
         if (home != null) {
-            List<List<Cms.Video>> charts = java.util.Arrays.asList(
-                    home.hotDramas, home.hotMovies, home.hotAnime, home.hotVariety);
+            List<List<Cms.Video>> charts =
+                    java.util.Arrays.asList(
+                            home.hotDramas, home.hotMovies, home.hotAnime, home.hotVariety);
             for (int i = 0; i < 50; i++) {
                 if (i < cached.size()) ranked.add(cached.get(i));
                 for (List<Cms.Video> chart : charts) {
@@ -176,16 +182,21 @@ final class HotTitleCatalog {
                             }
                             PhoneticSearchIndex idx = a.phonetic;
                             if (idx == null || a.privateMode || a.isFinishing()) return;
-                            idx.learnHotTitles(rankedTitles(
-                                    home != null ? home : TvCuratedHome.peekOrSeed(), memoryCache));
+                            idx.learnHotTitles(
+                                    rankedTitles(
+                                            home != null ? home : TvCuratedHome.peekOrSeed(),
+                                            memoryCache));
                             // The warm-up often starts before Search exists. Notify the current
                             // screen, never the one which happened to initiate the download.
-                            a.ui.post(() -> {
-                                if (a.phonetic == idx && !a.privateMode && !a.isFinishing()
-                                        && a.searchScreen != null) {
-                                    a.searchScreen.onHotTitlesReady();
-                                }
-                            });
+                            a.ui.post(
+                                    () -> {
+                                        if (a.phonetic == idx
+                                                && !a.privateMode
+                                                && !a.isFinishing()
+                                                && a.searchScreen != null) {
+                                            a.searchScreen.onHotTitlesReady();
+                                        }
+                                    });
                         } catch (InterruptedException cancelled) {
                             Thread.currentThread().interrupt();
                         }

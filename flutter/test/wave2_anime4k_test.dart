@@ -61,6 +61,8 @@ class _Anime4kFakeState extends Fake implements PlayerState {
   @override
   bool get buffering => false;
   @override
+  Duration get buffer => Duration.zero;
+  @override
   Tracks get tracks => const Tracks();
   @override
   Track get track => const Track();

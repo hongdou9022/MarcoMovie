@@ -52,6 +52,7 @@ final class IntroSkipEvaluator {
     private int manualOutroRemainingSec;
     private boolean manualIntroApplied;
     private boolean manualOutroApplied;
+    private long preSkippedLeadingTargetMs;
     private List<TmdbService.TimeRange> communityIntros = Collections.emptyList();
     private List<TmdbService.TimeRange> communityCredits = Collections.emptyList();
     private final Set<Integer> appliedIntroIndices = new HashSet<>();
@@ -59,10 +60,11 @@ final class IntroSkipEvaluator {
 
     synchronized void resetForEpisode(long token, int manualIntroSec, int manualOutroRemainingSec) {
         this.episodeToken = token;
-        this.manualIntroSec = Math.max(0, manualIntroSec);
-        this.manualOutroRemainingSec = Math.max(0, manualOutroRemainingSec);
+        this.manualIntroSec = Math.min(1200, Math.max(0, manualIntroSec));
+        this.manualOutroRemainingSec = Math.min(1200, Math.max(0, manualOutroRemainingSec));
         this.manualIntroApplied = false;
         this.manualOutroApplied = false;
+        this.preSkippedLeadingTargetMs = 0L;
         this.communityIntros = Collections.emptyList();
         this.communityCredits = Collections.emptyList();
         this.appliedIntroIndices.clear();
@@ -78,6 +80,97 @@ final class IntroSkipEvaluator {
         this.manualIntroApplied = true;
     }
 
+    /**
+     * Marks any leading intro ({@code startMs <= 1500ms}) covered by {@code preSkippedTargetMs} as
+     * already applied so seamless pre-positioned episode transitions never double-seek or
+     * double-toast, while keeping cold-open intros and end credits armed.
+     */
+    synchronized void markLeadingIntroPreSkipped(long preSkippedTargetMs) {
+        if (preSkippedTargetMs <= 0L) return;
+        this.preSkippedLeadingTargetMs =
+                Math.max(this.preSkippedLeadingTargetMs, preSkippedTargetMs);
+        if (manualIntroSec > 0 && manualIntroSec * 1000L <= preSkippedTargetMs + 1000L) {
+            this.manualIntroApplied = true;
+        }
+        if (!communityIntros.isEmpty()) {
+            for (int i = 0; i < communityIntros.size(); i++) {
+                TmdbService.TimeRange r = communityIntros.get(i);
+                if (r != null
+                        && r.startMs >= 0L
+                        && r.startMs <= 1500L
+                        && r.endMs <= preSkippedTargetMs + 1000L) {
+                    appliedIntroIndices.add(i);
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves the effective playback end timestamp of the current episode by accounting for
+     * configured manual outro remaining seconds or end-reaching TheIntroDB credits intervals.
+     */
+    synchronized long resolveEffectiveEndMs(long durMs) {
+        if (durMs <= 0L) return 0L;
+        if (manualOutroRemainingSec > 0) {
+            long rem = manualOutroRemainingSec * 1000L;
+            if (durMs > rem + 5000L) {
+                return durMs - rem;
+            }
+        } else if (!communityCredits.isEmpty()) {
+            long earliest = durMs;
+            for (int i = 0; i < communityCredits.size(); i++) {
+                TmdbService.TimeRange r = communityCredits.get(i);
+                if (r == null || r.startMs <= 0L || r.startMs >= durMs) continue;
+                if (r.endMs >= 0L && r.endMs <= r.startMs) continue;
+                boolean reachesEnd = r.endMs < 0L || r.endMs >= durMs - 2000L;
+                if (reachesEnd && r.startMs < earliest) {
+                    earliest = r.startMs;
+                }
+            }
+            return earliest;
+        }
+        return durMs;
+    }
+
+    /**
+     * Pure-JVM target start position calculator for continuous seamless episode transitions:
+     * <ol>
+     *   <li>Saved mid-episode watch-history bookmark ({@code savedBookmarkResumeMs > 0}) always
+     *       wins.
+     *   <li>Manual per-series {@link Prefs#SKIP_INTRO} ({@code manualIntroSec > 0}) pre-positions
+     *       directly past the opening theme.
+     *   <li>Community TheIntroDB {@code intros[]} starting at {@code 0..1.5s} (no cold open)
+     *       pre-positions directly to {@code intro.endMs}; cold opens ({@code startMs > 1.5s})
+     *       start at {@code 0ms} so story scenes before the OP are preserved.
+     * </ol>
+     */
+    static int computeSeamlessNextStartMs(
+            int savedBookmarkResumeMs,
+            int manualIntroSec,
+            TmdbService.IntroTimestamps communityTimestamps) {
+        if (savedBookmarkResumeMs < 0) {
+            return 0;
+        }
+        if (savedBookmarkResumeMs > 0) {
+            return savedBookmarkResumeMs;
+        }
+        if (manualIntroSec > 0) {
+            return Math.min(1200, manualIntroSec) * 1000;
+        }
+        if (communityTimestamps != null && communityTimestamps.intros != null) {
+            for (int i = 0; i < communityTimestamps.intros.size(); i++) {
+                TmdbService.TimeRange r = communityTimestamps.intros.get(i);
+                if (r != null
+                        && r.startMs >= 0L
+                        && r.startMs <= 1500L
+                        && r.endMs > r.startMs + 1000L) {
+                    return (int) Math.min((long) Integer.MAX_VALUE, r.endMs);
+                }
+            }
+        }
+        return 0;
+    }
+
     /** Applies async community timestamps only if {@code token} matches the active episode. */
     synchronized boolean applyCommunityTimestamps(long token, TmdbService.IntroTimestamps ts) {
         if (token != episodeToken || ts == null) {
@@ -91,6 +184,9 @@ final class IntroSkipEvaluator {
                 ts.credits == null
                         ? Collections.<TmdbService.TimeRange>emptyList()
                         : new ArrayList<>(ts.credits);
+        if (this.preSkippedLeadingTargetMs > 0L) {
+            markLeadingIntroPreSkipped(this.preSkippedLeadingTargetMs);
+        }
         return true;
     }
 
@@ -111,7 +207,10 @@ final class IntroSkipEvaluator {
             for (int i = 0; i < communityIntros.size(); i++) {
                 if (appliedIntroIndices.contains(i)) continue;
                 TmdbService.TimeRange r = communityIntros.get(i);
-                if (r == null || r.endMs <= r.startMs || r.endMs >= durMs - 1000L) continue;
+                if (r == null
+                        || r.startMs < 0L
+                        || r.endMs <= r.startMs + 1000L
+                        || r.endMs >= durMs - 1000L) continue;
                 // Only skip once playback has entered [startMs, endMs), preserving cold opens.
                 if (posMs >= r.startMs && posMs < r.endMs - 500L) {
                     appliedIntroIndices.add(i);
@@ -139,6 +238,7 @@ final class IntroSkipEvaluator {
                 if (appliedCreditIndices.contains(i)) continue;
                 TmdbService.TimeRange r = communityCredits.get(i);
                 if (r == null || r.startMs <= 0L || r.startMs >= durMs) continue;
+                if (r.endMs >= 0L && r.endMs <= r.startMs) continue;
                 boolean withinRange =
                         r.endMs < 0L
                                 ? (posMs >= r.startMs)

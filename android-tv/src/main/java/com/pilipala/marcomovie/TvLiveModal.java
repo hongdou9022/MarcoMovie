@@ -51,8 +51,9 @@ final class TvLiveModal extends Dialog {
             if (slideFromRight) {
                 attributes.gravity = Gravity.TOP | Gravity.RIGHT;
                 attributes.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
-                attributes.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+                attributes.flags |=
+                        WindowManager.LayoutParams.FLAG_FULLSCREEN
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             } else {
                 attributes.gravity = Gravity.CENTER;
                 attributes.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
@@ -67,18 +68,21 @@ final class TvLiveModal extends Dialog {
             owner.activeDialog = this;
             owner.hideButtonTooltip(true);
         }
-        setOnDismissListener(dialog -> {
-            content.animate().cancel();
-            if (owner != null && owner.activeDialog == this) {
-                owner.activeDialog = null;
-                owner.dialogOpen = false;
-            }
-            Runnable next = continuation;
-            continuation = null;
-            TvDialogFocusCoordinator.onDismiss(a, this, token, next != null);
-            if (next != null && !a.isFinishing() && a.liveSession == session
-                    && (owner == null || a.playbackControls == owner)) next.run();
-        });
+        setOnDismissListener(
+                dialog -> {
+                    content.animate().cancel();
+                    if (owner != null && owner.activeDialog == this) {
+                        owner.activeDialog = null;
+                        owner.dialogOpen = false;
+                    }
+                    Runnable next = continuation;
+                    continuation = null;
+                    TvDialogFocusCoordinator.onDismiss(a, this, token, next != null);
+                    if (next != null
+                            && !a.isFinishing()
+                            && a.liveSession == session
+                            && (owner == null || a.playbackControls == owner)) next.run();
+                });
 
         boolean animate = !FocusMotion.isReducedMotion(a);
         if (animate) {
@@ -88,8 +92,12 @@ final class TvLiveModal extends Dialog {
         show();
         if (initialFocus != null) initialFocus.requestFocus();
         if (animate) {
-            content.animate().translationX(0f).alpha(1f).setDuration(TvLiveStyle.DRAWER_ENTER_MS)
-                    .setInterpolator(MotionTokens.createStandardInterpolator()).start();
+            content.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(TvLiveStyle.DRAWER_ENTER_MS)
+                    .setInterpolator(MotionTokens.createStandardInterpolator())
+                    .start();
         }
     }
 
@@ -102,8 +110,13 @@ final class TvLiveModal extends Dialog {
             dismiss();
             return;
         }
-        content.animate().translationX(content.getWidth()).alpha(0f).setDuration(TvLiveStyle.DRAWER_EXIT_MS)
-                .setInterpolator(MotionTokens.createAccelerateInterpolator()).withEndAction(this::dismiss).start();
+        content.animate()
+                .translationX(content.getWidth())
+                .alpha(0f)
+                .setDuration(TvLiveStyle.DRAWER_EXIT_MS)
+                .setInterpolator(MotionTokens.createAccelerateInterpolator())
+                .withEndAction(this::dismiss)
+                .start();
     }
 
     @Override
@@ -112,10 +125,14 @@ final class TvLiveModal extends Dialog {
         if (closing) return true;
         if (key == KeyEvent.KEYCODE_MENU || key == KeyEvent.KEYCODE_BACK) {
             if (!TvLiveInputPolicy.modalOwnsPress(presentedAt, event.getDownTime())) return true;
-            boolean back = key == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP
-                    && !event.isCanceled();
-            boolean menu = key == KeyEvent.KEYCODE_MENU
-                    && MainActivity.isMenuShortPress(event.getAction(), event.isCanceled(), event.getFlags());
+            boolean back =
+                    key == KeyEvent.KEYCODE_BACK
+                            && event.getAction() == KeyEvent.ACTION_UP
+                            && !event.isCanceled();
+            boolean menu =
+                    key == KeyEvent.KEYCODE_MENU
+                            && MainActivity.isMenuShortPress(
+                                    event.getAction(), event.isCanceled(), event.getFlags());
             if (back || menu) {
                 finish(onBack);
             }

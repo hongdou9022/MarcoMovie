@@ -65,7 +65,7 @@ public static void start(android.content.Context c,String a,String b,String d)th
                     ROOT / 'shared/java/com/pilipala/source/Json.java',
                     ROOT / 'shared/java/com/pilipala/source/Warehouse.java',
                     ROOT / 'shared/java/com/pilipala/catpaw/CatPawHost.java',
-                    *(SRC / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'CspEngine.java',
+                    *(SRC / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'PluginBootGuard.java', 'CspEngine.java',
                                                'GuardEngine.java', 'DrpyEngine.java', 'MediaOptions.java', 'ProxyAddress.java',
                                                'Prefs.java', 'AppLog.java')),
                     ROOT / 'android-mobile/tests/GuardChecks.java'], check=True)

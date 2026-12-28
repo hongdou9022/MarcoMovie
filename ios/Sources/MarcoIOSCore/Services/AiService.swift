@@ -843,8 +843,18 @@ public final class AiService: @unchecked Sendable {
         let config = storage.aiConfig()
         let instances = storage.aiProviderInstances()
         let activeId = config.activeProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !activeId.isEmpty, let matched = instances.first(where: { $0.id == activeId }) {
-            return matched
+        if !activeId.isEmpty, let matchedEnabled = instances.first(where: { $0.id == activeId && $0.isEnabled }) {
+            return matchedEnabled
+        }
+        if let firstEnabled = instances.first(where: \.isEnabled) {
+            if !activeId.isEmpty || (config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            {
+                return firstEnabled
+            }
+        }
+        if !activeId.isEmpty, let matchedDisabled = instances.first(where: { $0.id == activeId }) {
+            return matchedDisabled
         }
         if let first = instances.first,
            config.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -866,6 +876,29 @@ public final class AiService: @unchecked Sendable {
             fastModel: config.fastModel,
             appendV1Suffix: true
         )
+    }
+
+    /// Returns enabled AI provider instances ordered with the designated active primary card first,
+    /// followed by all remaining enabled instances in the user's exact custom-sorted card order.
+    public func orderedCandidateInstances() -> [AiProviderInstance] {
+        let instances = storage.aiProviderInstances()
+        guard !instances.isEmpty else {
+            return [activeProviderInstance()]
+        }
+        let enabled = instances.filter(\.isEnabled)
+        guard !enabled.isEmpty else {
+            return []
+        }
+        let activeId = storage.aiConfig().activeProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
+        var ordered: [AiProviderInstance] = []
+        ordered.reserveCapacity(enabled.count)
+        if !activeId.isEmpty, let primary = enabled.first(where: { $0.id == activeId }) {
+            ordered.append(primary)
+        }
+        for inst in enabled where !ordered.contains(where: { $0.id == inst.id }) {
+            ordered.append(inst)
+        }
+        return ordered
     }
 
     public func hasUsableCredentials(for instance: AiProviderInstance? = nil) -> Bool {
@@ -959,12 +992,82 @@ public final class AiService: @unchecked Sendable {
         return forbiddenUrlRegex.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
     }
 
+    /// Strips `<think>...</think>` / `<reasoning>...</reasoning>` reasoning traces and Markdown code fences
+    /// emitted by thinking models (DeepSeek-R1, Qwen3-Thinking, Gemini/Claude Thinking) before parsing text or JSON.
+    public static func stripReasoningAndCodeFences(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        var cleaned = raw
+        for pattern in [
+            #"<think\b[^>]*>[\s\S]*?</think>"#,
+            #"<reasoning\b[^>]*>[\s\S]*?</reasoning>"#,
+        ] {
+            if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                cleaned = re.stringByReplacingMatches(
+                    in: cleaned,
+                    range: NSRange(cleaned.startIndex..., in: cleaned),
+                    withTemplate: ""
+                )
+            }
+        }
+        // If an unclosed `<think>` tag remains (e.g. truncated reasoning prefix before final answer), drop the tag marker
+        if let unclosedIdx = cleaned.range(of: "</think>", options: .caseInsensitive) {
+            cleaned = String(cleaned[unclosedIdx.upperBound...])
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Unwrap ```json ... ``` or ``` ... ``` fences if present
+        if cleaned.hasPrefix("```") {
+            if let firstNewline = cleaned.firstIndex(of: "\n") {
+                cleaned = String(cleaned[cleaned.index(after: firstNewline)...])
+            } else {
+                cleaned = String(cleaned.dropFirst(3))
+            }
+            if let closingFence = cleaned.range(of: "```", options: .backwards) {
+                cleaned = String(cleaned[..<closingFence.lowerBound])
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cleaned
+    }
+
     public static func extractJsonObjectSlice(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = trimmed.firstIndex(of: "{"),
-              let end = trimmed.lastIndex(of: "}"),
-              start < end
-        else { return nil }
+        let trimmed = stripReasoningAndCodeFences(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{") else { return nil }
+
+        // First try balanced brace scan respecting JSON string literals so trailing prose with `}` cannot corrupt slicing.
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var idx = start
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    depth += 1
+                } else if ch == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        let candidate = String(trimmed[start...idx])
+                        if (try? JSONSerialization.jsonObject(with: Data(candidate.utf8))) != nil {
+                            return candidate
+                        }
+                    }
+                }
+            }
+            idx = trimmed.index(after: idx)
+        }
+
+        guard let end = trimmed.lastIndex(of: "}"), start < end else { return nil }
         return String(trimmed[start...end])
     }
 
@@ -1023,16 +1126,43 @@ public final class AiService: @unchecked Sendable {
             throw MarcoError.unsupported("AI 助手尚未启用")
         }
 
-        let instance = activeProviderInstance()
-        return try await executeCompletion(
-            instance: instance,
-            systemPrompt: systemPrompt,
-            userPrompt: userPrompt,
-            preferFastModel: preferFastModel,
-            timeoutSeconds: config.timeoutSeconds,
-            isPrivateSpace: isPrivateSpace,
-            recordUsage: true
-        )
+        let candidates = orderedCandidateInstances()
+        guard let primary = candidates.first else {
+            throw MarcoError.unsupported("所有 AI 服务账号均已停用，请至少启用一张账号卡片")
+        }
+
+        var primaryError: Error?
+        for (idx, candidate) in candidates.enumerated() {
+            if idx > 0 {
+                // Only fail over to secondary cards that actually have usable credentials and a model configured
+                let hasModel = !candidate.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !candidate.fastModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                guard hasModel && hasUsableCredentials(for: candidate) else {
+                    continue
+                }
+            }
+            do {
+                return try await executeCompletion(
+                    instance: candidate,
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt,
+                    preferFastModel: preferFastModel,
+                    timeoutSeconds: config.timeoutSeconds,
+                    isPrivateSpace: isPrivateSpace,
+                    recordUsage: true
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if primaryError == nil {
+                    primaryError = error
+                }
+                if idx == candidates.count - 1 {
+                    throw primaryError ?? error
+                }
+            }
+        }
+        throw primaryError ?? MarcoError.networkFailure("未能从已启用的 AI 服务账号获取响应（\(primary.name)）")
     }
 
     public func fetchModels(
@@ -2888,10 +3018,8 @@ public enum SubtitleDocumentCodec {
     }
 
     private static func stripLeadingBom(_ text: String) -> String {
-        if text.hasPrefix("\u{FEFF}") {
-            return String(text.dropFirst())
-        }
-        return text
+        let stripped = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        return MarcoModuleManager.shared.applySubtitleCjkAndTimelineEnhancement(stripped)
     }
 
     private static func scoreDecodedSubtitleCandidate(_ text: String, kind: CandidateCharsetKind) -> Int {
@@ -3320,7 +3448,7 @@ public final class AiSubtitleRefinementService: @unchecked Sendable {
         mode: AiSubtitleRefinementMode,
         style: AiSubtitleDisplayStyle,
         videoDurationMs: Int64 = 0,
-        batchSize: Int = 24,
+        batchSize: Int = 16,
         priorityPositionMs: Int64 = 0,
         isPrivateSpace: Bool = false,
         onBatchProgress: (@Sendable (Int, Int, [SubtitleCueItem]) -> Void)? = nil
@@ -3398,7 +3526,7 @@ public final class AiSubtitleRefinementService: @unchecked Sendable {
             let completion = try await aiService.complete(
                 systemPrompt: sysPrompt,
                 userPrompt: userPrompt,
-                preferFastModel: false,
+                preferFastModel: stepIdx == 0,
                 isPrivateSpace: isPrivateSpace
             )
             let translatedMap = Self.parseBatchRefinementJson(completion.text)
@@ -3458,7 +3586,11 @@ public final class AiSubtitleRefinementService: @unchecked Sendable {
                 preferFastModel: true,
                 isPrivateSpace: isPrivateSpace
             )
-            let clean = completion.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            var clean = AiService.stripReasoningAndCodeFences(completion.text)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.count >= 2 && clean.hasPrefix("\"") && clean.hasSuffix("\"") {
+                clean = String(clean.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             guard !clean.isEmpty, !AiService.containsForbiddenUrl(clean) else {
                 return rawLines
             }
@@ -3489,34 +3621,59 @@ public final class AiSubtitleRefinementService: @unchecked Sendable {
         return synthetic.renderedText(style: style).components(separatedBy: "\n")
     }
 
-    private static func parseBatchRefinementJson(_ raw: String) -> [Int: String] {
+    public static func parseBatchRefinementJson(_ raw: String) -> [Int: String] {
         var result: [Int: String] = [:]
-        if let slice = AiService.extractJsonObjectSlice(raw),
-           let obj = (try? JSONSerialization.jsonObject(with: Data(slice.utf8))) as? [String: Any],
-           let items = obj["items"] as? [[String: Any]]
+        let stripped = AiService.stripReasoningAndCodeFences(raw)
+
+        func parseIndex(_ val: Any?) -> Int? {
+            if let num = val as? NSNumber { return num.intValue }
+            if let str = val as? String {
+                return Int(str.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            return nil
+        }
+
+        func extractEntry(_ item: [String: Any]) {
+            let idx = parseIndex(item["i"] ?? item["index"] ?? item["id"])
+            let rawText = (item["t"] as? String)
+                ?? (item["text"] as? String)
+                ?? (item["translation"] as? String)
+                ?? (item["zh"] as? String)
+            if let idx = idx,
+               let text = rawText?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty
+            {
+                result[idx] = text
+            }
+        }
+
+        if let slice = AiService.extractJsonObjectSlice(stripped),
+           let obj = (try? JSONSerialization.jsonObject(with: Data(slice.utf8))) as? [String: Any]
         {
-            for item in items {
-                if let idx = (item["i"] as? NSNumber)?.intValue,
-                   let text = (item["t"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            if let items = (obj["items"] as? [[String: Any]])
+                ?? (obj["translations"] as? [[String: Any]])
+                ?? (obj["data"] as? [[String: Any]])
+            {
+                for item in items { extractEntry(item) }
+                if !result.isEmpty { return result }
+            }
+            // Fallback: direct `{"0": "精译文本", "1": "精译文本2"}` object map
+            for (k, v) in obj {
+                if let idx = Int(k.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   let text = (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !text.isEmpty
                 {
                     result[idx] = text
                 }
             }
-            return result
+            if !result.isEmpty { return result }
         }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         if let s = trimmed.firstIndex(of: "["), let e = trimmed.lastIndex(of: "]"), s < e,
            let items = (try? JSONSerialization.jsonObject(with: Data(String(trimmed[s...e]).utf8))) as? [[String: Any]]
         {
-            for item in items {
-                if let idx = (item["i"] as? NSNumber)?.intValue,
-                   let text = (item["t"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !text.isEmpty
-                {
-                    result[idx] = text
-                }
-            }
+            for item in items { extractEntry(item) }
         }
         return result
     }

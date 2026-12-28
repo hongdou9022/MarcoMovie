@@ -15,10 +15,11 @@ public final class Proxy {
     }
 
     public static String getUrl() {
-        return "http://127.0.0.1:" + port + "/proxy";
+        String base = getHostUrl();
+        return base.isEmpty() ? "" : base + "/proxy";
     }
 
     public static String getHostUrl() {
-        return "http://127.0.0.1:" + port;
+        return com.pilipala.marcomovie.lite.LiteLocalProxy.authorizedBase();
     }
 }

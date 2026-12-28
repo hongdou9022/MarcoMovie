@@ -3947,20 +3947,43 @@ public final class CloudShareClient: @unchecked Sendable {
         }
     }
 
+    private static func firstQueryValue(in items: [URLQueryItem], keys: Set<String>) -> String {
+        for item in items {
+            if keys.contains(item.name.lowercased()), let val = item.value {
+                let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return ""
+    }
+
+    private static func lastShareCodePathSegment(in path: String, excludeSingleT: Bool = false) -> String {
+        for sub in path.split(separator: "/").reversed() {
+            let seg = String(sub)
+            if seg.isEmpty { continue }
+            let lower = seg.lowercased()
+            if lower == "share" || lower == "s" { continue }
+            if excludeSingleT && lower == "t" { continue }
+            return seg
+        }
+        return ""
+    }
+
     private func parseBaiduDescriptor(_ rawUrl: String) throws -> BaiduDescriptor {
         if let comps = URLComponents(string: rawUrl),
            comps.scheme?.lowercased() == "mmcloud" || comps.scheme?.lowercased() == "mmwogg",
            comps.host?.lowercased() == "baidu"
         {
             let q = comps.queryItems ?? []
-            let innerShare = q.first(where: { ["share", "url", "link"].contains($0.name.lowercased()) })?.value ?? ""
-            let fid = q.first(where: { $0.name.lowercased() == "fid" || $0.name.lowercased() == "fs_id" })?.value ?? ""
-            let shareId = q.first(where: { ["shareid", "share_id"].contains($0.name.lowercased()) })?.value ?? ""
-            let uk = q.first(where: { $0.name.lowercased() == "uk" })?.value ?? ""
-            let sekey = q.first(where: { $0.name.lowercased() == "sekey" })?.value ?? ""
-            let fileName = q.first(where: { ["name", "filename", "file_name"].contains($0.name.lowercased()) })?.value ?? ""
-            let filePath = q.first(where: { $0.name.lowercased() == "path" })?.value ?? ""
-            let fileSize = q.first(where: { $0.name.lowercased() == "size" })?.value.flatMap { Int64($0) } ?? 0
+            let innerShare = Self.firstQueryValue(in: q, keys: ["share", "url", "link"])
+            let fid = Self.firstQueryValue(in: q, keys: ["fid", "fs_id"])
+            let shareId = Self.firstQueryValue(in: q, keys: ["shareid", "share_id"])
+            let uk = Self.firstQueryValue(in: q, keys: ["uk"])
+            let sekey = Self.firstQueryValue(in: q, keys: ["sekey"])
+            let fileName = Self.firstQueryValue(in: q, keys: ["name", "filename", "file_name"])
+            let filePath = Self.firstQueryValue(in: q, keys: ["path"])
+            let sizeRaw = Self.firstQueryValue(in: q, keys: ["size"])
+            let fileSize = Int64(sizeRaw) ?? 0
             let outerPwd = Self.extractQueryPasscode(from: q, allowCodeKey: true)
             if !innerShare.isEmpty {
                 let inner = try parseBaiduDescriptor(innerShare)
@@ -3979,6 +4002,39 @@ public final class CloudShareClient: @unchecked Sendable {
                     filePath: filePath.isEmpty ? inner.filePath : filePath,
                     fileSize: fileSize > 0 ? fileSize : inner.fileSize,
                     normalizedShareUrl: effNorm
+                )
+            }
+            let rawSurl = Self.firstQueryValue(in: q, keys: ["surl", "shorturl", "share_code", "sharecode"])
+            let pathCode = Self.lastShareCodePathSegment(in: comps.path, excludeSingleT: false)
+            var fallbackShareCode = ""
+            if !rawSurl.isEmpty {
+                fallbackShareCode = rawSurl
+            } else if !pathCode.isEmpty {
+                fallbackShareCode = pathCode
+            } else if !shareId.isEmpty && shareId.contains(where: { !$0.isNumber }) {
+                fallbackShareCode = shareId
+            }
+            if !fallbackShareCode.isEmpty {
+                let normalizedCode: String
+                if fallbackShareCode.hasPrefix("1") || fallbackShareCode.count < 16 {
+                    normalizedCode = fallbackShareCode
+                } else {
+                    normalizedCode = "1\(fallbackShareCode)"
+                }
+                var norm = "https://pan.baidu.com/s/\(normalizedCode)"
+                if !outerPwd.isEmpty { norm += "?pwd=\(outerPwd)" }
+                let numericShareId = shareId.allSatisfy(\.isNumber) ? shareId : ""
+                return BaiduDescriptor(
+                    shareCode: normalizedCode,
+                    passcode: outerPwd,
+                    fid: fid,
+                    shareId: numericShareId,
+                    uk: uk,
+                    sekey: sekey,
+                    fileName: fileName,
+                    filePath: filePath,
+                    fileSize: fileSize,
+                    normalizedShareUrl: norm
                 )
             }
         }
@@ -4030,8 +4086,8 @@ public final class CloudShareClient: @unchecked Sendable {
            (scheme == "mmcloud" || scheme == "mmwogg" || scheme == "mm115")
         {
             let q = comps.queryItems ?? []
-            let innerShare = q.first(where: { ["share", "url", "link"].contains($0.name.lowercased()) })?.value ?? ""
-            let fid = q.first(where: { ["fid", "pc", "pick_code", "file_id"].contains($0.name.lowercased()) })?.value ?? ""
+            let innerShare = Self.firstQueryValue(in: q, keys: ["share", "url", "link"])
+            let fid = Self.firstQueryValue(in: q, keys: ["fid", "pc", "pick_code", "file_id"])
             let outerPwd = Self.extractQueryPasscode(from: q, allowCodeKey: true)
             if !innerShare.isEmpty {
                 let inner = try parse115Descriptor(innerShare)
@@ -4046,9 +4102,10 @@ public final class CloudShareClient: @unchecked Sendable {
                     normalizedShareUrl: effNorm
                 )
             }
-            // Support mm115://share/<shareCode>?pwd=<pwd>&fid=<fid>
-            let pathParts = comps.path.split(separator: "/").map(String.init)
-            let code = pathParts.last ?? q.first(where: { $0.name == "share_code" })?.value ?? ""
+            // Support mm115://share/<shareCode>?pwd=<pwd>&fid=<fid> and mmcloud://115/share?share_id=<shareCode>
+            let queryCode = Self.firstQueryValue(in: q, keys: ["share_code", "share_id", "code", "id"])
+            let pathCode = Self.lastShareCodePathSegment(in: comps.path, excludeSingleT: false)
+            let code = !queryCode.isEmpty ? queryCode : pathCode
             guard !code.isEmpty else { throw MarcoError.invalidFormat("115 分享链接缺少 share_code") }
             var norm = "https://115.com/s/\(code)"
             if !outerPwd.isEmpty { norm += "?password=\(outerPwd)" }
@@ -4532,9 +4589,9 @@ public final class CloudShareClient: @unchecked Sendable {
            (scheme == "mmcloud" || scheme == "mmwogg" || scheme == "mm\(provider)" || (provider == "pan123" && scheme == "mm123"))
         {
             let q = comps.queryItems ?? []
-            let innerShare = q.first(where: { ["share", "url", "link"].contains($0.name.lowercased()) })?.value ?? ""
-            let fid = q.first(where: { ["fid", "file_id", "id"].contains($0.name.lowercased()) })?.value ?? ""
-            let parent = q.first(where: { ["parent", "pdir_fid", "dir"].contains($0.name.lowercased()) })?.value ?? ""
+            let innerShare = Self.firstQueryValue(in: q, keys: ["share", "url", "link"])
+            let fid = Self.firstQueryValue(in: q, keys: ["fid", "file_id", "id"])
+            let parent = Self.firstQueryValue(in: q, keys: ["parent", "pdir_fid", "dir"])
             let outerPwd = Self.extractQueryPasscode(from: q, allowCodeKey: allowCodeAsPasscode)
             if !innerShare.isEmpty {
                 let inner = try parseGenericShareDescriptor(innerShare, provider: provider, defaultSharePrefix: defaultSharePrefix)
@@ -4550,9 +4607,9 @@ public final class CloudShareClient: @unchecked Sendable {
                     normalizedShareUrl: effNorm
                 )
             }
-            let code = comps.path.split(separator: "/").last.map(String.init)
-                ?? q.first(where: { ["share_code", "share_id", "code", "id"].contains($0.name.lowercased()) })?.value
-                ?? ""
+            let queryCode = Self.firstQueryValue(in: q, keys: ["share_code", "share_id", "code", "id"])
+            let pathCode = Self.lastShareCodePathSegment(in: comps.path, excludeSingleT: true)
+            let code = !queryCode.isEmpty ? queryCode : pathCode
             guard !code.isEmpty else {
                 throw MarcoError.invalidFormat("\(NetdiskProvider.fromKey(provider)?.displayName ?? provider)分享链接缺少分享标识")
             }
@@ -6006,7 +6063,7 @@ public extension CloudShareUrlNormalizer {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         if xunleiHosts.contains(normalized) { return "xunlei" }
-        if guangyaHosts.contains(normalized) { return "guangya" }
+        if guangyaHosts.contains(normalized) || normalized.hasSuffix(".guangyapan.com") { return "guangya" }
         if tianyiHosts.contains(normalized) || normalized.hasSuffix(".cloud.189.cn") { return "tianyi" }
         if yidongHosts.contains(normalized) { return "yidong" }
         if pan123Hosts.contains(normalized)

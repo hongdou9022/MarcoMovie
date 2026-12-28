@@ -30,9 +30,9 @@ public final class JsHttpChecks {
                         unsafeClass
                                 .getMethod("allocateInstance", Class.class)
                                 .invoke(unsafe, JsEngine.class);
-        Field cookies = JsEngine.class.getDeclaredField("cookies");
-        cookies.setAccessible(true);
-        cookies.set(engine, new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER));
+        Field httpSession = JsEngine.class.getDeclaredField("httpSession");
+        httpSession.setAccessible(true);
+        httpSession.set(engine, TvSpiderHttpGate.GLOBAL.newSession());
         Field deadline = JsEngine.class.getDeclaredField("deadline");
         deadline.setAccessible(true);
         deadline.setLong(engine, System.nanoTime() + TimeUnit.SECONDS.toNanos(45));

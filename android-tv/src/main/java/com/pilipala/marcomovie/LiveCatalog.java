@@ -213,7 +213,8 @@ public final class LiveCatalog {
             custom.name = item.name.isEmpty() ? "自定义直播源" : item.name;
             custom.url = item.url;
             custom.origin = item.url;
-            custom.headers.put("User-Agent", Cms.USER_AGENT);
+            custom.headers.put(
+                    "User-Agent", item.userAgent.isEmpty() ? Cms.USER_AGENT : item.userAgent);
             out.add(custom);
         }
         if (configRaw != null && !configRaw.isEmpty()) {
@@ -406,9 +407,7 @@ public final class LiveCatalog {
                     status = connection.getResponseCode();
                 } catch (ConnectException | SocketTimeoutException proxyIo) {
                     Cms.logNetworkDiagnostic(
-                            next,
-                            canFallbackDirect ? "live_proxy" : "live_system",
-                            proxyIo);
+                            next, canFallbackDirect ? "live_proxy" : "live_system", proxyIo);
                     if (canFallbackDirect) {
                         forceDirect = true;
                         hop--;
@@ -417,9 +416,7 @@ public final class LiveCatalog {
                     throw proxyIo;
                 } catch (IOException ioErr) {
                     Cms.logNetworkDiagnostic(
-                            next,
-                            canFallbackDirect ? "live_proxy" : "live_system",
-                            ioErr);
+                            next, canFallbackDirect ? "live_proxy" : "live_system", ioErr);
                     throw ioErr;
                 }
                 if (canFallbackDirect && ProxyAddress.shouldRetryDirectAfterStatus(status)) {
@@ -803,11 +800,14 @@ public final class LiveCatalog {
         if (pending != null) out.warnings.add("末尾频道缺少播放地址");
     }
 
-    private static final Pattern ALTERNATIVE_STREAM = Pattern.compile("#(?=[A-Za-z][A-Za-z0-9+.-]*://)");
-    private static final Pattern INLINE_HEADER = Pattern.compile("@(?i:User-Agent|Referer|Cookie|Origin)=");
+    private static final Pattern ALTERNATIVE_STREAM =
+            Pattern.compile("#(?=[A-Za-z][A-Za-z0-9+.-]*://)");
+    private static final Pattern INLINE_HEADER =
+            Pattern.compile("@(?i:User-Agent|Referer|Cookie|Origin)=");
     private static final Pattern BARE_HOST_PORT = Pattern.compile("^[A-Za-z0-9.-]+:\\d+/.*");
     private static final Pattern ABSOLUTE_STREAM = Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]*://.*");
-    private static final Pattern LOCAL_STREAM = Pattern.compile("^(?i:magnet|content|file|javascript):.*");
+    private static final Pattern LOCAL_STREAM =
+            Pattern.compile("^(?i:magnet|content|file|javascript):.*");
     private static final Pattern ATTRIBUTES =
             Pattern.compile("([A-Za-z0-9_-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s]+))");
 

@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'csp_bridge.dart';
 import 'live_catalog_parser.dart';
 import 'spider_plugin_registry.dart';
@@ -1387,12 +1389,508 @@ class LiveGroup {
 }
 
 class WatchHistoryEntry {
+  /// Prefix for opaque, non-streamable, credential-free media identity tokens
+  /// aligned bit-for-bit with Android `WatchHistory.windowsMediaIdentityForUrl`.
+  static const String mediaIdPrefix = 'mid:v1:';
+  static const String episodeKeyPrefix = 'epk1:';
+
+  static const Set<String> _safeIdentityQueryKeys = <String>{
+    'id',
+    'fid',
+    'file_id',
+    'fileid',
+    'vid',
+    'item_id',
+    'itemid',
+    'share_id',
+    'shareid',
+    'fs_id',
+    'fsid',
+    'path',
+    'name',
+    'ep',
+    'episode',
+    'sid',
+    'v',
+    'p',
+    'cid',
+    'bvid',
+    'aid',
+    'playid',
+    'media_id',
+    'mediaid',
+    'file',
+    'dir',
+    'folder',
+    'drive_id',
+    'driveid',
+    'pan_id',
+    'panid',
+    'uk',
+    'surl',
+    'pwd_id',
+    'vod_id',
+    'nid',
+    'part',
+    'part_id',
+    'partid',
+    'ratingkey',
+    'rating_key',
+    'episode_id',
+    'episodeid',
+    'stream_id',
+    'streamid',
+    'asset_id',
+    'assetid',
+    'provider',
+    'drive',
+    'ref',
+    'account',
+    'fids',
+    'channel_id',
+    'channelid',
+  };
+
+  static final RegExp _canonicalMediaIdRe = RegExp(r'^mid:v1:[0-9a-f]{32}$');
+  static final RegExp _canonicalEpisodeKeyRe = RegExp(r'^epk1:[0-9a-f]{24}$');
+  static final RegExp _tmdbKeyRe = RegExp(r'^(?:tv|movie):\d+$');
+  static final RegExp _digitsOnlyRe = RegExp(r'^\d+$');
+  static final RegExp _year4Re = RegExp(r'^(?:19|20)\d{2}$');
+  static final RegExp _sensitiveQueryParamRe = RegExp(
+    r'(?:^|&)(?:token|sign|sig|signature|auth|auth_key|access_token|secret|pass|password|pwd|cookie|session|expires|expire|exp|key|api_key|apikey|stoken|bduss|x-oss-signature|x-amz-signature)=',
+    caseSensitive: false,
+  );
+  static final RegExp _seasonEpRe = RegExp(
+    r'(?:s|season\s*)0*(\d{1,2})\s*[._\-\s]*e(?:p)?\.?\s*0*(\d{1,4})',
+    caseSensitive: false,
+  );
+  static final RegExp _explicitEpRe = RegExp(
+    r'(?:第\s*0*(\d{1,4})\s*[集话話回期]|(?:^|[^a-z0-9])ep?\.?\s*0*(\d{1,4})(?:$|[^a-z0-9]))',
+    caseSensitive: false,
+  );
+  static final RegExp _cnEpRe = RegExp(
+    r'第\s*([一二三四五六七八九十百零两兩]{1,5})\s*[集话話回期]',
+  );
+  static final RegExp _seasonOnlyRe = RegExp(
+    r'(?:第\s*0*(\d{1,2})\s*季|第\s*([一二三四五六七八九十]{1,3})\s*季|season\s*0*(\d{1,2})|(?:^|[^a-z0-9])s0*(\d{1,2})(?:$|[^a-z0-9]))',
+    caseSensitive: false,
+  );
+  static final RegExp _noiseNumbersRe = RegExp(
+    r'(?:\b(?:2160|1080|720|480|360)p\b|\b(?:4k|8k|2k|10bit|8bit|hdr10|dv|h264|h265|x264|x265|hevc|avc|aac|ac3|eac3|dts|ddp5\.?1|5\.1|7\.1)\b|\b(?:19|20)\d{2}\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _trailerExtraRe = RegExp(
+    r'(?:预告|先导|花絮|彩蛋|特辑|宣传片|片花|定档|终极版|\b(?:pv|mv|trailer|teaser|preview|sp|ova)\b)',
+    caseSensitive: false,
+  );
+
+  static bool isCanonicalMediaId(String value) =>
+      _canonicalMediaIdRe.hasMatch(value.trim());
+
+  static bool isCanonicalEpisodeKey(String value) =>
+      _canonicalEpisodeKeyRe.hasMatch(value.trim());
+
+  static bool _isLoopbackHost(String host) {
+    final h = host.trim().toLowerCase();
+    return h == '127.0.0.1' ||
+        h == 'localhost' ||
+        h == '::1' ||
+        h.startsWith('127.');
+  }
+
+  static bool isSensitiveOrEphemeralUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return true;
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('proxy:')) return true;
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.hasAuthority && _isLoopbackHost(uri.host)) {
+      return true;
+    }
+    if (uri != null && uri.hasQuery && _sensitiveQueryParamRe.hasMatch(uri.query)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Derives a deterministic, non-streamable, credential-free `mid:v1:` token
+  /// aligned bit-for-bit with Android `WatchHistory.windowsMediaIdentityForUrl`.
+  static String mediaIdentityForUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (isCanonicalMediaId(trimmed)) return trimmed;
+
+    String canonical = trimmed;
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.scheme.isNotEmpty) {
+      final scheme = uri.scheme.toLowerCase();
+      if (scheme == 'proxy') return '';
+      final host = uri.host.toLowerCase();
+      if (uri.hasAuthority && _isLoopbackHost(host)) return '';
+      final hasExplicitPort = uri.hasPort &&
+          !((scheme == 'http' && uri.port == 80) ||
+              (scheme == 'https' && uri.port == 443));
+      final keptQuery = <String, List<String>>{};
+      if (uri.hasQuery) {
+        final entries = uri.queryParametersAll.entries.toList()
+          ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+        for (final entry in entries) {
+          final lowerKey = entry.key.toLowerCase();
+          if (_safeIdentityQueryKeys.contains(lowerKey)) {
+            keptQuery[lowerKey] = entry.value;
+          }
+        }
+      }
+      final buf = StringBuffer()
+        ..write(scheme)
+        ..write(':');
+      if (uri.hasAuthority) {
+        buf.write('//');
+        buf.write(host);
+        if (hasExplicitPort) {
+          buf.write(':${uri.port}');
+        }
+      }
+      buf.write(uri.path);
+      if (keptQuery.isNotEmpty) {
+        buf.write('?');
+        var first = true;
+        for (final entry in keptQuery.entries) {
+          for (final val in entry.value) {
+            if (!first) buf.write('&');
+            first = false;
+            buf.write(
+              '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(val)}',
+            );
+          }
+        }
+      }
+      canonical = buf.toString();
+    } else {
+      canonical = trimmed.replaceAll(
+        RegExp(
+          r'([?&|;\s])(token|sign|sig|signature|auth|auth_key|access_token|secret|pass|password|pwd|cookie|session|expires|expire|exp|key|api_key|apikey)=[^&|;\s]*',
+          caseSensitive: false,
+        ),
+        r'$1',
+      );
+    }
+
+    if (canonical.isEmpty) return '';
+    final digest = sha256.convert(utf8.encode(canonical)).toString();
+    return '$mediaIdPrefix${digest.substring(0, 32)}';
+  }
+
+  /// Derives an Android-compatible `epk1:<24hex>` episode fingerprint for
+  /// non-sensitive upstream URLs (returns `''` for ephemeral/signed URLs).
+  static String stableEpisodeKey(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (isCanonicalEpisodeKey(trimmed)) return trimmed;
+    if (isSensitiveOrEphemeralUrl(trimmed)) return '';
+    final hashIdx = trimmed.indexOf('#');
+    final noFrag = hashIdx >= 0 ? trimmed.substring(0, hashIdx) : trimmed;
+    final qIdx = noFrag.indexOf('?');
+    final basePart = qIdx >= 0 ? noFrag.substring(0, qIdx) : noFrag;
+    final rawQuery = qIdx >= 0 ? noFrag.substring(qIdx + 1) : '';
+    final lowerBase = basePart.toLowerCase();
+    String canonical;
+    if (lowerBase.startsWith('http://') || lowerBase.startsWith('https://')) {
+      final uri = Uri.tryParse(basePart);
+      if (uri == null || uri.host.isEmpty) return '';
+      final proto = uri.scheme.toLowerCase();
+      final host = uri.host.toLowerCase();
+      final portPart = uri.hasPort &&
+              !((proto == 'http' && uri.port == 80) ||
+                  (proto == 'https' && uri.port == 443))
+          ? ':${uri.port}'
+          : '';
+      canonical = '$proto://$host$portPart${uri.path}';
+    } else {
+      canonical = basePart;
+    }
+    if (canonical.isEmpty) return '';
+    if (rawQuery.isNotEmpty) {
+      final pairs = rawQuery
+          .split('&')
+          .where((p) => p.isNotEmpty)
+          .where((p) {
+            final eq = p.indexOf('=');
+            final k = (eq >= 0 ? p.substring(0, eq) : p).toLowerCase();
+            return _safeIdentityQueryKeys.contains(k);
+          })
+          .toList()
+        ..sort();
+      if (pairs.isNotEmpty) {
+        canonical = '$canonical?${pairs.join('&')}';
+      }
+    }
+    final digest = sha256.convert(utf8.encode(canonical)).toString();
+    return '$episodeKeyPrefix${digest.substring(0, 24)}';
+  }
+
+  static bool _containsAsciiWord(String lower, String word) =>
+      RegExp('(?:^|[^a-z0-9])$word(?:\$|[^a-z0-9])').hasMatch(lower);
+
+  /// Canonical cross-platform netdisk drive key (`quark` / `uc` / `baidu` / `ali`),
+  /// aligned with Android `WatchHistory.detectDriveKeyFromLineName`.
+  static String detectDriveKeyFromLineName(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.isEmpty) return '';
+    if (lower.contains('夸克') ||
+        lower.contains('夸父') ||
+        lower.contains('kuake') ||
+        lower.contains('quark') ||
+        lower.contains('pan.quark.cn') ||
+        _containsAsciiWord(lower, 'qk') ||
+        lower.contains('qkpan') ||
+        lower.contains('qk原画') ||
+        lower.contains('qk4k') ||
+        lower.contains('qk智')) {
+      return 'quark';
+    }
+    if (lower.contains('优汐') ||
+        lower.contains('优视') ||
+        lower.contains('優視') ||
+        lower.contains('ucpan') ||
+        lower.contains('drive.uc.cn') ||
+        lower.contains('fast.uc.cn') ||
+        _containsAsciiWord(lower, 'uc')) {
+      return 'uc';
+    }
+    if (lower.contains('百度') ||
+        lower.contains('百盘') ||
+        lower.contains('bdpan') ||
+        lower.contains('摆渡') ||
+        lower.contains('嘟嘟') ||
+        lower.contains('baidu') ||
+        lower.contains('baidupan') ||
+        lower.contains('pan.baidu.com') ||
+        lower.contains('yun.baidu.com') ||
+        lower.contains('bdwp')) {
+      return 'baidu';
+    }
+    if (lower.contains('阿里') ||
+        lower.contains('阿雲') ||
+        lower.contains('阿盤') ||
+        lower.contains('阿狸') ||
+        lower.contains('alipan') ||
+        lower.contains('aliyundrive') ||
+        lower.contains('aliyun') ||
+        _containsAsciiWord(lower, 'ali')) {
+      return 'ali';
+    }
+    return '';
+  }
+
+  static String detectDriveKeyFromUrl(String rawUrl) {
+    var trimmed = rawUrl.trim().toLowerCase();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('mmshare://')) {
+      trimmed = trimmed.substring('mmshare://'.length);
+    } else if (trimmed.startsWith('push://')) {
+      trimmed = trimmed.substring('push://'.length);
+    }
+    if (trimmed.startsWith('quark://') || trimmed.contains('pan.quark.cn')) {
+      return 'quark';
+    }
+    if (trimmed.startsWith('uc://') ||
+        trimmed.contains('drive.uc.cn') ||
+        trimmed.contains('fast.uc.cn')) {
+      return 'uc';
+    }
+    if (trimmed.startsWith('baidu://') ||
+        trimmed.contains('pan.baidu.com') ||
+        trimmed.contains('yun.baidu.com')) {
+      return 'baidu';
+    }
+    if (trimmed.startsWith('ali://') ||
+        trimmed.startsWith('alipan://') ||
+        trimmed.contains('alipan.com') ||
+        trimmed.contains('aliyundrive.com')) {
+      return 'ali';
+    }
+    return '';
+  }
+
+  static String extractShareUrl(String rawUrl) {
+    var trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.toLowerCase().startsWith('mmshare://')) {
+      trimmed = trimmed.substring('mmshare://'.length).trim();
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower.contains('pan.quark.cn/s/') ||
+        lower.contains('drive.uc.cn/s/') ||
+        lower.contains('fast.uc.cn/s/') ||
+        lower.contains('pan.baidu.com/s/') ||
+        lower.contains('alipan.com/s/') ||
+        lower.contains('aliyundrive.com/s/')) {
+      final qIdx = trimmed.indexOf('?');
+      final hIdx = trimmed.indexOf('#');
+      var cut = trimmed.length;
+      if (qIdx >= 0 && qIdx < cut) cut = qIdx;
+      if (hIdx >= 0 && hIdx < cut) cut = hIdx;
+      return trimmed.substring(0, cut).trim();
+    }
+    return '';
+  }
+
+  static String sanitizeDriveKey(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (const {'quark', 'uc', 'baidu', 'ali'}.contains(lower)) {
+      return lower;
+    }
+    return detectDriveKeyFromLineName(lower);
+  }
+
+  static int? _parseCnNumeral(String raw) {
+    const map = <String, int>{
+      '零': 0,
+      '〇': 0,
+      '一': 1,
+      '二': 2,
+      '两': 2,
+      '兩': 2,
+      '三': 3,
+      '四': 4,
+      '五': 5,
+      '六': 6,
+      '七': 7,
+      '八': 8,
+      '九': 9,
+    };
+    var total = 0;
+    var current = 0;
+    for (final rune in raw.runes) {
+      final ch = String.fromCharCode(rune);
+      if (ch == '百') {
+        total += (current == 0 ? 1 : current) * 100;
+        current = 0;
+      } else if (ch == '十') {
+        total += (current == 0 ? 1 : current) * 10;
+        current = 0;
+      } else if (map.containsKey(ch)) {
+        current = map[ch]!;
+      } else {
+        return null;
+      }
+    }
+    total += current;
+    return total > 0 ? total : null;
+  }
+
+  static ({int? season, int? episode}) extractSeasonAndEpisode(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return (season: null, episode: null);
+    int? season;
+    int? episode;
+    final se = _seasonEpRe.firstMatch(trimmed);
+    if (se != null) {
+      season = int.tryParse(se.group(1)!);
+      episode = int.tryParse(se.group(2)!);
+      return (season: season, episode: episode);
+    }
+    final sm = _seasonOnlyRe.firstMatch(trimmed);
+    if (sm != null) {
+      season = int.tryParse(sm.group(1) ?? sm.group(3) ?? sm.group(4) ?? '') ??
+          (sm.group(2) != null ? _parseCnNumeral(sm.group(2)!) : null);
+    }
+    final em = _explicitEpRe.firstMatch(trimmed);
+    if (em != null) {
+      episode = int.tryParse(em.group(1) ?? em.group(2) ?? '');
+      return (season: season, episode: episode);
+    }
+    final cn = _cnEpRe.firstMatch(trimmed);
+    if (cn != null) {
+      episode = _parseCnNumeral(cn.group(1)!);
+      return (season: season, episode: episode);
+    }
+    final stripped = trimmed
+        .replaceAll(_noiseNumbersRe, ' ')
+        .replaceAll(
+          RegExp(r'\.(?:mkv|mp4|m4v|ts|flv|avi|mov|m3u8|webm)\b', caseSensitive: false),
+          ' ',
+        );
+    int? looseFound;
+    for (final m in RegExp(r'(?:^|[^0-9])0*(\d{1,4})(?:$|[^0-9])').allMatches(stripped)) {
+      final v = int.tryParse(m.group(1)!);
+      if (v != null && v > 0 && v <= 2000) {
+        looseFound = v;
+      }
+    }
+    return (season: season, episode: looseFound);
+  }
+
+  static String sanitizeTmdbKey(String raw) {
+    final trimmed = raw.trim().toLowerCase();
+    final m = RegExp(r'^(movie|tv):(\d+)$').firstMatch(trimmed);
+    if (m == null) return '';
+    return '${m.group(1)}:${m.group(2)}';
+  }
+
+  static String sanitizeDoubanId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    final m = RegExp(r'(\d{5,12})').firstMatch(trimmed);
+    return m?.group(1) ?? '';
+  }
+
+  static String sanitizeMediaYear(String raw) {
+    final m = RegExp(r'(?<!\d)((?:19|20)\d{2})(?!\d)').firstMatch(raw);
+    return m?.group(1) ?? '';
+  }
+
+  static int? extractEpisodeNumber(String raw) =>
+      extractSeasonAndEpisode(raw).episode;
+
+  static bool isGenericEpisodeLabel(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.isEmpty) return true;
+    return const <String>{
+      '正片',
+      '全集',
+      '高清',
+      '超清',
+      '蓝光',
+      '原画',
+      '极速',
+      '流畅',
+      '4k',
+      '2k',
+      '1080p',
+      '720p',
+      'hd',
+      'bd',
+      'tc',
+      'ts',
+      '国语',
+      '粤语',
+      '中字',
+      '播放',
+      '原画播放',
+      '4k 原画',
+      '4k原画',
+    }.contains(lower);
+  }
+
+  static bool isTrailerOrExtraName(String raw) =>
+      raw.trim().isNotEmpty && _trailerExtraRe.hasMatch(raw.trim());
+
   final String site;
   final String id;
   final String title;
   final String poster;
   final String line;
+  final String lineId;
+  final String driveKey;
   final String episode;
+  final String episodeKey;
+  final String episodeMediaId;
+  final String shareUrl;
+  final String tmdbKey;
+  final String doubanId;
+  final String mediaYear;
   final int index;
   final int position;
   final int duration;
@@ -1403,12 +1901,189 @@ class WatchHistoryEntry {
     required this.title,
     this.poster = '',
     this.line = '',
+    this.lineId = '',
+    this.driveKey = '',
     this.episode = '',
+    this.episodeKey = '',
+    this.episodeMediaId = '',
+    this.shareUrl = '',
+    this.tmdbKey = '',
+    this.doubanId = '',
+    this.mediaYear = '',
     this.index = 0,
     this.position = 0,
     this.duration = 0,
     this.updated = 0,
   });
+
+  String get effectiveDriveKey {
+    final direct = sanitizeDriveKey(driveKey);
+    if (direct.isNotEmpty) return direct;
+    final fromShare = detectDriveKeyFromUrl(shareUrl);
+    if (fromShare.isNotEmpty) return fromShare;
+    return detectDriveKeyFromLineName(line);
+  }
+
+  String get effectiveMediaId {
+    final trimmed = episodeMediaId.trim();
+    if (trimmed.isEmpty) return '';
+    return isCanonicalMediaId(trimmed) ? trimmed : mediaIdentityForUrl(trimmed);
+  }
+
+  String get effectiveEpisodeKey {
+    final trimmed = episodeKey.trim();
+    if (trimmed.isEmpty) return '';
+    return isCanonicalEpisodeKey(trimmed) ? trimmed : stableEpisodeKey(trimmed);
+  }
+
+  /// Checks whether [candidateLineName] / [candidateEpisodeUrl] refers to the
+  /// same playback line or equivalent netdisk drive (e.g. Android `夸父智1` <->
+  /// macOS `夸克网盘`, Android `嘟嘟无限2` <-> macOS `百度网盘 5`).
+  bool isCompatibleLine(
+    String candidateLineName, {
+    String candidateLineId = '',
+    String candidateEpisodeUrl = '',
+  }) {
+    final histDrive = effectiveDriveKey;
+    final candDrive = detectDriveKeyFromUrl(candidateEpisodeUrl).isNotEmpty
+        ? detectDriveKeyFromUrl(candidateEpisodeUrl)
+        : detectDriveKeyFromLineName(candidateLineName);
+    if (histDrive.isNotEmpty && candDrive.isNotEmpty) {
+      return histDrive == candDrive;
+    }
+    if (lineId.trim().isNotEmpty &&
+        candidateLineId.trim().isNotEmpty &&
+        lineId.trim() == candidateLineId.trim()) {
+      return true;
+    }
+    final hl = line.trim().toLowerCase();
+    final cl = candidateLineName.trim().toLowerCase();
+    if (hl.isEmpty || cl.isEmpty) return true;
+    return hl == cl;
+  }
+
+  /// Cross-platform episode matcher aligned with Android `HistoryResumeMatcher`:
+  /// matches by `episodeMediaId` / `episodeKey`, then compatible line + exact
+  /// episode name, then compatible line + season & episode number, and finally
+  /// compatible line + index when neither side carries conflicting episode IDs.
+  bool matchesEpisode({
+    required String candidateLineName,
+    required String candidateEpisodeName,
+    String candidateEpisodeUrl = '',
+    required int candidateIndex,
+    String candidateLineId = '',
+    int? candidateEpisodeNumber,
+    int? candidateSeasonNumber,
+  }) {
+    final histDrive = effectiveDriveKey;
+    final candDrive = detectDriveKeyFromUrl(candidateEpisodeUrl).isNotEmpty
+        ? detectDriveKeyFromUrl(candidateEpisodeUrl)
+        : detectDriveKeyFromLineName(candidateLineName);
+    if (histDrive.isNotEmpty && candDrive.isNotEmpty && histDrive != candDrive) {
+      return false;
+    }
+
+    final histParsed = extractSeasonAndEpisode(episode);
+    final candParsed = extractSeasonAndEpisode(candidateEpisodeName);
+    final histEpNum = histParsed.episode;
+    final candEpNum = candidateEpisodeNumber ?? candParsed.episode;
+    final histSeason = histParsed.season;
+    final candSeason = candidateSeasonNumber ?? candParsed.season;
+    final histTrailer = isTrailerOrExtraName(episode);
+    final candTrailer = isTrailerOrExtraName(candidateEpisodeName);
+
+    if (histTrailer != candTrailer) return false;
+    if (histEpNum != null && candEpNum != null && histEpNum != candEpNum) {
+      return false;
+    }
+    if (histSeason != null && candSeason != null && histSeason != candSeason) {
+      return false;
+    }
+
+    // Tier 0: Unique confirmed cross-platform fingerprint (`mid:v1:` or `epk1:`).
+    final storedMid = effectiveMediaId;
+    final candMid = mediaIdentityForUrl(candidateEpisodeUrl);
+    if (storedMid.isNotEmpty && candMid.isNotEmpty && storedMid == candMid) {
+      return true;
+    }
+    final storedEpKey = effectiveEpisodeKey;
+    final candEpKey = stableEpisodeKey(candidateEpisodeUrl);
+    if (storedEpKey.isNotEmpty &&
+        candEpKey.isNotEmpty &&
+        storedEpKey == candEpKey) {
+      return true;
+    }
+
+    if (!isCompatibleLine(
+      candidateLineName,
+      candidateLineId: candidateLineId,
+      candidateEpisodeUrl: candidateEpisodeUrl,
+    )) {
+      return false;
+    }
+
+    // Tier 1: Exact non-generic episode title match.
+    final he = episode.trim();
+    final ce = candidateEpisodeName.trim();
+    if (he.isNotEmpty && !isGenericEpisodeLabel(he) && he == ce) {
+      return true;
+    }
+
+    // Tier 2: Season + Episode number match (bridges Android `第54集` <-> macOS `S01E54.4K.mp4`).
+    if (histEpNum != null && candEpNum != null && histEpNum == candEpNum) {
+      return true;
+    }
+
+    // Tier 3: Index fallback when neither side has conflicting episode numbers.
+    if (histEpNum == null && candEpNum == null && index == candidateIndex) {
+      return true;
+    }
+    if (isGenericEpisodeLabel(he) && index == candidateIndex) {
+      return true;
+    }
+    return false;
+  }
+
+  WatchHistoryEntry copyWith({
+    String? site,
+    String? id,
+    String? title,
+    String? poster,
+    String? line,
+    String? lineId,
+    String? driveKey,
+    String? episode,
+    String? episodeKey,
+    String? episodeMediaId,
+    String? shareUrl,
+    String? tmdbKey,
+    String? doubanId,
+    String? mediaYear,
+    int? index,
+    int? position,
+    int? duration,
+    int? updated,
+  }) => WatchHistoryEntry(
+    site: site ?? this.site,
+    id: id ?? this.id,
+    title: title ?? this.title,
+    poster: poster ?? this.poster,
+    line: line ?? this.line,
+    lineId: lineId ?? this.lineId,
+    driveKey: driveKey ?? this.driveKey,
+    episode: episode ?? this.episode,
+    episodeKey: episodeKey ?? this.episodeKey,
+    episodeMediaId: episodeMediaId ?? this.episodeMediaId,
+    shareUrl: shareUrl ?? this.shareUrl,
+    tmdbKey: tmdbKey ?? this.tmdbKey,
+    doubanId: doubanId ?? this.doubanId,
+    mediaYear: mediaYear ?? this.mediaYear,
+    index: index ?? this.index,
+    position: position ?? this.position,
+    duration: duration ?? this.duration,
+    updated: updated ?? this.updated,
+  );
+
   String get key => '$site\n$id';
   bool get complete =>
       duration >= 60000 &&
@@ -1419,28 +2094,83 @@ class WatchHistoryEntry {
     return (position / duration).clamp(0.0, 1.0);
   }
 
-  Map<String, dynamic> toJson() => {
-    'site': site,
-    'id': id,
-    'title': title,
-    'poster': poster,
-    'line': line,
-    'episode': episode,
-    'index': index,
-    'position': position < 0 ? 0 : position,
-    'duration': duration < 0 ? 0 : duration,
-    'updated': updated,
-  };
+  Map<String, dynamic> toJson() {
+    final effLineId = lineId.trim();
+    final effDrive = sanitizeDriveKey(driveKey);
+    final effEpKey = effectiveEpisodeKey;
+    final effMediaId = effectiveMediaId;
+    final effShare = extractShareUrl(shareUrl);
+    final effTmdb = _tmdbKeyRe.hasMatch(tmdbKey.trim()) ? tmdbKey.trim() : '';
+    final effDouban =
+        _digitsOnlyRe.hasMatch(doubanId.trim()) ? doubanId.trim() : '';
+    final effYear =
+        _year4Re.hasMatch(mediaYear.trim()) ? mediaYear.trim() : '';
+    return {
+      'site': site,
+      'id': id,
+      'title': title,
+      'poster': poster,
+      'line': line,
+      if (effLineId.isNotEmpty) 'lineId': effLineId,
+      if (effDrive.isNotEmpty) 'driveKey': effDrive,
+      'episode': episode,
+      if (effEpKey.isNotEmpty) 'episodeKey': effEpKey,
+      if (effMediaId.isNotEmpty) 'episodeMediaId': effMediaId,
+      if (effShare.isNotEmpty) 'shareUrl': effShare,
+      if (effTmdb.isNotEmpty) 'tmdbKey': effTmdb,
+      if (effDouban.isNotEmpty) 'doubanId': effDouban,
+      if (effYear.isNotEmpty) 'mediaYear': effYear,
+      'index': index,
+      'position': position < 0 ? 0 : position,
+      'duration': duration < 0 ? 0 : duration,
+      'updated': updated,
+    };
+  }
+
   factory WatchHistoryEntry.fromJson(Map<String, dynamic> json) {
     final pos = (json['position'] as num?)?.toInt() ?? 0;
     final dur = (json['duration'] as num?)?.toInt() ?? 0;
+    final rawLine = (json['line'] ?? '').toString();
+    final rawDrive = (json['driveKey'] ?? '').toString().trim();
+    final rawShare = (json['shareUrl'] ?? '').toString().trim();
+    final rawEpUrl = (json['episodeUrl'] ?? '').toString().trim();
+    final rawEpKey = (json['episodeKey'] ?? '').toString().trim();
+    final rawMediaId = (json['episodeMediaId'] ?? '').toString().trim();
+    final derivedDrive = rawDrive.isNotEmpty
+        ? sanitizeDriveKey(rawDrive)
+        : (detectDriveKeyFromUrl(rawShare).isNotEmpty
+            ? detectDriveKeyFromUrl(rawShare)
+            : (detectDriveKeyFromUrl(rawEpUrl).isNotEmpty
+                ? detectDriveKeyFromUrl(rawEpUrl)
+                : detectDriveKeyFromLineName(rawLine)));
+    final derivedMediaId = rawMediaId.isNotEmpty
+        ? (isCanonicalMediaId(rawMediaId)
+            ? rawMediaId
+            : mediaIdentityForUrl(rawMediaId))
+        : mediaIdentityForUrl(rawEpUrl);
+    final derivedEpKey = rawEpKey.isNotEmpty
+        ? (isCanonicalEpisodeKey(rawEpKey)
+            ? rawEpKey
+            : stableEpisodeKey(rawEpKey))
+        : stableEpisodeKey(rawEpUrl);
+    final rawTmdb = (json['tmdbKey'] ?? '').toString().trim();
+    final rawDouban = (json['doubanId'] ?? '').toString().trim();
+    final rawYear = (json['mediaYear'] ?? '').toString().trim();
     return WatchHistoryEntry(
       site: (json['site'] ?? '').toString(),
       id: (json['id'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       poster: (json['poster'] ?? '').toString(),
-      line: (json['line'] ?? '').toString(),
+      line: rawLine,
+      lineId: (json['lineId'] ?? '').toString().trim(),
+      driveKey: derivedDrive,
       episode: (json['episode'] ?? '').toString(),
+      episodeKey: derivedEpKey,
+      episodeMediaId: derivedMediaId,
+      shareUrl: extractShareUrl(rawShare),
+      tmdbKey: _tmdbKeyRe.hasMatch(rawTmdb) ? rawTmdb : '',
+      doubanId: _digitsOnlyRe.hasMatch(rawDouban) ? rawDouban : '',
+      mediaYear: _year4Re.hasMatch(rawYear) ? rawYear : '',
       index: (json['index'] as num?)?.toInt() ?? 0,
       position: pos < 0 ? 0 : pos,
       duration: dur < 0 ? 0 : dur,

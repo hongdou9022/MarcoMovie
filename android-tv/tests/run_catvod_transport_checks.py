@@ -11,7 +11,7 @@ test = ROOT / 'android-tv/tests'
 deps = prepare()
 classpath = os.pathsep.join(map(str, deps))
 sources = [ROOT / 'android-tv/src/main/java/com/pilipala/marcomovie' / name for name in
-           ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'JsEngine.java',
+           ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'TvSpiderHttpGate.java', 'JsEngine.java',
             'QuickJsDeadline.java', 'LocalSourcePackage.java', 'LiveQualityPolicy.java', 'LiveCatalog.java', 'ProxyAddress.java')]
 with tempfile.TemporaryDirectory(prefix='catvod-http-checks-') as tmp:
     folder = Path(tmp)

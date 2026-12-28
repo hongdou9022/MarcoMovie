@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 
-from android_compile_support import ensure_android_jar
+from android_compile_support import ensure_all_android_dep_jars, ensure_android_jar
 
 ROOT = Path(__file__).resolve().parents[2]
 JDK = Path(os.environ.get('MARCOMOVIE_JDK', os.environ.get('JAVA_HOME', 'missing-jdk')))
@@ -61,7 +61,8 @@ public static void start(android.content.Context c,String a,String b,String d)th
             shutil.copy2(file, assets / file.name)
     classes = work / 'classes'
     classes.mkdir()
-    dependencies = os.pathsep.join(map(str, (PARSER, ANDROID, PRODUCTION)))
+    dep_jars = ensure_all_android_dep_jars(ROOT / 'android-tv/build/test-dep-classes')
+    dependencies = os.pathsep.join(map(str, (PARSER, *dep_jars, ANDROID, PRODUCTION)))
     subprocess.run([JDK / 'bin/javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-Xlint:-options',
                     '-cp', dependencies, '-d', classes, *sources,
                     ROOT / 'shared/java/com/pilipala/source/Json.java',
@@ -69,6 +70,7 @@ public static void start(android.content.Context c,String a,String b,String d)th
                     ROOT / 'shared/java/com/pilipala/emby/CheckedScript.java',
                     ROOT / 'shared/java/com/pilipala/catpaw/CatPawHost.java',
                     *(SRC / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java', 'CspEngine.java',
+                                               'TvSpiderBootGuard.java', 'TvSpiderReaper.java', 'TvTitleNormalizer.java', 'PanSearchSupport.java',
                                                'TvFtyQuarkSession.java', 'TvFtyBaiduStream.java', 'TvCloudShareResolver.java', 'TvUcTvOpenApi.java',
                                                'GuardEngine.java', 'DrpyEngine.java', 'MediaOptions.java', 'ProxyAddress.java',
                                                'Prefs.java', 'AppLog.java')),

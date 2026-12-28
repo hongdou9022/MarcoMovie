@@ -13,7 +13,7 @@ ALLOWED_HOSTS={'nodejs.org','api.github.com','release-assets.githubusercontent.c
  'pub.dev','www.6huo.com','api.bgm.tv','bgm.tv','lain.bgm.tv','baike.baidu.com','baike.so.com','v.qq.com','pd.qq.com','weibo.com',
  'cj.ffzyapi.com','tyyszy.com','bfzyapi.com','caiji.dyttzyapi.com','cj.lziapi.com','suoniapi.com','cj.rycjapi.com','hhzyapi.com','jszyapi.com','ikunzyapi.com','subocaiji.com','api.xinlangapi.com','www.hongniuzy2.com','caiji.moduapi.cc','360zy.com','zuidazy.me',
  'uop.quark.cn','pan.quark.cn','drive.quark.cn','drive-pc.quark.cn','drive-social-api.quark.cn','su.quark.cn','www.wogg.net','api.open.uc.cn','drive.uc.cn','su.uc.cn','passport.baidu.com','pan.baidu.com','wappass.baidu.com','passport.aliyundrive.com','www.aliyundrive.com','www.alipan.com','api.qrserver.com','www.mdzypic.com','dav.jianguoyun.com',
- 'api.themoviedb.org','image.tmdb.org','api.theintrodb.org','api.trakt.tv','api.mdblist.com','api.assrt.net','api.opensubtitles.com','api.dandanplay.net','api.deepseek.com','dashscope.aliyuncs.com','api.siliconflow.cn','api.moonshot.cn','open.bigmodel.cn','api.openai.com','auth.openai.com','api.anthropic.com','generativelanguage.googleapis.com','openrouter.ai','auth.kimi.com','api.kimi.com','api.githubcopilot.com'}
+ 'api.themoviedb.org','www.themoviedb.org','media.themoviedb.org','image.tmdb.org','api.theintrodb.org','api.trakt.tv','api.mdblist.com','api.assrt.net','api.opensubtitles.com','api.dandanplay.net','api.deepseek.com','dashscope.aliyuncs.com','api.siliconflow.cn','api.moonshot.cn','open.bigmodel.cn','api.openai.com','auth.openai.com','api.anthropic.com','generativelanguage.googleapis.com','openrouter.ai','auth.kimi.com','api.kimi.com','api.githubcopilot.com'}
 
 # Permit documentation/example URLs only in the pinned upstream text files. A changed
 # file goes through normal host review again. Private-value scanning remains active.
@@ -34,6 +34,50 @@ TEST_AUTHORITIES = {
     'android-mobile/tests/MobileQuarkAndFluencyChecks.java': {
         '115.com', '115cdn.com', 'anxia.com', 'caiyun.139.com', 'cloud.189.cn',
         'mypikpak.com', 'pan.xunlei.com', 'www.123684.com', 'www.guangyapan.com',
+    },
+    'android-mobile/tests/PanSearchAdversarialChecks.java': {
+        '115cdn.com', '123pan.com', 'cloud.189.cn', 'h5.cloud.189.cn',
+        'pan.xunlei.com', 'yun.139.com',
+    },
+    'android-tv/tests/TvPanSearchAdversarialChecks.java': {
+        'h5.cloud.189.cn',
+    },
+    'android-tv/tests/TvCatTvArchAndGlassChecks.java': {
+        '10.0.1.10',
+        '192.168.1.10',
+        'a.com.cn',
+        'b.com.cn',
+        'cdn.example.com',
+        'user:pass@127.0.0.1:41351',
+    },
+    'android-tv/tests/TvMergedBranchFourItemsChecks.java': {
+        'example.com',
+        'fastly.jsdelivr.net',
+        'pypi.tuna.tsinghua.edu.cn',
+    },
+    'android-tv/tests/TvSevenDeliverablesChecks.java': {
+        'cn-hbwh-fx-01-02.bilivideo.cn',
+        'upos-sz-mirrorcos.bilivideo.com',
+    },
+    'android-tv/tests/TvUserFeedbacks2026Checks.java': {
+        'api.example.com',
+        'c1.example.com',
+        'c2.example.com',
+        'c3.example.com',
+        'cdn.example.com',
+        'duocang.example.com',
+        'example.com',
+        'upos-sz-mirrorali.bilivideo.com',
+        'upos-sz-mirrorcos.bilivideo.com',
+        'vod.example.com',
+    },
+    'android-tv/tests/TvNetdiskMkvPlaybackChecks.java': {
+        'cdn.anxia.com',
+        'dl-pc.quark.cn',
+        'dl.ctyunxs.cn',
+        'dl.ucweb.com',
+        'pcs.baidu.com',
+        'yqall02.baidupcs.com',
     },
     'android-mobile/tests/DrpyChecks.java': {'new:login@127.0.0.1:', 'user:p%2Bss@', 'user:pass@', 'user:p%2Bss@source.test', 'user:pass@source.test'},
     'android-mobile/tests/MobileUiRedesignChecks.java': {'puui.qpic.cn', 'pic1.iqiyipic.com', '1img.hitv.com'},
@@ -124,6 +168,29 @@ TEST_AUTHORITIES = {
         'user:pass@public.example',
         'user:pass@evil.invalid:8080',
     },
+    'android-mobile/tests/MobileAdversarialRedTeamChecks.java': {
+        'backup.example.com',
+        'cdn.example.com',
+        'edge.example.com',
+        'origin.example.com',
+        'parser.example.com',
+        'sub.adtrack.example.net',
+    },
+    'android-mobile/tests/MobileCrashAndAutoNextChecks.java': {'cdn.example.com'},
+    'android-mobile/tests/MobileFiveDeliverablesChecks.java': {
+        'cn-hbwh-fx-01-02.bilivideo.cn',
+        'upos-sz-mirrorcos.bilivideo.com',
+    },
+    'android-mobile/tests/MobileUserFeedbacks2026Checks.java': {
+        'c1.example.com',
+        'c2.example.com',
+        'c3.example.com',
+        'cdn.example.com',
+        'cn-gdgz-fx-01-01.bilivideo.com',
+        'duocang.example.com',
+        'example.com',
+        'vod.example.com',
+    },
 }
 
 # Exact SHA-256 hashes of reviewed binary/text conformance inputs under shared/conformance/.
@@ -152,6 +219,7 @@ CONFORMANCE_INPUT_SHA256 = {
 
 # Only these reviewed SSRF/LAN boundary unit tests may assert 192.168.x.x matching.
 LAN_IP_TEST_FILES = {
+    'android-tv/tests/TvCatTvArchAndGlassChecks.java',
     'flutter/test/adversarial_f8_test.dart',
     'flutter/test/security_hardening_test.dart',
     'flutter/test/windows_optimization_20261219_test.dart',
@@ -180,6 +248,15 @@ EXPERIMENT_HOSTS = {
     'scripts/prepare_windows_python_runtime.py': {'files.pythonhosted.org', 'www.python.org'},
     'scripts/test_windows_python_packaging.py': {'files.pythonhosted.org', 'www.python.org'},
     'flutter/windows_native/marco_webview2_plugin.cpp': {'marco.localhost'},
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvModuleCatalog.java': {
+        'cdn.jsdelivr.net',
+        'fastly.jsdelivr.net',
+        'files.pythonhosted.org',
+        'gcore.jsdelivr.net',
+        'mirrors.aliyun.com',
+        'pypi.mirrors.ustc.edu.cn',
+        'pypi.tuna.tsinghua.edu.cn',
+    },
     '.github/workflows/build-multiplatform.yml': {'gitcode.com'},
 }
 
@@ -190,7 +267,8 @@ CLOUD_SHARE_HOSTS = {
     # Android TV's optional public episode metadata, official image host and attribution.
     'android-tv/src/main/java/com/pilipala/marcomovie/TvEpisodeMaze.java': {'api.tvmaze.com', 'static.tvmaze.com'},
     'android-mobile/src/main/java/com/pilipala/marcomovie/MobileScrapeDialog.java': {'api.tvmaze.com'},
-    'android-tv/src/main/java/com/pilipala/marcomovie/TvOnlineSuggest.java': {'suggest.video.iqiyi.com'},
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvOnlineSuggest.java': {'suggest.video.iqiyi.com', 'tip.soku.com', 'api.so.360kan.com'},
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileOnlineSuggest.java': {'suggest.video.iqiyi.com', 'tip.soku.com', 'api.so.360kan.com'},
     'android-tv/src/main/java/com/pilipala/marcomovie/SettingsScreen.java': {'www.tvmaze.com'},
     'android-tv/tests/TvEpisodeMetadataChecks.java': {'api.tvmaze.com', 'static.tvmaze.com'},
     # Public Bilibili login, watch and short links selected in the mobile player.
@@ -202,10 +280,19 @@ CLOUD_SHARE_HOSTS = {
     'android-mobile/src/main/java/com/pilipala/marcomovie/Cms.java': {'223.5.5.5', '1.12.12.12', '1.0.0.1', 'doh.dns.sb', 'mozilla.cloudflare-dns.com'},
     'android-mobile/src/main/java/com/pilipala/marcomovie/NetdiskAuthService.java': {'auth.aliyundrive.com', 'login.123pan.com', 'passport.bilibili.com', 'qrcodeapi.115.com', 'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com'},
     'android-mobile/src/main/java/com/pilipala/marcomovie/ExtendedQrLogin.java': {'www.123pan.com'},
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileShareReader.java': {
+        '115cdn.com', 'webapi.115.com', 'api.alipan.com', 'yun.123pan.cn', 'cloud.189.cn',
+        'api-drive.mypikpak.net', 'mypikpak.com', 'api-pan.xunlei.com', 'pan.xunlei.com',
+        'api.guangyapan.com', 'www.guangyapan.com',
+    },
+    'android-mobile/src/main/java/com/pilipala/marcomovie/MobileShareCopy.java': {'yun.123pan.cn'},
     'android-tv/src/main/java/com/pilipala/marcomovie/TvCloudShareResolver.java': {'pc-api.uc.cn'},
+    'android-tv/src/main/java/com/pilipala/marcomovie/PanSearchHub.java': {'pc-api.uc.cn'},
+    'android-mobile/src/main/java/com/pilipala/marcomovie/PanSearchHub.java': {'pc-api.uc.cn'},
     'android-tv/src/main/java/com/pilipala/marcomovie/TvUcTvOpenApi.java': {'open-api-drive.uc.cn', 'api.extscreen.com'},
+    'android-tv/src/main/java/com/pilipala/marcomovie/TvNetdiskDriveClient.java': {'pc-api.uc.cn', 'd.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'webapi.115.com', '115.com'},
     'android-mobile/src/main/java/com/pilipala/marcomovie/PersonalNetdiskLibrary.java': {'pc-api.uc.cn', 'open-api-drive.uc.cn', 'api.extscreen.com', 'd.pcs.baidu.com', 'c.pcs.baidu.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
-    'flutter/lib/core/ali_share.dart': {'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
+    'flutter/lib/core/ali_share.dart': {'api.alipan.com', 'auth.alipan.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/ai_service.dart': {
         'auth.openai.com',
         'chatgpt.com',
@@ -218,7 +305,7 @@ CLOUD_SHARE_HOSTS = {
         'api.anthropic.com',
         'generativelanguage.googleapis.com',
     },
-    'flutter/lib/core/personal_netdisk_library.dart': {'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
+    'flutter/lib/core/personal_netdisk_library.dart': {'api.alipan.com', 'auth.alipan.com', 'api.aliyundrive.com', 'auth.aliyundrive.com', 'bj29.api.aliyunpds.com'},
     'flutter/lib/core/netdisk_service.dart': {'auth.aliyundrive.com'},
     'flutter/lib/core/cloud_share.dart': {'fast.uc.cn'},
     'flutter/lib/core/doh_resolver.dart': {'dns.alidns.com', 'cloudflare-dns.com', 'dns.google'},

@@ -1232,7 +1232,7 @@ class _IosDanmuSettingsSectionState extends State<IosDanmuSettingsSection> {
   Future<void> _update(DanmuSettings next) async {
     if (OhosRuntime.isOhos) return;
     setState(() => _settings = next);
-    await DanmuPrefs.save(next);
+    await DanmuPrefs.saveDisplayPreferences(next);
     if (!mounted) return;
     widget.onChanged?.call();
   }

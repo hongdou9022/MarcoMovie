@@ -54,6 +54,8 @@ final class TvNavCustomizeDialog {
         // 1. Compact inline live preview bar of the TV top navigation strip
         LinearLayout previewBar = a.row();
         previewBar.setGravity(Gravity.CENTER_VERTICAL);
+        previewBar.setClipChildren(false);
+        previewBar.setClipToPadding(false);
         previewBar.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
         previewBar.setBackground(
                 TvV17Surface.rounded(0x3a161c26, a.dp(12), Math.max(1, a.dp(1)), 0x1cffffff));
@@ -70,11 +72,15 @@ final class TvNavCustomizeDialog {
         previewScroll.setHorizontalScrollBarEnabled(false);
         previewScroll.setHorizontalFadingEdgeEnabled(true);
         previewScroll.setFadingEdgeLength(a.dp(16));
+        previewScroll.setClipChildren(false);
         previewScroll.setClipToPadding(false);
         previewScroll.setFillViewport(true);
 
         LinearLayout previewStrip = a.row();
         previewStrip.setTag("tv-nav-preview-strip");
+        previewStrip.setClipChildren(false);
+        previewStrip.setClipToPadding(false);
+        previewStrip.setPadding(a.dp(2), a.dp(3), a.dp(4), a.dp(3));
         previewStrip.setGravity(Gravity.CENTER_VERTICAL);
         previewScroll.addView(previewStrip, new HorizontalScrollView.LayoutParams(-2, -2));
         previewBar.addView(previewScroll, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -116,12 +122,12 @@ final class TvNavCustomizeDialog {
         qrCol.setBackground(
                 TvV17Surface.rounded(0x52161c26, a.dp(14), Math.max(1, a.dp(1)), 0x1effffff));
 
-        TextView qrTitle = a.text("手机扫码编辑", 13.5f, MainActivity.WHITE);
+        TextView qrTitle = a.text("微信扫码持久编辑", 13.5f, MainActivity.WHITE);
         qrTitle.setTypeface(null, Typeface.BOLD);
         qrTitle.setGravity(Gravity.CENTER);
         qrCol.addView(qrTitle, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView qrSub = a.text("同 Wi-Fi 下扫码拖动排序\n一键切换显隐与改名", 10.5f, MainActivity.MUTED);
+        TextView qrSub = a.text("同 Wi-Fi 扫码拖动排序与改名\n关闭此窗后手机依然保持在线", 10.5f, MainActivity.MUTED);
         qrSub.setGravity(Gravity.CENTER);
         qrSub.setLineSpacing(a.dp(2), 1f);
         qrSub.setPadding(0, a.dp(4), 0, a.dp(9));
@@ -442,48 +448,24 @@ final class TvNavCustomizeDialog {
                     }
                 };
 
-        // Start LAN QR Server
-        final NavCustomizeServer[] serverRef = new NavCustomizeServer[1];
+        // Share the unified persistent LAN config server (#tab=nav) so closing this dialog never
+        // disconnects the user's phone in WeChat, while live-refreshing this dialog when open.
+        final java.io.Closeable remoteReg =
+                TvRemoteConfigDialog.registerRemoteChangeListener(
+                        "nav",
+                        () -> {
+                            if (a.isFinishing()) return;
+                            state[0] = TvNavConfig.load(a);
+                            qrStatusTv.setText("已同步微信修改 ✓");
+                            renderAllRef[0].run();
+                        });
         try {
-            String ip = PhoneConfigDialog.lanAddress();
-            if (ip != null && !ip.isEmpty()) {
-                serverRef[0] =
-                        new NavCustomizeServer(
-                                ip,
-                                new NavCustomizeServer.Listener() {
-                                    @Override
-                                    public List<TvNavConfig.Module> currentModules() {
-                                        return state[0];
-                                    }
-
-                                    @Override
-                                    public void onModulesSaved(List<TvNavConfig.Module> updated) {
-                                        a.ui.post(
-                                                () -> {
-                                                    if (a.isFinishing()) return;
-                                                    state[0] = updated;
-                                                    TvNavConfig.save(a, updated);
-                                                    qrStatusTv.setText("已同步手机修改 ✓");
-                                                    renderAllRef[0].run();
-                                                });
-                                    }
-
-                                    @Override
-                                    public void onModulesReset(List<TvNavConfig.Module> defaults) {
-                                        a.ui.post(
-                                                () -> {
-                                                    if (a.isFinishing()) return;
-                                                    state[0] = defaults;
-                                                    TvNavConfig.reset(a);
-                                                    qrStatusTv.setText("已同步恢复默认 ✓");
-                                                    renderAllRef[0].run();
-                                                });
-                                    }
-                                });
-                String url = serverRef[0].url();
+            String url = TvRemoteConfigDialog.ensurePersistentUrl(a, "nav");
+            if (url != null && !url.isEmpty()) {
                 Bitmap qr = TvQrInputHelper.renderQrBitmap(url, qrPx);
                 if (qr != null) qrImg.setImageBitmap(qr);
                 qrUrlTv.setText(url);
+                qrStatusTv.setText("● 持久在线 · 关码不断联");
             } else {
                 qrImg.setVisibility(View.GONE);
                 qrUrlTv.setText("未检测到局域网连接");
@@ -515,9 +497,9 @@ final class TvNavCustomizeDialog {
                         .create();
         dlg.setOnDismissListener(
                 d -> {
-                    if (serverRef[0] != null) {
-                        serverRef[0].close();
-                        serverRef[0] = null;
+                    try {
+                        remoteReg.close();
+                    } catch (Exception ignored) {
                     }
                     if (onDone != null) onDone.run();
                 });
@@ -598,6 +580,7 @@ final class TvNavCustomizeDialog {
 
     private static void styleSwitchCapsule(MainActivity a, View wrap, boolean focused) {
         if (focused) {
+            FocusMotion.unclipAncestors(wrap);
             GradientDrawable ring = new GradientDrawable();
             ring.setColor(0x28ffffff);
             ring.setCornerRadius(a.dp(999));
@@ -636,6 +619,7 @@ final class TvNavCustomizeDialog {
             setOnFocusChangeListener(
                     (v, hasFocus) -> {
                         focused = hasFocus;
+                        if (hasFocus) FocusMotion.unclipAncestors(v);
                         setScaleX(hasFocus ? 1.07f : 1f);
                         setScaleY(hasFocus ? 1.07f : 1f);
                         invalidate();

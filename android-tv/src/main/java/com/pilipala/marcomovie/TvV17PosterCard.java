@@ -23,6 +23,74 @@ import android.widget.TextView;
 /** Presentation only: callers own image loading, identity, actions and focus restoration. */
 final class TvV17PosterCard {
     static final float FOCUS_SCALE = 1.064f;
+    static final int DEFAULT_HOME_TITLE_SIZE_SP = 13;
+    static final int MIN_HOME_TITLE_SIZE_SP = 11;
+    static final int MAX_HOME_TITLE_SIZE_SP = 17;
+    static final int HOME_TITLE_WEIGHT_NORMAL = 0;
+    static final int HOME_TITLE_WEIGHT_MEDIUM = 1;
+    static final int HOME_TITLE_WEIGHT_BOLD = 2;
+
+    static int clampHomeTitleSizeSp(int sp) {
+        if (sp < MIN_HOME_TITLE_SIZE_SP) return MIN_HOME_TITLE_SIZE_SP;
+        if (sp > MAX_HOME_TITLE_SIZE_SP) return MAX_HOME_TITLE_SIZE_SP;
+        return sp;
+    }
+
+    static int clampHomeTitleWeight(int weight) {
+        if (weight <= HOME_TITLE_WEIGHT_NORMAL) return HOME_TITLE_WEIGHT_NORMAL;
+        if (weight >= HOME_TITLE_WEIGHT_BOLD) return HOME_TITLE_WEIGHT_BOLD;
+        return HOME_TITLE_WEIGHT_MEDIUM;
+    }
+
+    static int computeHomeCardTitleHeightDp(int sizeSp) {
+        int clamped = clampHomeTitleSizeSp(sizeSp);
+        return Math.max(26, Math.round(clamped * 1.55f) + 7);
+    }
+
+    /**
+     * Applies the user's configured Home poster/episode card title font size and weight, returning
+     * the matching title row height in pixels so larger sizes never clip CJK glyphs.
+     */
+    static int applyHomeCardTitleStyle(MainActivity a, TextView titleView) {
+        int sizeSp =
+                clampHomeTitleSizeSp(
+                        a != null && a.prefs != null
+                                ? a.prefs.getInt(
+                                        Prefs.TV_HOME_CARD_TITLE_SIZE_SP,
+                                        DEFAULT_HOME_TITLE_SIZE_SP)
+                                : DEFAULT_HOME_TITLE_SIZE_SP);
+        int weight =
+                clampHomeTitleWeight(
+                        a != null && a.prefs != null
+                                ? a.prefs.getInt(
+                                        Prefs.TV_HOME_CARD_TITLE_WEIGHT, HOME_TITLE_WEIGHT_NORMAL)
+                                : HOME_TITLE_WEIGHT_NORMAL);
+        if (titleView != null) {
+            titleView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp);
+            if (weight == HOME_TITLE_WEIGHT_NORMAL) {
+                titleView.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+                titleView.getPaint().setFakeBoldText(false);
+            } else if (weight == HOME_TITLE_WEIGHT_MEDIUM) {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    titleView.setTypeface(Typeface.create(Typeface.DEFAULT, 600, false));
+                    titleView.getPaint().setFakeBoldText(false);
+                } else {
+                    titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                    titleView.getPaint().setFakeBoldText(false);
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    titleView.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+                } else {
+                    titleView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                }
+                titleView.getPaint().setFakeBoldText(true);
+            }
+        }
+        int heightDp = computeHomeCardTitleHeightDp(sizeSp);
+        return a != null ? a.dp(heightDp) : heightDp;
+    }
+
     private static final int IDLE_TITLE_COLOR = 0xff949fb0;
     private static final int FOCUSED_TITLE_COLOR = 0xfff5f5f7;
     private static final int TAG_POSTER_VIEW = 0x5f505354; // "PST"
@@ -291,7 +359,9 @@ final class TvV17PosterCard {
 
     /** Hides redundant rounded-rect placeholder overdraw once an opaque poster bitmap is bound. */
     static void onPosterBitmapBound(ImageView art, android.graphics.Bitmap bitmap) {
-        if (art == null || !shouldClearPlaceholderBackground(isOpaqueCoverBitmap(bitmap), art.getScaleType())) {
+        if (art == null
+                || !shouldClearPlaceholderBackground(
+                        isOpaqueCoverBitmap(bitmap), art.getScaleType())) {
             return;
         }
         Drawable artBg = art.getBackground();
@@ -459,6 +529,10 @@ final class TvV17PosterCard {
         }
     }
 
+    static boolean shouldSnapPosterLift(int sdkInt, boolean reducedMotion, boolean rapidKeyBurst) {
+        return reducedMotion || (sdkInt <= 28 && rapidKeyBurst);
+    }
+
     static void focus(MainActivity a, View card, TextView title, boolean focused) {
         focus(a, card, title, focused, 12);
     }
@@ -469,12 +543,13 @@ final class TvV17PosterCard {
         if (existingCtrl instanceof PosterLiftController) {
             PosterLiftController ctrl = (PosterLiftController) existingCtrl;
             if (ctrl.cornerDp == cornerDp && (title == null || ctrl.title == title)) {
-                boolean immediate =
-                        Build.VERSION.SDK_INT <= 28
-                                && a.current != null
+                boolean rapidKeyBurst =
+                        a.current != null
                                 && a.current.home
                                 && a.current.retainedHome != null
-                                && a.current.retainedHome.isNavigating();
+                                && a.current.retainedHome.isRapidKeyNavigating();
+                boolean immediate =
+                        shouldSnapPosterLift(Build.VERSION.SDK_INT, a.reduced, rapidKeyBurst);
                 ctrl.update(focused, a.reduced, immediate, ctrl.maxTyPx, ctrl.liftedTzPx);
                 return;
             }
@@ -521,7 +596,8 @@ final class TvV17PosterCard {
                     ImageView innerArt = findPosterView(artSurface);
                     if (innerArt != null && innerArt != artSurface) {
                         Drawable placeholder = innerArt.getBackground();
-                        if (placeholder == null && innerArt.getTag(TAG_PLACEHOLDER_BG) instanceof Drawable) {
+                        if (placeholder == null
+                                && innerArt.getTag(TAG_PLACEHOLDER_BG) instanceof Drawable) {
                             placeholder = (Drawable) innerArt.getTag(TAG_PLACEHOLDER_BG);
                         }
                         if (placeholder != null && artSurface.getTag(TAG_PLACEHOLDER_BG) == null) {
@@ -596,12 +672,12 @@ final class TvV17PosterCard {
             }
             card.setTag(TAG_LIFT_CTRL, ctrl);
         }
-        boolean immediate =
-                Build.VERSION.SDK_INT <= 28
-                        && a.current != null
+        boolean rapidKeyBurst =
+                a.current != null
                         && a.current.home
                         && a.current.retainedHome != null
-                        && a.current.retainedHome.isNavigating();
+                        && a.current.retainedHome.isRapidKeyNavigating();
+        boolean immediate = shouldSnapPosterLift(Build.VERSION.SDK_INT, reduced, rapidKeyBurst);
         ctrl.update(focused, reduced, immediate, maxTy, liftedTz);
     }
 }

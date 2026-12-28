@@ -137,9 +137,10 @@ class DanmuTextPainterPool {
 class DanmuActiveEntry {
   final DanmuItem item;
   final int lane;
-  final int durationMs;
+  int durationMs;
+  late double startMs = item.timeMs.toDouble();
   final double width;
-  final double velocityPxPerMs;
+  double velocityPxPerMs;
   double x = 0;
   double y = 0;
 
@@ -179,6 +180,31 @@ class DanmuLayoutEngine {
   final Set<String> _droppedIds = <String>{};
 
   int? _lastEffectiveMs;
+  int? _lastScrollDurationMs;
+  bool _rescan = true;
+  final _expired = <String>[];
+
+  void invalidateCandidates() => _rescan = true;
+
+  // Scale remaining travel time AND both collision deadlines about the
+  // current media time. Items already on screen keep their lane and x.
+  void _retimeScroll(int now, int duration) {
+    final old = _lastScrollDurationMs;
+    _lastScrollDurationMs = duration;
+    if (old == null || old == duration) return;
+    final scale = duration / old;
+    for (final entry in _active.values) {
+      if (entry.item.mode != 1) continue;
+      entry.startMs = now + (entry.startMs - now) * scale;
+      entry.durationMs = duration;
+      entry.velocityPxPerMs /= scale;
+    }
+    for (var i = 0; i < maxSupportedLanes; i++) {
+      _entryClearTimeMs[i] = now + (_entryClearTimeMs[i] - now) * scale;
+      _tailExitTimeMs[i] = now + (_tailExitTimeMs[i] - now) * scale;
+      _prevVelocity[i] /= scale;
+    }
+  }
   double _lastViewW = -1;
   double _lastViewH = -1;
   double _lastFontSize = -1;
@@ -226,6 +252,8 @@ class DanmuLayoutEngine {
     _droppedOrder.clear();
     _droppedIds.clear();
     _lastEffectiveMs = null;
+    _lastScrollDurationMs = null;
+    _rescan = true;
   }
 
   int allocateScrollLane({
@@ -290,6 +318,7 @@ class DanmuLayoutEngine {
     required int rowCap,
     required int maxOnScreenItems,
     required int scrollDurationMs,
+    bool incremental = false,
     required bool showScroll,
     required bool showTop,
     required bool showBottom,
@@ -328,14 +357,16 @@ class DanmuLayoutEngine {
       _lastTopInset = topInset;
       _lastBottomSafeInset = bottomSafeInset;
     }
+    final previous = _lastEffectiveMs;
     _lastEffectiveMs = effectiveMs;
+    _retimeScroll(effectiveMs, scrollDurationMs);
 
     // 1. Expire finished or mode-disabled entries
     if (_active.isNotEmpty) {
-      final expired = <String>[];
+      final expired = _expired..clear();
       for (final entry in _active.entries) {
         final item = entry.value.item;
-        final age = effectiveMs - item.timeMs;
+        final age = effectiveMs - entry.value.startMs;
         final modeDisabled = (item.mode == 1 && !showScroll) ||
             (item.mode == 5 && !showTop) ||
             (item.mode == 4 && !showBottom);
@@ -349,7 +380,23 @@ class DanmuLayoutEngine {
     }
 
     // 2. Admit newly arriving candidates
-    for (final item in candidates) {
+    // During continuous playback only new arrivals need admission. A late
+    // window, seek, mode/filter change or geometry change forces a rescan.
+    var first = 0;
+    if (incremental && !_rescan && previous != null && effectiveMs >= previous) {
+      var end = candidates.length;
+      while (first < end) {
+        final mid = (first + end) >>> 1;
+        if (candidates[mid].timeMs <= previous) {
+          first = mid + 1;
+        } else {
+          end = mid;
+        }
+      }
+    }
+    _rescan = false;
+    for (var index = first; index < candidates.length; index++) {
+      final item = candidates[index];
       final age = effectiveMs - item.timeMs;
       if (age < 0) break;
       if (item.mode == 1 && !showScroll) continue;
@@ -397,7 +444,7 @@ class DanmuLayoutEngine {
     final lineHeight = fontSize * lineHeightFactor;
     final safeBottom = math.max(minBottomSafeInset, bottomSafeInset);
     for (final entry in _active.values) {
-      final age = effectiveMs - entry.item.timeMs;
+      final age = effectiveMs - entry.startMs;
       if (entry.item.mode == 5) {
         entry.x = (viewWidth - entry.width) * 0.5;
         entry.y = topInset + entry.lane * lineHeight;
@@ -471,6 +518,7 @@ class DanmuLayerPainter extends CustomPainter {
       rowCap: settings.maxRows,
       maxOnScreenItems: maxOnScreenItems,
       scrollDurationMs: scrollDurationMs,
+      incremental: true,
       showScroll: settings.showScroll,
       showTop: settings.showTop,
       showBottom: settings.showBottom,
@@ -620,6 +668,8 @@ class _DanmuLayerState extends State<DanmuLayer>
   Ticker? _ticker;
   bool _lifecycleObserverRegistered = false;
   bool _appBackgrounded = false;
+  int? _lastCacheTickMs;
+  int? _lastPaintMs;
   DanmuBlockFilter _blockFilter = DanmuBlockFilter.empty;
 
   bool get _isDesktop {
@@ -663,7 +713,10 @@ class _DanmuLayerState extends State<DanmuLayer>
     }
   }
 
+  int? _bindingGeneration;
+
   void _attachCache(DanmuSegmentCache? cache) {
+    _bindingGeneration = cache?.bindingGeneration;
     if (cache == null || cache.isDisposed) return;
     cache.addListener(_onCacheUpdated);
     cache.setTimeOffsetMs(widget.settings.timeOffsetMs);
@@ -678,7 +731,8 @@ class _DanmuLayerState extends State<DanmuLayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final backgrounded = state != AppLifecycleState.resumed;
+    final backgrounded = state != AppLifecycleState.resumed &&
+        !(_isDesktop && state == AppLifecycleState.inactive);
     if (_appBackgrounded == backgrounded) return;
     _appBackgrounded = backgrounded;
     _syncTickerState();
@@ -689,6 +743,13 @@ class _DanmuLayerState extends State<DanmuLayer>
     super.didUpdateWidget(oldWidget);
     var shouldRepaint = false;
 
+    if (oldWidget.items != widget.items ||
+        oldWidget.settings.enabled != widget.settings.enabled ||
+        oldWidget.settings.showScroll != widget.settings.showScroll ||
+        oldWidget.settings.showTop != widget.settings.showTop ||
+        oldWidget.settings.showBottom != widget.settings.showBottom) {
+      _layoutEngine.invalidateCandidates();
+    }
     if (oldWidget.segmentCache != widget.segmentCache) {
       final oldCache = oldWidget.segmentCache;
       if (oldCache != null && !oldCache.isDisposed) {
@@ -769,6 +830,13 @@ class _DanmuLayerState extends State<DanmuLayer>
   }
 
   void _onCacheUpdated() {
+    final generation = widget.segmentCache?.bindingGeneration;
+    if (generation != _bindingGeneration) {
+      _bindingGeneration = generation;
+      _layoutEngine.reset();
+    } else {
+      _layoutEngine.invalidateCandidates();
+    }
     if (mounted) _frameTick.value++;
   }
 
@@ -780,6 +848,8 @@ class _DanmuLayerState extends State<DanmuLayer>
         widget.settings.effectiveEnabled &&
         widget.playing;
     if (shouldRun && !ticker.isActive) {
+      _lastCacheTickMs = null;
+      _lastPaintMs = null;
       _clock.onTickerStarted(_externalPositionMs);
       ticker.start();
     } else if (!shouldRun && ticker.isActive) {
@@ -790,7 +860,15 @@ class _DanmuLayerState extends State<DanmuLayer>
   void _onTick(Duration elapsed) {
     _clock.onTick(elapsed);
     final rawPos = _interpolatedRawPositionMs();
-    widget.segmentCache?.onPlaybackTick(rawPos, playing: widget.playing);
+    // Fetch scheduling is independent of display refresh. Interpolate and
+    // repaint on every vsync, without polling the network cache per frame.
+    if (_lastCacheTickMs == null || (rawPos - _lastCacheTickMs!).abs() >= 200) {
+      _lastCacheTickMs = rawPos;
+      widget.segmentCache?.onPlaybackTick(rawPos, playing: widget.playing);
+    }
+    if (_lastPaintMs == rawPos ||
+        (widget.segmentCache?.totalCachedItemCount ?? widget.items.length) == 0) return;
+    _lastPaintMs = rawPos;
     _frameTick.value++;
   }
 

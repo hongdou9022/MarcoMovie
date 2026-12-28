@@ -883,7 +883,8 @@ public final class Batch2DataSafetyChecks {
         check(
                 libPage.contains("CloudSyncDialog.clearHistoryWithTombstone(")
                         && (libPage.contains("CloudSyncDialog.removeHistoryWithTombstone(")
-                                || libPage.contains("CloudSyncDialog.removeHistoriesWithTombstone("))
+                                || libPage.contains(
+                                        "CloudSyncDialog.removeHistoriesWithTombstone("))
                         && libPage.contains("CloudSyncDialog.removeFavoriteWithTombstone(")
                         && !libPage.contains("CloudSyncDialog.toggleFavoriteWithTombstone("),
                 "D3/R6 wiring: MobileLibraryPage routes clear, delete, and idempotent unfavorite through atomic CloudSyncDialog");

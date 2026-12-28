@@ -416,6 +416,7 @@ final class WatchHistory {
         e.tmdbKey = sanitizeTmdbKey(src.tmdbKey);
         e.doubanId = sanitizeDoubanId(src.doubanId);
         e.mediaYear = sanitizeMediaYear(src.mediaYear);
+        e.searchQuery = src.searchQuery == null ? "" : src.searchQuery.trim();
         e.index = src.index;
         e.position = src.position;
         e.duration = src.duration;
@@ -720,6 +721,7 @@ final class WatchHistory {
         String tmdbKey = "";
         String doubanId = "";
         String mediaYear = "";
+        String searchQuery = "";
         int index, position, duration;
         long updated;
 
@@ -763,6 +765,9 @@ final class WatchHistory {
             if (!cleanYear.isEmpty()) {
                 obj.put("mediaYear", cleanYear);
             }
+            if (searchQuery != null && !searchQuery.trim().isEmpty()) {
+                obj.put("searchQuery", searchQuery.trim());
+            }
             return obj;
         }
     }
@@ -793,6 +798,7 @@ final class WatchHistory {
                 e.tmdbKey = sanitizeTmdbKey(Cms.optSafeString(o, "tmdbKey"));
                 e.doubanId = sanitizeDoubanId(Cms.optSafeString(o, "doubanId"));
                 e.mediaYear = sanitizeMediaYear(Cms.optSafeString(o, "mediaYear"));
+                e.searchQuery = Cms.optSafeString(o, "searchQuery");
                 e.index = Math.max(0, o.optInt("index", o.optInt("episodeIndex", 0)));
                 e.position =
                         Math.max(

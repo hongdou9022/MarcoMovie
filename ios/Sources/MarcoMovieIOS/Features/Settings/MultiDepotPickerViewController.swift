@@ -1493,6 +1493,9 @@ public final class MultiDepotPickerViewController: MarcoBaseSettingsTableControl
 
     public func updateSearchResults(for searchController: UISearchController) {
         guard !isManagementMode, isViewLoaded else { return }
+        if searchController.searchBar.searchTextField.markedTextRange != nil {
+            return
+        }
         let nextQuery = searchController.searchBar.text ?? ""
         guard nextQuery != searchQuery else { return }
         searchQuery = nextQuery
@@ -1500,10 +1503,12 @@ public final class MultiDepotPickerViewController: MarcoBaseSettingsTableControl
         if isMultiSelectMode {
             rebuildNavBarItems()
         }
-        if viewIfLoaded?.window != nil {
-            tableView.reloadSections(IndexSet(integer: 1), with: .none)
-        } else {
-            tableView.reloadData()
+        UIView.performWithoutAnimation {
+            if viewIfLoaded?.window != nil {
+                tableView.reloadSections(IndexSet(integer: 1), with: .none)
+            } else {
+                tableView.reloadData()
+            }
         }
     }
 

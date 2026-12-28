@@ -20,6 +20,7 @@ import android.widget.TextView;
 /** Remote-first, content-width menu. Larger forms use the regular settings dialog. */
 final class TvAnchoredChoice {
     static final String TAG_OWNED_POPUP = "tv-anchored-choice";
+
     interface OnChoice {
         void select(int index);
     }
@@ -58,7 +59,10 @@ final class TvAnchoredChoice {
         panel.setTag(TAG_OWNED_POPUP);
         panel.setLayoutDirection(anchor.getLayoutDirection());
         panel.setPadding(a.dp(8), a.dp(6), a.dp(8), a.dp(8));
-        panel.setBackground(surface(a, 0xff1e2430, 0xff3a4657, 13));
+        panel.setBackground(
+                a.isTvDevice()
+                        ? TvGlassTier.createLiquidPanel(a, a.dp(14), TvGlassTier.currentTier(a))
+                        : surface(a, 0xff1e2430, 0xff3a4657, 13));
         TextView heading = a.text(title, 14, 0xffc4ccdb);
         heading.setTypeface(null, Typeface.BOLD);
         heading.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(9));
@@ -176,8 +180,15 @@ final class TvAnchoredChoice {
                         }
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             userMovedFocus[0] = true;
-                            int next = Math.max(0, Math.min(rows.length - 1,
-                                    index + (key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
+                            int next =
+                                    Math.max(
+                                            0,
+                                            Math.min(
+                                                    rows.length - 1,
+                                                    index
+                                                            + (key == KeyEvent.KEYCODE_DPAD_UP
+                                                                    ? -1
+                                                                    : 1)));
                             if (next != index) rows[next].requestFocus();
                         }
                         return true;

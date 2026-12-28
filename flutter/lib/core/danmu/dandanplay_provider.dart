@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpClient;
 import 'dart:math' as math;
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -193,17 +194,32 @@ class DandanplayProvider implements DanmuProvider {
     return _shouldSignOrigin(effectiveOrigin);
   }
 
+  // danmu_api appends provider attribution *after* the work metadata.
+  // Keep the raw label for manual selection and never strip ordinary "from"
+  // phrases such as "Letter from London".
+  static final _attribution = RegExp(
+    r'(?<=[\]】）)\s])from\s+(?:iqiyi|qiyi|qq|tencent|youku|mgtv|bilibili|bili|sohu|pptv|acfun|优酷|爱奇艺|腾讯视频|芒果TV|哔哩哔哩)\s*$',
+    caseSensitive: false,
+  );
+
+  static String workTitle(String raw) {
+    final match = _attribution.firstMatch(raw);
+    if (match == null) return raw.trim();
+    final title = raw.substring(0, match.start).trim();
+    return title.isEmpty ? raw.trim() : title;
+  }
+
   static bool _hasConfirmedFullIdentity(
     DanmuCandidate candidate,
     DanmuMatchQuery query,
   ) {
-    final normQ = SeriesScraper.normalizeWorkCoreTitle(query.title);
-    final normA = SeriesScraper.normalizeWorkCoreTitle(candidate.animeTitle);
+    final normQ = SeriesScraper.normalizeWorkCoreTitle(workTitle(query.title));
+    final normA = SeriesScraper.normalizeWorkCoreTitle(workTitle(candidate.animeTitle));
     if (normQ.isNotEmpty) {
       if (normA.isEmpty) return false;
       if (!SeriesScraper.areWorkTitlesEquivalent(
-        query.title,
-        candidate.animeTitle,
+        workTitle(query.title),
+        workTitle(candidate.animeTitle),
         seasonNumber: query.seasonNumber,
       )) {
         return false;
@@ -214,7 +230,7 @@ class DandanplayProvider implements DanmuProvider {
       if (epText.isEmpty) return false;
       final scraped = SeriesScraper.scrapeEpisodeName(
         epText,
-        seriesTitle: candidate.animeTitle,
+        seriesTitle: workTitle(candidate.animeTitle),
       );
       if (scraped.isSpecial ||
           scraped.resolvedEpisodeNumber != query.episodeIndex) {
@@ -224,11 +240,11 @@ class DandanplayProvider implements DanmuProvider {
     final reqSeason = query.seasonNumber;
     if (reqSeason != null && reqSeason > 0) {
       final candSeason =
-          _extractCandidateSeason(candidate.animeTitle, candidate.episodeTitle);
+          _extractCandidateSeason(workTitle(candidate.animeTitle), candidate.episodeTitle);
       if (candSeason == reqSeason) return true;
       if (candSeason == null && reqSeason > 1) {
         final normalizedAnime =
-            SeriesScraper.normalizeSequelNumerals(candidate.animeTitle);
+            SeriesScraper.normalizeSequelNumerals(workTitle(candidate.animeTitle));
         if (RegExp('(?<=[\\u4e00-\\u9fff])$reqSeason\\b')
             .hasMatch(normalizedAnime)) {
           return true;
@@ -291,8 +307,8 @@ class DandanplayProvider implements DanmuProvider {
     });
 
     final best = pool.first;
-    final bestSeason = _extractCandidateSeason(best.animeTitle, best.episodeTitle);
-    final bestCoreTitle = SeriesScraper.normalizeWorkCoreTitle(best.animeTitle);
+    final bestSeason = _extractCandidateSeason(workTitle(best.animeTitle), best.episodeTitle);
+    final bestCoreTitle = SeriesScraper.normalizeWorkCoreTitle(workTitle(best.animeTitle));
 
     const double ambiguityMargin = 0.08;
     for (final other in pool.skip(1)) {
@@ -309,14 +325,14 @@ class DandanplayProvider implements DanmuProvider {
       }
       // Conflicting explicit seasons across top candidates (e.g. S01 vs S02):
       final otherSeason =
-          _extractCandidateSeason(other.animeTitle, other.episodeTitle);
+          _extractCandidateSeason(workTitle(other.animeTitle), other.episodeTitle);
       if (bestSeason != null &&
           otherSeason != null &&
           bestSeason != otherSeason) {
         return null;
       }
       // Conflicting work titles across top candidates:
-      final otherCoreTitle = SeriesScraper.normalizeWorkCoreTitle(other.animeTitle);
+      final otherCoreTitle = SeriesScraper.normalizeWorkCoreTitle(workTitle(other.animeTitle));
       if (bestCoreTitle.isNotEmpty &&
           otherCoreTitle.isNotEmpty &&
           bestCoreTitle != otherCoreTitle) {
@@ -813,6 +829,7 @@ class DandanplayProvider implements DanmuProvider {
     required double baseConfidence,
     bool isExactMatch = false,
   }) {
+    animeTitle = workTitle(animeTitle);
     var score = baseConfidence;
     final candIsMc = SeriesScraper.isMotionComicText(
       animeTitle,
@@ -825,7 +842,7 @@ class DandanplayProvider implements DanmuProvider {
     bool titleUnrelated = false;
     bool titleNotExactWork = false;
     bool missingIdentityEvidence = false;
-    final normQ = SeriesScraper.normalizeWorkCoreTitle(query.title);
+    final normQ = SeriesScraper.normalizeWorkCoreTitle(workTitle(query.title));
     final normA = SeriesScraper.normalizeWorkCoreTitle(animeTitle);
     if (normQ.isNotEmpty && normA.isEmpty) {
       if (!isExactMatch) {
@@ -835,7 +852,7 @@ class DandanplayProvider implements DanmuProvider {
       }
     } else if (normQ.isNotEmpty && normA.isNotEmpty) {
       if (SeriesScraper.areWorkTitlesEquivalent(
-        query.title,
+        workTitle(query.title),
         animeTitle,
         seasonNumber: query.seasonNumber,
       )) {
@@ -1016,7 +1033,7 @@ class DandanplayProvider implements DanmuProvider {
     DanmuMatchQuery query, {
     DanmuCancelToken? cancelToken,
   }) async {
-    var cleanTitle = _cleanTitle(query.title);
+    var cleanTitle = _cleanTitle(workTitle(query.title));
     if (cleanTitle.isEmpty) return const <DanmuCandidate>[];
     if (query.isMotionComic &&
         !SeriesScraper.isMotionComicText(cleanTitle)) {
@@ -1140,49 +1157,44 @@ class DandanplayProvider implements DanmuProvider {
       method: 'GET',
       cancelToken: cancelToken,
     );
-    final trimmed = body.trim();
-    if (trimmed.startsWith('{')) {
+    final (rawSegments, comments) = await _decodeEpisode(body);
+    cancelToken?.throwIfCancelled();
+    if (rawSegments != null) {
       try {
-        final decoded = jsonDecode(trimmed);
-        if (decoded is Map<String, dynamic> && decoded['segments'] is List) {
-          final rawSegs = decoded['segments'] as List;
-          if (rawSegs.isNotEmpty) {
-            final segments = <DanmuSegmentDescriptor>[];
-            for (final raw in rawSegs) {
-              if (raw is! Map) continue;
-              final startMs = raw.containsKey('startMs')
-                  ? (raw['startMs'] as num).toInt()
-                  : ((raw['startSec'] as num?)?.toDouble() ?? 0.0) * 1000 ~/ 1;
-              final endMs = raw.containsKey('endMs')
-                  ? (raw['endMs'] as num).toInt()
-                  : ((raw['endSec'] as num?)?.toDouble() ?? 0.0) * 1000 ~/ 1;
-              final rawSegUrl =
-                  (raw['segmentUrl'] ?? raw['url'] ?? '').toString().trim();
-              if (endMs <= startMs || rawSegUrl.isEmpty) continue;
-              final validated = _validateSegmentUri(rawSegUrl, bound.origin);
-              segments.add(
-                DanmuSegmentDescriptor(
-                  startMs: startMs,
-                  endMs: endMs,
-                  segmentUrl: validated.toString(),
-                ),
-              );
-            }
-            if (segments.isNotEmpty) {
-              return DanmuEpisodeSession(
-                boundEpisodeId: boundEpisodeId,
-                segmented: true,
-                segments: List<DanmuSegmentDescriptor>.unmodifiable(segments),
-              );
-            }
-          }
+        final segments = <DanmuSegmentDescriptor>[];
+        for (final raw in rawSegments) {
+          if (raw is! Map) continue;
+          final startMs = raw.containsKey('startMs')
+              ? (raw['startMs'] as num).toInt()
+              : ((raw['startSec'] as num?)?.toDouble() ?? 0.0) * 1000 ~/ 1;
+          final endMs = raw.containsKey('endMs')
+              ? (raw['endMs'] as num).toInt()
+              : ((raw['endSec'] as num?)?.toDouble() ?? 0.0) * 1000 ~/ 1;
+          final rawSegUrl =
+              (raw['segmentUrl'] ?? raw['url'] ?? '').toString().trim();
+          if (endMs <= startMs || rawSegUrl.isEmpty) continue;
+          final validated = _validateSegmentUri(rawSegUrl, bound.origin);
+          segments.add(
+            DanmuSegmentDescriptor(
+              startMs: startMs,
+              endMs: endMs,
+              segmentUrl: validated.toString(),
+            ),
+          );
+        }
+        if (segments.isNotEmpty) {
+          return DanmuEpisodeSession(
+            boundEpisodeId: boundEpisodeId,
+            segmented: true,
+            segments: List<DanmuSegmentDescriptor>.unmodifiable(segments),
+          );
         }
       } on FormatException {
         rethrow;
       } catch (_) {}
     }
 
-    final full = parseDanmuPayload(trimmed, maxItems: maxFullEpisodeItems);
+    final full = comments ?? await _decodeComments(body);
     return DanmuEpisodeSession(
       boundEpisodeId: boundEpisodeId,
       segmented: false,
@@ -1227,7 +1239,8 @@ class DandanplayProvider implements DanmuProvider {
         method: 'GET',
         cancelToken: cancelToken,
       );
-      final parsed = parseDanmuPayload(body, maxItems: maxFullEpisodeItems);
+      final parsed = await _decodeComments(body);
+      cancelToken?.throwIfCancelled();
       for (final item in parsed) {
         if (item.timeMs >= windowStartMs && item.timeMs < windowEndMs) {
           collected.add(item);
@@ -1606,6 +1619,33 @@ class DandanplayProvider implements DanmuProvider {
   // Standard Danmu Payload Normalization (JSON / Simplified Array / XML)
   // ---------------------------------------------------------------------------
 
+  // Do not capture the HTTP client, credentials or cancellation token in
+  // background work. Validate segment URLs on the original provider.
+  static Future<(List<dynamic>?, List<DanmuItem>?)> _decodeEpisode(String body) {
+    if (body.length < 32768) return Future.value(_decodeEnvelope(body));
+    return Isolate.run(() => _decodeEnvelope(body));
+  }
+
+  static (List<dynamic>?, List<DanmuItem>?) _decodeEnvelope(String body) {
+    if (body.length > maxPayloadBytes) {
+      throw const FormatException('Danmu payload exceeds 8 MB limit');
+    }
+    final text = body.trim();
+    if (!text.startsWith('{')) return (null, parseDanmuPayload(text));
+    final root = jsonDecode(text);
+    if (root is Map && root['segments'] is List && (root['segments'] as List).isNotEmpty) {
+      return (root['segments'] as List, null);
+    }
+    final out = <DanmuItem>[];
+    _parseJsonPayload(root, out, maxFullEpisodeItems);
+    return (null, sortDedupAndCap(out, maxFullEpisodeItems));
+  }
+
+  static Future<List<DanmuItem>> _decodeComments(String body) {
+    if (body.length < 32768) return Future.value(parseDanmuPayload(body));
+    return Isolate.run(() => parseDanmuPayload(body));
+  }
+
   static List<DanmuItem> parseDanmuPayload(
     String body, {
     int maxItems = maxFullEpisodeItems,
@@ -1623,7 +1663,7 @@ class DandanplayProvider implements DanmuProvider {
     if (content.startsWith('<')) {
       _parseXmlPayload(content, out, maxItems);
     } else {
-      _parseJsonPayload(content, out, maxItems);
+      _parseJsonPayload(jsonDecode(content), out, maxItems);
     }
     return sortDedupAndCap(out, maxItems);
   }
@@ -1665,11 +1705,10 @@ class DandanplayProvider implements DanmuProvider {
   }
 
   static void _parseJsonPayload(
-    String content,
+    Object? root,
     List<DanmuItem> out,
     int maxItems,
   ) {
-    final root = jsonDecode(content);
     List<dynamic>? list;
     if (root is List) {
       list = root;
@@ -1819,7 +1858,7 @@ class DandanplayProvider implements DanmuProvider {
   }
 
   static String _buildCleanFileName(DanmuMatchQuery query) {
-    var t = _cleanTitle(query.title);
+    var t = _cleanTitle(workTitle(query.title));
     if (t.isEmpty) return '';
     if (query.isMotionComic && !SeriesScraper.isMotionComicText(t)) {
       t = '$t 动态漫画';

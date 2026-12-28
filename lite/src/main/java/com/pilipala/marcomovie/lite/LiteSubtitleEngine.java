@@ -89,7 +89,7 @@ public final class LiteSubtitleEngine {
 
     public static LiteSubtitleEngine loadUrl(String url, Map<String, String> headers)
             throws Exception {
-        String raw = LiteCatalog.fetchText(url, headers);
+        String raw = LiteCatalog.fetchText(LiteLocalProxy.authorizeMediaAddress(url), headers);
         return parse(raw);
     }
 

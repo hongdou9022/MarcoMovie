@@ -72,6 +72,8 @@ public final class TvBlurayIsoChecks {
         testBdavM2tsExtractorAndMoviePlayerOrder();
         testPlaybackControllerErrorPredicatesAndCleanup();
         testRedTeamHardeningRegressions();
+        testBlurayHdmvAudioSubtitleVideoAndMplsStn();
+        testBlurayHdmvAdversarialFuzzing();
         System.out.println("TvBlurayIsoChecks: ALL " + passed + " CHECKS PASSED");
     }
 
@@ -1307,6 +1309,958 @@ public final class TvBlurayIsoChecks {
         System.arraycopy(a, 0, out, 0, a.length);
         System.arraycopy(b, 0, out, a.length, b.length);
         return out;
+    }
+
+    private static void testBlurayHdmvAudioSubtitleVideoAndMplsStn() throws Exception {
+        // 1. BlurayTsPayloadReaderFactory maps all Blu-ray HDMV stream types
+        int tsFlags =
+                androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+                                .FLAG_ALLOW_NON_IDR_KEYFRAMES
+                        | androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+                                .FLAG_DETECT_ACCESS_UNITS
+                        | androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+                                .FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+                        | androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+                                .FLAG_IGNORE_SPLICE_INFO_STREAM;
+        BdavM2tsExtractor.BlurayTsPayloadReaderFactory factory =
+                new BdavM2tsExtractor.BlurayTsPayloadReaderFactory(tsFlags);
+        androidx.media3.extractor.ts.TsPayloadReader.EsInfo emptyEs =
+                new androidx.media3.extractor.ts.TsPayloadReader.EsInfo(
+                        0, null, 0, null, new byte[0]);
+        for (int st :
+                new int[] {
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_LPCM,
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_TRUEHD,
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_EAC3,
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_DTS_HD_HRA,
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_DTS_HD_MA,
+                    BdavM2tsExtractor.STREAM_TYPE_HDMV_PGS,
+                    BdavM2tsExtractor.STREAM_TYPE_VC1
+                }) {
+            check(
+                    factory.createPayloadReader(st, emptyEs) != null,
+                    "BlurayTsPayloadReaderFactory creates reader for HDMV streamType 0x"
+                            + Integer.toHexString(st));
+        }
+
+        // 2. HdmvLpcmReader: 24-bit BE 5.1 Blu-ray order (L,R,C,LS,RS,LFE) -> 16-bit LE WAV order
+        // (L,R,C,LFE,LS,RS)
+        final java.util.List<Format> lpcmFormats = new java.util.ArrayList<>();
+        final ByteArrayOutputStream lpcmSamples = new ByteArrayOutputStream();
+        ExtractorOutput lpcmOut =
+                recordingTrackOutput(C.TRACK_TYPE_AUDIO, lpcmFormats, lpcmSamples);
+        BdavM2tsExtractor.HdmvLpcmReader lpcm = new BdavM2tsExtractor.HdmvLpcmReader("yue", 0);
+        lpcm.createTracks(
+                lpcmOut,
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 0x1100, 8192));
+        byte[] lpcmPes = new byte[4 + 6 * 3];
+        lpcmPes[0] = 0x00;
+        lpcmPes[1] = 18; // 1 frame of 6ch * 3 bytes (24-bit BE)
+        lpcmPes[2] = (byte) ((9 << 4) | 1); // 5.1 (9) @ 48kHz (1)
+        lpcmPes[3] = (byte) (3 << 6); // 24-bit (3)
+        // Channel samples: L=0x010203, R=0x111213, C=0x212223, LS=0x313233, RS=0x414243,
+        // LFE=0x515253
+        byte[][] ch24 = {
+            {0x01, 0x02, 0x03},
+            {0x11, 0x12, 0x13},
+            {0x21, 0x22, 0x23},
+            {0x31, 0x32, 0x33},
+            {0x41, 0x42, 0x43},
+            {0x51, 0x52, 0x53}
+        };
+        for (int c = 0; c < 6; c++) {
+            System.arraycopy(ch24[c], 0, lpcmPes, 4 + c * 3, 3);
+        }
+        lpcm.packetStarted(1000L, 0);
+        lpcm.consume(new ParsableByteArray(lpcmPes));
+        lpcm.packetFinished(false);
+        checkEquals(1, lpcmFormats.size(), "HdmvLpcmReader emits AUDIO_RAW format");
+        checkEquals(
+                androidx.media3.common.MimeTypes.AUDIO_RAW,
+                lpcmFormats.get(0).sampleMimeType,
+                "HdmvLpcmReader sampleMimeType is audio/raw");
+        checkEquals(6, lpcmFormats.get(0).channelCount, "HdmvLpcmReader parses 5.1 = 6 channels");
+        checkEquals(48000, lpcmFormats.get(0).sampleRate, "HdmvLpcmReader parses 48kHz");
+        checkEquals(
+                C.ENCODING_PCM_16BIT,
+                lpcmFormats.get(0).pcmEncoding,
+                "HdmvLpcmReader outputs PCM_16BIT");
+        // Expected WAV 5.1 order (L,R,C,LFE,LS,RS) top-16-bit LE:
+        byte[] expectedWav51 = {
+            0x02, 0x01, 0x12, 0x11, 0x22, 0x21, 0x52, 0x51, 0x32, 0x31, 0x42, 0x41
+        };
+        check(
+                Arrays.equals(expectedWav51, lpcmSamples.toByteArray()),
+                "HdmvLpcmReader remaps Blu-ray 5.1 channels to WAV order in 16-bit LE");
+
+        // 3. BlurayTrueHdReader: separates interleaved AC-3 core (0x0B 0x77) from TrueHD major sync
+        final java.util.List<Format> thdFormats = new java.util.ArrayList<>();
+        final ByteArrayOutputStream thdSamples = new ByteArrayOutputStream();
+        BdavM2tsExtractor.BlurayTrueHdReader thdReader =
+                new BdavM2tsExtractor.BlurayTrueHdReader("chi", 0, Boolean.TRUE);
+        thdReader.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_AUDIO, thdFormats, thdSamples),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 0x1101, 8192));
+        byte[] ac3Packet = new byte[] {0x0B, 0x77, 0x00, 0x00, 0x1C, 0x00, 0x00, 0x00};
+        byte[] thdMajor = new byte[24];
+        thdMajor[0] = 0x00;
+        thdMajor[1] = 0x0C;
+        thdMajor[4] = (byte) 0xF8;
+        thdMajor[5] = 0x72;
+        thdMajor[6] = 0x6F;
+        thdMajor[7] = (byte) 0xBA; // TrueHD major sync
+        thdMajor[8] = 0x00; // 48kHz
+        thdMajor[11] = 0x00;
+        thdMajor[12] = 0x0F; // 6ch mask (2+1+1+2 = 6)
+        thdReader.packetStarted(1000L, 0);
+        thdReader.consume(new ParsableByteArray(ac3Packet));
+        thdReader.packetFinished(false);
+        checkEquals(0, thdSamples.size(), "TrueHD mode ignores interleaved AC-3 core PES packets");
+        thdReader.packetStarted(2000L, 0);
+        thdReader.consume(new ParsableByteArray(thdMajor));
+        thdReader.packetFinished(false);
+        checkEquals(1, thdFormats.size(), "TrueHD mode emits AUDIO_TRUEHD format on major sync");
+        checkEquals(
+                androidx.media3.common.MimeTypes.AUDIO_TRUEHD,
+                thdFormats.get(0).sampleMimeType,
+                "TrueHD sampleMimeType is audio/true-hd");
+        checkEquals(48000, thdFormats.get(0).sampleRate, "TrueHD parses 48kHz from major sync");
+        checkEquals(6, thdFormats.get(0).channelCount, "TrueHD parses 6ch from major sync");
+        check(
+                Arrays.equals(thdMajor, thdSamples.toByteArray()),
+                "TrueHD mode emits pure TrueHD payload without AC-3 contamination");
+
+        // 4. HdmvPgsSubtitleReader: accumulates PCS + END display set into single APPLICATION_PGS
+        // sample
+        final java.util.List<Format> pgsFormats = new java.util.ArrayList<>();
+        final ByteArrayOutputStream pgsSamples = new ByteArrayOutputStream();
+        final long[] lastPgsPts = {-1L};
+        BdavM2tsExtractor.HdmvPgsSubtitleReader pgsReader =
+                new BdavM2tsExtractor.HdmvPgsSubtitleReader("zho");
+        pgsReader.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_TEXT, pgsFormats, pgsSamples, lastPgsPts),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 0x1200, 8192));
+        checkEquals(
+                1,
+                pgsFormats.size(),
+                "HdmvPgsSubtitleReader declares PGS track immediately in PMT");
+        checkEquals(
+                androidx.media3.common.MimeTypes.APPLICATION_PGS,
+                pgsFormats.get(0).sampleMimeType,
+                "HdmvPgsSubtitleReader declares application/pgs");
+        byte[] pcsSeg = new byte[] {0x16, 0x00, 0x04, 0x07, (byte) 0x80, 0x04, 0x38};
+        byte[] endSeg = new byte[] {(byte) 0x80, 0x00, 0x00};
+        pgsReader.packetStarted(5_000_000L, 0);
+        pgsReader.consume(new ParsableByteArray(pcsSeg));
+        pgsReader.packetFinished(false);
+        checkEquals(0, pgsSamples.size(), "PGS waits for 0x80 END segment before flushing");
+        pgsReader.packetStarted(5_001_000L, 0);
+        pgsReader.consume(new ParsableByteArray(endSeg));
+        pgsReader.packetFinished(false);
+        check(
+                Arrays.equals(concat(pcsSeg, endSeg), pgsSamples.toByteArray()),
+                "PGS emits full concatenated display set (PCS + END)");
+        checkEquals(5_000_000L, lastPgsPts[0], "PGS sample preserves PCS presentation timestamp");
+
+        // 5. MPLS STN_table parsing: extracts VC-1 video coding (0xEA) + audio/PGS languages
+        byte[] mplsWithStn = buildMplsWithStn("00000", 5400, 0xEA, "yue", "chi", "zho");
+        BlurayIsoProxy.ParsedMplsPlaylist parsedStn =
+                BlurayIsoProxy.ParsedMplsPlaylist.parse("00000.mpls", mplsWithStn);
+        check(parsedStn != null, "ParsedMplsPlaylist parses playlist with STN_table");
+        checkEquals(
+                BdavM2tsExtractor.STREAM_TYPE_VC1,
+                parsedStn.primaryVideoCodingType,
+                "MPLS STN_table extracts VC-1 primaryVideoCodingType (0xEA)");
+        checkEquals(
+                "yue",
+                parsedStn.pidLanguages.get(0x1100),
+                "MPLS STN_table extracts PID 0x1100 yue");
+        checkEquals(
+                "chi",
+                parsedStn.pidLanguages.get(0x1101),
+                "MPLS STN_table extracts PID 0x1101 chi");
+        checkEquals(
+                "zho",
+                parsedStn.pidLanguages.get(0x1200),
+                "MPLS STN_table extracts PID 0x1200 zho");
+
+        // 6. VC-1 mounted disc routes to MPV while H.264/HEVC stay on Media3 hardware decode
+        String m2tsProxyUrl = "http://127.0.0.1:41234/bluray/abc/tok/stream.m2ts";
+        check(
+                PlaybackController.requiresMpvForMountedDisc(
+                        m2tsProxyUrl, BdavM2tsExtractor.STREAM_TYPE_VC1),
+                "Mounted VC-1 (0xEA) Blu-ray .m2ts routes to MPV");
+        check(
+                !PlaybackController.requiresMpvForMountedDisc(m2tsProxyUrl, 0x1B),
+                "Mounted H.264 (0x1B) Blu-ray .m2ts stays on Media3 hardware decode");
+        check(
+                !PlaybackController.requiresMpvForMountedDisc(m2tsProxyUrl, 0x24),
+                "Mounted HEVC (0x24) Blu-ray .m2ts stays on Media3 hardware decode");
+
+        // 7. End-to-end BdavM2tsExtractor PMT demux: DV EL PID 0x1015 suppressed + MPLS languages
+        // injected into LPCM (0x80) and PGS (0x90) tracks
+        byte[] blurayStream = buildSyntheticBlurayM2tsWithHdmvTracks();
+        Map<Integer, String> mplsLangs = new LinkedHashMap<>();
+        mplsLangs.put(0x1100, "yue");
+        mplsLangs.put(0x1200, "zho");
+        final Map<Integer, Integer> trackTypes = new LinkedHashMap<>();
+        final Map<Integer, Format> trackFormats = new LinkedHashMap<>();
+        BdavM2tsExtractor realBdav =
+                new BdavM2tsExtractor(
+                        new androidx.media3.extractor.text.DefaultSubtitleParserFactory(),
+                        mplsLangs);
+        realBdav.init(
+                new ExtractorOutput() {
+                    @Override
+                    public TrackOutput track(final int id, final int type) {
+                        trackTypes.put(id, type);
+                        return new TrackOutput() {
+                            @Override
+                            public void format(Format format) {
+                                trackFormats.put(id, format);
+                            }
+
+                            @Override
+                            public int sampleData(
+                                    DataReader input,
+                                    int length,
+                                    boolean allowEndOfInput,
+                                    int sampleDataPart)
+                                    throws IOException {
+                                byte[] tmp = new byte[length];
+                                return input.read(tmp, 0, length);
+                            }
+
+                            @Override
+                            public void sampleData(
+                                    ParsableByteArray data, int length, int sampleDataPart) {
+                                data.skipBytes(length);
+                            }
+
+                            @Override
+                            public void sampleMetadata(
+                                    long timeUs,
+                                    int flags,
+                                    int size,
+                                    int offset,
+                                    CryptoData cryptoData) {}
+                        };
+                    }
+
+                    @Override
+                    public void endTracks() {}
+
+                    @Override
+                    public void seekMap(SeekMap seekMap) {}
+                });
+        ExtractorInput bdavIn = inputFor(blurayStream);
+        PositionHolder holder = new PositionHolder();
+        int safety = 0;
+        while (safety++ < 64) {
+            int r = realBdav.read(bdavIn, holder);
+            if (r == Extractor.RESULT_END_OF_INPUT) break;
+            if (r == Extractor.RESULT_SEEK) {
+                ByteArrayDataSource ds = new ByteArrayDataSource(blurayStream);
+                ds.open(
+                        new DataSpec(
+                                android.net.Uri.parse("mem://hdmv"),
+                                holder.position,
+                                C.LENGTH_UNSET));
+                bdavIn = new DefaultExtractorInput(ds, holder.position, blurayStream.length);
+            }
+        }
+        check(
+                trackTypes.containsKey(0x1011) && trackTypes.get(0x1011) == C.TRACK_TYPE_VIDEO,
+                "End-to-end BDAV demux registers primary video PID 0x1011");
+        check(
+                !trackTypes.containsKey(0x1015),
+                "End-to-end BDAV demux suppresses UHD Dolby Vision EL PID 0x1015");
+        check(
+                trackTypes.containsKey(0x1100) && trackTypes.get(0x1100) == C.TRACK_TYPE_AUDIO,
+                "End-to-end BDAV demux registers HDMV LPCM PID 0x1100 as AUDIO (not MPEG-2 video)");
+        Format lpcmFmt = trackFormats.get(0x1100);
+        check(
+                lpcmFmt != null
+                        && "yue".equals(lpcmFmt.language)
+                        && androidx.media3.common.MimeTypes.AUDIO_RAW.equals(
+                                lpcmFmt.sampleMimeType),
+                "End-to-end BDAV demux enriches HDMV LPCM track with MPLS language 'yue' (got="
+                        + lpcmFmt
+                        + ")");
+        check(
+                trackTypes.containsKey(0x1200) && trackTypes.get(0x1200) == C.TRACK_TYPE_TEXT,
+                "End-to-end BDAV demux registers HDMV PGS PID 0x1200 as TEXT");
+        Format pgsFmt = trackFormats.get(0x1200);
+        check(
+                pgsFmt != null
+                        && ("zh".equals(pgsFmt.language) || "zho".equals(pgsFmt.language))
+                        && androidx.media3.common.MimeTypes.APPLICATION_MEDIA3_CUES.equals(
+                                pgsFmt.sampleMimeType)
+                        && androidx.media3.common.MimeTypes.APPLICATION_PGS.equals(pgsFmt.codecs),
+                "End-to-end BDAV demux transcodes HDMV PGS (0x90) via PgsParser with MPLS language (got="
+                        + pgsFmt
+                        + ")");
+    }
+
+    private static void testBlurayHdmvAdversarialFuzzing() throws Exception {
+        // 1. HdmvLpcmReader malformed packets, oversized PES, odd channels & 7.1 remap
+        java.util.List<Format> lpcmFmts = new java.util.ArrayList<>();
+        ByteArrayOutputStream lpcmSamples = new ByteArrayOutputStream();
+        BdavM2tsExtractor.HdmvLpcmReader lpcm = new BdavM2tsExtractor.HdmvLpcmReader("eng", 0);
+        lpcm.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_AUDIO, lpcmFmts, lpcmSamples),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 100));
+
+        // Short/truncated headers (<4 bytes)
+        for (int len : new int[] {0, 1, 3}) {
+            lpcm.packetStarted(1000L, 0);
+            lpcm.consume(new ParsableByteArray(new byte[len]));
+            lpcm.packetFinished(false);
+        }
+        // Invalid freq (0), invalid bits (0), invalid channelAssign (2, 15)
+        byte[][] badHeaders =
+                new byte[][] {
+                    new byte[] {0, 8, (byte) ((3 << 4) | 0), (byte) (1 << 6), 1, 2, 3, 4},
+                    new byte[] {0, 8, (byte) ((3 << 4) | 1), (byte) (0 << 6), 1, 2, 3, 4},
+                    new byte[] {0, 8, (byte) ((2 << 4) | 1), (byte) (1 << 6), 1, 2, 3, 4},
+                    new byte[] {0, 8, (byte) ((15 << 4) | 1), (byte) (1 << 6), 1, 2, 3, 4},
+                };
+        for (byte[] bad : badHeaders) {
+            lpcm.packetStarted(2000L, 0);
+            lpcm.consume(new ParsableByteArray(bad));
+            lpcm.packetFinished(false);
+        }
+        // Oversized PES (>256 KiB) must drop safely without OOM
+        lpcm.packetStarted(3000L, 0);
+        lpcm.consume(new ParsableByteArray(new byte[300 * 1024]));
+        lpcm.packetFinished(false);
+        checkEquals(0, lpcmFmts.size(), "Malformed/oversized HDMV LPCM emits 0 formats");
+        checkEquals(0, lpcmSamples.size(), "Malformed/oversized HDMV LPCM emits 0 samples");
+
+        // Lying payloadLen = 0xFFFF with valid 1ch mono (stored in 2ch container, 16-bit BE)
+        byte[] monoPkt = new byte[4 + 4];
+        monoPkt[0] = (byte) 0xFF;
+        monoPkt[1] = (byte) 0xFF; // lying length > available (4)
+        monoPkt[2] = (byte) ((1 << 4) | 1); // 1ch mono (stored 2ch) @ 48kHz
+        monoPkt[3] = (byte) (1 << 6); // 16-bit BE
+        monoPkt[4] = 0x12;
+        monoPkt[5] = 0x34; // ch0 valid
+        monoPkt[6] = 0x7F;
+        monoPkt[7] = 0x7F; // dummy ch1 padding -> must be skipped
+        lpcm.packetStarted(4000L, 0);
+        lpcm.consume(new ParsableByteArray(monoPkt));
+        lpcm.packetFinished(false);
+        checkEquals(1, lpcmFmts.size(), "Mono HDMV LPCM emits 1 format");
+        checkEquals(1, lpcmFmts.get(0).channelCount, "Mono HDMV LPCM outputs 1 channel");
+        byte[] monoOut = lpcmSamples.toByteArray();
+        checkEquals(2, monoOut.length, "Mono HDMV LPCM strips dummy second channel");
+        checkEquals((byte) 0x34, monoOut[0], "Mono 16-bit LE low byte");
+        checkEquals((byte) 0x12, monoOut[1], "Mono 16-bit LE high byte");
+
+        // 7.1 (channelAssign=11) with 20-bit BE (bitsCode=2, 3 bytes/sample) -> MAP_7_1
+        lpcmSamples.reset();
+        byte[] ch71Pkt = new byte[4 + 8 * 3];
+        ch71Pkt[0] = 0;
+        ch71Pkt[1] = 24;
+        ch71Pkt[2] = (byte) ((11 << 4) | 4); // 7.1 @ 96kHz
+        ch71Pkt[3] = (byte) (2 << 6); // 20-bit BE (3 bytes/sample)
+        for (int ch = 0; ch < 8; ch++) {
+            int off = 4 + ch * 3;
+            ch71Pkt[off] = (byte) (0x20 + ch);
+            ch71Pkt[off + 1] = (byte) (0xA0 + ch);
+            ch71Pkt[off + 2] = 0x0F;
+        }
+        lpcm.packetStarted(5000L, 0);
+        lpcm.consume(new ParsableByteArray(ch71Pkt));
+        lpcm.packetFinished(false);
+        checkEquals(2, lpcmFmts.size(), "7.1 96kHz change emits updated Format");
+        checkEquals(8, lpcmFmts.get(1).channelCount, "7.1 HDMV LPCM outputs 8 channels");
+        checkEquals(96000, lpcmFmts.get(1).sampleRate, "7.1 HDMV LPCM parses 96kHz");
+        byte[] out71 = lpcmSamples.toByteArray();
+        checkEquals(16, out71.length, "7.1 HDMV LPCM outputs 16 bytes for 1 frame");
+        int[] expectedMap71 = {0, 1, 2, 7, 4, 5, 3, 6};
+        for (int c = 0; c < 8; c++) {
+            int src = expectedMap71[c];
+            checkEquals((byte) (0xA0 + src), out71[c * 2], "7.1 remap ch " + c + " LE low byte");
+            checkEquals(
+                    (byte) (0x20 + src), out71[c * 2 + 1], "7.1 remap ch " + c + " LE high byte");
+        }
+
+        // 2. BlurayTrueHdReader: AC-3 core fallback mode (forceTrueHdMode = Boolean.FALSE)
+        java.util.List<Format> ac3Fmts = new java.util.ArrayList<>();
+        ByteArrayOutputStream ac3Samples = new ByteArrayOutputStream();
+        BdavM2tsExtractor.BlurayTrueHdReader ac3Fallback =
+                new BdavM2tsExtractor.BlurayTrueHdReader("zho", 0, Boolean.FALSE);
+        ac3Fallback.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_AUDIO, ac3Fmts, ac3Samples),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 200));
+        // Send TrueHD major sync packet first -> must be ignored in AC-3 fallback mode
+        byte[] thdMajor = new byte[24];
+        thdMajor[4] = (byte) 0xF8;
+        thdMajor[5] = 0x72;
+        thdMajor[6] = 0x6F;
+        thdMajor[7] = (byte) 0xBA;
+        thdMajor[8] = 0x00; // 48kHz
+        thdMajor[12] = 0x0F; // 5.1
+        ac3Fallback.packetStarted(10_000L, 0);
+        ac3Fallback.consume(new ParsableByteArray(thdMajor));
+        ac3Fallback.packetFinished(false);
+        checkEquals(0, ac3Samples.size(), "TrueHD packet dropped in AC-3 fallback mode");
+        // Send valid 48kHz 192kbps AC-3 syncframe (fscod=00 48kHz, frmsizecod=20 -> 768 bytes,
+        // bsid=8)
+        byte[] validAc3Frame = new byte[768];
+        validAc3Frame[0] = 0x0B;
+        validAc3Frame[1] = 0x77;
+        validAc3Frame[4] = 0x14; // fscod=0 (48kHz), frmsizecod=20 (384 words = 768 bytes)
+        validAc3Frame[5] = 0x40; // bsid=8 (standard AC-3), bsmod=0
+        validAc3Frame[6] = (byte) 0xE0; // acmod=7 (3/2) + lfeon
+        ac3Fallback.packetStarted(20_000L, 0);
+        ac3Fallback.consume(new ParsableByteArray(validAc3Frame));
+        ac3Fallback.packetFinished(true);
+        check(
+                !ac3Fmts.isEmpty()
+                        && androidx.media3.common.MimeTypes.AUDIO_AC3.equals(
+                                ac3Fmts.get(0).sampleMimeType),
+                "BlurayTrueHdReader AC-3 fallback mode emits audio/ac3 Format");
+        checkEquals(
+                768,
+                ac3Samples.size(),
+                "BlurayTrueHdReader AC-3 fallback mode forwards complete 768-byte AC-3 frame");
+
+        // BlurayTrueHdReader TrueHD mode: garbage before major sync, seek() reset, oversized PES
+        java.util.List<Format> thdFmts = new java.util.ArrayList<>();
+        ByteArrayOutputStream thdSamples = new ByteArrayOutputStream();
+        BdavM2tsExtractor.BlurayTrueHdReader thdReader =
+                new BdavM2tsExtractor.BlurayTrueHdReader("eng", 0, Boolean.TRUE);
+        thdReader.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_AUDIO, thdFmts, thdSamples),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 201));
+        byte[] nonSyncThd = new byte[] {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x12};
+        thdReader.packetStarted(1000L, 0);
+        thdReader.consume(new ParsableByteArray(nonSyncThd));
+        thdReader.packetFinished(false);
+        checkEquals(0, thdSamples.size(), "TrueHD drops pre-sync garbage");
+        thdReader.packetStarted(2000L, 0);
+        thdReader.consume(new ParsableByteArray(thdMajor));
+        thdReader.packetFinished(false);
+        checkEquals(thdMajor.length, thdSamples.size(), "TrueHD emits major sync frame");
+        thdReader.seek();
+        thdSamples.reset();
+        thdReader.packetStarted(3000L, 0);
+        thdReader.consume(new ParsableByteArray(nonSyncThd));
+        thdReader.packetFinished(false);
+        checkEquals(0, thdSamples.size(), "TrueHD seek() resets seenMajorSync and drops non-sync");
+        thdReader.packetStarted(4000L, 0);
+        thdReader.consume(new ParsableByteArray(new byte[150 * 1024])); // > 128 KiB
+        thdReader.packetFinished(false);
+        checkEquals(0, thdSamples.size(), "TrueHD oversized PES (>128KiB) dropped without OOM");
+
+        // 3. HdmvPgsSubtitleReader adversarial fuzzing
+        java.util.List<Format> pgsFmts = new java.util.ArrayList<>();
+        ByteArrayOutputStream pgsSamples = new ByteArrayOutputStream();
+        long[] lastPgsPts = {C.TIME_UNSET};
+        BdavM2tsExtractor.HdmvPgsSubtitleReader pgs =
+                new BdavM2tsExtractor.HdmvPgsSubtitleReader("zho");
+        pgs.createTracks(
+                recordingTrackOutput(C.TRACK_TYPE_TEXT, pgsFmts, pgsSamples, lastPgsPts),
+                new androidx.media3.extractor.ts.TsPayloadReader.TrackIdGenerator(1, 300));
+        // Short packet (<3 bytes) & lying segLen = 0xFFFF
+        pgs.packetStarted(1000L, 0);
+        pgs.consume(new ParsableByteArray(new byte[] {0x16, 0x00}));
+        pgs.packetFinished(false);
+        pgs.packetStarted(2000L, 0);
+        pgs.consume(new ParsableByteArray(new byte[] {0x16, (byte) 0xFF, (byte) 0xFF, 0x01}));
+        pgs.packetFinished(false);
+        checkEquals(0, pgsSamples.size(), "Truncated/lying-length PGS produces 0 samples");
+        // Incomplete PCS without END, followed by fresh clear display set (PCS + END)
+        byte[] orphanPcs = new byte[] {0x16, 0x00, 0x02, 0x01, 0x02};
+        pgs.packetStarted(3000L, 0);
+        pgs.consume(new ParsableByteArray(orphanPcs));
+        pgs.packetFinished(false);
+        byte[] clearDisplaySet = new byte[] {0x16, 0x00, 0x01, 0x00, (byte) 0x80, 0x00, 0x00};
+        pgs.packetStarted(9000L, 0);
+        pgs.consume(new ParsableByteArray(clearDisplaySet));
+        pgs.packetFinished(false);
+        checkEquals(
+                clearDisplaySet.length,
+                pgsSamples.size(),
+                "New PCS resets orphan display set and emits empty clear display set");
+        checkEquals(9000L, lastPgsPts[0], "Clear display set preserves new PCS PTS");
+        // Oversized PES (>1 MiB) safely dropped
+        pgsSamples.reset();
+        pgs.packetStarted(10_000L, 0);
+        pgs.consume(new ParsableByteArray(new byte[1100 * 1024]));
+        pgs.packetFinished(false);
+        checkEquals(0, pgsSamples.size(), "Oversized PGS (>1MiB) dropped without OOM");
+
+        // 4. ParsedMplsPlaylist adversarial malformed STN_table & language edge cases
+        byte[] validStnMpls = buildMplsWithStn("00000", 600, 0xEA, "und", "\u0000\u00FF!", "chi");
+        BlurayIsoProxy.ParsedMplsPlaylist parsedLangEdge =
+                BlurayIsoProxy.ParsedMplsPlaylist.parse("00001.MPLS", validStnMpls);
+        check(parsedLangEdge != null, "MPLS with und/non-ASCII audio languages parses safely");
+        checkEquals(
+                0xEA,
+                parsedLangEdge.primaryVideoCodingType,
+                "MPLS preserves VC-1 coding type 0xEA");
+        check(!parsedLangEdge.pidLanguages.containsKey(0x1100), "MPLS ignores 'und' language tag");
+        check(
+                !parsedLangEdge.pidLanguages.containsKey(0x1101),
+                "MPLS ignores non-ASCII language bytes");
+        checkEquals(
+                "chi",
+                parsedLangEdge.pidLanguages.get(0x1200),
+                "MPLS preserves valid PGS language even after invalid audio tags");
+
+        // Corrupt multi-angle numAngles = 255 -> exits safely without OOB
+        byte[] corruptStn = Arrays.copyOf(validStnMpls, validStnMpls.length);
+        int baseOff = 58 + 10 + 2;
+        corruptStn[baseOff + 10] |= 0x10; // isMultiAngle = true
+        corruptStn[baseOff + 32] = (byte) 0xFF; // numAngles = 255
+        BlurayIsoProxy.ParsedMplsPlaylist parsedMultiAngleBad =
+                BlurayIsoProxy.ParsedMplsPlaylist.parse("00002.MPLS", corruptStn);
+        check(
+                parsedMultiAngleBad != null && parsedMultiAngleBad.pidLanguages.isEmpty(),
+                "Corrupt multi-angle numAngles=255 exits parseStnTable safely without OOB");
+
+        byte[] truncatedStn = Arrays.copyOf(validStnMpls, validStnMpls.length - 15);
+        writeBe16(truncatedStn, 58 + 10, truncatedStn.length - (58 + 10 + 2));
+        BlurayIsoProxy.ParsedMplsPlaylist parsedTruncStn =
+                BlurayIsoProxy.ParsedMplsPlaylist.parse("00003.MPLS", truncatedStn);
+        check(parsedTruncStn != null, "Truncated STN_table degrades cleanly without crash");
+
+        // 5. End-to-end BDAV TsExtractor with VC-1 (0xEA) and standalone PID 0x1015
+        byte[] vc1M2ts = buildSyntheticBlurayM2tsWithVc1AndStandalone0x1015(true);
+        java.util.List<Format> vc1Formats = extractAllFormatsFromBdav(vc1M2ts);
+        boolean foundVc1 = false;
+        for (Format f : vc1Formats) {
+            if (androidx.media3.common.MimeTypes.VIDEO_VC1.equals(f.sampleMimeType)) {
+                foundVc1 = true;
+            }
+        }
+        check(
+                foundVc1,
+                "End-to-end BDAV TsExtractor declares 0xEA VC-1 track as video/wvc1 for MPV fallback");
+
+        // PID 0x1015 WITHOUT primary video PID 0x1011 must NOT be falsely discarded
+        byte[] only1015M2ts = buildSyntheticBlurayM2tsWithVc1AndStandalone0x1015(false);
+        final int[] videoTracksCreated = {0};
+        BdavM2tsExtractor ex1015 = new BdavM2tsExtractor(SubtitleParser.Factory.UNSUPPORTED);
+        ex1015.init(
+                new ExtractorOutput() {
+                    @Override
+                    public TrackOutput track(int id, int type) {
+                        if (type == C.TRACK_TYPE_VIDEO) videoTracksCreated[0]++;
+                        return new androidx.media3.extractor.DiscardingTrackOutput();
+                    }
+
+                    @Override
+                    public void endTracks() {}
+
+                    @Override
+                    public void seekMap(SeekMap seekMap) {}
+                });
+        ExtractorInput in1015 = inputFor(only1015M2ts);
+        PositionHolder ph1015 = new PositionHolder();
+        for (int i = 0; i < 64; i++) {
+            int r = ex1015.read(in1015, ph1015);
+            if (r == Extractor.RESULT_END_OF_INPUT) break;
+            if (r == Extractor.RESULT_SEEK) {
+                ByteArrayDataSource ds = new ByteArrayDataSource(only1015M2ts);
+                ds.open(
+                        new DataSpec(
+                                android.net.Uri.parse("memory://standalone.m2ts"),
+                                ph1015.position,
+                                only1015M2ts.length - ph1015.position));
+                in1015 = new DefaultExtractorInput(ds, ph1015.position, only1015M2ts.length);
+            }
+        }
+        checkEquals(
+                1,
+                videoTracksCreated[0],
+                "PID 0x1015 without primary PID 0x1011 is NOT falsely discarded");
+    }
+
+    private static java.util.List<Format> extractAllFormatsFromBdav(byte[] m2ts) throws Exception {
+        final java.util.List<Format> out = new java.util.ArrayList<>();
+        BdavM2tsExtractor extractor = new BdavM2tsExtractor(SubtitleParser.Factory.UNSUPPORTED);
+        extractor.init(
+                new ExtractorOutput() {
+                    @Override
+                    public TrackOutput track(int id, int type) {
+                        return new TrackOutput() {
+                            @Override
+                            public void format(Format format) {
+                                out.add(format);
+                            }
+
+                            @Override
+                            public int sampleData(
+                                    DataReader input,
+                                    int length,
+                                    boolean allowEndOfInput,
+                                    int sampleDataPart)
+                                    throws IOException {
+                                byte[] tmp = new byte[Math.min(length, 4096)];
+                                int n = input.read(tmp, 0, tmp.length);
+                                return n == C.RESULT_END_OF_INPUT ? C.RESULT_END_OF_INPUT : n;
+                            }
+
+                            @Override
+                            public void sampleData(
+                                    ParsableByteArray data, int length, int sampleDataPart) {
+                                data.skipBytes(length);
+                            }
+
+                            @Override
+                            public void sampleMetadata(
+                                    long timeUs,
+                                    int flags,
+                                    int size,
+                                    int offset,
+                                    CryptoData cryptoData) {}
+                        };
+                    }
+
+                    @Override
+                    public void endTracks() {}
+
+                    @Override
+                    public void seekMap(SeekMap seekMap) {}
+                });
+        ExtractorInput in = inputFor(m2ts);
+        PositionHolder ph = new PositionHolder();
+        for (int i = 0; i < 64; i++) {
+            int r = extractor.read(in, ph);
+            if (r == Extractor.RESULT_END_OF_INPUT) break;
+            if (r == Extractor.RESULT_SEEK) {
+                ByteArrayDataSource ds = new ByteArrayDataSource(m2ts);
+                ds.open(
+                        new DataSpec(
+                                android.net.Uri.parse("memory://vc1.m2ts"),
+                                ph.position,
+                                m2ts.length - ph.position));
+                in = new DefaultExtractorInput(ds, ph.position, m2ts.length);
+            }
+        }
+        return out;
+    }
+
+    private static byte[] buildSyntheticBlurayM2tsWithVc1AndStandalone0x1015(boolean vc1Mode) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] patSection =
+                buildPsiSection(
+                        0x00,
+                        new byte[] {
+                            0x00, 0x01, (byte) 0xC1, 0x00, 0x00, 0x00, 0x01, (byte) 0xE1, 0x00
+                        });
+        writeBdavTsPacket(out, 0x0000, true, 0, patSection);
+        byte[] pmtBody =
+                vc1Mode
+                        ? new byte[] {
+                            0x00,
+                            0x01,
+                            (byte) 0xC1,
+                            0x00,
+                            0x00,
+                            (byte) 0xF0,
+                            0x11,
+                            (byte) 0xF0,
+                            0x00,
+                            (byte) 0xEA,
+                            (byte) 0xF0,
+                            0x11,
+                            (byte) 0xF0,
+                            0x00 // VC-1 on PID 0x1011
+                        }
+                        : new byte[] {
+                            0x00,
+                            0x01,
+                            (byte) 0xC1,
+                            0x00,
+                            0x00,
+                            (byte) 0xF0,
+                            0x15,
+                            (byte) 0xF0,
+                            0x00,
+                            0x1B,
+                            (byte) 0xF0,
+                            0x15,
+                            (byte) 0xF0,
+                            0x00 // H.264 on standalone PID 0x1015
+                        };
+        writeBdavTsPacket(out, 0x0100, true, 0, buildPsiSection(0x02, pmtBody));
+        for (int i = 0; i < 6; i++) {
+            writeBdavTsPacket(out, 0x1FFF, false, i & 0x0F, new byte[0]);
+        }
+        return out.toByteArray();
+    }
+
+    private static ExtractorOutput recordingTrackOutput(
+            final int expectedType,
+            final java.util.List<Format> formatsOut,
+            final ByteArrayOutputStream samplesOut) {
+        return recordingTrackOutput(expectedType, formatsOut, samplesOut, new long[1]);
+    }
+
+    private static ExtractorOutput recordingTrackOutput(
+            final int expectedType,
+            final java.util.List<Format> formatsOut,
+            final ByteArrayOutputStream samplesOut,
+            final long[] lastPtsOut) {
+        return new ExtractorOutput() {
+            @Override
+            public TrackOutput track(int id, int type) {
+                checkEquals(expectedType, type, "Track type matches expected");
+                return new TrackOutput() {
+                    @Override
+                    public void format(Format format) {
+                        formatsOut.add(format);
+                    }
+
+                    @Override
+                    public int sampleData(
+                            DataReader input,
+                            int length,
+                            boolean allowEndOfInput,
+                            int sampleDataPart)
+                            throws IOException {
+                        byte[] tmp = new byte[length];
+                        int n = input.read(tmp, 0, length);
+                        if (n > 0) samplesOut.write(tmp, 0, n);
+                        return n;
+                    }
+
+                    @Override
+                    public void sampleData(ParsableByteArray data, int length, int sampleDataPart) {
+                        samplesOut.write(data.getData(), data.getPosition(), length);
+                        data.skipBytes(length);
+                    }
+
+                    @Override
+                    public void sampleMetadata(
+                            long timeUs, int flags, int size, int offset, CryptoData cryptoData) {
+                        lastPtsOut[0] = timeUs;
+                    }
+                };
+            }
+
+            @Override
+            public void endTracks() {}
+
+            @Override
+            public void seekMap(SeekMap seekMap) {}
+        };
+    }
+
+    private static byte[] buildMplsWithStn(
+            String clip,
+            int durSec,
+            int videoCodingType,
+            String audioLang0,
+            String audioLang1,
+            String pgLang0) {
+        ByteArrayOutputStream stn = new ByteArrayOutputStream();
+        // 2 reserved + 8 counts (1 vid, 2 aud, 1 pg, 0 ig, 0 sa, 0 sv, 0 pip, 0 dv) + 4 reserved
+        stn.write(0);
+        stn.write(0);
+        stn.write(1);
+        stn.write(2);
+        stn.write(1);
+        for (int i = 0; i < 9; i++) stn.write(0);
+        // Video entry: len=9, type=1, pid=0x1011
+        stn.write(9);
+        stn.write(1);
+        stn.write(0x10);
+        stn.write(0x11);
+        for (int i = 0; i < 6; i++) stn.write(0);
+        // Video attrs: len=5, codingType
+        stn.write(5);
+        stn.write(videoCodingType);
+        for (int i = 0; i < 4; i++) stn.write(0);
+        // Audio 0 (PID 0x1100, 0x80 LPCM)
+        writeStnAudio(stn, 0x1100, 0x80, audioLang0);
+        // Audio 1 (PID 0x1101, 0x83 TrueHD)
+        writeStnAudio(stn, 0x1101, 0x83, audioLang1);
+        // PG 0 (PID 0x1200, 0x90 PGS)
+        stn.write(9);
+        stn.write(1);
+        stn.write(0x12);
+        stn.write(0x00);
+        for (int i = 0; i < 6; i++) stn.write(0);
+        stn.write(5);
+        stn.write(0x90);
+        byte[] pgBytes = pgLang0.getBytes(StandardCharsets.ISO_8859_1);
+        stn.write(pgBytes, 0, 3);
+        stn.write(0);
+
+        byte[] stnBytes = stn.toByteArray();
+        int itemBodyLen = 32 + 2 + stnBytes.length;
+        byte[] out = new byte[58 + 10 + 2 + itemBodyLen];
+        out[0] = 'M';
+        out[1] = 'P';
+        out[2] = 'L';
+        out[3] = 'S';
+        out[4] = '0';
+        out[5] = '2';
+        out[6] = '0';
+        out[7] = '0';
+        writeBe32(out, 8, 58L);
+        writeBe16(out, 58 + 6, 1); // 1 PlayItem
+        int pos = 58 + 10;
+        writeBe16(out, pos, itemBodyLen);
+        int base = pos + 2;
+        byte[] clipBytes = clip.getBytes(StandardCharsets.ISO_8859_1);
+        System.arraycopy(clipBytes, 0, out, base, Math.min(5, clipBytes.length));
+        System.arraycopy("M2TS".getBytes(StandardCharsets.ISO_8859_1), 0, out, base + 5, 4);
+        writeBe32(out, base + 12, 45000L);
+        writeBe32(out, base + 16, 45000L * (1L + durSec));
+        writeBe16(out, base + 32, stnBytes.length);
+        System.arraycopy(stnBytes, 0, out, base + 34, stnBytes.length);
+        return out;
+    }
+
+    private static void writeStnAudio(
+            ByteArrayOutputStream stn, int pid, int codingType, String lang3) {
+        stn.write(9);
+        stn.write(1);
+        stn.write((pid >>> 8) & 0xFF);
+        stn.write(pid & 0xFF);
+        for (int i = 0; i < 6; i++) stn.write(0);
+        stn.write(5);
+        stn.write(codingType);
+        stn.write(0x61); // 5.1 @ 48kHz
+        byte[] l = lang3.getBytes(StandardCharsets.ISO_8859_1);
+        stn.write(l, 0, 3);
+    }
+
+    private static byte[] buildSyntheticBlurayM2tsWithHdmvTracks() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // 1. PAT (PID 0x0000) -> program 1 on PMT PID 0x0100 (with valid MPEG-2 CRC-32)
+        byte[] patSection =
+                buildPsiSection(
+                        0x00,
+                        new byte[] {
+                            0x00,
+                            0x01, // transport_stream_id
+                            (byte) 0xC1,
+                            0x00,
+                            0x00, // version 0, current, sec 0/0
+                            0x00,
+                            0x01, // program_number = 1
+                            (byte) 0xE1,
+                            0x00 // PMT PID = 0x0100
+                        });
+        writeBdavTsPacket(out, 0x0000, true, 0, patSection);
+
+        // 2. PMT (PID 0x0100) with:
+        //    - 0x1B H.264 on PID 0x1011
+        //    - 0x24 HEVC DV EL on PID 0x1015
+        //    - 0x80 HDMV LPCM on PID 0x1100
+        //    - 0x90 HDMV PGS on PID 0x1200
+        byte[] pmtSection =
+                buildPsiSection(
+                        0x02,
+                        new byte[] {
+                            0x00,
+                            0x01, // program_number = 1
+                            (byte) 0xC1,
+                            0x00,
+                            0x00, // version, sec 0/0
+                            (byte) 0xF0,
+                            0x11, // PCR PID = 0x1011
+                            (byte) 0xF0,
+                            0x00, // program_info_length = 0
+                            0x1B,
+                            (byte) 0xF0,
+                            0x11,
+                            (byte) 0xF0,
+                            0x00, // Primary video 0x1011
+                            0x24,
+                            (byte) 0xF0,
+                            0x15,
+                            (byte) 0xF0,
+                            0x00, // DV EL 0x1015
+                            (byte) 0x80,
+                            (byte) 0xF1,
+                            0x00,
+                            (byte) 0xF0,
+                            0x00, // HDMV LPCM 0x1100
+                            (byte) 0x90,
+                            (byte) 0xF2,
+                            0x00,
+                            (byte) 0xF0,
+                            0x00 // HDMV PGS 0x1200
+                        });
+        writeBdavTsPacket(out, 0x0100, true, 0, pmtSection);
+
+        // 3. One HDMV LPCM PES packet on PID 0x1100 so HdmvLpcmReader emits its Format
+        byte[] lpcmPayload = new byte[4 + 4];
+        lpcmPayload[0] = 0x00;
+        lpcmPayload[1] = 0x04;
+        lpcmPayload[2] = (byte) ((3 << 4) | 1); // Stereo @ 48kHz
+        lpcmPayload[3] = (byte) (1 << 6); // 16-bit BE
+        byte[] lpcmPes = wrapPes(0xBD, lpcmPayload);
+        writeBdavTsPacket(out, 0x1100, true, 0, lpcmPes);
+
+        // 4. Pad a few null BDAV packets so TsExtractor finishes reading cleanly
+        for (int i = 0; i < 6; i++) {
+            writeBdavTsPacket(out, 0x1FFF, false, i & 0x0F, new byte[0]);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] buildPsiSection(int tableId, byte[] bodyWithoutCrc) {
+        int secLen = bodyWithoutCrc.length + 4;
+        byte[] sec = new byte[3 + secLen];
+        sec[0] = (byte) tableId;
+        sec[1] = (byte) (0xB0 | ((secLen >>> 8) & 0x0F));
+        sec[2] = (byte) (secLen & 0xFF);
+        System.arraycopy(bodyWithoutCrc, 0, sec, 3, bodyWithoutCrc.length);
+        int crc = mpeg2Crc32(sec, 0, 3 + bodyWithoutCrc.length);
+        int crcPos = 3 + bodyWithoutCrc.length;
+        sec[crcPos] = (byte) ((crc >>> 24) & 0xFF);
+        sec[crcPos + 1] = (byte) ((crc >>> 16) & 0xFF);
+        sec[crcPos + 2] = (byte) ((crc >>> 8) & 0xFF);
+        sec[crcPos + 3] = (byte) (crc & 0xFF);
+        byte[] withPointer = new byte[1 + sec.length];
+        withPointer[0] = 0x00;
+        System.arraycopy(sec, 0, withPointer, 1, sec.length);
+        return withPointer;
+    }
+
+    private static byte[] wrapPes(int streamId, byte[] payload) {
+        int pesLen = 3 + 5 + payload.length;
+        byte[] pes = new byte[6 + pesLen];
+        pes[0] = 0x00;
+        pes[1] = 0x00;
+        pes[2] = 0x01;
+        pes[3] = (byte) streamId;
+        pes[4] = (byte) ((pesLen >>> 8) & 0xFF);
+        pes[5] = (byte) (pesLen & 0xFF);
+        pes[6] = (byte) 0x80;
+        pes[7] = (byte) 0x80; // PTS present
+        pes[8] = 0x05; // header data length = 5
+        pes[9] = 0x21;
+        pes[10] = 0x00;
+        pes[11] = 0x01;
+        pes[12] = 0x00;
+        pes[13] = 0x01; // PTS = 0
+        System.arraycopy(payload, 0, pes, 14, payload.length);
+        return pes;
+    }
+
+    private static void writeBdavTsPacket(
+            ByteArrayOutputStream out, int pid, boolean pusi, int cc, byte[] payload) {
+        byte[] pkt = new byte[192];
+        Arrays.fill(pkt, 4, 192, (byte) 0xFF);
+        pkt[4] = 0x47;
+        pkt[5] = (byte) ((pusi ? 0x40 : 0x00) | ((pid >>> 8) & 0x1F));
+        pkt[6] = (byte) (pid & 0xFF);
+        pkt[7] = (byte) (0x10 | (cc & 0x0F));
+        if (payload != null && payload.length > 0) {
+            System.arraycopy(payload, 0, pkt, 8, Math.min(payload.length, 184));
+        }
+        out.write(pkt, 0, 192);
     }
 
     // ---- Loopback HTTP Range server & clients ----

@@ -315,8 +315,10 @@ final class CastService implements Closeable {
                         NetworkInterface.getNetworkInterfaces();
                 if (rawIfaces != null) {
                     for (NetworkInterface nif : Collections.list(rawIfaces)) {
-                        if (nif == null || !nif.isUp() || nif.isLoopback() || !nif.supportsMulticast())
-                            continue;
+                        if (nif == null
+                                || !nif.isUp()
+                                || nif.isLoopback()
+                                || !nif.supportsMulticast()) continue;
                         java.util.Enumeration<InetAddress> addrs = nif.getInetAddresses();
                         if (addrs == null) continue;
                         for (InetAddress addr : Collections.list(addrs)) {

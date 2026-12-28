@@ -98,8 +98,17 @@ final class CatPawSettings {
                                     page.setBackgroundColor(TvV17Theme.BACKGROUND);
 
                                     final WebView web;
+                                    if (TvWebViewCompat.isDisabledByCrashGuard(a)) {
+                                        a.notice("系统 WebView 处于闪退保护状态，请前往「设置 → 模块管理」重置后重试。");
+                                        return;
+                                    }
+                                    TvWebViewCompat.GuardToken wvGuard = null;
                                     try {
+                                        wvGuard =
+                                                TvWebViewCompat.acquireNativeGuard(
+                                                        a, "catpaw_settings_webview");
                                         web = new WebView(a);
+                                        TvWebViewCompat.applyLegacySafety(web);
                                         web.getSettings().setJavaScriptEnabled(true);
                                         web.getSettings().setDomStorageEnabled(true);
                                         web.getSettings().setAllowFileAccess(false);
@@ -133,8 +142,14 @@ final class CatPawSettings {
                                                 "CatPawSettings",
                                                 "System WebView unavailable",
                                                 unavailable);
+                                        if (TvWebViewCompat.isFatalWebViewThrowable(unavailable)) {
+                                            TvWebViewCompat.recordWebViewCrash(
+                                                    a, unavailable.getMessage());
+                                        }
                                         a.notice("当前系统缺少 WebView 组件，无法打开本机网页配置");
                                         return;
+                                    } finally {
+                                        if (wvGuard != null) wvGuard.close();
                                     }
 
                                     final LanCatPawRelay[] activeRelay = {null};
@@ -155,6 +170,7 @@ final class CatPawSettings {
                                     LinearLayout btnRow = a.row();
                                     btnRow.setClipChildren(false);
                                     btnRow.setClipToPadding(false);
+                                    btnRow.setPadding(a.dp(6), a.dp(5), a.dp(6), a.dp(5));
                                     btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
                                     final Button backBtn =

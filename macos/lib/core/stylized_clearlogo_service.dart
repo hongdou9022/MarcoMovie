@@ -923,13 +923,22 @@ class StylizedClearLogoService {
     return TmdbConfig.isValidHttpUrl(trimmed) ? trimmed : '';
   }
 
-  /// Computes the canonical normalized cache key for `(title, year)`.
-  static String buildCacheKey({required String title, String year = ''}) {
+  /// Computes the canonical normalized cache key for `(title, year, seasonHint)`.
+  static String buildCacheKey({
+    required String title,
+    String year = '',
+    int? seasonHint,
+  }) {
+    final effectiveSeason =
+        seasonHint ?? TmdbArtworkService.extractSeasonHint(title);
     final cleaned = TmdbArtworkService.cleanSearchTitle(title);
     final baseTitle = cleaned.isNotEmpty ? cleaned : title.trim();
     final norm = SeriesScraper.normalizeWorkCoreTitle(baseTitle);
     final effectiveNorm = norm.isNotEmpty ? norm : baseTitle.toLowerCase();
     final yearHint = TmdbArtworkService.extractYearHint(title, year);
+    if (effectiveSeason != null && effectiveSeason > 0) {
+      return '$effectiveNorm|s$effectiveSeason|$yearHint';
+    }
     return '$effectiveNorm|$yearHint';
   }
 
@@ -973,14 +982,28 @@ class StylizedClearLogoService {
 
   /// Pure synchronous 0ms memory LRU peek shared across Home Hero, Detail Hero,
   /// Flutter widgets, and Native SwiftUI.
-  StylizedHeroArtwork? peekCached({required String title, String year = ''}) {
-    final exactKey = buildCacheKey(title: title, year: year);
+  StylizedHeroArtwork? peekCached({
+    required String title,
+    String year = '',
+    int? seasonHint,
+  }) {
+    final effectiveSeason =
+        seasonHint ?? TmdbArtworkService.extractSeasonHint(title);
+    final exactKey = buildCacheKey(
+      title: title,
+      year: year,
+      seasonHint: effectiveSeason,
+    );
     final exact = _getMemoryEntry(exactKey);
     if (exact != null) return exact;
 
     final yearHint = TmdbArtworkService.extractYearHint(title, year);
     if (yearHint.isNotEmpty) {
-      final noYearKey = buildCacheKey(title: title, year: '');
+      final noYearKey = buildCacheKey(
+        title: title,
+        year: '',
+        seasonHint: effectiveSeason,
+      );
       final fallback = _getMemoryEntry(noYearKey);
       if (fallback != null &&
           (fallback.year.isEmpty || fallback.year == yearHint)) {
@@ -1032,12 +1055,18 @@ class StylizedClearLogoService {
   }) async {
     if (isPrivate) return null;
 
-    final cleaned = TmdbArtworkService.cleanSearchTitle(title);
-    final effectiveTitle = cleaned.isNotEmpty ? cleaned : title.trim();
+    final rawTrimmed = title.trim();
+    final seasonHint = TmdbArtworkService.extractSeasonHint(rawTrimmed);
+    final cleaned = TmdbArtworkService.cleanSearchTitle(rawTrimmed);
+    final effectiveTitle = cleaned.isNotEmpty ? cleaned : rawTrimmed;
     if (effectiveTitle.isEmpty) return null;
 
-    final effectiveYear = TmdbArtworkService.extractYearHint(title, year);
-    final cacheKey = buildCacheKey(title: effectiveTitle, year: effectiveYear);
+    final effectiveYear = TmdbArtworkService.extractYearHint(rawTrimmed, year);
+    final cacheKey = buildCacheKey(
+      title: rawTrimmed,
+      year: effectiveYear,
+      seasonHint: seasonHint,
+    );
 
     if (!forceRefresh) {
       final memHit = _getMemoryEntry(cacheKey);
@@ -1083,9 +1112,11 @@ class StylizedClearLogoService {
     final initialSeed = forceRefresh ? null : _getMemoryEntry(cacheKey);
     race.future = _executeDualChannelRace(
       cacheKey: cacheKey,
+      rawTitle: rawTrimmed,
       title: effectiveTitle,
       year: effectiveYear,
-      preferTv: preferTv,
+      seasonHint: seasonHint,
+      preferTv: preferTv || seasonHint != null,
       tmdbConfig: tmdbConfig ?? TmdbArtworkService.currentConfig,
       seed: initialSeed,
       race: race,
@@ -1114,14 +1145,15 @@ class StylizedClearLogoService {
       final idx = activeIndex + offset;
       if (idx < 0 || idx >= items.length) continue;
       final item = items[idx];
-      final cleaned = TmdbArtworkService.cleanSearchTitle(item.title);
-      final effectiveTitle = cleaned.isNotEmpty ? cleaned : item.title.trim();
+      final rawItemTitle = item.title.trim();
+      final cleaned = TmdbArtworkService.cleanSearchTitle(rawItemTitle);
+      final effectiveTitle = cleaned.isNotEmpty ? cleaned : rawItemTitle;
       if (effectiveTitle.isEmpty) continue;
       final effectiveYear = TmdbArtworkService.extractYearHint(
-        item.title,
+        rawItemTitle,
         item.year,
       );
-      final key = buildCacheKey(title: effectiveTitle, year: effectiveYear);
+      final key = buildCacheKey(title: rawItemTitle, year: effectiveYear);
       if (_getMemoryEntry(key)?.isComplete == true ||
           _inFlight.containsKey(key) ||
           _prefetchPendingKeys.contains(key)) {
@@ -1129,7 +1161,7 @@ class StylizedClearLogoService {
       }
       _prefetchPendingKeys.add(key);
       _prefetchQueue.addLast((
-        title: effectiveTitle,
+        title: rawItemTitle,
         year: effectiveYear,
         preferTv: item.preferTv,
         config: tmdbConfig,
@@ -1181,8 +1213,10 @@ class StylizedClearLogoService {
 
   Future<StylizedHeroArtwork?> _executeDualChannelRace({
     required String cacheKey,
+    required String rawTitle,
     required String title,
     required String year,
+    required int? seasonHint,
     required bool preferTv,
     required TmdbConfig tmdbConfig,
     required StylizedHeroArtwork? seed,
@@ -1247,22 +1281,30 @@ class StylizedClearLogoService {
         apiHost.isNotEmpty &&
         !_tmdbService.isHostCircuitOpen(apiHost);
 
+    final bool isDirectTmdbApi = TmdbArtworkService.isDirectTmdbHost(apiHost);
+    final Duration effectiveTmdbTimeout = isDirectTmdbApi
+        ? _minDuration(
+            directTimeout,
+            TmdbArtworkService.directHostFastTimeout,
+          )
+        : (directTimeout > TmdbArtworkService.directHostFastTimeout
+            ? directTimeout
+            : TmdbArtworkService.customProxyRequestTimeout);
+
     final Future<TmdbCleanHeroAssets?> sharedTmdbFuture = tmdbEligible
         ? _tmdbService
             .fetchCleanBackdropAndLogo(
               title: title,
               year: year,
               preferTv: preferTv,
+              seasonHint: seasonHint,
               config: tmdbConfig,
-              timeout: TmdbArtworkService.isDirectTmdbHost(apiHost)
-                  ? _minDuration(
-                      directTimeout,
-                      TmdbArtworkService.directHostFastTimeout,
-                    )
-                  : directTimeout,
+              timeout: effectiveTmdbTimeout,
             )
             .catchError((Object _) => null)
         : Future<TmdbCleanHeroAssets?>.value(null);
+
+    final seasonAwareTitle = rawTitle.isNotEmpty ? rawTitle : title;
 
     // -------------------------------------------------------------------------
     // Channel A: Clean Textless 16:9 Backdrop Racing
@@ -1273,7 +1315,7 @@ class StylizedClearLogoService {
         try {
           if (_chinaBackdropProvider != null) {
             final res = await _chinaBackdropProvider(
-              title: title,
+              title: seasonAwareTitle,
               year: year,
               preferTv: preferTv,
             ).timeout(_chinaChannelTimeout);
@@ -1296,7 +1338,7 @@ class StylizedClearLogoService {
           await Future.wait<void>(<Future<void>>[
             () async {
               final douban = await SeriesScraper.fetchDoubanCleanBackdrop(
-                title,
+                seasonAwareTitle,
                 year: year,
                 preferTv: preferTv,
                 client: _injectedClient,
@@ -1313,7 +1355,7 @@ class StylizedClearLogoService {
             }(),
             () async {
               final bili = await _fetchBilibiliBackdrop(
-                title: title,
+                title: seasonAwareTitle,
                 preferTv: preferTv,
               );
               if (bili != null && bili.url.isNotEmpty) {
@@ -1378,7 +1420,9 @@ class StylizedClearLogoService {
               directTimeout,
               TmdbArtworkService.directHostFastTimeout,
             )
-          : _chinaChannelTimeout;
+          : (candidate.source == 'tmdb_logo'
+              ? TmdbArtworkService.customProxyRequestTimeout
+              : _chinaChannelTimeout);
 
       Uint8List bytes;
       try {

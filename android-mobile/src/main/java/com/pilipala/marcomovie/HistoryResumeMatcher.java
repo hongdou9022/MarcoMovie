@@ -736,7 +736,11 @@ final class HistoryResumeMatcher {
      * #resolveFailoverResumePositionMs} without rejecting merely because the line/drive changed.
      */
     static int resolveCrossSourceEpisodeResumeMs(
-            Cms.Video video, Cms.Line line, Cms.Episode ep, int epIdx, WatchHistory.Entry bookmark) {
+            Cms.Video video,
+            Cms.Line line,
+            Cms.Episode ep,
+            int epIdx,
+            WatchHistory.Entry bookmark) {
         if (line == null || ep == null || bookmark == null) return 0;
         int videoSeason = video == null ? -1 : extractSeasonNumber(video.title);
         EpisodeMatch probe = new EpisodeMatch(line, ep, 100, videoSeason);

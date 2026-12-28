@@ -300,7 +300,7 @@ public final class MobilePostureLayoutChecks {
                         + revealedBelowDp
                         + "dp)");
 
-        // 8. 1280x800 tablet landscape -> TABLET_LANDSCAPE true 16:9 stage
+        // 8. 1280x800 tablet landscape -> TABLET_LANDSCAPE true 16:9 Home stage + two-column Detail
         WindowSnapshot s1280 =
                 snapDp(1280, 800, d, 1f, stdBars, InsetsPx.EMPTY, FoldFeatureInfo.NONE, false);
         Spec p1280 = MobilePostureLayout.compute(s1280, dp(94, d), 0, 0, 0);
@@ -308,6 +308,12 @@ public final class MobilePostureLayoutChecks {
                 p1280.posture == Posture.TABLET_LANDSCAPE
                         && p1280.homeMode == HeroLayoutMode.TABLET_LANDSCAPE_STAGE_16_9
                         && p1280.detailMode == HeroLayoutMode.TABLET_LANDSCAPE_STAGE_16_9
+                        && p1280.detailIsTwoPane
+                        && !p1280.primaryPanePx.intersects(p1280.secondaryPanePx)
+                        && p1280.primaryPanePx.width() >= dp(320, d)
+                        && p1280.secondaryPanePx.width() >= dp(340, d)
+                        && p1280.detailMediaSlotPx.left == p1280.primaryPanePx.left
+                        && p1280.detailMediaSlotPx.right == p1280.primaryPanePx.right
                         && p1280.homeHeroPreferLandscapeArt
                         && p1280.detailHeroPreferLandscapeArt
                         && !p1280.homeHeroTitleCentered
@@ -315,8 +321,8 @@ public final class MobilePostureLayoutChecks {
                         && p1280.homeHeroShowInlineActions
                         && p1280.homeHeroWidthPx == dp(1280 - 94, d)
                         && p1280.homeHeroHeightPx <= Math.round(dp(800, d) * 0.64f)
-                        && p1280.detailHeroHeightPx <= dp(500, d),
-                "Viewport 8 (1280x800dp): TABLET_LANDSCAPE 16:9 stage leaves next-shelf peek room");
+                        && p1280.detailHeroHeightPx <= dp(420, d),
+                "Viewport 8 (1280x800dp): TABLET_LANDSCAPE 16:9 Home stage + two-column Detail split");
 
         check(
                 MobileLargeScreenPolicy.splitDetailContent(840, 1f)
@@ -383,7 +389,8 @@ public final class MobilePostureLayoutChecks {
                                 == MobileRootShell.DOCK_POS_RIGHT,
                 "Automatic dock follows the live shape and lets a supported wide manual choice win");
 
-        // 8b. 1024x768 with 94dp rail -> stageW=930dp, true 16:9 = 523dp (< 72% of 768 = 553dp)
+        // 8b. 1024x768 with 94dp rail -> Home stageW=930dp exact 16:9 = 523dp; Detail two-pane left
+        // 16:9
         Spec p1024 =
                 MobilePostureLayout.compute(
                         snapDp(
@@ -400,13 +407,17 @@ public final class MobilePostureLayoutChecks {
                         0,
                         0);
         int expected16x9 = Math.round(p1024.homeHeroWidthPx * 9f / 16f);
+        int expectedLeftDetail16x9 = Math.round(p1024.primaryPanePx.width() * 9f / 16f);
         check(
                 p1024.posture == Posture.TABLET_LANDSCAPE
+                        && p1024.detailIsTwoPane
                         && p1024.detailHeroPreferLandscapeArt
                         && p1024.homeHeroHeightPx == expected16x9
-                        && p1024.detailHeroHeightPx == expected16x9,
-                "Viewport 8b (1024x768dp + 94dp rail): exact 16:9 stage height ("
+                        && p1024.detailHeroHeightPx == expectedLeftDetail16x9,
+                "Viewport 8b (1024x768dp + 94dp rail): exact 16:9 Home stage ("
                         + expected16x9
+                        + "px) & left-pane Detail media ("
+                        + expectedLeftDetail16x9
                         + "px)");
 
         // 9. 390x800 split-screen -> SPLIT_COMPACT
@@ -887,8 +898,7 @@ public final class MobilePostureLayoutChecks {
                         && MobileHomePage.resolvePosterColumns(440f, true, 2) == 3
                         && MobileLargeScreenPolicy.curatedWallColumns(440f) == 4
                         && MobileLargeScreenPolicy.detailEpisodeColumns(440f, false, false) == 4
-                        && !MobileBottomSheet.shouldUseCenteredSheetCard(
-                                dp(440, d), dp(707, d), d),
+                        && !MobileBottomSheet.shouldUseCenteredSheetCard(dp(440, d), dp(707, d), d),
                 "Wide foldable (440x707dp) scales poster walls, episode cols, and curated padding");
 
         // 2. Book-style big foldable unfolded (大折叠 e.g. 741x832dp)
@@ -902,8 +912,7 @@ public final class MobilePostureLayoutChecks {
                         && bigFoldShell.contentMaxWidthDp == 880
                         && MobileLargeScreenPolicy.splitDetailContent(700f, 1f)
                         && MobileLargeScreenPolicy.curatedWallColumns(741f) == 5
-                        && MobileBottomSheet.shouldUseCenteredSheetCard(
-                                dp(741, d), dp(832, d), d)
+                        && MobileBottomSheet.shouldUseCenteredSheetCard(dp(741, d), dp(832, d), d)
                         && MobilePostureLayout.deviceFormFactorLabel(
                                         Posture.NEAR_SQUARE_INNER, 741f, 832f)
                                 .contains("大折叠"),
@@ -922,8 +931,7 @@ public final class MobilePostureLayoutChecks {
                 tabPortShell.posture == Posture.TABLET_PORTRAIT
                         && tabPortShell.settingsColumns == 2
                         && tabPortShell.historyColumnsForMode(1) == 5
-                        && MobileBottomSheet.shouldUseCenteredSheetCard(
-                                dp(800, d), dp(1280, d), d)
+                        && MobileBottomSheet.shouldUseCenteredSheetCard(dp(800, d), dp(1280, d), d)
                         && tabLandShell.posture == Posture.TABLET_LANDSCAPE
                         && tabLandShell.settingsColumns == 2
                         && tabLandShell.contentMaxWidthDp == 1160

@@ -1,17 +1,24 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../windows_appearance.dart';
 
-/// Windows 11 Fluent Design 2 color & geometry tokens.
+/// Windows 11 Ceramic & Frosted-Glass design tokens.
 ///
-/// Zero-Blur Fast Surface discipline:
-/// - Zero `BackdropFilter` and zero per-frame `ImageFilter.blur`.
-/// - Crisp solid/subtle layered elevation fills with 1px hairline strokes so
-///   Flutter Windows (ANGLE/Direct3D) sustains locked 60/120/144fps scrolling
-///   and 4K hardware playback.
+/// Material Language (**温润陶瓷 + 细磨砂毛玻璃**):
+/// - **Primary Structural Surfaces (`WinFluentSurface`, `WinPanel`, cards, rows)**:
+///   Solid satin kiln-fired porcelain/ceramic with subtle top-to-bottom glaze
+///   gradient, fine `1px` porcelain rim, grounded physical contact shadows, and
+///   **zero `BackdropFilter`** so dense grids scroll at locked 60/120/144fps.
+/// - **Floating Overlay Chrome (`WinFrostedCeramic` — nav capsules, `Ctrl+F`
+///   floating search, modal dialogs, scrolled title bar, player HUD/popovers)**:
+///   Subtle matte frosted glass (`BackdropFilter` sigma 14–16) layered beneath
+///   high-density satin ceramic glaze (`82–88%` opacity) with crisp `1px` kiln
+///   border and zero glossy liquid-glass specular arcs.
 @immutable
 class WinFluentTokens {
   final bool dark;
@@ -127,6 +134,59 @@ class WinFluentTokens {
     return isDark ? darkTokens : lightTokens;
   }
 
+  /// Satin ceramic (温润陶瓷) surface decoration with directional porcelain
+  /// glaze gradient, kiln-fired 1px rim, and physical contact shadow (0 blur).
+  static BoxDecoration ceramicDecoration({
+    required bool dark,
+    double radius = radiusPanel,
+    bool elevated = false,
+    Color? color,
+    Color? borderColor,
+  }) {
+    final glazeTop = color ??
+        (dark
+            ? (elevated ? const Color(0xFF262320) : const Color(0xFF1F1D1A))
+            : (elevated ? const Color(0xFFFFFFFF) : const Color(0xFFFFFEFC)));
+    final glazeBottom = color ??
+        (dark
+            ? (elevated ? const Color(0xFF1B1917) : const Color(0xFF171513))
+            : (elevated ? const Color(0xFFF6F1E9) : const Color(0xFFF8F4ED)));
+    final rim = borderColor ??
+        (dark
+            ? (elevated ? const Color(0x2AFFF5E6) : const Color(0x1CFFF5E6))
+            : (elevated ? const Color(0x261F1914) : const Color(0x181F1914)));
+    return BoxDecoration(
+      color: glazeBottom,
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[glazeTop, glazeBottom],
+      ),
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: rim, width: 1.0),
+      boxShadow: !dark ? null : elevated
+          ? <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.42 : 0.09),
+                blurRadius: 22,
+                offset: const Offset(0, 9),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.24 : 0.05),
+                blurRadius: 4,
+                offset: const Offset(0, 1.5),
+              ),
+            ]
+          : <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.20 : 0.045),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+    );
+  }
+
   static double stagePadding(double width) {
     if (width >= 1440) return 28.0;
     if (width >= 1040) return 22.0;
@@ -134,7 +194,128 @@ class WinFluentTokens {
   }
 }
 
-/// Crisp Fluent 2 elevated surface container with zero `BackdropFilter`.
+/// Frosted Ceramic (**陶瓷 + 细磨砂毛玻璃**) floating chrome surface.
+///
+/// Combines a restrained matte frosted-glass backdrop blur (`sigma 14–16`) with
+/// a high-density satin porcelain/kiln glaze gradient, subtle top satin edge,
+/// crisp 1px rim, and grounded contact shadow — completely replacing glossy
+/// iOS Liquid Glass bubbles on Windows floating overlays.
+class WinFrostedCeramic extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final bool? darkOverride;
+  final double blurSigma;
+  final EdgeInsetsGeometry? padding;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool elevated;
+  final double? width;
+  final double? height;
+
+  const WinFrostedCeramic({
+    super.key,
+    required this.child,
+    this.radius = WinFluentTokens.radiusPanel,
+    this.darkOverride,
+    this.blurSigma = 15.0,
+    this.padding,
+    this.borderColor,
+    this.borderWidth = 1.0,
+    this.elevated = true,
+    this.width,
+    this.height,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = darkOverride ?? winDark(context);
+    final borderRadius = BorderRadius.circular(radius);
+    final glazeTop = isDark ? const Color(0xD824211E) : const Color(0xE4FFFDF9);
+    final glazeBottom =
+        isDark ? const Color(0xE8171513) : const Color(0xEEF4EFE7);
+    final rim = borderColor ??
+        (isDark ? const Color(0x2EFFF5E6) : const Color(0x241F1914));
+    final topEdgeSheen =
+        isDark ? const Color(0x18FFFFFF) : const Color(0xB8FFFFFF);
+
+    Widget content = child;
+    if (padding != null) {
+      content = Padding(padding: padding!, child: content);
+    }
+
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: elevated && isDark && winDark(context)
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.46 : 0.13),
+                  blurRadius: 26,
+                  offset: const Offset(0, 10),
+                ),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.06),
+                  blurRadius: 5,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[glazeTop, glazeBottom],
+              ),
+              borderRadius: borderRadius,
+              border: Border.all(color: rim, width: borderWidth),
+            ),
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                Material(type: MaterialType.transparency, child: content),
+                if (!isDark)
+                  Positioned(
+                    bottom: 1, left: radius * .65, right: radius * .65,
+                    height: 1,
+                    child: const IgnorePointer(child: ColoredBox(color: Color(0x140F0D09))),
+                  ),
+                Positioned(
+                  top: 0,
+                  left: radius * 0.4,
+                  right: radius * 0.4,
+                  height: 1.0,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: <Color>[
+                            topEdgeSheen.withValues(alpha: 0.0),
+                            topEdgeSheen,
+                            topEdgeSheen.withValues(alpha: 0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Crisp satin ceramic surface container with zero `BackdropFilter`.
 class WinFluentSurface extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -158,19 +339,12 @@ class WinFluentSurface extends StatelessWidget {
     final t = WinFluentTokens.of(context);
     return Container(
       padding: padding,
-      decoration: BoxDecoration(
-        color: color ?? (elevated ? t.elevatedSurface : t.cardSurface),
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: borderColor ?? t.strokeSubtle, width: 1),
-        boxShadow: elevated
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: t.dark ? 0.34 : 0.08),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
-                ),
-              ]
-            : null,
+      decoration: WinFluentTokens.ceramicDecoration(
+        dark: t.dark,
+        radius: radius,
+        elevated: elevated,
+        color: color,
+        borderColor: borderColor,
       ),
       child: Material(type: MaterialType.transparency, child: child),
     );
@@ -260,8 +434,8 @@ class _WinFluentButtonState extends State<WinFluentButton> {
     }
 
     final radius = widget.cinemaCta
-        ? 999.0
-        : (widget.compact ? 8.0 : WinFluentTokens.radiusControl);
+        ? WinFluentTokens.radiusControl
+        : (widget.compact ? 6.0 : WinFluentTokens.radiusControl);
 
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
@@ -289,16 +463,8 @@ class _WinFluentButtonState extends State<WinFluentButton> {
             border: border == Colors.transparent
                 ? null
                 : Border.all(color: border, width: 1),
-            boxShadow: (widget.cinemaCta && enabled)
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: _hovered ? 0.36 : 0.24,
-                      ),
-                      blurRadius: _hovered ? 18 : 12,
-                      offset: const Offset(0, 5),
-                    ),
-                  ]
+            gradient: widget.cinemaCta && enabled
+                ? winButtonFinish(bg, _pressed)
                 : null,
           ),
           child: Row(
@@ -536,7 +702,7 @@ class _WinPivotTabState extends State<_WinPivotTab> {
   }
 }
 
-/// Shows a crisp, zero-blur Fluent 2 desktop modal dialog with Esc dismissal.
+/// Shows a frosted ceramic desktop modal dialog with Esc dismissal.
 Future<T?> showWinFluentDialog<T>({
   required BuildContext context,
   required String title,
@@ -573,20 +739,10 @@ Future<T?> showWinFluentDialog<T>({
                 maxWidth: maxWidth,
                 maxHeight: maxHeight,
               ),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: t.elevatedSurface,
-                  borderRadius:
-                      BorderRadius.circular(WinFluentTokens.radiusPanel),
-                  border: Border.all(color: t.strokeStrong, width: 1),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                      color: Color(0x52000000),
-                      blurRadius: 24,
-                      offset: Offset(0, 10),
-                    ),
-                  ],
-                ),
+              child: WinFrostedCeramic(
+                radius: WinFluentTokens.radiusPanel,
+                darkOverride: t.dark,
+                blurSigma: 16.0,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -655,5 +811,16 @@ Future<T?> showWinFluentDialog<T>({
         ),
       );
     },
+  );
+}
+
+/// Directional light stays inside the control, including during press.
+LinearGradient winButtonFinish(Color fill, bool pressed) {
+  final light = Color.alphaBlend(const Color(0x18FFFFFF), fill);
+  final shade = Color.alphaBlend(const Color(0x10000000), fill);
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: pressed ? [shade, fill] : [light, fill, shade],
   );
 }

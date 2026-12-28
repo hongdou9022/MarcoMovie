@@ -162,7 +162,8 @@ public final class TvOverhaulAcceptanceChecks {
                         && homeSrc.contains("scheduleHeroPreview(")
                         && (homeSrc.contains("sampleHeroBottomEdge(")
                                 || (homeSrc.contains("peekBottomEdgeColors(")
-                                        && posterSrc.contains("HomeAmbient.sampleHeroBottomEdge("))),
+                                        && posterSrc.contains(
+                                                "HomeAmbient.sampleHeroBottomEdge("))),
                 "HomeScreen uses DST_IN hardware stage, narrow 0.48w left scrim, zero opaque #ff0b0e14 bottom fill, zero clearToPlaceholder, and 180ms card-to-hero linkage");
         check(
                 ambientSrc.contains("wanted = null;")
@@ -1025,6 +1026,32 @@ public final class TvOverhaulAcceptanceChecks {
                         && !TvScrollView.shouldPinFocusToTopFold(true, 980, 948)
                         && !TvScrollView.shouldPinFocusToTopFold(false, 860, 948),
                 "TvV17DetailScreen mounts right-side ScrollCueArrowView + label, locks top-fold Hero focus at scrollY=0, and syncs fade-out on scroll");
+
+        int wbMarginWithArtExact =
+                TvV17DetailScreen.computeWorkbenchTopMarginPx(true, 948, 860, 48, 240, 28);
+        int wbMarginWithArtShort =
+                TvV17DetailScreen.computeWorkbenchTopMarginPx(true, 948, 500, 48, 240, 28);
+        int wbMarginNoArtShort =
+                TvV17DetailScreen.computeWorkbenchTopMarginPx(false, 948, 500, 48, 240, 28);
+        int wbMarginNoArtTiny =
+                TvV17DetailScreen.computeWorkbenchTopMarginPx(false, 948, 220, 48, 240, 28);
+        int wbMarginNoArtNeg =
+                TvV17DetailScreen.computeWorkbenchTopMarginPx(false, 948, 500, 48, 240, -12);
+        check(
+                wbMarginWithArtExact == 88
+                        && wbMarginWithArtShort == 288
+                        && wbMarginNoArtShort == 28
+                        && wbMarginNoArtTiny == 28
+                        && wbMarginNoArtNeg == 0
+                        && TvV17DetailScreen.shouldShowScrollCue(true)
+                        && !TvV17DetailScreen.shouldShowScrollCue(false)
+                        && detailUiSrc.contains(
+                                "wbLp.topMargin = showArtwork ? a.dp(28) : a.dp(14);")
+                        && detailUiSrc.contains("computeWorkbenchTopMarginPx(")
+                        && detailUiSrc.contains("if (!shouldShowScrollCue(artworkEnabled))")
+                        && detailUiSrc.contains(
+                                "if (artworkEnabled && (backdropChanged || clearedOverride))"),
+                "Disabling detail poster keeps workbench directly below hero with no middle fold gap and hides overlapping scroll cue");
     }
 
     private static void testTask6ReleasePolishFixes() throws Exception {
@@ -1199,18 +1226,23 @@ public final class TvOverhaulAcceptanceChecks {
                                 "updateColumn.addView(rightCard, new LinearLayout.LayoutParams(-1, -2));")
                         && updateSrc.contains(
                                 "updateColumn.addView(bottomStrip, new LinearLayout.LayoutParams(-1, -2));")
-                        && updateSrc.contains("primaryBtn.setNextFocusRightId(secondaryActionBtn.getId());")
-                        && updateSrc.contains("primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId());")
-                        && updateSrc.contains("viewAllNotesBtn.setNextFocusDownId(modeRow.getId());")
+                        && updateSrc.contains(
+                                "primaryBtn.setNextFocusRightId(secondaryActionBtn.getId());")
+                        && updateSrc.contains(
+                                "primaryBtn.setNextFocusDownId(viewAllNotesBtn.getId());")
+                        && updateSrc.contains(
+                                "viewAllNotesBtn.setNextFocusDownId(modeRow.getId());")
                         && updateSrc.contains("modeRow.setNextFocusDownId(installRow.getId());")
-                        && updateSrc.contains("sponsorEntry.setNextFocusDownId(primaryBtn.getId());")
+                        && updateSrc.contains(
+                                "sponsorEntry.setNextFocusDownId(primaryBtn.getId());")
                         && updateSrc.contains(
                                 "leftCard.addView(leftActionRow, new LinearLayout.LayoutParams(-1, a.dp(46)));")
                         && updateSrc.contains(
                                 "rightCard.addView(viewAllNotesBtn, new LinearLayout.LayoutParams(-1, a.dp(46)));")
                         && updateSrc.contains("setActionHeight(leftActionRow, height);")
                         && updateSrc.contains("setActionHeight(tvNotes, height);")
-                        && updateSrc.contains("updateColumn.addOnLayoutChangeListener(alignActionSlots);")
+                        && updateSrc.contains(
+                                "updateColumn.addOnLayoutChangeListener(alignActionSlots);")
                         && updateSrc.contains("viewAllNotesBtn.setSingleLine(false);"),
                 "UpdateScreen aligns both action slots at their common 46dp minimum or larger wrapped height");
         check(

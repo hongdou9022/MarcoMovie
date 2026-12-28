@@ -172,7 +172,10 @@ final class TvFtyQuarkSession {
             String cookieDigest,
             java.util.LinkedHashMap<String, Long> entries) {
         if (edit == null) return;
-        if (cookieDigest == null || cookieDigest.isEmpty() || entries == null || entries.isEmpty()) {
+        if (cookieDigest == null
+                || cookieDigest.isEmpty()
+                || entries == null
+                || entries.isEmpty()) {
             edit.remove(KEY_QUARK_ST_REJ_CSHA).remove(KEY_QUARK_ST_REJ_DIGESTS);
             return;
         }
@@ -190,9 +193,7 @@ final class TvFtyQuarkSession {
 
     private static boolean isTicketRejectedLocked(
             SharedPreferences sp, String cookieDigest, String ticket, long nowMs) {
-        if (cookieDigest == null
-                || cookieDigest.isEmpty()
-                || !validQuarkServiceTicket(ticket)) {
+        if (cookieDigest == null || cookieDigest.isEmpty() || !validQuarkServiceTicket(ticket)) {
             return false;
         }
         String ticketDigest = sha256Hex(ticket.trim());
@@ -225,9 +226,7 @@ final class TvFtyQuarkSession {
 
     private static void markTicketRejectedLocked(
             SharedPreferences sp, String cookieDigest, String ticket, long nowMs) {
-        if (cookieDigest == null
-                || cookieDigest.isEmpty()
-                || !validQuarkServiceTicket(ticket)) {
+        if (cookieDigest == null || cookieDigest.isEmpty() || !validQuarkServiceTicket(ticket)) {
             return;
         }
         String ticketDigest = sha256Hex(ticket.trim());
@@ -329,9 +328,7 @@ final class TvFtyQuarkSession {
     }
 
     static synchronized void clearRejectedTicketInMemory(String cookie, String ticket) {
-        if (cookie == null
-                || cookie.trim().isEmpty()
-                || !validQuarkServiceTicket(ticket)) {
+        if (cookie == null || cookie.trim().isEmpty() || !validQuarkServiceTicket(ticket)) {
             return;
         }
         clearRejectedTicketForFreshSaveLocked(
@@ -468,8 +465,7 @@ final class TvFtyQuarkSession {
                             .getSharedPreferences(
                                     NetdiskCookieSync.VAULT_PREF_NAME, Context.MODE_PRIVATE);
             if (!vaultAllowsQuarkAccount(sp, cleanCookie)) return false;
-            if (expectedRevision >= 0L
-                    && sp.getLong(KEY_VAULT_QUARK_TS, 0L) != expectedRevision) {
+            if (expectedRevision >= 0L && sp.getLong(KEY_VAULT_QUARK_TS, 0L) != expectedRevision) {
                 return false;
             }
             String cookieSha = sha256Hex(cleanCookie);
@@ -496,8 +492,7 @@ final class TvFtyQuarkSession {
         if (context == null) return;
         try {
             context.getApplicationContext()
-                    .getSharedPreferences(
-                            NetdiskCookieSync.VAULT_PREF_NAME, Context.MODE_PRIVATE)
+                    .getSharedPreferences(NetdiskCookieSync.VAULT_PREF_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .remove(KEY_QUARK_ST_COOKIE_SHA)
                     .remove(KEY_QUARK_ST_VAL)
@@ -650,7 +645,11 @@ final class TvFtyQuarkSession {
                 if (acc != null) {
                     removeTrackedRestoreMatchingLocked(cookieSha, acc, cleanTicketSha);
                     scrubLiveRejectedMobileIfMatching(
-                            acc, match.webFieldName, match.mobileFieldName, cleanCookie, cleanTicket);
+                            acc,
+                            match.webFieldName,
+                            match.mobileFieldName,
+                            cleanCookie,
+                            cleanTicket);
                 }
                 if (match.usedVaultTicket) anyUsedVault = true;
             }
@@ -676,7 +675,8 @@ final class TvFtyQuarkSession {
                 }
             } catch (Throwable ignored) {
             }
-            boolean clearedLive = clearRejectedMobileFromRestoredAccounts(cookieSha, cleanTicketSha);
+            boolean clearedLive =
+                    clearRejectedMobileFromRestoredAccounts(cookieSha, cleanTicketSha);
             return clearedVault || clearedLive;
         }
 
@@ -742,7 +742,6 @@ final class TvFtyQuarkSession {
         if (context == null
                 || site == null
                 || site.api == null
-                || !site.api.toLowerCase(Locale.ROOT).endsWith("guard")
                 || spider == null
                 || cookie == null
                 || cookie.trim().isEmpty()) {
@@ -750,13 +749,35 @@ final class TvFtyQuarkSession {
         }
         String cleanCookie = cookie.trim();
         try {
-            Class<?> pan = findPanClass(spider);
-            if (pan == null) return RestoreResult.NOT_APPLICABLE;
             Class<?> cloud = null;
-            for (Field field : pan.getDeclaredFields()) {
-                if (!CLOUD.equals(field.getType().getName())) continue;
-                if (cloud != null) return RestoreResult.NOT_APPLICABLE;
-                cloud = field.getType();
+            Class<?> pan = findPanClass(spider);
+            if (pan != null) {
+                for (Field field : pan.getDeclaredFields()) {
+                    if (!CLOUD.equals(field.getType().getName())) continue;
+                    if (cloud != null) return RestoreResult.NOT_APPLICABLE;
+                    cloud = field.getType();
+                }
+            }
+            if (cloud == null) {
+                Set<ClassLoader> candidates = new java.util.LinkedHashSet<>();
+                ClassLoader primaryLoader = spider.getClass().getClassLoader();
+                if (primaryLoader != null) candidates.add(primaryLoader);
+                if (spider instanceof com.github.catvod.crawler.Spider) {
+                    candidates.addAll(
+                            CspEngine.collectPluginLoaders(
+                                    primaryLoader, (com.github.catvod.crawler.Spider) spider));
+                }
+                for (ClassLoader cl : candidates) {
+                    if (cl == null) continue;
+                    try {
+                        Class<?> c = Class.forName(CLOUD, false, cl);
+                        if (c.getClassLoader() == cl) {
+                            cloud = c;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
             if (cloud == null) return RestoreResult.NOT_APPLICABLE;
             ClassLoader loader = cloud.getClassLoader();
@@ -828,7 +849,8 @@ final class TvFtyQuarkSession {
 
         Object existingWebObj = web.get(account);
         Object existingMobileObj = mobile.get(account);
-        String existingWeb = existingWebObj instanceof String ? ((String) existingWebObj).trim() : "";
+        String existingWeb =
+                existingWebObj instanceof String ? ((String) existingWebObj).trim() : "";
         String existingMobile =
                 existingMobileObj instanceof String ? ((String) existingMobileObj).trim() : "";
         String cleanCookieDigest = sha256Hex(cleanCookie);
@@ -866,7 +888,8 @@ final class TvFtyQuarkSession {
         if (pluginLiveMatchingPair) {
             boolean usedVault = vaultTicketUsable && ticket.equals(existingMobile);
             if (!vaultTicketUsable) {
-                // Capture the plugin's verified live pair for this exact account without overwriting
+                // Capture the plugin's verified live pair for this exact account without
+                // overwriting
                 // or claiming ownership of the plugin's own fields.
                 saveQuarkServiceTicketWithSource(
                         context, cleanCookie, existingMobile, "live_singleton");
@@ -1166,9 +1189,7 @@ final class TvFtyQuarkSession {
                 RestoredAccount prior = RESTORED.get(account);
                 if (prior == null) return true;
                 boolean webWrittenByApp =
-                        prior.wroteWeb
-                                && hasWeb
-                                && sha256Hex(webStr).equals(prior.webDigest);
+                        prior.wroteWeb && hasWeb && sha256Hex(webStr).equals(prior.webDigest);
                 boolean mobileWrittenByApp =
                         prior.wroteMobile
                                 && hasValidMobile

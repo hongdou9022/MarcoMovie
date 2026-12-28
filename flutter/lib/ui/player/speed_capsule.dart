@@ -108,12 +108,16 @@ class _PlayerSpeedCapsuleState extends State<PlayerSpeedCapsule> {
         MediaQuery.highContrastOf(context);
     final speedLabel = PlayerSpeedCapsule.formatSpeed(widget.speed);
 
+    final win = isWindowsDesktopUi;
     if (widget.mode == SpeedCapsuleMode.locked) {
-      final bgColor =
-          effectiveReduce ? const Color(0xF51E1E22) : const Color(0xC814151B);
-      final borderColor = effectiveReduce
-          ? Colors.white.withValues(alpha: 0.48)
-          : AppleColors.systemCyan.withValues(alpha: 0.55);
+      final bgColor = win
+          ? const Color(0xF51A1B1F)
+          : (effectiveReduce ? const Color(0xF51E1E22) : const Color(0xC814151B));
+      final borderColor = win
+          ? const Color(0x28FFF7EB)
+          : (effectiveReduce
+              ? Colors.white.withValues(alpha: 0.48)
+              : AppleColors.systemCyan.withValues(alpha: 0.55));
       return AnimatedOpacity(
         opacity: _dimmedLocked ? 0.72 : 1.0,
         duration: Duration(milliseconds: reduceMotion ? 120 : 220),
@@ -125,8 +129,8 @@ class _PlayerSpeedCapsuleState extends State<PlayerSpeedCapsule> {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7.5),
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: borderColor, width: 0.9),
+              borderRadius: BorderRadius.circular(win ? 8 : 999),
+              border: Border.all(color: borderColor, width: win ? 1.0 : 0.9),
               boxShadow: const [
                 BoxShadow(
                   color: Color(0x4D000000),
@@ -161,12 +165,18 @@ class _PlayerSpeedCapsuleState extends State<PlayerSpeedCapsule> {
     }
 
     final isLockReady = widget.mode == SpeedCapsuleMode.lockReady;
-    final bgColor = effectiveReduce
-        ? const Color(0xF51E1E22)
-        : (isLockReady ? const Color(0xE013233A) : const Color(0xD416171E));
+    final bgColor = win
+        ? const Color(0xF51A1B1F)
+        : (effectiveReduce
+            ? const Color(0xF51E1E22)
+            : (isLockReady
+                ? const Color(0xE013233A)
+                : const Color(0xD416171E)));
     final borderColor = isLockReady
         ? AppleColors.systemBlue.withValues(alpha: 0.9)
-        : Colors.white.withValues(alpha: effectiveReduce ? 0.48 : 0.24);
+        : (win
+            ? const Color(0x28FFF7EB)
+            : Colors.white.withValues(alpha: effectiveReduce ? 0.48 : 0.24));
 
     return IgnorePointer(
       child: AnimatedScale(
@@ -182,7 +192,7 @@ class _PlayerSpeedCapsuleState extends State<PlayerSpeedCapsule> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           decoration: BoxDecoration(
             color: bgColor,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(win ? 10 : 20),
             border: Border.all(
               color: borderColor,
               width: isLockReady ? 1.2 : 0.85,
@@ -269,7 +279,7 @@ class _DetentPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
         color: active ? AppleColors.systemBlue : const Color(0x24FFFFFF),
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(isWindowsDesktopUi ? 5 : 999),
       ),
       child: Text(
         label,

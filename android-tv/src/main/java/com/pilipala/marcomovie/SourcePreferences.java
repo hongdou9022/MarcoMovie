@@ -14,8 +14,12 @@ final class SourcePreferences {
     }
 
     static boolean isPreferred(MainActivity a, Cms.Site site) {
-        String pref = a.prefs.getString(Prefs.PREFERRED_SITE, "");
-        if (pref.isEmpty()) return false;
+        if (a == null || a.prefs == null || site == null) return false;
+        return matchesPreferredValue(a.prefs.getString(Prefs.PREFERRED_SITE, ""), site);
+    }
+
+    static boolean matchesPreferredValue(String pref, Cms.Site site) {
+        if (pref == null || pref.isEmpty() || site == null) return false;
         return pref.equals(identity(site)) || pref.equals(site.key + "\n" + site.api);
     }
 
@@ -174,9 +178,15 @@ final class SourcePreferences {
     }
 
     static List<Cms.Site> prioritized(MainActivity a, List<Cms.Site> sites) {
-        List<Cms.Site> ordered = new ArrayList<>();
-        for (Cms.Site site : sites) if (isPreferred(a, site)) ordered.add(site);
-        for (Cms.Site site : sites) if (!isPreferred(a, site)) ordered.add(site);
+        if (sites == null || sites.isEmpty()) return new ArrayList<>();
+        String pref =
+                (a != null && a.prefs != null) ? a.prefs.getString(Prefs.PREFERRED_SITE, "") : "";
+        if (pref == null || pref.isEmpty()) {
+            return new ArrayList<>(sites);
+        }
+        List<Cms.Site> ordered = new ArrayList<>(sites.size());
+        for (Cms.Site site : sites) if (matchesPreferredValue(pref, site)) ordered.add(site);
+        for (Cms.Site site : sites) if (!matchesPreferredValue(pref, site)) ordered.add(site);
         return ordered;
     }
 

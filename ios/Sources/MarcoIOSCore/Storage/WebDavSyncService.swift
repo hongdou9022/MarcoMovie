@@ -64,6 +64,8 @@ public struct SyncMergeSummary: Equatable, Sendable {
     public var hasPendingLocalChanges: Bool
     public var danmuSourceCount: Int?
     public var danmuError: String?
+    public var netdiskSyncedCount: Int?
+    public var netdiskError: String?
 
     public init(
         historyCount: Int,
@@ -74,7 +76,9 @@ public struct SyncMergeSummary: Equatable, Sendable {
         payloadJson: String,
         hasPendingLocalChanges: Bool = false,
         danmuSourceCount: Int? = nil,
-        danmuError: String? = nil
+        danmuError: String? = nil,
+        netdiskSyncedCount: Int? = nil,
+        netdiskError: String? = nil
     ) {
         self.historyCount = historyCount
         self.favoriteCount = favoriteCount
@@ -85,6 +89,8 @@ public struct SyncMergeSummary: Equatable, Sendable {
         self.hasPendingLocalChanges = hasPendingLocalChanges
         self.danmuSourceCount = danmuSourceCount
         self.danmuError = danmuError
+        self.netdiskSyncedCount = netdiskSyncedCount
+        self.netdiskError = netdiskError
     }
 }
 
@@ -165,6 +171,22 @@ public final class WebDavSyncService: @unchecked Sendable {
             comps.path = String(path.dropLast(5)) + ".danmu.json"
         } else {
             comps.path = path + ".danmu.json"
+        }
+        return comps.url
+    }
+
+    public static func resolveNetdiskSidecarUrl(fromMainSyncUrl mainUrlStr: String) -> URL? {
+        guard var comps = URLComponents(string: mainUrlStr) else { return nil }
+        let path = comps.path
+        let lowerPath = path.lowercased()
+        if lowerPath.hasSuffix(".netdisk.json") {
+            return comps.url
+        } else if lowerPath.hasSuffix(".danmu.json") {
+            comps.path = String(path.dropLast(11)) + ".netdisk.json"
+        } else if lowerPath.hasSuffix(".json") {
+            comps.path = String(path.dropLast(5)) + ".netdisk.json"
+        } else {
+            comps.path = path + ".netdisk.json"
         }
         return comps.url
     }
@@ -1234,6 +1256,17 @@ public final class WebDavSyncService: @unchecked Sendable {
                             config.lastDanmuSyncStatus = "弹幕源同步失败：\(error.localizedDescription)"
                         }
                     }
+                    if config.syncNetdiskCookies {
+                        do {
+                            let nd = try await syncNetdiskSidecar(config: config, rawBaseUrl: rawBaseUrl, mainUrlStr: targetUrlStr)
+                            summary.netdiskSyncedCount = nd.activeCount
+                            if nd.localMutated { summary.changed = true }
+                            config.lastNetdiskSyncStatus = "网盘凭证同步成功（\(nd.activeCount) 个已授权）"
+                        } catch {
+                            summary.netdiskError = error.localizedDescription
+                            config.lastNetdiskSyncStatus = "网盘凭证同步失败：\(error.localizedDescription)"
+                        }
+                    }
                     config.lastSyncTimeMs = nowMs
                     config.lastSyncStatus = "同步完成"
                     try? storage.saveWebDavConfig(config)
@@ -1335,13 +1368,30 @@ public final class WebDavSyncService: @unchecked Sendable {
                         config.lastDanmuSyncStatus = "弹幕源同步失败：\(error.localizedDescription)"
                     }
                 }
+                if config.syncNetdiskCookies {
+                    do {
+                        let nd = try await syncNetdiskSidecar(config: config, rawBaseUrl: rawBaseUrl, mainUrlStr: targetUrlStr)
+                        finalSummary.netdiskSyncedCount = nd.activeCount
+                        if nd.localMutated { finalSummary.changed = true }
+                        config.lastNetdiskSyncStatus = "网盘凭证同步成功（\(nd.activeCount) 个已授权）"
+                    } catch {
+                        finalSummary.netdiskError = error.localizedDescription
+                        config.lastNetdiskSyncStatus = "网盘凭证同步失败：\(error.localizedDescription)"
+                    }
+                }
 
+                let netdiskSuffix: String = {
+                    if let ndCount = finalSummary.netdiskSyncedCount {
+                        return " · 网盘 \(ndCount)"
+                    }
+                    return ""
+                }()
                 config.lastSyncTimeMs = nowMs
                 if commitResult.needsFollowUpPush {
                     finalSummary.hasPendingLocalChanges = true
-                    config.lastSyncStatus = "同步完成，但上传期间有新改动待同步（历史 \(finalSummary.historyCount) · 收藏 \(finalSummary.favoriteCount) · 订阅 \(finalSummary.subscriptionCount)）"
+                    config.lastSyncStatus = "同步完成，但上传期间有新改动待同步（历史 \(finalSummary.historyCount) · 收藏 \(finalSummary.favoriteCount) · 订阅 \(finalSummary.subscriptionCount)\(netdiskSuffix)）"
                 } else {
-                    config.lastSyncStatus = "同步成功（历史 \(finalSummary.historyCount) · 收藏 \(finalSummary.favoriteCount) · 订阅 \(finalSummary.subscriptionCount)）"
+                    config.lastSyncStatus = "同步成功（历史 \(finalSummary.historyCount) · 收藏 \(finalSummary.favoriteCount) · 订阅 \(finalSummary.subscriptionCount)\(netdiskSuffix)）"
                 }
                 try? storage.saveWebDavConfig(config)
                 return finalSummary
@@ -1511,6 +1561,243 @@ public final class WebDavSyncService: @unchecked Sendable {
             sources: mergedList
         )
         return (mergedDoc, mergedDoc.sources != remote.sources)
+    }
+
+    // MARK: - Encrypted Netdisk Cookie / Token Sidecar (`.netdisk.json`, Outer Space Only)
+
+    public static let netdiskSidecarSchema = "marco-movie-netdisk-sync"
+    public static let netdiskSidecarVersion = 1
+
+    private static func deriveNetdiskSidecarKey(config: WebDavConfig, sidecarUrl: URL) -> SymmetricKey {
+        let normUser = config.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pass = config.password
+        let secretMaterial: String
+        if !normUser.isEmpty || !pass.isEmpty {
+            secretMaterial = "\(normUser):\(pass)"
+        } else {
+            let hostPart = (sidecarUrl.host ?? "local").lowercased()
+            secretMaterial = "unauth:\(hostPart):\(sidecarUrl.path)"
+        }
+        return HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(secretMaterial.utf8)),
+            salt: Data("marco-movie-netdisk-webdav-v1".utf8),
+            info: Data("aes-256-gcm-v1".utf8),
+            outputByteCount: 32
+        )
+    }
+
+    public static func sealNetdiskSyncEnvelope(
+        records: [String: IOSStorageManager.PublicNetdiskSyncRecord],
+        config: WebDavConfig,
+        sidecarUrl: URL,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let innerData = try encoder.encode(records)
+        let key = deriveNetdiskSidecarKey(config: config, sidecarUrl: sidecarUrl)
+        let aad = Data("\(netdiskSidecarSchema):v\(netdiskSidecarVersion)".utf8)
+        let sealed = try AES.GCM.seal(innerData, using: key, authenticating: aad)
+        guard let combined = sealed.combined else {
+            throw MarcoError.webdavError("网盘凭证加密封装失败")
+        }
+        let envelope: [String: Any] = [
+            "schema": netdiskSidecarSchema,
+            "version": netdiskSidecarVersion,
+            "kdf": "hkdf-sha256",
+            "cipher": "aes-256-gcm",
+            "updatedAt": nowMs,
+            "sealed": combined.base64EncodedString(),
+        ]
+        return try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
+    }
+
+    public static func openNetdiskSyncEnvelope(
+        _ data: Data,
+        config: WebDavConfig,
+        sidecarUrl: URL
+    ) throws -> [String: IOSStorageManager.PublicNetdiskSyncRecord] {
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let schema = obj["schema"] as? String,
+              schema == netdiskSidecarSchema,
+              let sealedB64 = obj["sealed"] as? String,
+              let combined = Data(base64Encoded: sealedB64)
+        else {
+            throw MarcoError.webdavError("远端网盘同步文件格式无效")
+        }
+        let version = (obj["version"] as? NSNumber)?.intValue ?? netdiskSidecarVersion
+        guard version == netdiskSidecarVersion else {
+            throw MarcoError.webdavError("远端网盘同步文件版本不受支持 (v\(version))")
+        }
+        let key = deriveNetdiskSidecarKey(config: config, sidecarUrl: sidecarUrl)
+        let aad = Data("\(netdiskSidecarSchema):v\(version)".utf8)
+        let plaintext: Data
+        do {
+            let box = try AES.GCM.SealedBox(combined: combined)
+            plaintext = try AES.GCM.open(box, using: key, authenticating: aad)
+        } catch {
+            throw MarcoError.webdavError("远端网盘凭证解密失败（WebDAV 账号或密码不一致），已保留本机凭证")
+        }
+        let rawMap = try JSONDecoder().decode([String: IOSStorageManager.PublicNetdiskSyncRecord].self, from: plaintext)
+        var sanitized: [String: IOSStorageManager.PublicNetdiskSyncRecord] = [:]
+        for (rawKey, rec) in rawMap {
+            guard let provider = NetdiskProvider.fromKey(rawKey) else { continue }
+            let key = provider.rawValue
+            let trimmed = rec.credential.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, rec.updatedAt >= rec.deletedAt,
+               let valid = try? NetdiskSessionValidator.validateCredential(driveKey: key, rawCredential: trimmed)
+            {
+                sanitized[key] = IOSStorageManager.PublicNetdiskSyncRecord(
+                    credential: valid,
+                    updatedAt: max(1, rec.updatedAt),
+                    deletedAt: 0
+                )
+            } else if rec.deletedAt > 0 {
+                sanitized[key] = IOSStorageManager.PublicNetdiskSyncRecord(
+                    credential: "",
+                    updatedAt: rec.updatedAt,
+                    deletedAt: rec.deletedAt
+                )
+            }
+        }
+        return sanitized
+    }
+
+    public static func mergeNetdiskSyncStates(
+        local: [String: IOSStorageManager.PublicNetdiskSyncRecord],
+        remote: [String: IOSStorageManager.PublicNetdiskSyncRecord]?
+    ) -> (merged: [String: IOSStorageManager.PublicNetdiskSyncRecord], needsUpload: Bool) {
+        guard let remote = remote else {
+            return (local, !local.isEmpty)
+        }
+        var out: [String: IOSStorageManager.PublicNetdiskSyncRecord] = [:]
+        for provider in NetdiskProvider.allCases {
+            let key = provider.rawValue
+            let loc = local[key]
+            let rem = remote[key]
+            switch (loc, rem) {
+            case (nil, nil):
+                continue
+            case let (l?, nil):
+                out[key] = l
+            case let (nil, r?):
+                out[key] = r
+            case let (l?, r?):
+                let lTs = max(l.updatedAt, l.deletedAt)
+                let rTs = max(r.updatedAt, r.deletedAt)
+                let lActive = !l.credential.isEmpty && l.updatedAt >= l.deletedAt
+                let rActive = !r.credential.isEmpty && r.updatedAt >= r.deletedAt
+
+                var winner: IOSStorageManager.PublicNetdiskSyncRecord
+                let runnerUp: IOSStorageManager.PublicNetdiskSyncRecord
+                if lTs > rTs {
+                    winner = l
+                    runnerUp = r
+                } else if rTs > lTs {
+                    winner = r
+                    runnerUp = l
+                } else if lActive != rActive {
+                    // Equal timestamp tie: deliberate logout tombstone wins over stale equal-ts login
+                    winner = l.deletedAt > 0 ? l : r
+                    runnerUp = l.deletedAt > 0 ? r : l
+                } else {
+                    winner = l
+                    runnerUp = r
+                }
+
+                // Special UC dual-credential complement: if both devices hold active UC credentials
+                // (one has PC cookie and the other has TV OpenAPI token, with no newer logout), combine both!
+                if provider == .uc && lActive && rActive && !winner.credential.isEmpty {
+                    let winDual = NetdiskService.parseUcDualCredential(winner.credential)
+                    let runDual = NetdiskService.parseUcDualCredential(runnerUp.credential)
+                    if (!winDual.hasPcCookie && runDual.hasPcCookie) || (!winDual.hasTvToken && runDual.hasTvToken) {
+                        let combined = NetdiskService.mergeUcDualCredential(
+                            existing: winner.credential,
+                            pcCookie: winDual.hasPcCookie ? nil : runDual.pcCookie,
+                            tvAccessToken: winDual.hasTvToken ? nil : (runDual.tvAccessToken.isEmpty ? nil : runDual.tvAccessToken),
+                            tvRefreshToken: winDual.hasTvToken ? nil : (runDual.tvRefreshToken.isEmpty ? nil : runDual.tvRefreshToken),
+                            tvDeviceId: winDual.hasTvToken ? nil : (runDual.tvDeviceId.isEmpty ? nil : runDual.tvDeviceId),
+                            tvExpiresAtMs: winDual.hasTvToken ? nil : (runDual.tvExpiresAtMs > 0 ? runDual.tvExpiresAtMs : nil),
+                            tvRawTokenJson: winDual.hasTvToken ? nil : (runDual.tvRawTokenJson.isEmpty ? nil : runDual.tvRawTokenJson)
+                        )
+                        if let validCombined = try? NetdiskSessionValidator.validateCredential(driveKey: "uc", rawCredential: combined) {
+                            winner.credential = validCombined
+                        }
+                    }
+                }
+                out[key] = winner
+            }
+        }
+        return (out, out != remote)
+    }
+
+    /// Synchronizes only Outer / Public Space 11-netdisk credentials via HKDF+AES-256-GCM encrypted `.netdisk.json`.
+    /// Never reads or writes Privacy Space netdisk credentials (`private_netdisk_*`).
+    @discardableResult
+    public func syncNetdiskSidecar(
+        config: WebDavConfig,
+        rawBaseUrl: String,
+        mainUrlStr: String
+    ) async throws -> (activeCount: Int, localMutated: Bool) {
+        guard let sidecarUrl = Self.resolveNetdiskSidecarUrl(fromMainSyncUrl: mainUrlStr) else {
+            throw MarcoError.invalidFormat("无法推导网盘凭证同步文件路径")
+        }
+        let getResp = try await transport.send(
+            method: "GET",
+            url: sidecarUrl,
+            headers: buildHeaders(config: config),
+            body: nil
+        )
+        var remoteRecords: [String: IOSStorageManager.PublicNetdiskSyncRecord]?
+        var remoteEtag: String?
+        var remoteFileExists = false
+
+        if (200...299).contains(getResp.statusCode) {
+            if getResp.body.count > Self.maxSyncPayloadBytes {
+                throw MarcoError.webdavError("远端网盘同步文件体积异常")
+            }
+            if !getResp.body.isEmpty {
+                remoteRecords = try Self.openNetdiskSyncEnvelope(getResp.body, config: config, sidecarUrl: sidecarUrl)
+                remoteFileExists = true
+            }
+            if let etag = getResp.header("ETag")?.trimmingCharacters(in: .whitespaces),
+               !etag.isEmpty, !etag.lowercased().hasPrefix("w/")
+            {
+                remoteEtag = etag
+            }
+        } else if getResp.statusCode != 404 {
+            throw MarcoError.webdavError("网盘凭证同步读取失败 (HTTP \(getResp.statusCode))")
+        }
+
+        let localRecords = storage.capturePublicNetdiskSyncState()
+        let merged = Self.mergeNetdiskSyncStates(local: localRecords, remote: remoteRecords)
+
+        if merged.needsUpload {
+            let sealedData = try Self.sealNetdiskSyncEnvelope(
+                records: merged.merged,
+                config: config,
+                sidecarUrl: sidecarUrl
+            )
+            let putResp = try await putWithMkcolRetry(
+                config: config,
+                rawBaseUrl: rawBaseUrl,
+                fileURL: sidecarUrl,
+                payload: sealedData,
+                ifMatch: remoteFileExists ? remoteEtag : nil,
+                ifNoneMatch: remoteFileExists ? nil : "*"
+            )
+            guard (200...299).contains(putResp.statusCode) else {
+                throw MarcoError.webdavError("网盘凭证写入失败 (HTTP \(putResp.statusCode))")
+            }
+        }
+
+        let localMutated = storage.applyMergedPublicNetdiskSyncState(merged.merged)
+        if localMutated && !storage.isPrivateSpaceActive {
+            _ = await CatpawSourceHost.shared.syncNetdiskConfig(from: storage)
+            await PythonSourceHost.shared.syncNetdiskSandboxFiles(from: storage)
+        }
+        let activeCount = merged.merged.values.filter { !$0.credential.isEmpty && $0.updatedAt >= $0.deletedAt }.count
+        return (activeCount, localMutated)
     }
 
     // MARK: - HTTP & MKCOL Helpers

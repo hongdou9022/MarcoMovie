@@ -123,6 +123,14 @@ final class FocusMotion {
             applyFrame();
         }
 
+        void snapToFocusState(boolean nextFocused) {
+            focused = nextFocused;
+            stop();
+            spring.snap(nextFocused ? 1f : 0f);
+            applyFrame();
+            view.invalidate();
+        }
+
         private void applyFrame() {
             float p = Math.max(0f, Math.min(1f, spring.value));
             boolean reduced = isReducedMotion(a);
@@ -384,8 +392,10 @@ final class FocusMotion {
             return;
         }
         if (state.animator != null) return;
-        state.animator = state.preparedAnimator != null
-                ? state.preparedAnimator : animatorStep(a, view, state);
+        state.animator =
+                state.preparedAnimator != null
+                        ? state.preparedAnimator
+                        : animatorStep(a, view, state);
         MotionLoop.add(state.animator);
     }
 

@@ -62,6 +62,7 @@ final class PlaybackFailure {
     static String message(int code, int http, boolean tlsError) {
         if (tlsError) return "HTTPS 安全证书或 TLS 握手失败（旧系统证书链可能不支持此源），请切换其他线路或检查电视系统时间。";
         if (http == 401 || http == 403) return "服务拒绝访问。可能是登录、权限或临时链接失效，请刷新线路或检查账号。";
+        if (http == 412) return "网盘校验拒绝访问 (412)，可能是临时直链或 Cookie 凭证已过期，请刷新线路或在网盘中心重新同步。";
         if (http == 404 || http == 410) return "播放链接已失效或内容不存在，请刷新线路。";
         if (code >= 2000 && code < 3000) return "媒体连接失败。请检查网络或刷新线路重试。";
         if (code >= 3000 && code < 4000) return "返回的数据无法识别为可播放媒体，请尝试其他线路。";

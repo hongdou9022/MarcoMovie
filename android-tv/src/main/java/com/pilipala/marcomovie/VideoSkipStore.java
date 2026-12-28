@@ -31,9 +31,31 @@ final class VideoSkipStore {
         return s + "\n" + v;
     }
 
+    static boolean isGenericPlaceholderVideoId(String rawId) {
+        if (rawId == null) return true;
+        String v = rawId.trim().toLowerCase(java.util.Locale.ROOT);
+        return v.isEmpty()
+                || "0".equals(v)
+                || "1".equals(v)
+                || "vod".equals(v)
+                || "detail".equals(v)
+                || "play".equals(v)
+                || "video".equals(v)
+                || "default".equals(v)
+                || "null".equals(v)
+                || "undefined".equals(v);
+    }
+
     static String videoKeyFrom(Cms.Video video, Cms.Episode episode) {
         if (video != null && video.id != null && !video.id.trim().isEmpty()) {
-            return video.id.trim();
+            String rawId = video.id.trim();
+            if (!isGenericPlaceholderVideoId(rawId)) {
+                return rawId;
+            }
+            if (video.title != null && !video.title.trim().isEmpty()) {
+                return video.title.trim();
+            }
+            return rawId;
         }
         if (video != null && video.title != null && !video.title.trim().isEmpty()) {
             return video.title.trim();

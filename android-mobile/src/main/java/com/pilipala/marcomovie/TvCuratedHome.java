@@ -399,7 +399,7 @@ final class TvCuratedHome {
      */
     static int scoreSourceMatch(Cms.Video target, Cms.Video candidate) {
         if (target == null || candidate == null) return -100;
-        if (ListingRoute.isRedirect(candidate.action, candidate.tag, candidate.id)) return -100;
+        if (ListingRoute.isRedirect(candidate.tag, candidate.action, candidate.id)) return -100;
         String tNorm = normalizeTitleForMatch(target.title);
         String cNorm = normalizeTitleForMatch(candidate.title);
         if (tNorm.isEmpty() || cNorm.isEmpty()) return -100;

@@ -170,6 +170,9 @@ final class BlurayIsoProxy implements Closeable {
         final String fileExt;
         final String contentType;
         final double durationSeconds;
+        final Map<Integer, String> pidLanguages;
+        final int primaryVideoCodingType;
+        final boolean hasDolbyVision;
 
         PlaylistResolution(
                 String playlistName,
@@ -178,12 +181,61 @@ final class BlurayIsoProxy implements Closeable {
                 String fileExt,
                 String contentType,
                 double durationSeconds) {
+            this(
+                    playlistName,
+                    files,
+                    totalBytes,
+                    fileExt,
+                    contentType,
+                    durationSeconds,
+                    Collections.<Integer, String>emptyMap(),
+                    0,
+                    false);
+        }
+
+        PlaylistResolution(
+                String playlistName,
+                List<IsoFileEntry> files,
+                long totalBytes,
+                String fileExt,
+                String contentType,
+                double durationSeconds,
+                Map<Integer, String> pidLanguages,
+                int primaryVideoCodingType) {
+            this(
+                    playlistName,
+                    files,
+                    totalBytes,
+                    fileExt,
+                    contentType,
+                    durationSeconds,
+                    pidLanguages,
+                    primaryVideoCodingType,
+                    false);
+        }
+
+        PlaylistResolution(
+                String playlistName,
+                List<IsoFileEntry> files,
+                long totalBytes,
+                String fileExt,
+                String contentType,
+                double durationSeconds,
+                Map<Integer, String> pidLanguages,
+                int primaryVideoCodingType,
+                boolean hasDolbyVision) {
             this.playlistName = playlistName;
             this.files = Collections.unmodifiableList(new ArrayList<>(files));
             this.totalBytes = totalBytes;
             this.fileExt = fileExt;
             this.contentType = contentType;
             this.durationSeconds = durationSeconds;
+            this.pidLanguages =
+                    pidLanguages == null || pidLanguages.isEmpty()
+                            ? Collections.<Integer, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(pidLanguages));
+            this.primaryVideoCodingType = primaryVideoCodingType;
+            this.hasDolbyVision = hasDolbyVision;
         }
     }
 
@@ -1988,11 +2040,27 @@ final class BlurayIsoProxy implements Closeable {
         final String clipName;
         final long inTimeTicks;
         final long outTimeTicks;
+        final Map<Integer, String> pidLanguages;
+        final int primaryVideoCodingType;
 
         ParsedMplsPlayItem(String clipName, long inTimeTicks, long outTimeTicks) {
+            this(clipName, inTimeTicks, outTimeTicks, Collections.<Integer, String>emptyMap(), 0);
+        }
+
+        ParsedMplsPlayItem(
+                String clipName,
+                long inTimeTicks,
+                long outTimeTicks,
+                Map<Integer, String> pidLanguages,
+                int primaryVideoCodingType) {
             this.clipName = clipName;
             this.inTimeTicks = inTimeTicks;
             this.outTimeTicks = outTimeTicks;
+            this.pidLanguages =
+                    pidLanguages == null || pidLanguages.isEmpty()
+                            ? Collections.<Integer, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(pidLanguages));
+            this.primaryVideoCodingType = primaryVideoCodingType;
         }
 
         double durationSeconds() {
@@ -2004,12 +2072,33 @@ final class BlurayIsoProxy implements Closeable {
         final String fileName;
         final List<ParsedMplsPlayItem> playItems;
         final double totalDurationSeconds;
+        final Map<Integer, String> pidLanguages;
+        final int primaryVideoCodingType;
 
         ParsedMplsPlaylist(
                 String fileName, List<ParsedMplsPlayItem> playItems, double totalDurationSeconds) {
+            this(
+                    fileName,
+                    playItems,
+                    totalDurationSeconds,
+                    Collections.<Integer, String>emptyMap(),
+                    0);
+        }
+
+        ParsedMplsPlaylist(
+                String fileName,
+                List<ParsedMplsPlayItem> playItems,
+                double totalDurationSeconds,
+                Map<Integer, String> pidLanguages,
+                int primaryVideoCodingType) {
             this.fileName = fileName;
             this.playItems = playItems;
             this.totalDurationSeconds = totalDurationSeconds;
+            this.pidLanguages =
+                    pidLanguages == null || pidLanguages.isEmpty()
+                            ? Collections.<Integer, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(pidLanguages));
+            this.primaryVideoCodingType = primaryVideoCodingType;
         }
 
         private static int u16BE(byte[] b, int off) {
@@ -2023,6 +2112,116 @@ final class BlurayIsoProxy implements Closeable {
                     | ((long) (b[off + 3] & 0xFF));
         }
 
+        private static String parseIsoLang3(byte[] b, int off) {
+            if (off < 0 || off + 3 > b.length) return "";
+            char c0 = (char) (b[off] & 0xFF);
+            char c1 = (char) (b[off + 1] & 0xFF);
+            char c2 = (char) (b[off + 2] & 0xFF);
+            if (!isAsciiLetter(c0) || !isAsciiLetter(c1) || !isAsciiLetter(c2)) return "";
+            String lang = new String(new char[] {c0, c1, c2}).toLowerCase(Locale.ROOT);
+            return "und".equals(lang) ? "" : lang;
+        }
+
+        private static boolean isAsciiLetter(char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        }
+
+        private static int parseStnTable(
+                byte[] bytes, int base, int itemEnd, Map<Integer, String> pidLanguagesOut) {
+            int primaryVideoCoding = 0;
+            if (itemEnd - base < 34) return 0;
+            boolean isMultiAngle = (bytes[base + 10] & 0x10) != 0;
+            int cursor = base + 32;
+            if (isMultiAngle) {
+                if (cursor + 2 > itemEnd) return 0;
+                int numAngles = bytes[cursor] & 0xFF;
+                cursor += 2;
+                if (numAngles > 1) {
+                    int extra = (numAngles - 1) * 10;
+                    if (extra < 0 || cursor + extra > itemEnd) return 0;
+                    cursor += extra;
+                }
+            }
+            if (cursor + 2 > itemEnd) return 0;
+            int stnLen = u16BE(bytes, cursor);
+            int stnStart = cursor + 2;
+            int stnEnd = stnStart + stnLen;
+            if (stnLen < 14 || stnEnd > itemEnd) return 0;
+
+            int numVideo = bytes[stnStart + 2] & 0xFF;
+            int numAudio = bytes[stnStart + 3] & 0xFF;
+            int numPg = bytes[stnStart + 4] & 0xFF;
+            int p = stnStart + 14;
+
+            // 1. Primary video streams
+            for (int v = 0; v < numVideo && p < stnEnd; v++) {
+                int entryLen = bytes[p] & 0xFF;
+                int attrPos = p + 1 + entryLen;
+                if (attrPos >= stnEnd) return primaryVideoCoding;
+                int attrLen = bytes[attrPos] & 0xFF;
+                int nextPos = attrPos + 1 + attrLen;
+                if (nextPos > stnEnd) return primaryVideoCoding;
+                if (v == 0 && attrLen >= 1) {
+                    primaryVideoCoding = bytes[attrPos + 1] & 0xFF;
+                }
+                p = nextPos;
+            }
+            // 2. Primary audio streams (PID -> ISO-639-2 language)
+            for (int a = 0; a < numAudio && p < stnEnd; a++) {
+                int entryLen = bytes[p] & 0xFF;
+                int attrPos = p + 1 + entryLen;
+                if (attrPos >= stnEnd) return primaryVideoCoding;
+                int attrLen = bytes[attrPos] & 0xFF;
+                int nextPos = attrPos + 1 + attrLen;
+                if (nextPos > stnEnd) return primaryVideoCoding;
+                int pid = extractStnStreamPid(bytes, p, entryLen);
+                if (pid > 0 && attrLen >= 5) {
+                    String lang = parseIsoLang3(bytes, attrPos + 3);
+                    if (!lang.isEmpty() && !pidLanguagesOut.containsKey(pid)) {
+                        pidLanguagesOut.put(pid, lang);
+                    }
+                }
+                p = nextPos;
+            }
+            // 3. Presentation Graphics (PGS) & Text subtitle streams (PID -> ISO-639-2 language)
+            for (int s = 0; s < numPg && p < stnEnd; s++) {
+                int entryLen = bytes[p] & 0xFF;
+                int attrPos = p + 1 + entryLen;
+                if (attrPos >= stnEnd) return primaryVideoCoding;
+                int attrLen = bytes[attrPos] & 0xFF;
+                int nextPos = attrPos + 1 + attrLen;
+                if (nextPos > stnEnd) return primaryVideoCoding;
+                int pid = extractStnStreamPid(bytes, p, entryLen);
+                if (pid > 0 && attrLen >= 4) {
+                    int codingType = bytes[attrPos + 1] & 0xFF;
+                    int langOff = codingType == 0x92 ? (attrPos + 3) : (attrPos + 2);
+                    if (langOff + 3 <= nextPos) {
+                        String lang = parseIsoLang3(bytes, langOff);
+                        if (!lang.isEmpty() && !pidLanguagesOut.containsKey(pid)) {
+                            pidLanguagesOut.put(pid, lang);
+                        }
+                    }
+                }
+                p = nextPos;
+            }
+            return primaryVideoCoding;
+        }
+
+        private static int extractStnStreamPid(byte[] bytes, int entryStart, int entryLen) {
+            if (entryLen < 3 || entryStart + 1 + entryLen > bytes.length) return -1;
+            int streamType = bytes[entryStart + 1] & 0xFF;
+            if (streamType == 1 && entryLen >= 3) {
+                return u16BE(bytes, entryStart + 2);
+            }
+            if (streamType == 2 && entryLen >= 5) {
+                return u16BE(bytes, entryStart + 4);
+            }
+            if ((streamType == 3 || streamType == 4) && entryLen >= 4) {
+                return u16BE(bytes, entryStart + 3);
+            }
+            return -1;
+        }
+
         static ParsedMplsPlaylist parse(String fileName, byte[] bytes) {
             if (bytes == null || bytes.length < 40) return null;
             if (bytes[0] != 'M' || bytes[1] != 'P' || bytes[2] != 'L' || bytes[3] != 'S') {
@@ -2034,22 +2233,38 @@ final class BlurayIsoProxy implements Closeable {
             int numPlayItems = u16BE(bytes, playlistStart + 6);
             int pos = playlistStart + 10;
             List<ParsedMplsPlayItem> items = new ArrayList<>();
+            Map<Integer, String> mergedLangs = new LinkedHashMap<>();
+            int playlistVideoCoding = 0;
             double totalDuration = 0.0;
 
             for (int i = 0; i < numPlayItems && pos + 2 <= bytes.length; i++) {
                 int itemLen = u16BE(bytes, pos);
                 if (itemLen < 20 || pos + 2 + itemLen > bytes.length) break;
                 int base = pos + 2;
+                int itemEnd = base + itemLen;
                 String clipName = new String(bytes, base, 5, StandardCharsets.ISO_8859_1).trim();
                 long inTime = u32BE(bytes, base + 12);
                 long outTime = u32BE(bytes, base + 16);
-                ParsedMplsPlayItem item = new ParsedMplsPlayItem(clipName, inTime, outTime);
+                Map<Integer, String> itemLangs = new LinkedHashMap<>();
+                int itemVideoCoding = parseStnTable(bytes, base, itemEnd, itemLangs);
+                if (playlistVideoCoding == 0 && itemVideoCoding != 0) {
+                    playlistVideoCoding = itemVideoCoding;
+                }
+                for (Map.Entry<Integer, String> e : itemLangs.entrySet()) {
+                    if (!mergedLangs.containsKey(e.getKey())) {
+                        mergedLangs.put(e.getKey(), e.getValue());
+                    }
+                }
+                ParsedMplsPlayItem item =
+                        new ParsedMplsPlayItem(
+                                clipName, inTime, outTime, itemLangs, itemVideoCoding);
                 totalDuration += item.durationSeconds();
                 items.add(item);
-                pos += 2 + itemLen;
+                pos = itemEnd;
             }
             if (items.isEmpty()) return null;
-            return new ParsedMplsPlaylist(fileName, items, totalDuration);
+            return new ParsedMplsPlaylist(
+                    fileName, items, totalDuration, mergedLangs, playlistVideoCoding);
         }
 
         boolean isSuspectedFakeLoop() {
@@ -2195,7 +2410,9 @@ final class BlurayIsoProxy implements Closeable {
                         best.totalBytes,
                         ".m2ts",
                         "video/mp2t",
-                        best.playlist.totalDurationSeconds);
+                        best.playlist.totalDurationSeconds,
+                        best.playlist.pidLanguages,
+                        best.playlist.primaryVideoCodingType);
             }
 
             // Fallback: largest .m2ts inside BDMV/STREAM
@@ -2795,6 +3012,91 @@ final class BlurayIsoProxy implements Closeable {
         return l != null && !l.revoked.get();
     }
 
+    private static Lease resolveActiveLeaseFromProxyUrl(String proxyUrl) {
+        if (!isBlurayProxyUrl(proxyUrl)) return null;
+        BlurayIsoProxy inst = sharedInstance;
+        if (inst == null || inst.closed) return null;
+        try {
+            URI uri = URI.create(proxyUrl.trim());
+            String path = uri.getPath();
+            if (path == null) return null;
+            String[] segs = path.split("/");
+            if (segs.length < 5 || !"bluray".equals(segs[1])) return null;
+            Lease lease = inst.leases.get(segs[2]);
+            if (lease == null || lease.revoked.get()) return null;
+            if (!MessageDigest.isEqual(
+                    lease.token.getBytes(StandardCharsets.UTF_8),
+                    segs[3].getBytes(StandardCharsets.UTF_8))) {
+                return null;
+            }
+            return lease;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static Map<Integer, String> resolveLeasePidLanguages(String proxyUrl) {
+        Lease lease = resolveActiveLeaseFromProxyUrl(proxyUrl);
+        if (lease == null || lease.resolution == null || lease.resolution.pidLanguages == null) {
+            return Collections.emptyMap();
+        }
+        return lease.resolution.pidLanguages;
+    }
+
+    static int resolveLeasePrimaryVideoCodingType(String proxyUrl) {
+        Lease lease = resolveActiveLeaseFromProxyUrl(proxyUrl);
+        if (lease == null || lease.resolution == null) return 0;
+        return lease.resolution.primaryVideoCodingType;
+    }
+
+    static boolean resolveLeaseHasDolbyVision(String proxyUrl) {
+        Lease lease = resolveActiveLeaseFromProxyUrl(proxyUrl);
+        return lease != null && lease.resolution != null && lease.resolution.hasDolbyVision;
+    }
+
+    static boolean probeM2tsHasDolbyVision(byte[] buf, int len) {
+        if (buf == null || len < 192) return false;
+        int limit = Math.min(len, buf.length);
+        for (int off = 0; off + 192 <= limit; off += 192) {
+            if ((buf[off + 4] & 0xFF) != 0x47) break;
+            int pid = ((buf[off + 5] & 0x1F) << 8) | (buf[off + 6] & 0xFF);
+            if (pid == 0x1015) return true;
+        }
+        for (int i = 0; i + 4 <= limit; i++) {
+            if (buf[i] == 'D' && buf[i + 1] == 'O' && buf[i + 2] == 'V' && buf[i + 3] == 'I') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean probeFirstSegmentDolbyVision(
+            BlockCachedReader cached, List<VirtualSegment> segments, String fileExt) {
+        if (cached == null
+                || segments == null
+                || segments.isEmpty()
+                || !".m2ts".equalsIgnoreCase(fileExt)) {
+            return false;
+        }
+        try {
+            IsoFileEntry first = segments.get(0).file;
+            if (first == null) return false;
+            if (first.inlineData != null && first.inlineData.length >= 192) {
+                return probeM2tsHasDolbyVision(first.inlineData, first.inlineData.length);
+            }
+            if (first.extents != null && !first.extents.isEmpty()) {
+                IsoExtent ext = first.extents.get(0);
+                int readLen = (int) Math.min(96 * 1024L, ext.length);
+                if (readLen >= 192) {
+                    byte[] sample = cached.readBytes(ext.isoOffset, readLen);
+                    return probeM2tsHasDolbyVision(sample, sample.length);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     static void releaseInactiveLeases(MainActivity a) {
         releaseInactiveLeases(a, "");
     }
@@ -3007,7 +3309,10 @@ final class BlurayIsoProxy implements Closeable {
                 throw new BlurayIsoException(
                         "iso_no_playable_video", "当前光盘镜像(.iso)中未找到可播放视频，请切换其他线路");
             }
-            if (cursor != resolution.totalBytes) {
+            boolean detectedDv =
+                    resolution.hasDolbyVision
+                            || probeFirstSegmentDolbyVision(cached, segments, resolution.fileExt);
+            if (cursor != resolution.totalBytes || detectedDv != resolution.hasDolbyVision) {
                 resolution =
                         new PlaylistResolution(
                                 resolution.playlistName,
@@ -3015,7 +3320,10 @@ final class BlurayIsoProxy implements Closeable {
                                 cursor,
                                 resolution.fileExt,
                                 resolution.contentType,
-                                resolution.durationSeconds);
+                                resolution.durationSeconds,
+                                resolution.pidLanguages,
+                                resolution.primaryVideoCodingType,
+                                detectedDv);
             }
             if ((cancelled != null && cancelled.isCancelled())
                     || Thread.currentThread().isInterrupted()) {

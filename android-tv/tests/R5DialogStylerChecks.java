@@ -1949,25 +1949,32 @@ public final class R5DialogStylerChecks {
     }
 
     public static void main(String[] args) throws Exception {
-        check(PluginDialogStyler.compactAlertActionWidth(600, 3, 8, 108) == 108,
+        check(
+                PluginDialogStyler.compactAlertActionWidth(600, 3, 8, 108) == 108,
                 "Three short source action buttons retain compact equal widths");
-        check(PluginDialogStyler.compactAlertActionWidth(320, 3, 8, 108) == 0,
+        check(
+                PluginDialogStyler.compactAlertActionWidth(320, 3, 8, 108) == 0,
                 "A narrow three-action source dialog stacks all buttons");
 
-        check(PluginDialogStyler.preserveSourcePopup(
+        check(
+                PluginDialogStyler.preserveSourcePopup(
                         "android.widget.PopupWindow$PopupDecorView", 260, 190),
                 "Compact subscription menu keeps its geometry and anchor");
-        check(PluginDialogStyler.preserveSourcePopup(
+        check(
+                PluginDialogStyler.preserveSourcePopup(
                         "android.widget.PopupWindow$PopupDecorView", -2, -2),
                 "Wrap-content subscription popup keeps its native bounds");
-        check(!PluginDialogStyler.preserveSourcePopup(
-                        "android.widget.PopupWindow$PopupDecorView", -1, -1)
+        check(
+                !PluginDialogStyler.preserveSourcePopup(
+                                "android.widget.PopupWindow$PopupDecorView", -1, -1)
                         && !PluginDialogStyler.preserveSourcePopup("DecorView", 260, 190),
                 "Full window and standard dialog still get TV adaptation");
-        check(!PluginDialogStyler.mayCompactQr(false, false, true, false)
+        check(
+                !PluginDialogStyler.mayCompactQr(false, false, true, false)
                         && !PluginDialogStyler.mayCompactQr(true, true, true, true),
                 "Decorative images and mixed QR forms are not compacted");
-        check(PluginDialogStyler.mayCompactQr(true, false, true, false)
+        check(
+                PluginDialogStyler.mayCompactQr(true, false, true, false)
                         && PluginDialogStyler.mayCompactQr(false, true, true, false),
                 "Explicit standalone scans and armed image-only logins still work");
 

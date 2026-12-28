@@ -240,6 +240,8 @@ public enum MarcoModalPresenter {
             MarcoFormFactorPostureCoordinator.shared.snapshot(for: host)
         }
         let isRegularWidth = host.traitCollection.horizontalSizeClass == .regular
+        let isCompactHeight = host.traitCollection.verticalSizeClass == .compact
+        let usesRegularCanvasPresentation = isRegularWidth && !isCompactHeight
 
         if posture.isDuoBook, posture.singlePaneModalRect.width > 120, let hostView = host.view {
             configureDuoBookSinglePanePopover(
@@ -283,7 +285,7 @@ public enum MarcoModalPresenter {
             return target
         }
 
-        if isRegularWidth {
+        if usesRegularCanvasPresentation {
             if options.barButtonItem != nil || options.sourceView != nil {
                 target.modalPresentationStyle = .popover
                 target.preferredContentSize = options.preferredFormSheetSize

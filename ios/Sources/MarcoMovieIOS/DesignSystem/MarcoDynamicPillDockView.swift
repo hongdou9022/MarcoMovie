@@ -1420,7 +1420,7 @@ private final class MarcoDynamicPillArcFanOverlay: UIView {
 /// 1. 360-degree omni-directional peel-and-tuck stacked card physics (`DynamicPillDeckMath`).
 /// 2. Long-press macOS Dock-style curved semi-arc fan-out showcase (`MarcoDynamicPillArcFanOverlay`).
 /// 3. Scroll-down morph into a sleek centered slim `Logo + Marco Movie` capsule that springs back
-///    to the full Dynamic Pill when scrolling stops.
+///    to the full Dynamic Pill when the user scrolls back toward earlier items.
 public final class MarcoDynamicPillDockView: UIView, UIPointerInteractionDelegate, UIGestureRecognizerDelegate {
     public static let expandedHeight: CGFloat = 64.0
     public static let compactLandscapeHeight: CGFloat = 54.0

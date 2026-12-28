@@ -21,6 +21,8 @@ sources = [
         'RequestScope.java',
         'ProxyAddress.java',
         'MediaOptions.java',
+        'DanmuProvider.java',
+        'DandanplayProvider.java',
         'DanmakuData.java',
         'PhoneticSearchIndex.java',
         'WatchHistory.java',

@@ -1497,89 +1497,91 @@ final class ImageLoader {
                                     DIAG_CANCELLED.incrementAndGet();
                                     return;
                                 }
-                            try {
-                                byte[] bytes;
-                                if (isLocalArtworkAddress(normalized)) {
-                                    bytes = readLocalArtworkBytes(a, normalized);
-                                } else {
-                                    Cms.ImageRequest source = Cms.imageRequest(normalized);
-                                    String resolvedUrl = Cms.normalizeHttp(source.url);
-                                    if (resolvedUrl.startsWith("catpaw://")) {
-                                        resolvedUrl =
-                                                new com.pilipala.catpaw.CatPawHost(a)
-                                                        .resolve(resolvedUrl);
+                                try {
+                                    byte[] bytes;
+                                    if (isLocalArtworkAddress(normalized)) {
+                                        bytes = readLocalArtworkBytes(a, normalized);
+                                    } else {
+                                        Cms.ImageRequest source = Cms.imageRequest(normalized);
+                                        String resolvedUrl = Cms.normalizeHttp(source.url);
+                                        if (resolvedUrl.startsWith("catpaw://")) {
+                                            resolvedUrl =
+                                                    new com.pilipala.catpaw.CatPawHost(a)
+                                                            .resolve(resolvedUrl);
+                                        }
+                                        bytes =
+                                                fetchPosterBytesWithFallback(
+                                                        a, source, resolvedUrl, resolvedUrl, true);
                                     }
-                                    bytes =
-                                            fetchPosterBytesWithFallback(
-                                                    a, source, resolvedUrl, resolvedUrl, true);
-                                }
-                                if (bytes == null || bytes.length == 0) return;
-                                if (!hasActiveWaiters(key, owned, a.generation)) return;
-                                BitmapFactory.Options options = new BitmapFactory.Options();
-                                options.inJustDecodeBounds = true;
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                                if (options.outWidth <= 0 || options.outHeight <= 0) return;
-                                options.inSampleSize =
-                                        ImageDecodePolicy.sampleTransparent(
-                                                options.outWidth,
-                                                options.outHeight,
-                                                boundW,
-                                                boundH);
-                                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                                options.inJustDecodeBounds = false;
-                                RequestScope.current().check();
-                                Bitmap decoded =
-                                        BitmapFactory.decodeByteArray(
-                                                bytes, 0, bytes.length, options);
-                                if (decoded == null) return;
-                                if (!normalized.contains("tv_clearlogo_v3_")
-                                        && !normalized.contains("tv_clearlogo_v4_")) {
-                                    Bitmap trimmed =
-                                            TvClearLogoResolver.trimTransparentMarginsIfNeeded(
-                                                    decoded);
-                                    if (trimmed != null && trimmed != decoded) {
-                                        decoded.recycle();
-                                        decoded = trimmed;
+                                    if (bytes == null || bytes.length == 0) return;
+                                    if (!hasActiveWaiters(key, owned, a.generation)) return;
+                                    BitmapFactory.Options options = new BitmapFactory.Options();
+                                    options.inJustDecodeBounds = true;
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                                    if (options.outWidth <= 0 || options.outHeight <= 0) return;
+                                    options.inSampleSize =
+                                            ImageDecodePolicy.sampleTransparent(
+                                                    options.outWidth,
+                                                    options.outHeight,
+                                                    boundW,
+                                                    boundH);
+                                    options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                                    options.inJustDecodeBounds = false;
+                                    RequestScope.current().check();
+                                    Bitmap decoded =
+                                            BitmapFactory.decodeByteArray(
+                                                    bytes, 0, bytes.length, options);
+                                    if (decoded == null) return;
+                                    if (!normalized.contains("tv_clearlogo_v3_")
+                                            && !normalized.contains("tv_clearlogo_v4_")) {
+                                        Bitmap trimmed =
+                                                TvClearLogoResolver.trimTransparentMarginsIfNeeded(
+                                                        decoded);
+                                        if (trimmed != null && trimmed != decoded) {
+                                            decoded.recycle();
+                                            decoded = trimmed;
+                                        }
                                     }
-                                }
-                                final Bitmap bitmap = decoded;
-                                if (Thread.currentThread().isInterrupted()
-                                        || !hasActiveWaiters(key, owned, a.generation)) {
-                                    bitmap.recycle();
-                                    return;
-                                }
-                                // Pre-compute dark-ink status off the main thread so ClearLogoView
-                                // setBitmap() hits O(1) cache with zero UI-thread getPixels().
-                                TvClearLogoResolver.isDarkInkBitmap(bitmap);
-                                putCachedBitmap(a, normalized, key, bitmap);
-                                final java.util.List<Waiter> targets;
-                                synchronized (IN_FLIGHT) {
-                                    InFlightEntry removed =
-                                            IN_FLIGHT.get(key) == owned
-                                                    ? IN_FLIGHT.remove(key)
-                                                    : null;
-                                    targets =
-                                            removed == null
-                                                    ? java.util.Collections.<Waiter>emptyList()
-                                                    : new java.util.ArrayList<>(removed.waiters);
-                                }
-                                if (targets.isEmpty()) return;
-                                a.ui.post(
-                                        () -> {
-                                            if (a.isFinishing() || bitmap.isRecycled()) return;
-                                            for (Waiter waiter : targets) {
-                                                if (waiter.callback != null
-                                                        && isBitmapWaiterStillValid(
-                                                                waiter, a.generation)) {
-                                                    waiter.callback.onBitmap(bitmap);
+                                    final Bitmap bitmap = decoded;
+                                    if (Thread.currentThread().isInterrupted()
+                                            || !hasActiveWaiters(key, owned, a.generation)) {
+                                        bitmap.recycle();
+                                        return;
+                                    }
+                                    // Pre-compute dark-ink status off the main thread so
+                                    // ClearLogoView
+                                    // setBitmap() hits O(1) cache with zero UI-thread getPixels().
+                                    TvClearLogoResolver.isDarkInkBitmap(bitmap);
+                                    putCachedBitmap(a, normalized, key, bitmap);
+                                    final java.util.List<Waiter> targets;
+                                    synchronized (IN_FLIGHT) {
+                                        InFlightEntry removed =
+                                                IN_FLIGHT.get(key) == owned
+                                                        ? IN_FLIGHT.remove(key)
+                                                        : null;
+                                        targets =
+                                                removed == null
+                                                        ? java.util.Collections.<Waiter>emptyList()
+                                                        : new java.util.ArrayList<>(
+                                                                removed.waiters);
+                                    }
+                                    if (targets.isEmpty()) return;
+                                    a.ui.post(
+                                            () -> {
+                                                if (a.isFinishing() || bitmap.isRecycled()) return;
+                                                for (Waiter waiter : targets) {
+                                                    if (waiter.callback != null
+                                                            && isBitmapWaiterStillValid(
+                                                                    waiter, a.generation)) {
+                                                        waiter.callback.onBitmap(bitmap);
+                                                    }
                                                 }
-                                            }
-                                        });
-                            } catch (Throwable ignored) {
-                            } finally {
-                                finishFailedArtwork(a, key, owned);
-                            }
-                        });
+                                            });
+                                } catch (Throwable ignored) {
+                                } finally {
+                                    finishFailedArtwork(a, key, owned);
+                                }
+                            });
         } catch (RuntimeException rejected) {
             releaseRejectedArtwork(a, key, owned);
             return;
@@ -1728,93 +1730,93 @@ final class ImageLoader {
                                     }
                                     return;
                                 }
-                            HttpURLConnection connection = null;
-                            try {
-                                byte[] bytes;
-                                if (isLocalArtworkAddress(address)) {
-                                    bytes = readLocalArtworkBytes(a, address);
-                                } else {
-                                    Cms.ImageRequest source = Cms.imageRequest(address);
-                                    String resolvedUrl = Cms.normalizeHttp(source.url);
-                                    if (resolvedUrl.startsWith("catpaw://")) {
-                                        resolvedUrl =
-                                                new com.pilipala.catpaw.CatPawHost(a)
-                                                        .resolve(resolvedUrl);
+                                HttpURLConnection connection = null;
+                                try {
+                                    byte[] bytes;
+                                    if (isLocalArtworkAddress(address)) {
+                                        bytes = readLocalArtworkBytes(a, address);
+                                    } else {
+                                        Cms.ImageRequest source = Cms.imageRequest(address);
+                                        String resolvedUrl = Cms.normalizeHttp(source.url);
+                                        if (resolvedUrl.startsWith("catpaw://")) {
+                                            resolvedUrl =
+                                                    new com.pilipala.catpaw.CatPawHost(a)
+                                                            .resolve(resolvedUrl);
+                                        }
+                                        String targetUrl = upgradePosterUrl(resolvedUrl, detail);
+                                        bytes =
+                                                fetchPosterBytesWithFallback(
+                                                        a, source, resolvedUrl, targetUrl, detail);
                                     }
-                                    String targetUrl = upgradePosterUrl(resolvedUrl, detail);
-                                    bytes =
-                                            fetchPosterBytesWithFallback(
-                                                    a, source, resolvedUrl, targetUrl, detail);
-                                }
-                                if (bytes == null || bytes.length == 0) return;
-                                if (ticket != a.generation
-                                        || !hasActiveWaiters(key, owned, a.generation)) return;
-                                BitmapFactory.Options options = new BitmapFactory.Options();
-                                options.inJustDecodeBounds = true;
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-                                if (options.outWidth <= 0 || options.outHeight <= 0) return;
-                                options.inSampleSize =
-                                        ImageDecodePolicy.sample(
-                                                options.outWidth,
-                                                options.outHeight,
-                                                width,
-                                                height,
-                                                crop,
-                                                detail);
-                                if (!detail && a.isTvDevice()) {
-                                    options.inPreferredConfig = Bitmap.Config.RGB_565;
-                                }
-                                options.inJustDecodeBounds = false;
-                                RequestScope.current().check();
-                                Bitmap decoded =
-                                        BitmapFactory.decodeByteArray(
-                                                bytes, 0, bytes.length, options);
-                                final Bitmap bitmap =
-                                        !detail
-                                                ? downscaleTvCardPosterIfOversized(
-                                                        a, decoded, width, height)
-                                                : decoded;
-                                if (bitmap != null) {
+                                    if (bytes == null || bytes.length == 0) return;
                                     if (ticket != a.generation
-                                            || Thread.currentThread().isInterrupted()
-                                            || !hasActiveWaiters(key, owned, a.generation)) {
-                                        bitmap.recycle();
-                                        return;
+                                            || !hasActiveWaiters(key, owned, a.generation)) return;
+                                    BitmapFactory.Options options = new BitmapFactory.Options();
+                                    options.inJustDecodeBounds = true;
+                                    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                                    if (options.outWidth <= 0 || options.outHeight <= 0) return;
+                                    options.inSampleSize =
+                                            ImageDecodePolicy.sample(
+                                                    options.outWidth,
+                                                    options.outHeight,
+                                                    width,
+                                                    height,
+                                                    crop,
+                                                    detail);
+                                    if (!detail && a.isTvDevice()) {
+                                        options.inPreferredConfig = Bitmap.Config.RGB_565;
                                     }
-                                    putCachedBitmap(a, address, key, bitmap);
-                                    final java.util.List<Waiter> targets;
-                                    synchronized (IN_FLIGHT) {
-                                        InFlightEntry removed =
-                                                IN_FLIGHT.get(key) == owned
-                                                        ? IN_FLIGHT.remove(key)
-                                                        : null;
-                                        targets =
-                                                removed == null
-                                                        ? java.util.Collections.singletonList(
-                                                                selfWaiter)
-                                                        : new java.util.ArrayList<>(
-                                                                removed.waiters);
+                                    options.inJustDecodeBounds = false;
+                                    RequestScope.current().check();
+                                    Bitmap decoded =
+                                            BitmapFactory.decodeByteArray(
+                                                    bytes, 0, bytes.length, options);
+                                    final Bitmap bitmap =
+                                            !detail
+                                                    ? downscaleTvCardPosterIfOversized(
+                                                            a, decoded, width, height)
+                                                    : decoded;
+                                    if (bitmap != null) {
+                                        if (ticket != a.generation
+                                                || Thread.currentThread().isInterrupted()
+                                                || !hasActiveWaiters(key, owned, a.generation)) {
+                                            bitmap.recycle();
+                                            return;
+                                        }
+                                        putCachedBitmap(a, address, key, bitmap);
+                                        final java.util.List<Waiter> targets;
+                                        synchronized (IN_FLIGHT) {
+                                            InFlightEntry removed =
+                                                    IN_FLIGHT.get(key) == owned
+                                                            ? IN_FLIGHT.remove(key)
+                                                            : null;
+                                            targets =
+                                                    removed == null
+                                                            ? java.util.Collections.singletonList(
+                                                                    selfWaiter)
+                                                            : new java.util.ArrayList<>(
+                                                                    removed.waiters);
+                                        }
+                                        if (targets.isEmpty()) return;
+                                        a.ui.post(
+                                                () ->
+                                                        deliverDecodedBitmapOnUi(
+                                                                a,
+                                                                ticket,
+                                                                address,
+                                                                bitmap,
+                                                                targets,
+                                                                queuedAtMs));
                                     }
-                                    if (targets.isEmpty()) return;
-                                    a.ui.post(
-                                            () ->
-                                                    deliverDecodedBitmapOnUi(
-                                                            a,
-                                                            ticket,
-                                                            address,
-                                                            bitmap,
-                                                            targets,
-                                                            queuedAtMs));
+                                } catch (Throwable ignored) {
+                                } finally {
+                                    finishFailedArtwork(a, key, owned);
+                                    if (connection != null) {
+                                        RequestScope.detach(connection);
+                                        connection.disconnect();
+                                    }
                                 }
-                            } catch (Throwable ignored) {
-                            } finally {
-                                finishFailedArtwork(a, key, owned);
-                                if (connection != null) {
-                                    RequestScope.detach(connection);
-                                    connection.disconnect();
-                                }
-                            }
-                        });
+                            });
         } catch (RuntimeException rejected) {
             releaseRejectedArtwork(a, key, owned);
             return;
@@ -2049,14 +2051,38 @@ final class ImageLoader {
             }
             String accountId = fragment.substring(8).trim();
             if (accountId.isEmpty()) return java.util.Collections.emptyMap();
+            String accountKey = "emby://account/" + accountId;
             com.pilipala.emby.EmbyLibrary library =
-                    com.pilipala.emby.EmbyAccounts.open(context, "emby://account/" + accountId);
+                    com.pilipala.emby.EmbyAccounts.open(context, accountKey);
             String probeUrl = toEmbyPrimaryProbeUrl(urlStr);
             Map<String, String> headers = library.imageHeaders(probeUrl);
-            return headers != null ? headers : java.util.Collections.emptyMap();
+            if (headers == null || headers.isEmpty()) {
+                return java.util.Collections.emptyMap();
+            }
+            Map<String, String> out = new java.util.LinkedHashMap<>(headers);
+            try {
+                String rawSess =
+                        context.getApplicationContext()
+                                .getSharedPreferences("emby.accounts", 0)
+                                .getString(accountKey, "");
+                if (rawSess != null && !rawSess.isEmpty()) {
+                    org.json.JSONObject sess = new org.json.JSONObject(rawSess);
+                    String customUa =
+                            EmbyEngine.sanitizeEmbyUserAgent(sess.optString("userAgent", ""));
+                    if (!customUa.isEmpty()) {
+                        out.put("User-Agent", customUa);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return out;
         } catch (Throwable ignored) {
             return java.util.Collections.emptyMap();
         }
+    }
+
+    static Map<String, String> resolveFnosImageHeaders(Context context, String urlStr) {
+        return FnosAccounts.resolveImageHeaders(context, urlStr);
     }
 
     static String toEmbyPrimaryProbeUrl(String urlStr) {
@@ -2119,7 +2145,8 @@ final class ImageLoader {
             // Fast HTTP/2 pooled path for standard external CDNs (Douban, Bilibili, Bing, etc.)
             if (TvArtworkHttp.canUsePooledClient(candidate)) {
                 Map<String, String> embyFast = resolveEmbyImageHeaders(a, candidate);
-                if (embyFast.isEmpty()) {
+                Map<String, String> fnosFast = resolveFnosImageHeaders(a, candidate);
+                if (embyFast.isEmpty() && fnosFast.isEmpty()) {
                     Map<String, String> fastHeaders =
                             new java.util.LinkedHashMap<>(
                                     ProxyAddress.requestHeaders(candidate, source.headers));
@@ -2190,13 +2217,22 @@ final class ImageLoader {
                         for (Map.Entry<String, String> h : embyHeaders.entrySet()) {
                             connection.setRequestProperty(h.getKey(), h.getValue());
                         }
+                        Map<String, String> fnosHeaders = resolveFnosImageHeaders(a, currentUrl);
+                        for (Map.Entry<String, String> h : fnosHeaders.entrySet()) {
+                            connection.setRequestProperty(h.getKey(), h.getValue());
+                        }
                         if (!retryAfter403) {
                             applyArtworkHeaders(connection, currentUrl, mergedHeaders);
                         } else if (!hasExplicitReferer) {
                             connection.setRequestProperty(
                                     "Referer", u.getProtocol() + "://" + u.getHost() + "/");
                         }
-                        String ua = retryAfter403 && !hasCustomUa ? Cms.USER_AGENT : primaryUa;
+                        String ua =
+                                !embyHeaders.isEmpty() && embyHeaders.containsKey("User-Agent")
+                                        ? embyHeaders.get("User-Agent")
+                                        : (retryAfter403 && !hasCustomUa
+                                                ? Cms.USER_AGENT
+                                                : primaryUa);
                         if (!hasCustomUa && ua != null) {
                             connection.setRequestProperty("User-Agent", ua);
                         }
@@ -2399,6 +2435,16 @@ final class ImageLoader {
         Atmosphere.clearCache();
     }
 
+    static void refreshAtmosphere(android.view.ViewGroup root) {
+        if (root == null) return;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (child instanceof Atmosphere) {
+                ((Atmosphere) child).ensureWallpaperLoaded();
+            }
+        }
+    }
+
     static final class Atmosphere extends View {
         private static final Object WALLPAPER_LOCK = new Object();
         private static String cachedWallpaperKey = "";
@@ -2414,7 +2460,10 @@ final class ImageLoader {
         final MainActivity a;
         final Paint paint = new Paint(3);
         Bitmap wallpaper;
+        String loadedWallpaperKey = "";
+        String inFlightWallpaperKey = "";
         int decodeSerial;
+        boolean decodeInFlight;
         boolean detached;
 
         Atmosphere(Context c) {
@@ -2441,43 +2490,93 @@ final class ImageLoader {
             }
         }
 
+        private String computeCurrentWallpaperKey(File f) {
+            int targetW = Math.max(640, Math.min(1920, a.windowWidth()));
+            int targetH = Math.max(360, Math.min(1080, a.windowHeight()));
+            return f.getAbsolutePath()
+                    + "|"
+                    + f.lastModified()
+                    + "|"
+                    + f.length()
+                    + "|"
+                    + targetW
+                    + "x"
+                    + targetH;
+        }
+
+        void ensureWallpaperLoaded() {
+            detached = false;
+            boolean showWallpaper =
+                    a.isTvDevice()
+                            ? HomeAmbient.effectiveBgMode(a) == Prefs.BG_MODE_WALLPAPER
+                            : a.prefs.getBoolean(Prefs.WALLPAPER_ENABLED, false);
+            if (!showWallpaper) {
+                if (wallpaper != null) {
+                    wallpaper = null;
+                    loadedWallpaperKey = "";
+                    invalidate();
+                }
+                return;
+            }
+            File f = new File(a.getFilesDir(), "wallpaper.jpg");
+            if (!f.exists()) {
+                if (wallpaper != null) {
+                    wallpaper = null;
+                    loadedWallpaperKey = "";
+                    clearCache();
+                    invalidate();
+                }
+                return;
+            }
+            String revKey = computeCurrentWallpaperKey(f);
+            if (wallpaper != null && !wallpaper.isRecycled() && revKey.equals(loadedWallpaperKey)) {
+                invalidate();
+                return;
+            }
+            if (!decodeInFlight || !revKey.equals(inFlightWallpaperKey)) {
+                reloadWallpaper();
+            }
+        }
+
         void reloadWallpaper() {
             final int serial = ++decodeSerial;
+            decodeInFlight = false;
+            inFlightWallpaperKey = "";
             boolean showWallpaper =
                     a.isTvDevice()
                             ? HomeAmbient.effectiveBgMode(a) == Prefs.BG_MODE_WALLPAPER
                             : a.prefs.getBoolean(Prefs.WALLPAPER_ENABLED, false);
             if (!showWallpaper) {
                 wallpaper = null;
+                loadedWallpaperKey = "";
                 invalidate();
+                com.pilipala.glass.GlassworkSurface.invalidateBackdrop(this);
                 return;
             }
             final File f = new File(a.getFilesDir(), "wallpaper.jpg");
             if (!f.exists()) {
                 wallpaper = null;
+                loadedWallpaperKey = "";
                 clearCache();
                 invalidate();
+                com.pilipala.glass.GlassworkSurface.invalidateBackdrop(this);
                 return;
             }
             final int targetW = Math.max(640, Math.min(1920, a.windowWidth()));
             final int targetH = Math.max(360, Math.min(1080, a.windowHeight()));
-            final String revKey =
-                    f.getAbsolutePath()
-                            + "|"
-                            + f.lastModified()
-                            + "|"
-                            + f.length()
-                            + "|"
-                            + targetW
-                            + "x"
-                            + targetH;
+            final String revKey = computeCurrentWallpaperKey(f);
             Bitmap cached = lookupCachedWallpaper(revKey);
             if (cached != null) {
                 wallpaper = cached;
+                loadedWallpaperKey = revKey;
                 invalidate();
+                com.pilipala.glass.GlassworkSurface.invalidateBackdrop(this);
                 return;
             }
             wallpaper = null;
+            loadedWallpaperKey = "";
+            decodeInFlight = true;
+            inFlightWallpaperKey = revKey;
             invalidate();
             a.worker.execute(
                     () -> {
@@ -2506,6 +2605,10 @@ final class ImageLoader {
                         final Bitmap ready = decoded;
                         a.ui.post(
                                 () -> {
+                                    if (serial == decodeSerial) {
+                                        decodeInFlight = false;
+                                        inFlightWallpaperKey = "";
+                                    }
                                     if (detached
                                             || serial != decodeSerial
                                             || a.isFinishing()
@@ -2513,9 +2616,18 @@ final class ImageLoader {
                                         return;
                                     }
                                     wallpaper = ready;
+                                    loadedWallpaperKey = ready != null ? revKey : "";
                                     invalidate();
+                                    com.pilipala.glass.GlassworkSurface.invalidateBackdrop(
+                                            Atmosphere.this);
                                 });
                     });
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            ensureWallpaperLoaded();
         }
 
         @Override
@@ -2545,8 +2657,11 @@ final class ImageLoader {
         protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
             detached = true;
+            decodeInFlight = false;
+            inFlightWallpaperKey = "";
             decodeSerial++;
             wallpaper = null;
+            loadedWallpaperKey = "";
         }
     }
 }

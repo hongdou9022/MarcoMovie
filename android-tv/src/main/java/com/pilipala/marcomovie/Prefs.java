@@ -146,11 +146,18 @@ final class Prefs {
     static final String WEBVIEW_JS_FALLBACK = "webview_js_fallback";
     static final String NATIVE_PYTHON_ENABLED = "native_python_enabled";
     static final String CATPAW_NODE_ENABLED = "catpaw_node_enabled";
+    static final String JS_DRPY_ENABLED = "js_drpy_enabled";
     static final String MPV_UNSAFE_DIRECT_CODECS = "mpv_unsafe_direct_codecs";
     static final String SUBSCRIPTION_AUTO_UPDATE = "subscription_auto_update";
     static final String SUBSCRIPTION_LAST_AUTO_UPDATE = "subscription_last_auto_update";
     static final String SUBSCRIPTION_LAST_AUTO_STATUS = "subscription_last_auto_status";
     static final String ACCOUNT_CONFIG_CENTER_KEY = "account_config_center_key";
+    static final String TV_DETAIL_EPISODE_VIEW = "tv_detail_episode_view";
+    static final String TV_HOME_CARD_TITLE_SIZE_SP = "tv_home_card_title_size_sp";
+    static final String TV_HOME_CARD_TITLE_WEIGHT = "tv_home_card_title_weight";
+    static final String TV_SEARCH_EXACT_MATCH = "tv_search_exact_match";
+    static final String TV_EXTERNAL_SEARCH_ENABLED = "tv_external_search_enabled";
+    static final String TV_SEAMLESS_EPISODE_SWITCH = "tv_seamless_episode_switch";
 
     // Appearance & playback settings exported/restored in backups; update the Prefs.KEYS.length
     // assertion in ReviewFixChecks.java whenever keys are added or removed.

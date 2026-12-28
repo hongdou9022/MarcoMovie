@@ -119,7 +119,9 @@ final class MediaOptions {
         "_freshReResolve",
         "_fastPlayerReResolve",
         "_ioReconnectCount",
-        "_eofReconnectCount"
+        "_eofReconnectCount",
+        "_manifestRefreshCount",
+        "_localProxyRetryCount"
     };
 
     static void copyRecoveryState(Cms.Episode previous, Cms.Episode next) {

@@ -3269,13 +3269,85 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         return result
     }
 
-    // MARK: - MDBList Official Ratings API (Rotten Tomatoes Tomatometer & TMDB/IMDb Aggregation)
+    // MARK: - Rating API Mirror & Routing Helper
+
+    /// Normalizes an optional user-configured reverse-proxy mirror base URL (e.g. Cloudflare Worker / Nginx)
+    /// for multi-rating API routes (MDBList / OMDb / Trakt). Only accepts `http` or `https` URLs.
+    public static func normalizeRatingMirrorBaseUrl(_ raw: String) -> URL? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") {
+            trimmed = "https://" + trimmed
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host,
+              !host.isEmpty
+        else {
+            return nil
+        }
+        return url
+    }
+
+    private static func buildRatingApiUrl(
+        mirrorBaseUrl: String,
+        defaultHost: String,
+        path: String = "",
+        percentEncodedPath: String? = nil,
+        queryItems: [URLQueryItem]? = nil
+    ) -> URL? {
+        var comps = URLComponents()
+        var basePath = ""
+        if let mirror = normalizeRatingMirrorBaseUrl(mirrorBaseUrl) {
+            comps.scheme = mirror.scheme
+            comps.host = mirror.host
+            comps.port = mirror.port
+            var rawBase = mirror.path
+            while rawBase.hasSuffix("/") {
+                rawBase.removeLast()
+            }
+            basePath = rawBase
+        } else {
+            comps.scheme = "https"
+            comps.host = defaultHost
+        }
+
+        if let encoded = percentEncodedPath {
+            let normalizedBase = basePath.isEmpty
+                ? ""
+                : (basePath.hasPrefix("/") ? basePath : "/" + basePath)
+            let normalizedSuffix = encoded.hasPrefix("/") ? encoded : "/" + encoded
+            comps.percentEncodedPath = normalizedBase + normalizedSuffix
+        } else {
+            let normalizedBase = basePath.isEmpty
+                ? ""
+                : (basePath.hasPrefix("/") ? basePath : "/" + basePath)
+            let normalizedSuffix = path.isEmpty
+                ? ""
+                : (path.hasPrefix("/") ? path : "/" + path)
+            let combined = normalizedBase + normalizedSuffix
+            comps.path = combined.isEmpty ? "/" : combined
+        }
+
+        comps.queryItems = queryItems
+        return comps.url
+    }
+
+    // MARK: - MDBList Official Ratings API (Rotten Tomatoes / IMDb / Metacritic / Trakt / Letterboxd)
 
     public struct MdblistRatingResult: Equatable, Hashable, Sendable {
         public let rtScore: Int?
         public let rtAudienceScore: Int?
         public let tmdbScore: Double?
         public let imdbScore: Double?
+        public let metacriticScore: Int?
+        public let traktScore: Double?
+        public let letterboxdScore: Double?
+        public let imdbId: String
         public let title: String
 
         public init(
@@ -3283,12 +3355,20 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             rtAudienceScore: Int? = nil,
             tmdbScore: Double? = nil,
             imdbScore: Double? = nil,
-            title: String = ""
+            title: String = "",
+            metacriticScore: Int? = nil,
+            traktScore: Double? = nil,
+            letterboxdScore: Double? = nil,
+            imdbId: String = ""
         ) {
             self.rtScore = rtScore
             self.rtAudienceScore = rtAudienceScore
             self.tmdbScore = tmdbScore
             self.imdbScore = imdbScore
+            self.metacriticScore = metacriticScore
+            self.traktScore = traktScore
+            self.letterboxdScore = letterboxdScore
+            self.imdbId = imdbId
             self.title = title
         }
     }
@@ -3329,7 +3409,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         provider: String,
         mediaType: String,
         mediaId: String,
-        apiKey: String
+        apiKey: String,
+        mirrorBaseUrl: String = ""
     ) -> URL? {
         let cleanKey = normalizeMdblistApiKey(apiKey)
         let cleanProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -3348,12 +3429,12 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/?#")
         let encodedId = cleanId.addingPercentEncoding(withAllowedCharacters: allowed) ?? cleanId
-        var comps = URLComponents()
-        comps.scheme = "https"
-        comps.host = "api.mdblist.com"
-        comps.percentEncodedPath = "/\(cleanProvider)/\(normType)/\(encodedId)"
-        comps.queryItems = [URLQueryItem(name: "apikey", value: cleanKey)]
-        return comps.url
+        return buildRatingApiUrl(
+            mirrorBaseUrl: mirrorBaseUrl,
+            defaultHost: "api.mdblist.com",
+            percentEncodedPath: "/\(cleanProvider)/\(normType)/\(encodedId)",
+            queryItems: [URLQueryItem(name: "apikey", value: cleanKey)]
+        )
     }
 
     /// Builds an official MDBList API v2 search URL:
@@ -3362,7 +3443,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         mediaType: String,
         query: String,
         year: String = "",
-        apiKey: String
+        apiKey: String,
+        mirrorBaseUrl: String = ""
     ) -> URL? {
         let cleanKey = normalizeMdblistApiKey(apiKey)
         let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3377,10 +3459,6 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         default:
             normType = "movie"
         }
-        var comps = URLComponents()
-        comps.scheme = "https"
-        comps.host = "api.mdblist.com"
-        comps.path = "/search/\(normType)"
         var items = [
             URLQueryItem(name: "apikey", value: cleanKey),
             URLQueryItem(name: "query", value: cleanQuery),
@@ -3390,15 +3468,30 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         if !cleanYear.isEmpty {
             items.append(URLQueryItem(name: "year", value: cleanYear))
         }
-        comps.queryItems = items
-        return comps.url
+        return buildRatingApiUrl(
+            mirrorBaseUrl: mirrorBaseUrl,
+            defaultHost: "api.mdblist.com",
+            path: "/search/\(normType)",
+            queryItems: items
+        )
     }
 
     /// Builds the official MDBList API v2 account / quota info URL:
     /// `https://api.mdblist.com/user?apikey=...`
-    public static func buildMdblistUserUrl(apiKey: String) -> URL? {
+    public static func buildMdblistUserUrl(
+        apiKey: String,
+        mirrorBaseUrl: String = ""
+    ) -> URL? {
         let cleanKey = normalizeMdblistApiKey(apiKey)
         guard !cleanKey.isEmpty else { return nil }
+        if !mirrorBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return buildRatingApiUrl(
+                mirrorBaseUrl: mirrorBaseUrl,
+                defaultHost: "api.mdblist.com",
+                path: "/user",
+                queryItems: [URLQueryItem(name: "apikey", value: cleanKey)]
+            )
+        }
         var comps = URLComponents()
         comps.scheme = "https"
         comps.host = "api.mdblist.com"
@@ -3408,7 +3501,7 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
     }
 
     /// Parses an MDBList API v2 (or legacy v1) media JSON payload into structured
-    /// Rotten Tomatoes Tomatometer / Audience / TMDB / IMDb scores.
+    /// Rotten Tomatoes Tomatometer / Audience / TMDB / IMDb / Metacritic / Trakt / Letterboxd scores.
     public static func parseMdblistJson(_ data: Data) -> MdblistRatingResult? {
         guard !data.isEmpty,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -3424,6 +3517,12 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             return nil
         }
         let title = (root["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let idsObj = root["ids"] as? [String: Any]
+        let rawImdbId = (root["imdbid"] as? String)
+            ?? (idsObj?["imdb"] as? String)
+            ?? (idsObj?["imdbid"] as? String)
+            ?? ""
+        let imdbId = rawImdbId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let ratings = root["ratings"] as? [[String: Any]] else {
             return nil
         }
@@ -3443,6 +3542,9 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         var rtAudience: Int?
         var tmdbScore: Double?
         var imdbScore: Double?
+        var metacriticScore: Int?
+        var traktScore: Double?
+        var letterboxdScore: Double?
 
         for entry in ratings {
             let source = (entry["source"] as? String)?
@@ -3457,7 +3559,7 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                 if let v = chosen, v >= 1.0, v <= 100.0 {
                     rtCritic = Int(round(v))
                 }
-            case "tomatoesaudience", "popcornmeter":
+            case "tomatoesaudience", "popcorn", "popcornmeter":
                 let chosen = rawValue ?? rawScore
                 if let v = chosen, v >= 1.0, v <= 100.0 {
                     rtAudience = Int(round(v))
@@ -3476,12 +3578,39 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                         imdbScore = round(normalized * 10.0) / 10.0
                     }
                 }
+            case "metacritic":
+                if let v = rawValue ?? rawScore, v >= 1.0, v <= 100.0 {
+                    metacriticScore = Int(round(v))
+                }
+            case "trakt":
+                if let v = rawValue ?? rawScore {
+                    let normalized = v > 10.0 ? (v / 10.0) : v
+                    if normalized >= 1.0, normalized <= 10.0 {
+                        traktScore = round(normalized * 10.0) / 10.0
+                    }
+                }
+            case "letterboxd":
+                if let v = rawValue, v >= 0.5, v <= 5.0 {
+                    letterboxdScore = round(v * 10.0) / 10.0
+                } else if let s = rawScore, s >= 10.0, s <= 100.0 {
+                    let fiveScale = s / 20.0
+                    if fiveScale >= 0.5, fiveScale <= 5.0 {
+                        letterboxdScore = round(fiveScale * 10.0) / 10.0
+                    }
+                }
             default:
                 break
             }
         }
 
-        guard rtCritic != nil || rtAudience != nil || tmdbScore != nil || imdbScore != nil else {
+        guard rtCritic != nil
+            || rtAudience != nil
+            || tmdbScore != nil
+            || imdbScore != nil
+            || metacriticScore != nil
+            || traktScore != nil
+            || letterboxdScore != nil
+        else {
             return nil
         }
         return MdblistRatingResult(
@@ -3489,7 +3618,11 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             rtAudienceScore: rtAudience,
             tmdbScore: tmdbScore,
             imdbScore: imdbScore,
-            title: title
+            title: title,
+            metacriticScore: metacriticScore,
+            traktScore: traktScore,
+            letterboxdScore: letterboxdScore,
+            imdbId: imdbId
         )
     }
 
@@ -3606,8 +3739,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         return nil
     }
 
-    /// Fetches official Rotten Tomatoes Tomatometer (and cross-checked TMDB/IMDb) ratings via
-    /// the allowlisted free MDBList REST API v2 (`https://api.mdblist.com`), preferring exact
+    /// Fetches official Rotten Tomatoes Tomatometer / Popcornmeter / IMDb / Metacritic / Trakt / Letterboxd ratings via
+    /// the allowlisted MDBList REST API v2 (`https://api.mdblist.com` or custom mirror), preferring exact
     /// TMDB ID lookup (`/tmdb/{movie|show}/{id}`) and falling back to `/search/{movie|show|any}`.
     public static func fetchMdblistRatings(
         tmdbId: Int? = nil,
@@ -3617,7 +3750,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         year: String = "",
         apiKey: String,
         session: URLSession? = nil,
-        timeoutSeconds: TimeInterval = 3.5
+        timeoutSeconds: TimeInterval = 3.5,
+        mirrorBaseUrl: String = ""
     ) async -> MdblistRatingResult? {
         let trimmedKey = normalizeMdblistApiKey(apiKey)
         guard !trimmedKey.isEmpty, !Task.isCancelled else { return nil }
@@ -3627,14 +3761,15 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         let effectiveTitle = cleanTitle.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : cleanTitle
         let cleanOrig = originalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanYear = extractFourDigitYear(year)
+        let mirrorTag = normalizeRatingMirrorBaseUrl(mirrorBaseUrl)?.host ?? ""
 
         let cacheKey: String
         if let tid = tmdbId, tid > 0 {
-            cacheKey = "tmdb:\(normMedia):\(tid)"
+            cacheKey = "tmdb:\(normMedia):\(tid)|\(mirrorTag)"
         } else {
             let titleKey = CuratedDiscoveryService.normalizeMatchKey(!cleanOrig.isEmpty ? cleanOrig : effectiveTitle)
             guard !titleKey.isEmpty else { return nil }
-            cacheKey = "title:\(normMedia):\(titleKey)|\(cleanYear)"
+            cacheKey = "title:\(normMedia):\(titleKey)|\(cleanYear)|\(mirrorTag)"
         }
 
         if session == nil {
@@ -3673,7 +3808,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                 provider: "tmdb",
                 mediaType: normMedia,
                 mediaId: String(tid),
-                apiKey: trimmedKey
+                apiKey: trimmedKey,
+                mirrorBaseUrl: mirrorBaseUrl
             )
             if let data = await requestUrl(directUrl) {
                 resolved = parseMdblistJson(data)
@@ -3686,7 +3822,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                     mediaType: normMedia,
                     query: queryTitle,
                     year: cleanYear,
-                    apiKey: trimmedKey
+                    apiKey: trimmedKey,
+                    mirrorBaseUrl: mirrorBaseUrl
                 )
                 if let searchData = await requestUrl(searchUrl),
                    let target = pickMdblistSearchTarget(
@@ -3699,7 +3836,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                         provider: target.provider,
                         mediaType: target.mediaType,
                         mediaId: target.mediaId,
-                        apiKey: trimmedKey
+                        apiKey: trimmedKey,
+                        mirrorBaseUrl: mirrorBaseUrl
                     )
                     if let detailData = await requestUrl(detailUrl) {
                         resolved = parseMdblistJson(detailData)
@@ -3723,7 +3861,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
     /// using the official MDBList API v2 endpoints (`/imdb/movie/tt0111161` + `/user` fallback).
     public static func testMdblistConnectivity(
         apiKey: String,
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        mirrorBaseUrl: String = ""
     ) async -> (ok: Bool, message: String) {
         let trimmed = normalizeMdblistApiKey(apiKey)
         guard !trimmed.isEmpty else {
@@ -3733,7 +3872,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             provider: "imdb",
             mediaType: "movie",
             mediaId: "tt0111161",
-            apiKey: trimmed
+            apiKey: trimmed,
+            mirrorBaseUrl: mirrorBaseUrl
         ) else {
             return (false, "请求 URL 构造失败")
         }
@@ -3766,11 +3906,15 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             }
 
             if let parsed = parseMdblistJson(probe.data) {
-                if let rt = parsed.rtScore {
-                    return (true, "连接正常 · 已获取官方烂番茄评分（测试片《肖申克的救赎》\(rt)%）")
-                }
-                if let audience = parsed.rtAudienceScore {
-                    return (true, "连接正常 · 已获取官方烂番茄爆米花评分（测试片《肖申克的救赎》\(audience)%）")
+                var parts: [String] = []
+                if let rt = parsed.rtScore { parts.append("烂番茄 \(rt)%") }
+                if let aud = parsed.rtAudienceScore { parts.append("爆米花 \(aud)%") }
+                if let imdb = parsed.imdbScore { parts.append(String(format: "IMDb %.1f", imdb)) }
+                if let mc = parsed.metacriticScore { parts.append("MTC \(mc)") }
+                if let tr = parsed.traktScore { parts.append(String(format: "Trakt %.1f", tr)) }
+                if let lb = parsed.letterboxdScore { parts.append(String(format: "Letterboxd %.1f", lb)) }
+                if !parts.isEmpty {
+                    return (true, "连接正常 · 测试片《肖申克的救赎》" + parts.joined(separator: " · "))
                 }
                 return (true, "连接正常 · MDBList API v2 密钥验证通过")
             }
@@ -3787,7 +3931,7 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
 
             // Fallback verification via `/user?apikey=...` in case the sample media endpoint
             // returned partial metadata without ratings while the API key itself is valid.
-            if let userUrl = buildMdblistUserUrl(apiKey: trimmed),
+            if let userUrl = buildMdblistUserUrl(apiKey: trimmed, mirrorBaseUrl: mirrorBaseUrl),
                let userProbe = try? await sendProbe(to: userUrl)
             {
                 if userProbe.statusCode == 401 || userProbe.statusCode == 403 {
@@ -3816,6 +3960,600 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             }
 
             return (false, "API Key 验证未通过，请核对 Key 是否复制完整")
+        } catch {
+            return (false, "网络请求失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - OMDb Official Ratings API (IMDb / Rotten Tomatoes / Metacritic)
+
+    public struct OmdbRatingResult: Equatable, Hashable, Sendable {
+        public let rtScore: Int?
+        public let imdbScore: Double?
+        public let metacriticScore: Int?
+        public let imdbId: String
+        public let title: String
+
+        public init(
+            rtScore: Int? = nil,
+            imdbScore: Double? = nil,
+            metacriticScore: Int? = nil,
+            imdbId: String = "",
+            title: String = ""
+        ) {
+            self.rtScore = rtScore
+            self.imdbScore = imdbScore
+            self.metacriticScore = metacriticScore
+            self.imdbId = imdbId
+            self.title = title
+        }
+    }
+
+    private static let omdbLock = NSLock()
+    private static var omdbCache: [String: (result: OmdbRatingResult?, storedAt: Date)] = [:]
+    private static let omdbCacheTtlSeconds: TimeInterval = 3600
+    private static let omdbNegativeCacheTtlSeconds: TimeInterval = 120
+
+    public func clearOmdbCache() {
+        Self.clearOmdbCache()
+    }
+
+    public static func clearOmdbCache() {
+        omdbLock.lock()
+        omdbCache.removeAll()
+        omdbLock.unlock()
+    }
+
+    /// Normalizes a user-supplied OMDb API key by trimming quotes and stripping accidental `apikey=` prefixes.
+    public static func normalizeOmdbApiKey(_ raw: String) -> String {
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        key = key.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.lowercased().hasPrefix("apikey=") {
+            key = String(key.dropFirst("apikey=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return key
+    }
+
+    /// Builds an OMDb REST query URL using `URLComponents` (supports custom reverse-proxy mirror).
+    public static func buildOmdbUrl(
+        imdbId: String? = nil,
+        title: String = "",
+        year: String = "",
+        mediaType: String = "",
+        apiKey: String,
+        mirrorBaseUrl: String = ""
+    ) -> URL? {
+        let cleanKey = normalizeOmdbApiKey(apiKey)
+        guard !cleanKey.isEmpty else { return nil }
+        var items = [URLQueryItem(name: "apikey", value: cleanKey)]
+        let cleanImdb = (imdbId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanImdb.isEmpty {
+            items.append(URLQueryItem(name: "i", value: cleanImdb))
+        } else if !cleanTitle.isEmpty {
+            items.append(URLQueryItem(name: "t", value: cleanTitle))
+            let cleanYear = extractFourDigitYear(year)
+            if !cleanYear.isEmpty {
+                items.append(URLQueryItem(name: "y", value: cleanYear))
+            }
+            let lowerType = mediaType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lowerType == "tv" || lowerType == "show" || lowerType == "series" {
+                items.append(URLQueryItem(name: "type", value: "series"))
+            } else if lowerType == "movie" {
+                items.append(URLQueryItem(name: "type", value: "movie"))
+            }
+        } else {
+            return nil
+        }
+        return buildRatingApiUrl(
+            mirrorBaseUrl: mirrorBaseUrl,
+            defaultHost: "www.omdbapi.com",
+            path: "",
+            queryItems: items
+        )
+    }
+
+    /// Parses an OMDb JSON payload into structured Rotten Tomatoes, IMDb, and Metacritic scores.
+    public static func parseOmdbJson(_ data: Data) -> OmdbRatingResult? {
+        guard !data.isEmpty,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            return nil
+        }
+        if let resp = (root["Response"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           resp == "false"
+        {
+            return nil
+        }
+        let title = (root["Title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let imdbId = (root["imdbID"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        var imdbScore: Double?
+        if let rawImdb = (root["imdbRating"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           rawImdb != "N/A",
+           let parsed = Double(rawImdb),
+           parsed >= 1.0, parsed <= 10.0
+        {
+            imdbScore = round(parsed * 10.0) / 10.0
+        }
+
+        var metacriticScore: Int?
+        if let rawMc = (root["Metascore"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           rawMc != "N/A",
+           let parsed = Int(rawMc),
+           (1...100).contains(parsed)
+        {
+            metacriticScore = parsed
+        }
+
+        var rtScore: Int?
+        if let ratings = root["Ratings"] as? [[String: Any]] {
+            for entry in ratings {
+                let source = (entry["Source"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                let value = (entry["Value"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !value.isEmpty, value != "N/A" else { continue }
+                if source.contains("rotten tomatoes") {
+                    let digits = value.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let pct = Int(digits), (1...100).contains(pct) {
+                        rtScore = pct
+                    }
+                } else if source.contains("internet movie database"), imdbScore == nil {
+                    let head = value.split(separator: "/").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if let parsed = Double(head), parsed >= 1.0, parsed <= 10.0 {
+                        imdbScore = round(parsed * 10.0) / 10.0
+                    }
+                } else if source.contains("metacritic"), metacriticScore == nil {
+                    let head = value.split(separator: "/").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if let parsed = Int(head), (1...100).contains(parsed) {
+                        metacriticScore = parsed
+                    }
+                }
+            }
+        }
+
+        guard rtScore != nil || imdbScore != nil || metacriticScore != nil else {
+            return nil
+        }
+        return OmdbRatingResult(
+            rtScore: rtScore,
+            imdbScore: imdbScore,
+            metacriticScore: metacriticScore,
+            imdbId: imdbId,
+            title: title
+        )
+    }
+
+    public static func fetchOmdbRatings(
+        imdbId: String? = nil,
+        title: String = "",
+        originalTitle: String = "",
+        year: String = "",
+        mediaType: String = "movie",
+        apiKey: String,
+        mirrorBaseUrl: String = "",
+        session: URLSession? = nil,
+        timeoutSeconds: TimeInterval = 3.5
+    ) async -> OmdbRatingResult? {
+        let trimmedKey = normalizeOmdbApiKey(apiKey)
+        guard !trimmedKey.isEmpty, !Task.isCancelled else { return nil }
+
+        let cleanImdb = (imdbId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanOrig = originalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = CanonicalTitleCleaner.clean(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTitle = !cleanOrig.isEmpty ? cleanOrig : (cleanTitle.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : cleanTitle)
+        let cleanYear = extractFourDigitYear(year)
+        let mirrorTag = normalizeRatingMirrorBaseUrl(mirrorBaseUrl)?.host ?? ""
+
+        let cacheKey: String
+        if !cleanImdb.isEmpty {
+            cacheKey = "imdb:\(cleanImdb)|\(mirrorTag)"
+        } else {
+            let normKey = CuratedDiscoveryService.normalizeMatchKey(effectiveTitle)
+            guard !normKey.isEmpty else { return nil }
+            cacheKey = "title:\(mediaType.lowercased()):\(normKey)|\(cleanYear)|\(mirrorTag)"
+        }
+
+        if session == nil {
+            omdbLock.lock()
+            let cached = omdbCache[cacheKey]
+            omdbLock.unlock()
+            if let cached = cached {
+                let ttl = cached.result != nil ? omdbCacheTtlSeconds : omdbNegativeCacheTtlSeconds
+                if Date().timeIntervalSince(cached.storedAt) < ttl {
+                    return cached.result
+                }
+            }
+        }
+
+        let targetSession = session ?? sharedApiSession
+        let safeTimeout = max(1.2, min(timeoutSeconds, 8.0))
+
+        func request(_ url: URL?) async -> OmdbRatingResult? {
+            guard !Task.isCancelled, let url = url else { return nil }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: safeTimeout)
+            req.httpMethod = "GET"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await targetSession.marcoData(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode)
+            else {
+                return nil
+            }
+            return parseOmdbJson(data)
+        }
+
+        var resolved: OmdbRatingResult?
+        if !cleanImdb.isEmpty {
+            resolved = await request(buildOmdbUrl(
+                imdbId: cleanImdb,
+                apiKey: trimmedKey,
+                mirrorBaseUrl: mirrorBaseUrl
+            ))
+        }
+        if resolved == nil && !effectiveTitle.isEmpty {
+            resolved = await request(buildOmdbUrl(
+                title: effectiveTitle,
+                year: cleanYear,
+                mediaType: mediaType,
+                apiKey: trimmedKey,
+                mirrorBaseUrl: mirrorBaseUrl
+            ))
+        }
+        if resolved == nil && !cleanYear.isEmpty && !effectiveTitle.isEmpty {
+            resolved = await request(buildOmdbUrl(
+                title: effectiveTitle,
+                year: "",
+                mediaType: mediaType,
+                apiKey: trimmedKey,
+                mirrorBaseUrl: mirrorBaseUrl
+            ))
+        }
+
+        if session == nil {
+            omdbLock.lock()
+            if omdbCache.count > 512 {
+                omdbCache.removeAll()
+            }
+            omdbCache[cacheKey] = (result: resolved, storedAt: Date())
+            omdbLock.unlock()
+        }
+        return resolved
+    }
+
+    public static func testOmdbConnectivity(
+        apiKey: String,
+        mirrorBaseUrl: String = "",
+        session: URLSession? = nil
+    ) async -> (ok: Bool, message: String) {
+        let trimmed = normalizeOmdbApiKey(apiKey)
+        guard !trimmed.isEmpty else {
+            return (false, "请先填写 OMDb API Key")
+        }
+        guard let url = buildOmdbUrl(
+            imdbId: "tt0111161",
+            apiKey: trimmed,
+            mirrorBaseUrl: mirrorBaseUrl
+        ) else {
+            return (false, "请求 URL 构造失败")
+        }
+        let targetSession = session ?? sharedApiSession
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8.0)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, resp) = try await targetSession.marcoData(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            if code == 401 || code == 403 {
+                return (false, "OMDb API Key 无效或未激活 (HTTP \(code))")
+            }
+            if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let err = (root["Error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !err.isEmpty
+            {
+                return (false, "OMDb 验证未通过：\(err)")
+            }
+            if !(200...299).contains(code) {
+                return (false, "OMDb 服务返回 HTTP \(code)")
+            }
+            if let parsed = parseOmdbJson(data) {
+                var parts: [String] = []
+                if let imdb = parsed.imdbScore { parts.append(String(format: "IMDb %.1f", imdb)) }
+                if let rt = parsed.rtScore { parts.append("烂番茄 \(rt)%") }
+                if let mc = parsed.metacriticScore { parts.append("MTC \(mc)") }
+                let detail = parts.isEmpty ? "验证通过" : parts.joined(separator: " · ")
+                return (true, "连接正常 · 测试片《肖申克的救赎》\(detail)")
+            }
+            return (false, "OMDb 返回格式异常，请核对 Key 或镜像地址")
+        } catch {
+            return (false, "网络请求失败：\(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - Trakt Official Ratings API (Trakt 社区评分 & IMDb ID 桥接)
+
+    public struct TraktRatingResult: Equatable, Hashable, Sendable {
+        public let traktScore: Double?
+        public let votes: Int
+        public let imdbId: String
+        public let title: String
+
+        public init(
+            traktScore: Double? = nil,
+            votes: Int = 0,
+            imdbId: String = "",
+            title: String = ""
+        ) {
+            self.traktScore = traktScore
+            self.votes = votes
+            self.imdbId = imdbId
+            self.title = title
+        }
+    }
+
+    private static let traktLock = NSLock()
+    private static var traktCache: [String: (result: TraktRatingResult?, storedAt: Date)] = [:]
+    private static let traktCacheTtlSeconds: TimeInterval = 3600
+    private static let traktNegativeCacheTtlSeconds: TimeInterval = 120
+
+    public func clearTraktCache() {
+        Self.clearTraktCache()
+    }
+
+    public static func clearTraktCache() {
+        traktLock.lock()
+        traktCache.removeAll()
+        traktLock.unlock()
+    }
+
+    public static func normalizeTraktClientId(_ raw: String) -> String {
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        key = key.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = key.lowercased()
+        if lower.hasPrefix("trakt-api-key:") {
+            key = String(key.dropFirst("trakt-api-key:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return key
+    }
+
+    public static func buildTraktLookupUrl(
+        tmdbId: Int,
+        mediaType: String = "movie",
+        mirrorBaseUrl: String = ""
+    ) -> URL? {
+        guard tmdbId > 0 else { return nil }
+        let normType = (mediaType.lowercased() == "tv" || mediaType.lowercased() == "show") ? "show" : "movie"
+        return buildRatingApiUrl(
+            mirrorBaseUrl: mirrorBaseUrl,
+            defaultHost: "api.trakt.tv",
+            path: "/search/tmdb/\(tmdbId)",
+            queryItems: [
+                URLQueryItem(name: "type", value: normType),
+                URLQueryItem(name: "extended", value: "full"),
+            ]
+        )
+    }
+
+    public static func buildTraktSearchUrl(
+        query: String,
+        mediaType: String = "movie",
+        year: String = "",
+        mirrorBaseUrl: String = ""
+    ) -> URL? {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty else { return nil }
+        let normType = (mediaType.lowercased() == "tv" || mediaType.lowercased() == "show") ? "show" : "movie"
+        var items = [
+            URLQueryItem(name: "query", value: cleanQuery),
+            URLQueryItem(name: "extended", value: "full"),
+            URLQueryItem(name: "limit", value: "6"),
+        ]
+        let cleanYear = extractFourDigitYear(year)
+        if !cleanYear.isEmpty {
+            items.append(URLQueryItem(name: "years", value: cleanYear))
+        }
+        return buildRatingApiUrl(
+            mirrorBaseUrl: mirrorBaseUrl,
+            defaultHost: "api.trakt.tv",
+            path: "/search/\(normType)",
+            queryItems: items
+        )
+    }
+
+    public static func parseTraktSearchJson(
+        _ data: Data,
+        targetYear: String = ""
+    ) -> TraktRatingResult? {
+        guard !data.isEmpty,
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !list.isEmpty
+        else {
+            return nil
+        }
+        let targetYearInt = Int(extractFourDigitYear(targetYear))
+        var best: TraktRatingResult?
+        var bestRank = -1
+
+        for entry in list.prefix(6) {
+            let payload = (entry["movie"] as? [String: Any])
+                ?? (entry["show"] as? [String: Any])
+            guard let payload = payload else { continue }
+            let title = (payload["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let ids = payload["ids"] as? [String: Any]
+            let imdbId = (ids?["imdb"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            let ratingVal: Double? = {
+                if let d = payload["rating"] as? Double { return d }
+                if let n = payload["rating"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
+                    return n.doubleValue
+                }
+                return nil
+            }()
+            let votes = (payload["votes"] as? Int)
+                ?? (payload["votes"] as? NSNumber)?.intValue
+                ?? 0
+            let normalizedScore: Double? = {
+                guard let r = ratingVal, r.isFinite, r >= 1.0, r <= 10.0 else { return nil }
+                return round(r * 10.0) / 10.0
+            }()
+            guard normalizedScore != nil || !imdbId.isEmpty else { continue }
+
+            var rank = normalizedScore != nil ? 2 : 1
+            if let yInt = targetYearInt {
+                let itemYear = (payload["year"] as? Int) ?? (payload["year"] as? NSNumber)?.intValue ?? 0
+                if itemYear == yInt { rank += 5 }
+                else if itemYear > 0 && abs(itemYear - yInt) <= 1 { rank += 2 }
+            }
+            if votes >= 50 { rank += 1 }
+            if rank > bestRank {
+                bestRank = rank
+                best = TraktRatingResult(
+                    traktScore: normalizedScore,
+                    votes: votes,
+                    imdbId: imdbId,
+                    title: title
+                )
+            }
+        }
+        return best
+    }
+
+    public static func fetchTraktRatings(
+        tmdbId: Int? = nil,
+        mediaType: String = "movie",
+        title: String = "",
+        originalTitle: String = "",
+        year: String = "",
+        clientId: String,
+        mirrorBaseUrl: String = "",
+        session: URLSession? = nil,
+        timeoutSeconds: TimeInterval = 3.5
+    ) async -> TraktRatingResult? {
+        let cleanClient = normalizeTraktClientId(clientId)
+        guard !cleanClient.isEmpty, !Task.isCancelled else { return nil }
+
+        let normMedia = (mediaType.lowercased() == "tv" || mediaType.lowercased() == "show") ? "show" : "movie"
+        let cleanOrig = originalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = CanonicalTitleCleaner.clean(title).trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveTitle = !cleanOrig.isEmpty ? cleanOrig : (cleanTitle.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : cleanTitle)
+        let cleanYear = extractFourDigitYear(year)
+        let mirrorTag = normalizeRatingMirrorBaseUrl(mirrorBaseUrl)?.host ?? ""
+
+        let cacheKey: String
+        if let tid = tmdbId, tid > 0 {
+            cacheKey = "tmdb:\(normMedia):\(tid)|\(mirrorTag)"
+        } else {
+            let normKey = CuratedDiscoveryService.normalizeMatchKey(effectiveTitle)
+            guard !normKey.isEmpty else { return nil }
+            cacheKey = "title:\(normMedia):\(normKey)|\(cleanYear)|\(mirrorTag)"
+        }
+
+        if session == nil {
+            traktLock.lock()
+            let cached = traktCache[cacheKey]
+            traktLock.unlock()
+            if let cached = cached {
+                let ttl = cached.result != nil ? traktCacheTtlSeconds : traktNegativeCacheTtlSeconds
+                if Date().timeIntervalSince(cached.storedAt) < ttl {
+                    return cached.result
+                }
+            }
+        }
+
+        let targetSession = session ?? sharedApiSession
+        let safeTimeout = max(1.2, min(timeoutSeconds, 8.0))
+
+        func request(_ url: URL?) async -> TraktRatingResult? {
+            guard !Task.isCancelled, let url = url else { return nil }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: safeTimeout)
+            req.httpMethod = "GET"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("2", forHTTPHeaderField: "trakt-api-version")
+            req.setValue(cleanClient, forHTTPHeaderField: "trakt-api-key")
+            req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await targetSession.marcoData(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode)
+            else {
+                return nil
+            }
+            return parseTraktSearchJson(data, targetYear: cleanYear)
+        }
+
+        var resolved: TraktRatingResult?
+        if let tid = tmdbId, tid > 0 {
+            resolved = await request(buildTraktLookupUrl(
+                tmdbId: tid,
+                mediaType: normMedia,
+                mirrorBaseUrl: mirrorBaseUrl
+            ))
+        }
+        if resolved == nil && !effectiveTitle.isEmpty {
+            resolved = await request(buildTraktSearchUrl(
+                query: effectiveTitle,
+                mediaType: normMedia,
+                year: cleanYear,
+                mirrorBaseUrl: mirrorBaseUrl
+            ))
+        }
+
+        if session == nil {
+            traktLock.lock()
+            if traktCache.count > 512 {
+                traktCache.removeAll()
+            }
+            traktCache[cacheKey] = (result: resolved, storedAt: Date())
+            traktLock.unlock()
+        }
+        return resolved
+    }
+
+    public static func testTraktConnectivity(
+        clientId: String,
+        mirrorBaseUrl: String = "",
+        session: URLSession? = nil
+    ) async -> (ok: Bool, message: String) {
+        let cleanClient = normalizeTraktClientId(clientId)
+        guard !cleanClient.isEmpty else {
+            return (false, "请先填写 Trakt Client ID")
+        }
+        guard let url = buildTraktLookupUrl(
+            tmdbId: 278,
+            mediaType: "movie",
+            mirrorBaseUrl: mirrorBaseUrl
+        ) else {
+            return (false, "请求 URL 构造失败")
+        }
+        let targetSession = session ?? sharedApiSession
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8.0)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("2", forHTTPHeaderField: "trakt-api-version")
+        req.setValue(cleanClient, forHTTPHeaderField: "trakt-api-key")
+        req.setValue(desktopUserAgent, forHTTPHeaderField: "User-Agent")
+        do {
+            let (data, resp) = try await targetSession.marcoData(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            if code == 401 || code == 403 {
+                return (false, "Trakt Client ID 无效 (HTTP \(code))")
+            }
+            if code == 429 {
+                return (false, "Trakt 请求频率受限 (HTTP 429)")
+            }
+            if !(200...299).contains(code) {
+                return (false, "Trakt 服务返回 HTTP \(code)")
+            }
+            if let parsed = parseTraktSearchJson(data, targetYear: "1994"),
+               let score = parsed.traktScore
+            {
+                return (true, String(format: "连接正常 · 测试片《肖申克的救赎》Trakt %.1f（%d 人评分）", score, parsed.votes))
+            }
+            return (true, "连接正常 · Trakt Client ID 验证通过")
         } catch {
             return (false, "网络请求失败：\(error.localizedDescription)")
         }
@@ -4486,6 +5224,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
 
     public func clearAllCaches() {
         Self.clearMdblistCache()
+        Self.clearOmdbCache()
+        Self.clearTraktCache()
         publicMemoryCache.removeAllObjects()
         privateMemoryCache.removeAllObjects()
         var uniqueEntries: [CoalescedLogoEntry] = []

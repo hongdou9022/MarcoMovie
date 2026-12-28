@@ -1319,7 +1319,17 @@ public final class FavoritesCollectionViewController: UIViewController,
         }
     }
 
+    @objc private func openSeriesCalendar() {
+        guard !store.isPrivacySpaceUnlocked, !store.isSimulatorDemoMode else { return }
+        let calendar = SeriesCalendarViewController(store: store) { [weak self] item in
+            self?.openFavorite(item, sourceView: nil)
+        }
+        navigationController?.pushViewController(calendar, animated: true)
+    }
+
     @objc private func reloadFavorites() {
+        navigationItem.rightBarButtonItem = store.isPrivacySpaceUnlocked || store.isSimulatorDemoMode ? nil :
+            UIBarButtonItem(title: "追剧日历", style: .plain, target: self, action: #selector(openSeriesCalendar))
         let items: [FavoriteItem]
         #if DEBUG || targetEnvironment(simulator)
         if store.isSimulatorDemoMode {
@@ -2425,12 +2435,17 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
     private let progressFill = UIView()
     private var currentProgressFraction: CGFloat = 0
     private var currentItemKey: String = ""
+    private var rawArtwork: UIImage?
     private var hasLoadedRealArtwork: Bool = false
+    private var hasLoadedLandscapeArtwork: Bool = false
     private var needsArtworkReload: Bool = false
     private var isLoadingArtwork: Bool = false
+    private var isLoadingLandscapeArtwork: Bool = false
+    private var artworkGeneration: UInt64 = 0
     private var lastConfig: (item: WatchHistoryItem, headers: [String: String], isPrivate: Bool)?
     private let titleLabel = UILabel()
     private var imageToken: PosterImageLoadToken?
+    private var landscapeToken: PosterImageLoadToken?
 
     var zoomSourceView: UIView { thumbContainer }
 
@@ -2442,6 +2457,11 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        imageToken?.cancel()
+        landscapeToken?.cancel()
     }
 
     private func setup() {
@@ -2535,6 +2555,13 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let raw = rawArtwork, thumbContainer.bounds.width > 1, thumbContainer.bounds.height > 1 {
+            PosterImageLoader.applyUpperThirdCinematicCrop(
+                to: thumbImageView,
+                image: raw,
+                stageSize: thumbContainer.bounds.size
+            )
+        }
         updateProgressFillFrame()
     }
 
@@ -2550,21 +2577,87 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        artworkGeneration &+= 1
         imageToken?.cancel()
         imageToken = nil
+        landscapeToken?.cancel()
+        landscapeToken = nil
         currentItemKey = ""
+        rawArtwork = nil
         hasLoadedRealArtwork = false
+        hasLoadedLandscapeArtwork = false
         needsArtworkReload = false
         isLoadingArtwork = false
+        isLoadingLandscapeArtwork = false
         lastConfig = nil
         currentProgressFraction = 0
         progressFill.frame = .zero
         thumbImageView.image = nil
+        thumbImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
+    }
+
+    private struct RecentLandscapeQuery {
+        let queryTitle: String
+        let effectiveYear: String?
+        let backdropUrl: String?
+        let videoId: String
+        let wantMotionComic: Bool
+        let isAnime: Bool
+    }
+
+    private static func resolvedLandscapeQuery(for item: WatchHistoryItem, isPrivate: Bool) -> RecentLandscapeQuery {
+        let matchedOverride: SeriesScrapeOverride?
+        if !isPrivate {
+            let overrides = IOSStorageManager.shared.seriesScrapeOverrides()
+            let rawSiteKey = CmsSite.parseScopedKey(item.site)?.rawKey
+            matchedOverride = overrides["\(item.site)\n\(item.id)"]
+                ?? rawSiteKey.flatMap { overrides["\($0)\n\(item.id)"] }
+        } else {
+            matchedOverride = nil
+        }
+
+        let trimmedOverrideTitle = (matchedOverride?.matchedTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let queryTitle = trimmedOverrideTitle.isEmpty ? item.title : trimmedOverrideTitle
+        let trimmedOverrideYear = (matchedOverride?.matchedYear ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveYear = trimmedOverrideYear.isEmpty
+            ? CanonicalTitleCleaner.extractYear(from: queryTitle, fallbackYear: nil)
+            : trimmedOverrideYear
+        let rawOverrideBackdrop = (matchedOverride?.backdropUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let backdropUrl: String? = (!rawOverrideBackdrop.isEmpty && !CuratedDiscoveryService.isLikelyVerticalPosterUrl(rawOverrideBackdrop))
+            ? rawOverrideBackdrop
+            : nil
+
+        let overrideSubjectId = (matchedOverride?.subjectId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrideSource = (matchedOverride?.source ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let effectiveVideoId: String
+        if !isPrivate && overrideSource == "douban" && !overrideSubjectId.isEmpty {
+            effectiveVideoId = "curated:douban:\(overrideSubjectId)"
+        } else {
+            effectiveVideoId = item.id
+        }
+
+        let decision = AnimeContextResolver.resolve(
+            title: queryTitle,
+            tag: item.episode.isEmpty ? nil : "续播 · \(item.episode)",
+            remarks: item.line.isEmpty ? item.episode : item.line,
+            wantMotionComic: matchedOverride.map(\.isMotionComic)
+        )
+        return RecentLandscapeQuery(
+            queryTitle: queryTitle,
+            effectiveYear: effectiveYear,
+            backdropUrl: backdropUrl,
+            videoId: effectiveVideoId,
+            wantMotionComic: decision.isMotionComic,
+            isAnime: decision.isAnime
+        )
     }
 
     func configure(item: WatchHistoryItem, headers: [String: String], isPrivate: Bool) {
         let expectedKey = "\(item.key)|\(item.poster)|\(isPrivate ? 1 : 0)"
         let preserveExistingArtwork = (currentItemKey == expectedKey) && hasLoadedRealArtwork && thumbImageView.image != nil
+        let preserveExistingLandscape = (currentItemKey == expectedKey) && hasLoadedLandscapeArtwork && thumbImageView.image != nil
+        artworkGeneration &+= 1
+        let expectedGen = artworkGeneration
         currentItemKey = expectedKey
         lastConfig = (item, headers, isPrivate)
 
@@ -2580,29 +2673,86 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
 
         imageToken?.cancel()
         imageToken = nil
+        landscapeToken?.cancel()
+        landscapeToken = nil
         isLoadingArtwork = false
+        isLoadingLandscapeArtwork = false
+
+        let query = Self.resolvedLandscapeQuery(for: item, isPrivate: isPrivate)
+        let stageSize = thumbContainer.bounds.width > 1
+            ? thumbContainer.bounds.size
+            : CGSize(width: 142, height: 80)
+
+        if let cachedLandscape = PosterImageLoader.shared.cachedLandscapeCardArtwork(
+            urlString: item.poster,
+            backdropUrl: query.backdropUrl,
+            headers: headers,
+            isPrivate: isPrivate,
+            title: query.queryTitle,
+            year: query.effectiveYear,
+            maxPixelDimension: 780,
+            wantMotionComic: query.wantMotionComic,
+            isAnime: query.isAnime
+        ) {
+            rawArtwork = cachedLandscape
+            PosterImageLoader.applyUpperThirdCinematicCrop(to: thumbImageView, image: cachedLandscape, stageSize: stageSize)
+            thumbImageView.image = cachedLandscape
+            hasLoadedRealArtwork = true
+            hasLoadedLandscapeArtwork = true
+            needsArtworkReload = false
+            return
+        }
 
         if let cached = PosterImageLoader.shared.cachedImage(
             urlString: item.poster,
             headers: headers,
             isPrivate: isPrivate,
-            title: item.title,
-            maxPixelDimension: 420
+            title: query.queryTitle,
+            year: query.effectiveYear,
+            maxPixelDimension: 420,
+            preferPortrait: false,
+            wantMotionComic: query.wantMotionComic,
+            isAnime: query.isAnime
         ) {
+            rawArtwork = cached
+            PosterImageLoader.applyUpperThirdCinematicCrop(to: thumbImageView, image: cached, stageSize: stageSize)
             thumbImageView.image = cached
             hasLoadedRealArtwork = true
+            let isLandscape = PosterImageLoader.isLandscapeCardImage(cached)
+            hasLoadedLandscapeArtwork = isLandscape
             needsArtworkReload = false
+            if !isLandscape && !isPrivate {
+                startBackgroundLandscapeUpgrade(
+                    item: item,
+                    headers: headers,
+                    query: query,
+                    expectedKey: expectedKey,
+                    expectedGen: expectedGen
+                )
+            }
             return
         }
 
         if preserveExistingArtwork {
+            hasLoadedLandscapeArtwork = preserveExistingLandscape
             needsArtworkReload = false
+            if !preserveExistingLandscape && !isPrivate {
+                startBackgroundLandscapeUpgrade(
+                    item: item,
+                    headers: headers,
+                    query: query,
+                    expectedKey: expectedKey,
+                    expectedGen: expectedGen
+                )
+            }
             return
         }
 
         hasLoadedRealArtwork = false
+        hasLoadedLandscapeArtwork = false
         needsArtworkReload = true
-
+        rawArtwork = nil
+        thumbImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
         thumbImageView.image = PosterImageLoader.makeStudioPlaceholder(
             title: item.title,
             subtitle: item.episode,
@@ -2611,23 +2761,43 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
             includeText: false
         )
 
-        if !item.poster.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !item.title.isEmpty {
-            isLoadingArtwork = true
-            imageToken = PosterImageLoader.shared.loadImage(
+        let fallbackToStandardPoster: @MainActor () -> Void = { [weak self] in
+            guard let self = self,
+                  self.artworkGeneration == expectedGen,
+                  self.currentItemKey == expectedKey,
+                  !self.hasLoadedLandscapeArtwork
+            else { return }
+            guard !item.poster.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !item.title.isEmpty else {
+                return
+            }
+            self.isLoadingArtwork = true
+            self.imageToken = PosterImageLoader.shared.loadImage(
                 urlString: item.poster,
                 headers: headers,
                 isPrivate: isPrivate,
-                title: item.title,
-                maxPixelDimension: 420
+                title: query.queryTitle,
+                year: query.effectiveYear,
+                maxPixelDimension: 420,
+                preferPortrait: false,
+                wantMotionComic: query.wantMotionComic,
+                isAnime: query.isAnime
             ) { [weak self] img in
-                guard let self = self, self.currentItemKey == expectedKey else { return }
+                guard let self = self,
+                      self.artworkGeneration == expectedGen,
+                      self.currentItemKey == expectedKey
+                else { return }
                 self.isLoadingArtwork = false
+                self.imageToken = nil
                 if let img = img {
+                    if self.hasLoadedLandscapeArtwork { return }
                     self.hasLoadedRealArtwork = true
+                    self.hasLoadedLandscapeArtwork = PosterImageLoader.isLandscapeCardImage(img)
                     self.needsArtworkReload = false
-                    self.thumbImageView.image = img
+                    self.applyArtwork(img)
                 } else if !self.hasLoadedRealArtwork {
                     self.needsArtworkReload = true
+                    self.rawArtwork = nil
+                    self.thumbImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
                     self.thumbImageView.image = PosterImageLoader.makeStudioPlaceholder(
                         title: item.title,
                         subtitle: item.episode,
@@ -2638,32 +2808,185 @@ private final class RecentWatchMiniCardCell: UICollectionViewCell {
                 }
             }
         }
+
+        let hasLandscapeSource = !(query.backdropUrl ?? "").isEmpty
+            || (!isPrivate && !query.queryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            || PosterImageLoader.isLikelyDirectLandscapeOrLocalUrl(item.poster)
+        if hasLandscapeSource {
+            isLoadingLandscapeArtwork = true
+            landscapeToken = PosterImageLoader.shared.loadLandscapeCardArtwork(
+                urlString: item.poster,
+                backdropUrl: query.backdropUrl,
+                headers: headers,
+                isPrivate: isPrivate,
+                title: query.queryTitle,
+                year: query.effectiveYear,
+                videoId: query.videoId,
+                maxPixelDimension: 780,
+                priority: .visibleCard,
+                wantMotionComic: query.wantMotionComic,
+                isAnime: query.isAnime
+            ) { [weak self] landscapeImage in
+                guard let self = self,
+                      self.artworkGeneration == expectedGen,
+                      self.currentItemKey == expectedKey
+                else { return }
+                self.isLoadingLandscapeArtwork = false
+                self.landscapeToken = nil
+                if let landscapeImage = landscapeImage {
+                    self.imageToken?.cancel()
+                    self.imageToken = nil
+                    self.isLoadingArtwork = false
+                    self.hasLoadedRealArtwork = true
+                    self.hasLoadedLandscapeArtwork = true
+                    self.needsArtworkReload = false
+                    self.applyArtwork(landscapeImage)
+                } else if !self.hasLoadedRealArtwork {
+                    fallbackToStandardPoster()
+                }
+            }
+        } else {
+            fallbackToStandardPoster()
+        }
+    }
+
+    private func startBackgroundLandscapeUpgrade(
+        item: WatchHistoryItem,
+        headers: [String: String],
+        query: RecentLandscapeQuery,
+        expectedKey: String,
+        expectedGen: UInt64
+    ) {
+        landscapeToken?.cancel()
+        isLoadingLandscapeArtwork = true
+        landscapeToken = PosterImageLoader.shared.loadLandscapeCardArtwork(
+            urlString: item.poster,
+            backdropUrl: query.backdropUrl,
+            headers: headers,
+            isPrivate: false,
+            title: query.queryTitle,
+            year: query.effectiveYear,
+            videoId: query.videoId,
+            maxPixelDimension: 780,
+            priority: .visibleCard,
+            wantMotionComic: query.wantMotionComic,
+            isAnime: query.isAnime
+        ) { [weak self] landscapeImage in
+            guard let self = self,
+                  self.artworkGeneration == expectedGen,
+                  self.currentItemKey == expectedKey
+            else { return }
+            self.isLoadingLandscapeArtwork = false
+            self.landscapeToken = nil
+            guard let landscapeImage = landscapeImage else { return }
+            self.imageToken?.cancel()
+            self.imageToken = nil
+            self.isLoadingArtwork = false
+            self.hasLoadedRealArtwork = true
+            self.hasLoadedLandscapeArtwork = true
+            self.needsArtworkReload = false
+            self.applyArtwork(landscapeImage)
+        }
+    }
+
+    private func applyArtwork(_ image: UIImage) {
+        rawArtwork = image
+        let stageSize = thumbContainer.bounds.width > 1
+            ? thumbContainer.bounds.size
+            : CGSize(width: 142, height: 80)
+        PosterImageLoader.applyUpperThirdCinematicCrop(to: thumbImageView, image: image, stageSize: stageSize)
+        if UIAccessibility.isReduceMotionEnabled {
+            thumbImageView.image = image
+        } else {
+            UIView.transition(
+                with: thumbImageView,
+                duration: 0.20,
+                options: [.transitionCrossDissolve, .allowUserInteraction]
+            ) {
+                self.thumbImageView.image = image
+            }
+        }
     }
 
     func reloadArtworkIfNeeded(force: Bool = false) {
-        guard needsArtworkReload,
-              !hasLoadedRealArtwork,
-              let cfg = lastConfig,
+        guard let cfg = lastConfig,
               currentItemKey == "\(cfg.item.key)|\(cfg.item.poster)|\(cfg.isPrivate ? 1 : 0)"
         else {
             return
         }
-        if let cached = PosterImageLoader.shared.cachedImage(
-            urlString: cfg.item.poster,
-            headers: cfg.headers,
-            isPrivate: cfg.isPrivate,
-            title: cfg.item.title,
-            maxPixelDimension: 420
-        ) {
+        if hasLoadedRealArtwork && hasLoadedLandscapeArtwork && !force {
+            return
+        }
+        let query = Self.resolvedLandscapeQuery(for: cfg.item, isPrivate: cfg.isPrivate)
+        if !hasLoadedLandscapeArtwork,
+           let cachedLandscape = PosterImageLoader.shared.cachedLandscapeCardArtwork(
+               urlString: cfg.item.poster,
+               backdropUrl: query.backdropUrl,
+               headers: cfg.headers,
+               isPrivate: cfg.isPrivate,
+               title: query.queryTitle,
+               year: query.effectiveYear,
+               maxPixelDimension: 780,
+               wantMotionComic: query.wantMotionComic,
+               isAnime: query.isAnime
+           ) {
+            imageToken?.cancel()
+            imageToken = nil
+            landscapeToken?.cancel()
+            landscapeToken = nil
+            isLoadingArtwork = false
+            isLoadingLandscapeArtwork = false
+            hasLoadedRealArtwork = true
+            hasLoadedLandscapeArtwork = true
+            needsArtworkReload = false
+            applyArtwork(cachedLandscape)
+            return
+        }
+        if !hasLoadedRealArtwork,
+           let cached = PosterImageLoader.shared.cachedImage(
+               urlString: cfg.item.poster,
+               headers: cfg.headers,
+               isPrivate: cfg.isPrivate,
+               title: query.queryTitle,
+               year: query.effectiveYear,
+               maxPixelDimension: 420,
+               preferPortrait: false,
+               wantMotionComic: query.wantMotionComic,
+               isAnime: query.isAnime
+           ) {
             imageToken?.cancel()
             imageToken = nil
             isLoadingArtwork = false
             hasLoadedRealArtwork = true
+            let isLandscape = PosterImageLoader.isLandscapeCardImage(cached)
+            hasLoadedLandscapeArtwork = isLandscape
             needsArtworkReload = false
-            thumbImageView.image = cached
+            applyArtwork(cached)
+            if !isLandscape && !cfg.isPrivate && !isLoadingLandscapeArtwork {
+                artworkGeneration &+= 1
+                startBackgroundLandscapeUpgrade(
+                    item: cfg.item,
+                    headers: cfg.headers,
+                    query: query,
+                    expectedKey: currentItemKey,
+                    expectedGen: artworkGeneration
+                )
+            }
             return
         }
-        if !force && isLoadingArtwork {
+        if hasLoadedRealArtwork && !hasLoadedLandscapeArtwork {
+            guard force, !cfg.isPrivate, !isLoadingLandscapeArtwork else { return }
+            artworkGeneration &+= 1
+            startBackgroundLandscapeUpgrade(
+                item: cfg.item,
+                headers: cfg.headers,
+                query: query,
+                expectedKey: currentItemKey,
+                expectedGen: artworkGeneration
+            )
+            return
+        }
+        guard needsArtworkReload, (force || (!isLoadingArtwork && !isLoadingLandscapeArtwork)) else {
             return
         }
         configure(item: cfg.item, headers: cfg.headers, isPrivate: cfg.isPrivate)
@@ -3014,7 +3337,7 @@ private final class MineMediaLibraryRowCell: UITableViewCell {
         titleLabel.text = "添加个人资源库"
         titleLabel.font = MarcoTypography.bodySemibold
         titleLabel.textColor = MarcoColors.accentTint
-        subtitleLabel.text = "Emby · Jellyfin · Plex · WebDAV · SMB · AList · 网盘"
+        subtitleLabel.text = "Emby · Jellyfin · Plex · WebDAV · SMB · AList"
         subtitleLabel.isHidden = false
         statusLabel.text = nil
         statusPillView.isHidden = true
@@ -3861,7 +4184,8 @@ public final class LibraryViewController: UIViewController,
         case 0:
             return 1
         case 1:
-            return showsRecentWatchRow ? 4 : 3
+            let showReport = !store.isPrivacySpaceUnlocked && !store.isSimulatorDemoMode
+            return (showsRecentWatchRow ? 4 : 3) + (showReport ? 1 : 0)
         case 2:
             return mountedMediaEntries.count + 1
         default:
@@ -3936,6 +4260,15 @@ public final class LibraryViewController: UIViewController,
                     colorStart: UIColor(red: 0.18, green: 0.54, blue: 0.96, alpha: 1.0),
                     colorEnd: UIColor(red: 0.08, green: 0.38, blue: 0.86, alpha: 1.0),
                     accessibilityId: "marco.mine.row.history"
+                )
+            case 3:
+                cell.configure(
+                    title: "观影年度报告",
+                    countText: String(Calendar(identifier: .gregorian).component(.year, from: Date())),
+                    symbol: "chart.bar.fill",
+                    colorStart: UIColor(red: 0.07, green: 0.71, blue: 0.68, alpha: 1),
+                    colorEnd: UIColor(red: 0.05, green: 0.36, blue: 0.58, alpha: 1),
+                    accessibilityId: "marco.mine.row.viewingYear"
                 )
             default:
                 cell.configure(
@@ -4022,6 +4355,9 @@ public final class LibraryViewController: UIViewController,
                 navigationController?.pushViewController(FavoritesCollectionViewController(store: store), animated: true)
             case 1:
                 navigationController?.pushViewController(WatchHistoryListViewController(store: store), animated: true)
+            case 3:
+                guard !store.isPrivacySpaceUnlocked, !store.isSimulatorDemoMode else { return }
+                navigationController?.pushViewController(ViewingYearViewController(store: store), animated: true)
             default:
                 navigationController?.pushViewController(DownloadsManagerViewController(store: store), animated: true)
             }

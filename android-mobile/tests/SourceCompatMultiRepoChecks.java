@@ -77,11 +77,14 @@ public final class SourceCompatMultiRepoChecks {
         sardine.setCredentials("u", "p", true);
         boolean sardineGetThrew = false;
         try {
-            sardine.get("https://example.test/file", Collections.singletonMap("Range", "bytes=0-1"));
+            sardine.get(
+                    "https://example.test/file", Collections.singletonMap("Range", "bytes=0-1"));
         } catch (IOException expected) {
             sardineGetThrew = true;
         }
-        check(sardineGetThrew, "Sardine.get(url, headers) overload compiles and throws IOException");
+        check(
+                sardineGetThrew,
+                "Sardine.get(url, headers) overload compiles and throws IOException");
         check(new DavResource().getContentType() != null, "DavResource stub usable");
         com.github.catvod.spider.crawler.SpiderDebug.log("ok");
 
@@ -91,7 +94,8 @@ public final class SourceCompatMultiRepoChecks {
         Method preferV4 = Spider.class.getDeclaredMethod("preferIpv4First", List.class);
         preferV4.setAccessible(true);
         @SuppressWarnings("unchecked")
-        List<InetAddress> ordered = (List<InetAddress>) preferV4.invoke(null, Arrays.asList(v6, v4));
+        List<InetAddress> ordered =
+                (List<InetAddress>) preferV4.invoke(null, Arrays.asList(v6, v4));
         check(
                 ordered.size() == 2 && ordered.get(0).equals(v4) && ordered.get(1).equals(v6),
                 "Spider.preferIpv4First prioritizes IPv4 ahead of IPv6");
@@ -104,7 +108,9 @@ public final class SourceCompatMultiRepoChecks {
         unicodeSite.api = "csp_bad..name";
         check(!CspEngine.eligible(unicodeSite), "CspEngine.eligible rejects double dot");
         unicodeSite.api = "csp_4KZhinan";
-        check(CspEngine.eligible(unicodeSite), "CspEngine.eligible accepts digit-leading class names");
+        check(
+                CspEngine.eligible(unicodeSite),
+                "CspEngine.eligible accepts digit-leading class names");
         unicodeSite.api = "csp_bad/name";
         check(!CspEngine.eligible(unicodeSite), "CspEngine.eligible rejects path separators");
 
@@ -142,8 +148,7 @@ public final class SourceCompatMultiRepoChecks {
         String piped =
                 Cms.query(
                         "http://example.test/wanpan.php?type=quark|uc|baidu&keep=a%2Bb",
-                        "wd",
-                        "测试");
+                        "wd", "测试");
         check(
                 piped.contains("type=quark%7Cuc%7Cbaidu")
                         && piped.contains("keep=a%2Bb")
@@ -157,11 +162,16 @@ public final class SourceCompatMultiRepoChecks {
                 "Cms.normalizeHttp encodes Chinese chars, spaces, brackets, and pipes");
 
         // 6. Cms.withoutComments escapes raw control characters inside JSON strings
-        String multilineJson = "{\"sites\":[{\"key\":\"s1\",\"name\":\"第一行\n第二行\t测试\",\"type\":1,\"api\":\"https://example.test/api\"}]}";
+        String multilineJson =
+                "{\"sites\":[{\"key\":\"s1\",\"name\":\"第一行\n第二行\t测试\",\"type\":1,\"api\":\"https://example.test/api\"}]}";
         JSONObject parsedMultiline = new JSONObject(Cms.withoutComments(multilineJson));
         check(
                 "第一行\n第二行\t测试"
-                        .equals(parsedMultiline.getJSONArray("sites").getJSONObject(0).getString("name")),
+                        .equals(
+                                parsedMultiline
+                                        .getJSONArray("sites")
+                                        .getJSONObject(0)
+                                        .getString("name")),
                 "Cms.withoutComments escapes unescaped newlines/tabs inside JSON strings");
 
         // 7. Cms.parseConfig smart upstream base inference + $$$ ext resolution
@@ -173,8 +183,7 @@ public final class SourceCompatMultiRepoChecks {
                         + "{\"key\":\"w1\",\"name\":\"W1\",\"type\":3,\"api\":\"csp_Wogg\",\"ext\":\"https://upstream.example.test/p/lib/tokenm.json$$$https://mirror.example.test/$$$null$$$1$$$./lib/wogg.json$$$WOGG\"},"
                         + "{\"key\":\"d1\",\"name\":\"D1\",\"type\":3,\"api\":\"csp_Douban\",\"ext\":{\"json\":\"./lib/douban.json\",\"config\":\"../shared/cfg.json\"}}"
                         + "]}";
-        Cms.Config mirroredCfg =
-                Cms.parseConfig(mirroredJson, "https://proxy.example.test/tv/pg");
+        Cms.Config mirroredCfg = Cms.parseConfig(mirroredJson, "https://proxy.example.test/tv/pg");
         check(
                 "https://upstream.example.test/p/lib/alist.json"
                         .equals(mirroredCfg.sites.get(0).ext),
@@ -253,8 +262,7 @@ public final class SourceCompatMultiRepoChecks {
             failingProxy.start();
             String directTarget =
                     "http://127.0.0.1:" + targetServer.getAddress().getPort() + "/api?ac=list";
-            String deadProxyUrl =
-                    "http://127.0.0.1:" + closedPort + "/p/0/proxy/" + directTarget;
+            String deadProxyUrl = "http://127.0.0.1:" + closedPort + "/p/0/proxy/" + directTarget;
             String err500ProxyUrl =
                     "http://127.0.0.1:"
                             + failingProxy.getAddress().getPort()
@@ -280,7 +288,8 @@ public final class SourceCompatMultiRepoChecks {
                         "const x=1;__JS_SPIDER__={init:()=>{},home:()=>{}};"),
                 "JsEngine detects __JS_SPIDER__ JS inside .py-named files");
         check(
-                JsEngine.looksLikeJavaScriptSource("import { a } from './b.js';\nexport default { init(){} };"),
+                JsEngine.looksLikeJavaScriptSource(
+                        "import { a } from './b.js';\nexport default { init(){} };"),
                 "JsEngine detects ES module JavaScript");
         check(
                 !JsEngine.looksLikeJavaScriptSource(

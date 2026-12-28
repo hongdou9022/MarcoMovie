@@ -678,7 +678,8 @@ final class MobileClearLogoResolver {
             String iso639 = Cms.optSafeString(obj, "iso_639_1", "");
             if (!MobileClearLogoAudit.isChineseLanguageTag(iso639)) continue;
             zhCount++;
-            String iso3166 = MobileClearLogoAudit.safeRegion(Cms.optSafeString(obj, "iso_3166_1", ""));
+            String iso3166 =
+                    MobileClearLogoAudit.safeRegion(Cms.optSafeString(obj, "iso_3166_1", ""));
             if (iso3166.isEmpty() && iso639.replace('_', '-').contains("-")) {
                 String[] parts = iso639.trim().replace('_', '-').split("-", -1);
                 for (int j = 1; j < parts.length; j++) {

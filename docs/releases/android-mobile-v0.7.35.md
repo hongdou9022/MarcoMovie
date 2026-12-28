@@ -6,9 +6,8 @@
 
 ## 核心更新
 
-- **全新双通道 OTA 升级 + 云端远程公告与强升门禁**：
-  - 应用内更新通道切换至 `android-mobile-ota.json` 与 `/movie/ota/` 官网代理路线。
-  - 新增 `RemoteNoticeManager`（复用 `shared/java` `RemoteNoticePolicy`），支持按版本定向下发一次性公告或不可关闭强升门禁；触发强升时自动撤销活跃 DLNA 投屏中继、退出直播播放并收起已有底部弹窗与浮窗，防止更新页被遮挡。
+- **全新双通道 OTA 升级架构**：
+  - 应用内更新通道切换至 `android-mobile-ota.json` 与 `/movie/ota/` 官网代理路线，兼容后续应用内与官网网盘同步发布。
 - **多仓库源兼容、8 项手机端新特性与 MPV `sync_file` FD 泄漏修复**：
   - 多仓库网盘凭据同步（支持 `config_center.json` / `tokenm.json` / `peizhi.json` / `TVBox` 沙盒路径与夸克/UC/百度/阿里凭据隔离）、HLS 切片广告智能过滤、真实解码参数播放详情面板与防伪造规格徽章。
   - 支持免密钥剧集自动刮削（TMDB / TVMaze）、WebDAV / 网盘 / AList 备份与还原、弹幕字体样式/字重/多色渐变预设、MPV & Media3 PGS 字幕位置与缩放精细调节。

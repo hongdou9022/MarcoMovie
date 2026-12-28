@@ -592,7 +592,9 @@ public final class MobilePlaybackBugfixChecks {
         // 8. Static wiring checks
         String cspSrc = readUtf8(new File(srcRoot, "CspEngine.java"));
         check(
-                cspSrc.contains("private CloudMediaProxy.Lease quarkShareLease;")
+                cspSrc.contains(".selectedQuarkFile(parsedSpec, grant, guard)")
+                        && readUtf8(new File(srcRoot, "PlaybackController.java"))
+                                .contains("library.openQuarkDestination(")
                         && cspSrc.contains("recoverQuarkShare(")
                         && cspSrc.contains("isFtyLocalProxyUrl(")
                         && cspSrc.contains("deliversLocalProxyBytes("),
@@ -1737,7 +1739,8 @@ public final class MobilePlaybackBugfixChecks {
         MultiObjectPgsParser parser = new MultiObjectPgsParser();
 
         // 1. Epoch Start with TWO simultaneous objects: bottom dialogue (id=0) + top-right lyric
-        // (id=1). Stock Media3 PgsParser overwrote dialogue with lyric and placed lyric at (520,920)!
+        // (id=1). Stock Media3 PgsParser overwrote dialogue with lyric and placed lyric at
+        // (520,920)!
         ByteArrayOutputStream ds1 = new ByteArrayOutputStream();
         writePgsSegment(
                 ds1,
@@ -1764,11 +1767,13 @@ public final class MobilePlaybackBugfixChecks {
         writePgsSegment(
                 ds1,
                 MultiObjectPgsParser.SEGMENT_ODS,
-                buildOdsPayload(0, 0xC0, buildSolidRle(4, 2, 1).length, 4, 2, buildSolidRle(4, 2, 1)));
+                buildOdsPayload(
+                        0, 0xC0, buildSolidRle(4, 2, 1).length, 4, 2, buildSolidRle(4, 2, 1)));
         writePgsSegment(
                 ds1,
                 MultiObjectPgsParser.SEGMENT_ODS,
-                buildOdsPayload(1, 0xC0, buildSolidRle(6, 2, 2).length, 6, 2, buildSolidRle(6, 2, 2)));
+                buildOdsPayload(
+                        1, 0xC0, buildSolidRle(6, 2, 2).length, 6, 2, buildSolidRle(6, 2, 2)));
         writePgsSegment(ds1, MultiObjectPgsParser.SEGMENT_END, new byte[0]);
 
         List<MultiObjectPgsParser.DecodedDisplaySet> out1 =
@@ -1817,7 +1822,8 @@ public final class MobilePlaybackBugfixChecks {
         writePgsSegment(
                 ds2,
                 MultiObjectPgsParser.SEGMENT_ODS,
-                buildOdsPayload(2, 0xC0, buildSolidRle(5, 2, 3).length, 5, 2, buildSolidRle(5, 2, 3)));
+                buildOdsPayload(
+                        2, 0xC0, buildSolidRle(5, 2, 3).length, 5, 2, buildSolidRle(5, 2, 3)));
         writePgsSegment(ds2, MultiObjectPgsParser.SEGMENT_END, new byte[0]);
 
         List<MultiObjectPgsParser.DecodedDisplaySet> out2 =
@@ -1954,7 +1960,8 @@ public final class MobilePlaybackBugfixChecks {
                 outReset.size() == 1 && outReset.get(0).cues.isEmpty(),
                 "Bug10: reset() clears epoch object/palette cache cleanly on seek");
 
-        // 7. Static wiring verification across Media3 extraction, TextRenderer, and TvSubtitleSource.
+        // 7. Static wiring verification across Media3 extraction, TextRenderer, and
+        // TvSubtitleSource.
         String movieSrc = readUtf8(new File(srcRoot, "MoviePlayer.java"));
         String decSrc = readUtf8(new File(srcRoot, "DecoderRenderersFactory.java"));
         String tvSubSrc =

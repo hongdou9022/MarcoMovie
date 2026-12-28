@@ -522,16 +522,17 @@ void main() {
       (tester) async {
     late PlayerTransitionSnapshot result;
     await tester.runAsync(() async {
+      final prebuiltBackdrop =
+          _createSolidTestImage(16, 16, const Color(0xFF223344));
       result = await PlayerEnterTransition.captureBackdrop(
         logicalSize: const Size(390, 844),
         devicePixelRatio: 3.0,
         routeGateWrapper: (action) async {
           // Simulate 60Hz iOS 26 placeholder swap + endOfFrame vsync wait (> 16ms).
-          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await Future<void>.delayed(const Duration(milliseconds: 40));
           return action();
         },
-        customCapturer: (_) async =>
-            _createSolidTestImage(100, 100, const Color(0xFF223344)),
+        customCapturer: (_) async => prebuiltBackdrop,
       );
     });
 
@@ -792,6 +793,7 @@ void main() {
         decoded = await PlayerEnterTransition.decodePosterBytes(
           largePng,
           maxEdgePx: 720,
+          timeout: const Duration(seconds: 2),
         );
       });
       expect(decoded, isNotNull);

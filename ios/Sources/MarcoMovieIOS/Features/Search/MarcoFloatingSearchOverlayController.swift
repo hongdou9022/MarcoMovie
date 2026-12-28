@@ -28,7 +28,10 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
     private let autoFocusKeyboard: Bool
     private let animateEntrance: Bool
 
+    public var onPrepareFullSearchForMorph: ((HandoffPayload) -> CGRect?)?
+    public var onCompleteFullSearchMorph: (() -> Void)?
     public var onExpandToFullSearch: ((HandoffPayload) -> Void)?
+    public var onOpenPanSearch: ((String) -> Void)?
     public var onDismissed: (() -> Void)?
 
     // MARK: - Subviews
@@ -42,6 +45,7 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
     private let grabHeaderView = UIView()
     private let grabberPill = UIView()
     private let grabHintLabel = UILabel()
+    private let panSearchButton = UIButton(type: .system)
     private let expandButton = UIButton(type: .system)
 
     // Floating search input row
@@ -241,6 +245,22 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
         grabHintLabel.textColor = MarcoColors.secondaryText
         grabHeaderView.addSubview(grabHintLabel)
 
+        panSearchButton.translatesAutoresizingMaskIntoConstraints = false
+        panSearchButton.setTitle("盘搜", for: .normal)
+        panSearchButton.setImage(
+            MarcoSymbols.image("externaldrive.badge.icloud", pointSize: 11, weight: .semibold),
+            for: .normal
+        )
+        panSearchButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        panSearchButton.tintColor = MarcoColors.accentTint
+        panSearchButton.setTitleColor(MarcoColors.accentTint, for: .normal)
+        panSearchButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
+        panSearchButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 8)
+        panSearchButton.accessibilityIdentifier = "marco.floating_search.pan_search_button"
+        panSearchButton.accessibilityLabel = "打开专属盘搜页"
+        panSearchButton.addTarget(self, action: #selector(handlePanSearchButtonTapped), for: .touchUpInside)
+        grabHeaderView.addSubview(panSearchButton)
+
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.setTitle("完整页", for: .normal)
         expandButton.setImage(MarcoSymbols.image("chevron.up", pointSize: 11, weight: .bold), for: .normal)
@@ -264,6 +284,9 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
 
             grabHintLabel.bottomAnchor.constraint(equalTo: grabHeaderView.bottomAnchor, constant: -2),
             grabHintLabel.centerXAnchor.constraint(equalTo: grabHeaderView.centerXAnchor),
+
+            panSearchButton.centerYAnchor.constraint(equalTo: grabHintLabel.centerYAnchor),
+            panSearchButton.leadingAnchor.constraint(equalTo: grabHeaderView.leadingAnchor),
 
             expandButton.centerYAnchor.constraint(equalTo: grabHintLabel.centerYAnchor),
             expandButton.trailingAnchor.constraint(equalTo: grabHeaderView.trailingAnchor),
@@ -657,6 +680,8 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
         promoteToFullSearch(executeImmediately: !trimmed.isEmpty)
     }
 
+    private var hasTriggeredExpandThresholdHaptic: Bool = false
+
     @objc private func handleVerticalDrag(_ pan: UIPanGestureRecognizer) {
         guard !isTransitioningOut else { return }
         let translation = pan.translation(in: view)
@@ -664,25 +689,41 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
 
         switch pan.state {
         case .began:
+            hasTriggeredExpandThresholdHaptic = false
             grabberPill.backgroundColor = MarcoColors.accentTint.withAlphaComponent(0.85)
 
         case .changed:
             if translation.y < 0 {
-                // Pulling upward: stretch card height & lift smoothly toward full SearchViewController
-                let pullUp = min(220.0, -translation.y)
-                let stretch = pullUp * 0.65
+                // Pulling upward: smoothly widen, soften corners, and stretch card height toward full-screen Search
+                let pullUp = min(260.0, -translation.y)
+                let stretch = pullUp * 0.72
                 extraSpaceView.isHidden = stretch <= 0.5
                 cardExtraUpwardHeightConstraint?.constant = stretch
-                cardShadowContainer.transform = CGAffineTransform(translationX: 0, y: -pullUp * 0.28)
-                let progress = min(1.0, pullUp / 76.0)
-                grabHintLabel.text = progress >= 0.82 ? "松手打开完整搜索页" : "继续上拉展开完整搜索"
-                grabHintLabel.textColor = progress >= 0.82 ? MarcoColors.accentTint : MarcoColors.secondaryText
+                let progress = min(1.0, pullUp / 88.0)
+                let widthScale = 1.0 + 0.032 * progress
+                cardShadowContainer.transform = CGAffineTransform(translationX: 0, y: -pullUp * 0.34)
+                    .scaledBy(x: widthScale, y: 1.0)
+                cardSurface.layer.cornerRadius = max(18.0, 26.0 - 6.0 * progress)
+                if progress >= 0.82 {
+                    if !hasTriggeredExpandThresholdHaptic {
+                        hasTriggeredExpandThresholdHaptic = true
+                        MarcoHaptics.selection()
+                    }
+                    grabHintLabel.text = "松手铺满展开完整搜索"
+                    grabHintLabel.textColor = MarcoColors.accentTint
+                } else {
+                    hasTriggeredExpandThresholdHaptic = false
+                    grabHintLabel.text = "继续上拉展开完整搜索"
+                    grabHintLabel.textColor = MarcoColors.secondaryText
+                }
                 backdropView.alpha = 1.0
-                backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.38 + 0.16 * progress)
+                backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.38 + 0.18 * progress)
             } else {
                 // Pulling downward: glide card downward to dismiss
+                hasTriggeredExpandThresholdHaptic = false
                 extraSpaceView.isHidden = true
                 cardExtraUpwardHeightConstraint?.constant = 0
+                cardSurface.layer.cornerRadius = 26.0
                 cardShadowContainer.transform = CGAffineTransform(translationX: 0, y: translation.y * 0.85)
                 let fade = max(0.25, 1.0 - translation.y / 220.0)
                 backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.38)
@@ -701,7 +742,7 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
             case .expandToFullSearch:
                 MarcoHaptics.medium()
                 let trimmed = inputTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                promoteToFullSearch(executeImmediately: !trimmed.isEmpty)
+                promoteToFullSearch(executeImmediately: !trimmed.isEmpty, initialVelocityY: velocity.y)
             case .dismiss:
                 MarcoHaptics.light()
                 dismissOverlay(animated: true)
@@ -719,25 +760,27 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
     }
 
     private func resetDragPoseAnimated() {
+        hasTriggeredExpandThresholdHaptic = false
         grabHintLabel.text = "上拉展开完整搜索"
         grabHintLabel.textColor = MarcoColors.secondaryText
         extraSpaceView.isHidden = true
         cardExtraUpwardHeightConstraint?.constant = 0
         UIView.animate(
-            withDuration: 0.26,
+            withDuration: 0.28,
             delay: 0,
             usingSpringWithDamping: 0.82,
             initialSpringVelocity: 0.4,
             options: [.allowUserInteraction, .beginFromCurrentState]
         ) {
             self.cardShadowContainer.transform = .identity
+            self.cardSurface.layer.cornerRadius = 26.0
             self.backdropView.backgroundColor = UIColor.black.withAlphaComponent(0.38)
             self.backdropView.alpha = 1.0
             self.view.layoutIfNeeded()
         }
     }
 
-    private func promoteToFullSearch(executeImmediately: Bool) {
+    private func promoteToFullSearch(executeImmediately: Bool, initialVelocityY: CGFloat = 0) {
         guard !isTransitioningOut else { return }
         isTransitioningOut = true
         let query = inputTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -748,6 +791,124 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
         )
         inputTextField.resignFirstResponder()
 
+        let shouldUseFullScreenMorph = animateEntrance
+            && !UIAccessibility.isReduceMotionEnabled
+            && view.window != nil
+            && onPrepareFullSearchForMorph != nil
+
+        if shouldUseFullScreenMorph, let prepareMorph = onPrepareFullSearchForMorph {
+            // Capture current floating geometry before hiding original card
+            view.layoutIfNeeded()
+            let startCardFrame = cardShadowContainer.layer.presentation()?.frame ?? cardShadowContainer.frame
+            let startInputFrame = inputContainer.convert(inputContainer.bounds, to: view)
+            let startCornerRadius = max(16.0, cardSurface.layer.cornerRadius)
+            let cardContentSnapshot = contentStack.snapshotView(afterScreenUpdates: false)
+
+            // Mount full SearchViewController invisibly behind this `.overFullScreen` overlay
+            let targetSearchBarInWindow = prepareMorph(payload)
+            let targetInputFrame: CGRect = {
+                if let winRect = targetSearchBarInWindow {
+                    return view.convert(winRect, from: view.window)
+                }
+                let safeTop = view.safeAreaInsets.top
+                let w = min(480.0, max(260.0, view.bounds.width - 32.0))
+                return CGRect(x: 16.0, y: safeTop + 52.0, width: w, height: 38.0)
+            }()
+
+            // Build fluid morph stage expanding continuously from floating card -> full screen canvas
+            let morphCanvas = UIView(frame: startCardFrame)
+            morphCanvas.backgroundColor = MarcoColors.canvasBackground
+            morphCanvas.layer.cornerRadius = startCornerRadius
+            morphCanvas.layer.cornerCurve = .continuous
+            morphCanvas.layer.shadowColor = UIColor.black.cgColor
+            morphCanvas.layer.shadowOpacity = 0.24
+            morphCanvas.layer.shadowRadius = 22
+            morphCanvas.layer.shadowOffset = CGSize(width: 0, height: 8)
+            morphCanvas.clipsToBounds = false
+            view.addSubview(morphCanvas)
+
+            let morphClipper = UIView(frame: morphCanvas.bounds)
+            morphClipper.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            morphClipper.backgroundColor = .clear
+            morphClipper.layer.cornerRadius = startCornerRadius
+            morphClipper.layer.cornerCurve = .continuous
+            morphClipper.clipsToBounds = true
+            morphCanvas.addSubview(morphClipper)
+
+            if let contentSnap = cardContentSnapshot {
+                contentSnap.frame = contentStack.convert(contentStack.bounds, to: cardShadowContainer)
+                morphClipper.addSubview(contentSnap)
+            }
+
+            // Floating input capsule proxy that glides smoothly up into SearchViewController's UISearchBar frame
+            let morphInputProxy = UIView(frame: startInputFrame)
+            morphInputProxy.backgroundColor = MarcoColors.subtleFill
+            morphInputProxy.layer.cornerRadius = 16
+            morphInputProxy.layer.cornerCurve = .continuous
+            morphInputProxy.applyHairlineBorder()
+            if let inputSnap = inputContainer.snapshotView(afterScreenUpdates: false) {
+                inputSnap.frame = morphInputProxy.bounds
+                inputSnap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                morphInputProxy.addSubview(inputSnap)
+            }
+            view.addSubview(morphInputProxy)
+
+            cardShadowContainer.isHidden = true
+
+            // Derive natural spring velocity from upward drag momentum
+            let distanceY = max(120.0, abs(startCardFrame.minY))
+            let normalizedVel = min(3.2, max(0.0, -initialVelocityY / distanceY))
+            let timing = UISpringTimingParameters(
+                dampingRatio: 0.88,
+                initialVelocity: CGVector(dx: 0, dy: normalizedVel)
+            )
+            let expandAnimator = UIViewPropertyAnimator(duration: 0.36, timingParameters: timing)
+            expandAnimator.addAnimations {
+                morphCanvas.frame = self.view.bounds
+                morphCanvas.layer.cornerRadius = 0
+                morphCanvas.layer.shadowOpacity = 0
+                morphClipper.layer.cornerRadius = 0
+                cardContentSnapshot?.alpha = 0.0
+                cardContentSnapshot?.transform = CGAffineTransform(translationX: 0, y: -24)
+                morphInputProxy.frame = targetInputFrame
+                morphInputProxy.layer.cornerRadius = 12
+                self.backdropView.alpha = 0.0
+            }
+
+            // Sync SearchViewController body reveal & cross-dissolve the morph surface seamlessly
+            let revealDelay: TimeInterval = 0.19
+            DispatchQueue.main.asyncAfter(deadline: .now() + revealDelay) { [weak self] in
+                guard let self = self else { return }
+                self.onCompleteFullSearchMorph?()
+                UIView.animate(
+                    withDuration: 0.16,
+                    delay: 0,
+                    options: [.curveEaseOut, .beginFromCurrentState],
+                    animations: {
+                        morphCanvas.alpha = 0.0
+                        morphInputProxy.alpha = 0.0
+                    }
+                )
+            }
+
+            expandAnimator.addCompletion { [weak self] _ in
+                guard let self = self else { return }
+                morphCanvas.removeFromSuperview()
+                morphInputProxy.removeFromSuperview()
+                self.dismiss(animated: false)
+            }
+            expandAnimator.startAnimation()
+            return
+        }
+
+        // Fast-path for Reduce Motion, non-animated tests, or legacy `onExpandToFullSearch` callers
+        if let prepareMorph = onPrepareFullSearchForMorph {
+            _ = prepareMorph(payload)
+            onCompleteFullSearchMorph?()
+            dismiss(animated: false)
+            return
+        }
+
         let finish = { [weak self] in
             guard let self = self else { return }
             let expandHandler = self.onExpandToFullSearch
@@ -755,12 +916,12 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
                 expandHandler?(payload)
             }
         }
-        if UIAccessibility.isReduceMotionEnabled || view.window == nil {
+        if !animateEntrance || UIAccessibility.isReduceMotionEnabled || view.window == nil {
             finish()
             return
         }
         UIView.animate(
-            withDuration: 0.20,
+            withDuration: 0.22,
             delay: 0,
             options: [.curveEaseInOut, .beginFromCurrentState],
             animations: {
@@ -794,6 +955,35 @@ public final class MarcoFloatingSearchOverlayController: UIViewController,
             options: [.curveEaseIn, .beginFromCurrentState],
             animations: {
                 self.cardShadowContainer.transform = CGAffineTransform(translationX: 0, y: 48).scaledBy(x: 0.96, y: 0.96)
+                self.cardShadowContainer.alpha = 0.0
+                self.backdropView.alpha = 0.0
+            },
+            completion: { _ in finish() }
+        )
+    }
+
+    @objc private func handlePanSearchButtonTapped() {
+        guard !isTransitioningOut else { return }
+        MarcoHaptics.selection()
+        isTransitioningOut = true
+        let query = inputTextField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        inputTextField.resignFirstResponder()
+        let handler = onOpenPanSearch
+        let finish = { [weak self] in
+            self?.dismiss(animated: false) {
+                handler?(query)
+            }
+        }
+        if !animateEntrance || UIAccessibility.isReduceMotionEnabled || view.window == nil {
+            finish()
+            return
+        }
+        UIView.animate(
+            withDuration: 0.20,
+            delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState],
+            animations: {
+                self.cardShadowContainer.transform = CGAffineTransform(translationX: 0, y: -36)
                 self.cardShadowContainer.alpha = 0.0
                 self.backdropView.alpha = 0.0
             },

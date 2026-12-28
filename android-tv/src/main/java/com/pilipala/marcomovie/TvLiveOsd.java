@@ -1038,6 +1038,8 @@ final class TvLiveOsd extends FrameLayout {
         buffering.reset();
         terminalCard = a.vertical();
         terminalCard.setTag("live-terminal-card");
+        terminalCard.setClipChildren(false);
+        terminalCard.setClipToPadding(false);
         terminalCard.setPadding(a.dp(24), a.dp(24), a.dp(24), a.dp(24));
         terminalCard.setBackground(TvLiveStyle.panel(a, TvLiveStyle.BANNER_RADIUS));
         TextView title = label(TvLiveStyle.T_H1, TvLiveStyle.TEXT, "直播暂时无法播放");
@@ -1053,6 +1055,9 @@ final class TvLiveOsd extends FrameLayout {
         terminalCard.addView(detail, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout buttons = a.row();
+        buttons.setClipChildren(false);
+        buttons.setClipToPadding(false);
+        buttons.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
         TvLivePill retry =
                 new TvLivePill(
                         a,

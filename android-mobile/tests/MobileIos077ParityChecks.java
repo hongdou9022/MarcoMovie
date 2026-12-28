@@ -43,7 +43,311 @@ import org.json.JSONObject;
 public final class MobileIos077ParityChecks {
     private static int passedCount = 0;
 
+    private static void checkCopyFlow(
+            String drive,
+            String link,
+            String auth,
+            JSONObject spec,
+            MobileShareReader.Transport lookup)
+            throws Exception {
+        String url = "https://cdn.fixture.invalid/saved.mp4";
+        String name = spec.getString("name");
+        for (int scenario = 0; scenario < 4; scenario++) {
+            final int mode = scenario;
+            final int[] state = {0};
+            final boolean[] replaced = {false};
+            MobileShareReader.Transport transport =
+                    (path, body, h) -> {
+                        check(
+                                path.startsWith("https://") && !path.contains("fake_session"),
+                                drive + " request");
+                        boolean form = drive.equals("189") || drive.equals("115");
+                        check(
+                                form ? h.containsKey("Cookie") : h.containsKey("Authorization"),
+                                drive + " account");
+                        if (state[0] == 0
+                                && (body == null || !body.toString().contains("MarcoMovie-")))
+                            return lookup.request(path, body, h);
+                        String payload = PersonalNetdiskLibrary.sharePayload(body, h);
+                        if (body != null && form)
+                            check(
+                                    !payload.startsWith("{") && payload.contains("="),
+                                    drive + " form");
+                        if (state[0] == 0) {
+                            check(
+                                    path.endsWith("/files/add")
+                                            || path.endsWith("/createFolder.action")
+                                            || path.endsWith("/upload_request")
+                                            || path.endsWith("/create_dir")
+                                            || path.endsWith("/files"),
+                                    drive + " create");
+                            state[0] = 1;
+                            return new JSONObject()
+                                    .put("id", "773")
+                                    .put("cid", "773")
+                                    .put("FileId", 773);
+                        }
+                        if (path.contains("/files?")
+                                || path.contains("listFiles.action")
+                                || path.contains("/file/list/new?")
+                                || path.endsWith("get_file_list")) {
+                            check((path + payload).contains("773"), drive + " exact directory");
+                            org.json.JSONArray rows = new org.json.JSONArray();
+                            if (state[0] == 2 || (state[0] == 1 && mode == 2)) {
+                                String fid = replaced[0] ? "903" : "901";
+                                JSONObject row =
+                                        new JSONObject()
+                                                .put("name", name)
+                                                .put("size", 8000)
+                                                .put("pc", "pick")
+                                                .put("S3KeyFlag", "123-0")
+                                                .put("Etag", "etag");
+                                if (drive.equals("115"))
+                                    row.put("fid", fid)
+                                            .put("n", name)
+                                            .put("s", 8000)
+                                            .remove("name");
+                                else if (drive.equals("123"))
+                                    row.put("FileId", fid).put("FileName", name).put("Size", 8000);
+                                else if (drive.equals("guangya")) row.put("fileId", fid);
+                                else row.put("id", fid);
+                                rows.put(row);
+                            }
+                            if (drive.equals("115"))
+                                return new JSONObject().put("state", true).put("data", rows);
+                            if (drive.equals("189"))
+                                return new JSONObject()
+                                        .put("fileListAO", new JSONObject().put("fileList", rows));
+                            return new JSONObject()
+                                    .put(
+                                            drive.equals("123")
+                                                    ? "InfoList"
+                                                    : drive.equals("guangya") ? "list" : "files",
+                                            rows);
+                        }
+                        if (state[0] == 1) {
+                            check(
+                                    mode != 2
+                                            && payload.contains("555")
+                                            && payload.contains("773")
+                                            && !payload.contains("888"),
+                                    drive + " single copy");
+                            state[0] = 2;
+                            if (mode == 3) return new JSONObject().put("state", true);
+                            if (path.endsWith("share/restore"))
+                                return new JSONObject()
+                                        .put(
+                                                "params",
+                                                new JSONObject()
+                                                        .put(
+                                                                "trace_file_ids",
+                                                                "{\"555\":\"901\"}"));
+                            return new JSONObject().put("newFileId", "901");
+                        }
+                        if (path.contains("download")
+                                || path.contains("DownloadUrl")
+                                || path.contains("/files/901?")) {
+                            check(
+                                    (path + payload).contains("901")
+                                            || path.contains("pickcode=pick"),
+                                    drive + " exact stream");
+                            return new JSONObject().put("url", url);
+                        }
+                        check(
+                                state[0] == 2
+                                        && mode == 0
+                                        && payload.contains("901")
+                                        && !payload.contains("555"),
+                                drive + " exact cleanup");
+                        check(
+                                path.endsWith("/rb/delete")
+                                        || path.endsWith("/trash")
+                                        || path.endsWith(":batchTrash")
+                                        || path.endsWith("/delete_file")
+                                        || (path.endsWith("createBatchTask.action")
+                                                && body.getString("type").equals("DELETE")),
+                                drive + " trash");
+                        state[0] = 3;
+                        return new JSONObject().put("state", true);
+                    };
+            MobileShareCopy copy =
+                    new MobileShareCopy(new MobileShareReader(link, auth, transport));
+            MobileShareCopy.Saved saved;
+            try {
+                saved = copy.copy(spec);
+                check(mode != 2, drive + " nonempty folder");
+            } catch (java.io.IOException expected) {
+                check(mode == 2 && state[0] == 1, drive + " nonempty folder rejected");
+                continue;
+            }
+            check(url.equals(copy.address(saved)), drive + " saved original");
+            check(
+                    !copy.existing(saved.folder, saved.id, name, 8000).confirmed,
+                    drive + " rediscovery gives no delete rights");
+            replaced[0] = mode == 1;
+            try {
+                check(copy.trash(saved) == (mode == 0), drive + " cleanup eligibility");
+            } catch (java.io.IOException expected) {
+                check(mode == 1, drive + " replaced");
+            }
+            check(state[0] == (mode == 0 ? 3 : 2), drive + " cleanup side effects");
+        }
+        System.out.println("PASS copy / retain / replacement / cleanup " + drive);
+    }
+
+    private static void testMobileShareReader() throws Exception {
+        String[][] drives = {
+            {"ali", "www.alipan.com/s/example", "items", "file_id", "name", "size", "download_url"},
+            {"115", "115cdn.com/s/example", "list", "fid", "n", "s", "file_url"},
+            {
+                "123",
+                "www.123pan.cn/s/example.html",
+                "InfoList",
+                "FileId",
+                "FileName",
+                "Size",
+                "DownloadURL"
+            },
+            {
+                "guangya",
+                "www.guangyapan.com/s/example",
+                "files",
+                "fileId",
+                "fileName",
+                "fileSize",
+                "signedURL"
+            },
+            {"189", "cloud.189.cn/t/example", "fileList", "id", "name", "size", "fileDownloadUrl"},
+            {
+                "thunder",
+                "pan.xunlei.com/s/example",
+                "files",
+                "id",
+                "name",
+                "size",
+                "web_content_link"
+            },
+            {"pikpak", "mypikpak.com/s/example", "files", "id", "name", "size", "web_content_link"}
+        };
+        for (String[] d : drives) {
+            String link = "https://" + d[1] + "?pwd=abcd";
+            String drive = d[0];
+            check(
+                    drive.equals(MobileShareReader.key(link)) && PanSearchHub.isShareLink(link),
+                    drive + " link");
+            String auth =
+                    drive.equals("115")
+                            ? "UID=123; CID=test; SEID=test"
+                            : drive.equals("189")
+                                    ? "SESSION=example"
+                                    : drive.equals("123")
+                                            ? "test_fake_session_123"
+                                            : "Bearer fake_session";
+            final String fileUrl = "https://cdn.fixture.invalid/test.mp4";
+            final boolean[] mismatch = {false};
+            MobileShareReader.Transport fixture =
+                    (url, body, h) -> {
+                        check(
+                                url.startsWith("https://") && !url.contains("fake_session"),
+                                drive + " API origin");
+                        if (url.contains("get_share_token"))
+                            return new JSONObject().put("share_token", "temporary");
+                        if (url.contains("get_share_access_token"))
+                            return new JSONObject().put("accessToken", "temporary");
+                        if (url.contains("getShareInfoByCode"))
+                            return new JSONObject().put("shareId", "abc").put("fileId", "root");
+                        if (url.contains("download")
+                                || url.contains("downurl")
+                                || url.contains("DownloadUrl")
+                                || url.contains("file_info")) {
+                            if (drive.equals("ali"))
+                                check(
+                                        "Bearer ali".equals(h.get("Authorization"))
+                                                && "temporary".equals(h.get("x-share-token")),
+                                        "Ali scope");
+                            if (drive.equals("115"))
+                                check(
+                                        h.containsKey("Cookie") && url.contains("user_id=42"),
+                                        "115 scope");
+                            JSONObject result =
+                                    new JSONObject()
+                                            .put(d[6], fileUrl)
+                                            .put("size", mismatch[0] ? 99 : 8000);
+                            if (url.contains("file_info"))
+                                return new JSONObject().put("file_info", result);
+                            return new JSONObject().put("data", result);
+                        }
+                        if (url.endsWith("/v2/file/copy")) {
+                            check(
+                                    body.getString("file_id").equals("555")
+                                            && body.getString("to_parent_file_id").equals("folder")
+                                            && !body.getBoolean("auto_rename"),
+                                    "Ali copy targets only the selected file");
+                            return new JSONObject().put("file_id", "saved");
+                        }
+                        JSONObject video =
+                                new JSONObject()
+                                        .put(d[3], "555")
+                                        .put(d[4], "中 #1$+测试.mp4")
+                                        .put(d[5], 8000)
+                                        .put("Etag", "etag")
+                                        .put("S3KeyFlag", "123-0");
+                        org.json.JSONArray items =
+                                new org.json.JSONArray()
+                                        .put(video)
+                                        .put(
+                                                new JSONObject()
+                                                        .put(d[3], "888")
+                                                        .put(d[4], "file.pdf")
+                                                        .put(d[5], 500));
+                        JSONObject listing =
+                                new JSONObject()
+                                        .put(d[2], items)
+                                        .put("pass_code_token", "temporary")
+                                        .put("userinfo", new JSONObject().put("user_id", "42"));
+                        return drive.equals("189")
+                                ? new JSONObject().put("fileListAO", listing)
+                                : listing;
+                    };
+            MobileShareReader api = new MobileShareReader(link, auth, fixture);
+            boolean denied = false;
+            try {
+                api.request("https://other.invalid/download", null, false);
+            } catch (IOException blocked) {
+                denied = true;
+            }
+            check(denied, drive + " credentials cannot leave the provider");
+            java.util.List<MobileShareReader.Entry> files = api.videos();
+            check(files.size() == 1, drive + " filter");
+            String selection = api.selection(files.get(0));
+            check(
+                    !selection.contains("#")
+                            && !selection.contains("$")
+                            && !selection.contains("temporary")
+                            && !selection.contains("fake_session"),
+                    drive + " selection has no login tokens");
+            JSONObject spec = MobileShareReader.decode(selection);
+            MobileShareReader.Entry file = api.verify(spec);
+            check(
+                    file != null && fileUrl.equals(api.direct(file, "Bearer ali", "drv")),
+                    drive + " original");
+            mismatch[0] = true;
+            check(api.direct(file, "Bearer ali", "drv").isEmpty(), drive + " substitute rejected");
+            if (drive.equals("ali"))
+                check(
+                        "saved".equals(api.copyAli(file, "Bearer ali", "drv", "folder")),
+                        "Ali saved ID");
+            if (!drive.equals("ali")) checkCopyFlow(drive, link, auth, spec, fixture);
+            check(api.verify(spec.put("id", "444")) == null, drive + " changed id denied");
+            System.out.println("PASS mobile share API fixture " + drive);
+        }
+        check(
+                MobileShareReader.key("https://115.com.fake.example/s/test").isEmpty(),
+                "unsupported origin");
+    }
+
     public static void main(String[] args) throws Exception {
+        testMobileShareReader();
         File workDir =
                 args.length > 0
                         ? new File(args[0])
@@ -987,6 +1291,21 @@ public final class MobileIos077ParityChecks {
     // -------------------------------------------------------------------------
     private static void test2PersonalNetdiskLibraryAndAccountIsolation() throws Exception {
         final AtomicBoolean quarkPage2Expired = new AtomicBoolean(false);
+        final AtomicBoolean allowBaiduWebRefresh = new AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicInteger baiduWebChecks =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger cleanupWrites =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicBoolean replacedFile =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicInteger baiduSaves =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<String> baiduFolder =
+                new java.util.concurrent.atomic.AtomicReference<>("");
+        final java.util.concurrent.atomic.AtomicInteger saves =
+                new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger aliPhase =
+                new java.util.concurrent.atomic.AtomicInteger();
         HttpServer mockCloud = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockCloud.setExecutor(Executors.newCachedThreadPool());
         mockCloud.createContext(
@@ -1000,6 +1319,72 @@ public final class MobileIos077ParityChecks {
                         String cookie = ex.getRequestHeaders().getFirst("Cookie");
                         if (cookie == null) cookie = "";
 
+                        if (path.endsWith("/clouddrive/file")) {
+                            sendJson(ex, 200, "{\"data\":{\"fid\":\"new-folder\"}}");
+                            return;
+                        }
+                        if (path.endsWith("/share/sharepage/save")) {
+                            saves.incrementAndGet();
+                            String body =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            boolean exact =
+                                    body.contains("\"fid_list\":[\"placeholder\"]")
+                                            && body.contains(
+                                                    "\"fid_token_list\":[\"renewed-file\"]")
+                                            && body.contains("\"to_pdir_fid\":\"new-folder\"")
+                                            && body.contains("\"pdir_fid\":\"folder1\"")
+                                            && body.contains("\"stoken\":\"renewed\"");
+                            sendJson(ex, 200, exact ? "{\"data\":{\"task_id\":\"task\"}}" : "{}");
+                            return;
+                        }
+                        if (path.endsWith("/clouddrive/task")) {
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"data\":{\"status\":2,\"save_as\":{\"save_as_top_fids\":[\"saved\"]}}}");
+                            return;
+                        }
+                        if (path.endsWith("/file/delete")) {
+                            String body =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            if (body.contains("\"filelist\":[\"saved\"]"))
+                                cleanupWrites.incrementAndGet();
+                            sendJson(ex, 200, "{\"status\":200,\"code\":0,\"data\":{}}");
+                            return;
+                        }
+                        if (path.endsWith("/file/sort") && query.contains("pdir_fid=new-folder")) {
+                            if (cleanupWrites.get() != 0 || replacedFile.get()) {
+                                sendJson(
+                                        ex,
+                                        200,
+                                        cleanupWrites.get() != 0
+                                                ? "{\"data\":{\"list\":[]}}"
+                                                : "{\"data\":{\"list\":[{\"fid\":\"other\",\"file_name\":\"10.mkv\",\"size\":12345}]}}");
+                                return;
+                            }
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"data\":{\"list\":[{\"fid\":\"saved\",\"file_name\":\"10.mkv\",\"size\":12345}]}}");
+                            return;
+                        }
+                        if (path.endsWith("/share/streaming")) {
+                            boolean ok =
+                                    query.contains("fid=42&")
+                                            && query.contains("shareid=53&")
+                                            && cookie.contains("BDUSS=bd_1234567890abcdef");
+                            sendJson(
+                                    ex,
+                                    200,
+                                    ok
+                                            ? "#EXTM3U\n#EXTINF:10,\nhttps://media.fixture.invalid/segment.ts\n"
+                                            : "{\"errno\":71}");
+                            return;
+                        }
                         // Quark & UC endpoints
                         if (path.contains("/1/clouddrive/file/sort")) {
                             boolean isUc = cookie.contains("uc1");
@@ -1031,13 +1416,29 @@ public final class MobileIos077ParityChecks {
                             sendJson(ex, 200, "{\"data\":{\"stoken\":\"renewed\"}}");
                             return;
                         }
+                        if (path.endsWith("/share/sharepage/video_preview")) {
+                            boolean original =
+                                    query.contains("fr=pc")
+                                            && query.contains("pwd_id=share-pc")
+                                            && query.contains("fid=placeholder")
+                                            && query.contains("fid_token=renewed-file");
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"data\":{\"play_info\":{\"size\":"
+                                            + (original ? 12345 : 4096)
+                                            + ",\"url\":\"http://127.0.0.1:"
+                                            + mockCloud.getAddress().getPort()
+                                            + "/media/example.mkv\"}}}");
+                            return;
+                        }
                         if (path.endsWith("/share/sharepage/detail")) {
                             sendJson(
                                     ex,
                                     200,
                                     query.contains("pdir_fid=folder1")
                                                     && query.contains("stoken=renewed")
-                                            ? "{\"data\":{\"list\":[{\"fid\":\"other\",\"share_fid_token\":\"wrong\"},{\"fid\":\"placeholder\",\"size\":12345,\"share_fid_token\":\"renewed-file\"}]}}"
+                                            ? "{\"data\":{\"list\":[{\"fid\":\"other\",\"share_fid_token\":\"wrong\"},{\"fid\":\"placeholder\",\"file_name\":\"10.mkv\",\"size\":12345,\"share_fid_token\":\"renewed-file\"}]}}"
                                             : "{\"data\":{\"list\":[]}}");
                             return;
                         }
@@ -1054,7 +1455,9 @@ public final class MobileIos077ParityChecks {
                                     sendJson(
                                             ex,
                                             200,
-                                            "{\"data\":[{\"fid\":\"placeholder\",\"size\":12345,\"download_url\":\"https://media.fixture.invalid/renewed.mkv\"}]}");
+                                            "{\"data\":[{\"fid\":\"placeholder\",\"size\":12345,\"download_url\":\"http://127.0.0.1:"
+                                                    + mockCloud.getAddress().getPort()
+                                                    + "/media/renewed.mkv\"}]}");
                                     return;
                                 }
                                 boolean selected =
@@ -1073,19 +1476,70 @@ public final class MobileIos077ParityChecks {
                                         ex,
                                         selected ? 200 : 403,
                                         "{\"code\":0,\"data\":[{\"fid\":\"selected\","
-                                                + "\"size\":12345,\"download_url\":\"http://media.fixture.invalid/example.mkv\"}]}");
+                                                + "\"size\":12345,\"download_url\":\"http://127.0.0.1:"
+                                                + mockCloud.getAddress().getPort()
+                                                + "/media/example.mkv\"}]}");
                                 return;
                             }
+                            boolean uc = cookie.contains("uc1");
+                            if (uc && query.isEmpty()) {
+                                ex.getResponseHeaders().add("Set-Cookie", "__pus=invalid; Path=/");
+                                sendJson(ex, 403, "{\"status\":403}");
+                                return;
+                            }
+                            boolean saved =
+                                    new String(
+                                                    ex.getRequestBody().readAllBytes(),
+                                                    StandardCharsets.UTF_8)
+                                            .contains("\"saved\"");
                             String mediaUrl =
                                     "http://127.0.0.1:"
                                             + mockCloud.getAddress().getPort()
-                                            + "/media/stream.mkv";
+                                            + (uc
+                                                    ? (saved ? "/media/preview" : "/media/original")
+                                                    : "/media/stream.mkv");
                             sendJson(
                                     ex,
                                     200,
-                                    "{\"status\":200,\"data\":[{\"fid\":\"vid_001\",\"download_url\":\""
+                                    "{\"status\":200,\"data\":[{\"fid\":\""
+                                            + (saved ? "saved" : "vid_001")
+                                            + "\",\"download_url\":\""
                                             + mediaUrl
                                             + "\"}]}");
+                            return;
+                        }
+                        if (path.startsWith("/1/clouddrive/file/v2/play")
+                                && cookie.contains("uc1")) {
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"data\":{\"size\":12345,\"meta\":{\"width\":3840,\"height\":1616},"
+                                            + "\"video_list\":[{\"resolution\":\"low\",\"video_info\":"
+                                            + "{\"width\":480,\"height\":202,\"url\":\"https://media.fixture.invalid/480\"}},"
+                                            + "{\"resolution\":\"super\"}]}}");
+                            return;
+                        }
+                        if (path.equals("/media/renewed.mkv")
+                                || path.equals("/media/example.mkv")) {
+                            ex.getResponseHeaders().set("Content-Range", "bytes 0-255/12345");
+                            ex.sendResponseHeaders(206, 256);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(new byte[256]);
+                            }
+                            return;
+                        }
+                        if (path.equals("/media/preview") || path.equals("/media/original")) {
+                            ex.getResponseHeaders()
+                                    .set(
+                                            "Content-Range",
+                                            "bytes 0-255/"
+                                                    + (path.equals("/media/preview")
+                                                            ? 4096
+                                                            : 104857600));
+                            ex.sendResponseHeaders(206, 256);
+                            try (OutputStream os = ex.getResponseBody()) {
+                                os.write(new byte[256]);
+                            }
                             return;
                         }
                         if (path.contains("/media/stream.mkv")) {
@@ -1104,6 +1558,96 @@ public final class MobileIos077ParityChecks {
                             return;
                         }
                         // Baidu endpoints
+                        if (path.endsWith("/membership/user/info")) {
+                            sendJson(ex, 200, "{\"errno\":0,\"uk\":888123}");
+                            return;
+                        }
+                        if (path.endsWith("/share/list")) {
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"errno\":0,\"list\":[{\"fs_id\":42,\"server_filename\":\"01.mp4\",\"size\":4096,\"isdir\":0}]}");
+                            return;
+                        }
+                        if (path.endsWith("/disk/home") || path.endsWith("/disk/main")) {
+                            if (path.endsWith("/disk/home")) {
+                                ex.getResponseHeaders().add("Location", "/disk/main?step=2");
+                                sendJson(ex, 302, "{}");
+                                return;
+                            }
+                            if ("step=2".equals(query) && allowBaiduWebRefresh.get())
+                                ex.getResponseHeaders().add("Set-Cookie", "mockWeb=ready; Path=/");
+                            sendJson(ex, 200, "{}");
+                            return;
+                        }
+                        if (path.endsWith("/api/gettemplatevariable")) {
+                            baiduWebChecks.incrementAndGet();
+                            sendJson(
+                                    ex,
+                                    200,
+                                    cookie.contains("mockWeb=ready")
+                                            ? "{\"result\":{\"bdstoken\":\"fixture\"}}"
+                                            : "{\"errno\":-6}");
+                            return;
+                        }
+                        if (path.endsWith("/api/create")) {
+                            String body =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            String folder =
+                                    java.net.URLDecoder.decode(
+                                            body.substring(5).split("&")[0], "UTF-8");
+                            baiduFolder.set(folder);
+                            sendJson(ex, 200, "{\"errno\":0,\"path\":\"" + folder + "\"}");
+                            return;
+                        }
+                        if (path.endsWith("/share/transfer")) {
+                            String body =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            if (cookie.contains("mockWeb=ready")
+                                    && body.contains("fsidlist=%5B42%5D")
+                                    && query.contains("ondup=newcopy")
+                                    && query.contains("shareid=53&from=23")
+                                    && query.contains("bdstoken=fixture"))
+                                baiduSaves.incrementAndGet();
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"errno\":0,\"extra\":{\"list\":[{\"from_fs_id\":42,\"to_fs_id\":555,\"to\":\""
+                                            + baiduFolder.get()
+                                            + "/01.mp4\"}]}}");
+                            return;
+                        }
+                        if (path.endsWith("/api/filemanager")) {
+                            String body =
+                                    java.net.URLDecoder.decode(
+                                            new String(
+                                                    ex.getRequestBody().readAllBytes(),
+                                                    StandardCharsets.UTF_8),
+                                            "UTF-8");
+                            if (body.equals("filelist=[\"" + baiduFolder.get() + "/01.mp4\"]")
+                                    && query.contains("opera=delete")
+                                    && cookie.contains("mockWeb=ready"))
+                                cleanupWrites.incrementAndGet();
+                            sendJson(ex, 200, "{\"errno\":0}");
+                            return;
+                        }
+                        if (path.endsWith("/api/list") && query.contains("MarcoMovie-")) {
+                            if (cleanupWrites.get() == 2) {
+                                sendJson(ex, 200, "{\"errno\":0,\"list\":[]}");
+                                return;
+                            }
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"errno\":0,\"list\":[{\"fs_id\":555,\"server_filename\":\"01.mp4\",\"path\":\""
+                                            + baiduFolder.get()
+                                            + "/01.mp4\",\"size\":4096,\"isdir\":0}]}");
+                            return;
+                        }
                         if (path.contains("/rest/2.0/xpan/nas")) {
                             sendJson(
                                     ex,
@@ -1134,7 +1678,70 @@ public final class MobileIos077ParityChecks {
                                     "{\"access_token\":\"ali_at_01\",\"refresh_token\":\"ali_rt_rotated_9999999999\",\"default_drive_id\":\"drv_1\",\"user_id\":\"ali_uid_99\",\"expires_in\":7200}");
                             return;
                         }
+                        if (path.endsWith("/share_link/get_share_token")) {
+                            sendJson(ex, 200, "{\"share_token\":\"share_fixture\"}");
+                            return;
+                        }
+                        if (path.endsWith("/file/createWithFolders")) {
+                            String b =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            check(
+                                    b.contains("MarcoMovie-")
+                                            && b.contains("refuse")
+                                            && aliPhase.compareAndSet(0, 1),
+                                    "Ali unique folder");
+                            sendJson(ex, 201, "{\"file_id\":\"ali-folder\"}");
+                            return;
+                        }
+                        if (path.endsWith("/v2/file/copy")) {
+                            String b =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            check(
+                                    b.contains("ali-folder")
+                                            && b.contains("shared-id")
+                                            && !b.contains("ali_f1")
+                                            && aliPhase.compareAndSet(1, 2),
+                                    "Ali copy exact file");
+                            sendJson(
+                                    ex,
+                                    200,
+                                    "{\"file_id\":\"ali_f1\",\"parent_file_id\":\"ali-folder\"}");
+                            return;
+                        }
+                        if (path.endsWith("/recyclebin/trash")) {
+                            String b =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            check(
+                                    b.contains("ali_f1")
+                                            && !b.contains("shared-id")
+                                            && !b.contains("ali-folder")
+                                            && aliPhase.compareAndSet(2, 3),
+                                    "Ali trash only the copy");
+                            sendJson(ex, 200, "{}");
+                            return;
+                        }
                         if (path.contains("/adrive/v3/file/list")) {
+                            String b =
+                                    new String(
+                                            ex.getRequestBody().readAllBytes(),
+                                            StandardCharsets.UTF_8);
+                            if (b.contains("share_id")) {
+                                sendJson(
+                                        ex,
+                                        200,
+                                        "{\"items\":[{\"file_id\":\"shared-id\",\"name\":\"动漫.mkv\",\"type\":\"file\",\"size\":8192}]}");
+                                return;
+                            }
+                            if (b.contains("ali-folder") && aliPhase.get() != 2) {
+                                sendJson(ex, 200, "{\"items\":[],\"next_marker\":\"\"}");
+                                return;
+                            }
                             sendJson(
                                     ex,
                                     200,
@@ -1170,6 +1777,7 @@ public final class MobileIos077ParityChecks {
             ep.baiduPcsBase = base;
             ep.aliAuthBase = base;
             ep.aliApiBase = base;
+            ep.aliShareBase = base;
             ep.aliPdsBase = base;
             ep.aliReferer = base + "/";
 
@@ -1258,7 +1866,10 @@ public final class MobileIos077ParityChecks {
             PersonalNetdiskLibrary.FolderPage ucSub =
                     lib.listFolder(NetdiskStore.DRIVE_UC, "dir_movies", 1, "");
             check(ucSub.items.size() == 1, "UC subfolder list");
-            check(!lib.resolveFile(ucSub.items.get(0)).playUrl.isEmpty(), "UC resolveFile");
+            PersonalNetdiskLibrary.ResolvedMedia ucOriginal = lib.resolveFile(ucSub.items.get(0));
+            check(
+                    !ucOriginal.playUrl.isEmpty() && "原画".equals(ucOriginal.variants.get(0).name),
+                    "UC prefers an original when the CDN byte count matches the selected file");
             JSONObject selected =
                     new JSONObject()
                             .put("fid", "selected")
@@ -1267,20 +1878,6 @@ public final class MobileIos077ParityChecks {
                             .put("share_fid_token", "file-token")
                             .put("size", 12345);
             Cms.Line ucAlternate = mkLineWithUrl("优汐智1", selected.toString());
-            Cms.Site shareSite = new Cms.Site();
-            shareSite.api = "csp_WoGGGuard";
-            check(
-                    "https://drive.uc.cn/s/share-1"
-                            .equals(
-                                    PlaybackController.ucSharePage(
-                                            shareSite, ucAlternate, ucAlternate.episodes.get(0))),
-                    "Official UC share handoff contains only the share identifier");
-            Cms.Line invalidShare = mkLineWithUrl("优汐智1", "{\"sId\":\"share-1?key=secret\"}");
-            check(
-                    PlaybackController.ucSharePage(
-                                    shareSite, invalidShare, invalidShare.episodes.get(0))
-                            .isEmpty(),
-                    "Malformed share identifiers cannot add credentials or change the official destination");
             check(
                     PlaybackController.matchUcShareFile(ucAlternate, selected)
                                     == ucAlternate.episodes.get(0)
@@ -1308,14 +1905,22 @@ public final class MobileIos077ParityChecks {
                     shareLease != null && shareLease.isAuthorized(),
                     "UC selected share opens a scoped media lease");
             check(
-                    shareLease.upstreamUrl.equals("https://media.fixture.invalid/example.mkv"),
+                    shareLease.upstreamUrl.endsWith("/media/example.mkv")
+                            && "https://media.fixture.invalid/example.mkv"
+                                    .equals(
+                                            PersonalNetdiskLibrary.ucOriginalAddress(
+                                                    "http://media.fixture.invalid/example.mkv",
+                                                    false))
+                            && PersonalNetdiskLibrary.ucOriginalAddress(
+                                            "http://user@media.fixture.invalid/example.mkv", false)
+                                    .isEmpty(),
                     "UC media returned over HTTP is requested over TLS");
             allowed.set(false);
             check(
                     !shareLease.isAuthorized()
                             && lib.openUcShare(selected, grant, allowed::get) == null,
                     "UC share closes when the source grant is revoked");
-            CloudMediaProxy.shared().releaseLease(shareLease);
+            proxy.releaseLease(shareLease);
             check(
                     lib.openUcShare(selected.put("fid", "other"), grant, () -> true) == null
                             && lib.openUcShare(
@@ -1341,7 +1946,152 @@ public final class MobileIos077ParityChecks {
             check(
                     renewed != null && renewed.upstreamUrl.endsWith("/renewed.mkv"),
                     "UC retries placeholder with current share and exact file credentials in the selected folder");
-            CloudMediaProxy.shared().releaseLease(renewed);
+            proxy.releaseLease(renewed);
+            JSONObject pcShare = new JSONObject(selected.toString()).put("sId", "share-pc");
+            CloudMediaProxy.Lease pcOriginal = lib.openUcShare(pcShare, grant, () -> true);
+            check(
+                    pcOriginal != null
+                            && pcOriginal.upstreamUrl.endsWith("/media/example.mkv")
+                            && saves.get() == 0,
+                    "UC may supply a verified complete PC share after a mobile preview");
+            proxy.releaseLease(pcOriginal);
+            java.util.List<PersonalNetdiskLibrary.PlayVariant> encodes =
+                    new java.util.ArrayList<>();
+            org.json.JSONArray streams = new org.json.JSONArray();
+            for (int width : new int[] {480, 3840, 1920, 1280, 1920}) {
+                streams.put(
+                        new JSONObject()
+                                .put("resolution", "normal")
+                                .put("available", width != 3840)
+                                .put(
+                                        "video_info",
+                                        new JSONObject()
+                                                .put("width", width)
+                                                .put("height", width * 202 / 480)
+                                                .put("url", "https://example.test/" + width)));
+            }
+            streams.put(
+                    new JSONObject()
+                            .put("resolution", "4k")
+                            .put("available", true)
+                            .put("accessable", false)
+                            .put(
+                                    "video_info",
+                                    new JSONObject()
+                                            .put("width", 3840)
+                                            .put("height", 2160)
+                                            .put("url", "https://example.test/denied")));
+            PersonalNetdiskLibrary.appendTranscodes(
+                    encodes, streams, java.util.Collections.emptyMap(), true);
+            check(
+                    encodes.size() == 3
+                            && encodes.get(0).url.endsWith("/1920")
+                            && encodes.get(2).url.endsWith("/480"),
+                    "UC picks best available transcode, not first");
+            JSONObject qualityMenu = new JSONObject();
+            new PersonalNetdiskLibrary.ResolvedMedia(
+                            "uc",
+                            "test",
+                            "10.mkv",
+                            encodes.get(0).url,
+                            java.util.Collections.emptyMap(),
+                            encodes,
+                            null)
+                    .attachQualities(qualityMenu);
+            check(
+                    qualityMenu.getJSONArray("qualities").length() == 3
+                            && qualityMenu.getInt("_qualityIdx") == 0,
+                    "UC exposes sorted backup qualities for the player");
+            check(
+                    PersonalNetdiskLibrary.ucPlaceholder(
+                                    new JSONObject().put("md5", "ffc6341c056de41cf4ab95343d9c22fe"))
+                            && !PersonalNetdiskLibrary.ucPlaceholder(new JSONObject()),
+                    "UC substitute clip never becomes a personal video");
+            check(
+                    !lib.hasUcDestination(selected, 12345)
+                            && lib.openUcDestination(
+                                            selected, "10.mkv", 12345, grant, () -> true, false)
+                                    == null,
+                    "Read-only lookup cannot start a transfer");
+            check(
+                    saves.get() == 0
+                            && lib.openUcDestination(
+                                            selected, "11.mkv", 12345, grant, () -> true, true)
+                                    == null
+                            && lib.openUcDestination(
+                                            selected, "10.mkv", 12345, grant, () -> false, true)
+                                    == null
+                            && lib.openUcDestination(
+                                            selected, "10.mkv", 12346, grant, () -> true, true)
+                                    == null
+                            && saves.get() == 0,
+                    "UC direct access, mismatches and revoked grants never submit a transfer");
+            PersonalNetdiskLibrary.ResolvedMedia savedUc =
+                    lib.openUcDestination(selected, "10.mkv", 12345, grant, () -> true, true);
+            check(
+                    savedUc != null && "480×202".equals(savedUc.variants.get(0).name),
+                    "A UC preview with wrong length and optional 403 keep the authorized stream, never original or expired");
+            JSONObject ucQuality = new JSONObject();
+            savedUc.attachQualities(ucQuality);
+            check(
+                    "3840×1616".equals(ucQuality.optString("_ucSourceDimensions"))
+                            && "480×202".equals(ucQuality.optString("_ucLimited"))
+                            && PersonalNetdiskLibrary.ucSourceDimensions(
+                                            new JSONObject()
+                                                    .put("size", 12345)
+                                                    .put(
+                                                            "meta",
+                                                            new JSONObject()
+                                                                    .put("width", 3840)
+                                                                    .put("height", 1616)
+                                                                    .put("size", 4096)),
+                                            12345)
+                                    .isEmpty(),
+                    "UC source and rendition dimensions stay separate and mismatched source sizes are ignored");
+            check(
+                    savedUc != null
+                            && savedUc.newTransfer != null
+                            && lib.openUcDestination(
+                                                    selected,
+                                                    "10.mkv",
+                                                    12345,
+                                                    grant,
+                                                    () -> true,
+                                                    true)
+                                            .newTransfer
+                                    == null
+                            && lib.hasUcDestination(selected, 12345)
+                            && lib.openUcDestination(
+                                            selected, "10.mkv", 12345, grant, () -> true, false)
+                                    != null
+                            && saves.get() == 1,
+                    "UC approved exact file transfer is reused on retry");
+            check(
+                    !PersonalNetdiskLibrary.finishedTransfer(0, 0)
+                            && !PersonalNetdiskLibrary.finishedTransfer(20_000, 180_000)
+                            && PersonalNetdiskLibrary.finishedTransfer(179_900, 180_000),
+                    "Unknown duration and premature EOF cannot trigger cleanup");
+            String ownerBefore = store.getString("netdisk_owner_id_uc", "");
+            store.putString("netdisk_owner_id_uc", "uc:uid:different-account");
+            check(
+                    !lib.cleanupTransfer(savedUc.newTransfer, () -> true)
+                            && cleanupWrites.get() == 0,
+                    "Switching accounts disarms the pending transfer cleanup");
+            store.putString("netdisk_owner_id_uc", ownerBefore);
+            replacedFile.set(true);
+            check(
+                    !lib.cleanupTransfer(savedUc.newTransfer, () -> true)
+                            && cleanupWrites.get() == 0,
+                    "Different id with the same filename and size is preserved");
+            replacedFile.set(false);
+            check(
+                    !lib.cleanupTransfer(savedUc.newTransfer, () -> false)
+                            && cleanupWrites.get() == 0
+                            && lib.cleanupTransfer(savedUc.newTransfer, () -> true)
+                            && !lib.cleanupTransfer(savedUc.newTransfer, () -> true)
+                            && cleanupWrites.get() == 1
+                            && !lib.hasUcDestination(selected, 12345),
+                    "UC cleanup is revocable, exact and idempotent");
 
             NetdiskStore.setCredential(
                     store,
@@ -1351,6 +2101,141 @@ public final class MobileIos077ParityChecks {
             PersonalNetdiskLibrary.FolderPage bdPage =
                     lib.listFolder(NetdiskStore.DRIVE_BAIDU, "/", 1, "");
             check(bdPage.items.size() == 1, "Baidu root list");
+            JSONObject shared =
+                    new JSONObject().put("fs_id", "42").put("uk", "23").put("shareid", "53");
+            String baidu = NetdiskStore.getCredential(store, "baidu");
+            NetdiskStore.MemoryStore changes = new NetdiskStore.MemoryStore();
+            NetdiskStore.setCredential(changes, "baidu", baidu, "baidu:uk:888123");
+            CloudMediaProxy.AccessGuard sameGrant =
+                    NetdiskStore.credentialGuard(changes, "baidu", baidu);
+            check(
+                    sameGrant.isCurrent()
+                            && !NetdiskStore.credentialGuard(changes, "baidu", "wrong").isCurrent(),
+                    "Only the verified Baidu credential can start a stream");
+            NetdiskStore.setCredential(
+                    changes, "baidu", "BDUSS=other_1234567890abcdef", "baidu:uk:888123");
+            check(!sameGrant.isCurrent(), "Baidu cookie rotation revokes active read access");
+            CloudMediaProxy.Lease stream = lib.openBaiduShare(shared, baidu, allowed::get);
+            check(stream == null, "Baidu revoked access blocks a new share stream");
+            allowed.set(true);
+            stream = lib.openBaiduShare(shared, baidu, allowed::get);
+            check(
+                    stream != null
+                            && stream.isAuthorized()
+                            && lib.openBaiduShare(shared.put("fs_id", "43"), baidu, allowed::get)
+                                    == null
+                            && lib.openBaiduShare(
+                                            shared.put("fs_id", "42&invalid"), baidu, allowed::get)
+                                    == null,
+                    "Baidu accepts only a playlist for a selected numeric file, not HTTP 200 JSON");
+            allowed.set(false);
+            check(!stream.isAuthorized(), "Baidu share lease follows consent changes");
+            CloudMediaProxy.shared().releaseLease(stream);
+            shared.put("fs_id", "42").put("path", "/folder/01.mp4");
+            check(
+                    lib.openBaiduDestination(shared, "01.mp4", 4096, baidu, allowed::get, true)
+                                    == null
+                            && lib.openBaiduDestination(
+                                            shared, "01.mp4", 4096, baidu, () -> true, false)
+                                    == null
+                            && lib.openBaiduDestination(
+                                            shared, "02.mp4", 4096, baidu, () -> true, true)
+                                    == null
+                            && lib.openBaiduDestination(
+                                            shared, "01.mp4", 9999, baidu, () -> true, true)
+                                    == null
+                            && baiduFolder.get().isEmpty()
+                            && baiduSaves.get() == 0,
+                    "Baidu revoked, read-only and mismatched selections cannot create or save");
+            check(
+                    !lib.canTransferBaiduShare(shared, 4096, baidu, () -> false)
+                            && baiduWebChecks.get() == 0
+                            && !lib.canTransferBaiduShare(shared, 4096, baidu, () -> true)
+                            && baiduWebChecks.get() == 2
+                            && baiduFolder.get().isEmpty()
+                            && baiduSaves.get() == 0,
+                    "No transfer prompt with a denied grant or a rejected Baidu web session");
+            baiduWebChecks.set(0);
+            String origin = "https://disk.example.invalid";
+            String home = origin + "/disk/home";
+            check(
+                    PersonalNetdiskLibrary.baiduDiskRedirect(origin, home, "/disk/main?step=2")
+                            .equals(origin + "/disk/main?step=2"),
+                    "Same disk login redirect");
+            for (String denied :
+                    new String[] {
+                        "//other.invalid/disk/main",
+                        "http://disk.example.invalid/disk/main",
+                        "https://disk.example.invalid:8443/disk/main",
+                        "/share/transfer",
+                        "/disk/../api/create",
+                        new java.net.URI(
+                                        "https",
+                                        "fixture",
+                                        "disk.example.invalid",
+                                        -1,
+                                        "/disk/main",
+                                        null,
+                                        null)
+                                .toString(),
+                        "//disk.example.invalid.invalid/disk/home"
+                    }) {
+                check(
+                        PersonalNetdiskLibrary.baiduDiskRedirect(origin, home, denied).isEmpty(),
+                        "No credentials forwarded outside the approved disk pages");
+            }
+            boolean needsWebLogin = false;
+            try {
+                lib.openBaiduDestination(shared, "01.mp4", 4096, baidu, () -> true, true);
+            } catch (PersonalNetdiskLibrary.PersonalCloudException expired) {
+                needsWebLogin = expired.requiresReauth;
+            }
+            check(
+                    needsWebLogin
+                            && baiduWebChecks.get() == 2
+                            && baiduFolder.get().isEmpty()
+                            && baiduSaves.get() == 0
+                            && !lib.hasBaiduDestination(shared, 4096),
+                    "Baidu valid membership with an expired web session retries once and never writes");
+            allowBaiduWebRefresh.set(true);
+            PersonalNetdiskLibrary.ResolvedMedia savedBd =
+                    lib.openBaiduDestination(shared, "01.mp4", 4096, baidu, () -> true, true);
+            check(
+                    savedBd != null
+                            && savedBd.newTransfer != null
+                            && lib.hasBaiduDestination(shared, 4096)
+                            && lib.canTransferBaiduShare(shared, 4096, baidu, () -> true)
+                            && lib.openBaiduDestination(
+                                            shared, "01.mp4", 4096, baidu, () -> true, false)
+                                    != null
+                            && baiduWebChecks.get() == 4
+                            && baiduSaves.get() == 1
+                            && baidu.equals(NetdiskStore.getCredential(store, "baidu")),
+                    "Baidu web refresh stays in memory, exact file saved once and reused");
+            check(
+                    lib.openBaiduDestination(shared, "01.mp4", 4096, baidu, () -> true, false)
+                                            .newTransfer
+                                    == null
+                            && !lib.cleanupTransfer(savedBd.newTransfer, () -> false)
+                            && cleanupWrites.get() == 1
+                            && lib.cleanupTransfer(savedBd.newTransfer, () -> true)
+                            && cleanupWrites.get() == 2
+                            && !lib.hasBaiduDestination(shared, 4096),
+                    "Baidu removes only the returned exact file, never its folder or a previous save");
+            String api = "https://passport.baidu.com/v3/login/api/auth/?tpl=netdisk";
+            check(
+                    api.equals(
+                                    PersonalNetdiskLibrary.baiduPassportRedirect(
+                                            "https://pan.baidu.com", api))
+                            && PersonalNetdiskLibrary.baiduPassportRedirect(origin, api).isEmpty()
+                            && PersonalNetdiskLibrary.baiduPassportRedirect(
+                                            "https://pan.baidu.com",
+                                            api.replace(".com/", ".com.other/"))
+                                    .isEmpty()
+                            && PersonalNetdiskLibrary.baiduPassportRedirect(
+                                            "https://pan.baidu.com", api.replace("auth/", "other/"))
+                                    .isEmpty(),
+                    "Baidu only trusts the first-party login return");
             check(!lib.resolveFile(bdPage.items.get(0)).playUrl.isEmpty(), "Baidu resolveFile");
 
             NetdiskStore.setCredential(
@@ -1366,6 +2251,53 @@ public final class MobileIos077ParityChecks {
                                                     store, NetdiskStore.DRIVE_ALI))),
                     "Ali rotated refresh_token persisted automatically");
             check(!lib.resolveFile(aliPage.items.get(0)).playUrl.isEmpty(), "Ali resolveFile");
+            lib.prepareAliShare();
+            JSONObject fileSpec =
+                    new JSONObject()
+                            .put("share", "https://www.alipan.com/s/example")
+                            .put("id", "shared-id")
+                            .put("parent", "root")
+                            .put("name", "动漫.mkv")
+                            .put("size", 8192);
+            String currentGrant = NetdiskStore.getCredential(store, "ali");
+            check(
+                    lib.openAliDestination(
+                                            fileSpec,
+                                            "动漫.mkv",
+                                            8192,
+                                            currentGrant,
+                                            () -> true,
+                                            false)
+                                    == null
+                            && aliPhase.get() == 0,
+                    "Ali no unapproved writes");
+            PersonalNetdiskLibrary.ResolvedMedia copied =
+                    lib.openAliDestination(
+                            fileSpec, "动漫.mkv", 8192, currentGrant, () -> true, true);
+            check(
+                    copied != null && copied.newTransfer != null && aliPhase.get() == 2,
+                    "Ali copy receipt");
+            check(
+                    lib.openAliDestination(
+                                            fileSpec,
+                                            "动漫.mkv",
+                                            8192,
+                                            currentGrant,
+                                            () -> true,
+                                            false)
+                                    .newTransfer
+                            == null,
+                    "Ali reused files are not temporary");
+            check(
+                    !lib.cleanupTransfer(copied.newTransfer, () -> false) && aliPhase.get() == 2,
+                    "Ali revoked cleanup denied");
+            check(
+                    lib.cleanupTransfer(copied.newTransfer, () -> true)
+                            && aliPhase.get() == 3
+                            && !lib.hasAliDestination(fileSpec)
+                            && !lib.cleanupTransfer(copied.newTransfer, () -> true),
+                    "Ali confirmed and one-shot cleanup");
+            System.out.println("PASS Ali simulated transfer, reuse and cleanup");
         } finally {
             mockCloud.stop(0);
         }

@@ -740,7 +740,96 @@ public enum CanonicalTitleCleaner {
             )
         }
 
+        // 3. Fallback: glued trailing release year (`戴帽子的猫2026`, `爱的部2026`, `戴帽子的猫2026 4K`,
+        //    `庆余年2024 第2季`) — strictly guarded so real numeric/year/sci-fi/temporal titles
+        //    (`2012`, `1917`, `2001太空漫游`, `回到2026年`, `请回答1988`, `重返1988`, `银翼杀手2049`, `海上钢琴师1900`)
+        //    are NEVER altered.
+        if let glued = extractGluedTrailingReleaseYear(from: text) {
+            return glued
+        }
+
         return YearAnchorOutcome(title: text, extractedYear: nil, preservedSeasonOrPart: nil)
+    }
+
+    // Glued release year immediately after CJK/Latin title characters (at end of string or before delimiter/noise tail).
+    private static let gluedTrailingYearRe = try! NSRegularExpression(
+        pattern: #"^(.+?)(19[8-9]\d|20[0-2]\d)(?:($)|([\s·\-—–:：/|]+.*)$)"#,
+        options: []
+    )
+    private static let gluedProtectedLandmarkYears: Set<String> = [
+        "1900", "1917", "1984", "1988", "1997", "1999", "2001", "2012",
+    ]
+    private static let gluedProtectedPrefixEndings: [String] = [
+        "请回答", "回到", "重返", "穿越", "逃离", "再见", "你好", "相约", "约会",
+        "跨越", "梦回", "逆转", "漫游", "决战", "大战", "纪元", "元年", "编年",
+        "档案", "密码", "行动", "战争", "风云", "春晚", "跨年", "大话",
+        "之", "的", "在", "于", "到", "从", "向",
+    ]
+
+    private static func extractGluedTrailingReleaseYear(from text: String) -> YearAnchorOutcome? {
+        guard let m = firstMatch(gluedTrailingYearRe, in: text),
+              let rawPrefixSlice = captureGroup(m, 1, in: text),
+              let yearStr = captureGroup(m, 2, in: text)
+        else {
+            return nil
+        }
+
+        // Prefix must end directly with a CJK or Latin letter (not a digit or punctuation — separated years are Stage 2).
+        guard let lastChar = rawPrefixSlice.last,
+              let lastScalar = lastChar.unicodeScalars.first
+        else {
+            return nil
+        }
+        let isCjk = (0x4E00...0x9FFF).contains(lastScalar.value)
+            || (0x3400...0x4DBF).contains(lastScalar.value)
+        let isLatinLetter = CharacterSet.letters.contains(lastScalar) && !CharacterSet.decimalDigits.contains(lastScalar)
+        guard isCjk || isLatinLetter else { return nil }
+
+        let cleanPrefix = unwrapSingleOuterTitleBracketsIfWhole(
+            rawPrefixSlice.trimmingCharacters(in: danglingSeparatorChars)
+        )
+        // Require at least 2 real characters before the glued year (protects `X2026`, `A2024`, etc.).
+        guard cleanPrefix.count >= 2 else { return nil }
+
+        let tail = (captureGroup(m, 4, in: text) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Never strip landmark/classic title years when there is no trailing release noise (e.g. `请回答1988`, `一九八四`).
+        if tail.isEmpty && gluedProtectedLandmarkYears.contains(yearStr) {
+            return nil
+        }
+
+        // Protect temporal/historical/preposition title constructions like `回到2026`, `重返1998`, `请回答1988`.
+        for protectedEnding in gluedProtectedPrefixEndings {
+            if cleanPrefix.hasSuffix(protectedEnding) {
+                return nil
+            }
+        }
+
+        // If a tail exists after the glued year, only accept when it looks like release noise/season/genre,
+        // NOT prose continuation (e.g. `2026 的夏天`).
+        if !tail.isEmpty {
+            let startsWithContinuation = tail.first.map { cnGrammaticalContinuations.contains($0) } ?? false
+            let tailHasSignal = matches(progressTokenRe, in: tail)
+                || matches(qualityAndSourceTokenRe, in: tail)
+                || matches(anyGenreTokenRe, in: tail)
+                || extractExplicitSeasonOrPart(from: tail) != nil
+            if startsWithContinuation && !tailHasSignal {
+                return nil
+            }
+        }
+
+        let seasonInTail = extractExplicitSeasonOrPart(from: tail)
+        let combinedTitle: String
+        if let season = seasonInTail, !containsSeasonOrPart(cleanPrefix, token: season) {
+            combinedTitle = "\(cleanPrefix) \(season)"
+        } else {
+            combinedTitle = cleanPrefix
+        }
+        return YearAnchorOutcome(
+            title: combinedTitle,
+            extractedYear: yearStr,
+            preservedSeasonOrPart: seasonInTail
+        )
     }
 
     // MARK: - Unbracketed Noise, Progress & Trailing Genre Stripping

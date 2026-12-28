@@ -123,8 +123,7 @@ final class TvDualStackHttp {
                     throw new UnknownHostException("hostname == null");
                 }
                 Dns delegate = systemLookupDelegate;
-                List<InetAddress> raw =
-                        (delegate != null ? delegate : Dns.SYSTEM).lookup(hostname);
+                List<InetAddress> raw = (delegate != null ? delegate : Dns.SYSTEM).lookup(hostname);
                 return Cms.orderDualStackAddresses(raw);
             };
 
@@ -281,8 +280,7 @@ final class TvDualStackHttp {
         ScopedHostDns(String targetHost, List<InetAddress> scopedAddresses, Dns fallback) {
             this.targetHostLower =
                     targetHost == null ? "" : targetHost.trim().toLowerCase(Locale.ROOT);
-            this.scopedAddresses =
-                    Collections.unmodifiableList(new ArrayList<>(scopedAddresses));
+            this.scopedAddresses = Collections.unmodifiableList(new ArrayList<>(scopedAddresses));
             List<String> keys = new ArrayList<>(this.scopedAddresses.size());
             for (InetAddress addr : this.scopedAddresses) {
                 if (addr != null) keys.add(addr.getHostAddress());
@@ -456,9 +454,7 @@ final class TvDualStackHttp {
             boolean hasPinned = pinnedAddrs != null && !pinnedAddrs.isEmpty();
             OkHttpClient baseClient =
                     hasPinned
-                            ? (useDohPool
-                                    ? SharedClients.DOH_CLIENT
-                                    : SharedClients.PINNED_CLIENT)
+                            ? (useDohPool ? SharedClients.DOH_CLIENT : SharedClients.PINNED_CLIENT)
                             : SharedClients.SYSTEM_CLIENT;
 
             OkHttpClient.Builder cb =
@@ -474,9 +470,7 @@ final class TvDualStackHttp {
                     .writeTimeout(effRead, TimeUnit.MILLISECONDS);
 
             if (hasPinned) {
-                cb.dns(
-                        new ScopedHostDns(
-                                url.getHost(), pinnedAddrs, DUAL_STACK_SYSTEM_DNS));
+                cb.dns(new ScopedHostDns(url.getHost(), pinnedAddrs, DUAL_STACK_SYSTEM_DNS));
                 // Avoid double-connecting a single pinned endpoint on error, while allowing
                 // automatic failover across multiple resolved addresses (e.g. IPv4 -> IPv6).
                 cb.retryOnConnectionFailure(pinnedAddrs.size() > 1);

@@ -80,7 +80,17 @@ def build_curated_retry_harness(home_src: str) -> str:
         "HomeScreen settleNavigation Priority 1 must check posterNeedsFocusedLoad(focusedPoster)"
     )
     settle_slice = home_src[home_src.index(settle_head) :]
-    settle_block = settle_slice[: settle_slice.index("\n                        }") + 26]
+    brace_start = settle_slice.index("{")
+    depth = 1
+    pos = brace_start + 1
+    while depth > 0 and pos < len(settle_slice):
+        ch = settle_slice[pos]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        pos += 1
+    settle_block = settle_slice[:pos]
 
     ambient_slice = home_src[home_src.index("final class AmbientPoster extends") :]
     ambient_methods = "\n".join(

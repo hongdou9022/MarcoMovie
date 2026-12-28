@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 /**
@@ -89,6 +90,13 @@ final class CrossSourceHistoryMerger {
         }
     }
 
+    private static final Pattern P_EDITION_BRACKET =
+            Pattern.compile(
+                    "(?:\\s*[（(【\\[]\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版?|加长版|导演剪辑版|导剪版|修复版|精编版|纯享版|贺岁版|典藏版|蓝光原盘|原盘|高码率?|杜比视界|臻彩)\\s*[）)】\\]])");
+    private static final Pattern P_EDITION_TAIL =
+            Pattern.compile(
+                    "(?:\\s+(?:沪语版|粤语版|国语版|原声版|台配版|日配版|未删减版?|加长版|导演剪辑版|导剪版|修复版|精编版|纯享版|蓝光原盘|原盘|高码率?|全\\d+集|更新至\\d+集?))+$");
+
     private CrossSourceHistoryMerger() {}
 
     static boolean isEnabled(MainActivity a) {
@@ -162,16 +170,13 @@ final class CrossSourceHistoryMerger {
         String cleanYear = WatchHistory.sanitizeMediaYear(rawYear);
 
         String cleanedTitle =
-                HistoryResumeMatcher.cleanSearchTitle(EpisodeNameCleaner.cleanSearchTitle(rawTitle));
+                HistoryResumeMatcher.cleanSearchTitle(
+                        EpisodeNameCleaner.cleanSearchTitle(rawTitle));
         // Strip trailing bracketed/inline edition modifiers (e.g. 国语版/未删减/蓝光) before season parse.
         String editionCleaned =
-                cleanedTitle
-                        .replaceAll(
-                                "(?:\\s*[（(【\\[]\\s*(?:沪语版|粤语版|国语版|原声版|台配版|日配版|剧版|电视剧版|动画版|真人版|未删减版?|加长版|导演剪辑版|导剪版|修复版|精编版|纯享版|贺岁版|典藏版|蓝光原盘|原盘|高码率?|杜比视界|臻彩)\\s*[）)】\\]])",
-                                "")
-                        .replaceAll(
-                                "(?:\\s+(?:沪语版|粤语版|国语版|原声版|台配版|日配版|未删减版?|加长版|导演剪辑版|导剪版|修复版|精编版|纯享版|蓝光原盘|原盘|高码率?|全\\d+集|更新至\\d+集?))+$",
-                                "")
+                P_EDITION_TAIL
+                        .matcher(P_EDITION_BRACKET.matcher(cleanedTitle).replaceAll(""))
+                        .replaceAll("")
                         .trim();
         if (editionCleaned.isEmpty()) editionCleaned = cleanedTitle;
 
@@ -201,7 +206,9 @@ final class CrossSourceHistoryMerger {
         }
         String normBase = SeasonParser.normalizeBaseKey(baseTitle);
         boolean eligible =
-                !cleanTmdb.isEmpty() || !cleanDouban.isEmpty() || hasSufficientTitleLength(normBase);
+                !cleanTmdb.isEmpty()
+                        || !cleanDouban.isEmpty()
+                        || hasSufficientTitleLength(normBase);
         return new WorkIdentity(cleanTmdb, cleanDouban, normBase, season, cleanYear, eligible);
     }
 
@@ -502,13 +509,15 @@ final class CrossSourceHistoryMerger {
         if (!mergeAcrossSources || isExcludedSite(curSite.key)) {
             return sameSource == null
                     ? null
-                    : new BookmarkMatchResult(WatchHistory.cloneEntry(sameSource), false, MATCH_NONE);
+                    : new BookmarkMatchResult(
+                            WatchHistory.cloneEntry(sameSource), false, MATCH_NONE);
         }
         WorkIdentity targetId = extractIdentity(curSite, video, tmdbKey, doubanId, fallbackYear);
         if (!targetId.eligible) {
             return sameSource == null
                     ? null
-                    : new BookmarkMatchResult(WatchHistory.cloneEntry(sameSource), false, MATCH_NONE);
+                    : new BookmarkMatchResult(
+                            WatchHistory.cloneEntry(sameSource), false, MATCH_NONE);
         }
         WatchHistory.Entry bestCross = null;
         int bestCrossKind = MATCH_NONE;
@@ -678,7 +687,8 @@ final class CrossSourceHistoryMerger {
                 return MobileDetailRoutePicker.cleanSiteDisplayName(found.name);
             }
         }
-        String stripped = CatalogScreen.stripSiteNamespace(CatalogScreen.stripTvScopedKey(rawSiteKey));
+        String stripped =
+                CatalogScreen.stripSiteNamespace(CatalogScreen.stripTvScopedKey(rawSiteKey));
         return stripped.isEmpty() ? rawSiteKey.trim() : stripped;
     }
 

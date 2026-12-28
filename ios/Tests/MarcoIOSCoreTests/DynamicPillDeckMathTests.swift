@@ -209,6 +209,31 @@ final class DynamicPillDeckMathTests: XCTestCase {
         XCTAssertFalse(DynamicPillDeckMath.resolveScrollMinimizedState(offsetY: 90, deltaY: -10, currentlyMinimized: true))
     }
 
+    func testHomePillWaitsForDeliberateReverseDrag() {
+        var anchor = 0.0
+        var minimized = false
+        func drag(to y: Double) {
+            minimized = DynamicPillDeckMath.resolveScrollMinimizedState(
+                offsetY: y, dragAnchorY: &anchor, currentlyMinimized: minimized
+            )
+        }
+        for y in stride(from: 0.0, through: 180.0, by: 0.5) { drag(to: y) }
+        XCTAssertTrue(minimized)
+        for _ in 0..<500 { drag(to: 180) }
+        for y in [179.0, 177, 181, 176, 179] { drag(to: y) }
+        XCTAssertTrue(minimized)
+        for y in stride(from: 179.0, through: 175.0, by: -0.25) { drag(to: y) }
+        XCTAssertFalse(minimized)
+        drag(to: 176)
+        XCTAssertFalse(minimized)
+        drag(to: 182)
+        XCTAssertTrue(minimized)
+        drag(to: .nan)
+        XCTAssertTrue(minimized)
+        drag(to: 0)
+        XCTAssertFalse(minimized)
+    }
+
     func testCardTuckSample360LandsVisiblyAtBottomOfStack() {
         let start = DynamicPillDeckMath.cardTuckSample360(
             progress: 0.0,

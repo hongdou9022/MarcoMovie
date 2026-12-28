@@ -3,7 +3,6 @@ package com.pilipala.marcomovie;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
-import android.os.Build;
 import android.text.InputType;
 import android.util.LruCache;
 import android.view.View;
@@ -11,11 +10,15 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -29,11 +32,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLSocketFactory;
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
 
 /**
  * Tier-1 TMDB v3/v4 artwork & ClearLogo resolver.
@@ -51,6 +49,7 @@ final class TvTmdbArtworkClient {
     static final String KEY_IMAGE_PROXY = "tmdb_image_proxy";
 
     private static final String DEFAULT_API_BASE = "https://api.themoviedb.org";
+    private static final String ALTERNATE_API_BASE = TmdbArtwork.alternateApiOrigin();
     static final String DEFAULT_IMAGE_BASE = "https://image.tmdb.org";
     private static final long CACHE_TTL_MS = 30L * 60L * 1000L;
     private static final long NEGATIVE_TTL_MS = 5L * 60L * 1000L;
@@ -61,6 +60,9 @@ final class TvTmdbArtworkClient {
         final String backdropUrl;
         final String backdropOriginalUrl;
         final String logoUrl;
+        final String posterUrl;
+        final String posterOriginalUrl;
+        final boolean textlessPoster;
         final String localizedWebLogoTitle;
         final boolean simplifiedLogo;
         final boolean chineseLogo;
@@ -85,6 +87,9 @@ final class TvTmdbArtworkClient {
                     backdropUrl,
                     backdropOriginalUrl,
                     logoUrl,
+                    "",
+                    "",
+                    false,
                     localizedWebLogoTitle,
                     simplifiedLogo,
                     simplifiedLogo,
@@ -105,11 +110,46 @@ final class TvTmdbArtworkClient {
                 int width,
                 int height,
                 long fetchedAtMs) {
+            this(
+                    tmdbId,
+                    mediaType,
+                    backdropUrl,
+                    backdropOriginalUrl,
+                    logoUrl,
+                    "",
+                    "",
+                    false,
+                    localizedWebLogoTitle,
+                    simplifiedLogo,
+                    chineseLogo,
+                    width,
+                    height,
+                    fetchedAtMs);
+        }
+
+        ArtworkResult(
+                String tmdbId,
+                String mediaType,
+                String backdropUrl,
+                String backdropOriginalUrl,
+                String logoUrl,
+                String posterUrl,
+                String posterOriginalUrl,
+                boolean textlessPoster,
+                String localizedWebLogoTitle,
+                boolean simplifiedLogo,
+                boolean chineseLogo,
+                int width,
+                int height,
+                long fetchedAtMs) {
             this.tmdbId = tmdbId == null ? "" : tmdbId;
             this.mediaType = mediaType == null ? "" : mediaType;
             this.backdropUrl = backdropUrl == null ? "" : backdropUrl;
             this.backdropOriginalUrl = backdropOriginalUrl == null ? "" : backdropOriginalUrl;
             this.logoUrl = logoUrl == null ? "" : logoUrl;
+            this.posterUrl = posterUrl == null ? "" : posterUrl;
+            this.posterOriginalUrl = posterOriginalUrl == null ? "" : posterOriginalUrl;
+            this.textlessPoster = textlessPoster;
             this.localizedWebLogoTitle = localizedWebLogoTitle;
             this.simplifiedLogo = simplifiedLogo;
             this.chineseLogo = chineseLogo || simplifiedLogo;
@@ -126,8 +166,12 @@ final class TvTmdbArtworkClient {
             return !logoUrl.isEmpty();
         }
 
+        boolean hasPoster() {
+            return !posterUrl.isEmpty();
+        }
+
         boolean hasAnyArtwork() {
-            return hasBackdrop() || hasLogo();
+            return hasBackdrop() || hasLogo() || hasPoster();
         }
 
         ArtworkResult withLogo(String url, boolean simplified) {
@@ -137,7 +181,11 @@ final class TvTmdbArtworkClient {
                     backdropUrl,
                     backdropOriginalUrl,
                     url,
+                    posterUrl,
+                    posterOriginalUrl,
+                    textlessPoster,
                     localizedWebLogoTitle,
+                    simplified,
                     simplified,
                     width,
                     height,
@@ -239,17 +287,49 @@ final class TvTmdbArtworkClient {
         return lastProbeError == null ? "" : lastProbeError;
     }
 
+    private static final Pattern VALID_TMDB_RASTER_PATH =
+            Pattern.compile("/[A-Za-z0-9_-]{1,120}\\.(?i:jpg|jpeg|png|webp)");
+    private static final Pattern VALID_TMDB_LOGO_PATH =
+            Pattern.compile("/[A-Za-z0-9_-]{1,120}\\.(?i:jpg|jpeg|png|webp|svg)");
+
+    static boolean isValidTmdbImagePath(String fp, boolean allowSvg) {
+        if (fp == null || fp.isEmpty()) return false;
+        return (allowSvg ? VALID_TMDB_LOGO_PATH : VALID_TMDB_RASTER_PATH).matcher(fp).matches();
+    }
+
     private TvTmdbArtworkClient() {}
 
     static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
     }
 
+    static String sanitizeApiKey(String raw) {
+        if (raw == null) return "";
+        String s = raw.replace("\r", "").replace("\n", "").replace("\t", "").trim();
+        boolean changed = true;
+        while (changed && !s.isEmpty()) {
+            changed = false;
+            while ((s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2)
+                    || (s.startsWith("'") && s.endsWith("'") && s.length() >= 2)) {
+                s = s.substring(1, s.length() - 1).trim();
+                changed = true;
+            }
+            if (s.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                s = s.substring(7).trim();
+                changed = true;
+            } else if (s.regionMatches(true, 0, "api_key=", 0, 8)) {
+                s = s.substring(8).trim();
+                changed = true;
+            }
+        }
+        return s;
+    }
+
     static String getApiKey(Context ctx) {
         if (ctx == null) return "";
-        String direct = prefs(ctx).getString(KEY_API_KEY, "").trim();
+        String direct = sanitizeApiKey(prefs(ctx).getString(KEY_API_KEY, ""));
         if (direct.length() >= 16) return direct;
-        String legacy = TmdbArtwork.readStoredCredential(ctx);
+        String legacy = sanitizeApiKey(TmdbArtwork.readStoredCredential(ctx));
         return legacy.length() >= 16 ? legacy : direct;
     }
 
@@ -281,14 +361,41 @@ final class TvTmdbArtworkClient {
         if (raw == null) return "";
         String s = raw.trim();
         if (s.isEmpty()) return "";
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c == 0x7F) return "";
+        }
         String lower = s.toLowerCase(Locale.ROOT);
         if (lower.startsWith("http://")) {
             s = "http://" + s.substring(7);
         } else if (lower.startsWith("https://")) {
             s = "https://" + s.substring(8);
-        } else if (s.contains("://")) {
+        } else if (s.contains("://") || s.indexOf('@') >= 0) {
             return "";
         } else {
+            int slashIdx = s.indexOf('/');
+            String authority = slashIdx >= 0 ? s.substring(0, slashIdx) : s;
+            if (!authority.startsWith("[")) {
+                int colonIdx = authority.indexOf(':');
+                if (colonIdx >= 0) {
+                    String hostCand = authority.substring(0, colonIdx).toLowerCase(Locale.ROOT);
+                    String portCand = authority.substring(colonIdx + 1);
+                    if (hostCand.isEmpty()
+                            || "javascript".equals(hostCand)
+                            || "vbscript".equals(hostCand)
+                            || "data".equals(hostCand)
+                            || "mailto".equals(hostCand)
+                            || "file".equals(hostCand)
+                            || "content".equals(hostCand)
+                            || "intent".equals(hostCand)
+                            || "about".equals(hostCand)
+                            || !portCand.matches("\\d{1,5}")) {
+                        return "";
+                    }
+                    int portNum = Integer.parseInt(portCand);
+                    if (portNum <= 0 || portNum > 65535) return "";
+                }
+            }
             s = "https://" + s;
         }
         while (s.endsWith("/")) {
@@ -308,7 +415,16 @@ final class TvTmdbArtworkClient {
             String path = u.getPath();
             if (path != null && !path.isEmpty() && !"/".equals(path)) {
                 while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-                out.append(path);
+                String lowerPath = path.toLowerCase(Locale.ROOT);
+                if (lowerPath.endsWith("/3/configuration")) {
+                    path = path.substring(0, path.length() - "/3/configuration".length());
+                } else if (lowerPath.endsWith("/3")) {
+                    path = path.substring(0, path.length() - 2);
+                }
+                while (path.endsWith("/")) path = path.substring(0, path.length() - 1);
+                if (!path.isEmpty() && !"/".equals(path)) {
+                    out.append(path);
+                }
             }
             return out.toString();
         } catch (Exception ignored) {
@@ -318,7 +434,7 @@ final class TvTmdbArtworkClient {
 
     static void saveConfig(Context ctx, String apiKey, String apiProxy, String imageProxy) {
         if (ctx == null) return;
-        String cleanKey = apiKey == null ? "" : apiKey.trim();
+        String cleanKey = sanitizeApiKey(apiKey);
         String cleanApiProxy = normalizeProxyBase(apiProxy);
         String cleanImgProxy = normalizeProxyBase(imageProxy);
         prefs(ctx)
@@ -327,6 +443,7 @@ final class TvTmdbArtworkClient {
                 .putString(KEY_API_PROXY, cleanApiProxy)
                 .putString(KEY_IMAGE_PROXY, cleanImgProxy)
                 .apply();
+        TmdbArtwork.configureBestEffort(ctx, cleanKey);
         clearCache();
     }
 
@@ -550,7 +667,7 @@ final class TvTmdbArtworkClient {
             String cleanYear,
             boolean likelyTvSeries,
             List<String> altTitles) {
-        final String apiKey = rawApiKey == null ? "" : rawApiKey.trim();
+        final String apiKey = sanitizeApiKey(rawApiKey);
         if (apiKey.length() < 16) return null;
         if (cleanTitle == null || cleanTitle.trim().isEmpty()) return null;
         String cleanApiBase = normalizeProxyBase(rawApiBase);
@@ -765,8 +882,10 @@ final class TvTmdbArtworkClient {
             }
             String[] best = parseTmdbSearchBest(searchRes.body, title, year, likelyTvSeries);
             if (best == null) {
-                // Retry with simplified sequel/base title, colon-prefix ("杰克与露：黑帮恋曲" -> "杰克与露"),
-                // and verified alternative/original titles (Douban sub_title / English filename).
+                // Retry with simplified sequel/season-stripped base title and verified alternative
+                // titles (Douban sub_title / English filename). Do NOT blindly chop a movie
+                // subtitle at space/colon and score against the truncated franchise prefix
+                // (e.g. "哈利波特：魔法石" must not match generic "哈利波特").
                 Set<String> altQueries = new LinkedHashSet<>();
                 String sequelPrefix = ImmersivePoster.extractSequelPrefixBeforeSubtitle(title);
                 if (sequelPrefix != null
@@ -778,23 +897,10 @@ final class TvTmdbArtworkClient {
                 if (!strippedBase.isEmpty() && !strippedBase.equals(title)) {
                     altQueries.add(strippedBase);
                 }
-                String colonPrefix = extractColonPrefix(title);
-                if (!colonPrefix.isEmpty() && !colonPrefix.equals(title)) {
-                    altQueries.add(colonPrefix);
-                }
-                int firstSpace = title.indexOf(' ');
-                if (firstSpace >= 2) {
-                    String leadingToken = title.substring(0, firstSpace).trim();
-                    if (leadingToken.length() >= 2 && containsCjk(leadingToken)) {
-                        altQueries.add(leadingToken);
-                    }
-                }
                 if (altTitles != null) {
                     for (String altTitle : altTitles) {
                         if (altTitle != null && !altTitle.trim().isEmpty()) {
                             altQueries.add(altTitle.trim());
-                            String altColon = extractColonPrefix(altTitle);
-                            if (!altColon.isEmpty()) altQueries.add(altColon);
                         }
                     }
                 }
@@ -823,9 +929,9 @@ final class TvTmdbArtworkClient {
                         if (!altRes.isSuccessJson() || !hasValidTmdbSearchResults(altRes.body)) {
                             return new FetchOutcome(null, false, isCallerCancelled(callerScope));
                         }
-                        best = parseTmdbSearchBest(altRes.body, alt, year, likelyTvSeries);
+                        best = parseTmdbSearchBest(altRes.body, title, year, likelyTvSeries);
                         if (best == null) {
-                            best = parseTmdbSearchBest(altRes.body, title, year, likelyTvSeries);
+                            best = parseTmdbSearchBest(altRes.body, alt, year, likelyTvSeries);
                         }
                         if (best != null) break;
                     }
@@ -843,14 +949,15 @@ final class TvTmdbArtworkClient {
                             + mediaType
                             + "/"
                             + tmdbId
-                            // The detail language also filters appended images. Keep Chinese and
-                            // English artwork plus the untagged, usually textless, backdrops.
+                            // The detail language also filters appended images. Prioritize null/xx
+                            // textless posters & backdrops first, plus Chinese and English artwork.
                             + "?language=zh-CN&append_to_response=images,translations"
                             + "&include_image_language=zh,en,null,cn"
                             + (best[3].isEmpty() ? "" : "," + best[3])
+                            + ",xx"
                             + (bearer ? "" : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
             ApiJsonResponse detailRes =
-                    httpGetApiJsonDetailed(detailUrl, bearer ? apiKey : "", 2200, 2800);
+                    httpGetApiJsonDetailed(detailUrl, bearer ? apiKey : "", 2800, 3600);
             if (detailRes.transientFailure) {
                 return new FetchOutcome(
                         null, false, detailRes.interrupted || isCallerCancelled(callerScope));
@@ -1009,11 +1116,12 @@ final class TvTmdbArtworkClient {
                 } else if (!normTarget.isEmpty()
                         && !normName.isEmpty()
                         && (normName.contains(normTarget) || normTarget.contains(normName))) {
-                    // Reject loose partial substring matches on short 1-3 char titles (e.g. "宝珠"
-                    // must never match "大宝珠传" or "我的宝珠") and require >= 65% length overlap.
+                    // Reject loose partial substring matches on short 1-3 char titles and require
+                    // >= 75% length overlap so franchise titles ("哈利波特") never collide with
+                    // specific installments ("哈利波特与魔法石" / "哈利波特与密室").
                     int minLen = Math.min(normTarget.length(), normName.length());
                     int maxLen = Math.max(normTarget.length(), normName.length());
-                    if (minLen < 4 || minLen * 100 < maxLen * 65) {
+                    if (minLen < 4 || minLen * 100 < maxLen * 75) {
                         continue;
                     }
                     score += 50;
@@ -1072,8 +1180,9 @@ final class TvTmdbArtworkClient {
                         score -= 60;
                     }
                 }
-                if (likelyTvSeries && "tv".equals(mediaType)) score += 18;
-                else if (!likelyTvSeries && "movie".equals(mediaType)) score += 18;
+                if (likelyTvSeries && "tv".equals(mediaType)) score += 30;
+                else if (!likelyTvSeries && "movie".equals(mediaType)) score += 30;
+                else if (!likelyTvSeries && "tv".equals(mediaType) && !targetIsSequel) score -= 15;
                 if (!item.optString("backdrop_path", "").trim().isEmpty()) score += 10;
 
                 if (score > bestScore) {
@@ -1094,6 +1203,245 @@ final class TvTmdbArtworkClient {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    static final class TmdbSearchCandidate {
+        final String tmdbId;
+        final String mediaType;
+        final String title;
+        final String originalTitle;
+        final String year;
+        final double score;
+        final String posterUrl;
+        final String backdropUrl;
+        final String overview;
+
+        TmdbSearchCandidate(
+                String tmdbId,
+                String mediaType,
+                String title,
+                String originalTitle,
+                String year,
+                double score,
+                String posterUrl,
+                String backdropUrl,
+                String overview) {
+            this.tmdbId = tmdbId;
+            this.mediaType = mediaType;
+            this.title = title;
+            this.originalTitle = originalTitle;
+            this.year = year;
+            this.score = score;
+            this.posterUrl = posterUrl;
+            this.backdropUrl = backdropUrl;
+            this.overview = overview;
+        }
+    }
+
+    static List<TmdbSearchCandidate> parseTmdbSearchCandidates(String json, String imageBase) {
+        List<TmdbSearchCandidate> out = new ArrayList<>();
+        if (json == null || !json.trim().startsWith("{")) return out;
+        String base =
+                (imageBase == null || imageBase.trim().isEmpty())
+                        ? DEFAULT_IMAGE_BASE
+                        : normalizeProxyBase(imageBase);
+        if (base.isEmpty()) base = DEFAULT_IMAGE_BASE;
+        try {
+            JSONObject root = new JSONObject(json);
+            JSONArray results = root.optJSONArray("results");
+            if (results == null) return out;
+            for (int i = 0; i < results.length() && out.size() < 10; i++) {
+                JSONObject item = results.optJSONObject(i);
+                if (item == null) continue;
+                String mediaType = item.optString("media_type", "").trim();
+                if (!"movie".equals(mediaType) && !"tv".equals(mediaType)) continue;
+                long idNum = item.optLong("id", 0L);
+                if (idNum <= 0L) continue;
+                String title =
+                        "tv".equals(mediaType)
+                                ? item.optString("name", "").trim()
+                                : item.optString("title", "").trim();
+                String orig =
+                        "tv".equals(mediaType)
+                                ? item.optString("original_name", "").trim()
+                                : item.optString("original_title", "").trim();
+                if (title.isEmpty()) title = orig;
+                if (title.isEmpty()) continue;
+                String date =
+                        "tv".equals(mediaType)
+                                ? item.optString("first_air_date", "")
+                                : item.optString("release_date", "");
+                String year = date.length() >= 4 ? date.substring(0, 4) : "";
+                double vote = item.optDouble("vote_average", 0.0);
+                if (Double.isNaN(vote)) vote = 0.0;
+                String posterPath = item.optString("poster_path", "").trim();
+                String backdropPath = item.optString("backdrop_path", "").trim();
+                String posterUrl =
+                        isValidTmdbImagePath(posterPath, false)
+                                ? (base + "/t/p/w500" + posterPath)
+                                : "";
+                String backdropUrl =
+                        isValidTmdbImagePath(backdropPath, false)
+                                ? (base + "/t/p/w1280" + backdropPath)
+                                : "";
+                String overview = item.optString("overview", "").trim();
+                out.add(
+                        new TmdbSearchCandidate(
+                                String.valueOf(idNum),
+                                mediaType,
+                                title,
+                                orig,
+                                year,
+                                vote,
+                                posterUrl,
+                                backdropUrl,
+                                overview));
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    static List<TmdbSearchCandidate> searchMediaCandidates(Context ctx, String query) {
+        List<TmdbSearchCandidate> empty = java.util.Collections.emptyList();
+        if (ctx == null || query == null || query.trim().isEmpty()) return empty;
+        String apiKey = getApiKey(ctx);
+        if (apiKey.length() < 16) return empty;
+        try {
+            boolean bearer = isBearerToken(apiKey);
+            String url =
+                    getApiBaseUrl(ctx)
+                            + "/3/search/multi?query="
+                            + URLEncoder.encode(query.trim(), "UTF-8")
+                            + "&language=zh-CN&include_adult=false"
+                            + (bearer ? "" : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
+            ApiJsonResponse res = httpGetApiJsonDetailed(url, bearer ? apiKey : "", 2600, 3200);
+            if (!res.isSuccessJson()) return empty;
+            return parseTmdbSearchCandidates(res.body, getImageBaseUrl(ctx));
+        } catch (Exception ignored) {
+            return empty;
+        }
+    }
+
+    static ArtworkResult resolveArtworkById(
+            Context ctx, String mediaType, String tmdbId, String displayedTitle) {
+        if (ctx == null
+                || !("movie".equals(mediaType) || "tv".equals(mediaType))
+                || tmdbId == null
+                || !tmdbId.matches("[1-9][0-9]{0,9}")) return null;
+        String apiKey = getApiKey(ctx);
+        if (apiKey.length() < 16) return null;
+        try {
+            boolean bearer = isBearerToken(apiKey);
+            String detailUrl =
+                    getApiBaseUrl(ctx)
+                            + "/3/"
+                            + mediaType
+                            + "/"
+                            + tmdbId
+                            + "?language=zh-CN&append_to_response=images,translations"
+                            + "&include_image_language=null,xx,zh,en,cn"
+                            + (bearer ? "" : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
+            ApiJsonResponse res =
+                    httpGetApiJsonDetailed(detailUrl, bearer ? apiKey : "", 2800, 3600);
+            if (!res.isSuccessJson() || !hasValidTmdbDetailJson(res.body)) return null;
+            return parseTmdbDetailsJson(
+                    tmdbId, mediaType, res.body, getImageBaseUrl(ctx), displayedTitle, "");
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    static List<TvPublicLogoGallery.LogoChoice> parseLogoChoicesFromImagesJson(
+            String json, String imageBase) {
+        List<TvPublicLogoGallery.LogoChoice> out = new ArrayList<>();
+        if (json == null || !json.trim().startsWith("{")) return out;
+        String base =
+                (imageBase == null || imageBase.trim().isEmpty())
+                        ? DEFAULT_IMAGE_BASE
+                        : normalizeProxyBase(imageBase);
+        if (base.isEmpty()) base = DEFAULT_IMAGE_BASE;
+        try {
+            JSONObject root = new JSONObject(json);
+            JSONObject images = root.optJSONObject("images");
+            JSONArray logos =
+                    images != null ? images.optJSONArray("logos") : root.optJSONArray("logos");
+            if (logos == null) return out;
+            Set<String> seen = new LinkedHashSet<>();
+            for (int i = 0; i < logos.length(); i++) {
+                JSONObject l = logos.optJSONObject(i);
+                if (l == null) continue;
+                String fp = l.optString("file_path", "").trim();
+                if (l.isNull("file_path") || !isValidTmdbImagePath(fp, true)) continue;
+                if (fp.toLowerCase(Locale.ROOT).endsWith(".svg")) continue;
+                String lang = safeIso(l.optString("iso_639_1", ""));
+                String region = l.optString("iso_3166_1", "").trim().toUpperCase(Locale.ROOT);
+                int w = l.optInt("width", 0);
+                int h = l.optInt("height", 0);
+                String url = base + "/t/p/w500" + fp;
+                if (!seen.add(url)) continue;
+                int rank = TvPublicLogoGallery.computeChoiceRank(lang, region);
+                out.add(new TvPublicLogoGallery.LogoChoice(url, lang, region, w, h, rank));
+            }
+            java.util.Collections.sort(
+                    out,
+                    (a, b) -> {
+                        int r = Integer.compare(b.rank, a.rank);
+                        if (r != 0) return r;
+                        return Integer.compare(b.width, a.width);
+                    });
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    static List<TvPublicLogoGallery.LogoChoice> fetchLogoCandidatesById(
+            Context ctx, String mediaType, String tmdbId) {
+        List<TvPublicLogoGallery.LogoChoice> merged = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        if (ctx != null
+                && ("movie".equals(mediaType) || "tv".equals(mediaType))
+                && tmdbId != null
+                && tmdbId.matches("[1-9][0-9]{0,9}")) {
+            String apiKey = getApiKey(ctx);
+            if (apiKey.length() >= 16) {
+                try {
+                    boolean bearer = isBearerToken(apiKey);
+                    String url =
+                            getApiBaseUrl(ctx)
+                                    + "/3/"
+                                    + mediaType
+                                    + "/"
+                                    + tmdbId
+                                    + "/images?include_image_language=zh,cn,en,null,xx"
+                                    + (bearer
+                                            ? ""
+                                            : "&api_key=" + URLEncoder.encode(apiKey, "UTF-8"));
+                    ApiJsonResponse res =
+                            httpGetApiJsonDetailed(url, bearer ? apiKey : "", 2600, 3200);
+                    if (res.isSuccessJson()) {
+                        for (TvPublicLogoGallery.LogoChoice c :
+                                parseLogoChoicesFromImagesJson(res.body, getImageBaseUrl(ctx))) {
+                            if (seen.add(c.url)) merged.add(c);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        // Supplement / fallback with TMDB public gallery (carries CN/TW/HK regional tags!)
+        for (TvPublicLogoGallery.LogoChoice c :
+                TvPublicLogoGallery.listLogoCandidatesById(mediaType, tmdbId)) {
+            if (seen.add(c.url)) merged.add(c);
+        }
+        java.util.Collections.sort(
+                merged,
+                (a, b) -> {
+                    int r = Integer.compare(b.rank, a.rank);
+                    if (r != 0) return r;
+                    return Integer.compare(b.width, a.width);
+                });
+        return merged;
     }
 
     static ArtworkResult parseTmdbDetailsJson(
@@ -1132,17 +1480,22 @@ final class TvTmdbArtworkClient {
                         JSONObject b = backdrops.optJSONObject(i);
                         if (b == null) continue;
                         String fp = b.optString("file_path", "").trim();
-                        if (b.isNull("file_path") || fp.isEmpty() || fp.endsWith(".svg")) continue;
+                        if (b.isNull("file_path") || !isValidTmdbImagePath(fp, false)) continue;
                         int w = b.optInt("width", 0);
                         int h = b.optInt("height", 0);
                         double ar = h > 0 ? ((double) w / h) : b.optDouble("aspect_ratio", 0.0);
-                        if (w > 0 && w < 800) continue;
+                        if (w > 0 && w < 960) continue;
                         if (ar < 1.45d || ar > 2.45d) continue;
 
                         String lang = safeIso(b.optString("iso_639_1", ""));
                         double score = 0.0;
-                        if (lang.isEmpty()) score += 40.0; // clean textless backdrop preferred
-                        else if ("zh".equals(lang) || "cn".equals(lang)) score += 32.0;
+                        if (lang.isEmpty()) {
+                            score +=
+                                    w >= 1280
+                                            ? 90.0
+                                            : 15.0; // strictly prioritize verified HD textless
+                            // backdrop
+                        } else if ("zh".equals(lang) || "cn".equals(lang)) score += 32.0;
                         else if ("en".equals(lang)) score += 20.0;
                         else score += 5.0;
 
@@ -1166,10 +1519,63 @@ final class TvTmdbArtworkClient {
             }
             if (bestBackdropPath.isEmpty()) {
                 String rootBackdrop = root.optString("backdrop_path", "").trim();
-                if (!root.isNull("backdrop_path") && !rootBackdrop.isEmpty()) {
+                if (!root.isNull("backdrop_path") && isValidTmdbImagePath(rootBackdrop, false)) {
                     bestBackdropPath = rootBackdrop;
                     bestBackdropW = 1280;
                     bestBackdropH = 720;
+                }
+            }
+
+            String bestPosterPath = "";
+            boolean bestPosterTextless = false;
+            double bestPosterScore = Double.NEGATIVE_INFINITY;
+            if (images != null) {
+                JSONArray posters = images.optJSONArray("posters");
+                if (posters != null) {
+                    for (int i = 0; i < posters.length(); i++) {
+                        JSONObject p = posters.optJSONObject(i);
+                        if (p == null) continue;
+                        String fp = p.optString("file_path", "").trim();
+                        if (p.isNull("file_path") || !isValidTmdbImagePath(fp, false)) continue;
+                        int w = p.optInt("width", 0);
+                        int h = p.optInt("height", 0);
+                        double ar = h > 0 ? ((double) w / h) : p.optDouble("aspect_ratio", 0.0);
+                        if (w > 0 && w < 500) continue;
+                        if (ar > 0.0 && (ar < 0.52d || ar > 0.82d)) continue;
+
+                        String lang = safeIso(p.optString("iso_639_1", ""));
+                        boolean isTextless = lang.isEmpty();
+                        double score = 0.0;
+                        if (isTextless) {
+                            score +=
+                                    w >= 500
+                                            ? 120.0
+                                            : 15.0; // strictly prioritize verified HD textless
+                            // poster
+                        } else if ("zh".equals(lang) || "cn".equals(lang)) score += 35.0;
+                        else if ("en".equals(lang)) score += 20.0;
+                        else score += 5.0;
+
+                        if (w >= 1400) score += 35.0;
+                        else if (w >= 1000) score += 28.0;
+                        else if (w >= 680) score += 16.0;
+
+                        if (ar > 0.0 && Math.abs(ar - 0.6667d) <= 0.05d) score += 12.0;
+                        score += Math.min(20.0, p.optDouble("vote_average", 0.0) * 2.0);
+                        score += Math.min(10.0, p.optInt("vote_count", 0) * 0.5);
+
+                        if (score > bestPosterScore) {
+                            bestPosterScore = score;
+                            bestPosterPath = fp;
+                            bestPosterTextless = isTextless;
+                        }
+                    }
+                }
+            }
+            if (bestPosterPath.isEmpty()) {
+                String rootPoster = root.optString("poster_path", "").trim();
+                if (!root.isNull("poster_path") && isValidTmdbImagePath(rootPoster, false)) {
+                    bestPosterPath = rootPoster;
                 }
             }
 
@@ -1214,7 +1620,7 @@ final class TvTmdbArtworkClient {
                         JSONObject l = logos.optJSONObject(i);
                         if (l == null) continue;
                         String fp = l.optString("file_path", "").trim();
-                        if (fp.isEmpty() || l.isNull("file_path")) continue;
+                        if (l.isNull("file_path") || !isValidTmdbImagePath(fp, true)) continue;
                         int w = l.optInt("width", 0);
                         int h = l.optInt("height", 0);
                         double ar = h > 0 ? ((double) w / h) : l.optDouble("aspect_ratio", 0.0);
@@ -1261,6 +1667,10 @@ final class TvTmdbArtworkClient {
                     bestBackdropPath.isEmpty() ? "" : (base + "/t/p/w1280" + bestBackdropPath);
             String backdropOrigUrl =
                     bestBackdropPath.isEmpty() ? "" : (base + "/t/p/original" + bestBackdropPath);
+            String posterUrl =
+                    bestPosterPath.isEmpty() ? "" : (base + "/t/p/w780" + bestPosterPath);
+            String posterOrigUrl =
+                    bestPosterPath.isEmpty() ? "" : (base + "/t/p/original" + bestPosterPath);
             String logoUrl =
                     bestLogoPath.isEmpty()
                             ? ""
@@ -1274,10 +1684,12 @@ final class TvTmdbArtworkClient {
                     backdropUrl,
                     backdropOrigUrl,
                     logoUrl,
+                    posterUrl,
+                    posterOrigUrl,
+                    bestPosterTextless,
                     allowEnglish || containsCjk(mainlandTitle) ? mainlandTitle : "",
                     bestLogoLanguage == LOGO_SIMPLIFIED,
-                    bestLogoLanguage == LOGO_GENERIC_CHINESE
-                            || bestLogoLanguage == LOGO_SIMPLIFIED,
+                    bestLogoLanguage == LOGO_GENERIC_CHINESE || bestLogoLanguage == LOGO_SIMPLIFIED,
                     bestBackdropW,
                     bestBackdropH,
                     System.currentTimeMillis());
@@ -1527,6 +1939,23 @@ final class TvTmdbArtworkClient {
 
     private static ApiJsonResponse httpGetApiJsonDetailed(
             String urlStr, String bearerToken, int connectMs, int readMs) {
+        ApiJsonResponse primary = httpGetApiJsonSingle(urlStr, bearerToken, connectMs, readMs);
+        if (!primary.interrupted
+                && primary.transientFailure
+                && (primary.statusCode == 0 || primary.statusCode >= 500)
+                && urlStr != null
+                && urlStr.startsWith(DEFAULT_API_BASE + "/")) {
+            String altUrl = ALTERNATE_API_BASE + urlStr.substring(DEFAULT_API_BASE.length());
+            ApiJsonResponse alt = httpGetApiJsonSingle(altUrl, bearerToken, connectMs, readMs);
+            if (!alt.transientFailure || alt.statusCode > 0) {
+                return alt;
+            }
+        }
+        return primary;
+    }
+
+    private static ApiJsonResponse httpGetApiJsonSingle(
+            String urlStr, String bearerToken, int connectMs, int readMs) {
         final RequestScope callerScope = RequestScope.current();
         if (isCallerCancelled(callerScope)) {
             return new ApiJsonResponse(0, null, true, true);
@@ -1731,14 +2160,14 @@ final class TvTmdbArtworkClient {
     }
 
     static boolean testConnectivity(String apiKey, String apiProxy) {
-        String k = apiKey == null ? "" : apiKey.trim();
+        String k = sanitizeApiKey(apiKey);
         if (k.isEmpty()) return false;
         String ap = normalizeProxyBase(apiProxy);
         String base = ap.isEmpty() ? DEFAULT_API_BASE : ap;
         boolean bearer = isBearerToken(k);
         String probeUrl =
                 base + "/3/configuration" + (bearer ? "" : "?api_key=" + safeUrlEncode(k));
-        String res = httpGetApiJson(probeUrl, bearer ? k : "", 2800, 3200);
+        String res = httpGetApiJson(probeUrl, bearer ? k : "", 4500, 5500);
         return res != null && res.contains("\"images\"") && res.contains("secure_base_url");
     }
 
@@ -1755,7 +2184,8 @@ final class TvTmdbArtworkClient {
 
         TextView desc =
                 a.text(
-                        "配置个人 TMDB v3 API Key（或 v4 Token）后，首页与详情页将优先拉取官方高清横版剧照与透明艺术字（ClearLogo）。内置 DoH 防 DNS 污染，反代域名可选留空。",
+                        "配置个人 TMDB v3 API Key（或 v4 Token）后，首页与详情页将优先拉取官方高清横版剧照与透明艺术字（ClearLogo）。内置"
+                                + " DoH 防 DNS 污染，反代域名可选留空。",
                         13.5f,
                         0xffcbd5e1);
         desc.setLineSpacing(a.dp(3), 1.05f);
@@ -1805,7 +2235,7 @@ final class TvTmdbArtworkClient {
                         "测试连接与 DoH 解析",
                         "tmdb-test-conn",
                         () -> {
-                            String k = keyInput.getText().toString().trim();
+                            String k = sanitizeApiKey(keyInput.getText().toString());
                             String ap = normalizeProxyBase(apiProxyInput.getText().toString());
                             if (k.isEmpty()) {
                                 testStatus.setText("请先输入 TMDB API Key 再测试");
@@ -1813,33 +2243,29 @@ final class TvTmdbArtworkClient {
                                 testStatus.setVisibility(View.VISIBLE);
                                 return;
                             }
-                            testStatus.setText("正在通过 DoH / 网络测试 TMDB 连通性…");
+                            testStatus.setText("正在通过 DoH / 双节点测试 TMDB 连通性…");
                             testStatus.setTextColor(0xff93c5fd);
                             testStatus.setVisibility(View.VISIBLE);
                             final int gen = a.generation;
-                            String base = ap.isEmpty() ? DEFAULT_API_BASE : ap;
-                            boolean bearer = isBearerToken(k);
-                            String probeUrl =
-                                    base
-                                            + "/3/configuration"
-                                            + (bearer ? "" : "?api_key=" + safeUrlEncode(k));
                             a.worker.execute(
                                     () -> {
-                                        String res =
-                                                httpGetApiJson(
-                                                        probeUrl, bearer ? k : "", 2800, 3200);
-                                        final boolean ok =
-                                                res != null
-                                                        && res.contains("\"images\"")
-                                                        && res.contains("secure_base_url");
+                                        final boolean ok = testConnectivity(k, ap);
+                                        final String errDetail = getLastProbeError();
                                         a.ui.post(
                                                 () -> {
                                                     if (a.isFinishing() || gen != a.generation)
                                                         return;
                                                     testStatus.setText(
                                                             ok
-                                                                    ? "✓ 连接成功！TMDB 配置接口响应正常"
-                                                                    : "✕ 连接失败或 Key 无效，请检查 Key 或配置反代域名");
+                                                                    ? "✓ 连接成功！TMDB"
+                                                                            + " 配置接口响应正常（优先匹配高清无字海报）"
+                                                                    : "✕ 连接失败或 Key 无效"
+                                                                            + (errDetail.isEmpty()
+                                                                                    ? ""
+                                                                                    : "（"
+                                                                                            + errDetail
+                                                                                            + "）")
+                                                                            + "，请检查 Key 或配置反代域名");
                                                     testStatus.setTextColor(
                                                             ok ? 0xff86efac : 0xfffca5a5);
                                                     testStatus.setVisibility(View.VISIBLE);

@@ -151,9 +151,9 @@ final class MobilePlayerOverlay {
     private final TextView hudClockText;
     private final MiniProgressView miniBar;
     private final MobileArtisticTitleView watermarkView;
-    private final Cms.Site activeSite;
-    private final Cms.Video activeVideo;
-    private final Cms.Episode activeEpisode;
+    private Cms.Site activeSite;
+    private Cms.Video activeVideo;
+    private Cms.Episode activeEpisode;
     private View letterboxGlow;
     private FrameLayout dragOverlayLayer;
     private LinearLayout dragBanner;
@@ -199,6 +199,7 @@ final class MobilePlayerOverlay {
         updateCapsuleSafeMargins();
         updateWatermarkLayoutAndMargins();
     }
+
     private final View.OnLayoutChangeListener capsuleLayoutListener =
             (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (!closed && (r - l != or - ol || b - t != ob - ot)) {
@@ -217,8 +218,13 @@ final class MobilePlayerOverlay {
                 @Override
                 public void run() {
                     if (closed || a.isFinishing() || a.playbackLayer == null) return;
+                    if (!a.foreground) {
+                        // Throttle idle background wakeups to save battery while backgrounded
+                        a.ui.postDelayed(this, 2500L);
+                        return;
+                    }
                     updateHudAndMiniBar();
-                    a.ui.postDelayed(this, 1000);
+                    a.ui.postDelayed(this, 1000L);
                 }
             };
 
@@ -960,8 +966,27 @@ final class MobilePlayerOverlay {
         applyWatermarkPrefsNow();
 
         // 4. Community Intro / Credits Skip via TMDB + TheIntroDB v4 (independent of mini-bar)
-        int manualIntro = PlaybackControls.getVideoIntro(a, site, video);
-        int manualOutro = PlaybackControls.getVideoOutro(a, site, video);
+        onSeamlessEpisodeSwitch(site, video, ep, null, 0);
+
+        a.ui.post(pulse);
+    }
+
+    int resolveEffectiveEndMs(int durationMs) {
+        return (int) Math.max(0L, skipEvaluator.resolveEffectiveEndMs(durationMs));
+    }
+
+    void onSeamlessEpisodeSwitch(
+            Cms.Site nextSite,
+            Cms.Video nextVideo,
+            Cms.Episode nextEp,
+            TmdbService.IntroTimestamps prefetchedTs,
+            int preSkippedIntroMs) {
+        if (closed) return;
+        if (nextSite != null) this.activeSite = nextSite;
+        if (nextVideo != null) this.activeVideo = nextVideo;
+        if (nextEp != null) this.activeEpisode = nextEp;
+        int manualIntro = PlaybackControls.getVideoIntro(a, this.activeSite, this.activeVideo);
+        int manualOutro = PlaybackControls.getVideoOutro(a, this.activeSite, this.activeVideo);
         final long epTok = ++episodeToken;
         // Fullscreen PlaybackControls already handles manual SKIP_INTRO / SKIP_OUTRO; pass
         // positive sentinel values only when manual skip is configured so community intro/credits
@@ -970,60 +995,68 @@ final class MobilePlayerOverlay {
                 epTok,
                 manualIntro > 0 ? Integer.MAX_VALUE / 2000 : 0,
                 manualOutro > 0 ? Integer.MAX_VALUE / 2000 : 0);
-
-        String siteKey = site == null || site.key == null ? "" : site.key;
-        boolean offlineOrLive = "live".equals(siteKey) || "download".equals(siteKey);
-        if (!offlineOrLive
-                && video != null
-                && ep != null
-                && (manualIntro <= 0 || manualOutro <= 0)
-                && a.mobilePrefs().getBoolean(Prefs.THEINTRODB_AUTO_SKIP, true)) {
-            int handedTmdbId = ep.media != null ? ep.media.optInt("_tmdbId", 0) : 0;
-            if (handedTmdbId > 0) {
-                boolean handedIsTv = ep.media.optBoolean("_isTv", true);
-                int handedSeason = Math.max(1, ep.media.optInt("_seasonNum", 1));
-                int handedEp = Math.max(1, ep.media.optInt("_epNum", 1));
-                TmdbService.lookupIntroDbAsync(
-                        a,
-                        handedTmdbId,
-                        handedIsTv,
-                        handedSeason,
-                        handedEp,
-                        ts -> {
-                            if (ts != null && !closed) {
-                                skipEvaluator.applyCommunityTimestamps(epTok, ts);
-                            }
-                        });
-            } else if (TmdbService.isConfigured(a)) {
-                final SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
-                int epIdx =
-                        PlayerChrome.resolveEpisodeIndexInLine(
-                                a.activeLine, video, ep, a.activeEpisode);
-                final EpisodeNameCleaner.CleanedEpisode ce =
-                        EpisodeNameCleaner.clean(
-                                ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
-                TmdbService.enrichDetailAsync(
-                        a,
-                        video.title,
-                        sm.seasonNumber,
-                        meta -> {
-                            if (meta == null || closed) return;
-                            TmdbService.lookupIntroDbAsync(
-                                    a,
-                                    meta.tmdbId,
-                                    meta.isTv,
-                                    sm.seasonNumber,
-                                    ce.episodeNumber,
-                                    ts -> {
-                                        if (ts != null && !closed) {
-                                            skipEvaluator.applyCommunityTimestamps(epTok, ts);
-                                        }
-                                    });
-                        });
-            }
+        if (preSkippedIntroMs > 0) {
+            skipEvaluator.markLeadingIntroPreSkipped(preSkippedIntroMs);
         }
 
-        a.ui.post(pulse);
+        String siteKey =
+                this.activeSite == null || this.activeSite.key == null ? "" : this.activeSite.key;
+        boolean offlineOrLive = "live".equals(siteKey) || "download".equals(siteKey);
+        if (offlineOrLive
+                || this.activeVideo == null
+                || this.activeEpisode == null
+                || (manualIntro > 0 && manualOutro > 0)
+                || !a.mobilePrefs().getBoolean(Prefs.THEINTRODB_AUTO_SKIP, true)) {
+            return;
+        }
+        if (prefetchedTs != null) {
+            skipEvaluator.applyCommunityTimestamps(epTok, prefetchedTs);
+            return;
+        }
+        Cms.Episode ep = this.activeEpisode;
+        Cms.Video video = this.activeVideo;
+        int handedTmdbId = ep.media != null ? ep.media.optInt("_tmdbId", 0) : 0;
+        if (handedTmdbId > 0) {
+            boolean handedIsTv = ep.media.optBoolean("_isTv", true);
+            int handedSeason = Math.max(1, ep.media.optInt("_seasonNum", 1));
+            int handedEp = Math.max(1, ep.media.optInt("_epNum", 1));
+            TmdbService.lookupIntroDbAsync(
+                    a,
+                    handedTmdbId,
+                    handedIsTv,
+                    handedSeason,
+                    handedEp,
+                    ts -> {
+                        if (ts != null && !closed) {
+                            skipEvaluator.applyCommunityTimestamps(epTok, ts);
+                        }
+                    });
+        } else if (TmdbService.isConfigured(a)) {
+            final SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
+            int epIdx =
+                    PlayerChrome.resolveEpisodeIndexInLine(
+                            a.activeLine, video, ep, a.activeEpisode);
+            final EpisodeNameCleaner.CleanedEpisode ce =
+                    EpisodeNameCleaner.clean(ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
+            TmdbService.enrichDetailAsync(
+                    a,
+                    video.title,
+                    sm.seasonNumber,
+                    meta -> {
+                        if (meta == null || closed) return;
+                        TmdbService.lookupIntroDbAsync(
+                                a,
+                                meta.tmdbId,
+                                meta.isTv,
+                                sm.seasonNumber,
+                                ce.episodeNumber,
+                                ts -> {
+                                    if (ts != null && !closed) {
+                                        skipEvaluator.applyCommunityTimestamps(epTok, ts);
+                                    }
+                                });
+                    });
+        }
     }
 
     private TextView makeTelemetryText(float sizeSp, int color, boolean tvClockStyle) {
@@ -1953,25 +1986,54 @@ final class MobilePlayerOverlay {
         if (!a.isLive() && a.prepared && a.player != null) {
             dur = a.player.getDuration();
             pos = a.player.getCurrentPosition();
-            // Community intro/credits skip runs regardless of MINI_PROGRESS_BAR visibility.
-            boolean hasNext =
-                    a.activeLine != null
-                            && a.activeEpisode != null
-                            && a.activeLine.episodes != null
-                            && a.activeLine.episodes.indexOf(a.activeEpisode) >= 0
-                            && a.activeLine.episodes.indexOf(a.activeEpisode) + 1
-                                    < a.activeLine.episodes.size();
-            boolean autoNext = a.prefs.getBoolean(Prefs.AUTO_NEXT, true);
-            IntroSkipEvaluator.Decision decision =
-                    skipEvaluator.evaluate(pos, dur, hasNext, autoNext);
-            if (decision.action == IntroSkipEvaluator.ACTION_SEEK && decision.targetMs >= 0L) {
-                a.player.seekTo((int) decision.targetMs);
-                if (!decision.toastMessage.isEmpty()) a.toast(decision.toastMessage);
-            } else if (decision.action == IntroSkipEvaluator.ACTION_NEXT_EPISODE
-                    && a.playbackControls != null) {
-                if (!decision.toastMessage.isEmpty()) a.toast(decision.toastMessage);
-                a.playbackControls.step(1);
-                return;
+            // Community intro/credits skip runs regardless of MINI_PROGRESS_BAR visibility, while
+            // strictly respecting active scrub/pause/lock/dialog guards, user-cancelled outro skip,
+            // and SESSION_SLEEP_TIMER end-of-episode expiry.
+            if (a.playbackControls != null
+                    && !a.playbackControls.transitioning
+                    && !a.playbackControls.isUserSeeking()
+                    && a.playbackControls.canRunSkipCountdown()) {
+                int curEpIdx =
+                        MobileInlinePlayer.resolveEpisodeIndex(a.activeLine, a.activeEpisode);
+                boolean autoNext = a.prefs.getBoolean(Prefs.AUTO_NEXT, true);
+                int repeatMode = a.prefs.getInt(Prefs.REPEAT_MODE, 0);
+                boolean hasNext =
+                        !a.playbackControls.outroSkipCancelledForEpisode
+                                && a.activeLine != null
+                                && a.activeLine.episodes != null
+                                && MobileInlinePlayer.resolveNextEpisodeIndex(
+                                                curEpIdx,
+                                                a.activeLine.episodes.size(),
+                                                autoNext,
+                                                repeatMode)
+                                        >= 0;
+                IntroSkipEvaluator.Decision decision =
+                        skipEvaluator.evaluate(
+                                pos,
+                                dur,
+                                hasNext
+                                        || PlaybackControls.SESSION_SLEEP_TIMER
+                                                .isEndOfEpisodeMode(),
+                                autoNext
+                                        || repeatMode == 2
+                                        || PlaybackControls.SESSION_SLEEP_TIMER
+                                                .isEndOfEpisodeMode());
+                if (decision.action == IntroSkipEvaluator.ACTION_SEEK && decision.targetMs >= 0L) {
+                    a.playbackControls.recordUserSeek((int) decision.targetMs);
+                    a.player.seekTo((int) decision.targetMs);
+                    if (!decision.toastMessage.isEmpty()) a.toast(decision.toastMessage);
+                } else if (decision.action == IntroSkipEvaluator.ACTION_NEXT_EPISODE
+                        && !a.playbackControls.outroSkipCancelledForEpisode) {
+                    if (PlaybackControls.SESSION_SLEEP_TIMER.onEpisodeCompleted()) {
+                        a.playbackControls.triggerSleepExpiry();
+                        return;
+                    }
+                    if (hasNext) {
+                        if (!decision.toastMessage.isEmpty()) a.toast(decision.toastMessage);
+                        a.playbackControls.step(1);
+                        return;
+                    }
+                }
             }
         }
 

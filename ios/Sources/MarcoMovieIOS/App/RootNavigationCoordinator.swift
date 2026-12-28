@@ -246,8 +246,7 @@ public final class RootNavigationCoordinator: UIViewController,
     private var lastDynamicPillDataSignature: String = ""
     private var wasShowingPlaybackOrDetail: Bool = false
     private var lastObservedHistoryUpdatedMs: Int64 = 0
-    private var dynamicPillPreviousScrollOffsetY: CGFloat = 0
-    private var dynamicPillScrollIdleWorkItem: DispatchWorkItem?
+    private var dynamicPillDragAnchorY: Double = 0
     private var editorialTopBarView: MarcoEditorialTopBarView?
     private var homeEditorialOverDarkHero: Bool = true
     private var homeEditorialScrolled: Bool = false
@@ -277,6 +276,7 @@ public final class RootNavigationCoordinator: UIViewController,
     private weak var presentedSettingsNav: UINavigationController?
     private weak var presentedSettingsController: SettingsSplitViewController?
     private weak var activeFloatingSearchController: MarcoFloatingSearchOverlayController?
+    private weak var activeEditorialBrandHubMenu: MarcoEditorialBrandHubMenuOverlayView?
 
     // Shared chrome visibility, scroll collapse, posture tracking & prewarm state
     private var dockHideReasons = Set<String>()
@@ -409,7 +409,6 @@ public final class RootNavigationCoordinator: UIViewController,
     // MARK: - Lifecycle
 
     deinit {
-        dynamicPillScrollIdleWorkItem?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -653,7 +652,9 @@ public final class RootNavigationCoordinator: UIViewController,
     @objc private func shortcutTab4() { selectSection(.settings) }
 
     @objc private func shortcutEscape() {
-        if let floating = activeFloatingSearchController, floating.presentingViewController != nil {
+        if let hubMenu = activeEditorialBrandHubMenu {
+            hubMenu.dismiss(animated: true)
+        } else if let floating = activeFloatingSearchController, floating.presentingViewController != nil {
             floating.dismissOverlay(animated: true)
         } else if let presented = presentedViewController {
             presented.dismiss(animated: true)
@@ -672,6 +673,22 @@ public final class RootNavigationCoordinator: UIViewController,
         activeFloatingSearchController
     }
 
+    public var isEditorialBrandHubMenuVisibleForTesting: Bool {
+        activeEditorialBrandHubMenu?.superview != nil
+    }
+
+    public func presentEditorialBrandHubMenuForTesting() {
+        presentEditorialBrandHubSheet()
+    }
+
+    public func triggerEditorialBrandHubActionForTesting(_ action: MarcoEditorialBrandHubAction) {
+        if let menu = activeEditorialBrandHubMenu {
+            menu.triggerAction(action)
+        } else {
+            executeEditorialBrandHubAction(action)
+        }
+    }
+
     public func presentFloatingSearchForTesting(initialQuery: String = "", animated: Bool = false) {
         presentFloatingSearchOverlay(
             initialQuery: initialQuery,
@@ -686,6 +703,7 @@ public final class RootNavigationCoordinator: UIViewController,
     }
 
     public func selectSection(_ section: AppSection) {
+        dismissEditorialBrandHubMenu(animated: false)
         if section == .discover {
             pushCuratedPosterWall(initialPresetId: nil, animated: true)
             return
@@ -727,8 +745,10 @@ public final class RootNavigationCoordinator: UIViewController,
         if let active = activeFloatingSearchController, active.presentingViewController != nil {
             return
         }
-        // If user is already inside the full SearchViewController, avoid stacking a redundant overlay.
-        if let nav = currentActiveNavigationController(), nav.topViewController is SearchViewController {
+        // If user is already inside the full SearchViewController or PanSearchViewController, avoid stacking a redundant overlay.
+        if let nav = currentActiveNavigationController(),
+           nav.topViewController is SearchViewController || nav.topViewController is PanSearchViewController
+        {
             return
         }
 
@@ -742,6 +762,29 @@ public final class RootNavigationCoordinator: UIViewController,
                 autoFocusKeyboard: autoFocusKeyboard,
                 animateEntrance: animated
             )
+            weak var morphedSearchVC: SearchViewController?
+            overlay.onPrepareFullSearchForMorph = { [weak self] payload in
+                guard let self = self else { return nil }
+                let pushed = self.pushSearch(
+                    query: payload.shouldExecuteImmediately ? payload.query : nil,
+                    prefillQuery: payload.shouldExecuteImmediately ? nil : payload.query,
+                    scope: payload.scope,
+                    animated: false
+                )
+                morphedSearchVC = pushed
+                if let nav = self.currentActiveNavigationController() {
+                    nav.view.layoutIfNeeded()
+                }
+                pushed?.view.layoutIfNeeded()
+                if animated && !UIAccessibility.isReduceMotionEnabled {
+                    pushed?.prepareForFloatingMorphReveal()
+                }
+                return pushed?.resolvedSearchBarFrameInWindow()
+            }
+            overlay.onCompleteFullSearchMorph = { [weak self] in
+                self?.activeFloatingSearchController = nil
+                morphedSearchVC?.completeFloatingMorphReveal(animated: animated)
+            }
             overlay.onExpandToFullSearch = { [weak self] payload in
                 guard let self = self else { return }
                 self.activeFloatingSearchController = nil
@@ -751,6 +794,12 @@ public final class RootNavigationCoordinator: UIViewController,
                     scope: payload.scope,
                     animated: animated
                 )
+            }
+            overlay.onOpenPanSearch = { [weak self] query in
+                guard let self = self else { return }
+                self.activeFloatingSearchController = nil
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.pushPanSearch(query: trimmed.isEmpty ? nil : trimmed, animated: animated)
             }
             overlay.onDismissed = { [weak self] in
                 self?.activeFloatingSearchController = nil
@@ -799,52 +848,31 @@ public final class RootNavigationCoordinator: UIViewController,
         applyChromeVisibility(for: snapshot, animated: animated)
     }
 
-    /// 120Hz zero-allocation scroll update: NEVER spawns spring animations during dragging or inertia!
-    public func updateHomeScrollOffset(_ offsetY: CGFloat, isDragging: Bool) {
-        let deltaY = offsetY - dynamicPillPreviousScrollOffsetY
-        dynamicPillPreviousScrollOffsetY = offsetY
+    func beginHomeDockDrag(at offsetY: CGFloat) {
+        dynamicPillDragAnchorY = Double(offsetY)
+    }
+
+    /// The pill reacts to a real drag. Layout, momentum and rubber-band
+    /// callbacks leave the last deliberate direction intact.
+    public func updateHomeScrollOffset(_ offsetY: CGFloat, isDragging: Bool, isDecelerating: Bool = false) {
         lastHomeScrollOffsetY = offsetY
         guard resolveCurrentPostureSnapshot().usesBottomFloatingDock, dockOwner == .home else { return }
-        let useDynamicPill = (effectiveBottomDockStyle == .dynamicPill)
 
-        if useDynamicPill {
-            dynamicPillScrollIdleWorkItem?.cancel()
-            dynamicPillScrollIdleWorkItem = nil
-
-            if !isDragging && CACurrentMediaTime() < suppressNonDraggingScrollCollapseUntil {
-                homeDockCollapseProgress = 0
-                lastAppliedDockCollapseTarget = 0
-                dynamicPillDockView?.setScrollMinimized(false, animated: false)
-                return
-            }
-
-            let currentlyMinimized = dynamicPillDockView?.isScrollMinimized ?? false
-            let wantMinimized = DynamicPillDeckMath.resolveScrollMinimizedState(
+        if effectiveBottomDockStyle == .dynamicPill {
+            guard isDragging, let pill = dynamicPillDockView else { return }
+            let minimized = DynamicPillDeckMath.resolveScrollMinimizedState(
                 offsetY: Double(offsetY),
-                deltaY: Double(deltaY),
-                currentlyMinimized: currentlyMinimized
+                dragAnchorY: &dynamicPillDragAnchorY,
+                currentlyMinimized: pill.isScrollMinimized
             )
-            homeDockCollapseProgress = wantMinimized ? 1.0 : 0.0
+            guard minimized != pill.isScrollMinimized else { return }
+            pill.setScrollMinimized(minimized, animated: true)
+            homeDockCollapseProgress = pill.isScrollMinimized ? 1.0 : 0.0
             lastAppliedDockCollapseTarget = homeDockCollapseProgress
-            dynamicPillDockView?.setScrollMinimized(wantMinimized, animated: true)
-
-            if wantMinimized {
-                let idleWork = DispatchWorkItem { [weak self] in
-                    guard let self = self,
-                          self.effectiveBottomDockStyle == .dynamicPill,
-                          self.dockOwner == .home
-                    else { return }
-                    self.homeDockCollapseProgress = 0
-                    self.lastAppliedDockCollapseTarget = 0
-                    self.dynamicPillDockView?.setScrollMinimized(false, animated: true)
-                }
-                dynamicPillScrollIdleWorkItem = idleWork
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: idleWork)
-            }
             return
         }
 
-        if !isDragging && CACurrentMediaTime() < suppressNonDraggingScrollCollapseUntil {
+        if !isDragging && !isDecelerating && CACurrentMediaTime() < suppressNonDraggingScrollCollapseUntil {
             if homeDockCollapseProgress > 0.002 || (floatingDockView?.collapseProgress ?? 0) > 0.002 {
                 homeDockCollapseProgress = 0
                 lastAppliedDockCollapseTarget = 0
@@ -876,16 +904,7 @@ public final class RootNavigationCoordinator: UIViewController,
     /// Executes a single `UIViewPropertyAnimator` settle snap once dragging/deceleration ends.
     public func settleHomeDockAfterDrag() {
         guard resolveCurrentPostureSnapshot().usesBottomFloatingDock, dockOwner == .home else { return }
-        let useDynamicPill = (effectiveBottomDockStyle == .dynamicPill)
-        if useDynamicPill {
-            // As soon as scrolling stops, smoothly expand the slim Logo+Text card back into the full Dynamic Pill.
-            dynamicPillScrollIdleWorkItem?.cancel()
-            dynamicPillScrollIdleWorkItem = nil
-            homeDockCollapseProgress = 0
-            lastAppliedDockCollapseTarget = 0
-            dynamicPillDockView?.setScrollMinimized(false, animated: true)
-            return
-        }
+        guard effectiveBottomDockStyle != .dynamicPill else { return }
         if CACurrentMediaTime() < suppressNonDraggingScrollCollapseUntil {
             homeDockCollapseProgress = 0
             lastAppliedDockCollapseTarget = 0
@@ -1840,13 +1859,14 @@ public final class RootNavigationCoordinator: UIViewController,
         setNeedsStatusBarAppearanceUpdate()
     }
 
+    @discardableResult
     private func pushSearch(
         query: String?,
         prefillQuery: String? = nil,
         scope: SearchSourceSelectionMode? = nil,
         animated: Bool
-    ) {
-        guard let nav = currentActiveNavigationController() else { return }
+    ) -> SearchViewController? {
+        guard let nav = currentActiveNavigationController() else { return nil }
         if let existing = nav.topViewController as? SearchViewController {
             if let scope {
                 existing.applySearchScope(scope, triggerSearchIfQueryPresent: false)
@@ -1857,7 +1877,7 @@ public final class RootNavigationCoordinator: UIViewController,
                 existing.prefillSearchText(prefill)
             }
             reconcileNavigationChrome(for: nav, animated: animated)
-            return
+            return existing
         }
         let searchVC = SearchViewController(
             store: AppStateStore.shared,
@@ -1868,6 +1888,30 @@ public final class RootNavigationCoordinator: UIViewController,
         nav.setNavigationBarHidden(false, animated: animated)
         nav.pushViewController(searchVC, animated: animated)
         reconcileNavigationChrome(for: nav, animated: animated)
+        return searchVC
+    }
+
+    @discardableResult
+    public func pushPanSearch(
+        query: String? = nil,
+        animated: Bool = true
+    ) -> PanSearchViewController? {
+        guard let nav = currentActiveNavigationController() else { return nil }
+        if let existing = nav.topViewController as? PanSearchViewController {
+            if let q = query, !q.isEmpty {
+                existing.applyPanSearchQuery(q)
+            }
+            reconcileNavigationChrome(for: nav, animated: animated)
+            return existing
+        }
+        let panVC = PanSearchViewController(
+            store: AppStateStore.shared,
+            initialQuery: query
+        )
+        nav.setNavigationBarHidden(false, animated: animated)
+        nav.pushViewController(panVC, animated: animated)
+        reconcileNavigationChrome(for: nav, animated: animated)
+        return panVC
     }
 
     private func isPushedOrImmersiveContent(in nav: UINavigationController) -> Bool {
@@ -1877,9 +1921,11 @@ public final class RootNavigationCoordinator: UIViewController,
         guard let top = nav.topViewController else { return false }
         return (top is StudioRibbonHelixViewController)
             || (top is VideoDetailViewController)
+            || (top is ActorProfileViewController)
             || (top is SplitMiniPlayerViewController)
             || (top is DynamicIslandSplitStageTransitionable)
             || (top is SearchViewController)
+            || (top is PanSearchViewController)
             || (top is CuratedPosterWallViewController)
     }
 
@@ -2292,7 +2338,7 @@ public final class RootNavigationCoordinator: UIViewController,
             }
 
         case .openConfigCenter:
-            ConfigCenterViewController.presentSheet(from: self, store: store)
+            SourceConfigCenterDetailViewController.chooseSource(from: self, store: store, includeGlobal: true)
 
         case .settingsSources:
             openSettingsCategory(.sources)
@@ -2479,43 +2525,87 @@ public final class RootNavigationCoordinator: UIViewController,
         }
     }
 
-    private func presentEditorialBrandHubSheet() {
-        let store = AppStateStore.shared
-        let activeSiteName = store.activeSite?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let subtitle = activeSiteName.isEmpty
-            ? "选择数据源、多仓或网盘配置"
-            : "当前片源：\(activeSiteName)"
-        let sheet = UIAlertController(title: "Marco Movie", message: subtitle, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "切换片源", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            self.selectSection(.home)
-            self.homeNavigationController()?.popToRootViewController(animated: false)
-            (self.cachedControllers[.home] as? HomeViewController)?.presentSitePicker()
-        })
-        sheet.addAction(UIAlertAction(title: "切换多仓子源", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            self.selectSection(.home)
-            self.homeNavigationController()?.popToRootViewController(animated: false)
-            (self.cachedControllers[.home] as? HomeViewController)?.presentMultiDepotPicker()
-        })
-        sheet.addAction(UIAlertAction(title: "配置中心", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            ConfigCenterViewController.presentSheet(from: self, store: AppStateStore.shared)
-        })
-        sheet.addAction(UIAlertAction(title: "刷新首页内容", style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            self.selectSection(.home)
-            self.homeNavigationController()?.popToRootViewController(animated: false)
-            (self.cachedControllers[.home] as? HomeViewController)?.refreshHomeContent()
-        })
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+    private func dismissEditorialBrandHubMenu(animated: Bool) {
+        guard let existing = activeEditorialBrandHubMenu else { return }
+        activeEditorialBrandHubMenu = nil
+        existing.dismiss(animated: animated)
+    }
 
-        if let popover = sheet.popoverPresentationController, let anchor = editorialTopBarView?.brandHubContainerForTesting {
-            popover.sourceView = anchor
-            popover.sourceRect = anchor.bounds
-            popover.permittedArrowDirections = .up
+    private func presentEditorialBrandHubSheet() {
+        if let existing = activeEditorialBrandHubMenu {
+            existing.dismiss(animated: true)
+            activeEditorialBrandHubMenu = nil
+            return
         }
-        MarcoModalPresenter.topPresenter(from: self).present(sheet, animated: true)
+        guard let hostView = rootTabBarController?.view ?? view else { return }
+        let store = AppStateStore.shared
+        let activeSiteName = store.activeSite?.name ?? ""
+        let availableSiteCount = store.visibleAvailableSites().count
+        let subs = store.storage.subscriptions()
+        let activeDepotName: String = {
+            if let siteSubId = store.activeSite?.subscriptionId,
+               !siteSubId.isEmpty,
+               let matched = subs.first(where: { $0.id == siteSubId && !$0.activeDepotName.isEmpty })
+            {
+                return matched.activeDepotName
+            }
+            return subs.first(where: { $0.enabled && !$0.activeDepotName.isEmpty })?.activeDepotName ?? ""
+        }()
+        let loggedInNetdiskCount = NetdiskProvider.allCases.reduce(into: 0) { count, provider in
+            let cred = store.storage.netdiskCredential(for: provider.rawValue).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cred.isEmpty else { return }
+            if provider == .uc {
+                let dual = NetdiskService.parseUcDualCredential(cred)
+                if dual.hasPcCookie || dual.hasTvToken || NetdiskSessionValidator.isUsable(driveKey: provider.rawValue, credential: cred) {
+                    count += 1
+                }
+            } else if NetdiskSessionValidator.isUsable(driveKey: provider.rawValue, credential: cred) {
+                count += 1
+            }
+        }
+        let menu = MarcoEditorialBrandHubMenuOverlayView(
+            activeSiteName: activeSiteName,
+            activeDepotName: activeDepotName,
+            availableSiteCount: availableSiteCount,
+            loggedInNetdiskCount: loggedInNetdiskCount,
+            overDarkHero: activeSection == .home && homeEditorialOverDarkHero,
+            isPrivacySpace: store.isPrivacySpaceUnlocked,
+            onSelectAction: { [weak self] action in
+                self?.executeEditorialBrandHubAction(action)
+            },
+            onDismissed: { [weak self] in
+                self?.activeEditorialBrandHubMenu = nil
+            }
+        )
+        activeEditorialBrandHubMenu = menu
+        menu.present(
+            in: hostView,
+            anchoredTo: editorialTopBarView?.brandHubContainerForTesting,
+            animated: true
+        )
+    }
+
+    private func ensureHomeRootForBrandHubAction() -> HomeViewController? {
+        if activeSection != .home {
+            selectSection(.home)
+        }
+        if let nav = homeNavigationController(), nav.viewControllers.count > 1 {
+            nav.popToRootViewController(animated: false)
+        }
+        return cachedControllers[.home] as? HomeViewController
+    }
+
+    private func executeEditorialBrandHubAction(_ action: MarcoEditorialBrandHubAction) {
+        switch action {
+        case .switchSource:
+            ensureHomeRootForBrandHubAction()?.presentSitePicker()
+        case .switchDepot:
+            ensureHomeRootForBrandHubAction()?.presentMultiDepotPicker()
+        case .openConfigCenter:
+            SourceConfigCenterDetailViewController.chooseSource(from: self, store: .shared, includeGlobal: true)
+        case .refreshHome:
+            ensureHomeRootForBrandHubAction()?.refreshHomeContent()
+        }
     }
 
     // MARK: - Native Liquid Glass Dynamic Pill Live Data & Actions
@@ -2921,9 +3011,12 @@ public final class RootNavigationCoordinator: UIViewController,
             )
 
         let shouldHideNavBar = (viewController is HomeViewController)
+            || (viewController is ConfigCenterViewController)
+            || (viewController is SourcesSettingsViewController)
             || (viewController is CuratedPosterWallViewController)
             || (viewController is StudioRibbonHelixViewController)
             || (viewController is VideoDetailViewController)
+            || (viewController is ActorProfileViewController)
             || (viewController is SplitMiniPlayerViewController)
             || (viewController is DynamicIslandSplitStageTransitionable)
             || isRootTabPage
@@ -2937,10 +3030,12 @@ public final class RootNavigationCoordinator: UIViewController,
                 dockOwner = .curated
             } else if (viewController is StudioRibbonHelixViewController)
                 || (viewController is VideoDetailViewController)
+                || (viewController is ActorProfileViewController)
                 || (viewController is SplitMiniPlayerViewController)
                 || (viewController is DynamicIslandSplitStageTransitionable)
                 || navigationController.viewControllers.count > 1
                 || (viewController is SearchViewController)
+                || (viewController is PanSearchViewController)
             {
                 dockOwner = .hidden
             } else if navigationController === sectionNavControllers[.home] {
@@ -2965,6 +3060,7 @@ public final class RootNavigationCoordinator: UIViewController,
         }
 
         let isPlaybackOrDetailScreen = (viewController is VideoDetailViewController)
+            || (viewController is ActorProfileViewController)
             || (viewController is SplitMiniPlayerViewController)
             || (viewController is DynamicIslandSplitStageTransitionable)
         if isPlaybackOrDetailScreen {

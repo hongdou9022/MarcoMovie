@@ -311,6 +311,7 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setClipChildren(false);
         footer.setClipToPadding(false);
+        footer.setPadding(px(2), px(4), px(4), px(4));
 
         TextView hint =
                 makeText("每秒自动采样真实参数 · 方向键可滚动 · 返回键返回", 10.6f, COLOR_TEXT_SECONDARY, TF_REGULAR);
@@ -508,27 +509,22 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
             h.loudnessBoostDb = a.prefs.getInt(Prefs.LOUDNESS_BOOST, 0);
         }
 
-        // Real Display mode & HDR capabilities (API 23+ / 24+).
+        // Real Display mode, physical panel size (vendor.display-size / sys.display-size / Bravia
+        // QFHD), switchable modes, and HDR capabilities (API 23+ / 24+).
         try {
-            WindowManager wm = (WindowManager) a.getSystemService(Context.WINDOW_SERVICE);
-            Display display = wm != null ? wm.getDefaultDisplay() : null;
-            if (display != null) {
-                h.displayRefreshHz = display.getRefreshRate();
-                if (Build.VERSION.SDK_INT >= 23) {
-                    Display.Mode mode = display.getMode();
-                    if (mode != null) {
-                        h.displayWidth = mode.getPhysicalWidth();
-                        h.displayHeight = mode.getPhysicalHeight();
-                        if (mode.getRefreshRate() > 1f) {
-                            h.displayRefreshHz = mode.getRefreshRate();
-                        }
-                    }
-                }
-                if (Build.VERSION.SDK_INT >= 24) {
-                    Display.HdrCapabilities caps = display.getHdrCapabilities();
-                    if (caps != null) {
-                        h.displaySupportedHdrTypes = caps.getSupportedHdrTypes();
-                    }
+            VideoOutput.DisplayResolutionProbe probe = VideoOutput.probeDisplayResolution(a);
+            h.displayWidth = probe.activeWidth;
+            h.displayHeight = probe.activeHeight;
+            h.displayRefreshHz = probe.activeRefreshHz;
+            h.physicalDisplayWidth = probe.physicalWidth;
+            h.physicalDisplayHeight = probe.physicalHeight;
+            h.maxSupportedDisplayWidth = probe.maxSupportedWidth;
+            h.maxSupportedDisplayHeight = probe.maxSupportedHeight;
+            Display display = VideoOutput.primaryDisplay(a);
+            if (display != null && Build.VERSION.SDK_INT >= 24) {
+                Display.HdrCapabilities caps = display.getHdrCapabilities();
+                if (caps != null) {
+                    h.displaySupportedHdrTypes = caps.getSupportedHdrTypes();
                 }
             }
         } catch (Throwable ignored) {
@@ -873,6 +869,7 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
     }
 
     private void applyActionPillStyle(Button btn, boolean focused) {
+        if (focused) FocusMotion.unclipAncestors(btn);
         GradientDrawable bg =
                 new GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,

@@ -51,7 +51,7 @@ final class ProxyAddress {
             if (path.startsWith("/kcache/") && path.length() > "/kcache/".length()) {
                 return true;
             }
-            if ("/hls".equals(path)) {
+            if ("/hls".equals(path) || "/hls.m3u8".equals(path)) {
                 String rawQuery = uri.getRawQuery();
                 if (rawQuery != null && !rawQuery.isEmpty()) {
                     for (String pair : rawQuery.split("&")) {

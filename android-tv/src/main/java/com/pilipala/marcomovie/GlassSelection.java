@@ -153,6 +153,11 @@ final class GlassSelection {
         owner.invalidate();
     }
 
+    static final int TV_CATEGORY_FOCUS_FILL = 0x94243854;
+    static final int TV_CATEGORY_IDLE_FILL = 0x2cffffff;
+    static final int TV_CATEGORY_FOCUS_STROKE = 0xf2e4f2ff;
+    static final int TV_CATEGORY_IDLE_STROKE = 0x4cffffff;
+
     void draw(Canvas canvas) {
         if (!positioned || target == null || target.getParent() != owner) return;
         bounds.set(left.value, top.value, right.value, bottom.value);
@@ -172,8 +177,8 @@ final class GlassSelection {
         }
         float maxRadius = Math.min(drawing.width(), drawing.height()) * .5f;
         float radius = cornerDp > 0 ? Math.min(a.dp(cornerDp), maxRadius) : maxRadius;
-        if (navigationLens
-                && (a.reduced || a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false))) {
+        boolean reducedTransparency = a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
+        if (navigationLens && (a.reduced || reducedTransparency)) {
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xff354353);
@@ -184,28 +189,52 @@ final class GlassSelection {
             canvas.drawRoundRect(drawing, radius, radius, paint);
             return;
         }
-        // On Android TV, render a single crisp translucent glass plate without per-frame
+        // On Android TV, render a single crisp Apple tvOS glass plate without per-frame
         // LinearGradient matrix shader uploads so nav bar & tab glides stay locked at 60fps.
         if (a.isTvDevice()) {
-            boolean activeFocus = owner.hasFocus();
+            boolean tvCategoryPill = !subtle && !navigationLens;
+            boolean activeFocus =
+                    tvCategoryPill ? (target != null && target.hasFocus()) : owner.hasFocus();
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(
-                    navigationLens
-                            ? (activeFocus ? 0x56eef6ff : 0x24e8f2ff)
-                            : (activeFocus ? 0x38ffffff : 0x24ffffff));
+            if (tvCategoryPill) {
+                if (reducedTransparency) {
+                    paint.setColor(activeFocus ? 0xff354353 : 0xff222a36);
+                } else {
+                    paint.setColor(activeFocus ? TV_CATEGORY_FOCUS_FILL : TV_CATEGORY_IDLE_FILL);
+                }
+            } else {
+                paint.setColor(
+                        navigationLens
+                                ? (activeFocus ? 0x56eef6ff : 0x24e8f2ff)
+                                : (activeFocus ? 0x38ffffff : 0x24ffffff));
+            }
             canvas.drawRoundRect(drawing, radius, radius, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(
-                    Math.max(1, a.dp(navigationLens ? (activeFocus ? 1.6f : 1.0f) : 1.0f)));
-            paint.setColor(
-                    navigationLens
-                            ? (activeFocus ? 0xf2f5faff : 0x5ce8f2ff)
-                            : (activeFocus ? 0xa0ffffff : 0x54ffffff));
+                    Math.max(
+                            1,
+                            a.dp(
+                                    navigationLens
+                                            ? (activeFocus ? 1.6f : 1.0f)
+                                            : (tvCategoryPill && activeFocus ? 1.6f : 1.0f))));
+            if (tvCategoryPill) {
+                if (reducedTransparency) {
+                    paint.setColor(activeFocus ? 0xffd5e4f5 : 0xff4b5b6e);
+                } else {
+                    paint.setColor(
+                            activeFocus ? TV_CATEGORY_FOCUS_STROKE : TV_CATEGORY_IDLE_STROKE);
+                }
+            } else {
+                paint.setColor(
+                        navigationLens
+                                ? (activeFocus ? 0xf2f5faff : 0x5ce8f2ff)
+                                : (activeFocus ? 0xa0ffffff : 0x54ffffff));
+            }
             canvas.drawRoundRect(drawing, radius, radius, paint);
-            if (!a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false)) {
+            if (!reducedTransparency) {
                 paint.setStrokeWidth(Math.max(1, a.dp(0.85f)));
-                paint.setColor(activeFocus ? 0x36ffffff : 0x1affffff);
+                paint.setColor(activeFocus ? 0x48ffffff : 0x24ffffff);
                 float lineInset =
                         Math.min(drawing.width() * 0.25f, Math.max(a.dp(6), radius * 0.6f));
                 canvas.drawLine(

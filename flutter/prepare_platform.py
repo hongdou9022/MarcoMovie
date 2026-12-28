@@ -4267,6 +4267,49 @@ def _patch_flutter_catpaw_host(host_cjs: Path) -> None:
     host_cjs.write_text(src, encoding="utf-8")
 
 
+def _prepare_windows_video(runner: Path) -> None:
+    """Use the project-local MPV texture bridge after Flutter creates its targets."""
+    cmake = runner.parent / "CMakeLists.txt"
+    if not cmake.exists():
+        return
+    text = cmake.read_text(encoding="utf-8")
+    anchor = "include(flutter/generated_plugins.cmake)"
+    include = 'include("${CMAKE_CURRENT_SOURCE_DIR}/../windows_native/mpv.cmake")'
+    if include not in text:
+        if anchor not in text:
+            raise RuntimeError("Windows Flutter plugin registration not found")
+        cmake.write_text(text.replace(anchor, anchor + "\n" + include, 1), encoding="utf-8")
+
+
+def _prepare_windows_pip(runner: Path) -> None:
+    header, source = runner / "flutter_window.h", runner / "flutter_window.cpp"
+    if not header.exists() or not source.exists():
+        return
+    cpp = source.read_text(encoding="utf-8")
+    h = header.read_text(encoding="utf-8")
+    if "window_bounds_channel_" not in cpp or "flutter_controller_;" not in h:
+        return
+    shutil.copy2(ROOT / "windows_native/marco_pip.h", runner / "marco_pip.h")
+    if "MarcoPictureInPicture pip_;" not in h:
+        h = h.replace('#include "win32_window.h"',
+                      '#include "win32_window.h"\n#include "marco_pip.h"', 1)
+        h = h.replace("flutter_controller_;", "flutter_controller_;\n  MarcoPictureInPicture pip_;", 1)
+        header.write_text(h, encoding="utf-8")
+    if '"enterPictureInPicture"' not in cpp:
+        hook = 'if (call.method_name() == "getStartupPlacementStatus") {'
+        cpp = cpp.replace(hook, '''if (call.method_name() == "enterPictureInPicture") {
+          result->Success(flutter::EncodableValue(pip_.Enter(GetHandle())));
+        } else if (call.method_name() == "leavePictureInPicture") {
+          result->Success(flutter::EncodableValue(pip_.Leave(GetHandle())));
+        } else ''' + hook, 1)
+        for sig in ("CaptureNormalRectIfWindowed(HWND hwnd)", "SaveWindowPlacementToRegistry()"):
+            start = "void FlutterWindow::" + sig + " {"
+            cpp = cpp.replace(start, start + "\n  if (pip_.active()) return;", 1)
+        cpp = cpp.replace("if (initial_placement_applied_) {\n    switch (message)",
+                          "if (initial_placement_applied_ && !pip_.active()) {\n    switch (message)", 1)
+        source.write_text(cpp, encoding="utf-8")
+
+
 def main() -> None:
     subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/prepare_python_html.py'), '--check'], check=True)
     subprocess.run([sys.executable, str(REPO_ROOT / 'scripts/prepare_python_modules.py'), '--check'], check=True)
@@ -6406,6 +6449,8 @@ def main() -> None:
                 changed = True
         if changed:
             win_fw.write_text(text, encoding="utf-8")
+    _prepare_windows_video(win_runner)
+    _prepare_windows_pip(win_runner)
     win_runner_cmake = win_runner / "CMakeLists.txt"
     if win_runner_cmake.exists():
         cmake_text = win_runner_cmake.read_text(encoding="utf-8")

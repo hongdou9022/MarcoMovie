@@ -108,6 +108,7 @@ public final class Cms {
     public static final class Parse {
         public String name = "", url = "";
         public int type;
+        public final List<String> flags = new ArrayList<>();
         public final Map<String, String> headers = new LinkedHashMap<>();
     }
 
@@ -149,6 +150,7 @@ public final class Cms {
     public static final class Config {
         public final List<Site> sites = new ArrayList<>();
         public final List<Parse> parses = new ArrayList<>();
+        public final List<String> flags = new ArrayList<>();
         public final List<SniffRule> rules = new ArrayList<>();
         public final List<String> ads = new ArrayList<>();
         public final List<String> danmakuUrls = new ArrayList<>();
@@ -183,6 +185,60 @@ public final class Cms {
         public int timeoutSec;
         public Object ext;
         public boolean extTooLarge;
+        private transient volatile Object cachedExtRef;
+        private transient volatile String cachedExtString;
+        private transient volatile String cachedExtSignature;
+
+        public String extAsString() {
+            Object cur = this.ext;
+            if (cur == null || cur == JSONObject.NULL) return "";
+            if (cur instanceof String) return (String) cur;
+            if (cur == cachedExtRef && cachedExtString != null) {
+                return cachedExtString;
+            }
+            String serialized = cur.toString();
+            cachedExtString = serialized;
+            cachedExtRef = cur;
+            return serialized;
+        }
+
+        public String extSignature() {
+            Object cur = this.ext;
+            if (cur == null || cur == JSONObject.NULL) return "";
+            if (cur == cachedExtRef && cachedExtSignature != null) {
+                return cachedExtSignature;
+            }
+            String trimmed = extAsString().trim();
+            String sig;
+            if (trimmed.length() <= 192) {
+                sig = trimmed;
+            } else {
+                try {
+                    java.security.MessageDigest md =
+                            java.security.MessageDigest.getInstance("SHA-256");
+                    byte[] dig =
+                            md.digest(trimmed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder(72);
+                    sb.append("sha256:");
+                    for (byte b : dig) {
+                        sb.append(Character.forDigit((b & 0xff) >>> 4, 16));
+                        sb.append(Character.forDigit(b & 0x0f, 16));
+                    }
+                    sig = sb.toString();
+                } catch (Throwable ignored) {
+                    sig = trimmed;
+                }
+            }
+            cachedExtSignature = sig;
+            return sig;
+        }
+
+        void primeExtCache() {
+            Object cur = this.ext;
+            if (cur != null && !(cur instanceof String)) {
+                extSignature();
+            }
+        }
 
         String defaultJar(Config config) {
             if (ownerSpider != null) return ownerSpider;
@@ -203,13 +259,16 @@ public final class Cms {
                 return ((String) ext).length() > MAX_EXT_SIZE;
             }
             if (ext instanceof JSONObject || ext instanceof JSONArray) {
-                return ext.toString().length() > MAX_EXT_SIZE;
+                return extAsString().length() > MAX_EXT_SIZE;
             }
             return false;
         }
 
         public boolean isNetdiskSite() {
             String lowerApi = api == null ? "" : api.toLowerCase(Locale.ROOT);
+            if (lowerApi.startsWith("pansou://") || lowerApi.startsWith("panapi://")) {
+                return true;
+            }
             String lowerName = name == null ? "" : name.toLowerCase(Locale.ROOT);
             String lowerKey = key == null ? "" : key.toLowerCase(Locale.ROOT);
             boolean explicitNetdisk =
@@ -225,7 +284,12 @@ public final class Cms {
                             || lowerName.contains("木偶")
                             || lowerName.contains("网盘")
                             || lowerName.contains("云盘")
-                            || lowerName.contains("夸克");
+                            || lowerName.contains("夸克")
+                            || lowerName.contains("夸父")
+                            || lowerName.contains("优汐")
+                            || lowerName.contains("阿狸")
+                            || lowerName.contains("嘟嘟")
+                            || lowerName.contains("光鸭");
             if (lowerName.contains("秒播")
                     || (lowerApi.startsWith("csp_wex") && !explicitNetdisk)
                     || lowerApi.contains("ikanbot")
@@ -261,8 +325,13 @@ public final class Cms {
                     || lowerName.contains("盘搜")
                     || lowerName.contains("搜盘")
                     || lowerName.contains("夸克")
+                    || lowerName.contains("夸父")
+                    || lowerName.contains("优汐")
                     || lowerName.contains("阿里")
+                    || lowerName.contains("阿狸")
                     || lowerName.contains("百度")
+                    || lowerName.contains("嘟嘟")
+                    || lowerName.contains("光鸭")
                     || lowerName.contains("迅雷")
                     || lowerName.contains("天翼")
                     || lowerName.contains("移动云")
@@ -387,7 +456,8 @@ public final class Cms {
                 tmdbSeriesId = "",
                 tvmazeSeriesId = "",
                 imdbSeriesId = "",
-                tvdbSeriesId = "";
+                tvdbSeriesId = "",
+                searchQuery = "";
         public final List<String> aliases = new ArrayList<>();
         public final List<String> embyItemOrder = new ArrayList<>();
         public final List<Line> lines = new ArrayList<>();
@@ -412,6 +482,10 @@ public final class Cms {
 
     public static final class Line {
         public String name;
+
+        /** Optional playback-engine override when a share line was expanded via {@code push_agent}. */
+        public Cms.Site playbackSite;
+
         public final List<Episode> episodes = new ArrayList<>();
     }
 
@@ -425,6 +499,7 @@ public final class Cms {
 
     public static final class Listing {
         public int page = 1, pageCount = 1;
+        public boolean pageCountExplicit;
         public final List<Video> videos = new ArrayList<>();
     }
 
@@ -552,8 +627,10 @@ public final class Cms {
                     }
                     return SHARE_PATH.matcher(path).matches();
                 case "cloud.189.cn":
+                case "h5.cloud.189.cn":
                     return path.matches("/t/[A-Za-z0-9_-]+/?")
-                            || (path.equals("/web/share") && hasShareQueryValue(uri, "code"));
+                            || ((path.equals("/web/share") || path.equals("/share.html"))
+                                    && hasShareQueryValue(uri, "code"));
                 case "caiyun.139.com":
                 case "yun.139.com":
                     return path.matches("/w/i/[A-Za-z0-9_-]+/?")
@@ -1121,12 +1198,27 @@ public final class Cms {
     }
 
     public static Config parseConfig(String text, String origin) throws Exception {
-        return parseConfig(text, origin, null);
+        return parseConfig(text, origin, null, null);
+    }
+
+    public static Config parseFreshConfig(String text, String origin) throws Exception {
+        return parseConfig(text, origin, null, Cms::fetchFreshImport);
+    }
+
+    static Config parseConfigWithFetcher(
+            String text, String origin, Warehouse.Reader warehouseReader) throws Exception {
+        return parseConfig(text, origin, null, warehouseReader);
     }
 
     // A merge consumes both the typed config and its decoded source object. Return that same
     // object for this one call without retaining multi-megabyte arbitrary fields in Cms.Config.
     static Config parseConfig(String text, String origin, JSONObject[] sourceObject)
+            throws Exception {
+        return parseConfig(text, origin, sourceObject, null);
+    }
+
+    static Config parseConfig(
+            String text, String origin, JSONObject[] sourceObject, Warehouse.Reader warehouseReader)
             throws Exception {
         if (configExceedsLimit(text)) {
             throw new IOException("配置超过 16 MB 限制");
@@ -1258,14 +1350,16 @@ public final class Cms {
             sites = new JSONArray().put(root);
         }
         if (Warehouse.isCatalog(root)) {
+            final Warehouse.Reader wf =
+                    warehouseReader != null ? warehouseReader : Cms::fetchImport;
             String resolved =
                     Warehouse.resolve(
                             text,
                             origin,
-                            Cms::fetchImport,
+                            wf,
                             raw -> new JSONObject(withoutComments(raw)),
-                            (raw, base) -> parseConfig(raw, base));
-            return parseConfig(resolved, origin, sourceObject);
+                            (raw, base) -> parseConfig(raw, base, null, wf));
+            return parseConfig(resolved, origin, sourceObject, wf);
         }
         if ((sites == null || sites.length() == 0)
                 && root.optJSONArray("lives") != null
@@ -1318,6 +1412,7 @@ public final class Cms {
         String rawSpider = optSafeString(root, "spider", "").trim();
         if (rawSpider.isEmpty()) rawSpider = optSafeString(root, "jar", "").trim();
         out.spider = rawSpider.isEmpty() ? "" : resolveConfigJar(origin, rawSpider);
+        String relativeBase = inferRelativeResourceBase(origin, out.spider, sites);
         JSONArray parses = root.optJSONArray("parses");
         if (parses != null) {
             for (int i = 0; i < Math.min(100, parses.length()); i++) {
@@ -1333,14 +1428,19 @@ public final class Cms {
                 p.headers.put("User-Agent", USER_AGENT);
                 copySafeHeaders(p.headers, pj.opt("header"));
                 copySafeHeaders(p.headers, pj.opt("headers"));
+                appendStringList(p.flags, pj.opt("flag"));
+                appendStringList(p.flags, pj.opt("flags"));
                 JSONObject pExt = pj.optJSONObject("ext");
                 if (pExt != null) {
                     copySafeHeaders(p.headers, pExt.opt("header"));
                     copySafeHeaders(p.headers, pExt.opt("headers"));
+                    appendStringList(p.flags, pExt.opt("flag"));
+                    appendStringList(p.flags, pExt.opt("flags"));
                 }
                 out.parses.add(p);
             }
         }
+        appendStringList(out.flags, root.opt("flags"));
         JSONArray rulesArr = root.optJSONArray("rules");
         if (rulesArr != null) {
             for (int i = 0; i < Math.min(200, rulesArr.length()); i++) {
@@ -1393,12 +1493,12 @@ public final class Cms {
             String rawGroup = optSafeString(j, "group", "").trim();
             s.group = rawGroup.isEmpty() ? "默认分组" : rawGroup;
             s.type = Json.integer(j, "type", -1);
-            s.api = resolve(origin, optSafeString(j, "api", "").trim());
+            s.api = resolve(relativeBase, optSafeString(j, "api", "").trim());
             s.originalApi = s.api;
             String rawJar = optSafeString(j, "jar", "").trim();
             if (!rawJar.isEmpty() && !rawJar.equals(lastJar)) {
                 lastJar = rawJar;
-                lastResolvedJar = resolveConfigJar(origin, rawJar);
+                lastResolvedJar = resolveConfigJar(relativeBase, rawJar);
             }
             s.jar = rawJar.isEmpty() ? "" : lastResolvedJar;
             s.ownerSpider =
@@ -1415,9 +1515,10 @@ public final class Cms {
             // change these fields; the merger does not alter headers, UA or the searchable flag.
             if (decoded != null && decodedType == s.type) {
                 if (s.playUrl.isEmpty() && s.requiresParser) s.playUrl = defaultJsonParseUrl;
-                s.ext = resolveConfigExt(s.ext, origin);
+                s.ext = resolveConfigExt(s.ext, relativeBase);
+                s.primeExtCache();
                 if (s.danmakuUrl == null || s.danmakuUrl.isEmpty()) {
-                    s.danmakuUrl = extractSiteDanmakuUrl(j, s.ext, origin);
+                    s.danmakuUrl = extractSiteDanmakuUrl(j, s.ext, relativeBase);
                 }
                 out.sites.add(s);
                 continue;
@@ -1439,8 +1540,9 @@ public final class Cms {
                             && "null".equalsIgnoreCase(((String) rawExt).trim()))) {
                 rawExt = null;
             }
-            s.ext = resolveConfigExt(rawExt, origin);
-            s.danmakuUrl = extractSiteDanmakuUrl(j, s.ext, origin);
+            s.ext = resolveConfigExt(rawExt, relativeBase);
+            s.primeExtCache();
+            s.danmakuUrl = extractSiteDanmakuUrl(j, s.ext, relativeBase);
             s.requiresParser =
                     !s.playUrl.isEmpty()
                             || Json.integer(j, "parse", 0) == 1
@@ -1559,7 +1661,75 @@ public final class Cms {
         return urls.isEmpty() ? "" : urls.get(0);
     }
 
-    private static Object resolveConfigExt(Object ext, String origin) {
+    private static String urlDirectoryPrefix(String value) {
+        if (value == null || value.isEmpty()) return "";
+        int query = value.indexOf('?');
+        String clean = query >= 0 ? value.substring(0, query) : value;
+        int slash = clean.lastIndexOf('/');
+        int scheme = clean.indexOf("://");
+        if (slash <= scheme + 2) return "";
+        return clean.substring(0, slash + 1);
+    }
+
+    /**
+     * Infers the upstream repository directory as relative-resource base when a mirror/proxy URL
+     * serves another repository's JSON whose spider and site scripts live under the upstream host.
+     */
+    static String inferRelativeResourceBase(String origin, String spiderDecl, JSONArray sites) {
+        if (origin == null || origin.isEmpty() || !isHttp(origin)) return origin;
+        if (spiderDecl == null || spiderDecl.isEmpty() || sites == null || sites.length() == 0) {
+            return origin;
+        }
+        String spiderUrl = spiderDecl.split("(?i);md5;", 2)[0].trim();
+        if (!isHttp(spiderUrl) || sameOrigin(origin, spiderUrl)) return origin;
+        String spiderDir = urlDirectoryPrefix(spiderUrl);
+        if (spiderDir.isEmpty()) return origin;
+        String originHost;
+        try {
+            originHost = new URL(origin).getHost().toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+            return origin;
+        }
+        int spiderDirHits = 0;
+        int originHostHits = 0;
+        for (int i = 0; i < sites.length(); i++) {
+            JSONObject j = sites.optJSONObject(i);
+            if (j == null) continue;
+            String api = optSafeString(j, "api", "").trim();
+            Object extObj = j.isNull("ext") ? null : j.opt("ext");
+            String extStr = extObj instanceof String ? ((String) extObj).trim() : "";
+            String[] candidates = new String[] {api, extStr};
+            for (String cand : candidates) {
+                if (cand.isEmpty()) continue;
+                String[] segs =
+                        cand.contains("$$$") ? cand.split("\\$\\$\\$", -1) : new String[] {cand};
+                for (String seg : segs) {
+                    String s = seg.trim();
+                    if (!isHttp(s)) continue;
+                    if (s.startsWith(spiderDir)) {
+                        spiderDirHits++;
+                    }
+                    try {
+                        String h = new URL(s).getHost();
+                        if (h != null && h.equalsIgnoreCase(originHost)) {
+                            originHostHits++;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+        return (spiderDirHits >= 2 && originHostHits == 0) ? spiderUrl : origin;
+    }
+
+    private static boolean isRelativeOrClanPath(String value) {
+        if (value == null || value.isEmpty()) return false;
+        return value.startsWith("./")
+                || value.startsWith("../")
+                || value.regionMatches(true, 0, "clan://", 0, 7);
+    }
+
+    static Object resolveConfigExt(Object ext, String origin) {
         if (origin == null || origin.isEmpty() || origin.startsWith("marco-tv-multi://")) {
             return ext;
         }
@@ -1570,7 +1740,7 @@ public final class Cms {
                 boolean changed = false;
                 for (int i = 0; i < segments.length; i++) {
                     String seg = segments[i];
-                    if (seg.startsWith("./") || seg.startsWith("../")) {
+                    if (isRelativeOrClanPath(seg)) {
                         String resolved = resolve(origin, seg);
                         if (!resolved.equals(seg)) {
                             segments[i] = resolved;
@@ -1588,23 +1758,49 @@ public final class Cms {
                 }
                 return ext;
             }
-            if (path.startsWith("./") || path.startsWith("../")) return resolve(origin, path);
+            if (isRelativeOrClanPath(path)) return resolve(origin, path);
         } else if (ext instanceof JSONObject) {
             JSONObject object = (JSONObject) ext;
             boolean localOrigin = origin.startsWith("file://") || origin.startsWith("clan://");
             String[] fields =
                     localOrigin
                             ? new String[] {
-                                "json", "url", "rule", "site", "file", "token", "quark", "uc",
-                                "ali", "cookie", "config", "api", "danmaku", "danmu"
+                                "json",
+                                "url",
+                                "rule",
+                                "site",
+                                "siteUrl",
+                                "file",
+                                "token",
+                                "quark",
+                                "uc",
+                                "ali",
+                                "cookie",
+                                "config",
+                                "commonConfig",
+                                "api",
+                                "danmaku",
+                                "danmu",
+                                "ext"
                             }
                             : new String[] {
-                                "json", "url", "rule", "site", "file", "token", "config", "api",
-                                "danmaku", "danmu"
+                                "json",
+                                "url",
+                                "rule",
+                                "site",
+                                "siteUrl",
+                                "file",
+                                "token",
+                                "config",
+                                "commonConfig",
+                                "api",
+                                "danmaku",
+                                "danmu",
+                                "ext"
                             };
             for (String field : fields) {
                 String path = optSafeString(object, field, "").trim();
-                if (path.startsWith("./") || path.startsWith("../")) {
+                if (isRelativeOrClanPath(path)) {
                     try {
                         object.put(field, resolve(origin, path));
                     } catch (Exception ignored) {
@@ -2021,11 +2217,7 @@ public final class Cms {
             Class<?> cls = Class.forName("com.pilipala.marcomovie.TvDualStackHttp");
             java.lang.reflect.Method m =
                     cls.getDeclaredMethod(
-                            "openConnection",
-                            URL.class,
-                            List.class,
-                            boolean.class,
-                            boolean.class);
+                            "openConnection", URL.class, List.class, boolean.class, boolean.class);
             m.setAccessible(true);
             return m;
         } catch (Throwable ignored) {
@@ -2118,8 +2310,7 @@ public final class Cms {
 
     static String sanitizeEndpointForLog(URL url) {
         if (url == null) return "<unknown>";
-        String scheme =
-                url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
+        String scheme = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
         String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT);
         if (scheme.isEmpty() || host.isEmpty()) return "<unknown>";
         int port = url.getPort();
@@ -2267,7 +2458,8 @@ public final class Cms {
                 java.security.cert.X509Certificate isrgCert =
                         (java.security.cert.X509Certificate)
                                 cf.generateCertificate(
-                                        new ByteArrayInputStream(ISRG_ROOT_X1_PEM.getBytes("UTF-8")));
+                                        new ByteArrayInputStream(
+                                                ISRG_ROOT_X1_PEM.getBytes("UTF-8")));
                 java.security.KeyStore ks =
                         java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
                 ks.load(null, null);
@@ -2451,9 +2643,26 @@ public final class Cms {
     }
 
     public static String fetchImport(String address) throws Exception {
+        return fetchImportInternal(address, false);
+    }
+
+    /**
+     * Fetches a subscription or warehouse manifest bypassing HTTP response caches and instructing
+     * upstream CDNs / proxies to revalidate.
+     */
+    public static String fetchFreshImport(String address) throws Exception {
+        return fetchImportInternal(address, true);
+    }
+
+    private static String fetchImportInternal(String address, boolean bypassCache)
+            throws Exception {
         if (!isHttp(address)) throw new IOException("只支持 HTTP(S) 地址");
         URL initialUrl = new URL(normalizeHttp(address));
         Map<String, String> headers = new LinkedHashMap<>();
+        if (bypassCache) {
+            headers.put("Cache-Control", "no-cache, no-store, max-age=0");
+            headers.put("Pragma", "no-cache");
+        }
         if (initialUrl.getUserInfo() != null) {
             String credentials =
                     URLDecoder.decode(initialUrl.getUserInfo().replace("+", "%2B"), "UTF-8");
@@ -2853,6 +3062,11 @@ public final class Cms {
             c.setRequestProperty("User-Agent", effectiveUa != null ? effectiveUa : USER_AGENT);
             for (Map.Entry<String, String> e : forwarded.entrySet()) {
                 c.setRequestProperty(e.getKey(), e.getValue());
+                if ("Cache-Control".equalsIgnoreCase(e.getKey())
+                        && e.getValue() != null
+                        && e.getValue().toLowerCase(Locale.ROOT).contains("no-cache")) {
+                    c.setUseCaches(false);
+                }
             }
             if (forceUaOverride && effectiveUa != null) {
                 c.setRequestProperty("User-Agent", effectiveUa);
@@ -3143,9 +3357,7 @@ public final class Cms {
                             }));
         }
         long dohBudgetMs =
-                RequestScope.isSearchFastFail()
-                        ? RequestScope.boundedTimeoutMs(1800, 600)
-                        : 4000L;
+                RequestScope.isSearchFastFail() ? RequestScope.boundedTimeoutMs(1800, 600) : 4000L;
         long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(dohBudgetMs);
         IndexedDohQueryResult[] collected = new IndexedDohQueryResult[endpoints.length];
         boolean[] finished = new boolean[endpoints.length];
@@ -3538,14 +3750,22 @@ public final class Cms {
     }
 
     public static String query(String address, String... pairs) throws Exception {
-        URI u = new URI(address);
+        String normalizedAddress = normalizeHttp(address);
+        URI u = new URI(normalizedAddress);
         String existing = u.getRawQuery();
         List<String> p = new ArrayList<>();
         Set<String> replaced = new HashSet<>();
         for (int i = 0; i < pairs.length; i += 2) replaced.add(pairs[i]);
         if (existing != null)
             for (String part : existing.split("&")) {
-                String key = URLDecoder.decode(part.split("=", 2)[0], "UTF-8");
+                if (part.isEmpty()) continue;
+                String rawKey = part.split("=", 2)[0];
+                String key;
+                try {
+                    key = URLDecoder.decode(rawKey, "UTF-8");
+                } catch (IllegalArgumentException badPct) {
+                    key = rawKey;
+                }
                 if (!replaced.contains(key)) p.add(part);
             }
         for (int i = 0; i < pairs.length; i += 2)
@@ -3553,7 +3773,7 @@ public final class Cms {
                     URLEncoder.encode(pairs[i], "UTF-8")
                             + "="
                             + URLEncoder.encode(pairs[i + 1], "UTF-8"));
-        String base = address.split("[?#]", 2)[0];
+        String base = normalizedAddress.split("[?#]", 2)[0];
         StringBuilder joined = new StringBuilder();
         for (String part : p) {
             if (joined.length() > 0) joined.append('&');
@@ -3838,8 +4058,11 @@ public final class Cms {
     private static Video video(JSONObject j) {
         Video v = new Video();
         v.id = optSafeString(j, "vod_id", "");
+        if (v.id.isEmpty()) v.id = optSafeString(j, "vod_ids", "");
         String vTitle = optSafeString(j, "vod_name", "");
         v.title = vTitle.isEmpty() ? "未命名影片" : vTitle;
+        v.searchQuery =
+                optSafeString(j, "_marco_search_query", optSafeString(j, "search_query", ""));
         parseExplicitAliases(j, v.aliases);
         v.poster = optSafeString(j, "vod_pic", "");
         v.remarks = optSafeString(j, "vod_remarks", "");
@@ -3909,7 +4132,9 @@ public final class Cms {
                 Object rawId = embyOrderArr.opt(i);
                 if (rawId instanceof String) {
                     String idVal = ((String) rawId).trim();
-                    if (!idVal.isEmpty() && !"null".equalsIgnoreCase(idVal) && seenOrder.add(idVal)) {
+                    if (!idVal.isEmpty()
+                            && !"null".equalsIgnoreCase(idVal)
+                            && seenOrder.add(idVal)) {
                         v.embyItemOrder.add(idVal);
                     }
                 }
@@ -4053,7 +4278,9 @@ public final class Cms {
                                 .matcher(attrs);
                 if (pcM.find()) {
                     try {
-                        l.pageCount = Math.max(l.page, Integer.parseInt(pcM.group(1)));
+                        int parsedPageCount = Integer.parseInt(pcM.group(1));
+                        l.pageCount = Math.max(l.page, parsedPageCount);
+                        if (parsedPageCount > 0) l.pageCountExplicit = true;
                     } catch (Exception ignored) {
                     }
                 }
@@ -4076,9 +4303,11 @@ public final class Cms {
         }
         Listing l = new Listing();
         l.page = Math.max(1, o.optInt("page", 1));
-        l.pageCount = Math.max(l.page, o.optInt("pagecount", l.page));
+        int rawPageCount = o.optInt("pagecount", -1);
+        l.pageCount = Math.max(l.page, rawPageCount > 0 ? rawPageCount : l.page);
         JSONArray a = o.optJSONArray("list");
         if (a == null) throw new IOException("来源没有返回 JSON list");
+        l.pageCountExplicit = o.has("pagecount") && (rawPageCount > 0 || a.length() == 0);
         if (a.length() > 500) throw new IOException("单页超过 500 项限制");
         for (int i = 0; i < a.length(); i++) {
             JSONObject j = a.optJSONObject(i);

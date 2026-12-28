@@ -1,3 +1,4 @@
+import 'core/windows_gpu_profile.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show DisplayFeatureType, PlatformDispatcher, PointerDeviceKind;
@@ -149,6 +150,8 @@ void _applyWinningBootstrapSideEffects(MarcoAppBootstrapResult result) {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   configureWindowsDataDirOverride(args);
+  configureWindowsPreferencesWorker();
+  if (Platform.isWindows) unawaited(WindowsGpuProfile.initialize());
   AppLog.init();
   MarcoLaunchDiagnostics.record('dart_main');
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -525,6 +528,8 @@ class _MarcoMovieAppState extends State<MarcoMovieApp>
   ]);
   final IosRootTabNavigatorObserver _rootTabNavigatorObserver =
       IosRootTabNavigatorObserver();
+  final WindowsModalRouteObserver _windowsModalRouteObserver =
+      WindowsModalRouteObserver();
 
   @override
   void initState() {
@@ -534,6 +539,7 @@ class _MarcoMovieAppState extends State<MarcoMovieApp>
 
   @override
   void dispose() {
+    _windowsModalRouteObserver.reset();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -560,6 +566,7 @@ class _MarcoMovieAppState extends State<MarcoMovieApp>
           scrollBehavior: const AppScrollBehavior(),
           navigatorObservers: <NavigatorObserver>[
             _rootTabNavigatorObserver,
+            if (!kIsWeb && Platform.isWindows) _windowsModalRouteObserver,
             if (OhosRuntime.isOhos) _ohosDockObserver,
           ],
           title: 'Marco Movie',

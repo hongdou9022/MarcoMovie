@@ -5,26 +5,24 @@ import 'package:flutter/material.dart';
 import '../apple_theme.dart';
 import 'windows_fluent_tokens.dart';
 
-/// Concept D: Detached Floating Twin Smoked-Glass Vertical Islands for Windows.
+/// Immersive floating twin-capsule navigation rail for Windows desktop.
 ///
-/// Replaces the traditional attached left sidebar column with two sculpted,
-/// freely floating glass capsules hovering directly over the edge-to-edge
-/// cinema canvas (`x = 0, y = 0`):
-/// - **Primary Island**: 5 core destinations (`首页 / 发现 / 直播 / 搜索 / 我的`),
-///   with a warm champagne-ivory circular active pill & soft ambient aura.
-/// - **Detached Utility Mini-Island**: Quick Source Switcher (with live health
-///   status dot), Depot Switcher, Source Health Check, Appearance, Settings,
-///   and an optional compact/expanded floating label toggle (`win-nav-toggle`).
-/// - **Zero `BackdropFilter`**: Pure calibrated smoked-obsidian translucency,
-///   warm champagne hairline rim, and layered cinema shadows for 120fps Windows
-///   fluidity.
+/// Floats directly over the edge-to-edge full-bleed Hero & page canvas using
+/// matte frosted ceramic (`WinFrostedCeramic`) capsules so imagery softly
+/// glows through while scrolling page cards stay solid ceramic:
+/// - **Primary Capsule**: 5 core destinations (`首页 / 发现 / 直播 / 搜索 / 我的`)
+///   with a warm ivory active pill (`Ctrl+F` triggers floating search).
+/// - **Utility Mini-Capsule**: Quick Source Switcher (with status dot), optional
+///   Depot Switcher, Settings, and a compact expand/collapse label toggle.
+///   (Source Health and Theme live cleanly inside Settings without cluttering
+///   the primary rail.)
 class WindowsFluentNavRail extends StatelessWidget {
   static const double expandedWidth = 176.0;
   static const double compactWidth = 56.0;
   static const double islandLeftMargin = 16.0;
 
   /// Horizontal clearance pages keep on the left so titles/grids align cleanly
-  /// beside the floating island while Hero artwork bleeds full-width behind it.
+  /// beside the floating capsules while Hero artwork bleeds full-width behind.
   static double contentLeftClearance({required bool expanded}) =>
       islandLeftMargin + (expanded ? expandedWidth : compactWidth) + 16.0;
 
@@ -38,11 +36,12 @@ class WindowsFluentNavRail extends StatelessWidget {
   final int activeDownloadCount;
   final VoidCallback onOpenSourcePicker;
   final VoidCallback? onOpenDepotPicker;
-  final VoidCallback onOpenSourceHealth;
-  final VoidCallback onOpenAppearance;
+  final VoidCallback? onOpenSourceHealth;
+  final VoidCallback? onOpenAppearance;
   final bool showStandaloneBrand;
   final VoidCallback? onBrandTap;
   final bool floatingOverDarkHero;
+  final bool canExpand;
 
   const WindowsFluentNavRail({
     super.key,
@@ -56,11 +55,12 @@ class WindowsFluentNavRail extends StatelessWidget {
     required this.activeDownloadCount,
     required this.onOpenSourcePicker,
     required this.onOpenDepotPicker,
-    required this.onOpenSourceHealth,
-    required this.onOpenAppearance,
+    this.onOpenSourceHealth,
+    this.onOpenAppearance,
     this.showStandaloneBrand = false,
     this.onBrandTap,
     this.floatingOverDarkHero = false,
+    this.canExpand = true,
   });
 
   static const List<
@@ -95,7 +95,7 @@ class WindowsFluentNavRail extends StatelessWidget {
     (
       id: 'search',
       label: '搜索',
-      shortcut: 'Ctrl+K',
+      shortcut: 'Ctrl+F',
       icon: CupertinoIcons.search,
       activeIcon: CupertinoIcons.search,
     ),
@@ -111,55 +111,8 @@ class WindowsFluentNavRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = WinFluentTokens.of(context);
-    final useDarkCrystal = t.dark || floatingOverDarkHero;
+    final useDarkCapsule = t.dark || floatingOverDarkHero;
     final capsuleWidth = expanded ? expandedWidth : compactWidth;
-    final capsuleRadius = BorderRadius.circular(expanded ? 22.0 : 28.0);
-    final capsuleBg = useDarkCrystal
-        ? const Color(0xC8141210)
-        : const Color(0xEAFBF8F2);
-    final capsuleBorder = useDarkCrystal
-        ? const Color(0x30FFF7EB)
-        : const Color(0x1E1F1914);
-    final capsuleShadows = <BoxShadow>[
-      BoxShadow(
-        color: Colors.black.withValues(alpha: useDarkCrystal ? 0.52 : 0.14),
-        blurRadius: 28,
-        offset: const Offset(0, 12),
-      ),
-      BoxShadow(
-        color: Colors.black.withValues(alpha: useDarkCrystal ? 0.28 : 0.06),
-        blurRadius: 6,
-        offset: const Offset(0, 2),
-      ),
-    ];
-
-    Widget buildCapsule({
-      required List<Widget> children,
-      EdgeInsetsGeometry? padding,
-    }) {
-      return AnimatedContainer(
-        duration: WinFluentTokens.standardMotion,
-        curve: WinFluentTokens.crispCurve,
-        width: capsuleWidth,
-        padding: padding ??
-            EdgeInsets.symmetric(
-              vertical: 8,
-              horizontal: expanded ? 8 : 6,
-            ),
-        decoration: BoxDecoration(
-          color: capsuleBg,
-          borderRadius: capsuleRadius,
-          border: Border.all(color: capsuleBorder, width: 1),
-          boxShadow: capsuleShadows,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment:
-              expanded ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
-          children: children,
-        ),
-      );
-    }
 
     return AnimatedContainer(
       key: const ValueKey('windows-fluent-nav-rail'),
@@ -169,9 +122,35 @@ class WindowsFluentNavRail extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           final showLabels = expanded && box.maxWidth >= 132;
+          final capsuleRadius = showLabels ? 20.0 : 28.0;
+          final tightHeight = box.hasBoundedHeight && box.maxHeight < 460;
+
+          Widget buildCapsule({
+            required List<Widget> children,
+            EdgeInsetsGeometry? padding,
+          }) {
+            return WinFrostedCeramic(
+              radius: capsuleRadius,
+              darkOverride: useDarkCapsule,
+              blurSigma: 15.0,
+              padding: padding ??
+                  EdgeInsets.symmetric(
+                    vertical: 7,
+                    horizontal: showLabels ? 8 : 6,
+                  ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: showLabels
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.center,
+                children: children,
+              ),
+            );
+          }
+
           return SingleChildScrollView(
             primary: false,
-            clipBehavior: Clip.none,
+            clipBehavior: tightHeight ? Clip.hardEdge : Clip.none,
             physics: const ClampingScrollPhysics(),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -188,45 +167,28 @@ class WindowsFluentNavRail extends StatelessWidget {
                         key: const ValueKey('home-brand-logo'),
                         behavior: HitTestBehavior.opaque,
                         onTap: onBrandTap,
-                        child: Row(
-                          mainAxisAlignment: showLabels
-                              ? MainAxisAlignment.start
-                              : MainAxisAlignment.center,
-                          children: [
-                            const MarcoBrandLogo(
-                              iconSize: 22,
-                              showWordmark: false,
-                            ),
-                            if (showLabels) ...[
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Text(
-                                  'Marco Movie',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: useDarkCrystal
-                                        ? const Color(0xFFFAF6F0)
-                                        : t.inkPrimary,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+                        child: Align(
+                          alignment: showLabels
+                              ? Alignment.centerLeft
+                              : Alignment.center,
+                          child: MarcoBrandLogo(
+                            iconSize: showLabels ? 24 : 22,
+                            showWordmark: showLabels,
+                            forceLightInk: useDarkCapsule,
+                            darkSurfaceOverride: useDarkCapsule,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                 ],
 
-                // Island 1: Sculpted 5-Destination Floating Glass Pill
+                // Capsule 1: 5 Core Destinations (Frosted Ceramic)
                 buildCapsule(
                   children: [
                     for (var i = 0; i < _primaryItems.length; i++) ...[
-                      if (i > 0) SizedBox(height: showLabels ? 4 : 6),
+                      if (i > 0) SizedBox(height: showLabels ? 3 : 4),
                       _FloatingIslandButton(
                         key: ValueKey<String>('win-nav-${_primaryItems[i].id}'),
                         icon: activePage == _primaryItems[i].id
@@ -234,11 +196,11 @@ class WindowsFluentNavRail extends StatelessWidget {
                             : _primaryItems[i].icon,
                         label: _primaryItems[i].label,
                         tooltip: _primaryItems[i].id == 'search'
-                            ? '搜索影片 · Ctrl+K'
+                            ? '搜索影片 · ${_primaryItems[i].shortcut}'
                             : '${_primaryItems[i].label} · ${_primaryItems[i].shortcut}',
                         selected: activePage == _primaryItems[i].id,
                         expanded: showLabels,
-                        darkCrystal: useDarkCrystal,
+                        darkCapsule: useDarkCapsule,
                         badgeCount: _primaryItems[i].id == 'library'
                             ? activeDownloadCount
                             : 0,
@@ -248,13 +210,13 @@ class WindowsFluentNavRail extends StatelessWidget {
                   ],
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
 
-                // Island 2: Detached Utility Mini-Capsule (Sources, Health,
-                // Appearance, Settings, and compact label-expand toggle)
+                // Capsule 2: Streamlined Utility Mini-Capsule (Sources, Settings,
+                // and expand/collapse toggle; Source Health & Theme live in Settings)
                 buildCapsule(
                   padding: EdgeInsets.symmetric(
-                    vertical: 7,
+                    vertical: 6,
                     horizontal: showLabels ? 8 : 6,
                   ),
                   children: [
@@ -267,14 +229,14 @@ class WindowsFluentNavRail extends StatelessWidget {
                           : '切换片源',
                       selected: false,
                       expanded: showLabels,
-                      darkCrystal: useDarkCrystal,
+                      darkCapsule: useDarkCapsule,
                       statusDotColor: activeSiteName.isEmpty
                           ? null
                           : (activeSiteHealthy ? t.success : t.warning),
                       onTap: onOpenSourcePicker,
                     ),
                     if (hasDepots && onOpenDepotPicker != null) ...[
-                      const SizedBox(height: 4),
+                      SizedBox(height: showLabels ? 3 : 4),
                       _FloatingIslandButton(
                         key: const ValueKey('win-nav-depot-compact'),
                         icon: CupertinoIcons.archivebox,
@@ -282,33 +244,11 @@ class WindowsFluentNavRail extends StatelessWidget {
                         tooltip: '切换多仓订阅',
                         selected: false,
                         expanded: showLabels,
-                        darkCrystal: useDarkCrystal,
+                        darkCapsule: useDarkCapsule,
                         onTap: onOpenDepotPicker!,
                       ),
                     ],
-                    const SizedBox(height: 4),
-                    _FloatingIslandButton(
-                      key: const ValueKey('win-nav-health-compact'),
-                      icon: CupertinoIcons.waveform_path_ecg,
-                      label: '片源体检',
-                      tooltip: '片源体检与测速',
-                      selected: false,
-                      expanded: showLabels,
-                      darkCrystal: useDarkCrystal,
-                      onTap: onOpenSourceHealth,
-                    ),
-                    const SizedBox(height: 4),
-                    _FloatingIslandButton(
-                      key: const ValueKey('win-nav-appearance'),
-                      icon: CupertinoIcons.paintbrush,
-                      label: '氛围外观',
-                      tooltip: '背景与外观',
-                      selected: false,
-                      expanded: showLabels,
-                      darkCrystal: useDarkCrystal,
-                      onTap: onOpenAppearance,
-                    ),
-                    const SizedBox(height: 4),
+                    SizedBox(height: showLabels ? 3 : 4),
                     _FloatingIslandButton(
                       key: const ValueKey('win-nav-settings'),
                       icon: CupertinoIcons.gear_alt,
@@ -316,27 +256,29 @@ class WindowsFluentNavRail extends StatelessWidget {
                       tooltip: '设置',
                       selected: activePage == 'settings',
                       expanded: showLabels,
-                      darkCrystal: useDarkCrystal,
+                      darkCapsule: useDarkCapsule,
                       onTap: () => onSelectPage('settings'),
                     ),
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: 5,
-                        horizontal: showLabels ? 6 : 8,
+                    if (canExpand) ...[
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: showLabels ? 8 : 9,
+                          vertical: 5,
+                        ),
+                        child: Divider(
+                          height: 1,
+                          color: useDarkCapsule
+                              ? const Color(0x1EFFF7EB)
+                              : const Color(0x141F1914),
+                        ),
                       ),
-                      child: Divider(
-                        height: 1,
-                        color: useDarkCrystal
-                            ? const Color(0x1EFFF7EB)
-                            : const Color(0x181F1914),
+                      _FloatingIslandToggleButton(
+                        key: const ValueKey('win-nav-toggle'),
+                        expanded: showLabels,
+                        darkCapsule: useDarkCapsule,
+                        onTap: onToggleExpanded,
                       ),
-                    ),
-                    _FloatingIslandToggleButton(
-                      key: const ValueKey('win-nav-toggle'),
-                      expanded: showLabels,
-                      darkCrystal: useDarkCrystal,
-                      onTap: onToggleExpanded,
-                    ),
+                    ],
                   ],
                 ),
               ],
@@ -354,7 +296,7 @@ class _FloatingIslandButton extends StatefulWidget {
   final String tooltip;
   final bool selected;
   final bool expanded;
-  final bool darkCrystal;
+  final bool darkCapsule;
   final int badgeCount;
   final Color? statusDotColor;
   final VoidCallback onTap;
@@ -366,7 +308,7 @@ class _FloatingIslandButton extends StatefulWidget {
     required this.tooltip,
     required this.selected,
     required this.expanded,
-    required this.darkCrystal,
+    required this.darkCapsule,
     this.badgeCount = 0,
     this.statusDotColor,
     required this.onTap,
@@ -381,26 +323,25 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
 
   @override
   Widget build(BuildContext context) {
-    final t = WinFluentTokens.of(context);
-    final selectedBg = widget.darkCrystal
-        ? const Color(0xFFF5E8D0)
-        : const Color(0xFF1C1917);
-    final selectedFg = widget.darkCrystal
+    final selectedBg = widget.darkCapsule
+        ? const Color(0xFFF5EFE6)
+        : const Color(0xFF1E1A17);
+    final selectedFg = widget.darkCapsule
         ? const Color(0xFF141210)
         : const Color(0xFFFAF6F0);
-    final idleFg = widget.darkCrystal
-        ? (_hovered ? const Color(0xFFFAF6F0) : const Color(0xBFEAE2D6))
-        : (_hovered ? const Color(0xFF141210) : const Color(0xA61E1A17));
-    final hoverBg = widget.darkCrystal
-        ? const Color(0x1EFFF7EB)
-        : const Color(0x121F1914);
+    final idleFg = widget.darkCapsule
+        ? (_hovered ? const Color(0xFFFAF6F0) : const Color(0xB8ECE5DB))
+        : (_hovered ? const Color(0xFF141210) : const Color(0x9E26201B));
+    final hoverBg = widget.darkCapsule
+        ? const Color(0x1CFFF7EB)
+        : const Color(0x101F1914);
 
     final iconWidget = Stack(
       clipBehavior: Clip.none,
       children: [
         Icon(
           widget.icon,
-          size: widget.expanded ? 17.5 : 19.0,
+          size: 18,
           color: widget.selected ? selectedFg : idleFg,
         ),
         if (widget.badgeCount > 0)
@@ -410,7 +351,7 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
               decoration: BoxDecoration(
-                color: t.accent,
+                color: const Color(0xFFE2BD82),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
@@ -434,9 +375,9 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
                 color: widget.statusDotColor,
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: widget.darkCrystal
-                      ? const Color(0xFF141210)
-                      : const Color(0xFFFBF8F2),
+                  color: widget.darkCapsule
+                      ? const Color(0xFF161412)
+                      : const Color(0xFFFCF9F4),
                   width: 1.3,
                 ),
               ),
@@ -445,29 +386,18 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
       ],
     );
 
-    final Widget pill = widget.expanded
+    final pill = widget.expanded
         ? AnimatedContainer(
             key: const ValueKey('island-btn-expanded'),
             duration: WinFluentTokens.fastMotion,
             curve: WinFluentTokens.crispCurve,
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: widget.selected
                   ? selectedBg
                   : (_hovered ? hoverBg : Colors.transparent),
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: widget.selected
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: selectedBg.withValues(
-                          alpha: widget.darkCrystal ? 0.28 : 0.16,
-                        ),
-                        blurRadius: 12,
-                        offset: const Offset(0, 2),
-                      ),
-                    ]
-                  : null,
+              borderRadius: BorderRadius.circular(14),
             ),
             child: Row(
               children: [
@@ -494,25 +424,14 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
             key: const ValueKey('island-btn-compact'),
             duration: WinFluentTokens.fastMotion,
             curve: WinFluentTokens.crispCurve,
-            width: 42,
-            height: 42,
+            width: 40,
+            height: 40,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: widget.selected
                   ? selectedBg
                   : (_hovered ? hoverBg : Colors.transparent),
               borderRadius: BorderRadius.circular(999),
-              boxShadow: widget.selected
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: selectedBg.withValues(
-                          alpha: widget.darkCrystal ? 0.34 : 0.18,
-                        ),
-                        blurRadius: 14,
-                        spreadRadius: 0.5,
-                      ),
-                    ]
-                  : null,
             ),
             child: iconWidget,
           );
@@ -537,13 +456,13 @@ class _FloatingIslandButtonState extends State<_FloatingIslandButton> {
 
 class _FloatingIslandToggleButton extends StatefulWidget {
   final bool expanded;
-  final bool darkCrystal;
+  final bool darkCapsule;
   final VoidCallback onTap;
 
   const _FloatingIslandToggleButton({
     super.key,
     required this.expanded,
-    required this.darkCrystal,
+    required this.darkCapsule,
     required this.onTap,
   });
 
@@ -558,15 +477,15 @@ class _FloatingIslandToggleButtonState
 
   @override
   Widget build(BuildContext context) {
-    final fg = widget.darkCrystal
-        ? (_hovered ? const Color(0xFFFAF6F0) : const Color(0x8CEAE2D6))
-        : (_hovered ? const Color(0xFF141210) : const Color(0x781E1A17));
-    final hoverBg = widget.darkCrystal
+    final fg = widget.darkCapsule
+        ? (_hovered ? const Color(0xFFFAF6F0) : const Color(0x96EAE2D6))
+        : (_hovered ? const Color(0xFF141210) : const Color(0x801E1A17));
+    final hoverBg = widget.darkCapsule
         ? const Color(0x1CFFF7EB)
         : const Color(0x101F1914);
 
     return Tooltip(
-      message: widget.expanded ? '收起为悬浮图标岛' : '展开导航标签',
+      message: widget.expanded ? '收起导航胶囊' : '展开导航标签',
       waitDuration: const Duration(milliseconds: 260),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -587,9 +506,7 @@ class _FloatingIslandToggleButtonState
               borderRadius: BorderRadius.circular(999),
             ),
             child: Row(
-              mainAxisAlignment: widget.expanded
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
@@ -602,7 +519,7 @@ class _FloatingIslandToggleButtonState
                 if (widget.expanded) ...[
                   const SizedBox(width: 6),
                   Text(
-                    '收起图标岛',
+                    '收起导航',
                     style: TextStyle(
                       color: fg,
                       fontSize: 11.5,

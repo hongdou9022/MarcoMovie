@@ -145,7 +145,7 @@ final class TvV17MarkerOverlay extends FrameLayout {
         setFocusableInTouchMode(true);
         LinearLayout card = a.vertical();
         card.setPadding(a.dp(22), a.dp(12), a.dp(22), a.dp(12));
-        card.setBackground(TvV17Surface.rounded(0xe61b2528, a.dp(25), 0x33ffffff, a.dp(1)));
+        card.setBackground(TvGlassTier.createLiquidPanel(a, a.dp(25), TvGlassTier.currentTier(a)));
         FrameLayout.LayoutParams lp =
                 new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT | Gravity.BOTTOM);
         lp.setMargins(a.dp(32), 0, a.dp(48), a.dp(78));

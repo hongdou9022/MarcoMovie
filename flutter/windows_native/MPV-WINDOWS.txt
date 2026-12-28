@@ -1,0 +1,15 @@
+Marco Movie for Windows x64
+
+libmpv-2.dll is the unmodified GPL build of mpv 0.42.0-269-gafd386480
+from shinchiro/mpv-winbuild-cmake (20261210, generic x86_64).
+Copyright 2000-2026 mpv/MPlayer/mplayer2 projects and contributors.
+See the accompanying GPL license and the upstream copyright notices.
+
+Binary distribution and build recipes
+https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210
+https://github.com/shinchiro/mpv-winbuild-cmake/tree/20261210
+mpv source and notices
+https://github.com/mpv-player/mpv/tree/afd386480c
+https://github.com/mpv-player/mpv/blob/afd386480c/Copyright
+FFmpeg source
+https://github.com/FFmpeg/FFmpeg/tree/a08586ab6

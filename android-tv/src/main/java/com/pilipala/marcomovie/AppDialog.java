@@ -17,6 +17,8 @@ final class AppDialog extends TvRemoteDialog {
     static final int TAG_BUTTON_OPT_OUT = 0x7f0e9001;
     static final int TAG_COMPOUND_STYLED = 0x7f0e9002;
     static final int TAG_EDIT_STYLED = 0x7f0e9003;
+    static final int TAG_BUTTON_SELECTED = 0x7f0e9004;
+    static final int TAG_BUTTON_PRIMARY = 0x7f0e9005;
     final MainActivity a;
     final Map<Integer, Button> actions = new HashMap<>();
     final View anchor;
@@ -31,6 +33,16 @@ final class AppDialog extends TvRemoteDialog {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
     }
 
+    @Override
+    protected boolean shouldFrostWindow() {
+        return !spec.live;
+    }
+
+    @Override
+    protected float frostedWindowCornerRadiusPx() {
+        return a.dp(28);
+    }
+
     Button getButton(int which) {
         return actions.get(which);
     }
@@ -41,28 +53,43 @@ final class AppDialog extends TvRemoteDialog {
                 && (a.prefs == null || !a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false));
     }
 
-    private GradientDrawable liquidButtonBg(boolean focused) {
-        GradientDrawable d =
-                new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        focused
-                                ? new int[] {0xf8ffffff, 0xe8ebf2fc}
-                                : new int[] {0x38ffffff, 0x1effffff});
-        d.setCornerRadius(a.dp(18));
-        d.setStroke(Math.max(1, a.dp(focused ? 1.2f : 1f)), focused ? 0xffffffff : 0x48ffffff);
-        return d;
+    private boolean isLiquidStyledButton(View v) {
+        return useLiquidGlassButtons()
+                && v instanceof Button
+                && !(v instanceof CompoundButton)
+                && !Boolean.TRUE.equals(v.getTag(TAG_BUTTON_OPT_OUT));
+    }
+
+    private GradientDrawable liquidButtonBg(Button button, boolean focused) {
+        boolean selected =
+                button != null && Boolean.TRUE.equals(button.getTag(TAG_BUTTON_SELECTED));
+        boolean primary = button != null && Boolean.TRUE.equals(button.getTag(TAG_BUTTON_PRIMARY));
+        return TvGlassTier.createFrostedItemBg(a, a.dp(18), focused, selected, primary);
     }
 
     private void applyLiquidButtonState(Button button, boolean focused) {
-        button.setBackground(liquidButtonBg(focused));
-        button.setTextColor(focused ? MainActivity.DARK : MainActivity.WHITE);
-        float targetScale = focused ? (a.reduced ? 1.0f : 1.025f) : 1.0f;
+        if (focused) FocusMotion.unclipAncestors(button);
+        button.setBackground(liquidButtonBg(button, focused));
+        button.setTextColor(focused ? 0xff11151e : MainActivity.WHITE);
+        float maxScale = 1.022f;
+        int w = button.getWidth();
+        if (w >= a.dp(360)) {
+            // Keep focus-scale horizontal overflow strictly inside AppDialog's 6dp content padding
+            // so wide option pills never clip their rounded left/right borders inside scroll clip.
+            maxScale = 1.012f;
+        }
+        float targetScale = focused ? (a.reduced ? 1.0f : maxScale) : 1.0f;
         button.animate().cancel();
         if (a.reduced || !button.isAttachedToWindow()) {
             button.setScaleX(targetScale);
             button.setScaleY(targetScale);
         } else {
-            button.animate().scaleX(targetScale).scaleY(targetScale).setDuration(120).start();
+            button.animate()
+                    .scaleX(targetScale)
+                    .scaleY(targetScale)
+                    .setDuration(125)
+                    .setInterpolator(FocusMotion.tvSpringCurve())
+                    .start();
         }
     }
 
@@ -88,14 +115,17 @@ final class AppDialog extends TvRemoteDialog {
                     (v, focused) -> applyLiquidButtonState(button, focused));
             return;
         }
-        button.setBackground(a.bg(0xff33333b, 18));
+        boolean primary = Boolean.TRUE.equals(button.getTag(TAG_BUTTON_PRIMARY));
+        boolean selected = Boolean.TRUE.equals(button.getTag(TAG_BUTTON_SELECTED));
+        final int idleColor = primary ? 0xff1b56ad : (selected ? 0xff3b404e : 0xff33333b);
+        button.setBackground(a.bg(idleColor, 18));
         button.setOnFocusChangeListener(
                 (v, focused) -> {
                     FocusMotion.style(
                             a,
                             button,
                             focused,
-                            0xff33333b,
+                            idleColor,
                             MainActivity.WHITE,
                             18,
                             MainActivity.WHITE,
@@ -126,9 +156,9 @@ final class AppDialog extends TvRemoteDialog {
     private void applyCompoundFocusBg(CompoundButton cb, boolean focused) {
         cb.setBackground(
                 TvV17Surface.rounded(
-                        focused ? 0x2cffffff : 0x12ffffff,
-                        a.dp(10),
-                        focused ? 0xffffffff : 0x24ffffff,
+                        focused ? 0x34ffffff : 0x16ffffff,
+                        a.dp(12),
+                        focused ? 0xffffffff : 0x32ffffff,
                         Math.max(1, a.dp(focused ? 1.5f : 1f))));
     }
 
@@ -166,7 +196,9 @@ final class AppDialog extends TvRemoteDialog {
             if (a.isTvDevice()
                     && !(vg instanceof ScrollView)
                     && !(vg instanceof HorizontalScrollView)
-                    && !(vg instanceof AdapterView)) {
+                    && !(vg instanceof AdapterView)
+                    && !"scroll-viewport-clip".equals(vg.getTag())
+                    && !FocusMotion.hasDirectScrollChild(vg)) {
                 vg.setClipChildren(false);
                 vg.setClipToPadding(false);
             }
@@ -277,17 +309,17 @@ final class AppDialog extends TvRemoteDialog {
         if (titleNeed > a.dp(392) || messageNeed > a.dp(680) || widestChoice > a.dp(392)) {
             return original;
         }
-        int rows =
-                (int)
-                        Math.min(
-                                a.dp(396),
-                                (long) actions * slot + (long) Math.max(0, actions - 1) * gap);
+        long actionRowNeed = (long) actions * slot + (long) Math.max(0, actions - 1) * gap;
+        int maxActionRow =
+                actions >= 2 ? Math.max(a.dp(396), original - horizontalInsets) : a.dp(396);
+        int rows = (int) Math.min(maxActionRow, actionRowNeed);
         int copy = Math.max(Math.min(messageNeed, a.dp(336)), Math.max(titleNeed, widestChoice));
         int preferred =
                 Math.max(
                         a.dp(choiceCount == 0 ? 304 : 320),
                         Math.max(copy, rows) + horizontalInsets);
-        return Math.min(original, Math.min(a.dp(448), preferred));
+        int cap = actions >= 2 ? Math.max(a.dp(448), rows + horizontalInsets) : a.dp(448);
+        return Math.min(original, Math.min(cap, preferred));
     }
 
     private static int widestLine(TextView text) {
@@ -329,6 +361,8 @@ final class AppDialog extends TvRemoteDialog {
         LinearLayout panel = a.vertical();
         panel.setTag("app-dialog");
         panel.setMinimumWidth(0);
+        panel.setClipChildren(false);
+        panel.setClipToPadding(false);
         int padH = a.dp(spec.live ? 24 : a.isTvDevice() ? 22 : 20);
         int padTop = a.dp(spec.live ? 24 : 20);
         int padBottom = a.dp(spec.live ? 24 : 16);
@@ -337,21 +371,7 @@ final class AppDialog extends TvRemoteDialog {
             panel.setBackground(TvLiveStyle.panel(a, TvLiveStyle.PANEL_RADIUS));
         } else if (a.isTvDevice()) {
             int glassTier = TvGlassTier.currentTier(a);
-            panel.setBackground(TvGlassTier.createLiquidPanel(a, a.dp(24), glassTier));
-            // On Android 12+ TV (API 31+), TvGlassTier.frostWindow() already renders hardware
-            // SurfaceFlinger FLAG_BLUR_BEHIND; skip redundant full-screen CPU GlassworkSurface
-            // backdrop.draw() capture that can stall the UI thread during startup/Home dialogs.
-            if (glassTier == TvGlassTier.TIER_CINEMA
-                    && android.os.Build.VERSION.SDK_INT < 31
-                    && !a.isLowRamTv()
-                    && (a.current == null || !a.current.player)
-                    && a.root != null) {
-                com.pilipala.glass.GlassworkSurface.attach(
-                        panel,
-                        a.root,
-                        a.dp(24),
-                        () -> TvGlassTier.currentTier(a) == TvGlassTier.TIER_MINIMAL);
-            }
+            panel.setBackground(TvGlassTier.createLiquidPanel(a, a.dp(28), glassTier));
         } else {
             a.glass(panel, 28);
         }
@@ -363,7 +383,15 @@ final class AppDialog extends TvRemoteDialog {
             titleView.setTypeface(null, Typeface.BOLD);
             titleView.setPadding(side, 0, side, 0);
             panel.addView(titleView);
-            a.gap(panel, 12);
+            if (tv && !spec.live) {
+                a.gap(panel, 10);
+                LinearLayout.LayoutParams hlLp =
+                        new LinearLayout.LayoutParams(-1, Math.max(1, a.dp(1)));
+                hlLp.setMargins(side, 0, side, a.dp(8));
+                panel.addView(TvGlassTier.createFrostedHairline(a), hlLp);
+            } else {
+                a.gap(panel, 12);
+            }
         }
         LinearLayout content = a.vertical();
         content.setTag("dialog-content");
@@ -404,6 +432,9 @@ final class AppDialog extends TvRemoteDialog {
                                     dismiss();
                                     if (spec.pick != null) spec.pick.onClick(this, index);
                                 });
+                if (checked) {
+                    item.setTag(TAG_BUTTON_SELECTED, Boolean.TRUE);
+                }
                 item.setTextSize(15);
                 if (simpleChoices != null) {
                     simpleChoices.add(item);
@@ -458,6 +489,9 @@ final class AppDialog extends TvRemoteDialog {
                                     if (action != null) action.onClick(this, code);
                                 });
                 if (button.getId() == View.NO_ID) button.setId(View.generateViewId());
+                if (code == DialogInterface.BUTTON_POSITIVE) {
+                    button.setTag(TAG_BUTTON_PRIMARY, Boolean.TRUE);
+                }
                 button.setMinWidth(0);
                 button.setMinimumWidth(0);
                 button.setTextSize(
@@ -532,7 +566,7 @@ final class AppDialog extends TvRemoteDialog {
                                         orderedActions.size());
         LinearLayout footer = a.vertical();
         footer.setTag("dialog-footer");
-        footer.setPadding(side, 0, side, 0);
+        footer.setPadding(side, a.dp(4), side, a.dp(4));
         footer.setClipChildren(false);
         footer.setClipToPadding(false);
         int tvSlotWidth = Math.max(1, Math.min(tvActionSlot, footerInnerWidth));
@@ -579,6 +613,9 @@ final class AppDialog extends TvRemoteDialog {
                                             : Gravity.CENTER_VERTICAL);
                     fRow.setClipChildren(false);
                     fRow.setClipToPadding(false);
+                    if (tv) {
+                        fRow.setPadding(0, a.dp(6), 0, a.dp(6));
+                    }
                     footer.addView(fRow, new LinearLayout.LayoutParams(-1, -2));
                 }
                 if (tv) {
@@ -604,13 +641,17 @@ final class AppDialog extends TvRemoteDialog {
             titleView.measure(
                     View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.AT_MOST),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            chromeHeight += titleView.getMeasuredHeight() + a.dp(12);
+            int titleGapH =
+                    (tv && !spec.live) ? (a.dp(10) + Math.max(1, a.dp(1)) + a.dp(8)) : a.dp(12);
+            chromeHeight += titleView.getMeasuredHeight() + titleGapH;
         }
         if (footer.getChildCount() > 0) {
             footer.measure(
                     View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            chromeHeight += footer.getMeasuredHeight() + a.dp(14);
+            int footerGapH =
+                    (tv && !spec.live) ? (a.dp(8) + Math.max(1, a.dp(1)) + a.dp(6)) : a.dp(14);
+            chromeHeight += footer.getMeasuredHeight() + footerGapH;
         }
         int outerMarginY = bounds.outerMarginY;
         int dialogMaxH = bounds.maxHeight;
@@ -641,8 +682,22 @@ final class AppDialog extends TvRemoteDialog {
         } else if (spec.disableContentScroll) {
             panel.setClipChildren(false);
             panel.setClipToPadding(false);
+            final FrameLayout clip =
+                    new FrameLayout(a) {
+                        @Override
+                        protected void dispatchDraw(Canvas c) {
+                            int save = c.save();
+                            c.clipRect(0, 0, getWidth(), getHeight());
+                            super.dispatchDraw(c);
+                            c.restoreToCount(save);
+                        }
+                    };
+            clip.setTag("scroll-viewport-clip");
+            clip.setClipChildren(true);
+            clip.setClipToPadding(true);
+            clip.addView(content, new FrameLayout.LayoutParams(-1, -1));
             panel.addView(
-                    content,
+                    clip,
                     new LinearLayout.LayoutParams(
                             -1,
                             Math.min(bodyCapH, Math.max(a.dp(24), content.getMeasuredHeight()))));
@@ -687,7 +742,14 @@ final class AppDialog extends TvRemoteDialog {
                     });
         }
         if (footer.getChildCount() > 0) {
-            a.gap(panel, 12);
+            if (tv && !spec.live) {
+                LinearLayout.LayoutParams flLp =
+                        new LinearLayout.LayoutParams(-1, Math.max(1, a.dp(1)));
+                flLp.setMargins(side, a.dp(8), side, a.dp(6));
+                panel.addView(TvGlassTier.createFrostedHairline(a), flLp);
+            } else {
+                a.gap(panel, 12);
+            }
             panel.addView(footer, new LinearLayout.LayoutParams(-1, -2));
         }
         for (Button button : actions.values()) style(button);
@@ -735,12 +797,18 @@ final class AppDialog extends TvRemoteDialog {
         Window w = getWindow();
         w.setBackgroundDrawableResource(android.R.color.transparent);
         w.getDecorView().setMinimumWidth(0);
+        if (tv && w.getDecorView() instanceof ViewGroup) {
+            View contentRoot = w.getDecorView().findViewById(android.R.id.content);
+            if (contentRoot instanceof ViewGroup) {
+                ((ViewGroup) contentRoot).setClipChildren(false);
+                ((ViewGroup) contentRoot).setClipToPadding(false);
+            }
+        }
         w.setLayout(width, -2);
         w.setGravity(Gravity.CENTER);
-        if (!spec.live) TvGlassTier.frostWindow(a, w);
         w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         WindowManager.LayoutParams attrs = w.getAttributes();
-        attrs.dimAmount = a.isTvDevice() ? .5f : .62f;
+        attrs.dimAmount = a.isTvDevice() ? (spec.live ? .42f : .32f) : .62f;
         w.setAttributes(attrs);
         if (a.isTvDevice()) {
             w.getDecorView().setSystemUiVisibility(5894);
@@ -790,7 +858,7 @@ final class AppDialog extends TvRemoteDialog {
             if (first == null && !orderedActions.isEmpty()) first = orderedActions.get(0);
             if (first != null) {
                 first.requestFocus();
-                if (first instanceof Button && useLiquidGlassButtons()) {
+                if (isLiquidStyledButton(first)) {
                     applyLiquidButtonState((Button) first, true);
                 }
                 final View initialTarget = first;
@@ -799,7 +867,7 @@ final class AppDialog extends TvRemoteDialog {
                         () -> {
                             if (isShowing() && getCurrentFocus() == null) {
                                 initialTarget.requestFocus();
-                                if (initialTarget instanceof Button && useLiquidGlassButtons()) {
+                                if (isLiquidStyledButton(initialTarget)) {
                                     applyLiquidButtonState((Button) initialTarget, true);
                                 }
                             }
@@ -830,7 +898,11 @@ final class AppDialog extends TvRemoteDialog {
                             a.isTvDevice()
                                     ? FocusMotion.tvSpringCurve()
                                     : new android.view.animation.DecelerateInterpolator())
-                    .withEndAction(() -> com.pilipala.glass.GlassworkSurface.forceRecapture(panel))
+                    .withEndAction(
+                            () -> {
+                                com.pilipala.glass.GlassworkSurface.forceRecapture(panel);
+                                panel.invalidate();
+                            })
                     .start();
         } else {
             panel.post(() -> com.pilipala.glass.GlassworkSurface.forceRecapture(panel));

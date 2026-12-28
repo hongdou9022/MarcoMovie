@@ -1,3 +1,4 @@
+import '../core/windows_gpu_profile.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import 'desktop_horizontal_scroller.dart';
@@ -36,6 +37,7 @@ import '../core/local_media_proxy.dart';
 import '../core/mdk_platform_player.dart';
 import '../core/models.dart';
 import '../core/netdisk_service.dart';
+import '../core/pan_search_hub.dart';
 import '../core/python_source_host.dart';
 import '../core/storage_service.dart';
 import '../core/ohos_runtime.dart';
@@ -44,12 +46,18 @@ import '../core/app_log.dart';
 import '../core/search_source_notice.dart';
 import '../core/windows_tray_service.dart';
 import '../core/windows_video_quality.dart';
+import '../core/windows_modules.dart';
+import 'windows/windows_module_panel.dart';
+import 'windows/windows_welcome_stage.dart';
 import '../core/windows_window_bounds.dart';
 import 'player/player_artistic_title_overlay.dart';
 import 'player/player_hud_prefs.dart';
+import 'windows/windows_floating_search.dart';
 import 'windows/windows_fluent_tokens.dart';
 import 'windows/windows_hero_stage.dart';
+import 'windows/windows_live_workspace.dart';
 import 'windows/windows_nav_rail.dart';
+import 'windows/windows_pan_search_dialog.dart';
 import 'windows/windows_source_health_panel.dart';
 import 'windows/windows_tmdb_settings_card.dart';
 import 'windows_title_bar.dart';
@@ -823,10 +831,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   int _tabIndex = 0;
   String _windowsPage = 'home';
   bool? _windowsNavExpandedOverride;
+  bool _windowsLocalFloatingSearchOpen = false;
+  final GlobalKey _windowsSearchBarAnchorKey = GlobalKey();
   LiveChannel? _windowsLiveChannel;
   int _windowsLiveLine = 0;
   int _windowsLiveRevision = 0;
   String _windowsSettings = '背景与外观';
+  bool _windowsModuleRegistryReady = false;
   CmsConfig? _config;
   CmsSite? _activeSite;
   List<CmsCategory> _categories = const [];
@@ -1390,6 +1401,26 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     return _privateSessionUnlocked
         ? cfg.privateSupportedSites
         : cfg.publicSupportedSites;
+  }
+
+  bool get _isWindowsDualSearchPlatform =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.windows &&
+      !OhosRuntime.isOhos;
+
+  PanSearchMode get _activePanSearchMode =>
+      PanSearchMode.fromWire(widget.storage.panSearchMode);
+
+  List<CmsSite> get _activeModeSearchSites {
+    if (!_isWindowsDualSearchPlatform) {
+      return _visibleSupportedSites;
+    }
+    return PanSearchHub.partitionSitesForMode(
+      subscriptionSites: _visibleSupportedSites,
+      mode: _activePanSearchMode,
+      storage: widget.storage,
+      isPrivateSession: _privateSessionUnlocked,
+    );
   }
   List<LiveSource> get _visibleLives {
     final cfg = _config;
@@ -3048,6 +3079,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (_liveProbeAbort != null && !_liveProbeAbort!.isCompleted) {
       _liveProbeAbort!.complete();
     }
+    WindowsImmersiveFrame.onInvokeGlobalSearch = null;
+    if (WindowsImmersiveFrame.activeFloatingSearch.value != null) {
+      WindowsImmersiveFrame.activeFloatingSearch.value = null;
+    }
     _searchSubscription?.cancel();
     if (!_isClosingWindow) {
       unawaited(CatPawHost.instance.close());
@@ -3103,6 +3138,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     _searching = false;
     _windowsLiveChannel = null;
     final saved = widget.storage.loadSavedConfig();
+    if (isWindowsDesktopUi) {
+      if (_windowsModuleRegistryReady && saved != null) {
+        _suggestWindowsModules(saved.sites);
+      }
+      _windowsModuleRegistryReady = true;
+    }
     _config = saved;
     if (saved != null && saved.sites.isNotEmpty) {
       final visibleSites = saved.sites
@@ -4045,7 +4086,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   Future<void> _runGlobalSearch(String keyword) async {
     final trimmed = keyword.trim();
-    if (trimmed.isEmpty || _config == null) return;
+    if (trimmed.isEmpty) return;
+    if (_config == null && !_isWindowsDualSearchPlatform) return;
     final epoch = ++_searchEpoch;
     await _searchSubscription?.cancel();
     _searchSubscription = null;
@@ -4054,7 +4096,20 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       forPrivate: _privateSessionUnlocked,
     );
     if (!mounted || epoch != _searchEpoch) return;
-    final allSites = _visibleSupportedSites;
+    final allSites = _activeModeSearchSites;
+    if (allSites.isEmpty) {
+      setState(() {
+        _searching = false;
+        _searchResults.clear();
+        _searchNotices.clear();
+        _searchVerificationSites.clear();
+        _searchSiteFilterKey = '';
+        _searchKeyword = trimmed;
+        _searchPerformed = true;
+      });
+      _notifySearchUi();
+      return;
+    }
     final hasSelectedSite = _searchSiteFilterKey.isNotEmpty &&
         allSites.any((s) => '${s.subscriptionId}:${s.key}' == _searchSiteFilterKey);
     final orderedSites = hasSelectedSite
@@ -4159,7 +4214,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
 
   String _searchSourceLabel(CmsSite site) => searchSourceLabel(
-      site, _visibleSupportedSites, widget.storage.getSubscriptions());
+      site, _activeModeSearchSites, widget.storage.getSubscriptions());
 
   static String _formatLiveError(String sourceName, Object error) {
     if (error is FormatException) {
@@ -13557,13 +13612,6 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         _ => '曜石纯黑',
       };
 
-  String get _glassBlurLabel => switch (widget.storage.glassBlurLevel) {
-        'light' => '轻盈通透',
-        'deep' => '深邃毛玻璃',
-        'solid' => '减少透明度',
-        _ => '标准液态',
-      };
-
   String get _gridDensityLabel => switch (widget.storage.gridDensity) {
         'comfortable' => '舒展大卡',
         'compact' => '紧凑多列',
@@ -13839,9 +13887,6 @@ class _AdaptiveShellState extends State<AdaptiveShell>
               ],
               AppleGroupedSection(
                 header: '云盘与快捷工具',
-                footer: isWindowsDesktopUi
-                    ? '拖动滑块可实时调节全局界面面板通透度。'
-                    : null,
                 children: [
                   Builder(
                     builder: (context) {
@@ -13888,10 +13933,6 @@ class _AdaptiveShellState extends State<AdaptiveShell>
                       },
                     ),
                   ),
-                  if (isWindowsDesktopUi)
-                    _buildLiquidGlassSliderRow(() {
-                      if (mounted) setState(() {});
-                    }),
                   _buildSettingsQuickActionRow(
                     icon: CupertinoIcons.cloud_fill,
                     iconBgColor: AppleColors.systemBlue,
@@ -13980,134 +14021,6 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildLiquidGlassSliderRow(VoidCallback refreshBoth) {
-    return RepaintBoundary(
-      child: ValueListenableBuilder<double>(
-        valueListenable: GlassworkBackdrop.intensity,
-        builder: (context, rawStrength, _) {
-          final strength = rawStrength.clamp(0.0, 1.0);
-          final pct = (strength * 100).round();
-          if (usesWindowsAppearance(context)) {
-            return Column(children: [
-              WinSettingsRow(title: '面板通透度', subtitle: '调整界面面板，背景模糊可在背景与外观中单独设置',
-                  value: '$pct%', icon: CupertinoIcons.drop),
-              Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: Slider(
-                key: const ValueKey('settings-liquid-glass-slider'), value: strength,
-                onChanged: (v) { GlassworkBackdrop.intensity.value = v; GlassworkBackdrop.reduceTransparency.value = v <= .02; },
-                onChangeEnd: (v) async { await widget.storage.setGlassBlurStrength(v); refreshBoth(); })),
-            ]);
-          }
-          final levelLabel = strength < 0.05
-              ? '关闭'
-              : strength < 0.48
-                  ? '轻柔'
-                  : strength < 0.80
-                      ? '标准'
-                      : '深邃';
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 11, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    DecoratedBox(
-                      decoration: ShapeDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Color.alphaBlend(
-                              const Color(0x28FFFFFF),
-                              AppleColors.systemTeal,
-                            ),
-                            AppleColors.systemTeal,
-                          ],
-                        ),
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: BorderRadius.circular(7.5),
-                          side: const BorderSide(
-                            color: Color(0x33FFFFFF),
-                            width: 0.5,
-                          ),
-                        ),
-                      ),
-                      child: const SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: Icon(
-                          CupertinoIcons.drop_fill,
-                          color: Colors.white,
-                          size: 17,
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        '毛玻璃通透度',
-                        style: TextStyle(
-                          color: ApplePalette.of(context).labelPrimary,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.1,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '$pct% · $levelLabel',
-                      style: TextStyle(
-                        color: ApplePalette.of(context).labelSecondary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        letterSpacing: 0.1,
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.drop,
-                      size: 15,
-                      color: ApplePalette.of(context).labelSecondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: CupertinoSlider(
-                        key: const ValueKey('settings-liquid-glass-slider'),
-                        value: strength,
-                        min: 0.0,
-                        max: 1.0,
-                        activeColor: AppleColors.systemBlue,
-                        onChanged: (v) {
-                          GlassworkBackdrop.intensity.value = v;
-                          GlassworkBackdrop.reduceTransparency.value =
-                              v <= 0.02;
-                        },
-                        onChangeEnd: (v) async {
-                          await widget.storage.setGlassBlurStrength(v);
-                          refreshBoth();
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(
-                      CupertinoIcons.drop_fill,
-                      size: 18,
-                      color: AppleColors.systemBlue,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
       ),
     );
   }
@@ -14285,39 +14198,6 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             ),
           ],
         ),
-        if (isWindowsDesktopUi) ...[
-          const SizedBox(height: 22),
-          AppleGroupedSection(
-            header: '面板通透度',
-            footer: '支持 0%–100% 连续调节，也可点击下方预设档位快速切换。',
-            children: [
-              _buildLiquidGlassSliderRow(refreshBoth),
-              _buildExpandableChoiceDrawerTile<String>(
-                settingKey: 'glass_blur',
-                icon: CupertinoIcons.drop_fill,
-                iconBgColor: AppleColors.systemBlue,
-                title: '通透效果档位',
-                subtitle: '快速切换四档磨砂与通透配置',
-                trailingText: _glassBlurLabel,
-                currentValue: widget.storage.glassBlurLevel,
-                onStateChanged: refreshBoth,
-                options: const [
-                  ('light', '轻盈通透 (35%)', '轻量高斯模糊，保留更多背景色彩细节'),
-                  ('standard', '标准液态 (68%)', '细腻边缘高光与背景折射'),
-                  ('deep', '深邃毛玻璃 (100%)', '高浓度深邃磨砂，强化前景文字对比'),
-                  ('solid', '减少透明度 (0%)', '使用实色面板，提升阅读清晰度'),
-                ],
-                onSelected: (val) async {
-                  await widget.storage.setGlassBlurLevel(val);
-                  GlassworkBackdrop.reduceTransparency.value = val == 'solid';
-                  GlassworkBackdrop.intensity.value =
-                      widget.storage.glassBlurStrength;
-                  refreshBoth();
-                },
-              ),
-            ],
-          ),
-        ],
       ],
     );
   }
@@ -14722,7 +14602,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             '顶部固定弹幕',
             '底部固定弹幕',
           ],
-          content: IosDanmuSettingsSection(onChanged: refresh),
+          content: IosDanmuSettingsSection(onChanged: isWindowsDesktopUi ? null : refresh),
         ),
       if (!OhosRuntime.isOhos)
         SettingsPane(
@@ -15242,54 +15122,128 @@ class _AdaptiveShellState extends State<AdaptiveShell>
           ],
         ),
         const SizedBox(height: 22),
-        AppleGroupedSection(
-          header: '首页板块与排序',
-          children: [
-            AppleGroupedTile(
-              icon: CupertinoIcons.rectangle_on_rectangle_angled,
-              iconBgColor: AppleColors.systemOrange,
-              title: '沉浸首推海报',
-              subtitle: '在首页顶部展示全幅高清推荐海报横幅',
-              trailing: CupertinoSwitch(
-                value: widget.storage.showHeroBanner,
-                activeTrackColor: AppleColors.systemGreen,
-                onChanged: (v) async {
-                  await widget.storage.setShowHeroBanner(v);
-                  refreshBoth();
-                },
-              ),
-            ),
-            AppleGroupedTile(
-              icon: CupertinoIcons.play_rectangle_fill,
-              iconBgColor: AppleColors.systemGreen,
-              title: '历史记录（默认关闭）',
-              subtitle: '在首页展示最近观看进度以便一键续播',
-              trailing: CupertinoSwitch(
-                value: widget.storage.showContinueWatching,
-                activeTrackColor: AppleColors.systemGreen,
-                onChanged: (v) async {
-                  await widget.storage.setShowContinueWatching(v);
-                  refreshBoth();
-                },
-              ),
-            ),
-            for (final meta in _homeSectionMetas)
-              if (meta.id != StorageService.homeSectionHistory)
+        Builder(
+          builder: (sectionCtx) {
+            final orderedIds = widget.storage.homeSectionOrder;
+            final metaById = {for (final m in _homeSectionMetas) m.id: m};
+            final isWin = isWindowsDesktopUi;
+            Future<void> moveSection(int index, int delta) async {
+              final target = index + delta;
+              if (target < 0 || target >= orderedIds.length) return;
+              final next = List<String>.of(orderedIds);
+              final moved = next.removeAt(index);
+              next.insert(target, moved);
+              await widget.storage.setHomeSectionOrder(next);
+              refreshBoth();
+            }
+
+            return AppleGroupedSection(
+              header: '首页板块与排序',
+              footer: '支持单独开关每个板块并通过上下箭头调整在首页中的展示顺序。',
+              children: [
                 AppleGroupedTile(
-                  icon: meta.icon,
-                  iconBgColor: meta.color,
-                  title: meta.title,
-                  subtitle: meta.subtitle,
+                  key: const ValueKey('layout-home-section-hero'),
+                  icon: CupertinoIcons.rectangle_on_rectangle_angled,
+                  iconBgColor: AppleColors.systemOrange,
+                  title: '沉浸首推海报',
+                  subtitle: '在首页顶部展示全幅高清推荐海报横幅',
                   trailing: CupertinoSwitch(
-                    value: widget.storage.isHomeSectionEnabled(meta.id),
+                    value: widget.storage.showHeroBanner,
                     activeTrackColor: AppleColors.systemGreen,
                     onChanged: (v) async {
-                      await widget.storage.setHomeSectionEnabled(meta.id, v);
+                      await widget.storage.setShowHeroBanner(v);
                       refreshBoth();
                     },
                   ),
                 ),
-          ],
+                for (var idx = 0; idx < orderedIds.length; idx++)
+                  if (metaById[orderedIds[idx]] case final meta?)
+                    AppleGroupedTile(
+                      key: ValueKey('layout-home-section-${meta.id}'),
+                      icon: meta.id == StorageService.homeSectionHistory
+                          ? CupertinoIcons.play_rectangle_fill
+                          : meta.icon,
+                      iconBgColor: meta.id == StorageService.homeSectionHistory
+                          ? AppleColors.systemGreen
+                          : meta.color,
+                      title: meta.id == StorageService.homeSectionHistory
+                          ? (isWin ? '历史记录' : '历史记录（默认关闭）')
+                          : meta.title,
+                      subtitle: meta.id == StorageService.homeSectionHistory
+                          ? '在首页展示最近观看进度以便一键续播'
+                          : meta.subtitle,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (idx > 0)
+                            CupertinoButton(
+                              key: ValueKey('layout-move-up-${meta.id}'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(26, 26),
+                              onPressed: () => moveSection(idx, -1),
+                              child: Icon(
+                                CupertinoIcons.arrow_up,
+                                size: 14,
+                                color: isWin
+                                    ? winMuted(sectionCtx)
+                                    : ApplePalette.of(sectionCtx)
+                                        .labelSecondary,
+                              ),
+                            ),
+                          if (idx < orderedIds.length - 1)
+                            CupertinoButton(
+                              key: ValueKey('layout-move-down-${meta.id}'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                              minimumSize: const Size(26, 26),
+                              onPressed: () => moveSection(idx, 1),
+                              child: Icon(
+                                CupertinoIcons.arrow_down,
+                                size: 14,
+                                color: isWin
+                                    ? winMuted(sectionCtx)
+                                    : ApplePalette.of(sectionCtx)
+                                        .labelSecondary,
+                              ),
+                            ),
+                          const SizedBox(width: 4),
+                          CupertinoSwitch(
+                            key: ValueKey('layout-switch-${meta.id}'),
+                            value: widget.storage.isHomeSectionEnabled(meta.id),
+                            activeTrackColor: AppleColors.systemGreen,
+                            onChanged: (v) async {
+                              await widget.storage.setHomeSectionEnabled(
+                                meta.id,
+                                v,
+                              );
+                              refreshBoth();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                AppleGroupedTile(
+                  key: const ValueKey('layout-home-sections-reset'),
+                  icon: CupertinoIcons.arrow_counterclockwise,
+                  iconBgColor: CupertinoColors.systemGrey,
+                  title: '恢复默认排序与显示',
+                  subtitle: '重置所有首页专题板块的开关状态与默认上下顺序',
+                  onTap: () async {
+                    await widget.storage.resetHomeSectionPreferences();
+                    if (isWin) {
+                      await widget.storage.setShowContinueWatching(true);
+                    }
+                    refreshBoth();
+                  },
+                ),
+              ],
+            );
+          },
         ),
       ],
     );
@@ -15728,7 +15682,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         ),
         if (!OhosRuntime.isOhos) ...[
           const SizedBox(height: 22),
-          IosDanmuSettingsSection(onChanged: refreshBoth),
+          IosDanmuSettingsSection(onChanged: isWindowsDesktopUi ? null : refreshBoth),
           const SizedBox(height: 22),
           IosPlayerHudSettingsSection(onChanged: refreshBoth),
         ],

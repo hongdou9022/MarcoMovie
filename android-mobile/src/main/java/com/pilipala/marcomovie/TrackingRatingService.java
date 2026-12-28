@@ -291,7 +291,8 @@ final class TrackingRatingService {
             }
             if (best == null) return null;
             String hitType = Cms.optSafeString(best, "mediatype").toLowerCase(Locale.ROOT);
-            if (hitType.isEmpty()) hitType = Cms.optSafeString(best, "type").toLowerCase(Locale.ROOT);
+            if (hitType.isEmpty())
+                hitType = Cms.optSafeString(best, "type").toLowerCase(Locale.ROOT);
             return new MdblistSearchHit(
                     extractMdblistTmdbId(best),
                     extractMdblistImdbId(best),
@@ -475,7 +476,9 @@ final class TrackingRatingService {
         if (ctx == null) return null;
         try {
             File f = new File(new File(ctx.getCacheDir(), MDBLIST_CACHE_DIR), cacheKey + ".json");
-            if (!f.isFile() || now - f.lastModified() >= MDBLIST_CACHE_TTL_MS || f.length() > 256 * 1024) {
+            if (!f.isFile()
+                    || now - f.lastModified() >= MDBLIST_CACHE_TTL_MS
+                    || f.length() > 256 * 1024) {
                 return null;
             }
             try (FileInputStream in = new FileInputStream(f)) {
@@ -597,7 +600,8 @@ final class TrackingRatingService {
                             } else {
                                 // Search fallback when TMDB API is not configured.
                                 String[] queries =
-                                        !cleanOrig.isEmpty() && !cleanOrig.equalsIgnoreCase(cleanPrimary)
+                                        !cleanOrig.isEmpty()
+                                                        && !cleanOrig.equalsIgnoreCase(cleanPrimary)
                                                 ? new String[] {cleanOrig, cleanPrimary}
                                                 : new String[] {cleanPrimary};
                                 MdblistSearchHit hit = null;

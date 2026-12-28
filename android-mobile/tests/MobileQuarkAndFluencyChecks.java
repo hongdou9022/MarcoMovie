@@ -51,7 +51,8 @@ public final class MobileQuarkAndFluencyChecks {
 
     public static void main(String[] args) throws Exception {
         Path mobileSrc = Paths.get(args[0]);
-        Path mobileRoot = mobileSrc.getParent().getParent().getParent().getParent().getParent().getParent();
+        Path mobileRoot =
+                mobileSrc.getParent().getParent().getParent().getParent().getParent().getParent();
 
         testPluginUiLeaseQuarantine();
         testUtilityAndNetdiskSiteClassification();
@@ -90,7 +91,8 @@ public final class MobileQuarkAndFluencyChecks {
         Cms.Site wexCfg = makeSite("wexconfig", "玩偶配置中心", "csp_wexconfig", true);
         Cms.Site panCfg = makeSite("panconfig", "网盘配置", "csp_panconfig", true);
         Cms.Site myDrive = makeSite("mydrive", "我的云盘", "csp_MyDrive", true);
-        Cms.Site vodDirect = makeSite("liangzi", "量子资源", "https://cj.lziapi.com/api.php/provide/vod/", true);
+        Cms.Site vodDirect =
+                makeSite("liangzi", "量子资源", "https://cj.lziapi.com/api.php/provide/vod/", true);
         Cms.Site wogg = makeSite("wogg", "玩偶哥哥", "csp_WoGGGuard", true);
         Cms.Site fastDirect = makeSite("miaobo", "极速秒播直连", "csp_AppYsV2", true);
 
@@ -100,8 +102,12 @@ public final class MobileQuarkAndFluencyChecks {
         check(!MobileSearchPage.isNonMediaUtilitySite(vodDirect), "normal VOD is not utility site");
 
         check(MobileDetailRoutePicker.isLikelyNetdiskSource(wogg), "WoGGGuard is netdisk source");
-        check(!MobileDetailRoutePicker.isLikelyNetdiskSource(vodDirect), "VOD CMS is not netdisk source");
-        check(!MobileDetailRoutePicker.isLikelyNetdiskSource(fastDirect), "秒播直连 is not netdisk source");
+        check(
+                !MobileDetailRoutePicker.isLikelyNetdiskSource(vodDirect),
+                "VOD CMS is not netdisk source");
+        check(
+                !MobileDetailRoutePicker.isLikelyNetdiskSource(fastDirect),
+                "秒播直连 is not netdisk source");
 
         List<Cms.Site> allSites = Arrays.asList(wexCfg, panCfg, myDrive, vodDirect, wogg);
         List<Cms.Site> candidates =
@@ -137,28 +143,36 @@ public final class MobileQuarkAndFluencyChecks {
                 PlaybackController.isExplicitDirectLineLabel(m3u8Line),
                 "m3u8 line recognized as explicit direct line label");
         check(
-                "".equals(
-                        PlaybackController.detectNetdiskDriveFromLine(
-                                vodWithQuarkWord, m3u8Line, "https://cdn.example/play/ep1.m3u8")),
+                ""
+                        .equals(
+                                PlaybackController.detectNetdiskDriveFromLine(
+                                        vodWithQuarkWord,
+                                        m3u8Line,
+                                        "https://cdn.example/play/ep1.m3u8")),
                 "direct m3u8 URL on VOD site must never be classified as quark");
 
         Cms.Line genericLine = makeLine("HD线路1", "第01集", "vod-ep-10086");
         check(
-                "".equals(
-                        PlaybackController.detectNetdiskDriveFromLine(
-                                vodWithQuarkWord, genericLine, "vod-ep-10086")),
+                ""
+                        .equals(
+                                PlaybackController.detectNetdiskDriveFromLine(
+                                        vodWithQuarkWord, genericLine, "vod-ep-10086")),
                 "opaque VOD episode id on non-netdisk site must not inherit site-name quark label");
 
         // Genuine Quark share URL and Quark line MUST still be detected
         Cms.Line quarkLine = makeLine("夸克4K原画", "第01集", "https://pan.quark.cn/s/123456abcdef");
-        // Extended netdisk lines (115 / 189 / 139 / 123 / thunder / pikpak) resolve their exact drive key
+        // Extended netdisk lines (115 / 189 / 139 / 123 / thunder / pikpak) resolve their exact
+        // drive key
         Cms.Line line115 = makeLine("115原画4K", "第01集", "https://115.com/s/sw12345");
         Cms.Line line189 = makeLine("天翼云盘", "第01集", "share-189-ep1");
         check(
                 "115".equals(NetdiskStore.detectExtendedLineDriveKey(line115))
-                        && "115".equals(
-                                PlaybackController.detectNetdiskDriveFromLine(
-                                        vodWithQuarkWord, line115, "https://115.com/s/sw12345"))
+                        && "115"
+                                .equals(
+                                        PlaybackController.detectNetdiskDriveFromLine(
+                                                vodWithQuarkWord,
+                                                line115,
+                                                "https://115.com/s/sw12345"))
                         && "115网盘".equals(NetdiskStore.displayName("115")),
                 "115 extended netdisk line resolves drive key '115' and display name");
         check(
@@ -381,8 +395,7 @@ public final class MobileQuarkAndFluencyChecks {
             // Simulate transient KeyStore failure on first uncached check after clear
             NetdiskStore.MemoryStore freshView = new NetdiskStore.MemoryStore();
             freshView.putString(
-                    "netdisk_cred_enc_quark",
-                    encStore.getString("netdisk_cred_enc_quark", ""));
+                    "netdisk_cred_enc_quark", encStore.getString("netdisk_cred_enc_quark", ""));
             SecureStorage.setBackendForTest(mockBackend); // bumps keyEpoch so cache misses
             failDecrypt[0] = true;
             check(
@@ -452,8 +465,7 @@ public final class MobileQuarkAndFluencyChecks {
     }
 
     private static void testPrecompiledRegexParity() throws Exception {
-        MobileDetailScreen.SeasonMeta sm =
-                MobileDetailScreen.parseSeasonMeta("庆余年 第二季 [4K国语完结]");
+        MobileDetailScreen.SeasonMeta sm = MobileDetailScreen.parseSeasonMeta("庆余年 第二季 [4K国语完结]");
         check(
                 sm.explicit && sm.seasonNumber == 2 && "庆余年".equals(sm.baseTitle),
                 "parseSeasonMeta parses Chinese season + strips quality tail");
@@ -465,9 +477,7 @@ public final class MobileQuarkAndFluencyChecks {
                 EpisodeNameCleaner.clean(
                         "[3.5GB] 庆%余%年.S02E08.2160p.WEB-DL.H265.HDR.mkv", "庆余年", 1);
         check(
-                ep.seasonNumber == 2
-                        && ep.episodeNumber == 8
-                        && "S02E08".equals(ep.shortLabel),
+                ep.seasonNumber == 2 && ep.episodeNumber == 8 && "S02E08".equals(ep.shortLabel),
                 "EpisodeNameCleaner precompiled patterns preserve S02E08 extraction");
 
         String syn =
@@ -484,12 +494,10 @@ public final class MobileQuarkAndFluencyChecks {
                         .put("offset", 0)
                         .put("episodes", new JSONObject().put("8", "朝堂激辩"));
         check(
-                "朝堂激辩".equals(
-                        MobileSeriesScrape.episodeTitle(binding, "庆余年 第二季", "第08集")),
+                "朝堂激辩".equals(MobileSeriesScrape.episodeTitle(binding, "庆余年 第二季", "第08集")),
                 "MobileSeriesScrape precompiled lookup resolves episode title");
         check(
-                "".equals(
-                        MobileSeriesScrape.episodeTitle(binding, "庆余年 第二季", "第08集预告花絮")),
+                "".equals(MobileSeriesScrape.episodeTitle(binding, "庆余年 第二季", "第08集预告花絮")),
                 "MobileSeriesScrape precompiled special filter skips trailers");
     }
 
@@ -504,28 +512,38 @@ public final class MobileQuarkAndFluencyChecks {
                         "https://cdn.direct-stream.example/123pan.com/index.m3u8"),
                 "extended share host check must reject path-segment domain spoofing");
         check(
-                "115".equals(NetdiskStore.detectExtendedDriveKeyFromUrl("https://115cdn.com/s/sw123"))
-                        && "115".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://anxia.com/s/ab123"))
-                        && "189".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://cloud.189.cn/t/xyz"))
-                        && "139".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://caiyun.139.com/m/i?123"))
-                        && "123".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://www.123684.com/s/abcd"))
-                        && "thunder".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://pan.xunlei.com/s/VOxyz"))
-                        && "guangya".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://www.guangyapan.com/s/g123"))
-                        && "pikpak".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "https://mypikpak.com/s/P123")),
+                "115"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://115cdn.com/s/sw123"))
+                        && "115"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://anxia.com/s/ab123"))
+                        && "189"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://cloud.189.cn/t/xyz"))
+                        && "139"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://caiyun.139.com/m/i?123"))
+                        && "123"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://www.123684.com/s/abcd"))
+                        && "thunder"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://pan.xunlei.com/s/VOxyz"))
+                        && "guangya"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://www.guangyapan.com/s/g123"))
+                        && "pikpak"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "https://mypikpak.com/s/P123")),
                 "detectExtendedDriveKeyFromUrl resolves all extended netdisk host families strictly");
 
         // 2. Mixed-line video [夸克4K (unconfigured), 量子m3u8] filters out unconfigured Quark
@@ -535,7 +553,8 @@ public final class MobileQuarkAndFluencyChecks {
         mixedVideo.id = "mv-1";
         mixedVideo.title = "庆余年 第二季";
         mixedVideo.lines.add(makeLine("夸克4K", "第01集", "https://pan.quark.cn/s/abcdef123456"));
-        mixedVideo.lines.add(makeLine("量子m3u8", "第01集", "https://cdn.stream.example/2026/ep01/index.m3u8"));
+        mixedVideo.lines.add(
+                makeLine("量子m3u8", "第01集", "https://cdn.stream.example/2026/ep01/index.m3u8"));
         Cms.Video filteredPlayable =
                 MobileDetailRoutePicker.filterPlayableLinesView(null, mixedSite, mixedVideo);
         check(
@@ -614,20 +633,21 @@ public final class MobileQuarkAndFluencyChecks {
         // 5. Round-3 hardening: push:// share URL host extraction, guangya vs pikpak drive key,
         //    cross-source mixed-line play action, and DepotState idempotent race cleanup
         check(
-                "quark".equals(
-                                NetdiskStore.detectDriveKeyFromEpisodeUrl(
-                                        "push://https://pan.quark.cn/s/abcdef123"))
-                        && "115".equals(
-                                NetdiskStore.detectExtendedDriveKeyFromUrl(
-                                        "push://https://115.com/s/sw12345")),
+                "quark"
+                                .equals(
+                                        NetdiskStore.detectDriveKeyFromEpisodeUrl(
+                                                "push://https://pan.quark.cn/s/abcdef123"))
+                        && "115"
+                                .equals(
+                                        NetdiskStore.detectExtendedDriveKeyFromUrl(
+                                                "push://https://115.com/s/sw12345")),
                 "push:// prefixed netdisk share URLs are recognized by strict host detectors");
 
         check(
                 "guangya".equals(PluginDialogStyler.detectDriveKeyFromLabel("光鸭盘扫码登录"))
-                        && "guangya".equals(
-                                PluginDialogStyler.detectDriveKeyFromLabel("GuangYa 配置"))
-                        && "pikpak".equals(
-                                PluginDialogStyler.detectDriveKeyFromLabel("PikPak 账号"))
+                        && "guangya"
+                                .equals(PluginDialogStyler.detectDriveKeyFromLabel("GuangYa 配置"))
+                        && "pikpak".equals(PluginDialogStyler.detectDriveKeyFromLabel("PikPak 账号"))
                         && PluginDialogStyler.isDirectDriveLoginTarget("guangya", "光鸭盘登录"),
                 "PluginDialogStyler separates guangya and pikpak drive login targets");
 
@@ -688,8 +708,7 @@ public final class MobileQuarkAndFluencyChecks {
         final int[] cleanupRuns = {0};
         MobileDetailRoutePicker.DepotState ds =
                 new MobileDetailRoutePicker.DepotState(
-                        new MobileDetailRoutePicker.DepotOption(
-                                "cur", "当前仓库", "", true, null));
+                        new MobileDetailRoutePicker.DepotOption("cur", "当前仓库", "", true, null));
         ds.activeRaceCleanup = () -> cleanupRuns[0]++;
         ds.cancelActiveWave();
         ds.cancelActiveWave();

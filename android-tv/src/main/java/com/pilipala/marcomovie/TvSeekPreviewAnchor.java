@@ -225,8 +225,12 @@ final class TvSeekPreviewAnchor implements ViewTreeObserver.OnPreDrawListener {
             params.width = width;
             picture.setLayoutParams(params);
         }
+        boolean imageVisible = image.getVisibility() != View.GONE;
         int top = nodeTop - gap - picture.getHeight();
-        if (picture.getWidth() != width || image.getHeight() != imageHeight || top < safe.top) {
+        if (picture.getWidth() != width
+                || (imageVisible && image.getHeight() != imageHeight)
+                || (!imageVisible && picture.getHeight() <= 0)
+                || top < safe.top) {
             placement = "await_layout";
             picture.setVisibility(View.INVISIBLE);
             return;

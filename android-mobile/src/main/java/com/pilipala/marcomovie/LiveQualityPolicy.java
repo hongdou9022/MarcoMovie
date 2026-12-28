@@ -712,6 +712,10 @@ public final class LiveQualityPolicy {
             tags.add(isMulticastUrl(effectiveUrl) ? "组播(需udpxy)" : "组播单播");
         } else if (isEmbyLiveUrl(rawUrl)) {
             if (!upperBase.contains("EMBY")) tags.add("Emby直连");
+        } else if (MobileWebLivePlayer.isWebLiveStream(rawUrl, stream.options, null)) {
+            if (!upperBase.contains("网页") && !upperBase.contains("WEB")) {
+                tags.add("官方网页源");
+            }
         } else if (isIpv6Stream(effectiveUrl, baseLabel) && !upperBase.contains("IPV6")) {
             tags.add("IPv6");
         }
@@ -727,6 +731,10 @@ public final class LiveQualityPolicy {
             if (!qTag.isEmpty() && !upperBase.contains(qTag)) {
                 tags.add(qTag);
             }
+        }
+        String latencyBadge = FastStreamRacer.formatLatencyBadge(effectiveUrl);
+        if (!latencyBadge.isEmpty()) {
+            tags.add(latencyBadge);
         }
         for (String tag : tags) {
             sb.append(" · ").append(tag);
@@ -945,7 +953,9 @@ public final class LiveQualityPolicy {
                         target.options.put("epg", incomingEpg.trim());
                     }
                     for (String optKey :
-                            new String[] {"tvg-name", "catchup", "catchup-source", "catchup-days"}) {
+                            new String[] {
+                                "tvg-name", "catchup", "catchup-source", "catchup-days"
+                            }) {
                         String incomingVal = srcCh.options.get(optKey);
                         if (incomingVal != null
                                 && !incomingVal.trim().isEmpty()

@@ -77,14 +77,17 @@ public final class TvHistoryCacheAndSpeedChecks {
         // 1a. 14-min disk file exceeds 5-min memory TTL -> rejected from memory backfill
         cache.putFromDisk(k, raw1, 14L * 60_000L);
         check(
-                cache.get(k) == null && !cache.hasFreshNetwork(k) && cache.getFreshNetwork(k) == null,
+                cache.get(k) == null
+                        && !cache.hasFreshNetwork(k)
+                        && cache.getFreshNetwork(k) == null,
                 "14-min disk cache is never promoted into 5-min memory cache");
 
         // 1b. 16-min expired disk file -> rejected
         cache.putFromDisk(k, raw1, 16L * 60_000L);
         check(cache.get(k) == null && !cache.hasFreshNetwork(k), "16-min disk cache is rejected");
 
-        // 1c. 2-min disk file retains real remaining TTL (3 min, NOT reset to 5 min) and DISK provenance
+        // 1c. 2-min disk file retains real remaining TTL (3 min, NOT reset to 5 min) and DISK
+        // provenance
         cache.putFromDisk(k, raw1, 2L * 60_000L);
         check(
                 raw1.equals(cache.get(k))
@@ -96,13 +99,15 @@ public final class TvHistoryCacheAndSpeedChecks {
         // Advance clock by 2m59s (total age 4m59s) -> still valid for normal browsing
         now.addAndGet(2L * 60_000L + 59_000L);
         check(raw1.equals(cache.get(k)), "2-min disk backfill still valid at total age 4m59s");
-        // Advance clock by 1s (total age 5m00s) -> MUST expire (proves disk backfill did NOT reset 5m TTL!)
+        // Advance clock by 1s (total age 5m00s) -> MUST expire (proves disk backfill did NOT reset
+        // 5m TTL!)
         now.addAndGet(1_000L);
         check(
                 cache.get(k) == null,
                 "2-min disk backfill expires at real 5m age without resetting TTL");
 
-        // 1d. Live NETWORK put is trusted by hasFreshNetwork and cannot be overwritten by DISK backfill
+        // 1d. Live NETWORK put is trusted by hasFreshNetwork and cannot be overwritten by DISK
+        // backfill
         cache.put(k, raw2);
         check(
                 cache.hasFreshNetwork(k)
@@ -135,7 +140,8 @@ public final class TvHistoryCacheAndSpeedChecks {
         quarkSite.type = 3;
         quarkSite.api = "csp_QuarkPan";
 
-        // 2a. History open after normal 2-min disk backfill MUST bypass disk and fetch live 2 episodes
+        // 2a. History open after normal 2-min disk backfill MUST bypass disk and fetch live 2
+        // episodes
         {
             DetailCache mem = new DetailCache(now::get);
             mem.putFromDisk(k, raw1, 2L * 60_000L);
@@ -149,7 +155,8 @@ public final class TvHistoryCacheAndSpeedChecks {
                     "stale DISK entry cleared before live history detail fetch");
         }
 
-        // 2b. History open with fresh in-session NETWORK 2-ep memory preserves it without extra call
+        // 2b. History open with fresh in-session NETWORK 2-ep memory preserves it without extra
+        // call
         {
             DetailCache mem = new DetailCache(now::get);
             mem.put(k, raw2);
@@ -200,7 +207,8 @@ public final class TvHistoryCacheAndSpeedChecks {
                     networkEntered.await(4, TimeUnit.SECONDS),
                     "in-flight history prefetch entered live network call");
 
-            // User clicks before prefetch completes: hasFreshNetwork is still false, joins same flight key k!
+            // User clicks before prefetch completes: hasFreshNetwork is still false, joins same
+            // flight key k!
             check(
                     !mem.hasFreshNetwork(k),
                     "hasFreshNetwork is false while prefetch is still in flight");
@@ -252,24 +260,31 @@ public final class TvHistoryCacheAndSpeedChecks {
         // =========================================================================
         CspEngine.clearPrimedPanHelpers();
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "first Pan priming on a JAR runs normally");
-        CspEngine.markPanHelperPrimed("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}");
+        CspEngine.markPanHelperPrimed(
+                "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}");
         check(
-                !CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                !CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "subsequent site on same JAR with identical credentials skips redundant Pan priming");
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"b\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"b\"}"),
                 "updated credentials trigger fresh Pan priming");
         CspEngine.clearPrimedPanHelpers();
         check(
-                CspEngine.shouldPrimePanHelper("sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
+                CspEngine.shouldPrimePanHelper(
+                        "sha_jar_1", "com.github.catvod.spider.Pan", "{\"quark\":\"a\"}"),
                 "clearPrimedPanHelpers resets Pan priming state");
 
         // Single-pass verifyCachedArtifact (SHA-256 + MD5)
         File tmpJar = File.createTempFile("csp-verify-", ".jar");
         try {
-            byte[] payload = "synthetic-spider-jar-content-for-single-pass-hash".getBytes(StandardCharsets.UTF_8);
+            byte[] payload =
+                    "synthetic-spider-jar-content-for-single-pass-hash"
+                            .getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream fos = new FileOutputStream(tmpJar)) {
                 fos.write(payload);
             }

@@ -4,12 +4,18 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show BoxFit, Size;
 import 'package:fvp/fvp.dart' as fvp;
 import 'package:fvp/mdk.dart' as mdk;
+// fvp's Player.updateTexture waits on a one-shot decoder event even when
+// prepare has already supplied dimensions for the next episode.
+// ignore: implementation_imports
+import 'package:fvp/src/fvp_platform_interface.dart' show FvpPlatform;
 import 'package:media_kit/media_kit.dart';
 
 import 'ohos_runtime.dart';
 import 'windows_tray_service.dart';
+import 'windows_video_output.dart';
 
 /// User-selectable Windows desktop playback engine.
 ///
@@ -31,7 +37,7 @@ enum WindowsPlaybackEngine {
     labelZh: 'MDK 核显兼容（推荐核显）',
     shortLabel: 'MDK',
     descriptionZh:
-        '原生 D3D11 / MFT / DXVA 零拷贝硬件解码，GPU 与显存占用极低，专为 Intel/AMD 核显及老显卡流畅播放 4K/HDR 优化',
+        '优先使用 D3D11 / MFT / DXVA 硬解，按窗口实际像素输出 4K 视频。适合核显及低功耗设备',
   );
 
   static const String prefKey = 'windows_playback_engine';
@@ -119,7 +125,20 @@ abstract class MdkExtendedNativeBackend {
   void cancelPendingTextureWait();
 }
 
-class _RealMdkNativeBackend implements MdkNativeBackend, MdkExtendedNativeBackend {
+/// MDK can retain the EOF bit between opens without emitting another edge.
+abstract interface class MdkEndStatus {
+  bool get atEnd;
+}
+
+class _RealMdkNativeBackend
+    implements MdkNativeBackend, MdkExtendedNativeBackend, MdkEndStatus {
+  @override
+  bool get atEnd {
+    if (_disposed || !Platform.isWindows) return false;
+    final status = _inner.mediaStatus;
+    return status.test(mdk.MediaStatus.end) &&
+        !status.test(mdk.MediaStatus.seeking);
+  }
   final mdk.Player _inner = mdk.Player();
   final StreamController<({int oldStatus, int newStatus})> _statusCtl =
       StreamController<({int oldStatus, int newStatus})>.broadcast();
@@ -135,6 +154,7 @@ class _RealMdkNativeBackend implements MdkNativeBackend, MdkExtendedNativeBacken
   late final StreamSubscription<dynamic> _stateSub;
   late final StreamSubscription<dynamic> _eventSub;
   Completer<void>? _pendingTextureSizeCancel;
+  Size? _windowsSurface;
   bool _disposed = false;
 
   _RealMdkNativeBackend() {
@@ -381,14 +401,47 @@ class _RealMdkNativeBackend implements MdkNativeBackend, MdkExtendedNativeBacken
         _disposed ||
         WindowsTrayService.isNativeDestroyStarted ||
         (shouldCancel?.call() ?? false);
+    if (cancelled()) return -1;
+    // On Windows a decoder reused across episodes may never send another
+    // size event. Use the prepared stream metadata and retain a matching RT.
+    Size? target;
+    if (Platform.isWindows && (width ?? 1) > 0 && (height ?? 1) > 0) {
+      final streams = _inner.mediaInfo.video;
+      if (streams != null && streams.isNotEmpty) {
+        final video = streams.first;
+        final codec = video.codec;
+        if (codec.width > 0 && codec.height > 0) {
+          final par = codec.par > 0 && codec.par.isFinite ? codec.par : 1.0;
+          final w = codec.width.toDouble();
+          final h = math.max(1.0, (codec.height / par).roundToDouble());
+          final rotated = video.rotation % 180 != 0;
+          final source = rotated ? Size(h, w) : Size(w, h);
+          target = width != null && height != null
+              ? Size(width.toDouble(), height.toDouble())
+              : source;
+          final id = _inner.textureId.value;
+          if (id != null && id >= 0 && target == _windowsSurface) return id;
+        }
+      }
+    }
     if ((_inner.textureId.value ?? -1) >= 0) {
       await _inner.updateTexture(width: -1);
+      _windowsSurface = null;
     }
     if ((width != null && width <= 0) || (height != null && height <= 0)) {
       return -1;
     }
     if (cancelled()) {
       return -1;
+    }
+    if (target != null) {
+      final id = await FvpPlatform.instance.createTexture(
+        _inner.nativeHandle, target.width.toInt(), target.height.toInt(), false,
+      );
+      if (id < 0) throw StateError('MDK texture creation failed');
+      _windowsSurface = target;
+      _inner.textureId.value = id;
+      return id;
     }
     final sizeCancel = Completer<void>();
     final prevCancel = _pendingTextureSizeCancel;
@@ -627,6 +680,39 @@ class MdkPlatformPlayer extends PlatformPlayer {
   Timer? _positionTimer;
   int _openGeneration = 0;
   int _texturePreparedGeneration = -1;
+  Timer? _viewportTimer;
+  Size _viewport = Size.zero;
+  BoxFit _fit = BoxFit.contain;
+  Size? _textureTarget;
+  Size? get windowsTextureTarget => _textureTarget;
+  int? _maxLongEdge;
+
+  Size? get _desiredTarget => windowsTextureSize(
+      state.width ?? 0, state.height ?? 0, _viewport, 1, _fit,maxLongEdge:_maxLongEdge);
+
+  /// Layout may run on every HUD update. Recreate only after a stable resize,
+  /// never concurrently with another CreateRT or the next media generation.
+  void setWindowsViewport(Size pixels, BoxFit fit,{int? maxLongEdge}) {
+    if (_disposed || !pixels.isFinite || pixels.isEmpty ||
+        (pixels == _viewport && fit == _fit && maxLongEdge == _maxLongEdge)) {
+      return;
+    }
+    _maxLongEdge = maxLongEdge;
+    _viewport = pixels;
+    _fit = fit;
+    _viewportTimer?.cancel();
+    final gen = _openGeneration;
+    _viewportTimer = Timer(const Duration(milliseconds: 350), () async {
+      await _textureUpdateFuture;
+      if (_disposed || gen != _openGeneration || !_acceptingBackendEvents ||
+          _texturePreparedGeneration != gen || _textureTarget == _desiredTarget ||
+          WindowsTrayService.isNativeDestroyStarted) {
+        return;
+      }
+      _texturePreparedGeneration = -1;
+      await _refreshTextureSafely(generation: gen);
+    });
+  }
   Future<void>? _textureUpdateFuture;
   Completer<void>? _pendingPrepareCancel;
   Completer<void>? _pendingTextureWaitCancel;
@@ -907,21 +993,31 @@ class MdkPlatformPlayer extends PlatformPlayer {
         }
       }
       _texturePreparedGeneration = targetGen;
+      _textureTarget = _desiredTarget;
+      final width = _textureTarget?.width.toInt();
+      final height = _textureTarget?.height.toInt();
       final op = () async {
         try {
           if (_backend is _RealMdkNativeBackend) {
-            await (_backend as _RealMdkNativeBackend).updateTextureCancellable(
+            await _backend.updateTextureCancellable(
+              width: width,
+              height: height,
               shouldCancel: () =>
                   _disposed ||
                   targetGen != _openGeneration ||
                   WindowsTrayService.isNativeDestroyStarted,
             );
           } else {
-            await _backend.updateTexture();
+            await _backend.updateTexture(width: width, height: height);
           }
         } catch (e) {
           if (_texturePreparedGeneration == targetGen) {
             _texturePreparedGeneration = -1;
+          }
+          if (Platform.isWindows && _backend is _RealMdkNativeBackend &&
+              !_disposed && targetGen == _openGeneration &&
+              !WindowsTrayService.isNativeDestroyStarted) {
+            errorController.add('MDK failed to create video output');
           }
           debugPrint('MdkPlatformPlayer updateTexture warning: $e');
         }
@@ -1043,12 +1139,13 @@ class MdkPlatformPlayer extends PlatformPlayer {
         durationController.add(dur);
       }
     }
-    if (_demuxerReachedEnd &&
-        state.playing &&
+    if (state.playing &&
         !state.completed &&
         state.duration > Duration.zero &&
         bufDeltaMs <= 250 &&
-        posMs >= state.duration.inMilliseconds - 300) {
+        posMs >= state.duration.inMilliseconds - 300 &&
+        (_demuxerReachedEnd ||
+            (_backend is MdkEndStatus && (_backend as MdkEndStatus).atEnd))) {
       _markPlaybackCompleted();
     }
   }
@@ -1105,6 +1202,7 @@ class MdkPlatformPlayer extends PlatformPlayer {
   /// switch while a hanging stream is still preparing) or teardown are never
   /// head-of-line blocked.
   void cancelPendingOpen() {
+    _viewportTimer?.cancel();
     _openGeneration++;
     _acceptingBackendEvents = false;
     final pending = _pendingPrepareCancel;

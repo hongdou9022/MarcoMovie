@@ -40,6 +40,7 @@ public final class TvPlaybackDetailsChecks {
         checkMpvDolbyVisionAndDrops();
         checkZeroFabricationOnEmptyOrSystem();
         checkPureHelpers();
+        check4kDisplayOutputAndModeSelection();
         checkWiringAndStyleInvariants();
         System.out.println("TvPlaybackDetailsChecks: " + passed + " checks passed.");
     }
@@ -313,6 +314,184 @@ public final class TvPlaybackDetailsChecks {
                         && TvPlaybackTelemetry.bitDepthFromPixelFormat("nv12") == 8
                         && TvPlaybackTelemetry.bitDepthFromPixelFormat("unknown_fmt") == -1,
                 "MPV pixelformat bit-depth mapping truthful");
+    }
+
+    private static void check4kDisplayOutputAndModeSelection() throws Exception {
+        // 1. Property parser for vendor.display-size / sys.display-size
+        int[] p4k = VideoOutput.parseDisplaySizeProperty("3840x2160");
+        int[] p4kUpper = VideoOutput.parseDisplaySizeProperty(" 3840X2160 ");
+        int[] p8k = VideoOutput.parseDisplaySizeProperty("7680×4320");
+        check(
+                p4k != null
+                        && p4k[0] == 3840
+                        && p4k[1] == 2160
+                        && p4kUpper != null
+                        && p4kUpper[0] == 3840
+                        && p8k != null
+                        && p8k[0] == 7680
+                        && VideoOutput.parseDisplaySizeProperty("") == null
+                        && VideoOutput.parseDisplaySizeProperty("invalid") == null
+                        && VideoOutput.parseDisplaySizeProperty("0x0") == null
+                        && VideoOutput.parseDisplaySizeProperty("320x240") == null
+                        && VideoOutput.parseDisplaySizeProperty("99999x99999") == null,
+                "parseDisplaySizeProperty parses valid panel sizes and rejects invalid/out-of-bounds strings");
+
+        // 2. Display.Mode 4K selector on multi-mode TV/box
+        VideoOutput.DisplayModeSpec m1080_60 = new VideoOutput.DisplayModeSpec(1, 1920, 1080, 60f);
+        VideoOutput.DisplayModeSpec m4k_60 = new VideoOutput.DisplayModeSpec(2, 3840, 2160, 60f);
+        VideoOutput.DisplayModeSpec m4k_5994 =
+                new VideoOutput.DisplayModeSpec(3, 3840, 2160, 59.94f);
+        VideoOutput.DisplayModeSpec m4k_30 = new VideoOutput.DisplayModeSpec(4, 3840, 2160, 30f);
+        VideoOutput.DisplayModeSpec m4k_24 = new VideoOutput.DisplayModeSpec(5, 3840, 2160, 24f);
+        VideoOutput.DisplayModeSpec m8k_60 = new VideoOutput.DisplayModeSpec(6, 7680, 4320, 60f);
+
+        VideoOutput.DisplayModeSpec[] multi = {m1080_60, m4k_24, m4k_30, m4k_5994, m4k_60, m8k_60};
+        check(
+                VideoOutput.selectPreferredDisplayModeId(m1080_60, multi, 3840, 2160, 30f) == 2,
+                "4K video on 1080p@60Hz multi-mode TV selects 4K@60Hz (preserves 60Hz, prefers 4K over 8K)");
+        check(
+                VideoOutput.selectPreferredDisplayModeId(m4k_60, multi, 3840, 2160, 30f) == 0,
+                "Already in 4K@60Hz returns 0 (no redundant mode switch)");
+        check(
+                VideoOutput.selectPreferredDisplayModeId(m1080_60, multi, 1920, 1080, 24f) == 0,
+                "1080p video on 1080p@60Hz returns 0 (no forced mode switch)");
+        check(
+                VideoOutput.selectPreferredDisplayModeId(
+                                m1080_60,
+                                new VideoOutput.DisplayModeSpec[] {m1080_60},
+                                3840,
+                                2160,
+                                30f)
+                        == 0,
+                "Single-mode 1080p-UI TV returns 0 (zero WindowManager flicker)");
+
+        // HDMI 1.4 4K@30Hz-only port: allow known 30fps video, refuse dropping unknown/60fps video
+        // to 30Hz!
+        VideoOutput.DisplayModeSpec[] hdmi14 = {m1080_60, m4k_30};
+        check(
+                VideoOutput.selectPreferredDisplayModeId(m1080_60, hdmi14, 3840, 2160, 29.97f) == 4
+                        && VideoOutput.selectPreferredDisplayModeId(
+                                        m1080_60, hdmi14, 3840, 2160, 60f)
+                                == 0
+                        && VideoOutput.selectPreferredDisplayModeId(
+                                        m1080_60, hdmi14, 3840, 2160, 0f)
+                                == 0
+                        && VideoOutput.shouldClearLowHzModeForVideo(4, 30f, 60f)
+                        && !VideoOutput.shouldClearLowHzModeForVideo(4, 30f, 24f),
+                "4K@30Hz-only port switches for 30fps 4K video, protects unknown/60fps video, and releases 30Hz on 60fps switch");
+
+        // Adversarial IEEE-754 NaN / 0Hz / zero-dimension candidates never win
+        VideoOutput.DisplayModeSpec m4kNan =
+                new VideoOutput.DisplayModeSpec(7, 3840, 2160, Float.NaN);
+        VideoOutput.DisplayModeSpec m4kZeroHz = new VideoOutput.DisplayModeSpec(8, 3840, 2160, 0f);
+        VideoOutput.DisplayModeSpec mZeroDim = new VideoOutput.DisplayModeSpec(9, 3840, 0, 60f);
+        check(
+                VideoOutput.selectPreferredDisplayModeId(
+                                        m1080_60,
+                                        new VideoOutput.DisplayModeSpec[] {
+                                            m1080_60, m4kNan, m4kZeroHz, mZeroDim, m4k_60
+                                        },
+                                        3840,
+                                        2160,
+                                        24f)
+                                == 2
+                        && VideoOutput.selectPreferredDisplayModeId(
+                                        m1080_60,
+                                        new VideoOutput.DisplayModeSpec[] {
+                                            m1080_60, m4kZeroHz, m4k_30
+                                        },
+                                        3840,
+                                        2160,
+                                        60f)
+                                == 0
+                        && VideoOutput.selectPreferredDisplayModeId(m1080_60, multi, 3840, 0, 24f)
+                                == 0,
+                "selectPreferredDisplayModeId rejects NaN Hz, 0 Hz, and zero-dimension modes/videos");
+
+        // 3. Truthful TV display output formatting across all hardware architectures
+        int[] dvHdr = {
+            TvPlaybackTelemetry.HDR_TYPE_DOLBY_VISION, TvPlaybackTelemetry.HDR_TYPE_HDR10
+        };
+        TvPlaybackTelemetry.Row mtkHw =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 3840, 2160, 1920, 1080, 60f, dvHdr, 3840, 2160, true, false);
+        check(
+                mtkHw != null
+                        && "4K@60Hz（硬件直出 · UI 1080P） · 支持 DV/HDR10".equals(mtkHw.value)
+                        && mtkHw.tone == TvPlaybackTelemetry.TONE_GOOD,
+                "1080p-UI MediaTek 4K TV with SurfaceView hwdec shows 4K hardware direct output");
+
+        // Multi-mode 4K box in 1080p active mode MUST NOT claim HWC 4K even if physicalW was 3840
+        TvPlaybackTelemetry.Row multiBoxStaleProp =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 3840, 2160, 3840, 2160, 60f, dvHdr, 3840, 2160, true, false);
+        check(
+                multiBoxStaleProp != null
+                        && "1080P@60Hz（设备支持 4K） · 支持 DV/HDR10".equals(multiBoxStaleProp.value)
+                        && multiBoxStaleProp.tone == TvPlaybackTelemetry.TONE_WARN,
+                "Multi-mode 4K box in 1080p mode warns '设备支持 4K' rather than falsely claiming 4K direct output");
+
+        // Infinity refreshHz never renders "InfinityHz"
+        check(
+                "4K · 支持 DV/HDR10"
+                        .equals(
+                                TvPlaybackTelemetry.formatTvDisplayOutput(
+                                        3840, 2160, Float.POSITIVE_INFINITY, dvHdr)),
+                "Non-finite refreshHz is omitted cleanly without rendering InfinityHz");
+
+        TvPlaybackTelemetry.Row texOn4k =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 3840, 2160, 1920, 1080, 60f, dvHdr, 3840, 2160, false, false);
+        check(
+                texOn4k != null
+                        && "1080P@60Hz（UI 合成 · 面板 4K） · 支持 DV/HDR10".equals(texOn4k.value)
+                        && texOn4k.tone == TvPlaybackTelemetry.TONE_WARN,
+                "TextureView on 1080p-UI 4K panel honestly warns UI compositing is 1080P");
+
+        TvPlaybackTelemetry.Row mpvOn4k =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 3840, 2160, 1920, 1080, 60f, dvHdr, 3840, 2160, false, true);
+        check(
+                mpvOn4k != null
+                        && "1080P@60Hz（GPU 渲染 · 面板 4K） · 支持 DV/HDR10".equals(mpvOn4k.value)
+                        && mpvOn4k.tone == TvPlaybackTelemetry.TONE_WARN,
+                "MPV GPU surface on 1080p-UI 4K panel honestly reports GPU surface vs 4K panel");
+
+        TvPlaybackTelemetry.Row switchable4k =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 1920, 1080, 3840, 2160, 60f, dvHdr, 3840, 2160, true, false);
+        check(
+                switchable4k != null
+                        && "1080P@60Hz（设备支持 4K） · 支持 DV/HDR10".equals(switchable4k.value)
+                        && switchable4k.tone == TvPlaybackTelemetry.TONE_WARN,
+                "Un-switched multi-mode 4K device surfaces actionable '设备支持 4K' status");
+
+        TvPlaybackTelemetry.Row selinuxRestrictedMtk =
+                TvPlaybackTelemetry.buildTvDisplayOutputRow(
+                        1920, 1080, 1920, 1080, 1920, 1080, 60f, dvHdr, 3840, 2160, true, false);
+        check(
+                selinuxRestrictedMtk != null
+                        && "UI 1080P@60Hz（硬件视频图层直出） · 支持 DV/HDR10"
+                                .equals(selinuxRestrictedMtk.value)
+                        && selinuxRestrictedMtk.tone == TvPlaybackTelemetry.TONE_GOOD,
+                "1080p-UI HDR TV without vendor.display-size honestly labels UI 1080P vs HWC video plane without fabricating panel size");
+
+        // 4. Wiring check across MoviePlayer, PlaybackController, TvPlaybackDetailsDialog,
+        // VideoOutput
+        String mpSrc = readTvSource("MoviePlayer.java");
+        String pcSrc = readTvSource("PlaybackController.java");
+        String voSrc = readTvSource("VideoOutput.java");
+        String dlgSrc = readTvSource("TvPlaybackDetailsDialog.java");
+        check(
+                mpSrc.contains("clearViewportSizeConstraints()")
+                        && mpSrc.contains("float videoFrameRate()")
+                        && pcSrc.contains("VideoOutput.applyPreferredDisplayModeForVideo(")
+                        && pcSrc.contains("VideoOutput.clearPreferredDisplayMode(")
+                        && voSrc.contains("vendor.display-size")
+                        && voSrc.contains("sys.display-size")
+                        && voSrc.contains("preferredDisplayModeId")
+                        && dlgSrc.contains("VideoOutput.probeDisplayResolution("),
+                "4K Display.Mode switching, TrackSelector viewport unclamping, and physical display probing are wired end-to-end");
     }
 
     private static void checkWiringAndStyleInvariants() throws Exception {

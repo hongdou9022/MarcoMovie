@@ -24,8 +24,10 @@ public final class LoadingProbe extends Instrumentation {
         super.onCreate(args);
         playbackFeedback = args != null && "true".equals(args.getString("playbackFeedback"));
         mpvTrackFeedback = args != null && "true".equals(args.getString("mpvTrackFeedback"));
-        danmuToolbarFeedback = args != null && "true".equals(args.getString("danmuToolbarFeedback"));
-        sourceSwitchFeedback = args != null && "true".equals(args.getString("sourceSwitchFeedback"));
+        danmuToolbarFeedback =
+                args != null && "true".equals(args.getString("danmuToolbarFeedback"));
+        sourceSwitchFeedback =
+                args != null && "true".equals(args.getString("sourceSwitchFeedback"));
         start();
     }
 
@@ -217,12 +219,22 @@ public final class LoadingProbe extends Instrumentation {
     private int videoPixel() throws Exception {
         AtomicReference<SurfaceView> surface = new AtomicReference<>();
         runOnMainSync(() -> surface.set(findVideoSurface(a.playbackLayer)));
-        if (surface.get() != null && Build.VERSION.SDK_INT >= 24
+        if (surface.get() != null
+                && Build.VERSION.SDK_INT >= 24
                 && surface.get().getHolder().getSurface().isValid()) {
-            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Bitmap b =
+                    android.graphics.Bitmap.createBitmap(
+                            16, 16, android.graphics.Bitmap.Config.ARGB_8888);
             CountDownLatch done = new CountDownLatch(1);
             AtomicInteger status = new AtomicInteger(-1);
-            PixelCopy.request(surface.get(), b, code -> { status.set(code); done.countDown(); }, a.ui);
+            PixelCopy.request(
+                    surface.get(),
+                    b,
+                    code -> {
+                        status.set(code);
+                        done.countDown();
+                    },
+                    a.ui);
             if (done.await(1, TimeUnit.SECONDS) && status.get() == PixelCopy.SUCCESS) {
                 int color = b.getPixel(8, 8);
                 b.recycle();
@@ -245,54 +257,101 @@ public final class LoadingProbe extends Instrumentation {
         for (int i = 1; i <= 2; i++) {
             Cms.Episode ep = new Cms.Episode();
             ep.name = "E" + i;
-            java.io.File clip = new java.io.File(a.getExternalFilesDir(null), "feedback-fixture/e" + i + ".mp4");
+            java.io.File clip =
+                    new java.io.File(
+                            a.getExternalFilesDir(null), "feedback-fixture/e" + i + ".mp4");
             check("clip_" + i, clip.isFile());
             ep.url = android.net.Uri.fromFile(clip).toString();
             line.episodes.add(ep);
         }
         check("danmu_defaults_off", !DanmuSettingsPanel.loadConfig(a, true, "seriesA").enabled);
         DanmuSettingsPanel.setEnabled(a, "seriesA", true);
-        check("only_selected_series", DanmuSettingsPanel.loadConfig(a, true, "seriesA").enabled
-                && !DanmuSettingsPanel.loadConfig(a, true, "seriesB").enabled);
+        check(
+                "only_selected_series",
+                DanmuSettingsPanel.loadConfig(a, true, "seriesA").enabled
+                        && !DanmuSettingsPanel.loadConfig(a, true, "seriesB").enabled);
         DanmuSettingsPanel.setEnabled(a, "", true);
         DanmuSettingsPanel.setEnabled(a, "seriesA", false);
-        check("series_off_global_on", !DanmuSettingsPanel.loadConfig(a, true, "seriesA").enabled
-                && DanmuSettingsPanel.loadConfig(a, true, "seriesB").enabled);
+        check(
+                "series_off_global_on",
+                !DanmuSettingsPanel.loadConfig(a, true, "seriesA").enabled
+                        && DanmuSettingsPanel.loadConfig(a, true, "seriesB").enabled);
         DanmuSettingsPanel.setEnabled(a, "", false);
         runOnMainSync(() -> a.changeEpisode(site, series, line, line.episodes.get(0), 0));
-        check("first_playing", await(() -> a.player != null && a.prepared && a.player.isPlaying(), 18000));
-        runOnMainSync(() -> {
-            PlaybackControls.TV_DRAMA_SPEED_SESSION.setSpeedForDrama(site, series, 1.5f);
-            a.player.setSpeed(1.5f);
-            a.showControls(false);
-        });
-        check("art_after_hud", await(() -> a.playerChrome.persistentTitleLogo != null
-                && a.playerChrome.persistentTitleLogo.isShown(), 2500));
+        check(
+                "first_playing",
+                await(() -> a.player != null && a.prepared && a.player.isPlaying(), 18000));
+        runOnMainSync(
+                () -> {
+                    PlaybackControls.TV_DRAMA_SPEED_SESSION.setSpeedForDrama(site, series, 1.5f);
+                    a.player.setSpeed(1.5f);
+                    a.showControls(false);
+                });
+        check(
+                "art_after_hud",
+                await(
+                        () ->
+                                a.playerChrome.persistentTitleLogo != null
+                                        && a.playerChrome.persistentTitleLogo.isShown(),
+                        2500));
         runOnMainSync(() -> a.showControls(true));
-        check("art_hidden_with_controls", ui(() -> a.controlsVisible && !a.playerChrome.persistentTitleLogo.isShown()));
+        check(
+                "art_hidden_with_controls",
+                ui(() -> a.controlsVisible && !a.playerChrome.persistentTitleLogo.isShown()));
         runOnMainSync(() -> a.showControls(false));
-        check("second_episode", await(() -> a.activeEpisode == line.episodes.get(1)
-                && a.playerChrome != null && a.playerChrome.automaticEpisode, 20000));
-        check("second_playing", await(() -> a.playbackControls != null && a.player != null
-                && a.prepared && a.player.isPlaying() && a.playerChrome.automaticEpisode, 18000));
+        check(
+                "second_episode",
+                await(
+                        () ->
+                                a.activeEpisode == line.episodes.get(1)
+                                        && a.playerChrome != null
+                                        && a.playerChrome.automaticEpisode,
+                        20000));
+        check(
+                "second_playing",
+                await(
+                        () ->
+                                a.playbackControls != null
+                                        && a.player != null
+                                        && a.prepared
+                                        && a.player.isPlaying()
+                                        && a.playerChrome.automaticEpisode,
+                        18000));
         long end = SystemClock.elapsedRealtime() + 4500;
-        check("second_file_duration", ui(() -> a.player.getDuration() > 24000 && a.player.getDuration() < 26000));
+        check(
+                "second_file_duration",
+                ui(() -> a.player.getDuration() > 24000 && a.player.getDuration() < 26000));
         int blue = 0, darkAfterBlue = 0, hud = 0, lastFrames = -1;
         long lastAdvance = 0, longestGap = 0;
         while (SystemClock.elapsedRealtime() < end) {
-            if (ui(() -> a.controlsVisible || (a.playbackLoading != null && a.playbackLoading.isShown()))) hud++;
+            if (ui(
+                    () ->
+                            a.controlsVisible
+                                    || (a.playbackLoading != null && a.playbackLoading.isShown())))
+                hud++;
             int frames = a.player.decoderDiagnostics().optInt("video_rendered", 0);
             long now = SystemClock.elapsedRealtime();
             if (lastAdvance != 0) longestGap = Math.max(longestGap, now - lastAdvance);
-            if (frames > lastFrames) { lastFrames = frames; lastAdvance = now; }
+            if (frames > lastFrames) {
+                lastFrames = frames;
+                lastAdvance = now;
+            }
             int c = videoPixel();
             result.put("sample_rgb", Integer.toHexString(c));
             if (android.graphics.Color.blue(c) > 130 && android.graphics.Color.red(c) < 80) blue++;
             else if (blue > 0 && android.graphics.Color.blue(c) < 40) darkAfterBlue++;
             SystemClock.sleep(80);
         }
-        result.put("blue_samples", blue).put("dark_samples_after_blue", darkAfterBlue).put("hud_samples", hud);
-        check("second_speed", ui(() -> a.prepared && a.player != null && Math.abs(1.5f - a.player.getSpeed()) < 0.01f));
+        result.put("blue_samples", blue)
+                .put("dark_samples_after_blue", darkAfterBlue)
+                .put("hud_samples", hud);
+        check(
+                "second_speed",
+                ui(
+                        () ->
+                                a.prepared
+                                        && a.player != null
+                                        && Math.abs(1.5f - a.player.getSpeed()) < 0.01f));
         check("quiet_autoplay", hud == 0);
         result.put("rendered_frames", lastFrames).put("max_sampled_render_gap_ms", longestGap);
         check("frames_advance", lastFrames >= 50 && longestGap < 1000);
@@ -311,38 +370,72 @@ public final class LoadingProbe extends Instrumentation {
             group.channels.add(channel);
             MoviePlayer previous = a.player;
             runOnMainSync(() -> LiveController.playLive(a, live, channel, stream));
-            check("system_live_channel_" + i, await(() -> a.player instanceof SystemPlayer
-                    && a.player != previous && a.prepared && a.player.isPlaying(), 12000));
+            check(
+                    "system_live_channel_" + i,
+                    await(
+                            () ->
+                                    a.player instanceof SystemPlayer
+                                            && a.player != previous
+                                            && a.prepared
+                                            && a.player.isPlaying(),
+                            12000));
         }
-        runOnMainSync(() -> a.liveSession = LiveSession.forChannel(live, catalog, group.channels.get(3)));
+        runOnMainSync(
+                () -> a.liveSession = LiveSession.forChannel(live, catalog, group.channels.get(3)));
         MainActivity.Screen original = a.current;
-        runOnMainSync(() -> {
-            for (int i = 0; i < 3; i++) {
-                a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_UP));
-                a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_UP));
-            }
-            if (a.current != original || a.liveSession.index != 3)
-                throw new AssertionError("channel burst replaced the player before debounce");
-        });
-        check("burst_lands_on_final_channel", await(() -> a.liveSession.index == 2
-                && a.current != original && a.player instanceof SystemPlayer
-                && a.prepared && a.player.isPlaying(), 12000));
+        runOnMainSync(
+                () -> {
+                    for (int i = 0; i < 3; i++) {
+                        a.dispatchKeyEvent(
+                                new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_UP));
+                        a.dispatchKeyEvent(
+                                new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_UP));
+                    }
+                    if (a.current != original || a.liveSession.index != 3)
+                        throw new AssertionError(
+                                "channel burst replaced the player before debounce");
+                });
+        check(
+                "burst_lands_on_final_channel",
+                await(
+                        () ->
+                                a.liveSession.index == 2
+                                        && a.current != original
+                                        && a.player instanceof SystemPlayer
+                                        && a.prepared
+                                        && a.player.isPlaying(),
+                        12000));
         MainActivity.Screen afterBurst = a.current;
-        runOnMainSync(() -> {
-            a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_UP));
-            a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_UP));
-            a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN));
-            a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_DOWN));
-        });
+        runOnMainSync(
+                () -> {
+                    a.dispatchKeyEvent(
+                            new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_UP));
+                    a.dispatchKeyEvent(
+                            new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_UP));
+                    a.dispatchKeyEvent(
+                            new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN));
+                    a.dispatchKeyEvent(
+                            new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CHANNEL_DOWN));
+                });
         SystemClock.sleep(450);
-        check("opposite_keys_keep_playing_channel", ui(() -> a.liveSession.index == 2
-                && a.current == afterBurst && a.pendingLiveStep == null && a.player.isPlaying()));
+        check(
+                "opposite_keys_keep_playing_channel",
+                ui(
+                        () ->
+                                a.liveSession.index == 2
+                                        && a.current == afterBurst
+                                        && a.pendingLiveStep == null
+                                        && a.player.isPlaying()));
         if (blue >= 3) check("continuous_second_picture", darkAfterBlue == 0);
-        else result.put("continuous_second_picture", "unverified: screenshot did not capture the fixture color");
+        else
+            result.put(
+                    "continuous_second_picture",
+                    "unverified: screenshot did not capture the fixture color");
     }
 
     private void checkMpvTrackFeedback() throws Exception {
-        java.io.File clip = new java.io.File(a.getExternalFilesDir(null), "feedback-fixture/tracks.mkv");
+        java.io.File clip =
+                new java.io.File(a.getExternalFilesDir(null), "feedback-fixture/tracks.mkv");
         check("mpv_fixture", clip.isFile());
         Cms.Video video = video("mpv-track-fixture");
         Cms.Line line = new Cms.Line();
@@ -352,68 +445,98 @@ public final class LoadingProbe extends Instrumentation {
         ep.url = android.net.Uri.fromFile(clip).toString();
         line.episodes.add(ep);
         video.lines.add(line);
-        runOnMainSync(() -> {
-            a.prefs.edit().putInt(Prefs.PLAYER_ENGINE, 3).apply();
-            a.changeEpisode(site, video, line, ep, 0);
-        });
-        check("mpv_engine_prepared", await(() -> a.player instanceof MpvPlayer
-                && a.prepared && a.player.isPlaying(), 20000));
-        check("mpv_two_audio_one_subtitle", await(() -> a.player.trackLabels(1).size() == 2
-                && a.player.trackLabels(3).size() == 1, 5000));
+        runOnMainSync(
+                () -> {
+                    a.prefs.edit().putInt(Prefs.PLAYER_ENGINE, 3).apply();
+                    a.changeEpisode(site, video, line, ep, 0);
+                });
+        check(
+                "mpv_engine_prepared",
+                await(
+                        () -> a.player instanceof MpvPlayer && a.prepared && a.player.isPlaying(),
+                        20000));
+        check(
+                "mpv_two_audio_one_subtitle",
+                await(
+                        () ->
+                                a.player.trackLabels(1).size() == 2
+                                        && a.player.trackLabels(3).size() == 1,
+                        5000));
         java.lang.reflect.Field field = MpvPlayer.class.getDeclaredField("MPV_NATIVE_LOCK");
         field.setAccessible(true);
         Object nativeLock = field.get(null);
         int targetAudio = ui(() -> a.player.trackLabels(1).get(0).startsWith("✓")) ? 1 : 0;
         synchronized (nativeLock) {
             long start = SystemClock.elapsedRealtime();
-            runOnMainSync(() -> {
-                a.playbackControls.tracksCombinedMenu();
-                a.player.selectTrack(1, targetAudio);
-            });
-            check("track_menu_opened_while_native_worker_blocked",
-                    ui(() -> a.playbackControls.dialogOpen) && SystemClock.elapsedRealtime() - start < 1500L);
-            check("track_selection_did_not_wait_for_native",
+            runOnMainSync(
+                    () -> {
+                        a.playbackControls.tracksCombinedMenu();
+                        a.player.selectTrack(1, targetAudio);
+                    });
+            check(
+                    "track_menu_opened_while_native_worker_blocked",
+                    ui(() -> a.playbackControls.dialogOpen)
+                            && SystemClock.elapsedRealtime() - start < 1500L);
+            check(
+                    "track_selection_did_not_wait_for_native",
                     ui(() -> !a.player.trackLabels(1).get(targetAudio).startsWith("✓")));
         }
-        check("queued_audio_selected", await(() -> a.player.trackLabels(1)
-                .get(targetAudio).startsWith("✓"), 5000));
+        check(
+                "queued_audio_selected",
+                await(() -> a.player.trackLabels(1).get(targetAudio).startsWith("✓"), 5000));
         runOnMainSync(() -> a.player.selectTrack(3, -2));
-        check("subtitle_disabled", await(() -> !a.player.trackLabels(3).get(0).startsWith("✓"), 5000));
+        check(
+                "subtitle_disabled",
+                await(() -> !a.player.trackLabels(3).get(0).startsWith("✓"), 5000));
         runOnMainSync(() -> a.player.selectTrack(3, 0));
-        check("subtitle_selected", await(() -> a.player.trackLabels(3).get(0).startsWith("✓"), 5000));
+        check(
+                "subtitle_selected",
+                await(() -> a.player.trackLabels(3).get(0).startsWith("✓"), 5000));
         checkMpvPlayPause(nativeLock);
     }
 
     private void checkMpvPlayPause(Object nativeLock) throws Exception {
         MoviePlayer player = a.player;
-        runOnMainSync(() -> {
-            if (a.playbackControls.activeDialog != null) a.playbackControls.activeDialog.dismiss();
-            a.showControls(false);
-        });
+        runOnMainSync(
+                () -> {
+                    if (a.playbackControls.activeDialog != null)
+                        a.playbackControls.activeDialog.dismiss();
+                    a.showControls(false);
+                });
         check("mpv_advancing_before_pause", await(() -> player.getCurrentPosition() >= 800, 5000));
         synchronized (nativeLock) {
             int before = player.getCurrentPosition();
             long started = SystemClock.elapsedRealtime();
-            check("mpv_remote_pause_intent_returns", ui(() -> remotePlayPause() && !player.isPlaying()));
-            check("mpv_remote_resume_intent_returns", ui(() -> remotePlayPause() && player.isPlaying()));
-            check("mpv_last_rapid_pause_intent_wins", ui(() -> remotePlayPause() && !player.isPlaying())
-                    && SystemClock.elapsedRealtime() - started < 1500);
-            check("mpv_position_still_advances_with_worker_held",
+            check(
+                    "mpv_remote_pause_intent_returns",
+                    ui(() -> remotePlayPause() && !player.isPlaying()));
+            check(
+                    "mpv_remote_resume_intent_returns",
+                    ui(() -> remotePlayPause() && player.isPlaying()));
+            check(
+                    "mpv_last_rapid_pause_intent_wins",
+                    ui(() -> remotePlayPause() && !player.isPlaying())
+                            && SystemClock.elapsedRealtime() - started < 1500);
+            check(
+                    "mpv_position_still_advances_with_worker_held",
                     await(() -> player.getCurrentPosition() >= before + 150, 1800));
         }
         SystemClock.sleep(350L);
         int pausedAt = player.getCurrentPosition();
         SystemClock.sleep(500L);
-        check("mpv_pause_applied_to_native",
+        check(
+                "mpv_pause_applied_to_native",
                 !player.isPlaying() && Math.abs(player.getCurrentPosition() - pausedAt) <= 120);
         check("mpv_resume_accepted", ui(() -> remotePlayPause() && player.isPlaying()));
-        check("mpv_native_advances_after_resume",
+        check(
+                "mpv_native_advances_after_resume",
                 await(() -> player.getCurrentPosition() >= pausedAt + 250, 4000));
     }
 
     private boolean remotePlayPause() {
-        boolean handled = a.dispatchKeyEvent(
-                new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        boolean handled =
+                a.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         a.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         return handled;
     }
@@ -436,47 +559,85 @@ public final class LoadingProbe extends Instrumentation {
         line.name = "fixture";
         video.lines.add(line);
         for (int i = 1; i <= 2; i++) {
-            java.io.File clip = new java.io.File(a.getExternalFilesDir(null),
-                    "feedback-fixture/e" + i + ".mp4");
+            java.io.File clip =
+                    new java.io.File(
+                            a.getExternalFilesDir(null), "feedback-fixture/e" + i + ".mp4");
             check("toolbar_clip_" + i, clip.isFile());
             Cms.Episode episode = new Cms.Episode();
             episode.name = "E" + i;
             episode.url = android.net.Uri.fromFile(clip).toString();
             line.episodes.add(episode);
         }
-        runOnMainSync(() -> {
-            a.prefs.edit().putInt(Prefs.TV_PLAYER_STYLE, 1)
-                    .putString(DanmuSettingsPanel.KEY_SERVER_URLS, "").apply();
-            DanmuSettingsPanel.setEnabled(a, "", true);
-            a.changeEpisode(site, video, line, line.episodes.get(0), 0);
-        });
-        check("professional_series_starts_enabled", await(() -> a.prepared
-                && !a.playbackControls.modernTv && isDanmuButtonVisible(), 15000));
-        check("open_danmu_button", ui(() -> a.playbackControls.buttons
-                .get(TvPlayerToolbarOrder.KEY_DANMAKU).performClick()));
+        runOnMainSync(
+                () -> {
+                    a.prefs
+                            .edit()
+                            .putInt(Prefs.TV_PLAYER_STYLE, 1)
+                            .putString(DanmuSettingsPanel.KEY_SERVER_URLS, "")
+                            .apply();
+                    DanmuSettingsPanel.setEnabled(a, "", true);
+                    a.changeEpisode(site, video, line, line.episodes.get(0), 0);
+                });
+        check(
+                "professional_series_starts_enabled",
+                await(
+                        () -> a.prepared && !a.playbackControls.modernTv && isDanmuButtonVisible(),
+                        15000));
+        check(
+                "open_danmu_button",
+                ui(
+                        () ->
+                                a.playbackControls
+                                        .buttons
+                                        .get(TvPlayerToolbarOrder.KEY_DANMAKU)
+                                        .performClick()));
         check("select_disable", ui(() -> clickPlayerOption("关闭弹幕")));
         check("select_this_series", ui(() -> clickPlayerOption("本剧集")));
-        check("professional_button_hidden_immediately", ui(() -> !isDanmuButtonVisible()
-                && !a.playbackControls.danmaku.enabled));
+        check(
+                "professional_button_hidden_immediately",
+                ui(() -> !isDanmuButtonVisible() && !a.playbackControls.danmaku.enabled));
         check("global_remains_enabled", DanmuSettingsPanel.loadConfig(a, true).enabled);
         runOnMainSync(() -> a.changeEpisode(site, video, line, line.episodes.get(1), 0));
-        check("professional_button_stays_hidden_after_selecting_episode", await(() -> a.prepared
-                && a.activeEpisode == line.episodes.get(1) && !isDanmuButtonVisible()
-                && !a.playbackControls.danmaku.enabled, 15000));
-        check("open_more", ui(() -> a.playbackControls.buttons
-                .get(TvPlayerToolbarOrder.KEY_MORE).performClick()));
+        check(
+                "professional_button_stays_hidden_after_selecting_episode",
+                await(
+                        () ->
+                                a.prepared
+                                        && a.activeEpisode == line.episodes.get(1)
+                                        && !isDanmuButtonVisible()
+                                        && !a.playbackControls.danmaku.enabled,
+                        15000));
+        check(
+                "open_more",
+                ui(
+                        () ->
+                                a.playbackControls
+                                        .buttons
+                                        .get(TvPlayerToolbarOrder.KEY_MORE)
+                                        .performClick()));
         check("open_danmu_from_more", ui(() -> clickPlayerOption("弹幕（状态")));
         check("select_enable", ui(() -> clickPlayerOption("开启弹幕")));
         check("enable_this_series", ui(() -> clickPlayerOption("本剧集")));
-        check("professional_button_returns_on_enable", ui(() -> isDanmuButtonVisible()
-                && a.playbackControls.danmaku.enabled));
-        runOnMainSync(() -> {
-            a.prefs.edit().putString(Prefs.TV_PLAYER_TOOLBAR_ORDER, "episodes,tracks,more").apply();
-            a.changeEpisode(site, video, line, line.episodes.get(0), 0);
-        });
-        check("custom_order_still_hides_button_when_enabled", await(() -> a.prepared
-                && a.activeEpisode == line.episodes.get(0) && !isDanmuButtonVisible()
-                && a.playbackControls.danmaku.enabled, 15000));
+        check(
+                "professional_button_returns_on_enable",
+                ui(() -> isDanmuButtonVisible() && a.playbackControls.danmaku.enabled));
+        runOnMainSync(
+                () -> {
+                    a.prefs
+                            .edit()
+                            .putString(Prefs.TV_PLAYER_TOOLBAR_ORDER, "episodes,tracks,more")
+                            .apply();
+                    a.changeEpisode(site, video, line, line.episodes.get(0), 0);
+                });
+        check(
+                "custom_order_still_hides_button_when_enabled",
+                await(
+                        () ->
+                                a.prepared
+                                        && a.activeEpisode == line.episodes.get(0)
+                                        && !isDanmuButtonVisible()
+                                        && a.playbackControls.danmaku.enabled,
+                        15000));
     }
 
     private void checkSourceSwitchFeedback() throws Exception {
@@ -501,41 +662,70 @@ public final class LoadingProbe extends Instrumentation {
         alternative.searchable = true;
 
         AtomicInteger searches = new AtomicInteger(), details = new AtomicInteger();
-        JSONObject hit = new JSONObject().put("vod_id", "alternate").put("vod_name", original.title);
+        JSONObject hit =
+                new JSONObject().put("vod_id", "alternate").put("vod_name", original.title);
         String resultListing = new JSONObject().put("list", new JSONArray().put(hit)).toString();
-        hit.put("vod_play_from", "fixture").put("vod_play_url",
-                "第1集$" + android.net.Uri.fromFile(second));
+        hit.put("vod_play_from", "fixture")
+                .put("vod_play_url", "第1集$" + android.net.Uri.fromFile(second));
         String resultDetail = new JSONObject().put("list", new JSONArray().put(hit)).toString();
-        runOnMainSync(() -> {
-            a.config.sites.add(alternative);
-            a.engines.put(alternative.key, new Source() {
-                @Override public String search(String keyword, int page) {
-                    searches.incrementAndGet();
-                    return resultListing;
-                }
-                @Override public String detail(String id) {
-                    details.incrementAndGet();
-                    SystemClock.sleep(500L);
-                    return resultDetail;
-                }
-            });
-            a.changeEpisode(site, original, line, ep, 0);
-        });
-        check("original_stream_playing",
+        runOnMainSync(
+                () -> {
+                    a.config.sites.add(alternative);
+                    a.engines.put(
+                            alternative.key,
+                            new Source() {
+                                @Override
+                                public String search(String keyword, int page) {
+                                    searches.incrementAndGet();
+                                    return resultListing;
+                                }
+
+                                @Override
+                                public String detail(String id) {
+                                    details.incrementAndGet();
+                                    SystemClock.sleep(500L);
+                                    return resultDetail;
+                                }
+                            });
+                    a.changeEpisode(site, original, line, ep, 0);
+                });
+        check(
+                "original_stream_playing",
                 await(() -> a.prepared && a.player != null && a.player.isPlaying(), 15000));
         MoviePlayer playing = a.player;
         runOnMainSync(() -> a.player.seekTo(3000));
-        check("source_switch_position_set", await(() -> playing.getCurrentPosition() >= 2700, 5000));
-        runOnMainSync(() -> TvInPlayerSourceSwitcher.chooseLineOrSource(a, a.playbackControls, null));
-        check("switch_prewarmed_detail", await(() -> TvDetailHost.getCachedAggregatedSources(a, original)
-                .stream().anyMatch(c -> alternative.key.equals(c.site.key)
-                        && Cms.hasReadyLines(c.effectiveVideo())), 8000));
-        check("old_source_continues_during_warmup", ui(() -> a.player == playing && playing.isPlaying()));
+        check(
+                "source_switch_position_set",
+                await(() -> playing.getCurrentPosition() >= 2700, 5000));
+        runOnMainSync(
+                () -> TvInPlayerSourceSwitcher.chooseLineOrSource(a, a.playbackControls, null));
+        check(
+                "switch_prewarmed_detail",
+                await(
+                        () ->
+                                TvDetailHost.getCachedAggregatedSources(a, original).stream()
+                                        .anyMatch(
+                                                c ->
+                                                        alternative.key.equals(c.site.key)
+                                                                && Cms.hasReadyLines(
+                                                                        c.effectiveVideo())),
+                        8000));
+        check(
+                "old_source_continues_during_warmup",
+                ui(() -> a.player == playing && playing.isPlaying()));
         check("scan_more_action", ui(() -> clickPlayerOption("扫描更多同名片源")));
         check("select_warm_source", ui(() -> clickPlayerOption(alternative.name)));
-        check("new_source_playing_with_position", await(() -> a.prepared && a.player != playing
-                && a.playbackControls.site == alternative && a.player.getDuration() > 24000
-                && a.player.isPlaying() && a.player.getCurrentPosition() >= 2600, 15000));
+        check(
+                "new_source_playing_with_position",
+                await(
+                        () ->
+                                a.prepared
+                                        && a.player != playing
+                                        && a.playbackControls.site == alternative
+                                        && a.player.getDuration() > 24000
+                                        && a.player.isPlaying()
+                                        && a.player.getCurrentPosition() >= 2600,
+                        15000));
         check("one_search_and_one_detail", searches.get() == 1 && details.get() == 1);
     }
 

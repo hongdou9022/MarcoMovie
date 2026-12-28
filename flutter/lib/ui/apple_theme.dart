@@ -652,6 +652,7 @@ class MarcoBrandLogo extends StatelessWidget {
   final bool showWordmark;
   final bool stacked;
   final bool forceLightInk;
+  final bool? darkSurfaceOverride;
   const MarcoBrandLogo({
     super.key,
     this.iconSize = 32,
@@ -659,26 +660,42 @@ class MarcoBrandLogo extends StatelessWidget {
     this.showWordmark = true,
     this.stacked = false,
     this.forceLightInk = false,
+    this.darkSurfaceOverride,
   });
   @override
   Widget build(BuildContext context) {
-    if (OhosRuntime.isOhos) {
-      // Each horizontal master already contains the M and its wordmark.
-      final darkSurface = forceLightInk || ApplePalette.isDarkOf(context);
+    final usesVisualWordmarkAsset = OhosRuntime.isOhos ||
+        (!stacked && !kIsWeb && defaultTargetPlatform == TargetPlatform.windows);
+    if (usesVisualWordmarkAsset) {
+      // Each horizontal master already contains the metallic ribbon M and its
+      // bespoke MarcoMovie wordmark.
+      final darkSurface =
+          darkSurfaceOverride ?? (forceLightInk || ApplePalette.isDarkOf(context));
       final width = showWordmark ? iconSize * 1872 / 422 : iconSize;
       final pixelRatio = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
+      final isWin = !kIsWeb &&
+          !OhosRuntime.isOhos &&
+          defaultTargetPlatform == TargetPlatform.windows;
+      // On Windows, keep the full native 1872×422 master texture (`cacheWidth: null`)
+      // and let GPU trilinear mipmaps (`FilterQuality.medium`) downsample cleanly at
+      // any Windows DPI (100%–200%), eliminating CPU codec resize blur on thin strokes.
+      final decodeCacheWidth = isWin
+          ? null
+          : (width * pixelRatio)
+              .round()
+              .clamp(1, showWordmark ? 1872 : 1254)
+              .toInt();
       return Image.asset(
         showWordmark
             ? 'assets/brand-horizontal-${darkSurface ? 'dark' : 'light'}.png'
             : 'assets/logo_mark.png',
         width: width,
         height: iconSize,
-        cacheWidth: (width * pixelRatio)
-            .round()
-            .clamp(1, showWordmark ? 1872 : 1254)
-            .toInt(),
+        cacheWidth: decodeCacheWidth,
         fit: BoxFit.contain,
+        filterQuality: isWin ? FilterQuality.medium : FilterQuality.high,
         semanticLabel: 'Marco Movie',
+        errorBuilder: (_, __, ___) => _FallbackLogoMark(size: iconSize),
       );
     }
     final iconWidget = SizedBox(
@@ -1002,6 +1019,13 @@ class _GlassworkBackdropState extends State<GlassworkBackdrop> {
   }
   @override
   Widget build(BuildContext context) {
+    if (_isWindowsDesktop) {
+      final isDark = ApplePalette.isDarkOf(context);
+      return ColoredBox(
+        color: isDark ? const Color(0xFF1A1B1F) : const Color(0xFFFFFFFF),
+        child: widget.child,
+      );
+    }
     return AnimatedBuilder(
       animation: _mergedListenable,
       builder: (context, _) {
@@ -1140,6 +1164,45 @@ class LiquidGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = ApplePalette.isDarkOf(context);
+    if (_isWindowsDesktop) {
+      final winRadius = math.min(borderRadius, 14.0);
+      final glazeTop =
+          isDark ? const Color(0xFF23201D) : const Color(0xFFFFFEFC);
+      final glazeBottom =
+          isDark ? const Color(0xFF191715) : const Color(0xFFF6F1E9);
+      final stroke = isDark ? const Color(0x28FFF5E6) : const Color(0x201F1914);
+      Widget content = child;
+      if (padding != null) content = Padding(padding: padding!, child: content);
+      return Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[glazeTop, glazeBottom],
+          ),
+          borderRadius: BorderRadius.circular(winRadius),
+          border: Border.all(color: stroke, width: 1.0),
+          boxShadow: elevated
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.38 : 0.10),
+                    blurRadius: 20,
+                    offset: const Offset(0, 7),
+                  ),
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1.5),
+                  ),
+                ]
+              : null,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: content,
+      );
+    }
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(borderRadius),
     );
@@ -1399,6 +1462,34 @@ class AppleGlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = ApplePalette.isDarkOf(context);
     final radius = borderRadius ?? BorderRadius.circular(18);
+    if (_isWindowsDesktop) {
+      final rawR = radius.topLeft.x;
+      final winR = rawR >= 40 ? 8.0 : math.min(rawR, 12.0);
+      final winRadius = BorderRadius.circular(winR);
+      final bg = isDark ? const Color(0xFF1A1B1F) : const Color(0xFFFFFFFF);
+      final stroke = isDark ? const Color(0x24FFF7EB) : const Color(0x181F1914);
+      return Container(
+        width: width,
+        height: height,
+        padding: padding,
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: winRadius,
+          border: border ?? Border.all(color: stroke, width: 1.0),
+          boxShadow: elevated
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.12),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ]
+              : null,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
+    }
     final effectiveColor = backgroundColor ?? color;
     final shape = RoundedRectangleBorder(borderRadius: radius);
     return DecoratedBox(
@@ -2643,6 +2734,18 @@ class _DockSelectionLens extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = ApplePalette.isDarkOf(context);
+    if (_isWindowsDesktop) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          color: isDark ? const Color(0xFF282624) : const Color(0xFFECE8E1),
+          border: Border.all(
+            color: isDark ? const Color(0x24FFF7EB) : const Color(0x181F1914),
+            width: 1,
+          ),
+        ),
+      );
+    }
     final shape = RoundedRectangleBorder(
       borderRadius:
           BorderRadius.circular(AppleLiquidGlassDock._lensRadius),
@@ -3111,11 +3214,14 @@ class AppleSmoothClipCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: inner,
     );
+    final winStroke = ApplePalette.isDarkOf(context)
+        ? const Color(0x22FFF7EB)
+        : const Color(0x161F1914);
     final rimmed = CustomPaint(
-      foregroundPainter: borderColor != null
+      foregroundPainter: (borderColor != null || _isWindowsDesktop)
           ? _SolidSmoothRimPainter(
               radius: borderRadius,
-              color: borderColor!,
+              color: borderColor ?? winStroke,
             )
           : _LiquidRimPainter(
               shape: shape,
@@ -3184,6 +3290,76 @@ class AppleCapsuleButton extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
+    if (_isWindowsDesktop) {
+      final isDark = ApplePalette.isDarkOf(context);
+      final Color bg;
+      final Color fg;
+      final Color borderColor;
+      if (destructive) {
+        bg = isDark ? const Color(0xFF3A1D1F) : const Color(0xFFFDECEC);
+        fg = AppleColors.systemRed;
+        borderColor = AppleColors.systemRed.withValues(alpha: 0.45);
+      } else if (primary) {
+        bg = isDark ? const Color(0xFFF3ECE1) : const Color(0xFF1E1A17);
+        fg = isDark ? const Color(0xFF141210) : const Color(0xFFFAF6F0);
+        borderColor = Colors.transparent;
+      } else {
+        bg = isDark ? const Color(0xFF28272B) : const Color(0xFFF3F0EA);
+        fg = isDark ? const Color(0xFFF5F1EB) : const Color(0xFF1E1A17);
+        borderColor = isDark ? const Color(0x28FFF7EB) : const Color(0x1C1F1914);
+      }
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: primary
+              ? (isDark ? const Color(0x18000000) : const Color(0x18FFFFFF))
+              : (isDark ? const Color(0x1AFFFFFF) : const Color(0x101F1914)),
+          child: Ink(
+            decoration: BoxDecoration(
+              color: onPressed == null ? bg.withValues(alpha: 0.55) : bg,
+              borderRadius: BorderRadius.circular(8),
+              border: borderColor == Colors.transparent
+                  ? null
+                  : Border.all(color: borderColor, width: 1),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: compact ? 32 : 38),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 12 : 16,
+                  vertical: compact ? 6 : 9,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon, size: compact ? 14 : 15.5, color: fg),
+                      SizedBox(width: compact ? 5 : 6.5),
+                    ],
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: compact ? 12.5 : 13.5,
+                          fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (usesWindowsSettings(context)) {
       return WinButton(label, icon: icon, selected: primary, onPressed: onPressed,
           foregroundColor: destructive ? AppleColors.systemRed : null);
@@ -3343,9 +3519,13 @@ class AppleSettingsGlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (usesWindowsSettings(context)) {
-      return WinPanel(radius: borderRadius?.topLeft.x ?? 20,
-          padding: padding ?? EdgeInsets.zero, child: child);
+    if (_isWindowsDesktop || usesWindowsSettings(context)) {
+      final rawR = borderRadius?.topLeft.x ?? 12.0;
+      return WinPanel(
+        radius: math.min(rawR, 12.0),
+        padding: padding ?? EdgeInsets.zero,
+        child: child,
+      );
     }
     final isDark = ApplePalette.isDarkOf(context);
     final radius = borderRadius ?? BorderRadius.circular(16);
@@ -3689,77 +3869,143 @@ Future<T?> _showWindowsModalDialog<T>({
   double? maxWidth,
   bool ignoreKeyboardInsets = false,
 }) {
-  // Legacy account/maintenance forms use light text. Keep a readable dark
-  // surface while giving Windows sheets the same spacing and controls.
+  // Legacy account/maintenance forms use light text; wrap in explicit dark
+  // Theme + CupertinoTheme + WindowsPanelTone(dark: true) so BOTH ApplePalette
+  // widgets (WindowsUpdateSheet, ReleaseNotesView) AND legacy forms stay
+  // high-contrast even when Windows Light Theme is active, wrapped in our
+  // kiln-fired dark frosted ceramic dialog shell.
   return showDialog<T>(
     context: context,
-    barrierColor: Colors.black26,
+    barrierColor: Colors.black.withValues(alpha: 0.44),
     builder: (dialogContext) => _ModalSheetOverlayScope(
-      child: WindowsPanelTone(
-        dark: true,
-        child: WindowsSettingsRegion(
-          child: Builder(
-            builder: (ctx) {
-              final size = MediaQuery.sizeOf(ctx);
-              return Dialog(
-                backgroundColor: Colors.transparent,
-                elevation: 0,
-                insetPadding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(maxWidth ?? 760, size.width - 48),
-                    maxHeight: size.height -
-                        48 -
-                        (ignoreKeyboardInsets
-                            ? 0
-                            : MediaQuery.viewInsetsOf(ctx).bottom),
-                  ),
-                  child: WinPanel(
-                    dark: true,
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 14, 14, 14),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  title,
-                                  style: TextStyle(
-                                    color: winInk(ctx),
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+      child: Theme(
+        data: Theme.of(dialogContext).copyWith(
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFFE2BD82),
+            brightness: Brightness.dark,
+          ),
+        ),
+        child: CupertinoTheme(
+          data: CupertinoTheme.of(dialogContext).copyWith(
+            brightness: Brightness.dark,
+          ),
+          child: WindowsPanelTone(
+            dark: true,
+            child: WindowsSettingsRegion(
+              child: Builder(
+                builder: (ctx) {
+                  final size = MediaQuery.sizeOf(ctx);
+                  return Dialog(
+                    backgroundColor: Colors.transparent,
+                    elevation: 0,
+                    insetPadding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.min(maxWidth ?? 760, size.width - 48),
+                        maxHeight: size.height -
+                            48 -
+                            (ignoreKeyboardInsets
+                                ? 0
+                                : MediaQuery.viewInsetsOf(ctx).bottom),
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x70000000),
+                              blurRadius: 32,
+                              offset: Offset(0, 14),
+                            ),
+                            BoxShadow(
+                              color: Color(0x38000000),
+                              blurRadius: 6,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0xDF24211E),
+                                    Color(0xEE181614),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0x2EFFF5E6),
+                                  width: 1,
                                 ),
                               ),
-                              if (trailingAction != null) trailingAction,
-                              IconButton(
-                                tooltip: '关闭',
-                                icon: Icon(
-                                  CupertinoIcons.xmark,
-                                  color: winMuted(ctx),
-                                  size: 18,
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        22,
+                                        14,
+                                        14,
+                                        14,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              title,
+                                              style: TextStyle(
+                                                color: winInk(ctx),
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (trailingAction != null)
+                                            trailingAction,
+                                          IconButton(
+                                            tooltip: '关闭',
+                                            icon: Icon(
+                                              CupertinoIcons.xmark,
+                                              color: winMuted(ctx),
+                                              size: 18,
+                                            ),
+                                            onPressed: () =>
+                                                Navigator.of(ctx).pop(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Divider(
+                                      height: 1,
+                                      color:
+                                          winMuted(ctx).withValues(alpha: .16),
+                                    ),
+                                    Flexible(
+                                      child: TextSelectionMouseGuard(
+                                        child: builder(ctx),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                onPressed: () => Navigator.of(ctx).pop(),
                               ),
-                            ],
+                            ),
                           ),
                         ),
-                        Divider(
-                          height: 1,
-                          color: winMuted(ctx).withValues(alpha: .15),
-                        ),
-                        Flexible(
-                          child: TextSelectionMouseGuard(child: builder(ctx)),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-              );
-            },
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),

@@ -1,13 +1,14 @@
 package com.pilipala.marcomovie;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /**
  * Per-series subtitle & audio track memory and smart first-open auto-selection keyed by {@code
@@ -103,7 +104,10 @@ final class SubtitlePreferenceStore {
         return s;
     }
 
-    /** Removes episode numbers so e.g. {@code Show.S01E01.chs.ass} matches {@code Show.S01E02.chs.ass}. */
+    /**
+     * Removes episode numbers so e.g. {@code Show.S01E01.chs.ass} matches {@code
+     * Show.S01E02.chs.ass}.
+     */
     static String normalizeTemplate(String rawLabel) {
         String s = cleanLabel(rawLabel).toLowerCase(Locale.ROOT);
         if (s.isEmpty()) return "";
@@ -228,6 +232,22 @@ final class SubtitlePreferenceStore {
         if (s.contains("越南") || s.contains("vietnamese") || hasWord(s, "vi") || hasWord(s, "vie")) {
             return "vi";
         }
+        if (s.contains("意大利") || s.contains("italian") || hasWord(s, "it") || hasWord(s, "ita")) {
+            return "it";
+        }
+        if (s.contains("葡萄牙")
+                || s.contains("portuguese")
+                || hasWord(s, "pt")
+                || hasWord(s, "por")) {
+            return "pt";
+        }
+        if (s.contains("印地")
+                || s.contains("印度")
+                || s.contains("hindi")
+                || hasWord(s, "hi")
+                || hasWord(s, "hin")) {
+            return "hi";
+        }
         return "";
     }
 
@@ -235,7 +255,11 @@ final class SubtitlePreferenceStore {
         String s = cleanLabel(rawLabel).toLowerCase(Locale.ROOT);
         if (s.isEmpty()) return false;
         return s.contains("commentary")
-                || s.contains("director")
+                || s.contains("director's commentary")
+                || s.contains("directors commentary")
+                || s.contains("director commentary")
+                || s.contains("导演评论")
+                || s.contains("导演解说")
                 || s.contains("评论")
                 || s.contains("評論")
                 || s.contains("解说")
@@ -383,9 +407,35 @@ final class SubtitlePreferenceStore {
         // 2. If currently selected is Cantonese or a non-CJK/non-English dub (e.g. Arabic/German
         //    Track 0 in a multi-dub MKV) and a clean Mandarin Chinese track exists, prefer
         // Mandarin.
-        String selBucket = detectLangBucket(trackLabels.get(selectedIdx));
+        String selClean = cleanLabel(trackLabels.get(selectedIdx));
+        String selLower = selClean.toLowerCase(Locale.ROOT);
+        String selBucket = detectLangBucket(selClean);
+        boolean explicitOriginalTag =
+                selLower.contains("原音")
+                        || selLower.contains("原声")
+                        || selLower.contains("原聲")
+                        || selLower.contains("original");
+        boolean explicitChineseStereoDub =
+                !explicitOriginalTag
+                        && ("zh".equals(selBucket)
+                                || "zh-hans".equals(selBucket)
+                                || "zh-hant".equals(selBucket))
+                        && (selLower.contains("配音")
+                                || selLower.contains("国配")
+                                || selLower.contains("中配")
+                                || selLower.contains("译制")
+                                || selLower.contains("台配"))
+                        && parseTrackChannelHint(selLower) > 0
+                        && parseTrackChannelHint(selLower) <= 2;
+        if (explicitChineseStereoDub) {
+            int surroundOriginal = findBestSurroundOriginalAudio(trackLabels, selectedIdx);
+            if (surroundOriginal >= 0) {
+                return surroundOriginal;
+            }
+        }
         boolean keepOriginal =
-                "zh".equals(selBucket)
+                explicitOriginalTag
+                        || "zh".equals(selBucket)
                         || "zh-hans".equals(selBucket)
                         || "zh-hant".equals(selBucket)
                         || "en".equals(selBucket)
@@ -395,10 +445,90 @@ final class SubtitlePreferenceStore {
         if (!keepOriginal) {
             int bestMandarin = findBestMandarinOnlyAudio(trackLabels);
             if (bestMandarin >= 0 && bestMandarin != selectedIdx) {
+                int selCh = parseTrackChannelHint(selLower);
+                int mandCh =
+                        parseTrackChannelHint(
+                                cleanLabel(trackLabels.get(bestMandarin)).toLowerCase(Locale.ROOT));
+                // Preserve 5.1/7.1 original foreign cinema tracks (e.g. Spanish/French/Russian
+                // 5.1) when the Chinese dub track is only stereo 2.0; users who always want dubs
+                // can choose AUDIO_PREF_CHINESE.
+                if (selCh >= 6 && mandCh > 0 && mandCh <= 2) {
+                    return -1;
+                }
                 return bestMandarin;
             }
         }
         return -1;
+    }
+
+    private static int findBestSurroundOriginalAudio(List<String> trackLabels, int excludeIdx) {
+        int bestIdx = -1;
+        int bestScore = Integer.MIN_VALUE;
+        for (int i = 0; i < trackLabels.size(); i++) {
+            if (i == excludeIdx) continue;
+            String clean = cleanLabel(trackLabels.get(i));
+            if (isCommentaryOrAdTrack(clean)) continue;
+            String lower = clean.toLowerCase(Locale.ROOT);
+            if (lower.contains("配音")
+                    || lower.contains("国配")
+                    || lower.contains("中配")
+                    || lower.contains("译制")
+                    || lower.contains("台配")
+                    || hasWord(lower, "dub")
+                    || hasWord(lower, "dubbed")) {
+                continue;
+            }
+            int ch = parseTrackChannelHint(lower);
+            if (ch < 6) continue;
+            String bucket = detectLangBucket(clean);
+            if ("zh".equals(bucket)
+                    || "zh-hans".equals(bucket)
+                    || "zh-hant".equals(bucket)
+                    || "zh-yue".equals(bucket)) {
+                continue;
+            }
+            int score = ch * 10;
+            if (lower.contains("原音")
+                    || lower.contains("原声")
+                    || lower.contains("原聲")
+                    || lower.contains("original")) {
+                score += 30;
+            }
+            if (lower.contains("truehd") || lower.contains("dts") || lower.contains("atmos")) {
+                score += 15;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private static int parseTrackChannelHint(String lowerLabel) {
+        if (lowerLabel == null || lowerLabel.isEmpty()) return 0;
+        if (lowerLabel.contains("7.1")
+                || lowerLabel.contains("8 声道")
+                || lowerLabel.contains("8ch")) {
+            return 8;
+        }
+        if (lowerLabel.contains("5.1")
+                || lowerLabel.contains("6 声道")
+                || lowerLabel.contains("6ch")) {
+            return 6;
+        }
+        if (lowerLabel.contains("2.0")
+                || lowerLabel.contains("2 声道")
+                || lowerLabel.contains("2ch")
+                || lowerLabel.contains("stereo")) {
+            return 2;
+        }
+        if (lowerLabel.contains("1.0")
+                || lowerLabel.contains("1 声道")
+                || lowerLabel.contains("mono")) {
+            return 1;
+        }
+        return 0;
     }
 
     private static int findBestMandarinOnlyAudio(List<String> trackLabels) {
@@ -479,8 +609,8 @@ final class SubtitlePreferenceStore {
     /**
      * Resolves the track index to select on the next episode.
      *
-     * @return {@code -2} to disable subtitles, {@code >= 0} for a matched track index, or {@code -1}
-     *     when no preference applies.
+     * @return {@code -2} to disable subtitles, {@code >= 0} for a matched track index, or {@code
+     *     -1} when no preference applies.
      */
     static int matchTrackIndex(Selection saved, List<String> trackLabels) {
         if (saved == null) return -1;

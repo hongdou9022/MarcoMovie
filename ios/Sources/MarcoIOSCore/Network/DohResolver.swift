@@ -136,6 +136,13 @@ public final class DohResolver: @unchecked Sendable {
         let sawRecord: Bool
     }
 
+    private final class InFlightLookupBox: @unchecked Sendable {
+        let token = UUID()
+        var task: Task<[String], Never>?
+        var waiters: [UUID: CheckedContinuation<[String], Never>] = [:]
+        var finishedResult: [String]?
+    }
+
     private let systemLookup: SystemLookupHandler
     private let dohQuery: DohQueryHandler?
     private let directIpFetch: DirectIpFetchHandler?
@@ -150,7 +157,7 @@ public final class DohResolver: @unchecked Sendable {
     private var goodIpByHost: [String: GoodIpEntry] = [:]
     private var badIpsByHost: [String: [String: Date]] = [:]
     private let inFlightLock = NSLock()
-    private var inFlightLookups: [String: (token: UUID, task: Task<[String], Never>)] = [:]
+    private var inFlightLookups: [String: InFlightLookupBox] = [:]
     private let networkQueue = DispatchQueue(label: "com.pilipala.marcomovie.doh", qos: .utility, attributes: .concurrent)
 
     public init(
@@ -182,12 +189,21 @@ public final class DohResolver: @unchecked Sendable {
         cacheLock.unlock()
 
         inFlightLock.lock()
-        let staleTasks = inFlightLookups.values.map(\.task)
+        let staleBoxes = Array(inFlightLookups.values)
         inFlightLookups.removeAll()
+        var cancelledWaiters: [CheckedContinuation<[String], Never>] = []
+        for box in staleBoxes where box.finishedResult == nil {
+            box.finishedResult = []
+            cancelledWaiters.append(contentsOf: box.waiters.values)
+            box.waiters.removeAll()
+        }
         inFlightLock.unlock()
 
-        for task in staleTasks {
-            task.cancel()
+        for cont in cancelledWaiters {
+            cont.resume(returning: [])
+        }
+        for box in staleBoxes {
+            box.task?.cancel()
         }
     }
 
@@ -775,33 +791,70 @@ public final class DohResolver: @unchecked Sendable {
         key: String,
         operation: @escaping @Sendable () async -> [String]
     ) async -> [String] {
-        let task: Task<[String], Never>
+        if Task.isCancelled { return [] }
+
+        let box: InFlightLookupBox
         inFlightLock.lock()
-        if let existing = inFlightLookups[key] {
-            task = existing.task
+        if let existing = inFlightLookups[key], existing.finishedResult == nil {
+            box = existing
             inFlightLock.unlock()
         } else {
-            let token = UUID()
-            let newTask = Task<[String], Never> { [weak self] in
+            let newBox = InFlightLookupBox()
+            inFlightLookups[key] = newBox
+            box = newBox
+            inFlightLock.unlock()
+            newBox.task = Task<[String], Never> { [weak self] in
                 let result = await operation()
-                self?.removeInFlight(key: key, token: token)
+                self?.completeInFlight(key: key, box: newBox, result: result)
                 return result
             }
-            inFlightLookups[key] = (token: token, task: newTask)
-            task = newTask
-            inFlightLock.unlock()
         }
 
-        let resolved = await task.value
+        let waiterId = UUID()
+        let resolved = await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<[String], Never>) in
+                self.inFlightLock.lock()
+                if let done = box.finishedResult {
+                    self.inFlightLock.unlock()
+                    cont.resume(returning: done)
+                } else if Task.isCancelled {
+                    self.inFlightLock.unlock()
+                    cont.resume(returning: [])
+                } else {
+                    box.waiters[waiterId] = cont
+                    self.inFlightLock.unlock()
+                }
+            }
+        } onCancel: {
+            self.cancelInFlightWaiter(box: box, waiterId: waiterId)
+        }
         return Task.isCancelled ? [] : resolved
     }
 
-    private func removeInFlight(key: String, token: UUID) {
+    private func completeInFlight(key: String, box: InFlightLookupBox, result: [String]) {
         inFlightLock.lock()
-        if let existing = inFlightLookups[key], existing.token == token {
+        if let existing = inFlightLookups[key], existing.token == box.token {
             inFlightLookups.removeValue(forKey: key)
         }
+        guard box.finishedResult == nil else {
+            inFlightLock.unlock()
+            return
+        }
+        box.finishedResult = result
+        let pending = Array(box.waiters.values)
+        box.waiters.removeAll()
         inFlightLock.unlock()
+
+        for cont in pending {
+            cont.resume(returning: result)
+        }
+    }
+
+    private func cancelInFlightWaiter(box: InFlightLookupBox, waiterId: UUID) {
+        inFlightLock.lock()
+        let removed = box.waiters.removeValue(forKey: waiterId)
+        inFlightLock.unlock()
+        removed?.resume(returning: [])
     }
 
     // MARK: - Direct IP HTTP/1.1 Fetch Over NWConnection (TLS SNI + Host Header)
@@ -814,7 +867,9 @@ public final class DohResolver: @unchecked Sendable {
     public func fetchOverResolvedIp(
         request: URLRequest,
         ips: [String],
-        timeoutSeconds: TimeInterval = 12
+        timeoutSeconds: TimeInterval = 12,
+        perIpTimeoutCapSeconds: TimeInterval? = nil,
+        maxCandidateIps: Int = DohResolver.happyEyeballsMaxIps
     ) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         guard let url = request.url,
@@ -833,8 +888,9 @@ public final class DohResolver: @unchecked Sendable {
             throw MarcoError.invalidFormat("无效的目标端口")
         }
 
+        let safeMaxCandidates = max(1, min(maxCandidateIps, 6))
         let prioritized = prioritizeIpsForHost(ips, host: host)
-        let candidates = Array(prioritized.prefix(Self.happyEyeballsMaxIps))
+        let candidates = Array(prioritized.prefix(safeMaxCandidates))
         guard !candidates.isEmpty else {
             throw MarcoError.networkFailure("DoH 未解析出可用的目标 IP 地址")
         }
@@ -845,7 +901,9 @@ public final class DohResolver: @unchecked Sendable {
 
         let wireRequest = Self.buildHttp11RequestData(request: request, url: url, host: host, isHttps: isHttps, port: Int(portNumber))
         let isHead = (request.httpMethod ?? "GET").uppercased() == "HEAD"
-        let perAttemptTimeout = min(max(0.5, timeoutSeconds), Self.happyEyeballsPerIpCapSeconds)
+        let effectiveCap = perIpTimeoutCapSeconds.map { max(0.5, $0) } ?? Self.happyEyeballsPerIpCapSeconds
+        let perAttemptTimeout = min(max(0.5, timeoutSeconds), effectiveCap)
+        let connectTimeout = min(perAttemptTimeout, max(1.0, Self.happyEyeballsPerIpCapSeconds + 0.5))
 
         if candidates.count == 1 {
             let ip = candidates[0]
@@ -857,10 +915,15 @@ public final class DohResolver: @unchecked Sendable {
                     sniHost: isHttps ? host : nil,
                     wireRequest: wireRequest,
                     maxBytes: Self.maxHttpResponseBytes,
+                    connectTimeoutSeconds: connectTimeout,
                     timeoutSeconds: perAttemptTimeout,
                     isHead: isHead
                 )
                 let parsed = try Self.parseHttp11Response(rawResponse, requestUrl: url, isHead: isHead)
+                if Self.isCloudflareEdgeCrossZoneRejection(statusCode: parsed.1.statusCode, body: parsed.0) {
+                    recordBadIp(ip, forHost: host)
+                    throw MarcoError.networkFailure("边缘节点拒绝跨区 SNI 请求 (CF 10xx)")
+                }
                 recordGoodIp(ip, forHost: host)
                 return parsed
             } catch is CancellationError {
@@ -887,10 +950,15 @@ public final class DohResolver: @unchecked Sendable {
                             sniHost: isHttps ? host : nil,
                             wireRequest: wireRequest,
                             maxBytes: Self.maxHttpResponseBytes,
+                            connectTimeoutSeconds: connectTimeout,
                             timeoutSeconds: perAttemptTimeout,
                             isHead: isHead
                         )
                         let (data, http) = try Self.parseHttp11Response(rawResponse, requestUrl: url, isHead: isHead)
+                        if Self.isCloudflareEdgeCrossZoneRejection(statusCode: http.statusCode, body: data) {
+                            self.recordBadIp(ip, forHost: host)
+                            throw MarcoError.networkFailure("边缘节点拒绝跨区 SNI 请求 (CF 10xx)")
+                        }
                         return DirectIpFetchOutcome(ip: ip, data: data, response: http)
                     } catch is CancellationError {
                         throw CancellationError()
@@ -922,6 +990,16 @@ public final class DohResolver: @unchecked Sendable {
             }
             throw lastError
         }
+    }
+
+    internal static func isCloudflareEdgeCrossZoneRejection(statusCode: Int, body: Data) -> Bool {
+        guard statusCode == 403 || statusCode == 409, !body.isEmpty, body.count <= 64 else {
+            return false
+        }
+        let text = String(decoding: body, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return text.hasPrefix("error code: 10")
     }
 
     // MARK: - Classification & Validation Helpers
@@ -1631,7 +1709,8 @@ public final class DohResolver: @unchecked Sendable {
         private let transferQueue: DispatchQueue
         private let wireRequest: Data
         private let maxBytes: Int
-        private let timeoutSeconds: TimeInterval
+        private let connectTimeoutSeconds: TimeInterval
+        private let responseTimeoutSeconds: TimeInterval
         private let isHead: Bool
         private let continuation: CheckedContinuation<Data, Error>
         private let once = MarcoOnceFlag()
@@ -1639,13 +1718,15 @@ public final class DohResolver: @unchecked Sendable {
         private let bufferLock = NSLock()
         private let timer: DispatchSourceTimer
         private var buffer = Data()
+        private var finished = false
 
         init(
             connection: NWConnection,
             queue: DispatchQueue,
             wireRequest: Data,
             maxBytes: Int,
-            timeoutSeconds: TimeInterval,
+            connectTimeoutSeconds: TimeInterval,
+            responseTimeoutSeconds: TimeInterval,
             isHead: Bool,
             continuation: CheckedContinuation<Data, Error>
         ) {
@@ -1658,14 +1739,15 @@ public final class DohResolver: @unchecked Sendable {
             self.transferQueue = serialQueue
             self.wireRequest = wireRequest
             self.maxBytes = maxBytes
-            self.timeoutSeconds = timeoutSeconds
+            self.connectTimeoutSeconds = max(0.5, connectTimeoutSeconds)
+            self.responseTimeoutSeconds = max(0.5, responseTimeoutSeconds)
             self.isHead = isHead
             self.continuation = continuation
             self.timer = DispatchSource.makeTimerSource(queue: serialQueue)
         }
 
         func start() {
-            timer.schedule(deadline: .now() + timeoutSeconds)
+            timer.schedule(deadline: .now() + connectTimeoutSeconds)
             timer.setEventHandler {
                 self.finish(.failure(MarcoError.networkFailure("直连请求超时")))
             }
@@ -1674,8 +1756,12 @@ public final class DohResolver: @unchecked Sendable {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    guard self.sendOnce.tryClaim() else { return }
+                    guard !self.finished, !self.timer.isCancelled, self.sendOnce.tryClaim() else { return }
+                    // TCP + TLS handshake succeeded; extend timer to full response transfer budget
+                    // so Serverless gateways (e.g. Cloudflare Workers danmu_api) can aggregate upstream data.
+                    self.timer.schedule(deadline: .now() + self.responseTimeoutSeconds)
                     self.connection.send(content: self.wireRequest, completion: .contentProcessed { sendErr in
+                        guard !self.finished else { return }
                         if let sendErr = sendErr {
                             self.finish(.failure(sendErr))
                         } else {
@@ -1697,7 +1783,9 @@ public final class DohResolver: @unchecked Sendable {
         }
 
         private func receiveNextChunk() {
+            guard !finished else { return }
             connection.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { content, _, isComplete, error in
+                guard !self.finished else { return }
                 var snapshot: Data?
                 var tooLarge = false
                 var responseReady = false
@@ -1742,6 +1830,8 @@ public final class DohResolver: @unchecked Sendable {
 
         private func finish(_ result: Result<Data, Error>) {
             guard once.tryClaim() else { return }
+            finished = true
+            _ = sendOnce.tryClaim()
             timer.setEventHandler(handler: nil)
             timer.cancel()
             connection.stateUpdateHandler = nil
@@ -1757,12 +1847,14 @@ public final class DohResolver: @unchecked Sendable {
         sniHost: String?,
         wireRequest: Data,
         maxBytes: Int,
+        connectTimeoutSeconds: TimeInterval? = nil,
         timeoutSeconds: TimeInterval,
         isHead: Bool = false
     ) async throws -> Data {
         try Task.checkCancellation()
+        let effectiveConnectTimeout = min(timeoutSeconds, max(0.5, connectTimeoutSeconds ?? timeoutSeconds))
         let tcpOptions = NWProtocolTCP.Options()
-        tcpOptions.connectionTimeout = max(1, Int(ceil(timeoutSeconds)))
+        tcpOptions.connectionTimeout = max(1, Int(ceil(effectiveConnectTimeout)))
 
         let parameters: NWParameters
         if useTls {
@@ -1788,11 +1880,15 @@ public final class DohResolver: @unchecked Sendable {
                     queue: queue,
                     wireRequest: wireRequest,
                     maxBytes: maxBytes,
-                    timeoutSeconds: timeoutSeconds,
+                    connectTimeoutSeconds: effectiveConnectTimeout,
+                    responseTimeoutSeconds: timeoutSeconds,
                     isHead: isHead,
                     continuation: continuation
                 )
                 transfer.start()
+                if Task.isCancelled {
+                    connection.cancel()
+                }
             }
         } onCancel: {
             connection.cancel()

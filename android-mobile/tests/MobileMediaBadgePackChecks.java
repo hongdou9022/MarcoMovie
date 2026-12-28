@@ -77,16 +77,22 @@ public final class MobileMediaBadgePackChecks {
                         && MobileMediaBadgePacks.PACK_AURORA_GLASS.equals(builtins.get(3).id)
                         && MobileMediaBadgePacks.PACK_TITANIUM_BLADE.equals(builtins.get(4).id)
                         && MobileMediaBadgePacks.PACK_CINEMA_PRISM.equals(
-                                MobileMediaBadgePacks.normalizeBuiltinPackId("builtin:cinema_obsidian"))
+                                MobileMediaBadgePacks.normalizeBuiltinPackId(
+                                        "builtin:cinema_obsidian"))
                         && MobileMediaBadgePacks.builtinCatalog().size() == 46
                         && MobileMediaBadgePacks.builtinGroupCount() == 8,
                 "5 built-in badge styles with MarcoMovie Mono-160 default, 4 vector styles, legacy alias migration, and 46 badges across 8 groups");
 
         // 1b. Bundled MarcoMovie-Mono-160 PNG assets & manifest integrity
         Path assetsRoot = root.resolve("android-mobile/src/main/assets");
-        Path monoManifestFile = assetsRoot.resolve(MobileMediaBadgePacks.BUNDLED_MONO_ASSET_ROOT + "/manifest.json");
-        check(Files.isRegularFile(monoManifestFile), "Bundled mono_160 manifest.json exists in assets");
-        String monoManifestText = new String(Files.readAllBytes(monoManifestFile), StandardCharsets.UTF_8);
+        Path monoManifestFile =
+                assetsRoot.resolve(
+                        MobileMediaBadgePacks.BUNDLED_MONO_ASSET_ROOT + "/manifest.json");
+        check(
+                Files.isRegularFile(monoManifestFile),
+                "Bundled mono_160 manifest.json exists in assets");
+        String monoManifestText =
+                new String(Files.readAllBytes(monoManifestFile), StandardCharsets.UTF_8);
         MobileMediaBadgePacks.ParsedManifest bundledManifest =
                 MobileMediaBadgePacks.parseJsonManifest(monoManifestText, "", "");
         boolean all46PngsValid = bundledManifest.items.size() == 46;
@@ -126,17 +132,33 @@ public final class MobileMediaBadgePackChecks {
         // 2. Alias normalization & canonical mapping
         check(
                 "res_4k".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("4K Ultra HD"))
-                        && "res_4k".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("2160p.png"))
-                        && "res_1080p".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("1080_Full_HD.webp"))
-                        && "src_webdl".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("WEB-DL"))
-                        && "src_bluray".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("Blu-ray.png"))
-                        && "dr_dv".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("Dolby_Vision"))
-                        && "dr_hdr10plus".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("HDR10+"))
+                        && "res_4k"
+                                .equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("2160p.png"))
+                        && "res_1080p"
+                                .equals(
+                                        MobileMediaBadgePacks.resolveCanonicalBadgeId(
+                                                "1080_Full_HD.webp"))
+                        && "src_webdl"
+                                .equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("WEB-DL"))
+                        && "src_bluray"
+                                .equals(
+                                        MobileMediaBadgePacks.resolveCanonicalBadgeId(
+                                                "Blu-ray.png"))
+                        && "dr_dv"
+                                .equals(
+                                        MobileMediaBadgePacks.resolveCanonicalBadgeId(
+                                                "Dolby_Vision"))
+                        && "dr_hdr10plus"
+                                .equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("HDR10+"))
                         && "dr_hdr10".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("HDR10"))
                         && "dr_sdr".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("SDR"))
                         && "vid_hevc".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("H.265"))
-                        && "aud_atmos".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("Dolby-Atmos.png"))
-                        && "aud_truehd".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("TrueHD"))
+                        && "aud_atmos"
+                                .equals(
+                                        MobileMediaBadgePacks.resolveCanonicalBadgeId(
+                                                "Dolby-Atmos.png"))
+                        && "aud_truehd"
+                                .equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("TrueHD"))
                         && "aud_flac".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("FLAC"))
                         && "ctr_mkv".equals(MobileMediaBadgePacks.resolveCanonicalBadgeId("MKV")),
                 "Canonical badge alias resolver maps filenames, symbols, and studio labels accurately");
@@ -180,7 +202,8 @@ public final class MobileMediaBadgePackChecks {
                         + "\"}"
                         + "]}";
         MobileMediaBadgePacks.ParsedManifest m1 =
-                MobileMediaBadgePacks.parseJsonManifest(structuredJson, "https://127.0.0.1/pack.json", "");
+                MobileMediaBadgePacks.parseJsonManifest(
+                        structuredJson, "https://127.0.0.1/pack.json", "");
         check(
                 "Cinema Studio".equals(m1.name)
                         && m1.items.size() == 3
@@ -199,9 +222,7 @@ public final class MobileMediaBadgePackChecks {
         MobileMediaBadgePacks.ParsedManifest m2 =
                 MobileMediaBadgePacks.parseJsonManifest(groupedJson, "", "");
         check(
-                "Grouped Pack".equals(m2.name)
-                        && m2.items.size() == 2
-                        && m2.groupCount() == 2,
+                "Grouped Pack".equals(m2.name) && m2.items.size() == 2 && m2.groupCount() == 2,
                 "parseJsonManifest parses grouped object/array manifests");
 
         // 5. HTML gallery web page parsing
@@ -216,13 +237,15 @@ public final class MobileMediaBadgePackChecks {
                         + "<img src=\"img/truehd.png\" title=\"TrueHD\"/>"
                         + "</body></html>";
         MobileMediaBadgePacks.ParsedManifest htmlManifest =
-                MobileMediaBadgePacks.parseHtmlGallery(sampleHtml, "http://127.0.0.1:9999/public/demo");
+                MobileMediaBadgePacks.parseHtmlGallery(
+                        sampleHtml, "http://127.0.0.1:9999/public/demo");
         check(
                 "Studio Badge Showcase".equals(htmlManifest.name)
                         && htmlManifest.items.size() == 3
                         && htmlManifest.groupCount() == 2
                         && "res_4k".equals(htmlManifest.items.get(0).key)
-                        && "http://127.0.0.1:9999/img/4k.png".equals(htmlManifest.items.get(0).sourceRef)
+                        && "http://127.0.0.1:9999/img/4k.png"
+                                .equals(htmlManifest.items.get(0).sourceRef)
                         && "aud_truehd".equals(htmlManifest.items.get(2).key),
                 "parseHtmlGallery extracts section groups, relative URLs, and inline data URIs from web badge galleries");
 
@@ -243,7 +266,8 @@ public final class MobileMediaBadgePackChecks {
                     MobileMediaBadgePacks.importFromZipBytes(
                             goodZip, tempRoot, "zip_test", "Zip Studio Pack", "");
             File indexFile = new File(new File(tempRoot, zipPack.localDirName), "pack-index.json");
-            String indexJson = new String(Files.readAllBytes(indexFile.toPath()), StandardCharsets.UTF_8);
+            String indexJson =
+                    new String(Files.readAllBytes(indexFile.toPath()), StandardCharsets.UTF_8);
             check(
                     "Zip Studio Pack".equals(zipPack.name)
                             && zipPack.badgeCount == 4
@@ -256,8 +280,7 @@ public final class MobileMediaBadgePackChecks {
             byte[] slipZip = buildZip("../../escaped.png", TINY_PNG);
             boolean rejectedSlip = false;
             try {
-                MobileMediaBadgePacks.importFromZipBytes(
-                        slipZip, tempRoot, "zip_slip", "Evil", "");
+                MobileMediaBadgePacks.importFromZipBytes(slipZip, tempRoot, "zip_slip", "Evil", "");
             } catch (IOException expected) {
                 rejectedSlip = true;
             }
@@ -334,7 +357,9 @@ public final class MobileMediaBadgePackChecks {
                         "Loopback JSON Pack".equals(jsonImported.name)
                                 && jsonImported.badgeCount == 2
                                 && jsonImported.groupCount == 2
-                                && new File(tempRoot, jsonImported.localDirName + "/icons/res_4k.png")
+                                && new File(
+                                                tempRoot,
+                                                jsonImported.localDirName + "/icons/res_4k.png")
                                         .isFile(),
                         "importFromUrl downloads & caches JSON manifest badge packs locally");
 

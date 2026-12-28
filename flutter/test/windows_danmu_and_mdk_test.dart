@@ -504,8 +504,10 @@ void main() {
         final player = _FakePlayer();
         addTearDown(player.dispose);
 
-        await tester.binding.setSurfaceSize(const Size(1280, 720));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 720);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
         const site = CmsSite(
           key: 'win_danmu_test',
@@ -544,6 +546,20 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 200));
+
+        final open = find.byKey(const Key('desktop-danmu-settings-button'));
+        expect(open, findsOneWidget);
+        await tester.tap(open);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('手动匹配弹幕'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('danmu-speed-0.5')));
+        await tester.pump();
+        expect(tester.widget<DanmuLayer>(find.byType(DanmuLayer))
+            .settings.speedMultiplier, 0.5);
+        Navigator.of(tester.element(find.text('手动匹配弹幕'))).pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
 
         // Let HUD auto-hide (5 seconds) while slim progress bar is disabled.
         await tester.pump(const Duration(seconds: 5));

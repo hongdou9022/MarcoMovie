@@ -906,11 +906,109 @@ public final class CastSearchAndPickerChecks {
                 actualKeys.equals(new java.util.HashSet<>(expectedKeys)),
                 "legacy preference identities preserved with reviewed V17, TV glow, and Live HD additions");
         testSourcePickerEdits();
+        testSourcePickerGridFocusStability();
         testSearchInputServer();
         testWallpaperUploadServer();
         testCastServiceDlnaAndWeb();
         testCastServiceShutdownLifecycle();
         System.out.println(
                 "PASS " + passed + " Cast, Search QR, Wallpaper QR & SourcePicker checks");
+    }
+
+    private static void testSourcePickerGridFocusStability() throws Exception {
+        // 1. Even 2-column grid (190 items, matching real TV subscription count)
+        check(
+                SourcePicker.computeNextGridPosition(0, 2, 190, android.view.View.FOCUS_UP)
+                        == SourcePicker.GRID_EXIT_UP,
+                "SourcePicker grid row 0 col 0 UP exits to top group pills");
+        check(
+                SourcePicker.computeNextGridPosition(1, 2, 190, android.view.View.FOCUS_UP)
+                        == SourcePicker.GRID_EXIT_UP,
+                "SourcePicker grid row 0 col 1 UP exits to top group pills");
+        check(
+                SourcePicker.computeNextGridPosition(0, 2, 190, android.view.View.FOCUS_DOWN) == 2
+                        && SourcePicker.computeNextGridPosition(
+                                        1, 2, 190, android.view.View.FOCUS_DOWN)
+                                == 3,
+                "SourcePicker grid row 0 DOWN steps cleanly to row 1");
+        check(
+                SourcePicker.computeNextGridPosition(0, 2, 190, android.view.View.FOCUS_LEFT)
+                                == SourcePicker.GRID_EXIT_LEFT
+                        && SourcePicker.computeNextGridPosition(
+                                        1, 2, 190, android.view.View.FOCUS_LEFT)
+                                == 0,
+                "SourcePicker grid LEFT exits on col 0 and moves left on col 1");
+        check(
+                SourcePicker.computeNextGridPosition(0, 2, 190, android.view.View.FOCUS_RIGHT) == 1
+                        && SourcePicker.computeNextGridPosition(
+                                        1, 2, 190, android.view.View.FOCUS_RIGHT)
+                                == SourcePicker.GRID_HOLD,
+                "SourcePicker grid RIGHT moves right on col 0 and holds on right edge");
+        check(
+                SourcePicker.computeNextGridPosition(10, 2, 190, android.view.View.FOCUS_DOWN) == 12
+                        && SourcePicker.computeNextGridPosition(
+                                        11, 2, 190, android.view.View.FOCUS_DOWN)
+                                == 13
+                        && SourcePicker.computeNextGridPosition(
+                                        10, 2, 190, android.view.View.FOCUS_UP)
+                                == 8
+                        && SourcePicker.computeNextGridPosition(
+                                        11, 2, 190, android.view.View.FOCUS_UP)
+                                == 9,
+                "SourcePicker grid intermediate rows step strictly by +/- spanCount without escaping");
+        check(
+                SourcePicker.computeNextGridPosition(188, 2, 190, android.view.View.FOCUS_DOWN)
+                                == SourcePicker.GRID_EXIT_DOWN
+                        && SourcePicker.computeNextGridPosition(
+                                        189, 2, 190, android.view.View.FOCUS_DOWN)
+                                == SourcePicker.GRID_EXIT_DOWN,
+                "SourcePicker grid final row DOWN exits cleanly to footer");
+
+        // 2. Odd / ragged final row (189 items, 2 columns)
+        check(
+                SourcePicker.computeNextGridPosition(187, 2, 189, android.view.View.FOCUS_DOWN)
+                        == 188,
+                "SourcePicker ragged grid second-to-last right column clamps DOWN to final lone item");
+        check(
+                SourcePicker.computeNextGridPosition(188, 2, 189, android.view.View.FOCUS_DOWN)
+                                == SourcePicker.GRID_EXIT_DOWN
+                        && SourcePicker.computeNextGridPosition(
+                                        188, 2, 189, android.view.View.FOCUS_RIGHT)
+                                == SourcePicker.GRID_HOLD
+                        && SourcePicker.computeNextGridPosition(
+                                        188, 2, 189, android.view.View.FOCUS_UP)
+                                == 186,
+                "SourcePicker ragged grid final lone item handles DOWN/RIGHT/UP deterministically");
+
+        // 3. Single-column and single-item edge cases
+        check(
+                SourcePicker.computeNextGridPosition(0, 1, 5, android.view.View.FOCUS_DOWN) == 1
+                        && SourcePicker.computeNextGridPosition(
+                                        0, 1, 5, android.view.View.FOCUS_RIGHT)
+                                == SourcePicker.GRID_HOLD
+                        && SourcePicker.computeNextGridPosition(
+                                        0, 2, 1, android.view.View.FOCUS_DOWN)
+                                == SourcePicker.GRID_EXIT_DOWN
+                        && SourcePicker.computeNextGridPosition(0, 2, 1, android.view.View.FOCUS_UP)
+                                == SourcePicker.GRID_EXIT_UP,
+                "SourcePicker grid handles 1-column and 1-item edge cases cleanly");
+
+        // 4. Verify RecyclerView focus-stability wiring in SourcePicker.java
+        String pickerSrc =
+                new String(
+                        java.nio.file.Files.readAllBytes(
+                                java.nio.file.Paths.get(
+                                        "android-tv/src/main/java/com/pilipala/marcomovie/SourcePicker.java")),
+                        java.nio.charset.StandardCharsets.UTF_8);
+        check(
+                pickerSrc.contains("class FocusStableGridLayoutManager extends GridLayoutManager")
+                        && pickerSrc.contains("onInterceptFocusSearch(")
+                        && pickerSrc.contains("onFocusSearchFailed(")
+                        && pickerSrc.contains("sitesRv.setPreserveFocusAfterLayout(true)")
+                        && pickerSrc.contains("subsRv.setPreserveFocusAfterLayout(true)")
+                        && pickerSrc.contains("stepGridFocus(")
+                        && pickerSrc.contains("focusTopVisibleSiteCard()")
+                        && pickerSrc.contains("focusBottomVisibleGridCard()"),
+                "SourcePicker wires FocusStableGridLayoutManager, preserveFocusAfterLayout, and deterministic stepGridFocus on both sitesRv and subsRv");
     }
 }

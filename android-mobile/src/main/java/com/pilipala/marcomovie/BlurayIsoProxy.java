@@ -159,6 +159,7 @@ final class BlurayIsoProxy implements Closeable {
         final String fileExt;
         final String contentType;
         final double durationSeconds;
+        final boolean hasDolbyVision;
 
         PlaylistResolution(
                 String playlistName,
@@ -167,12 +168,24 @@ final class BlurayIsoProxy implements Closeable {
                 String fileExt,
                 String contentType,
                 double durationSeconds) {
+            this(playlistName, files, totalBytes, fileExt, contentType, durationSeconds, false);
+        }
+
+        PlaylistResolution(
+                String playlistName,
+                List<IsoFileEntry> files,
+                long totalBytes,
+                String fileExt,
+                String contentType,
+                double durationSeconds,
+                boolean hasDolbyVision) {
             this.playlistName = playlistName;
             this.files = Collections.unmodifiableList(new ArrayList<>(files));
             this.totalBytes = totalBytes;
             this.fileExt = fileExt;
             this.contentType = contentType;
             this.durationSeconds = durationSeconds;
+            this.hasDolbyVision = hasDolbyVision;
         }
     }
 
@@ -381,9 +394,7 @@ final class BlurayIsoProxy implements Closeable {
                 }
                 for (int i = start; i < p.length(); i++) {
                     char c = p.charAt(i);
-                    boolean ok =
-                            (c >= '0' && c <= '9')
-                                    || (hex && c >= 'a' && c <= 'f');
+                    boolean ok = (c >= '0' && c <= '9') || (hex && c >= 'a' && c <= 'f');
                     if (!ok) {
                         allNumericOrHex = false;
                         break;
@@ -393,7 +404,8 @@ final class BlurayIsoProxy implements Closeable {
             }
             if (allNumericOrHex) {
                 if (parts.length != 4) {
-                    // Reject shorthand IPv4 / integer IP literals (e.g. 127.1, 2130706433, 0x7f000001).
+                    // Reject shorthand IPv4 / integer IP literals (e.g. 127.1, 2130706433,
+                    // 0x7f000001).
                     return true;
                 }
                 int[] octets = new int[4];
@@ -476,8 +488,7 @@ final class BlurayIsoProxy implements Closeable {
         }
 
         private static boolean isBaiduHost(String host) {
-            return host != null
-                    && (host.endsWith(".baidu.com") || host.endsWith(".baidupcs.com"));
+            return host != null && (host.endsWith(".baidu.com") || host.endsWith(".baidupcs.com"));
         }
 
         private static String filterScopedVendorCookie(String targetHost, String rawCookie) {
@@ -532,8 +543,7 @@ final class BlurayIsoProxy implements Closeable {
                             && targetHost.endsWith(".quark.cn"))
                     || ((initHost.endsWith(".uc.cn") || allowPrivateOrigin)
                             && targetHost.endsWith(".uc.cn"))
-                    || ((isBaiduHost(initHost) || allowPrivateOrigin)
-                            && isBaiduHost(targetHost));
+                    || ((isBaiduHost(initHost) || allowPrivateOrigin) && isBaiduHost(targetHost));
         }
 
         private void applyHeaders(
@@ -670,8 +680,7 @@ final class BlurayIsoProxy implements Closeable {
                 conn.setConnectTimeout(connectTimeoutMs);
                 conn.setReadTimeout(readTimeoutMs);
                 conn.setRequestMethod("GET");
-                applyHeaders(
-                        conn, current, range, forceQuarkUa, crossedOrigin, leftVendorCloud);
+                applyHeaders(conn, current, range, forceQuarkUa, crossedOrigin, leftVendorCloud);
                 int status;
                 try {
                     status = conn.getResponseCode();
@@ -782,11 +791,7 @@ final class BlurayIsoProxy implements Closeable {
         }
 
         byte[] readAt(
-                long offset,
-                int length,
-                int connectTimeoutMs,
-                int readTimeoutMs,
-                int maxSubReqs)
+                long offset, int length, int connectTimeoutMs, int readTimeoutMs, int maxSubReqs)
                 throws IOException {
             if (closed || offset < 0L || length <= 0) return new byte[0];
             if (totalLength >= 0L && offset >= totalLength) return new byte[0];
@@ -907,7 +912,8 @@ final class BlurayIsoProxy implements Closeable {
                             promisedChunkLen = cr[1] - cr[0] + 1L;
                         }
                     } else if (cursor > MAX_HTTP_200_SKIP_BYTES) {
-                        throw new IOException("ISO stream upstream ignored Range header (HTTP 200)");
+                        throw new IOException(
+                                "ISO stream upstream ignored Range header (HTTP 200)");
                     }
                     captureTotalLength(conn, status);
                     long streamedThisConn = 0L;
@@ -2580,6 +2586,69 @@ final class BlurayIsoProxy implements Closeable {
         return inst.leaseUrl(lease);
     }
 
+    static boolean resolveLeaseHasDolbyVision(String proxyUrl) {
+        if (proxyUrl == null || !proxyUrl.contains("/bluray/")) return false;
+        BlurayIsoProxy inst = sharedInstance;
+        if (inst == null || inst.closed) return false;
+        try {
+            URI uri = URI.create(proxyUrl.trim());
+            String path = uri.getPath();
+            if (path == null) return false;
+            String[] segs = path.split("/");
+            if (segs.length < 5 || !"bluray".equals(segs[1])) return false;
+            Lease lease = inst.leases.get(segs[2]);
+            if (lease == null || lease.revoked.get() || !lease.token.equals(segs[3])) {
+                return false;
+            }
+            return lease.resolution != null && lease.resolution.hasDolbyVision;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static boolean probeM2tsHasDolbyVision(byte[] buf, int len) {
+        if (buf == null || len < 192) return false;
+        int limit = Math.min(len, buf.length);
+        for (int off = 0; off + 192 <= limit; off += 192) {
+            if ((buf[off + 4] & 0xFF) != 0x47) break;
+            int pid = ((buf[off + 5] & 0x1F) << 8) | (buf[off + 6] & 0xFF);
+            if (pid == 0x1015) return true;
+        }
+        for (int i = 0; i + 4 <= limit; i++) {
+            if (buf[i] == 'D' && buf[i + 1] == 'O' && buf[i + 2] == 'V' && buf[i + 3] == 'I') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean probeFirstSegmentDolbyVision(
+            BlockCachedReader cached, List<VirtualSegment> segments, String fileExt) {
+        if (cached == null
+                || segments == null
+                || segments.isEmpty()
+                || !".m2ts".equalsIgnoreCase(fileExt)) {
+            return false;
+        }
+        try {
+            IsoFileEntry first = segments.get(0).file;
+            if (first == null) return false;
+            if (first.inlineData != null && first.inlineData.length >= 192) {
+                return probeM2tsHasDolbyVision(first.inlineData, first.inlineData.length);
+            }
+            if (first.extents != null && !first.extents.isEmpty()) {
+                IsoExtent ext = first.extents.get(0);
+                int readLen = (int) Math.min(96 * 1024L, ext.length);
+                if (readLen >= 192) {
+                    byte[] sample = cached.readBytes(ext.isoOffset, readLen);
+                    return probeM2tsHasDolbyVision(sample, sample.length);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     static void releaseInactiveLeases(MainActivity a, String extraKeepLeaseId) {
         BlurayIsoProxy inst = sharedInstance;
         if (inst == null || inst.closed) return;
@@ -2754,6 +2823,20 @@ final class BlurayIsoProxy implements Closeable {
             if (segments.isEmpty()) {
                 throw new BlurayIsoException(
                         "iso_no_playable_video", "当前光盘镜像(.iso)中未找到可播放视频，请切换其他线路");
+            }
+            boolean detectedDv =
+                    resolution.hasDolbyVision
+                            || probeFirstSegmentDolbyVision(cached, segments, resolution.fileExt);
+            if (detectedDv != resolution.hasDolbyVision) {
+                resolution =
+                        new PlaylistResolution(
+                                resolution.playlistName,
+                                resolution.files,
+                                resolution.totalBytes,
+                                resolution.fileExt,
+                                resolution.contentType,
+                                resolution.durationSeconds,
+                                detectedDv);
             }
             String id = UUID.randomUUID().toString().replace("-", "");
             String token = UUID.randomUUID().toString().replace("-", "");

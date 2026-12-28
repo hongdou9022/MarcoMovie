@@ -309,7 +309,16 @@ final class MobileCuratedWallScreen {
             final List<Cms.Video> items,
             final boolean hasUserSources,
             final int entranceStyle) {
-        open(a, curatedSite, title, subtitle, accentColor, items, hasUserSources, entranceStyle, null);
+        open(
+                a,
+                curatedSite,
+                title,
+                subtitle,
+                accentColor,
+                items,
+                hasUserSources,
+                entranceStyle,
+                null);
     }
 
     static void open(
@@ -393,8 +402,7 @@ final class MobileCuratedWallScreen {
         final int effectiveWallW = Math.min(screenW, maxWallPx);
         final float effectiveWallDp = effectiveWallW / Math.max(1f, density);
         final int cols = MobileLargeScreenPolicy.curatedWallColumns(effectiveWallDp);
-        final int baseHorizPad =
-                a.dp(MobileLargeScreenPolicy.curatedHorizontalPaddingDp(widthDp));
+        final int baseHorizPad = a.dp(MobileLargeScreenPolicy.curatedHorizontalPaddingDp(widthDp));
         final int extraSide = Math.max(0, (screenW - maxWallPx) / 2);
         final int horizPad = Math.max(baseHorizPad, extraSide);
         final int gapPx = a.dp(widthDp >= 700f ? 14 : 11);
@@ -439,12 +447,45 @@ final class MobileCuratedWallScreen {
             LinearLayout card = a.vertical();
             final FrameLayout box = new FrameLayout(a);
             box.setClipToOutline(true);
-            GradientDrawable boxBg = a.bg(p.bgSubtle, 13);
-            boxBg.setStroke(MobileTheme.hairlinePx(a), p.isDark ? 0x1AFFFFFF : 0x10000000);
+            int seedColor = SeasonParser.defaultAmbientForTitle(v.title);
+            int topTone = MobileTheme.blend(p.bgSubtle, seedColor, p.isDark ? 0.34f : 0.16f);
+            int botTone = MobileTheme.blend(p.bgCanvas, seedColor, p.isDark ? 0.18f : 0.08f);
+            GradientDrawable boxBg =
+                    new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM, new int[] {topTone, botTone});
+            boxBg.setCornerRadius(a.dp(13));
+            boxBg.setStroke(MobileTheme.hairlinePx(a), p.isDark ? 0x1FFFFFFF : 0x12000000);
             box.setBackground(boxBg);
             if (!p.isDark) UiCompat.setElevation(box, a.dp(2f));
 
-            ImageView img = new ImageView(a);
+            final TextView posterFallbackTitle =
+                    a.text(
+                            v.title == null ? "" : v.title,
+                            12.5f,
+                            p.isDark ? 0xCCFFFFFF : 0xB3141821);
+            posterFallbackTitle.setTypeface(null, Typeface.BOLD);
+            posterFallbackTitle.setGravity(Gravity.CENTER);
+            posterFallbackTitle.setMaxLines(3);
+            posterFallbackTitle.setEllipsize(TextUtils.TruncateAt.END);
+            posterFallbackTitle.setPadding(a.dp(10), a.dp(12), a.dp(10), a.dp(12));
+            box.addView(posterFallbackTitle, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+
+            ImageView img =
+                    new ImageView(a) {
+                        @Override
+                        public void setImageBitmap(android.graphics.Bitmap bm) {
+                            super.setImageBitmap(bm);
+                            posterFallbackTitle.setVisibility(
+                                    bm != null ? View.GONE : View.VISIBLE);
+                        }
+
+                        @Override
+                        public void setImageDrawable(android.graphics.drawable.Drawable drawable) {
+                            super.setImageDrawable(drawable);
+                            posterFallbackTitle.setVisibility(
+                                    drawable != null ? View.GONE : View.VISIBLE);
+                        }
+                    };
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             box.addView(img, new FrameLayout.LayoutParams(-1, posterH));
             ImageLoader.posterWithTitleFallback(a, v, img, false, 0, 0);
@@ -612,9 +653,7 @@ final class MobileCuratedWallScreen {
                     a,
                     moduleId,
                     () -> {
-                        if (a.isFinishing()
-                                || a.generation != wallTicket
-                                || a.root != wallRoot) {
+                        if (a.isFinishing() || a.generation != wallTicket || a.root != wallRoot) {
                             return;
                         }
                         List<Cms.Video> latest = MobileCuratedDiscovery.peekById(moduleId);
@@ -717,11 +756,42 @@ final class MobileCuratedWallScreen {
             Cms.Video v = items.get(i);
             FrameLayout card = new FrameLayout(a);
             card.setClipToOutline(true);
-            GradientDrawable bg = a.bg(p.bgSubtle, 13);
+            int seedColor = SeasonParser.defaultAmbientForTitle(v.title);
+            int topTone = MobileTheme.blend(p.bgSubtle, seedColor, p.isDark ? 0.34f : 0.16f);
+            int botTone = MobileTheme.blend(p.bgCanvas, seedColor, p.isDark ? 0.18f : 0.08f);
+            GradientDrawable bg =
+                    new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM, new int[] {topTone, botTone});
+            bg.setCornerRadius(a.dp(13));
             bg.setStroke(MobileTheme.hairlinePx(a), 0x2EFFFFFF);
             card.setBackground(bg);
             UiCompat.setElevation(card, a.dp(5f));
-            ImageView iv = new ImageView(a);
+            final TextView animFallbackTitle =
+                    a.text(
+                            v.title == null ? "" : v.title,
+                            12.5f,
+                            p.isDark ? 0xCCFFFFFF : 0xB3141821);
+            animFallbackTitle.setTypeface(null, Typeface.BOLD);
+            animFallbackTitle.setGravity(Gravity.CENTER);
+            animFallbackTitle.setMaxLines(3);
+            animFallbackTitle.setEllipsize(TextUtils.TruncateAt.END);
+            animFallbackTitle.setPadding(a.dp(10), a.dp(12), a.dp(10), a.dp(12));
+            card.addView(animFallbackTitle, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+            ImageView iv =
+                    new ImageView(a) {
+                        @Override
+                        public void setImageBitmap(android.graphics.Bitmap bm) {
+                            super.setImageBitmap(bm);
+                            animFallbackTitle.setVisibility(bm != null ? View.GONE : View.VISIBLE);
+                        }
+
+                        @Override
+                        public void setImageDrawable(android.graphics.drawable.Drawable drawable) {
+                            super.setImageDrawable(drawable);
+                            animFallbackTitle.setVisibility(
+                                    drawable != null ? View.GONE : View.VISIBLE);
+                        }
+                    };
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             card.addView(iv, new FrameLayout.LayoutParams(-1, -1));
             ImageLoader.posterWithTitleFallback(a, v, iv, false, 0, 0);

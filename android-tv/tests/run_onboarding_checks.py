@@ -76,9 +76,10 @@ def main() -> int:
     show_welcome = tv_text.split("void showFirstWelcome", 1)[1].split(
         "boolean interceptWelcomeKey", 1
     )[0]
+    onboarding_norm = " ".join(onboarding.split())
     if ("compactSetup.interceptWelcomeKey(event)" not in onboarding
             or "screen.prepareTvWelcome(!isReplay && isFreshTvGuideInstall(), isReplay)" not in activity
-            or "&& !isReplay && shouldShowOnLaunch(store)" not in onboarding
+            or "&& !isReplay && shouldShowOnLaunch(store)" not in onboarding_norm
             or "scroll.setVisibility(GONE)" not in show_welcome
             or "pinnedExitHost.setVisibility(GONE)" not in show_welcome
             or "Button" in welcome or "setOnClickListener" in welcome

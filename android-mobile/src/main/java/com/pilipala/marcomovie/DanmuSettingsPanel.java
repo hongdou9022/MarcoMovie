@@ -83,11 +83,9 @@ public final class DanmuSettingsPanel {
     public static final int FONT_STYLE_MONO = 3;
     public static final int FONT_STYLE_ITALIC = 4;
     public static final int DEFAULT_FONT_WEIGHT = 70;
-    public static final String[] FONT_STYLE_LABELS =
-            new String[] {"黑体", "宋体", "紧凑", "等宽", "斜体"};
+    public static final String[] FONT_STYLE_LABELS = new String[] {"黑体", "宋体", "紧凑", "等宽", "斜体"};
     public static final int[] FONT_WEIGHT_PRESETS = new int[] {15, 40, 60, 75, 95};
-    public static final String[] FONT_WEIGHT_LABELS =
-            new String[] {"细", "常规", "中粗", "加粗", "特粗"};
+    public static final String[] FONT_WEIGHT_LABELS = new String[] {"细", "常规", "中粗", "加粗", "特粗"};
 
     static final String[][] SOLID_COLOR_PRESETS =
             new String[][] {
@@ -639,8 +637,7 @@ public final class DanmuSettingsPanel {
                         : new GradientDrawable();
         chipBg.setCornerRadius(dp(d, 14));
         chipBg.setColor(active ? th.accentSoft : th.pillIdle);
-        int strokeColor =
-                focused ? th.inputFocusStroke : (active ? th.accent : th.cardStroke);
+        int strokeColor = focused ? th.inputFocusStroke : (active ? th.accent : th.cardStroke);
         int strokeWidth = Math.max(1, dp(d, (focused || active) ? 1.8f : 1f));
         chipBg.setStroke(strokeWidth, strokeColor);
         chip.setBackground(chipBg);
@@ -1323,7 +1320,9 @@ public final class DanmuSettingsPanel {
                         sampleStroke.setStrokeWidth(
                                 Math.max(
                                         1.0f,
-                                        DanmakuView.resolveStrokeWidthDp(cur.fontWeight) * d * 0.85f));
+                                        DanmakuView.resolveStrokeWidthDp(cur.fontWeight)
+                                                * d
+                                                * 0.85f));
                         int alpha = Math.max(0, Math.min(255, Math.round(cur.opacity * 255f)));
                         sampleStroke.setColor(0xD8000000);
                         sampleStroke.setAlpha(Math.min(255, Math.round(alpha * 0.90f)));
@@ -1333,8 +1332,7 @@ public final class DanmuSettingsPanel {
                         clipPath.addRoundRect(
                                 bgRect, radius, radius, android.graphics.Path.Direction.CW);
                         canvas.clipPath(clipPath);
-                        float baseline =
-                                vh * 0.5f - (sample.descent() + sample.ascent()) * 0.5f;
+                        float baseline = vh * 0.5f - (sample.descent() + sample.ascent()) * 0.5f;
                         for (int i = 0; i < demoLabels.length; i++) {
                             String label = demoLabels[i];
                             float width = sample.measureText(label);
@@ -1395,15 +1393,7 @@ public final class DanmuSettingsPanel {
                 addSegmentPill(weightTrack, fontWeightPills[i], d, true);
             }
             addControlRow(
-                    controlsCard,
-                    context,
-                    "字体粗细",
-                    fontWeightBadge,
-                    weightTrack,
-                    d,
-                    true,
-                    true,
-                    th);
+                    controlsCard, context, "字体粗细", fontWeightBadge, weightTrack, d, true, true, th);
         } else {
             addControlRow(
                     controlsCard,
@@ -1804,8 +1794,8 @@ public final class DanmuSettingsPanel {
                                 cfg.colors.mode == DanmuColors.SOLID
                                         ? "点选色块快速切换，或输入自定义 #RRGGBB"
                                         : (cfg.colors.mode == DanmuColors.ROTATE
-                                                        ? "点选预设配色或输入 2~6 个 #RRGGBB（逐条轮转）"
-                                                        : "点选预设配色或输入 2~6 个 #RRGGBB（文字渐变）"));
+                                                ? "点选预设配色或输入 2~6 个 #RRGGBB（逐条轮转）"
+                                                : "点选预设配色或输入 2~6 个 #RRGGBB（文字渐变）"));
                         int targetSwatchGroup =
                                 cfg.colors.mode == DanmuColors.SOLID
                                         ? 1
@@ -1853,9 +1843,10 @@ public final class DanmuSettingsPanel {
                                             (v, hasFocus) -> {
                                                 boolean act =
                                                         presetHex.equalsIgnoreCase(
-                                                                state[0].colors.hex.split("\\s+")[0]);
-                                                styleSwatchChip(
-                                                        chip, lbl, act, hasFocus, d, th);
+                                                                state[0].colors
+                                                                        .hex
+                                                                        .split("\\s+")[0]);
+                                                styleSwatchChip(chip, lbl, act, hasFocus, d, th);
                                             });
                                     chip.setOnClickListener(
                                             v -> {
@@ -1916,8 +1907,7 @@ public final class DanmuSettingsPanel {
                                                 boolean act =
                                                         presetHex.equalsIgnoreCase(
                                                                 state[0].colors.hex.trim());
-                                                styleSwatchChip(
-                                                        chip, lbl, act, hasFocus, d, th);
+                                                styleSwatchChip(chip, lbl, act, hasFocus, d, th);
                                             });
                                     chip.setOnClickListener(
                                             v -> {

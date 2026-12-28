@@ -43,7 +43,7 @@ final class TvLiveOrderDialog {
 
         TextView sub =
                 a.text(
-                        "手机与电视连接同一 Wi-Fi 后扫码，即可在手机网页拖动排序「" + groupName + "」并实时同步到电视。",
+                        "手机与电视连接同一 Wi-Fi 后微信扫码，即可在「直播管理」分组排台；关闭此弹窗后手机仍保持在线。",
                         12.5f,
                         TvLiveStyle.MUTED);
         sub.setGravity(Gravity.CENTER);
@@ -52,7 +52,8 @@ final class TvLiveOrderDialog {
 
         ImageView qrImg = new ImageView(a);
         int qrPx = a.dp(172);
-        GradientDrawable qrFrame = TvLiveStyle.rounded(a, TvLiveStyle.FOCUS, TvLiveStyle.ROW_RADIUS);
+        GradientDrawable qrFrame =
+                TvLiveStyle.rounded(a, TvLiveStyle.FOCUS, TvLiveStyle.ROW_RADIUS);
         qrImg.setBackground(qrFrame);
         qrImg.setPadding(a.dp(8), a.dp(8), a.dp(8), a.dp(8));
         root.addView(qrImg, new LinearLayout.LayoutParams(qrPx, qrPx));
@@ -62,53 +63,13 @@ final class TvLiveOrderDialog {
         urlTv.setPadding(0, a.dp(8), 0, a.dp(4));
         root.addView(urlTv, new LinearLayout.LayoutParams(-1, -2));
 
-        final TextView statusTv = a.text("等待手机连接…", 12f, TvLiveStyle.TEXT);
+        final TextView statusTv = a.text("● 持久在线 · 关码不断联", 12f, 0xff6ee7b7);
         statusTv.setGravity(Gravity.CENTER);
         root.addView(statusTv, new LinearLayout.LayoutParams(-1, -2));
 
-        final LiveOrderServer[] serverRef = new LiveOrderServer[1];
         try {
-            String ip = PhoneConfigDialog.lanAddress();
-            if (ip != null && !ip.isEmpty()) {
-                serverRef[0] =
-                        new LiveOrderServer(
-                                ip,
-                                groupName,
-                                channels,
-                                defaultChannels != null && !defaultChannels.isEmpty()
-                                        ? defaultChannels
-                                        : channels,
-                                new LiveOrderServer.Listener() {
-                                    @Override
-                                    public void onOrderSaved(List<String> orderedKeys) {
-                                        a.ui.post(
-                                                () -> {
-                                                    if (a.isFinishing()) return;
-                                                    LivePreferences.setGroupCustomOrderKeys(
-                                                            a, groupName, orderedKeys, mergedMode);
-                                                    statusTv.setText("已同步手机排台");
-                                                    if (onChanged != null) onChanged.run();
-                                                });
-                                    }
-
-                                    @Override
-                                    public void onOrderReset() {
-                                        a.ui.post(
-                                                () -> {
-                                                    if (a.isFinishing()) return;
-                                                    LivePreferences.reorderChannel(
-                                                            a,
-                                                            groupName,
-                                                            channels,
-                                                            0,
-                                                            LivePreferences.ORDER_RESET,
-                                                            mergedMode);
-                                                    statusTv.setText("已恢复本组默认排序");
-                                                    if (onChanged != null) onChanged.run();
-                                                });
-                                    }
-                                });
-                String url = serverRef[0].url();
+            String url = TvRemoteConfigDialog.ensurePersistentUrl(a, "live");
+            if (url != null && !url.isEmpty()) {
                 Bitmap qr = TvQrInputHelper.renderQrBitmap(url, qrPx);
                 if (qr != null) qrImg.setImageBitmap(qr);
                 urlTv.setText(url);
@@ -125,18 +86,29 @@ final class TvLiveOrderDialog {
             statusTv.setTextColor(TvLiveStyle.MUTED);
         }
 
+        final java.io.Closeable remoteReg =
+                TvRemoteConfigDialog.registerRemoteChangeListener(
+                        "live",
+                        () -> {
+                            if (a.isFinishing()) return;
+                            statusTv.setText("已同步微信排台 ✓");
+                            if (onChanged != null) onChanged.run();
+                        });
+
         Dialog qrDlg =
-                new AppDialog.Builder(a).live()
-                        .setTitle("手机扫码排台 · " + groupName)
+                new AppDialog.Builder(a)
+                        .live()
+                        .setTitle("微信扫码排台 · " + groupName)
                         .setView(root)
-                        .setPositiveButton("完成", null)
+                        .setPositiveButton("完成（保持在线）", null)
                         .create();
         qrDlg.setOnDismissListener(
                 d -> {
-                    if (serverRef[0] != null) {
-                        serverRef[0].close();
-                        serverRef[0] = null;
+                    try {
+                        remoteReg.close();
+                    } catch (Exception ignored) {
                     }
+                    if (onChanged != null) onChanged.run();
                 });
         qrDlg.show();
     }

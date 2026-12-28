@@ -48,6 +48,7 @@ final class TvEmbyConnectServer implements Closeable {
         final String path;
         final String username;
         final String password;
+        final String userAgent;
 
         FormSubmission(
                 String displayName,
@@ -57,6 +58,18 @@ final class TvEmbyConnectServer implements Closeable {
                 String path,
                 String username,
                 String password) {
+            this(displayName, useHttps, host, port, path, username, password, "");
+        }
+
+        FormSubmission(
+                String displayName,
+                boolean useHttps,
+                String host,
+                String port,
+                String path,
+                String username,
+                String password,
+                String userAgent) {
             this.displayName = displayName == null ? "" : displayName.trim();
             this.useHttps = useHttps;
             this.host = host == null ? "" : host.trim();
@@ -64,6 +77,7 @@ final class TvEmbyConnectServer implements Closeable {
             this.path = path == null ? "" : path.trim();
             this.username = username == null ? "" : username.trim();
             this.password = password == null ? "" : password;
+            this.userAgent = EmbyEngine.sanitizeEmbyUserAgent(userAgent);
         }
     }
 
@@ -75,6 +89,7 @@ final class TvEmbyConnectServer implements Closeable {
         final String port;
         final String path;
         final String username;
+        final String userAgent;
 
         Prefill(
                 boolean reconnectMode,
@@ -84,6 +99,18 @@ final class TvEmbyConnectServer implements Closeable {
                 String port,
                 String path,
                 String username) {
+            this(reconnectMode, displayName, useHttps, host, port, path, username, "");
+        }
+
+        Prefill(
+                boolean reconnectMode,
+                String displayName,
+                boolean useHttps,
+                String host,
+                String port,
+                String path,
+                String username,
+                String userAgent) {
             this.reconnectMode = reconnectMode;
             this.displayName = displayName == null ? "" : displayName.trim();
             this.useHttps = useHttps;
@@ -91,6 +118,7 @@ final class TvEmbyConnectServer implements Closeable {
             this.port = port == null ? "" : port.trim();
             this.path = path == null ? "" : path.trim();
             this.username = username == null ? "" : username.trim();
+            this.userAgent = EmbyEngine.sanitizeEmbyUserAgent(userAgent);
         }
 
         static Prefill empty() {
@@ -108,6 +136,7 @@ final class TvEmbyConnectServer implements Closeable {
             String port = "";
             String path = "";
             String username = "";
+            String userAgent = "";
             if (sessionJsonRaw != null && !sessionJsonRaw.trim().isEmpty()) {
                 try {
                     JSONObject obj = new JSONObject(sessionJsonRaw);
@@ -130,13 +159,14 @@ final class TvEmbyConnectServer implements Closeable {
                         }
                     }
                     username = obj.optString("username", "").trim();
+                    userAgent = EmbyEngine.sanitizeEmbyUserAgent(obj.optString("userAgent", ""));
                 } catch (Throwable ignored) {
                 }
             }
             if (username.isEmpty() && cleanName.startsWith("Emby · ")) {
                 username = cleanName.substring("Emby · ".length()).trim();
             }
-            return new Prefill(true, cleanName, https, host, port, path, username);
+            return new Prefill(true, cleanName, https, host, port, path, username, userAgent);
         }
     }
 
@@ -176,7 +206,8 @@ final class TvEmbyConnectServer implements Closeable {
                 return null;
             }
         }
-        String candidate = hasScheme ? cleaned : ((currentHttps ? "https://" : "http://") + cleaned);
+        String candidate =
+                hasScheme ? cleaned : ((currentHttps ? "https://" : "http://") + cleaned);
         try {
             URL u = new URL(candidate);
             String proto = u.getProtocol().toLowerCase(Locale.ROOT);
@@ -391,8 +422,7 @@ final class TvEmbyConnectServer implements Closeable {
                             out,
                             410,
                             buildErrorHtml(
-                                    "配对二维码已被使用",
-                                    "此一次性配对码已绑定到另一部手机或标签页。如需重新配置，请在电视端点击「刷新二维码」。"));
+                                    "配对二维码已被使用", "此一次性配对码已绑定到另一部手机或标签页。如需重新配置，请在电视端点击「刷新二维码」。"));
                     return;
                 }
                 if (delegate != null) {
@@ -475,6 +505,7 @@ final class TvEmbyConnectServer implements Closeable {
                     String srvPath = req.optString("path", "");
                     String username = req.optString("username", "");
                     String password = req.optString("password", "");
+                    String userAgent = req.optString("userAgent", "");
                     FormSubmission sub =
                             new FormSubmission(
                                     displayName,
@@ -483,7 +514,8 @@ final class TvEmbyConnectServer implements Closeable {
                                     srvPort,
                                     srvPath,
                                     username,
-                                    password);
+                                    password,
+                                    userAgent);
                     if (delegate != null) {
                         try {
                             // Never pass password to preview notifications
@@ -495,7 +527,8 @@ final class TvEmbyConnectServer implements Closeable {
                                             sub.port,
                                             sub.path,
                                             sub.username,
-                                            ""));
+                                            "",
+                                            sub.userAgent));
                         } catch (Throwable ignored) {
                         }
                     }
@@ -742,6 +775,17 @@ final class TvEmbyConnectServer implements Closeable {
                 + "<input id=\"name\" type=\"text\" placeholder=\"留空则自动使用 Emby · 用户名\" value=\""
                 + escHtml(pre.displayName)
                 + "\"></div>"
+                + "<div class=\"sec\"><label for=\"ua\">客户端 User-Agent（选填，适配限制客户端白名单的公益/私服 Emby）</label>"
+                + "<input id=\"ua\" type=\"text\" autocapitalize=\"none\" autocorrect=\"off\" placeholder=\"留空默认，或如 SenPlayer/5.6.0、Infuse-Direct/8.0\" value=\""
+                + escHtml(pre.userAgent)
+                + "\">"
+                + "<div class=\"seg\" style=\"margin-top:6px;flex-wrap:wrap\">"
+                + "<button type=\"button\" onclick=\"document.getElementById('ua').value=''\">默认</button>"
+                + "<button type=\"button\" onclick=\"document.getElementById('ua').value='SenPlayer/5.6.0'\">SenPlayer</button>"
+                + "<button type=\"button\" onclick=\"document.getElementById('ua').value='Infuse-Direct/8.0'\">Infuse</button>"
+                + "<button type=\"button\" onclick=\"document.getElementById('ua').value='VidHub/1.7.10'\">VidHub</button>"
+                + "<button type=\"button\" onclick=\"document.getElementById('ua').value='AfuseKt/2.5.0'\">AfuseKt</button>"
+                + "</div></div>"
                 + "<div id=\"msg\" class=\"msg\"></div>"
                 + "<button id=\"submitBtn\" class=\"btn\" type=\"submit\">验证并保存到电视</button>"
                 + "<div class=\"hint\">一次性安全配对会话：密码仅通过本地局域网 POST 发送给电视验证，不写入二维码、URL 或日志。连接失败时已填内容将保留，可直接修改重试。</div>"
@@ -756,7 +800,7 @@ final class TvEmbyConnectServer implements Closeable {
                 + ";let busy=false;let done=false;"
                 + "const bHttp=document.getElementById('bHttp'),bHttps=document.getElementById('bHttps');"
                 + "const hostEl=document.getElementById('host'),portEl=document.getElementById('port'),pathEl=document.getElementById('path');"
-                + "const userEl=document.getElementById('user'),passEl=document.getElementById('pass'),nameEl=document.getElementById('name');"
+                + "const userEl=document.getElementById('user'),passEl=document.getElementById('pass'),nameEl=document.getElementById('name'),uaEl=document.getElementById('ua');"
                 + "const msgEl=document.getElementById('msg'),btn=document.getElementById('submitBtn');"
                 + "function syncProto(){bHttp.className=useHttps?'':'on';bHttps.className=useHttps?'on':'';portEl.placeholder=useHttps?'留空（默认 443）':'8096';}"
                 + "bHttp.onclick=()=>{useHttps=false;syncProto();};bHttps.onclick=()=>{useHttps=true;syncProto();};syncProto();"
@@ -776,7 +820,7 @@ final class TvEmbyConnectServer implements Closeable {
                 + "if(!userEl.value.trim()){showMsg('err','请输入 Emby 用户名');userEl.focus();return;}"
                 + "busy=true;btn.disabled=true;btn.textContent='正在连接验证…';showMsg('info','电视正在连接并验证 Emby 服务器，请稍候…');"
                 + "try{const res=await fetch(BASE+'/api/connect',{method:'POST',headers:{'Content-Type':'application/json','X-Emby-Session':NONCE},"
-                + "body:JSON.stringify({useHttps,host:hostEl.value.trim(),port:portEl.value.trim(),path:pathEl.value.trim(),username:userEl.value.trim(),password:passEl.value,displayName:nameEl.value.trim()})});"
+                + "body:JSON.stringify({useHttps,host:hostEl.value.trim(),port:portEl.value.trim(),path:pathEl.value.trim(),username:userEl.value.trim(),password:passEl.value,displayName:nameEl.value.trim(),userAgent:uaEl.value.trim()})});"
                 + "const data=await res.json().catch(()=>({ok:false,error:'电视响应异常'}));"
                 + "if(data&&data.ok){done=true;passEl.value='';btn.textContent='已保存并连接';showMsg('ok','连接成功：'+(data.name||'Emby')+' 已保存到电视，可关闭此页面。');return;}"
                 + "showMsg('err',(data&&data.error)||'连接失败，请检查地址、端口、账号或密码后重试');btn.disabled=false;btn.textContent='重新验证并保存';"

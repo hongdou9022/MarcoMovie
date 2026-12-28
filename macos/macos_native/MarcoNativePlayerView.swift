@@ -861,6 +861,7 @@ private struct MarcoQuickDanmuPopoverView: View {
 
   @State private var manualSearchKeyword: String = ""
   @State private var isSearchingCandidates: Bool = false
+  @FocusState private var isSearchFieldFocused: Bool
 
   private let areaOptions: [(label: String, value: Double)] = [
     ("1/4", 0.25),
@@ -889,6 +890,7 @@ private struct MarcoQuickDanmuPopoverView: View {
   private func performManualSearch() {
     let query = manualSearchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !query.isEmpty, !isSearchingCandidates else { return }
+    isSearchFieldFocused = false
     isSearchingCandidates = true
     Task { @MainActor in
       defer { isSearchingCandidates = false }
@@ -1140,6 +1142,7 @@ private struct MarcoQuickDanmuPopoverView: View {
             .textFieldStyle(.roundedBorder)
             .controlSize(.small)
             .font(.system(size: 11.5))
+            .focused($isSearchFieldFocused)
             .onSubmit {
               performManualSearch()
             }
@@ -1163,54 +1166,83 @@ private struct MarcoQuickDanmuPopoverView: View {
         }
       }
 
-      if !engine.candidates.isEmpty {
-        VStack(alignment: .leading, spacing: 5) {
-          Text("切换匹配番剧 / 影视源（\(engine.candidates.count)）")
-            .font(.system(size: 11.5, weight: .medium))
-          ScrollView {
-            VStack(spacing: 4) {
-              ForEach(engine.candidates) { candidate in
-                let isSelected = !selectedCandidateId.isEmpty
-                  ? (selectedCandidateId == candidate.id)
-                  : (candidate.animeId > 0 && engine.selectedAnimeId == candidate.animeId)
-                Button {
-                  onSelectCandidate(candidate)
-                } label: {
-                  HStack(spacing: 6) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                      .font(.system(size: 11))
-                      .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                      Text(candidate.animeTitle)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                      if !candidate.episodeTitle.isEmpty || !candidate.typeDescription.isEmpty {
-                        Text(
-                          [candidate.episodeTitle, candidate.typeDescription]
-                            .filter { !$0.isEmpty }
-                            .joined(separator: " · ")
-                        )
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+      // Keep the candidate results region permanently mounted at a fixed height
+      // so NSPopover never resizes vertically after a search (which breaks
+      // AppKit/SwiftUI hit-testing on newly inserted rows until reopened).
+      VStack(alignment: .leading, spacing: 5) {
+        Text(
+          engine.candidates.isEmpty
+            ? "候选弹幕源"
+            : "切换匹配番剧 / 影视源（\(engine.candidates.count)）"
+        )
+        .font(.system(size: 11.5, weight: .medium))
+
+        Group {
+          if isSearchingCandidates && engine.candidates.isEmpty {
+            HStack(spacing: 6) {
+              ProgressView().controlSize(.small)
+              Text("正在搜索弹幕源…")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else if engine.candidates.isEmpty {
+            Text("输入片名点击搜索，可在此直接点击切换弹幕源")
+              .font(.system(size: 11))
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+              .padding(.horizontal, 10)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else {
+            ScrollView {
+              VStack(spacing: 4) {
+                ForEach(Array(engine.candidates.enumerated()), id: \.offset) { _, candidate in
+                  let isSelected = !selectedCandidateId.isEmpty
+                    ? (selectedCandidateId == candidate.id)
+                    : (candidate.animeId > 0 && engine.selectedAnimeId == candidate.animeId)
+                  Button {
+                    isSearchFieldFocused = false
+                    onSelectCandidate(candidate)
+                  } label: {
+                    HStack(spacing: 6) {
+                      Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                      VStack(alignment: .leading, spacing: 1) {
+                        Text(candidate.animeTitle)
+                          .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                          .foregroundStyle(.primary)
+                          .lineLimit(1)
+                        if !candidate.episodeTitle.isEmpty || !candidate.typeDescription.isEmpty {
+                          Text(
+                            [candidate.episodeTitle, candidate.typeDescription]
+                              .filter { !$0.isEmpty }
+                              .joined(separator: " · ")
+                          )
+                          .font(.system(size: 10))
+                          .foregroundStyle(.secondary)
+                          .lineLimit(1)
+                        }
                       }
+                      Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                      isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                      in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                   }
-                  .padding(.horizontal, 8)
-                  .padding(.vertical, 5)
-                  .background(
-                    isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                  )
+                  .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
               }
             }
           }
-          .frame(maxHeight: 132)
         }
+        .frame(height: 136)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       }
 
       Divider()
@@ -1242,6 +1274,8 @@ private struct MarcoPlayerDrawerView: View {
   let isLive: Bool
   let episodes: [MarcoEpisode]
   let activeEpisodeIndex: Int
+  let episodeMeta: [Int: MarcoEpisodeMeta]
+  let defaultSeasonNumber: Int?
   let liveChannels: [MarcoLiveChannel]
   let activeLiveChannelIndex: Int
   let currentLiveStreams: [MarcoEpisode]
@@ -1253,13 +1287,68 @@ private struct MarcoPlayerDrawerView: View {
   let onSelectLiveStream: @MainActor (Int) -> Void
   let onClose: @MainActor () -> Void
 
+  private func resolvedEpisodeInfo(for ep: MarcoEpisode, index: Int) -> (
+    badge: String,
+    primaryTitle: String,
+    scrapedTitle: String,
+    secondaryName: String
+  ) {
+    let rawFileName = ep.originalFileName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let rawName = ep.name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let fallbackRaw = !rawName.isEmpty ? rawName : rawFileName
+
+    if ep.isSpecial {
+      let tag = ep.specialTag.trimmingCharacters(in: .whitespacesAndNewlines)
+      let badge = tag.isEmpty ? "SP" : tag
+      let manualTitle = ep.calibratedEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      let primary = manualTitle.isEmpty
+        ? (ep.displayLabel.isEmpty ? fallbackRaw : ep.displayLabel)
+        : "\(badge) · \(manualTitle)"
+      return (badge, primary.isEmpty ? "特别篇" : primary, manualTitle, fallbackRaw)
+    }
+
+    let epNum = ep.effectiveEpisodeNumber
+    let seasonNum = ep.effectiveSeasonNumber ?? defaultSeasonNumber
+    let manualTitle = ep.calibratedEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    let metaTitle: String = {
+      guard let n = epNum else { return "" }
+      return (episodeMeta[n]?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }()
+    let scrapedTitle = !manualTitle.isEmpty ? manualTitle : metaTitle
+
+    if let n = epNum, n > 0 {
+      let baseLabel: String
+      if let s = seasonNum, s > 1 {
+        baseLabel = String(format: "S%02dE%02d", s, n)
+      } else {
+        baseLabel = "第 \(n) 集"
+      }
+      let primary: String
+      if !scrapedTitle.isEmpty && scrapedTitle != baseLabel {
+        primary = "\(baseLabel) · \(scrapedTitle)"
+      } else {
+        primary = baseLabel
+      }
+      return ("\(n)", primary, scrapedTitle, fallbackRaw)
+    }
+
+    let primary = !scrapedTitle.isEmpty
+      ? scrapedTitle
+      : (fallbackRaw.isEmpty ? "第 \(index + 1) 集" : fallbackRaw)
+    return ("\(index + 1)", primary, scrapedTitle, fallbackRaw)
+  }
+
   private var filteredVodEpisodes: [(index: Int, episode: MarcoEpisode)] {
     let indexed = episodes.enumerated().map { (index: $0.offset, episode: $0.element) }
     let ordered = descending ? Array(indexed.reversed()) : indexed
     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return ordered }
     return ordered.filter { item in
-      item.episode.name.localizedCaseInsensitiveContains(trimmed)
+      let info = resolvedEpisodeInfo(for: item.episode, index: item.index)
+      return info.primaryTitle.localizedCaseInsensitiveContains(trimmed)
+        || info.scrapedTitle.localizedCaseInsensitiveContains(trimmed)
+        || info.secondaryName.localizedCaseInsensitiveContains(trimmed)
+        || info.badge.localizedCaseInsensitiveContains(trimmed)
         || "\(item.index + 1)".contains(trimmed)
     }
   }
@@ -1435,7 +1524,9 @@ private struct MarcoPlayerDrawerView: View {
   }
 
   private func episodeRow(_ ep: MarcoEpisode, index: Int, isActive: Bool) -> some View {
-    Button {
+    let info = resolvedEpisodeInfo(for: ep, index: index)
+    let showSecondaryFile = !info.secondaryName.isEmpty && info.secondaryName != info.primaryTitle
+    return Button {
       onSelectEpisode(index)
     } label: {
       HStack(spacing: 9) {
@@ -1443,23 +1534,36 @@ private struct MarcoPlayerDrawerView: View {
           Image(systemName: "waveform")
             .font(.system(size: 11.5, weight: .bold))
             .foregroundStyle(Color.accentColor)
-            .frame(width: 22)
+            .frame(width: 24)
         } else {
-          Text("\(index + 1)")
+          Text(info.badge)
             .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(Color.white.opacity(0.55))
-            .frame(width: 22)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .frame(width: 24)
         }
 
-        VStack(alignment: .leading, spacing: 2) {
-          Text(ep.name.isEmpty ? "第 \(index + 1) 集" : ep.name)
-            .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
-            .foregroundStyle(Color.white.opacity(isActive ? 1.0 : 0.88))
+        VStack(alignment: .leading, spacing: 2.5) {
+          Text(info.primaryTitle)
+            .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+            .foregroundStyle(Color.white.opacity(isActive ? 1.0 : 0.90))
             .lineLimit(1)
-          if !ep.cloudProvider.isEmpty {
-            Text(ep.cloudProvider.uppercased())
-              .font(.system(size: 9.5, weight: .semibold))
-              .foregroundStyle(Color.accentColor.opacity(0.95))
+          if !ep.cloudProvider.isEmpty || showSecondaryFile {
+            HStack(spacing: 5) {
+              if !ep.cloudProvider.isEmpty {
+                Text(ep.cloudProvider.uppercased())
+                  .font(.system(size: 9.5, weight: .semibold))
+                  .foregroundStyle(Color.accentColor.opacity(0.95))
+              }
+              if showSecondaryFile {
+                Text(info.secondaryName)
+                  .font(.system(size: 10))
+                  .foregroundStyle(Color.white.opacity(0.50))
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+              }
+            }
           }
         }
 
@@ -1590,7 +1694,9 @@ struct MarcoNativePlayerView: View {
   @State private var liveStreamIndex: Int
   @State private var reloadToken: Int = 0
   @State private var activeSessionId: String = ""
+  @State private var pendingReleaseSessionId: String = ""
   @State private var isInitialLoadForRequest: Bool = true
+  @State private var ignoreResumeForNextLoad: Bool = false
   @State private var isResolving: Bool = true
   @State private var didTeardown: Bool = false
 
@@ -1601,8 +1707,10 @@ struct MarcoNativePlayerView: View {
   @State private var episodesDescending: Bool = false
   @State private var selectedDanmuCandidateId: String = ""
   @State private var prebufferedEpisodeIndex: Int? = nil
+  @State private var showOnlineSubtitleSheet: Bool = false
 
   @State private var hudAutoHideTask: Task<Void, Never>?
+  @State private var pendingSingleClickTask: Task<Void, Never>?
   @State private var danmuLoadTask: Task<Void, Never>?
   @State private var danmuSettingsSaveTask: Task<Void, Never>?
 
@@ -1693,13 +1801,85 @@ struct MarcoNativePlayerView: View {
       }
       return "直播流"
     }
-    if let resolvedTitle = controller.currentResolution?.episodeTitle, !resolvedTitle.isEmpty {
+    if let ep = currentEpisode {
+      let rawName = ep.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !rawName.isEmpty && !MarcoHistoryItem.isGenericEpisodeName(rawName) {
+        return rawName
+      }
+      let displayLbl = ep.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !displayLbl.isEmpty && !MarcoHistoryItem.isGenericEpisodeName(displayLbl) {
+        return displayLbl
+      }
+    }
+    if let resolvedTitle = controller.currentResolution?.episodeTitle,
+       !MarcoHistoryItem.isGenericEpisodeName(resolvedTitle) {
       return resolvedTitle
     }
-    if let ep = currentEpisode, !ep.name.isEmpty {
-      return ep.name
+    return currentTopBarEpisodeBadge
+  }
+
+  /// Structured top-bar episode number badge (`第 5 集`, `S02 · 第 5 集`, `SP` / `预告`).
+  private var currentTopBarEpisodeBadge: String {
+    if request.isLive {
+      return currentEpisodeDisplayName
     }
-    return "第 \(episodeIndex + 1) 集"
+    guard let ep = currentEpisode else {
+      return "第 \(episodeIndex + 1) 集"
+    }
+    if ep.isSpecial {
+      let tag = ep.specialTag.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !tag.isEmpty { return tag }
+      let lbl = ep.displayLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+      return lbl.isEmpty ? "特别篇" : lbl
+    }
+    let resolvedNum = ep.effectiveEpisodeNumber
+      ?? Self.extractEpisodeNumber(from: ep.originalFileName.isEmpty ? ep.name : ep.originalFileName)
+      ?? Self.extractEpisodeNumber(from: ep.name)
+      ?? (episodeIndex + 1)
+    let seasonNum = ep.effectiveSeasonNumber ?? request.scrapeOverride?.seasonNumber
+    if let s = seasonNum, s > 1 {
+      return "S\(String(format: "%02d", s)) · 第 \(resolvedNum) 集"
+    }
+    return "第 \(resolvedNum) 集"
+  }
+
+  /// Genuine scraped episode title (from per-episode calibration or TMDB/Douban episode metadata).
+  /// Returns empty string when no scraped title exists so messy raw filenames are not shown.
+  private var currentTopBarScrapedEpisodeTitle: String {
+    guard !request.isLive, let ep = currentEpisode, !ep.isSpecial else { return "" }
+    let resolvedNum = ep.effectiveEpisodeNumber
+      ?? Self.extractEpisodeNumber(from: ep.originalFileName.isEmpty ? ep.name : ep.originalFileName)
+      ?? Self.extractEpisodeNumber(from: ep.name)
+      ?? (episodeIndex + 1)
+
+    let rawCandidates: [String] = [
+      ep.calibratedEpisodeTitle,
+      store.detailEpisodeMeta[resolvedNum]?.title ?? "",
+      request.episodeMetaByNumber[resolvedNum]?.title ?? "",
+    ]
+    for raw in rawCandidates {
+      let cleaned = Self.cleanScrapedEpisodeTitle(raw, episodeNumber: resolvedNum)
+      if !cleaned.isEmpty {
+        return cleaned
+      }
+    }
+    return ""
+  }
+
+  private static func cleanScrapedEpisodeTitle(_ raw: String, episodeNumber: Int) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    // Strip redundant leading "第 X 集" / "Episode X" / "EP X" prefixes so we don't duplicate the badge
+    let stripped = trimmed.replacingOccurrences(
+      of: #"^(?:第\s*\d+\s*[集话期]\s*[·:\-：]?\s*|(?:EP|E|Episode)\s*0*\d+\s*[·:\-：]?\s*)"#,
+      with: "",
+      options: [.regularExpression, .caseInsensitive]
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    if stripped.isEmpty { return "" }
+    if stripped == "\(episodeNumber)" || stripped == String(format: "%02d", episodeNumber) {
+      return ""
+    }
+    return stripped
   }
 
   private var currentLineDisplayName: String {
@@ -1893,6 +2073,8 @@ struct MarcoNativePlayerView: View {
         isLive: isCurrentLive,
         episodes: request.episodes,
         activeEpisodeIndex: episodeIndex,
+        episodeMeta: store.detailEpisodeMeta,
+        defaultSeasonNumber: request.scrapeOverride?.seasonNumber,
         liveChannels: request.liveChannels,
         activeLiveChannelIndex: liveChannelIndex,
         currentLiveStreams: currentLiveStreams,
@@ -1934,6 +2116,19 @@ struct MarcoNativePlayerView: View {
       .onDisappear {
         topInsetObserver.detach()
         performFinalTeardown()
+      }
+      .sheet(isPresented: $showOnlineSubtitleSheet) {
+        MarcoOnlineSubtitleSheet(
+          store: store,
+          initialTitle: request.title,
+          episodeHint: currentEpisodeDisplayName,
+          onMountStagedSubtitle: { staged in
+            guard !didTeardown else { return }
+            let url = URL(fileURLWithPath: staged.filePath)
+            controller.addExternalSubtitle(url: url)
+            controller.flashStatusHint("已挂载在线字幕：\(staged.displayName)", durationSeconds: 2.5)
+          }
+        )
       }
       .task(id: playbackTaskKey) {
         await resolveAndOpenCurrentSelection()
@@ -2310,21 +2505,37 @@ struct MarcoNativePlayerView: View {
         handleHudRegionHoverChanged("top", hovering: hovering)
       }
 
-      // Tier 1 & Tier 2: Direct Frameless Title + Episode + Line + Spec Badges
+      // Tier 1 & Tier 2: Direct Frameless Title + Episode Badge + Scraped Episode Title + Line + Spec Badges
       VStack(alignment: .leading, spacing: 6) {
-        HStack(alignment: .firstTextBaseline, spacing: 9) {
+        HStack(alignment: .center, spacing: 9) {
           Text(currentDisplayTitle)
             .font(.system(size: 19, weight: .bold))
             .foregroundStyle(Color.white)
             .shadow(color: Color.black.opacity(0.75), radius: 8, y: 2)
             .lineLimit(1)
 
-          if !currentEpisodeDisplayName.isEmpty {
-            Text(currentEpisodeDisplayName)
-              .font(.system(size: 14, weight: .medium))
-              .foregroundStyle(Color.white.opacity(0.84))
-              .shadow(color: Color.black.opacity(0.68), radius: 6, y: 1.5)
-              .lineLimit(1)
+          if !currentTopBarEpisodeBadge.isEmpty {
+            HStack(spacing: 6) {
+              Text(currentTopBarEpisodeBadge)
+                .font(.system(size: 12.5, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                  Capsule()
+                    .fill(Color.accentColor.opacity(0.38))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 0.75))
+                )
+                .fixedSize()
+
+              if !currentTopBarScrapedEpisodeTitle.isEmpty {
+                Text(currentTopBarScrapedEpisodeTitle)
+                  .font(.system(size: 14, weight: .medium))
+                  .foregroundStyle(Color.white.opacity(0.88))
+                  .shadow(color: Color.black.opacity(0.68), radius: 6, y: 1.5)
+                  .lineLimit(1)
+              }
+            }
           }
 
           if !currentLineDisplayName.isEmpty {
@@ -2805,12 +3016,11 @@ struct MarcoNativePlayerView: View {
             value: Binding(
               get: { controller.isMuted ? 0 : controller.volume },
               set: { newVal in
-                controller.setVolume(newVal)
+                controller.setVolume(newVal.rounded())
                 revealHudAndScheduleAutoHide()
               }
             ),
-            in: 0...150,
-            step: 1
+            in: 0...150
           )
           .controlSize(.mini)
           .frame(width: 82)
@@ -3000,6 +3210,13 @@ struct MarcoNativePlayerView: View {
       }
 
       Divider()
+
+      Button {
+        cancelHudAutoHide()
+        showOnlineSubtitleSheet = true
+      } label: {
+        Label("搜索在线字幕…", systemImage: "magnifyingglass.circle")
+      }
 
       Button {
         openExternalSubtitlePanel()
@@ -3266,6 +3483,7 @@ struct MarcoNativePlayerView: View {
   private func setupControllerAndMonitors() {
     episodesDescending = store.settings.episodesDescending
     danmakuEngine.updateSettings(store.danmuSettings)
+    store.activePlayerTeardownHandler = { performFinalTeardown() }
 
     controller.onProgressTick = { pos, dur, paused in
       MainActor.assumeIsolated {
@@ -3303,10 +3521,18 @@ struct MarcoNativePlayerView: View {
   private func resolveAndOpenCurrentSelection() async {
     guard !didTeardown else { return }
 
+    let shouldIgnoreResume = ignoreResumeForNextLoad
+    ignoreResumeForNextLoad = false
+
     let previousSession = activeSessionId
+    let deferredReleaseSession = pendingReleaseSessionId
+    activeSessionId = ""
+    pendingReleaseSessionId = ""
     if !previousSession.isEmpty {
-      activeSessionId = ""
       await store.releasePlaybackLease(sessionId: previousSession)
+    }
+    if !deferredReleaseSession.isEmpty && deferredReleaseSession != previousSession {
+      await store.releasePlaybackLease(sessionId: deferredReleaseSession)
     }
 
     guard let ep = currentEpisode else {
@@ -3339,7 +3565,8 @@ struct MarcoNativePlayerView: View {
         lineName: targetLine,
         episodeIndex: targetEpIndex,
         episode: ep,
-        isLive: request.isLive
+        isLive: request.isLive,
+        ignoreResume: shouldIgnoreResume
       )
 
       if Task.isCancelled || didTeardown {
@@ -3348,15 +3575,17 @@ struct MarcoNativePlayerView: View {
       }
 
       // Trust Dart's authoritative `resolution.resumePositionMs` (which intentionally returns 0
-      // for completed episodes). Only fall back to `request.initialResumeMs` on the first load
-      // when Dart had no matching history entry and the caller supplied an explicit resume point.
+      // for completed episodes and whenever `ignoreResume == true`). Only fall back to
+      // `request.initialResumeMs` on the first load when Dart had no matching history entry
+      // and the caller supplied an explicit resume point.
       let matchedHistory = store.history.first { item in
         item.videoId == request.videoId
           && (item.site == resolution.resolvedSiteKey || item.site == request.siteKey)
-          && (item.index == targetEpIndex || (!item.episode.isEmpty && item.episode == ep.name))
+          && item.index == targetEpIndex
       }
       let effectiveResolution: MarcoPlaybackResolution
-      if isInitialLoadForRequest
+      if !shouldIgnoreResume
+          && isInitialLoadForRequest
           && !request.isLive
           && targetEpIndex == request.initialEpisodeIndex
           && resolution.resumePositionMs == 0
@@ -3460,12 +3689,20 @@ struct MarcoNativePlayerView: View {
       queryTitle = request.title
     }
 
-    let rawEpNumber = ep.sourceEpisodeNumber
-      ?? Self.extractEpisodeNumber(from: ep.name)
-      ?? (episodeIndex + 1)
-    let epNumber = max(1, rawEpNumber + (override?.episodeOffset ?? 0))
-    let seasonNumber = override?.seasonNumber ?? ep.sourceSeasonNumber
     let fileName = ep.originalFileName.isEmpty ? ep.name : ep.originalFileName
+    let epNumber: Int
+    if let scrapedEp = ep.effectiveEpisodeNumber, scrapedEp > 0 {
+      epNumber = scrapedEp
+    } else {
+      let rawEpNumber = ep.sourceEpisodeNumber
+        ?? Self.extractEpisodeNumber(from: fileName)
+        ?? Self.extractEpisodeNumber(from: ep.name)
+        ?? (episodeIndex + 1)
+      epNumber = max(1, rawEpNumber + (override?.episodeOffset ?? 0))
+    }
+    let seasonNumber = override?.seasonNumber
+      ?? ep.effectiveSeasonNumber
+      ?? Self.extractSeasonNumber(from: queryTitle)
     let overrideAnimeId: String?
     if let ov = override {
       let trimmedId = ov.danmuAnimeId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3632,9 +3869,15 @@ struct MarcoNativePlayerView: View {
   }
 
   private func reportProgress(positionSec: Double, durationSec: Double, paused: Bool) {
-    guard !isCurrentLive, durationSec > 0, positionSec >= 0 else { return }
+    guard !isCurrentLive,
+          !isResolving,
+          !activeSessionId.isEmpty,
+          !controller.isLoading,
+          durationSec > 0,
+          positionSec >= 0 else { return }
     let sid = activeSessionId
     let epName = currentEpisodeDisplayName
+    let epUrl = currentEpisode?.url ?? ""
     let lineName = currentLineDisplayName
     let epIdx = episodeIndex
     let posMs = max(0, Int((positionSec * 1000.0).rounded()))
@@ -3648,12 +3891,46 @@ struct MarcoNativePlayerView: View {
         poster: request.poster,
         lineName: lineName,
         episodeName: epName,
+        episodeUrl: epUrl,
         episodeIndex: epIdx,
         positionMs: posMs,
         durationMs: durMs,
-        paused: paused
+        paused: paused,
+        finalReport: false
       )
     }
+  }
+
+  private func reportFinalProgressSnapshot(
+    sessionId: String,
+    episodeIndex epIdx: Int,
+    episodeName epName: String,
+    episodeUrl epUrl: String = "",
+    lineName: String,
+    positionSec: Double,
+    durationSec: Double
+  ) {
+    guard !isCurrentLive, durationSec > 0, positionSec >= 0 else { return }
+    let posMs = max(0, Int((positionSec * 1000.0).rounded()))
+    let durMs = max(0, Int((durationSec * 1000.0).rounded()))
+    let flushTask = Task { @MainActor in
+      await store.reportPlaybackProgress(
+        sessionId: sessionId,
+        siteKey: request.siteKey,
+        videoId: request.videoId,
+        title: request.title,
+        poster: request.poster,
+        lineName: lineName,
+        episodeName: epName,
+        episodeUrl: epUrl,
+        episodeIndex: epIdx,
+        positionMs: posMs,
+        durationMs: durMs,
+        paused: true,
+        finalReport: true
+      )
+    }
+    store.pendingFinalProgressTask = flushTask
   }
 
   private func maybeTriggerNextEpisodePrebuffer(positionSec: Double, durationSec: Double) {
@@ -3695,8 +3972,16 @@ struct MarcoNativePlayerView: View {
   }
 
   private func handlePlaybackEnded() {
-    guard !isCurrentLive else { return }
-    reportProgress(positionSec: controller.duration, durationSec: controller.duration, paused: true)
+    guard !isCurrentLive, !isResolving else { return }
+    reportFinalProgressSnapshot(
+      sessionId: activeSessionId,
+      episodeIndex: episodeIndex,
+      episodeName: currentEpisodeDisplayName,
+      episodeUrl: currentEpisode?.url ?? "",
+      lineName: currentLineDisplayName,
+      positionSec: controller.duration,
+      durationSec: controller.duration
+    )
 
     let repeatMode = store.settings.repeatMode.lowercased()
     if repeatMode == "one" {
@@ -3739,14 +4024,25 @@ struct MarcoNativePlayerView: View {
   private func performFinalTeardown() {
     guard !didTeardown else { return }
     didTeardown = true
+    store.activePlayerTeardownHandler = nil
     prebufferedEpisodeIndex = nil
     selectedDanmuCandidateId = ""
 
-    if !isCurrentLive && controller.duration > 0 && controller.position > 0 {
-      reportProgress(positionSec: controller.position, durationSec: controller.duration, paused: true)
+    if !isCurrentLive && !isResolving && controller.duration > 0 && controller.position > 0 {
+      reportFinalProgressSnapshot(
+        sessionId: activeSessionId,
+        episodeIndex: episodeIndex,
+        episodeName: currentEpisodeDisplayName,
+        episodeUrl: currentEpisode?.url ?? "",
+        lineName: currentLineDisplayName,
+        positionSec: controller.position,
+        durationSec: controller.duration
+      )
     }
 
     cancelHudAutoHide()
+    pendingSingleClickTask?.cancel()
+    pendingSingleClickTask = nil
     hudTracker.surfaceView = nil
     hudTracker.menuTrackingDepth = 0
     hudTracker.isFullScreenTransitioning = false
@@ -3769,10 +4065,17 @@ struct MarcoNativePlayerView: View {
     controller.teardown()
 
     let sid = activeSessionId
+    let pendingSid = pendingReleaseSessionId
     activeSessionId = ""
-    if !sid.isEmpty {
+    pendingReleaseSessionId = ""
+    if !sid.isEmpty || !pendingSid.isEmpty {
       Task {
-        await store.releasePlaybackLease(sessionId: sid)
+        if !sid.isEmpty {
+          await store.releasePlaybackLease(sessionId: sid)
+        }
+        if !pendingSid.isEmpty && pendingSid != sid {
+          await store.releasePlaybackLease(sessionId: pendingSid)
+        }
       }
     }
   }
@@ -3782,9 +4085,36 @@ struct MarcoNativePlayerView: View {
   private func switchToVodEpisode(_ index: Int) {
     guard !request.isLive, index >= 0, index < request.episodes.count else { return }
     if index == episodeIndex { return }
-    if controller.duration > 0 && controller.position > 0 {
-      reportProgress(positionSec: controller.position, durationSec: controller.duration, paused: true)
+
+    // 1. Capture and report the outgoing episode's final progress BEFORE mutating episodeIndex
+    let outgoingSessionId = activeSessionId
+    let outgoingEpIdx = episodeIndex
+    let outgoingEpName = currentEpisodeDisplayName
+    let outgoingEpUrl = currentEpisode?.url ?? ""
+    let outgoingLineName = currentLineDisplayName
+    let outgoingPos = controller.position
+    let outgoingDur = controller.duration
+    if !isResolving && outgoingDur > 0 && outgoingPos > 0 {
+      reportFinalProgressSnapshot(
+        sessionId: outgoingSessionId,
+        episodeIndex: outgoingEpIdx,
+        episodeName: outgoingEpName,
+        episodeUrl: outgoingEpUrl,
+        lineName: outgoingLineName,
+        positionSec: outgoingPos,
+        durationSec: outgoingDur
+      )
     }
+
+    // 2. Freeze and stop the old engine synchronously so no late tick/EOF can leak
+    //    the outgoing episode's timestamp into the incoming episode's watch history.
+    controller.prepareForEpisodeSwitch()
+    if !outgoingSessionId.isEmpty {
+      pendingReleaseSessionId = outgoingSessionId
+      activeSessionId = ""
+    }
+    isResolving = true
+    ignoreResumeForNextLoad = true
     prebufferedEpisodeIndex = nil
     episodeIndex = index
     revealHudAndScheduleAutoHide()
@@ -3847,6 +4177,8 @@ struct MarcoNativePlayerView: View {
   // MARK: - Actions, Menus & External Subtitles
 
   private func toggleWindowFullScreen() {
+    pendingSingleClickTask?.cancel()
+    pendingSingleClickTask = nil
     hudTracker.resetHoverFlags(suppressUntilPointerMoves: true)
     activePlayerWindow?.toggleFullScreen(nil)
     revealHudAndScheduleAutoHide()
@@ -4116,7 +4448,40 @@ struct MarcoNativePlayerView: View {
   private func handleSurfaceSingleClick() {
     guard !didTeardown else { return }
     hudTracker.anchorPointerToCurrentLocation()
-    revealHudAndScheduleAutoHide()
+
+    // Dismiss open overlays first instead of unexpectedly toggling playback.
+    if controller.isEpisodesDrawerOpen {
+      pendingSingleClickTask?.cancel()
+      pendingSingleClickTask = nil
+      controller.isEpisodesDrawerOpen = false
+      hudTracker.isHoveringDrawer = false
+      hudTracker.drawerFrame = .zero
+      revealHudAndScheduleAutoHide()
+      return
+    }
+    if controller.isDanmuPopoverOpen {
+      pendingSingleClickTask?.cancel()
+      pendingSingleClickTask = nil
+      controller.isDanmuPopoverOpen = false
+      revealHudAndScheduleAutoHide()
+      return
+    }
+
+    guard store.settings.singleClickPlayPause else {
+      revealHudAndScheduleAutoHide()
+      return
+    }
+
+    // Disambiguate single-click pause/play from double-click fullscreen so double-click
+    // never briefly pauses playback.
+    pendingSingleClickTask?.cancel()
+    let delaySec = min(max(NSEvent.doubleClickInterval * 0.65, 0.16), 0.24)
+    pendingSingleClickTask = Task { @MainActor in
+      try? await Task.sleep(nanoseconds: UInt64(delaySec * 1_000_000_000))
+      guard !Task.isCancelled, !didTeardown else { return }
+      pendingSingleClickTask = nil
+      togglePlayPauseWithHudFeedback()
+    }
   }
 
   private func handleHudRegionHoverChanged(_ region: String, hovering: Bool) {
@@ -4462,5 +4827,260 @@ struct MarcoNativePlayerView: View {
       }
     }
     return nil
+  }
+
+  private static func extractSeasonNumber(from title: String) -> Int? {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    let fullRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+    if let regex = try? NSRegularExpression(pattern: #"第\s*([0-9一二三四五六七八九十两]+)\s*季"#, options: []),
+       let match = regex.firstMatch(in: trimmed, options: [], range: fullRange),
+       let r = Range(match.range(at: 1), in: trimmed) {
+      let token = String(trimmed[r])
+      if let n = Int(token), n > 0, n <= 99 { return n }
+      let map: [String: Int] = [
+        "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+        "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10,
+      ]
+      if let n = map[token] { return n }
+    }
+    if let regex = try? NSRegularExpression(
+      pattern: #"(?:^|[^A-Za-z0-9])(?:Season[\s._\-]*0*(\d{1,2})|[Ss]0*(\d{1,2}))(?![0-9A-Za-z])"#,
+      options: [.caseInsensitive]
+    ),
+       let match = regex.firstMatch(in: trimmed, options: [], range: fullRange) {
+      for idx in [1, 2] {
+        let nsRange = match.range(at: idx)
+        if nsRange.location != NSNotFound,
+           let r = Range(nsRange, in: trimmed),
+           let n = Int(trimmed[r]),
+           n > 0, n <= 99 {
+          return n
+        }
+      }
+    }
+    return nil
+  }
+}
+
+// MARK: - Online Subtitle Search & Mount Sheet
+
+@MainActor
+private struct MarcoOnlineSubtitleSheet: View {
+  @ObservedObject var store: MarcoAppStore
+  let initialTitle: String
+  let episodeHint: String
+  let onMountStagedSubtitle: (MarcoStagedOnlineSubtitle) -> Void
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var queryText: String = ""
+  @State private var isSearching: Bool = false
+  @State private var downloadingCandidateId: String? = nil
+  @State private var candidates: [MarcoOnlineSubtitleCandidate] = []
+  @State private var statusMessage: String = ""
+  @State private var hasSearchedOnce: Bool = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Image(systemName: "captions.bubble.fill")
+          .font(.system(size: 16, weight: .semibold))
+          .foregroundStyle(.cyan)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("搜索在线字幕")
+            .font(.system(size: 16, weight: .bold))
+          Text("支持射手网 (Assrt) 与 OpenSubtitles，自动解压 ZIP 并挂载到当前播放")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Button {
+          dismiss()
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+            .font(.system(size: 18))
+            .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 14)
+
+      Divider()
+
+      VStack(spacing: 10) {
+        HStack(spacing: 8) {
+          TextField("输入片名、英文原名或 S01E01 关键词…", text: $queryText)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit {
+              Task { await runSearch(manual: true) }
+            }
+
+          Button {
+            Task { await runSearch(manual: true) }
+          } label: {
+            if isSearching {
+              ProgressView().controlSize(.small)
+                .frame(width: 48)
+            } else {
+              Text("搜索")
+                .frame(width: 48)
+            }
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(isSearching || queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+
+        if !store.onlineSubtitleConfig.hasAnyProvider {
+          HStack(spacing: 8) {
+            Image(systemName: "key.fill")
+              .foregroundStyle(.orange)
+            Text("尚未配置射手网 (Assrt) Token 或 OpenSubtitles API Key")
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+            Spacer()
+            Button("前往设置配置…") {
+              dismiss()
+              MarcoPreferencesWindowController.shared.show(store: store, pane: .playback)
+            }
+            .controlSize(.small)
+          }
+          .padding(10)
+          .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 12)
+
+      Divider()
+
+      Group {
+        if isSearching && candidates.isEmpty {
+          VStack(spacing: 10) {
+            ProgressView()
+            Text("正在检索在线字幕…")
+              .font(.system(size: 13))
+              .foregroundStyle(.secondary)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if candidates.isEmpty {
+          VStack(spacing: 8) {
+            Image(systemName: "text.magnifyingglass")
+              .font(.system(size: 28))
+              .foregroundStyle(.secondary.opacity(0.7))
+            Text(statusMessage.isEmpty ? "输入关键词并点击搜索在线字幕" : statusMessage)
+              .font(.system(size: 13))
+              .foregroundStyle(.secondary)
+              .multilineTextAlignment(.center)
+              .padding(.horizontal, 28)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+          List {
+            ForEach(candidates, id: \.uniqueId) { cand in
+              HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(cand.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(2)
+                  HStack(spacing: 6) {
+                    Text(cand.providerDisplayName)
+                      .font(.system(size: 10, weight: .bold))
+                      .foregroundStyle(cand.provider == "assrt" ? Color.cyan : Color.indigo)
+                      .padding(.horizontal, 6)
+                      .padding(.vertical, 2)
+                      .background(
+                        (cand.provider == "assrt" ? Color.cyan : Color.indigo).opacity(0.14),
+                        in: Capsule()
+                      )
+                    Text(cand.format)
+                      .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                      .foregroundStyle(.secondary)
+                      .padding(.horizontal, 5)
+                      .padding(.vertical, 1.5)
+                      .background(Color.primary.opacity(0.08), in: Capsule())
+                    if !cand.language.isEmpty {
+                      Text(cand.language)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                  }
+                }
+                Spacer(minLength: 8)
+                Button {
+                  Task { await downloadAndMount(cand) }
+                } label: {
+                  if downloadingCandidateId == cand.uniqueId {
+                    ProgressView().controlSize(.small)
+                      .frame(width: 68)
+                  } else {
+                    Text("下载挂载")
+                      .frame(width: 68)
+                  }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(downloadingCandidateId != nil)
+              }
+              .padding(.vertical, 4)
+            }
+          }
+          .listStyle(.inset)
+        }
+      }
+      .frame(minHeight: 280)
+
+      if !statusMessage.isEmpty && !candidates.isEmpty {
+        Divider()
+        HStack {
+          Text(statusMessage)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+      }
+    }
+    .frame(width: 580, height: 470)
+    .task {
+      guard !hasSearchedOnce else { return }
+      hasSearchedOnce = true
+      await store.loadOnlineSubtitleConfig()
+      queryText = initialTitle
+      if store.onlineSubtitleConfig.hasAnyProvider {
+        await runSearch(manual: false)
+      }
+    }
+  }
+
+  private func runSearch(manual: Bool) async {
+    let q = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !q.isEmpty else { return }
+    isSearching = true
+    statusMessage = ""
+    let res = await store.searchOnlineSubtitles(query: q, manualQuery: manual)
+    if !manual && !res.query.isEmpty {
+      queryText = res.query
+    }
+    candidates = res.candidates
+    statusMessage = res.message
+    isSearching = false
+  }
+
+  private func downloadAndMount(_ cand: MarcoOnlineSubtitleCandidate) async {
+    downloadingCandidateId = cand.uniqueId
+    statusMessage = "正在下载并处理字幕：\(cand.title)…"
+    do {
+      let staged = try await store.downloadOnlineSubtitle(candidate: cand)
+      downloadingCandidateId = nil
+      onMountStagedSubtitle(staged)
+      dismiss()
+    } catch {
+      downloadingCandidateId = nil
+      statusMessage = "字幕下载失败：\(error.localizedDescription)"
+    }
   }
 }

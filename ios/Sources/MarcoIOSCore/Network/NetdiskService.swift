@@ -81,7 +81,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "xunlei",
             tvName: "我的迅雷",
             providerName: "迅雷云盘",
-            appHint: "请使用网页登录迅雷云盘或粘贴会话 Cookie / Token 授权",
+            appHint: "请使用迅雷 App 扫描二维码授权，或点击「打开 App 授权 / 网页登录」",
             linePrefix: "迅雷4K",
             trustedDomains: ["xunlei.com", "sandai.net", "xunleicdn.com"],
             defaultOrigin: "https://pan.xunlei.com"
@@ -90,7 +90,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "guangya",
             tvName: "我的光鸭",
             providerName: "光鸭云盘",
-            appHint: "请使用网页登录光鸭云盘或粘贴会话 Cookie / Token 授权",
+            appHint: "请使用光鸭网盘 App 或手机扫码辅助授权，也可点击「打开 App 授权 / 网页登录」",
             linePrefix: "光鸭4K",
             trustedDomains: ["guangyapan.com"],
             defaultOrigin: "https://pan.guangyapan.com"
@@ -99,7 +99,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "tianyi",
             tvName: "我的天翼",
             providerName: "天翼云盘",
-            appHint: "请使用网页登录天翼云盘或粘贴 COOKIE_LOGIN_USER 会话 Cookie 授权",
+            appHint: "请使用天翼云盘 App 扫描二维码授权，或点击「打开 App 授权 / 网页登录」",
             linePrefix: "天翼4K",
             trustedDomains: ["189.cn", "cloud.189.cn"],
             defaultOrigin: "https://cloud.189.cn"
@@ -108,7 +108,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "yidong",
             tvName: "我的移动",
             providerName: "中国移动云盘",
-            appHint: "请使用网页登录中国移动云盘或粘贴会话 Cookie / Authorization 授权",
+            appHint: "请使用中国移动云盘 App 扫描二维码授权，或点击「打开 App 授权 / 网页登录」",
             linePrefix: "移动4K",
             trustedDomains: ["139.com", "caiyun.139.com", "mcloud.139.com"],
             defaultOrigin: "https://caiyun.139.com"
@@ -117,7 +117,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "pan123",
             tvName: "我的 123",
             providerName: "123 云盘",
-            appHint: "请使用网页登录 123 云盘或粘贴会话 Cookie / Bearer Token 授权",
+            appHint: "请使用 123 云盘 App 扫描二维码授权，或点击「打开 App 授权 / 网页登录」",
             linePrefix: "123原画",
             trustedDomains: ["123pan.com", "123pan.cn", "123684.com", "123865.com", "123912.com", "123592.com", "cjjd19.com"],
             defaultOrigin: "https://www.123pan.com"
@@ -126,7 +126,7 @@ public struct NetdiskDriveInfo: Hashable, Identifiable, Sendable {
             key: "pikpak",
             tvName: "我的 PikPak",
             providerName: "PikPak",
-            appHint: "请使用网页登录 PikPak 或粘贴 Refresh Token / Bearer Token 授权",
+            appHint: "请使用手机扫码辅助登录并同步，或点击「打开 App 授权 / 网页登录」",
             linePrefix: "PikPak4K",
             trustedDomains: ["mypikpak.com", "mypikpak.net", "pikpakdrive.com"],
             defaultOrigin: "https://mypikpak.com"
@@ -1326,9 +1326,18 @@ public final class NetdiskService: @unchecked Sendable {
         }
     }
 
+    public static func hasDirectRestQrProtocol(driveKey: String) -> Bool {
+        switch canonicalDriveKey(driveKey) {
+        case "quark", "uc", "uc_tv", "ali", "baidu", "115":
+            return true
+        default:
+            return false
+        }
+    }
+
     public static func supportsNativeAppLaunch(driveKey: String) -> Bool {
         switch canonicalDriveKey(driveKey) {
-        case "quark", "uc", "ali", "baidu", "115", "xunlei":
+        case "quark", "uc", "ali", "baidu", "115", "xunlei", "guangya", "tianyi", "yidong", "pan123", "pikpak":
             return true
         default:
             return false
@@ -1394,13 +1403,57 @@ public final class NetdiskService: @unchecked Sendable {
             return [
                 "oof://scan?url=\(rawEncoded)",
                 "115://scan?url=\(rawEncoded)",
+                "u115://open?url=\(rawEncoded)",
                 "oof://",
                 "115://",
             ]
         case "xunlei":
             return [
+                "xunlei://open?url=\(rawEncoded)",
+                "xunleipan://open?url=\(rawEncoded)",
+                "xlpan://open?url=\(rawEncoded)",
                 "thunder://open?url=\(rawEncoded)",
+                "xunlei://",
                 "thunder://",
+            ]
+        case "tianyi":
+            return [
+                "cloud189://open?url=\(rawEncoded)",
+                "e189://open?url=\(rawEncoded)",
+                "tycloud://open?url=\(rawEncoded)",
+                "cloud189://",
+                "e189://",
+            ]
+        case "yidong":
+            return [
+                "hecaiyun://open?url=\(rawEncoded)",
+                "chinamobilecloud://open?url=\(rawEncoded)",
+                "mcloud://open?url=\(rawEncoded)",
+                "caiyun://open?url=\(rawEncoded)",
+                "hecaiyun://",
+                "chinamobilecloud://",
+                "mcloud://",
+            ]
+        case "pan123":
+            return [
+                "pan123://open?url=\(rawEncoded)",
+                "123pan://open?url=\(rawEncoded)",
+                "pan123://",
+                "123pan://",
+            ]
+        case "pikpak":
+            return [
+                "pikpak://open?url=\(rawEncoded)",
+                "mypikpak://open?url=\(rawEncoded)",
+                "pikpak://",
+                "mypikpak://",
+            ]
+        case "guangya":
+            return [
+                "guangyapan://open?url=\(rawEncoded)",
+                "guangya://open?url=\(rawEncoded)",
+                "guangyapan://",
+                "guangya://",
             ]
         default:
             return []

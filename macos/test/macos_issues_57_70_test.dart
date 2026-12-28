@@ -379,7 +379,9 @@ https://live.example/cctv1.m3u8
 
       // 1. Move + zoom/tile resize (onWindowResize) persists frame
       ctrl.onWindowResize();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      for (var i = 0; i < 40 && storage.loadMacosWindowBounds() != externalFrame; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
       expect(storage.loadMacosWindowBounds(), externalFrame);
       expect(adapter.saveCalls, greaterThanOrEqualTo(1));
 
@@ -401,7 +403,7 @@ https://live.example/cctv1.m3u8
         isMiniaturized: false,
         currentFrame: externalFrame,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(storage.loadMacosWindowBounds(), externalFrame);
 
       // 3. Restart on external monitor unplugged -> resolves safely onto primary screen

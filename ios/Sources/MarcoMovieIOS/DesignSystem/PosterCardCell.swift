@@ -13,6 +13,10 @@ public struct PosterCardModel: Hashable, Sendable {
     public let badge: String?
     public let rating: String?
     public let posterURL: String?
+    public let backdropURL: String?
+    public let videoId: String?
+    public let lookupTitle: String?
+    public let tmdbApiKey: String
     public let headers: [String: String]
     public let isPrivate: Bool
     public let progressFraction: Double?
@@ -32,7 +36,11 @@ public struct PosterCardModel: Hashable, Sendable {
         progressFraction: Double? = nil,
         year: String? = nil,
         wantMotionComic: Bool = false,
-        isAnime: Bool = false
+        isAnime: Bool = false,
+        backdropURL: String? = nil,
+        videoId: String? = nil,
+        lookupTitle: String? = nil,
+        tmdbApiKey: String = ""
     ) {
         self.id = id
         self.title = title
@@ -40,6 +48,10 @@ public struct PosterCardModel: Hashable, Sendable {
         self.badge = badge
         self.rating = rating
         self.posterURL = posterURL
+        self.backdropURL = backdropURL
+        self.videoId = videoId
+        self.lookupTitle = lookupTitle
+        self.tmdbApiKey = tmdbApiKey
         self.headers = headers
         self.isPrivate = isPrivate
         self.progressFraction = progressFraction
@@ -101,6 +113,33 @@ public final class PosterCardCell: UICollectionViewCell, UIPointerInteractionDel
 
     public var displayedPosterImageForTesting: UIImage? {
         posterImageView.image
+    }
+
+    public var titleFrameForTesting: CGRect {
+        titleLabel.frame
+    }
+
+    public var subtitleFrameForTesting: CGRect {
+        subtitleLabel.frame
+    }
+
+    /// Computes the vertical footer allowance below the `2:3` (`width * 1.5`) poster container required to display
+    /// a full 2-line CJK title + 1-line category/role subtitle without compression or bottom clipping.
+    public static func recommendedFooterHeight(isPad: Bool = UIDevice.current.userInterfaceIdiom == .pad) -> CGFloat {
+        let titleFont: UIFont = isPad
+            ? UIFontMetrics(forTextStyle: .callout).scaledFont(
+                for: UIFont.systemFont(ofSize: 16.5, weight: .semibold),
+                maximumPointSize: 21.0
+            )
+            : MarcoTypography.cardTitle
+        let subtitleFont: UIFont = isPad
+            ? UIFontMetrics(forTextStyle: .footnote).scaledFont(
+                for: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+                maximumPointSize: 17.0
+            )
+            : MarcoTypography.cardSubtitle
+        let measured = 8.0 + ceil(titleFont.lineHeight * 2.0) + 3.0 + ceil(subtitleFont.lineHeight) + 6.0
+        return max(isPad ? 82.0 : 70.0, ceil(measured))
     }
 
     public override init(frame: CGRect) {
@@ -203,6 +242,8 @@ public final class PosterCardCell: UICollectionViewCell, UIPointerInteractionDel
         titleLabel.textColor = MarcoColors.primaryText
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(UILayoutPriority(997), for: .vertical)
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .vertical)
         contentView.addSubview(titleLabel)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -215,6 +256,8 @@ public final class PosterCardCell: UICollectionViewCell, UIPointerInteractionDel
         subtitleLabel.textColor = MarcoColors.secondaryText
         subtitleLabel.numberOfLines = 1
         subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        subtitleLabel.setContentHuggingPriority(.required, for: .vertical)
         contentView.addSubview(subtitleLabel)
 
         let aspectConstraint = shadowContainerView.heightAnchor.constraint(
@@ -636,11 +679,16 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
     private let subtitleLabel = UILabel()
 
     private var imageToken: PosterImageLoadToken?
+    private var landscapeToken: PosterImageLoadToken?
     private var currentModelID: String?
     private var lastConfiguredModel: PosterCardModel?
     private var lastShowPlayGlyph: Bool = false
+    private var rawArtwork: UIImage?
     private var hasLoadedRealArtwork: Bool = false
+    private var hasLoadedLandscapeArtwork: Bool = false
     private var isLoadingArtwork: Bool = false
+    private var isLoadingLandscapeArtwork: Bool = false
+    private var artworkGeneration: UInt64 = 0
     public private(set) var needsArtworkReload: Bool = false
     private var lastShadowBounds: CGRect = .zero
 
@@ -650,6 +698,10 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
 
     public var hasLoadedRealArtworkForTesting: Bool {
         hasLoadedRealArtwork
+    }
+
+    public var hasLoadedLandscapeArtworkForTesting: Bool {
+        hasLoadedLandscapeArtwork
     }
 
     public var displayedPosterImageForTesting: UIImage? {
@@ -672,6 +724,11 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        imageToken?.cancel()
+        landscapeToken?.cancel()
     }
 
     private func setupHierarchy() {
@@ -834,6 +891,13 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
                 cornerRadius: MarcoRadii.card
             ).cgPath
         }
+        if let raw = rawArtwork, artworkContainerView.bounds.width > 1, artworkContainerView.bounds.height > 1 {
+            PosterImageLoader.applyUpperThirdCinematicCrop(
+                to: artworkImageView,
+                image: raw,
+                stageSize: artworkContainerView.bounds.size
+            )
+        }
         layoutProgressFill()
     }
 
@@ -870,16 +934,23 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
 
     public override func prepareForReuse() {
         super.prepareForReuse()
+        artworkGeneration &+= 1
         imageToken?.cancel()
         imageToken = nil
+        landscapeToken?.cancel()
+        landscapeToken = nil
         currentModelID = nil
         lastConfiguredModel = nil
         lastShowPlayGlyph = false
+        rawArtwork = nil
         hasLoadedRealArtwork = false
+        hasLoadedLandscapeArtwork = false
         isLoadingArtwork = false
+        isLoadingLandscapeArtwork = false
         needsArtworkReload = false
         shadowContainerView.transform = .identity
         artworkImageView.image = nil
+        artworkImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
         badgeContainerView.isHidden = true
         currentProgressFraction = 0
         progressTrackView.isHidden = true
@@ -894,14 +965,47 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
         subtitleLabel.text = nil
     }
 
+    private struct LandscapeQueryParams {
+        let queryTitle: String
+        let effectiveYear: String?
+        let effectiveMotionComic: Bool
+        let effectiveAnime: Bool
+    }
+
+    private static func resolvedLandscapeQuery(for model: PosterCardModel) -> LandscapeQueryParams {
+        let trimmedLookup = (model.lookupTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let queryTitle = trimmedLookup.isEmpty ? model.title : trimmedLookup
+        let animeDecision = AnimeContextResolver.resolve(
+            title: queryTitle,
+            tag: model.subtitle,
+            remarks: model.badge,
+            wantMotionComic: model.wantMotionComic ? true : nil
+        )
+        let effectiveMotionComic = model.wantMotionComic || animeDecision.isMotionComic
+        let effectiveAnime = !effectiveMotionComic && (model.isAnime || animeDecision.isAnime)
+        let effectiveYear = CanonicalTitleCleaner.extractYear(from: queryTitle, fallbackYear: model.year)
+        return LandscapeQueryParams(
+            queryTitle: queryTitle,
+            effectiveYear: effectiveYear,
+            effectiveMotionComic: effectiveMotionComic,
+            effectiveAnime: effectiveAnime
+        )
+    }
+
     public func configure(with model: PosterCardModel, showPlayGlyph: Bool = false) {
         let previousModel = lastConfiguredModel
         let isSameModel = (currentModelID == model.id)
         let preserveExistingArtwork = isSameModel && hasLoadedRealArtwork && artworkImageView.image != nil
+        let preserveExistingLandscape = isSameModel && hasLoadedLandscapeArtwork && artworkImageView.image != nil
 
+        artworkGeneration &+= 1
+        let expectedGen = artworkGeneration
         imageToken?.cancel()
         imageToken = nil
+        landscapeToken?.cancel()
+        landscapeToken = nil
         isLoadingArtwork = false
+        isLoadingLandscapeArtwork = false
         currentModelID = model.id
         lastConfiguredModel = model
         lastShowPlayGlyph = showPlayGlyph
@@ -942,60 +1046,106 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
         }
         bottomScrimView.isHidden = !(hasProgress || showPlayGlyph)
 
-        let animeDecision = AnimeContextResolver.resolve(
-            title: model.title,
-            tag: model.subtitle,
-            remarks: model.badge,
-            wantMotionComic: model.wantMotionComic ? true : nil
-        )
-        let effectiveMotionComic = model.wantMotionComic || animeDecision.isMotionComic
-        let effectiveAnime = !effectiveMotionComic && (model.isAnime || animeDecision.isAnime)
+        let query = Self.resolvedLandscapeQuery(for: model)
+        let stageSize = artworkContainerView.bounds.width > 1
+            ? artworkContainerView.bounds.size
+            : CGSize(width: 240, height: 135)
 
-        // Synchronous memory cache fast-path: skip placeholder & cross-dissolve flash on instant hits.
+        // 1. Synchronous 0ms RAM fast-path for verified 16:9 landscape artwork.
+        if let cachedLandscape = PosterImageLoader.shared.cachedLandscapeCardArtwork(
+            urlString: model.posterURL,
+            backdropUrl: model.backdropURL,
+            headers: model.headers,
+            isPrivate: model.isPrivate,
+            title: query.queryTitle,
+            year: query.effectiveYear,
+            maxPixelDimension: 1280,
+            wantMotionComic: query.effectiveMotionComic,
+            isAnime: query.effectiveAnime
+        ) {
+            rawArtwork = cachedLandscape
+            PosterImageLoader.applyUpperThirdCinematicCrop(
+                to: artworkImageView,
+                image: cachedLandscape,
+                stageSize: stageSize
+            )
+            artworkImageView.image = cachedLandscape
+            hasLoadedRealArtwork = true
+            hasLoadedLandscapeArtwork = true
+            needsArtworkReload = false
+            return
+        }
+
+        // 2. Synchronous 0ms RAM fallback (preserves instant display & zero-flash pointer identity);
+        //    if the cached image is portrait, upgrade to authentic 16:9 landscape in the background.
         if let cached = PosterImageLoader.shared.cachedImage(
             urlString: model.posterURL,
             headers: model.headers,
             isPrivate: model.isPrivate,
-            title: model.title,
-            year: model.year,
+            title: query.queryTitle,
+            year: query.effectiveYear,
             maxPixelDimension: 780,
-            wantMotionComic: effectiveMotionComic,
-            isAnime: effectiveAnime
+            preferPortrait: false,
+            wantMotionComic: query.effectiveMotionComic,
+            isAnime: query.effectiveAnime
         ) {
+            rawArtwork = cached
+            PosterImageLoader.applyUpperThirdCinematicCrop(
+                to: artworkImageView,
+                image: cached,
+                stageSize: stageSize
+            )
             artworkImageView.image = cached
             hasLoadedRealArtwork = true
+            let isLandscape = PosterImageLoader.isLandscapeCardImage(cached)
+            hasLoadedLandscapeArtwork = isLandscape
             needsArtworkReload = false
+            if !isLandscape && !model.isPrivate {
+                startBackgroundLandscapeUpgrade(for: model, query: query, expectedGen: expectedGen)
+            }
             return
         }
 
-        // V11 Zero-Loss Guard: preserve loaded real artwork for the same model across rebinds or network switches.
+        // 3. V11 Zero-Loss Guard: preserve loaded real artwork for the same model across rebinds or network switches.
         if preserveExistingArtwork {
+            hasLoadedLandscapeArtwork = preserveExistingLandscape
             needsArtworkReload = false
+            if !preserveExistingLandscape && !model.isPrivate {
+                startBackgroundLandscapeUpgrade(for: model, query: query, expectedGen: expectedGen)
+            }
             let prevUrl = (previousModel?.posterURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let nextUrl = (model.posterURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !nextUrl.isEmpty, nextUrl != prevUrl else {
-                return
-            }
-            let expectedID = model.id
-            imageToken = PosterImageLoader.shared.loadImage(
-                urlString: model.posterURL,
-                headers: model.headers,
-                isPrivate: model.isPrivate,
-                title: model.title,
-                year: model.year,
-                maxPixelDimension: 780,
-                wantMotionComic: effectiveMotionComic,
-                isAnime: effectiveAnime
-            ) { [weak self] image in
-                guard let self = self, self.currentModelID == expectedID, let image = image else { return }
-                self.hasLoadedRealArtwork = true
-                self.needsArtworkReload = false
-                self.applyLoadedArtwork(image)
+            if !preserveExistingLandscape, !nextUrl.isEmpty, nextUrl != prevUrl {
+                let expectedID = model.id
+                imageToken = PosterImageLoader.shared.loadImage(
+                    urlString: model.posterURL,
+                    headers: model.headers,
+                    isPrivate: model.isPrivate,
+                    title: query.queryTitle,
+                    year: query.effectiveYear,
+                    maxPixelDimension: 780,
+                    preferPortrait: false,
+                    wantMotionComic: query.effectiveMotionComic,
+                    isAnime: query.effectiveAnime
+                ) { [weak self] image in
+                    guard let self = self,
+                          self.artworkGeneration == expectedGen,
+                          self.currentModelID == expectedID,
+                          !self.hasLoadedLandscapeArtwork,
+                          let image = image
+                    else { return }
+                    self.hasLoadedRealArtwork = true
+                    self.hasLoadedLandscapeArtwork = PosterImageLoader.isLandscapeCardImage(image)
+                    self.needsArtworkReload = false
+                    self.applyLoadedArtwork(image)
+                }
             }
             return
         }
 
+        // 4. Cold cache: landscape-first resolution with graceful fallback to upper-third cropped poster.
         hasLoadedRealArtwork = false
+        hasLoadedLandscapeArtwork = false
         needsArtworkReload = true
 
         let placeholder = PosterImageLoader.makeStudioPlaceholder(
@@ -1005,42 +1155,149 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
             aspectRatio: 16.0 / 9.0,
             includeText: false
         )
+        rawArtwork = nil
+        artworkImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
         artworkImageView.image = placeholder
 
         let expectedID = model.id
-        isLoadingArtwork = true
-        imageToken = PosterImageLoader.shared.loadImage(
-            urlString: model.posterURL,
-            headers: model.headers,
-            isPrivate: model.isPrivate,
-            title: model.title,
-            year: model.year,
-            maxPixelDimension: 780,
-            wantMotionComic: effectiveMotionComic,
-            isAnime: effectiveAnime
-        ) { [weak self] image in
-            guard let self = self, self.currentModelID == expectedID else { return }
-            self.isLoadingArtwork = false
-            self.imageToken = nil
-            if let image = image {
-                self.hasLoadedRealArtwork = true
-                self.needsArtworkReload = false
-                self.applyLoadedArtwork(image)
-            } else if !self.hasLoadedRealArtwork {
-                self.needsArtworkReload = true
-                let titledFallback = PosterImageLoader.makeStudioPlaceholder(
-                    title: model.title,
-                    subtitle: model.subtitle,
-                    seed: model.id,
-                    aspectRatio: 16.0 / 9.0,
-                    includeText: true
-                )
-                self.artworkImageView.image = titledFallback
+        let fallbackToStandardPoster: @MainActor () -> Void = { [weak self] in
+            guard let self = self,
+                  self.artworkGeneration == expectedGen,
+                  self.currentModelID == expectedID,
+                  !self.hasLoadedLandscapeArtwork
+            else { return }
+            self.isLoadingArtwork = true
+            self.imageToken = PosterImageLoader.shared.loadImage(
+                urlString: model.posterURL,
+                headers: model.headers,
+                isPrivate: model.isPrivate,
+                title: query.queryTitle,
+                year: query.effectiveYear,
+                maxPixelDimension: 780,
+                preferPortrait: false,
+                wantMotionComic: query.effectiveMotionComic,
+                isAnime: query.effectiveAnime
+            ) { [weak self] image in
+                guard let self = self,
+                      self.artworkGeneration == expectedGen,
+                      self.currentModelID == expectedID
+                else { return }
+                self.isLoadingArtwork = false
+                self.imageToken = nil
+                if let image = image {
+                    if self.hasLoadedLandscapeArtwork { return }
+                    self.hasLoadedRealArtwork = true
+                    self.hasLoadedLandscapeArtwork = PosterImageLoader.isLandscapeCardImage(image)
+                    self.needsArtworkReload = false
+                    self.applyLoadedArtwork(image)
+                } else if !self.hasLoadedRealArtwork {
+                    self.needsArtworkReload = true
+                    self.rawArtwork = nil
+                    self.artworkImageView.layer.contentsRect = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
+                    let titledFallback = PosterImageLoader.makeStudioPlaceholder(
+                        title: model.title,
+                        subtitle: model.subtitle,
+                        seed: model.id,
+                        aspectRatio: 16.0 / 9.0,
+                        includeText: true
+                    )
+                    self.artworkImageView.image = titledFallback
+                }
             }
+        }
+
+        let hasLandscapeSource = !(model.backdropURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (!model.isPrivate && !query.queryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            || PosterImageLoader.isLikelyDirectLandscapeOrLocalUrl(model.posterURL ?? "")
+        if hasLandscapeSource {
+            isLoadingLandscapeArtwork = true
+            landscapeToken = PosterImageLoader.shared.loadLandscapeCardArtwork(
+                urlString: model.posterURL,
+                backdropUrl: model.backdropURL,
+                headers: model.headers,
+                isPrivate: model.isPrivate,
+                title: query.queryTitle,
+                year: query.effectiveYear,
+                tmdbApiKey: model.tmdbApiKey,
+                videoId: model.videoId,
+                maxPixelDimension: 1280,
+                priority: .visibleCard,
+                wantMotionComic: query.effectiveMotionComic,
+                isAnime: query.effectiveAnime
+            ) { [weak self] landscapeImage in
+                guard let self = self,
+                      self.artworkGeneration == expectedGen,
+                      self.currentModelID == expectedID
+                else { return }
+                self.isLoadingLandscapeArtwork = false
+                self.landscapeToken = nil
+                if let landscapeImage = landscapeImage {
+                    self.imageToken?.cancel()
+                    self.imageToken = nil
+                    self.isLoadingArtwork = false
+                    self.hasLoadedRealArtwork = true
+                    self.hasLoadedLandscapeArtwork = true
+                    self.needsArtworkReload = false
+                    self.applyLoadedArtwork(landscapeImage)
+                } else if !self.hasLoadedRealArtwork {
+                    fallbackToStandardPoster()
+                }
+            }
+        } else {
+            fallbackToStandardPoster()
+        }
+    }
+
+    private func startBackgroundLandscapeUpgrade(
+        for model: PosterCardModel,
+        query: LandscapeQueryParams,
+        expectedGen: UInt64
+    ) {
+        guard !model.isPrivate else { return }
+        let expectedID = model.id
+        landscapeToken?.cancel()
+        isLoadingLandscapeArtwork = true
+        landscapeToken = PosterImageLoader.shared.loadLandscapeCardArtwork(
+            urlString: model.posterURL,
+            backdropUrl: model.backdropURL,
+            headers: model.headers,
+            isPrivate: false,
+            title: query.queryTitle,
+            year: query.effectiveYear,
+            tmdbApiKey: model.tmdbApiKey,
+            videoId: model.videoId,
+            maxPixelDimension: 1280,
+            priority: .visibleCard,
+            wantMotionComic: query.effectiveMotionComic,
+            isAnime: query.effectiveAnime
+        ) { [weak self] landscapeImage in
+            guard let self = self,
+                  self.artworkGeneration == expectedGen,
+                  self.currentModelID == expectedID
+            else { return }
+            self.isLoadingLandscapeArtwork = false
+            self.landscapeToken = nil
+            guard let landscapeImage = landscapeImage else { return }
+            self.imageToken?.cancel()
+            self.imageToken = nil
+            self.isLoadingArtwork = false
+            self.hasLoadedRealArtwork = true
+            self.hasLoadedLandscapeArtwork = true
+            self.needsArtworkReload = false
+            self.applyLoadedArtwork(landscapeImage)
         }
     }
 
     private func applyLoadedArtwork(_ image: UIImage) {
+        rawArtwork = image
+        let stageSize = artworkContainerView.bounds.width > 1
+            ? artworkContainerView.bounds.size
+            : CGSize(width: 240, height: 135)
+        PosterImageLoader.applyUpperThirdCinematicCrop(
+            to: artworkImageView,
+            image: image,
+            stageSize: stageSize
+        )
         if UIAccessibility.isReduceMotionEnabled {
             artworkImageView.image = image
         } else {
@@ -1055,41 +1312,75 @@ public final class LandscapeCardCell: UICollectionViewCell, UIPointerInteraction
         }
     }
 
-    /// Instantly adopts mirrored RAM artwork or retries loading on `viewWillAppear`, `.marcoPosterArtworkDidResolve`, or network switch.
+    /// Instantly adopts mirrored RAM landscape artwork (including upgrading temporary portrait fallbacks)
+    /// or retries loading on `viewWillAppear`, `.marcoPosterArtworkDidResolve`, or network switch.
     public func reloadArtworkIfNeeded(force: Bool = false) {
-        guard !hasLoadedRealArtwork,
-              let model = lastConfiguredModel,
+        guard let model = lastConfiguredModel,
               currentModelID == model.id
         else {
             return
         }
-        let animeDecision = AnimeContextResolver.resolve(
-            title: model.title,
-            tag: model.subtitle,
-            remarks: model.badge,
-            wantMotionComic: model.wantMotionComic ? true : nil
-        )
-        let effectiveMotionComic = model.wantMotionComic || animeDecision.isMotionComic
-        let effectiveAnime = !effectiveMotionComic && (model.isAnime || animeDecision.isAnime)
-        if let cached = PosterImageLoader.shared.cachedImage(
-            urlString: model.posterURL,
-            headers: model.headers,
-            isPrivate: model.isPrivate,
-            title: model.title,
-            year: model.year,
-            maxPixelDimension: 780,
-            wantMotionComic: effectiveMotionComic,
-            isAnime: effectiveAnime
-        ) {
+        if hasLoadedRealArtwork && hasLoadedLandscapeArtwork && !force {
+            return
+        }
+        let query = Self.resolvedLandscapeQuery(for: model)
+        if !hasLoadedLandscapeArtwork,
+           let cachedLandscape = PosterImageLoader.shared.cachedLandscapeCardArtwork(
+               urlString: model.posterURL,
+               backdropUrl: model.backdropURL,
+               headers: model.headers,
+               isPrivate: model.isPrivate,
+               title: query.queryTitle,
+               year: query.effectiveYear,
+               maxPixelDimension: 1280,
+               wantMotionComic: query.effectiveMotionComic,
+               isAnime: query.effectiveAnime
+           ) {
+            imageToken?.cancel()
+            imageToken = nil
+            landscapeToken?.cancel()
+            landscapeToken = nil
+            isLoadingArtwork = false
+            isLoadingLandscapeArtwork = false
+            hasLoadedRealArtwork = true
+            hasLoadedLandscapeArtwork = true
+            needsArtworkReload = false
+            applyLoadedArtwork(cachedLandscape)
+            return
+        }
+        if !hasLoadedRealArtwork,
+           let cached = PosterImageLoader.shared.cachedImage(
+               urlString: model.posterURL,
+               headers: model.headers,
+               isPrivate: model.isPrivate,
+               title: query.queryTitle,
+               year: query.effectiveYear,
+               maxPixelDimension: 780,
+               preferPortrait: false,
+               wantMotionComic: query.effectiveMotionComic,
+               isAnime: query.effectiveAnime
+           ) {
             imageToken?.cancel()
             imageToken = nil
             isLoadingArtwork = false
             hasLoadedRealArtwork = true
+            let isLandscape = PosterImageLoader.isLandscapeCardImage(cached)
+            hasLoadedLandscapeArtwork = isLandscape
             needsArtworkReload = false
             applyLoadedArtwork(cached)
+            if !isLandscape && !model.isPrivate && !isLoadingLandscapeArtwork {
+                artworkGeneration &+= 1
+                startBackgroundLandscapeUpgrade(for: model, query: query, expectedGen: artworkGeneration)
+            }
             return
         }
-        guard needsArtworkReload, (force || !isLoadingArtwork) else {
+        if hasLoadedRealArtwork && !hasLoadedLandscapeArtwork {
+            guard force, !model.isPrivate, !isLoadingLandscapeArtwork else { return }
+            artworkGeneration &+= 1
+            startBackgroundLandscapeUpgrade(for: model, query: query, expectedGen: artworkGeneration)
+            return
+        }
+        guard needsArtworkReload, (force || (!isLoadingArtwork && !isLoadingLandscapeArtwork)) else {
             return
         }
         configure(with: model, showPlayGlyph: lastShowPlayGlyph)

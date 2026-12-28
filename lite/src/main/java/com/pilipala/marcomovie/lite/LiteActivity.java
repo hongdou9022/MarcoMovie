@@ -8276,7 +8276,7 @@ public final class LiteActivity extends Activity {
                                 } catch (final Throwable ex) {
                                     final String errMsg =
                                             ex.getMessage() != null && ex.getMessage().trim().length() > 0
-                                                    ? ex.getMessage().trim()
+                                                    ? LiteLocalProxy.redactCapability(ex.getMessage().trim())
                                                     : "解析接口请求超时或返回无效内容";
                                     ui.post(
                                             new Runnable() {

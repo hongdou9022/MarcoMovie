@@ -321,7 +321,7 @@ final class TvNetdiskDirectQr {
         }
         try {
             Map<String, String> memberHeaders = new LinkedHashMap<>();
-            memberHeaders.put("User-Agent", DESKTOP_UA);
+            memberHeaders.put("User-Agent", TvCloudShareResolver.QUARK_UA);
             memberHeaders.put("Referer", endpoints.quarkPanBase + "/");
             memberHeaders.put("Cookie", cookieHeader);
             httpGet(

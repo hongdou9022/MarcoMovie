@@ -460,7 +460,7 @@ class _PlayerArtisticTitleSettingsPanelState
                   color: selected
                       ? (widget.darkSurface
                           ? const Color(0xFF14110E)
-                          : Colors.white)
+                          : t.accentForeground)
                       : inkPrimary,
                   fontSize: 12.5,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

@@ -483,7 +483,7 @@ final class AlistAccounts {
         }
     }
 
-    private static void removeMountFromActiveConfig(MainActivity a, AlistEngine.MountConfig mount) {
+    static void removeMountFromActiveConfig(MainActivity a, AlistEngine.MountConfig mount) {
         if (a == null || mount == null || a.config == null || a.config.sites == null) return;
         boolean removed = false;
         for (Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {

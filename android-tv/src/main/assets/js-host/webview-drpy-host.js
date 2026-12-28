@@ -244,7 +244,21 @@
   window.md5X = md5X;
   window.Crypto = window.CryptoJS;
 
-  async function instantiateCode(code) {
+  function dynamicImportModule(url) {
+    try {
+      var importer = new Function('u', 'return import(u);');
+      return Promise.resolve(importer(url));
+    } catch (err) {
+      return Promise.reject(
+        new Error(
+          'System WebView does not support ES dynamic import(): ' +
+            (err && err.message ? err.message : String(err))
+        )
+      );
+    }
+  }
+
+  function instantiateCode(code) {
     var src = String(code || '');
     var looksEsModule = /(?:^|[;\n])\s*(?:export\s+(?:default\b|(?:async\s+)?function\b|const\b|let\b|var\b|class\b|\{|\*)|import\s)/.test(src);
     if (looksEsModule) {
@@ -254,18 +268,27 @@
         .replace(/(['"])assets:\/\/js\/lib\/([^'"]+)\1/g, "'https://localhost/__lib/$2'");
       var blob = new Blob([src], { type: 'text/javascript' });
       var blobUrl = URL.createObjectURL(blob);
-      try {
-        var mod = await import(blobUrl);
-        if (mod && mod.default) {
-          if (typeof mod.default === 'function') return mod.default();
-          if (typeof mod.default.__jsEvalReturn === 'function') return mod.default.__jsEvalReturn();
-          return mod.default;
+      var revoke = function () {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch (ignored) {}
+      };
+      return dynamicImportModule(blobUrl).then(
+        function (mod) {
+          revoke();
+          if (mod && mod.default) {
+            if (typeof mod.default === 'function') return mod.default();
+            if (typeof mod.default.__jsEvalReturn === 'function') return mod.default.__jsEvalReturn();
+            return mod.default;
+          }
+          if (mod && typeof mod.__jsEvalReturn === 'function') return mod.__jsEvalReturn();
+          return mod;
+        },
+        function (err) {
+          revoke();
+          throw err;
         }
-        if (mod && typeof mod.__jsEvalReturn === 'function') return mod.__jsEvalReturn();
-        return mod;
-      } finally {
-        URL.revokeObjectURL(blobUrl);
-      }
+      );
     }
     var moduleObj = { exports: {} };
     var exportsObj = moduleObj.exports;
@@ -294,9 +317,11 @@
       window.CryptoJS,
       window.CryptoJS
     );
-    if (typeof res === 'function') return res();
-    if (res && res.default) return typeof res.default === 'function' ? res.default() : res.default;
-    return res;
+    if (typeof res === 'function') return Promise.resolve(res());
+    if (res && res.default) {
+      return Promise.resolve(typeof res.default === 'function' ? res.default() : res.default);
+    }
+    return Promise.resolve(res);
   }
 
   function normalizeOutput(val) {
@@ -307,15 +332,21 @@
 
   window.__mmHost = {
     load: function (callId, code, cfgJson) {
+      var cfg;
       Promise.resolve()
-        .then(async function () {
-          var cfg = JSON.parse(cfgJson || '{}');
-          activeSpider = await instantiateCode(code);
+        .then(function () {
+          cfg = JSON.parse(cfgJson || '{}');
+          return instantiateCode(code);
+        })
+        .then(function (spider) {
+          activeSpider = spider;
           if (!activeSpider || typeof activeSpider !== 'object') {
             throw new Error('Spider module did not export an object');
           }
           if (typeof activeSpider.init === 'function') {
-            await Promise.resolve(activeSpider.init(cfg));
+            return Promise.resolve(activeSpider.init(cfg)).then(function () {
+              return 'ok';
+            });
           }
           return 'ok';
         })
@@ -328,7 +359,7 @@
     },
     call: function (callId, method, argsJson) {
       Promise.resolve()
-        .then(async function () {
+        .then(function () {
           if (!activeSpider) throw new Error('WebView spider not initialized');
           var fn = activeSpider[method];
           if (typeof fn !== 'function') {
@@ -336,8 +367,9 @@
             throw new Error('Method not found: ' + method);
           }
           var args = JSON.parse(argsJson || '[]');
-          var result = await Promise.resolve(fn.apply(activeSpider, args));
-          return normalizeOutput(result);
+          return Promise.resolve(fn.apply(activeSpider, args)).then(function (result) {
+            return normalizeOutput(result);
+          });
         })
         .then(function (out) {
           bridge.resolve(callId, out);

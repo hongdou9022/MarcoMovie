@@ -20,6 +20,7 @@ public final class MainActivity extends Activity {
     static final int WHITE = 0xfff5f5f7, MUTED = 0xffa1a1aa, DARK = 0xff101013;
     final Handler ui = new Handler(Looper.getMainLooper());
     int cloudFilePlaySequence;
+
     private static ExecutorService createTimeoutFixedPool(int threads, final String name) {
         ThreadPoolExecutor exec =
                 new ThreadPoolExecutor(
@@ -70,6 +71,8 @@ public final class MainActivity extends Activity {
     PlaybackLoading playbackLoading;
     View playbackLoadingFocus;
     int playbackResolveSerial;
+    Future<?> playbackResolveFuture;
+    Runnable playbackResolveWatchdog;
     GlobalSearchScreen searchScreen;
     Dialog sourceDialog, accountDialog;
     MagnetStream magnetStream;
@@ -849,9 +852,11 @@ public final class MainActivity extends Activity {
                             }
                             settled[0] = true;
                             if (copyResult == android.view.PixelCopy.SUCCESS) {
-                                // Commit new theme FIRST (setContentView wipes android.R.id.content),
+                                // Commit new theme FIRST (setContentView wipes
+                                // android.R.id.content),
                                 // then immediately mount the old-theme snapshot on top in the same
-                                // frame before Choreographer draws so it dissolves at locked 120fps!
+                                // frame before Choreographer draws so it dissolves at locked
+                                // 120fps!
                                 commitMobileThemeRender();
                                 ImageView overlay = mountThemeDissolveOverlay(bmp);
                                 if (overlay != null) {
@@ -940,7 +945,10 @@ public final class MainActivity extends Activity {
                     int[] loc = new int[2];
                     target.getLocationOnScreen(loc);
                     return new android.graphics.Rect(
-                            loc[0], loc[1], loc[0] + target.getWidth(), loc[1] + target.getHeight());
+                            loc[0],
+                            loc[1],
+                            loc[0] + target.getWidth(),
+                            loc[1] + target.getHeight());
                 }
             }
             if (current != null
@@ -998,6 +1006,7 @@ public final class MainActivity extends Activity {
                 || isFinishing()
                 || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed());
     }
+
     TextView playStatus, playClock;
     final SeekGesture seekGesture = new SeekGesture();
     String seekStatus = "";
@@ -1381,12 +1390,35 @@ public final class MainActivity extends Activity {
     int usableWidth, usableHeight;
     int formFactor = TvLayoutPolicy.FORM_PHONE;
 
+    @SuppressWarnings("deprecation")
+    static void realDisplayMetrics(Context context, android.util.DisplayMetrics out) {
+        if (context == null || out == null) return;
+        try {
+            WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
+            Display display = wm != null ? wm.getDefaultDisplay() : null;
+            if (display != null) {
+                display.getRealMetrics(out);
+            }
+        } catch (Throwable ignored) {
+        }
+        // Fallback must stay on unmodified system metrics: the Activity's own resources may
+        // already carry the createConfigurationContext density override from attachBaseContext.
+        if (out.widthPixels <= 0 || out.heightPixels <= 0 || out.densityDpi <= 0) {
+            try {
+                out.setTo(android.content.res.Resources.getSystem().getDisplayMetrics());
+            } catch (Throwable ignored) {
+            }
+        }
+        if (out.widthPixels <= 0 || out.heightPixels <= 0 || out.densityDpi <= 0) {
+            try {
+                out.setTo(context.getResources().getDisplayMetrics());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     static int detectFormFactor(Context base, int widthPixels, int heightPixels, int densityDpi) {
-        int smallestDp =
-                densityDpi > 0
-                        ? Math.round(Math.min(widthPixels, heightPixels) * 160f / densityDpi)
-                        : 360;
-        return smallestDp >= 600 ? TvLayoutPolicy.FORM_TABLET : TvLayoutPolicy.FORM_PHONE;
+        return TvLayoutPolicy.formFactorForDisplay(widthPixels, heightPixels, densityDpi);
     }
 
     boolean isTvDevice() {
@@ -1617,12 +1649,18 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void attachBaseContext(Context base) {
+        android.util.DisplayMetrics deviceMetrics = new android.util.DisplayMetrics();
+        realDisplayMetrics(base, deviceMetrics);
+        int detectedForm =
+                detectFormFactor(
+                        base,
+                        deviceMetrics.widthPixels,
+                        deviceMetrics.heightPixels,
+                        deviceMetrics.densityDpi);
         android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
         ((WindowManager) base.getSystemService(Context.WINDOW_SERVICE))
                 .getDefaultDisplay()
                 .getMetrics(screen);
-        int detectedForm =
-                detectFormFactor(base, screen.widthPixels, screen.heightPixels, screen.densityDpi);
         int percent =
                 Prefs.clampMobileUiScale(
                         base.getSharedPreferences(Prefs.MOBILE_FILE, 0)
@@ -1664,7 +1702,7 @@ public final class MainActivity extends Activity {
         activeActivity = this;
         installPluginCrashGuard();
         android.util.DisplayMetrics rawScreen = new android.util.DisplayMetrics();
-        getWindowManager().getDefaultDisplay().getMetrics(rawScreen);
+        realDisplayMetrics(this, rawScreen);
         formFactor =
                 detectFormFactor(
                         this, rawScreen.widthPixels, rawScreen.heightPixels, rawScreen.densityDpi);
@@ -2219,7 +2257,8 @@ public final class MainActivity extends Activity {
         if (current != null
                 && (current.player
                         || current.mobileDetail
-                        || (current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE))) {
+                        || (current.home
+                                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE))) {
             syncAutoPip();
         }
     }
@@ -3144,6 +3183,10 @@ public final class MainActivity extends Activity {
         if (RemoteNoticeManager.get(this).handleBackPressed(this)) {
             return;
         }
+        if (MobileWebLivePlayer.isActive()) {
+            leavePlayback();
+            return;
+        }
         if (activeOnboarding != null) {
             activeOnboarding.handleBackPressed();
             return;
@@ -3204,9 +3247,20 @@ public final class MainActivity extends Activity {
             }
         }
         if (current != null && current.home) {
-            if (!back.isEmpty()) {
+            if (!isTvDevice() && mobileShell != null && mobileShell.handleBack()) {
+                return;
+            }
+            while (!back.isEmpty()) {
+                Screen candidate = back.pop();
+                if (candidate == null) continue;
+                if (!isTvDevice()
+                        && candidate.mobileHome != null
+                        && (candidate.mobileHome.destroyed
+                                || candidate.mobileHome == mobileShell)) {
+                    continue;
+                }
                 capture();
-                current = back.pop();
+                current = candidate;
                 renderReturn(current);
                 restore(current);
                 return;
@@ -3218,7 +3272,25 @@ public final class MainActivity extends Activity {
             exitApp();
             return;
         }
+        if (current != null
+                && "mobile-wallet-page".equals(current.focus)
+                && MobileWalletCardDeck.handleStandaloneBackPressed()) {
+            return;
+        }
         if (!back.isEmpty()) {
+            if (!isTvDevice()) {
+                while (!back.isEmpty()) {
+                    Screen peeked = back.peek();
+                    if (peeked != null
+                            && peeked.mobileHome != null
+                            && peeked.mobileHome.destroyed
+                            && back.size() > 1) {
+                        back.pop();
+                    } else {
+                        break;
+                    }
+                }
+            }
             if (!isTvDevice() && MobilePosterTransition.tryAnimatedBack(this)) {
                 return;
             }
@@ -3586,12 +3658,12 @@ public final class MainActivity extends Activity {
         return request;
     }
 
-    void loadDetail(Cms.Site site, String id, Done<Cms.Video> done) {
-        SourceController.loadDetail(this, site, id, done);
+    Future<?> loadDetail(Cms.Site site, String id, Done<Cms.Video> done) {
+        return SourceController.loadDetail(this, site, id, done);
     }
 
-    void loadDetail(Cms.Site site, String id, Done<Cms.Video> done, Done<Throwable> onError) {
-        SourceController.loadDetail(this, site, id, done, onError);
+    Future<?> loadDetail(Cms.Site site, String id, Done<Cms.Video> done, Done<Throwable> onError) {
+        return SourceController.loadDetail(this, site, id, done, onError);
     }
 
     <T> void load(String label, Work<T> task, Done<T> done) {
@@ -3712,12 +3784,19 @@ public final class MainActivity extends Activity {
             "本产品仅为播放工具，不内置、不提供、不托管任何影视资源或配置地址。请自行合法获取内容与配置，并确保拥有相应使用权。";
 
     void home() {
+        if (!isTvDevice()) {
+            back.clear();
+            MobilePosterTransition.clearSavedState(this);
+        }
         if (current != null) current.home = true;
         MobileShell.show(this);
     }
 
     void contentHome(Cms.Site site) {
         if (!isTvDevice()) {
+            back.clear();
+            MobilePosterTransition.clearSavedState(this);
+            if (current != null) current.home = true;
             MobileShell.show(this);
             return;
         }
@@ -3790,8 +3869,7 @@ public final class MainActivity extends Activity {
                     });
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(
-                    Intent.createChooser(intent, "选择媒体徽章包 (.zip / .json)"),
-                    REQ_PICK_BADGE_PACK);
+                    Intent.createChooser(intent, "选择媒体徽章包 (.zip / .json)"), REQ_PICK_BADGE_PACK);
         } catch (Throwable err) {
             pendingBadgePackCallback = null;
             toast("无法打开系统文件选择器，请改用链接导入");
@@ -4052,12 +4130,12 @@ public final class MainActivity extends Activity {
     }
 
     void openSearch(String initial) {
-        if (config == null) {
-            importDialog();
-            return;
-        }
         if (!isTvDevice()) {
             MobileShell.openSearchTab(this, initial);
+            return;
+        }
+        if (config == null) {
+            importDialog();
             return;
         }
         GlobalSearchScreen screen = new GlobalSearchScreen(this, initial);
@@ -4434,7 +4512,62 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static final class CachedCollapsedHistory {
+        final SharedPreferences prefsRef;
+        final long rev;
+        final Cms.Config configRef;
+        final int sitesCount;
+        final boolean mergeAcrossSources;
+        final java.util.List<WatchHistory.Entry> entries;
+
+        CachedCollapsedHistory(
+                SharedPreferences prefsRef,
+                long rev,
+                Cms.Config configRef,
+                int sitesCount,
+                boolean mergeAcrossSources,
+                java.util.List<WatchHistory.Entry> entries) {
+            this.prefsRef = prefsRef;
+            this.rev = rev;
+            this.configRef = configRef;
+            this.sitesCount = sitesCount;
+            this.mergeAcrossSources = mergeAcrossSources;
+            this.entries = entries;
+        }
+    }
+
     private volatile CachedWatchHistory cachedWatchHistory;
+    private volatile CachedCollapsedHistory cachedCollapsedHistory;
+
+    java.util.List<WatchHistory.Entry> collapsedWatchHistory(boolean mergeAcrossSources) {
+        if (privateMode) return java.util.Collections.emptyList();
+        final SharedPreferences curPrefs = prefs;
+        if (curPrefs == null) return java.util.Collections.emptyList();
+        final long rev = WatchHistory.revision();
+        final Cms.Config curCfg = config;
+        final java.util.List<Cms.Site> sites = curCfg != null ? curCfg.sites : null;
+        final int sitesCount = sites != null ? sites.size() : 0;
+        CachedCollapsedHistory snap = cachedCollapsedHistory;
+        if (snap != null
+                && snap.prefsRef == curPrefs
+                && snap.rev == rev
+                && snap.configRef == curCfg
+                && snap.sitesCount == sitesCount
+                && snap.mergeAcrossSources == mergeAcrossSources) {
+            return snap.entries;
+        }
+        java.util.List<WatchHistory.Entry> raw = watchHistory();
+        java.util.List<WatchHistory.Entry> collapsed =
+                mergeAcrossSources
+                        ? CrossSourceHistoryMerger.collapseForDisplay(raw, sites, true)
+                        : WatchHistory.collapseCrossDeviceDuplicates(raw, sites);
+        java.util.List<WatchHistory.Entry> frozen =
+                java.util.Collections.unmodifiableList(new java.util.ArrayList<>(collapsed));
+        cachedCollapsedHistory =
+                new CachedCollapsedHistory(
+                        curPrefs, rev, curCfg, sitesCount, mergeAcrossSources, frozen);
+        return frozen;
+    }
 
     java.util.List<WatchHistory.Entry> watchHistory() {
         if (privateMode) return java.util.Collections.emptyList();
@@ -4453,7 +4586,8 @@ public final class MainActivity extends Activity {
                 && snap.prefsRef == curPrefs
                 && rev == snap.rev
                 && Objects.equals(raw, snap.raw)) {
-            java.util.List<WatchHistory.Entry> copy = new java.util.ArrayList<>(snap.entries.size());
+            java.util.List<WatchHistory.Entry> copy =
+                    new java.util.ArrayList<>(snap.entries.size());
             for (int i = 0; i < snap.entries.size(); i++) {
                 copy.add(WatchHistory.cloneEntry(snap.entries.get(i)));
             }
@@ -4470,7 +4604,8 @@ public final class MainActivity extends Activity {
                                         .apply();
                             }
                         });
-        if (!WatchHistory.historyCorrupted && !curPrefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
+        if (!WatchHistory.historyCorrupted
+                && !curPrefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
             java.util.List<WatchHistory.Entry> stored = new java.util.ArrayList<>(parsed.size());
             for (int i = 0; i < parsed.size(); i++) {
                 stored.add(WatchHistory.cloneEntry(parsed.get(i)));
@@ -4912,9 +5047,7 @@ public final class MainActivity extends Activity {
             if (!active) {
                 active = MobileFloatingMiniPlayer.isActiveForPip(this);
             }
-            if (!active
-                    && current.home
-                    && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
+            if (!active && current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
                 active = MobileLivePage.isActiveForPip(this);
             }
         } catch (IllegalStateException unavailable) {
@@ -5184,6 +5317,12 @@ public final class MainActivity extends Activity {
         AiAuthManager.notifyActivityBackgrounded();
         if (!isTvDevice()) {
             MobileHomePage.clearLoadingSiteOnNormalStop(this);
+        }
+        if (!isChangingConfigurations()) {
+            CspEngine.disarmPluginBootGuardOnCleanStop(this);
+        }
+        if (isFinishing()) {
+            NextEpisodePreloader.resetAll();
         }
         super.onStop();
         // Android keeps an Activity STARTED while a System PiP window is visible; onStop() ONLY

@@ -987,7 +987,11 @@ final class SpiderGatewayServer implements Closeable {
                 } catch (JsEngine.DrpyRuleDetected rule) {
                     raw = new DrpyEngine(a, remoteCfg, remoteSite, rule.source);
                 } catch (Throwable jsError) {
-                    if (WebViewJsEngine.shouldFallbackFromJsError(jsError)) {
+                    if (SourceController.shouldTryWebViewFallback(
+                            a,
+                            a.prefs == null || a.prefs.getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true),
+                            false,
+                            jsError)) {
                         raw = new WebViewJsEngine(a.getApplication(), remoteCfg, remoteSite);
                     } else {
                         if (jsError instanceof Exception) throw (Exception) jsError;

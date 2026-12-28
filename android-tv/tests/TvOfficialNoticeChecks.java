@@ -192,7 +192,8 @@ public final class TvOfficialNoticeChecks {
                 notice.contains("\"tv-first-launch-donate-qr\"")
                         && notice.contains("\"tv-donate-page-body\", \"tv-donate-qr\""),
                 "inline QRs remain in the first post-update notice and in the independent page");
-        check(update.contains("titleRow.addView(sponsorEntry, sponsorSize)")
+        check(
+                update.contains("titleRow.addView(sponsorEntry, sponsorSize)")
                         && !update.contains("updateColumn.addView(sponsorEntry")
                         && update.contains("sponsorEntry.setNextFocusDownId(primaryBtn.getId())")
                         && update.contains("primaryBtn.setNextFocusUpId(sponsorEntry.getId())"),

@@ -89,6 +89,8 @@ final class TvLiveEpgDialog {
 
         LinearLayout dates = a.row();
         dates.setGravity(Gravity.CENTER_VERTICAL);
+        dates.setClipChildren(false);
+        dates.setClipToPadding(false);
         dateScroll =
                 new HorizontalScrollView(a) {
                     @Override
@@ -109,6 +111,9 @@ final class TvLiveEpgDialog {
         dateScroll.setFillViewport(true);
         LinearLayout dateTabs = a.row();
         dateTabs.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        dateTabs.setClipChildren(false);
+        dateTabs.setClipToPadding(false);
+        dateTabs.setPadding(a.dp(6), a.dp(5), a.dp(6), a.dp(5));
         Calendar date = Calendar.getInstance();
         date.add(Calendar.DAY_OF_YEAR, -today);
         SimpleDateFormat dayLabel = new SimpleDateFormat("MM-dd", Locale.ROOT);
@@ -153,7 +158,7 @@ final class TvLiveEpgDialog {
                             this::tuneChannel),
                     new LinearLayout.LayoutParams(a.dp(136), a.dp(TvLiveStyle.PILL_HEIGHT)));
         }
-        panel.addView(dates, new LinearLayout.LayoutParams(-1, a.dp(54)));
+        panel.addView(dates, new LinearLayout.LayoutParams(-1, a.dp(60)));
         warning = text("节目单过大，已截断", TvLiveStyle.T_SUB, TvLiveStyle.LIVE);
         warning.setVisibility(View.GONE);
         panel.addView(warning, new LinearLayout.LayoutParams(-1, a.dp(26)));

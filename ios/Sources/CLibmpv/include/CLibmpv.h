@@ -220,6 +220,18 @@ typedef enum mpv_render_update_flag {
     MPV_RENDER_UPDATE_FRAME = 1 << 0
 } mpv_render_update_flag;
 
+typedef enum mpv_render_frame_info_flag {
+    MPV_RENDER_FRAME_INFO_PRESENT = 1 << 0,
+    MPV_RENDER_FRAME_INFO_REDRAW = 1 << 1,
+    MPV_RENDER_FRAME_INFO_REPEAT = 1 << 2,
+    MPV_RENDER_FRAME_INFO_BLOCK_VSYNC = 1 << 3
+} mpv_render_frame_info_flag;
+
+typedef struct mpv_render_frame_info {
+    uint64_t flags;
+    int64_t target_time;
+} mpv_render_frame_info;
+
 typedef void (*mpv_render_update_fn)(void *cb_ctx);
 
 typedef struct mpv_opengl_init_params {

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'apple_theme.dart';
+import 'windows/windows_fluent_tokens.dart';
 import '../core/windows_appearance_preferences.dart';
 
 class WindowsBackdropPreset {
@@ -330,7 +331,7 @@ class WindowsAppearance extends ChangeNotifier {
       imagePath = target.path;
       importedImagePath = target.path;
       imageLuminance = samples == 0 ? .5 : luminance / samples;
-      blur = 8;
+      blur = 0;
       try {
         await save();
       } catch (_) {
@@ -489,7 +490,8 @@ class WindowsPanelTone extends InheritedWidget {
 
 bool winDark(BuildContext context) =>
     context.dependOnInheritedWidgetOfExactType<WindowsPanelTone>()?.dark ??
-    WindowsAppearanceScope.of(context).dark;
+    WindowsAppearanceScope.maybeOf(context)?.dark ??
+    ApplePalette.isDarkOf(context);
 
 Color winInk(BuildContext context) => winDark(context)
     ? const Color(0xFFF5F1EB)
@@ -554,9 +556,11 @@ class WindowsBackdrop extends StatelessWidget {
       ))),
       if (a.hasImage || a.mode != 'auto' || a.brightness < .85)
         ColoredBox(
-            color: a.dark
-                ? Colors.black.withValues(alpha: .68)
-                : Colors.white.withValues(alpha: .78)),
+            color: !a.hasImage && a.mode != 'auto' && a.dark != a.preset.dark
+                ? WinFluentTokens.of(context).stageCanvas
+                : a.dark
+                    ? Colors.black.withValues(alpha: a.hasImage ? .68 : .25)
+                    : Colors.white.withValues(alpha: a.hasImage ? .78 : .28)),
       child,
     ]);
   }
@@ -598,47 +602,20 @@ class WinPanel extends StatelessWidget {
       {super.key,
       required this.child,
       this.padding = const EdgeInsets.all(16),
-      this.radius = 16,
+      this.radius = 12,
       this.dark = false});
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-      animation: Listenable.merge(
-          [GlassworkBackdrop.reduceTransparency, GlassworkBackdrop.intensity]),
-      builder: (context, _) => _surface(context));
-
-  Widget _surface(BuildContext context) {
+  Widget build(BuildContext context) {
     final isDark = dark || winDark(context);
-    final opaque = GlassworkBackdrop.reduceTransparency.value ||
-        MediaQuery.highContrastOf(context) ||
-        GlassworkBackdrop.intensity.value <= .02;
-    return ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: BackdropFilter(
-          enabled: false,
-          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                color: opaque
-                    ? (isDark
-                        ? const Color(0xFF181614)
-                        : const Color(0xFFFDFBF8))
-                    : isDark
-                        ? const Color(0xFF171513).withValues(
-                            alpha:
-                                .92 + .06 * GlassworkBackdrop.intensity.value)
-                        : const Color(0xFFFDFBF8).withValues(
-                            alpha:
-                                .94 + .05 * GlassworkBackdrop.intensity.value),
-                borderRadius: BorderRadius.circular(radius),
-                border: Border.all(
-                  color: isDark
-                      ? const Color(0x0EFFF7EB)
-                      : const Color(0x121F1914),
-                ),
-              ),
-              child: Material(type: MaterialType.transparency, child: child)),
-        ));
+    return Container(
+      padding: padding,
+      decoration: WinFluentTokens.ceramicDecoration(
+        dark: isDark,
+        radius: radius.clamp(0.0, WinFluentTokens.radiusPanel),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Material(type: MaterialType.transparency, child: child),
+    );
   }
 }
 
@@ -667,78 +644,81 @@ class WinButton extends StatelessWidget {
       this.borderRadius = 10,
       this.showLeadingIndicator = false});
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-      valueListenable: GlassworkBackdrop.reduceTransparency,
-      builder: (context, opaque, _) {
-        final isDark = winDark(context);
-        final activeBg = isDark
-            ? const Color(0x28E2BD82)
-            : const Color(0x1E9A6B2F);
-        final activeBorder = isDark
-            ? const Color(0x45E2BD82)
-            : const Color(0x369A6B2F);
-        final activeFg = isDark
-            ? const Color(0xFFF5E3C7)
-            : const Color(0xFF7D521B);
-        final effectiveFontSize = fontSize ?? 13.0;
-        final effectiveIconSize = iconSize ?? 15.0;
-        final effectivePadding =
-            padding ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 9);
-        final effectiveIconGap =
-            ((effectiveFontSize - 13.0) * 1.4 + 9.0).clamp(9.0, 14.0);
-        return TextButton(
-          onPressed: onPressed,
-          style: TextButton.styleFrom(
-              alignment: alignLeft ? Alignment.centerLeft : Alignment.center,
-              foregroundColor:
-                  foregroundColor ?? (selected ? activeFg : winInk(context)),
-              padding: effectivePadding,
-              backgroundColor: selected ? activeBg : Colors.transparent,
-              overlayColor: isDark
-                  ? const Color(0x14FFF7EB)
-                  : const Color(0x0E1F1914),
-              side: showLeadingIndicator
-                  ? BorderSide(
-                      color: selected ? activeBorder : Colors.transparent,
-                      width: 1,
-                    )
-                  : BorderSide.none,
-              shape: RoundedRectangleBorder(
+  Widget build(BuildContext context) {
+    final t = WinFluentTokens.of(context);
+    final activeBg = showLeadingIndicator ? t.accentMuted : t.ctaFill;
+    final activeFg = showLeadingIndicator ? t.accent : t.ctaForeground;
+    final effectiveFontSize = fontSize ?? 13.0;
+    final effectiveIconSize = iconSize ?? 15.0;
+    final effectivePadding =
+        padding ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 9);
+    final effectiveIconGap =
+        ((effectiveFontSize - 13.0) * 1.4 + 9.0).clamp(9.0, 14.0);
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+          alignment: alignLeft ? Alignment.centerLeft : Alignment.center,
+          foregroundColor:
+              foregroundColor ?? (selected ? activeFg : winInk(context)),
+          disabledForegroundColor: t.inkSecondary,
+          disabledBackgroundColor: selected ? t.controlFill : Colors.transparent,
+          padding: effectivePadding,
+          backgroundBuilder: (context, states, child) {
+            if (!selected || showLeadingIndicator || states.contains(WidgetState.disabled)) {
+              return child ?? const SizedBox.shrink();
+            }
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: winButtonFinish(activeBg, states.contains(WidgetState.pressed)),
                 borderRadius: BorderRadius.circular(borderRadius),
+                border: Border.all(color: activeFg.withValues(alpha: .12)),
               ),
-              minimumSize: Size(36, (effectiveFontSize + 21).clamp(34.0, 54.0))),
-          child: Row(
-              mainAxisSize: alignLeft ? MainAxisSize.max : MainAxisSize.min,
-              children: [
-                if (showLeadingIndicator)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 140),
-                    width: 3,
-                    height: selected ? effectiveFontSize + 2 : 0,
-                    margin: EdgeInsets.only(right: selected ? 9 : 0),
-                    decoration: BoxDecoration(
-                      color: activeFg,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                if (icon != null) ...[
-                  Icon(icon, size: effectiveIconSize),
-                  SizedBox(width: effectiveIconGap),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: effectiveFontSize,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      letterSpacing: showLeadingIndicator ? 0.15 : 0.0,
-                    ),
-                  ),
-                )
-              ]),
-        );
-      });
+              child: child,
+            );
+          },
+          elevation: 0,
+          shadowColor: Colors.transparent,
+          backgroundColor: selected ? activeBg : Colors.transparent,
+          overlayColor: selected ? activeFg : t.inkPrimary,
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          side: BorderSide.none,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(borderRadius),
+          ),
+          minimumSize: Size(36, (effectiveFontSize + 21).clamp(34.0, 54.0))),
+      child: Row(
+          mainAxisSize: alignLeft ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            if (showLeadingIndicator)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                width: 3,
+                height: selected ? effectiveFontSize + 2 : 0,
+                margin: const EdgeInsets.only(right: 9),
+                decoration: BoxDecoration(
+                  color: t.accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            if (icon != null) ...[
+              Icon(icon, size: effectiveIconSize),
+              SizedBox(width: effectiveIconGap),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: effectiveFontSize,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  letterSpacing: showLeadingIndicator ? 0.15 : 0.0,
+                ),
+              ),
+            )
+          ]),
+    );
+  }
 }
 
 bool usesWindowsAppearance(BuildContext context) =>
@@ -782,7 +762,7 @@ class WinSettingsGroup extends StatelessWidget {
                         fontSize: 15,
                         fontWeight: FontWeight.w600))),
           WinPanel(
-              radius: 10,
+              radius: WinFluentTokens.radiusCard,
               padding: EdgeInsets.zero,
               child: Column(children: [
                 for (var i = 0; i < children.length; i++) ...[
@@ -834,7 +814,7 @@ class WinSettingsRow extends StatelessWidget {
               final narrow = box.maxWidth < 520;
               return Row(children: [
                 if (icon != null) ...[
-                  Icon(icon, size: 20, color: winMuted(context)),
+                  Icon(icon, size: 19, color: winAccent(context)),
                   const SizedBox(width: 14),
                 ],
                 Expanded(
@@ -967,7 +947,7 @@ class WindowsAppearanceSettings extends StatelessWidget {
       final chooser =
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(
-            height: 236,
+            height: constraints.maxWidth < 470 ? 224 : 208,
             child: ClipRRect(
                 borderRadius: BorderRadius.circular(20),
                 child: WindowsBackdrop(
@@ -993,7 +973,7 @@ class WindowsAppearanceSettings extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'ATELIER CINEMA · ${a.label}',
+                            '主题预览  /  ${a.label}',
                             style: TextStyle(
                               color: winAccent(context),
                               fontSize: 11,
@@ -1015,7 +995,7 @@ class WindowsAppearanceSettings extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '暗夜影院画廊材质预览 · 零模糊高帧率渲染',
+                        '预览当前背景、文字和选中状态',
                         style: TextStyle(
                           color: winMuted(context),
                           fontSize: 12.5,

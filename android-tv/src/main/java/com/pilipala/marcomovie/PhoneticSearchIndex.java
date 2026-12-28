@@ -5,6 +5,16 @@ import java.util.*;
 
 /** Local phonetic matching over real learned titles plus a licensed phrase dictionary. */
 public final class PhoneticSearchIndex {
+    private static volatile PhoneticSearchIndex activeShared;
+
+    static void setActiveShared(PhoneticSearchIndex index) {
+        if (index != null) activeShared = index;
+    }
+
+    static PhoneticSearchIndex activeShared() {
+        return activeShared;
+    }
+
     static final class Entry {
         String text, full, initials;
         int weight;
@@ -479,6 +489,8 @@ public final class PhoneticSearchIndex {
                 }
             }
         }
+        Map<Integer, Integer> singleCharMaxWeight = new HashMap<>();
+        List<Entry> singleCharEntries = new ArrayList<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(phrases, "UTF-8"))) {
             String line;
             while ((line = reader.readLine()) != null) {
@@ -497,7 +509,12 @@ public final class PhoneticSearchIndex {
                     if (e.full.isEmpty() || e.text.length() > 12) continue;
                     int cpCount = e.text.codePointCount(0, e.text.length());
                     if (cpCount == 1) {
-                        addReading(e.text.codePointAt(0), e.full);
+                        int cp = e.text.codePointAt(0);
+                        Integer prevMax = singleCharMaxWeight.get(cp);
+                        if (prevMax == null || e.weight > prevMax.intValue()) {
+                            singleCharMaxWeight.put(cp, e.weight);
+                        }
+                        singleCharEntries.add(e);
                     } else if (e.weight >= 50) {
                         // This loop runs for tens of thousands of phrases on older TVs.
                         // Avoid regex compilation, split arrays and normalization per syllable.
@@ -528,6 +545,22 @@ public final class PhoneticSearchIndex {
                     }
                     wList.add(e);
                 } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        // Only merge single-character phrase readings that are either the character's first known
+        // reading or a genuinely common modern pronunciation (>= 100 and >= 2% of its primary
+        // frequency). This blocks archaic/dialect single-char readings (e.g. 戏=hu, 红=gong,
+        // 轧=ga, 见=xian, 说=yue) from hijacking initials queries like "gh" -> 轧戏/红海行动.
+        for (Entry e : singleCharEntries) {
+            int cp = e.text.codePointAt(0);
+            if (!readings.containsKey(cp)) {
+                addReading(cp, e.full);
+            } else {
+                Integer maxObj = singleCharMaxWeight.get(cp);
+                int maxW = maxObj == null ? 0 : maxObj.intValue();
+                if (e.weight >= 100 && (long) e.weight * 50L >= (long) maxW) {
+                    addReading(cp, e.full);
                 }
             }
         }
@@ -891,22 +924,28 @@ public final class PhoneticSearchIndex {
                 out,
                 (x, y) -> {
                     if (pinyinInput) {
-                        boolean chineseX =
-                                !x.isEmpty()
-                                        && Character.UnicodeBlock.of(x.charAt(0))
-                                                == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS;
-                        boolean chineseY =
-                                !y.isEmpty()
-                                        && Character.UnicodeBlock.of(y.charAt(0))
-                                                == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS;
-                        if (chineseX != chineseY) return chineseX ? -1 : 1;
+                        boolean literalX = isLiteralAsciiStart(x, q);
+                        boolean literalY = isLiteralAsciiStart(y, q);
+                        if (!literalX && !literalY) {
+                            boolean chineseX =
+                                    !x.isEmpty()
+                                            && Character.UnicodeBlock.of(x.charAt(0))
+                                                    == Character.UnicodeBlock
+                                                            .CJK_UNIFIED_IDEOGRAPHS;
+                            boolean chineseY =
+                                    !y.isEmpty()
+                                            && Character.UnicodeBlock.of(y.charAt(0))
+                                                    == Character.UnicodeBlock
+                                                            .CJK_UNIFIED_IDEOGRAPHS;
+                            if (chineseX != chineseY) return chineseX ? -1 : 1;
+                        }
                     }
                     int rank = Integer.compare(ranks.get(y), ranks.get(x));
                     return rank != 0 ? rank : x.compareTo(y);
                 });
         List<String> deduped = new ArrayList<>();
         Set<String> seenKeys = new HashSet<>();
-        int maxOut = Math.min(8, limit);
+        int maxOut = Math.min(12, limit);
         for (String item : out) {
             if (!isValidLearnedTitle(item)) continue;
             String dk = suggestionDedupeKey(item);
@@ -915,6 +954,22 @@ public final class PhoneticSearchIndex {
             if (deduped.size() >= maxOut) break;
         }
         return deduped;
+    }
+
+    private static boolean isLiteralAsciiStart(String title, String normalizedQuery) {
+        if (title == null
+                || title.isEmpty()
+                || normalizedQuery == null
+                || normalizedQuery.length() < 2) {
+            return false;
+        }
+        char first = title.charAt(0);
+        if (!((first >= 'a' && first <= 'z')
+                || (first >= 'A' && first <= 'Z')
+                || (first >= '0' && first <= '9'))) {
+            return false;
+        }
+        return normalize(title).startsWith(normalizedQuery);
     }
 
     private void scoreIndexedCandidates(String q, boolean suggestions, Map<String, Integer> ranks) {
@@ -1057,5 +1112,287 @@ public final class PhoneticSearchIndex {
 
     static String normalize(String query) {
         return SEPARATORS.matcher(query.toLowerCase(Locale.ROOT).replace('ü', 'v')).replaceAll("");
+    }
+
+    static String fuzzyMandarinSyllable(String syllable) {
+        if (syllable == null || syllable.isEmpty()) return "";
+        String s = syllable.toLowerCase(Locale.ROOT).replace('ü', 'v');
+        if (s.startsWith("zh")) s = "z" + s.substring(2);
+        else if (s.startsWith("ch")) s = "c" + s.substring(2);
+        else if (s.startsWith("sh")) s = "s" + s.substring(2);
+        else if (s.startsWith("l") && s.length() > 1) s = "n" + s.substring(1);
+        if (s.endsWith("eng") && s.length() > 3) s = s.substring(0, s.length() - 1);
+        else if (s.endsWith("ing") && s.length() > 3) s = s.substring(0, s.length() - 1);
+        else if (s.endsWith("ang") && s.length() > 3) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static boolean tokensSharePhoneticReading(Token a, Token b) {
+        if (a == null || b == null || a.readings == null || b.readings == null) return false;
+        for (int i = 0; i < a.readings.size(); i++) {
+            String ra = a.readings.get(i);
+            if (ra == null || ra.isEmpty()) continue;
+            String fa = fuzzyMandarinSyllable(ra);
+            for (int j = 0; j < b.readings.size(); j++) {
+                String rb = b.readings.get(j);
+                if (rb == null || rb.isEmpty()) continue;
+                if (ra.equals(rb) || fa.equals(fuzzyMandarinSyllable(rb))) return true;
+                // Mixed CJK + single ASCII initial (e.g. "庆Y年" / "Q余年" vs "庆余年")
+                if (ra.length() == 1 && rb.charAt(0) == ra.charAt(0)) return true;
+                if (rb.length() == 1 && ra.charAt(0) == rb.charAt(0)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsAnyCjk(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '\u4e00' && c <= '\u9fff') return true;
+        }
+        return false;
+    }
+
+    private static String stripSeasonAndTrailingDigitsForPhonetic(String title) {
+        if (title == null) return "";
+        String t = title.trim();
+        t =
+                t.replaceAll(
+                                "(?i)\\s*(?:第\\s*[一二三四五六七八九十0-9]+\\s*[季部期]|season\\s*\\d+|s\\d{1,2})\\s*$",
+                                "")
+                        .trim();
+        if (t.length() >= 3 && t.matches(".*[\\u4e00-\\u9fa5A-Za-z][0-9]{1,2}$")) {
+            String withoutNum = t.replaceFirst("[0-9]{1,2}$", "").trim();
+            if (withoutNum.length() >= 2) return withoutNum;
+        }
+        return t;
+    }
+
+    private static String compactInitialsStandalone(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if (t.matches(
+                "^(?:[A-Za-z](?:[\\s._\\-·•/|+~*]+[A-Za-z])+)(?:[\\s._\\-·•]*[0-9]{1,2})?$")) {
+            return t.replaceAll("[^A-Za-z0-9]", "");
+        }
+        return t;
+    }
+
+    private static boolean looksLikeObfuscatedInitialsStandalone(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        String t = raw.trim();
+        boolean punctuated =
+                t.matches(
+                        "^(?:[A-Za-z](?:[\\s._\\-·•/|+~*]+[A-Za-z])+)(?:[\\s._\\-·•]*[0-9]{1,2})?$");
+        String compact = punctuated ? t.replaceAll("[^A-Za-z0-9]", "") : t;
+        if (compact.length() < 2 || compact.length() > 12) return false;
+        if (!compact.matches("[A-Za-z]+[0-9]{0,2}")) return false;
+        if (punctuated) return true;
+        String letters = compact.toLowerCase(Locale.ROOT).replaceAll("[0-9]+$", "");
+        if (letters.length() < 2) return false;
+        int vowels = 0;
+        for (int i = 0; i < letters.length(); i++) {
+            char c = letters.charAt(i);
+            if (c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u') vowels++;
+        }
+        if (vowels == 0) return true;
+        return letters.length() >= 3 && vowels * 4 < letters.length();
+    }
+
+    /**
+     * Checks whether a normalized possibly obfuscated PanSearch resource title (homophones like
+     * "青鱼年", punctuated initials like "Q.Y.N", full pinyin like "qingyunian", or mixed "庆Y年")
+     * phonetically corresponds to a clean search query like "庆余年".
+     */
+    public synchronized boolean isPhoneticallyCompatible(String resNorm, String queryNorm) {
+        if (resNorm == null || queryNorm == null) return false;
+        String resTrim = resNorm.trim();
+        String queryTrim = queryNorm.trim();
+        if (resTrim.isEmpty() || queryTrim.isEmpty()) return false;
+
+        String resCompact = normalize(compactInitialsStandalone(resTrim));
+        String queryCompact = normalize(compactInitialsStandalone(queryTrim));
+        if (resCompact.isEmpty() || queryCompact.isEmpty()) return false;
+        if (resCompact.equals(queryCompact)) return true;
+        if (queryCompact.length() >= 2
+                && (resCompact.contains(queryCompact) || queryCompact.contains(resCompact))) {
+            return true;
+        }
+
+        String resCore = stripSeasonAndTrailingDigitsForPhonetic(resTrim);
+        String queryCore = stripSeasonAndTrailingDigitsForPhonetic(queryTrim);
+        if (resCore.isEmpty() || queryCore.isEmpty()) return false;
+        String resCoreCompact = normalize(compactInitialsStandalone(resCore));
+        String queryCoreCompact = normalize(compactInitialsStandalone(queryCore));
+        if (resCoreCompact.equals(queryCoreCompact)) return true;
+
+        Token[] queryTokens = tokenizeTitle(queryCore);
+        if (queryTokens.length == 0) return false;
+
+        // Case 1: Resource title is pure ASCII initials or full pinyin (e.g. QYN, Q.Y.N, qyn2,
+        // qingyunian, qing yu nian, or anti-ban prefixed/doubled initials like XXZJCF -> 现在就出发)
+        if (!containsAnyCjk(resCore) && resCoreCompact.matches("[a-zv0-9]+")) {
+            int score = scoreTitleMatch(queryCore, queryTokens, resCoreCompact, false);
+            if (score >= 4500) return true;
+            String noDigits = resCoreCompact.replaceFirst("[0-9]+$", "");
+            if (noDigits.length() >= 2 && !noDigits.equals(resCoreCompact)) {
+                if (scoreTitleMatch(queryCore, queryTokens, noDigits, false) >= 4500) return true;
+            }
+            if (noDigits.length() >= 4
+                    && queryTokens.length >= 4
+                    && noDigits.length() >= queryTokens.length
+                    && noDigits.length() <= queryTokens.length + 2) {
+                int targetLen = queryTokens.length;
+                for (int off = 0; off + targetLen <= noDigits.length(); off++) {
+                    String slice = noDigits.substring(off, off + targetLen);
+                    if (scoreTitleMatch(queryCore, queryTokens, slice, false) >= 19000) {
+                        return true;
+                    }
+                }
+                StringBuilder deduped = new StringBuilder(noDigits.length());
+                for (int i = 0; i < noDigits.length(); i++) {
+                    char ch = noDigits.charAt(i);
+                    if (i == 0 || ch != noDigits.charAt(i - 1)) deduped.append(ch);
+                }
+                String dedupStr = deduped.toString();
+                if (dedupStr.length() >= 4
+                        && !dedupStr.equals(noDigits)
+                        && scoreTitleMatch(queryCore, queryTokens, dedupStr, false) >= 19000) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Case 2: Resource title has CJK (possibly homophones like "青鱼年" / "糖朝鬼事录", or mixed
+        // CJK + initials like "庆Y年" / "Q余年")
+        Token[] resTokens = tokenizeTitle(resCore);
+        if (resTokens.length == 0) return false;
+        if (resTokens.length == queryTokens.length) {
+            int matched = 0;
+            for (int i = 0; i < resTokens.length; i++) {
+                if (tokensSharePhoneticReading(resTokens[i], queryTokens[i])) matched++;
+            }
+            if (matched == resTokens.length) return true;
+            if (resTokens.length >= 4 && matched * 4 >= resTokens.length * 3) return true;
+        }
+        // Prefix homophone match when resource title carries trailing subtitle/noise (e.g. "青鱼年
+        // 完结")
+        if (resTokens.length > queryTokens.length && queryTokens.length >= 2) {
+            int matched = 0;
+            for (int i = 0; i < queryTokens.length; i++) {
+                if (tokensSharePhoneticReading(resTokens[i], queryTokens[i])) matched++;
+            }
+            if (matched == queryTokens.length) return true;
+        }
+        int sp = resCore.indexOf(' ');
+        if (sp > 0) {
+            String firstTok = normalize(compactInitialsStandalone(resCore.substring(0, sp)));
+            if (!firstTok.isEmpty()
+                    && firstTok.matches("[a-zv]+")
+                    && firstTok.length() >= 2
+                    && scoreTitleMatch(queryCore, queryTokens, firstTok, false) >= 4500) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolves an obfuscated CJK homophone ("青鱼年" -> "庆余年") or punctuated/compact initials /
+     * full pinyin ("Q.Y.N" / "qingyunian" -> "庆余年") against the curated local title dictionary
+     * and hot titles when no explicit search query hint is present.
+     */
+    public synchronized String resolveObfuscatedTitleFromDictionary(String normTitle) {
+        if (normTitle == null || normTitle.trim().isEmpty()) return "";
+        String norm = normTitle.trim();
+        String core = stripSeasonAndTrailingDigitsForPhonetic(norm);
+        if (core.isEmpty()) return "";
+        if (dictionaryTitles.containsKey(norm)
+                || dictionaryTitles.containsKey(core)
+                || hotTitles.containsKey(norm)
+                || hotTitles.containsKey(core)) {
+            return "";
+        }
+
+        // Case A: Initials / full pinyin lookup (e.g. QYN, Q.Y.N, TCGSL, qingyunian)
+        if (!containsAnyCjk(core)) {
+            String compact = normalize(compactInitialsStandalone(core));
+            String lettersOnly = compact.replaceFirst("[0-9]+$", "");
+            if (lettersOnly.length() < 3) return "";
+            if (!looksLikeObfuscatedInitialsStandalone(core) && lettersOnly.length() < 6) {
+                return "";
+            }
+            Map<String, Integer> ranks = new HashMap<>();
+            scoreIndexedCandidates(lettersOnly, false, ranks);
+            String bestTitle = "";
+            int bestScore = 0;
+            int secondScore = 0;
+            for (Map.Entry<String, Integer> e : ranks.entrySet()) {
+                String cand = e.getKey();
+                if (!dictionaryTitles.containsKey(cand) && !hotTitles.containsKey(cand)) continue;
+                int sc = e.getValue();
+                if (sc > bestScore) {
+                    secondScore = bestScore;
+                    bestScore = sc;
+                    bestTitle = cand;
+                } else if (sc > secondScore) {
+                    secondScore = sc;
+                }
+            }
+            if (!bestTitle.isEmpty()
+                    && (bestScore >= 12000
+                            || (bestScore >= 6000 && bestScore >= secondScore + 1500))) {
+                return bestTitle;
+            }
+            return "";
+        }
+
+        // Case B: CJK homophone lookup (e.g. "青鱼年" -> "庆余年", "糖朝鬼事录" -> "唐朝诡事录")
+        Token[] resTokens = tokenizeTitle(core);
+        if (resTokens.length < 2 || resTokens.length > 10) return "";
+        String bestHomophone = "";
+        int bestExactMatches = -1;
+        int bestOrder = Integer.MAX_VALUE;
+        int candidateCount = 0;
+        for (Map.Entry<String, Token[]> entry : dictionaryTitles.entrySet()) {
+            String dictTitle = entry.getKey();
+            Token[] dictTokens = entry.getValue();
+            if (dictTokens == null || dictTokens.length != resTokens.length) continue;
+            int fuzzyMatch = 0;
+            int exactMatch = 0;
+            for (int i = 0; i < resTokens.length; i++) {
+                if (!tokensSharePhoneticReading(resTokens[i], dictTokens[i])) break;
+                fuzzyMatch++;
+                if (tokensShareExactReading(resTokens[i], dictTokens[i])) exactMatch++;
+            }
+            if (fuzzyMatch != resTokens.length) continue;
+            if (resTokens.length == 2 && exactMatch < 1) continue;
+            candidateCount++;
+            Integer ord = dictionaryOrder.get(dictTitle);
+            int orderVal = ord != null ? ord.intValue() : Integer.MAX_VALUE;
+            if (exactMatch > bestExactMatches
+                    || (exactMatch == bestExactMatches && orderVal < bestOrder)) {
+                bestExactMatches = exactMatch;
+                bestOrder = orderVal;
+                bestHomophone = dictTitle;
+            }
+        }
+        if (candidateCount == 1) return bestHomophone;
+        if (candidateCount > 1 && bestExactMatches == resTokens.length) return bestHomophone;
+        return "";
+    }
+
+    private static boolean tokensShareExactReading(Token a, Token b) {
+        if (a == null || b == null || a.readings == null || b.readings == null) return false;
+        for (int i = 0; i < a.readings.size(); i++) {
+            String ra = a.readings.get(i);
+            if (ra == null || ra.isEmpty()) continue;
+            for (int j = 0; j < b.readings.size(); j++) {
+                if (ra.equals(b.readings.get(j))) return true;
+            }
+        }
+        return false;
     }
 }

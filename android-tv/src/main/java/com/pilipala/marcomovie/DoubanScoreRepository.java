@@ -465,7 +465,8 @@ final class DoubanScoreRepository {
                                             .post(
                                                     () -> {
                                                         for (BadgeWaiter target : targets) {
-                                                            applyBadgeWaiterOnUi(target, key, label);
+                                                            applyBadgeWaiterOnUi(
+                                                                    target, key, label);
                                                         }
                                                     });
                                 }
@@ -695,7 +696,9 @@ final class DoubanScoreRepository {
 
     static boolean shouldDeferDiskSave(long nowMs, long lastSaveMs, boolean alreadyScheduled) {
         if (alreadyScheduled) return true;
-        return lastSaveMs > 0L && nowMs >= lastSaveMs && (nowMs - lastSaveMs) < DISK_SAVE_COOLDOWN_MS;
+        return lastSaveMs > 0L
+                && nowMs >= lastSaveMs
+                && (nowMs - lastSaveMs) < DISK_SAVE_COOLDOWN_MS;
     }
 
     private static void ensureDiskLoadedAsync(Context context) {

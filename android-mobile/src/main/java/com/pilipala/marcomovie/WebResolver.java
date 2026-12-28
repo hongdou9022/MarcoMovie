@@ -32,8 +32,33 @@ public final class WebResolver {
     public interface Listener {
         void media(String url, Map<String, String> headers);
 
+        default void mediaCandidates(
+                String primaryUrl,
+                Map<String, String> primaryHeaders,
+                List<SniffCandidate> standbyCandidates) {
+            media(primaryUrl, primaryHeaders);
+        }
+
         void failed(String reason);
     }
+
+    public static final class SniffCandidate {
+        public final String url;
+        public final Map<String, String> headers;
+        public final int score;
+
+        public SniffCandidate(String url, Map<String, String> headers, int score) {
+            this.url = url == null ? "" : url.trim();
+            this.headers =
+                    headers == null
+                            ? Collections.<String, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+            this.score = score;
+        }
+    }
+
+    static final long CANDIDATE_COALESCE_WINDOW_MS = 220L;
+    static final int MAX_STANDBY_CANDIDATES = 6;
 
     private static final Pattern MEDIA_EXT_PATTERN =
             Pattern.compile("(?i).*\\.(m3u8|mp4|mpd|flv|m4v|webm|mkv|m4a|mp3|aac)([?&#].*)?$");
@@ -51,6 +76,8 @@ public final class WebResolver {
     final List<Cms.SniffRule> rules;
     final List<String> ads;
     final String clickScript;
+    final LinkedHashMap<String, SniffCandidate> capturedCandidates = new LinkedHashMap<>();
+    boolean coalesceScheduled;
     boolean scriptExecuted;
     boolean stopped;
 
@@ -350,14 +377,16 @@ public final class WebResolver {
                         try {
                             Object decoded = new JSONTokener(value).nextValue();
                             JSONArray urls = new JSONArray(String.valueOf(decoded));
+                            boolean matchedAny = false;
                             for (int i = 0; i < urls.length(); i++) {
                                 String u = urls.optString(i);
                                 if ((Cms.isHttp(u) || isDirectStreamScheme(u))
                                         && !STATIC_ASSET_PATTERN.matcher(u).matches()) {
                                     found(u, Collections.<String, String>emptyMap());
-                                    return;
+                                    matchedAny = true;
                                 }
                             }
+                            if (matchedAny) return;
                         } catch (Exception ignored) {
                         }
                         main.postDelayed(this::scan, 1500);
@@ -365,12 +394,114 @@ public final class WebResolver {
         }
     }
 
+    /** Pure-JVM media quality ranker preferring adaptive playlists (.m3u8/.mpd) over raw clips. */
+    static int scoreMediaCandidate(String url) {
+        if (url == null || url.trim().isEmpty()) return 0;
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        if (isDirectStreamScheme(lower)) return 25;
+        String cleanPath = lower.split("[?#]", 2)[0];
+        if (cleanPath.endsWith(".m3u8")
+                || cleanPath.endsWith(".mpd")
+                || lower.contains("index.m3u8")
+                || lower.contains("master.m3u8")
+                || lower.contains("playlist.m3u8")) {
+            return 30;
+        }
+        if (cleanPath.endsWith(".mp4")
+                || cleanPath.endsWith(".mkv")
+                || cleanPath.endsWith(".flv")
+                || cleanPath.endsWith(".webm")
+                || cleanPath.endsWith(".m4v")
+                || lower.contains("/video/tos/")
+                || lower.contains("mime=video")) {
+            return 20;
+        }
+        return 10;
+    }
+
+    /** Pure-JVM stable candidate ranker returning primary at index 0 and deduplicated standbys after. */
+    static List<SniffCandidate> rankCandidates(Iterable<SniffCandidate> raw) {
+        if (raw == null) return Collections.emptyList();
+        LinkedHashMap<String, SniffCandidate> dedup = new LinkedHashMap<>();
+        for (SniffCandidate c : raw) {
+            if (c == null || c.url.isEmpty()) continue;
+            if (!dedup.containsKey(c.url)) {
+                dedup.put(c.url, c);
+            }
+        }
+        List<SniffCandidate> ordered = new ArrayList<>(dedup.values());
+        Collections.sort(ordered, (a, b) -> Integer.compare(b.score, a.score));
+        return ordered;
+    }
+
+    /**
+     * Attaches ranked standby sniff candidates into {@code media.qualities} (when not already
+     * populated) so {@link PlaybackController#tryAdvanceQualityOrLiveStream} can fail over
+     * instantaneously without reloading WebView if candidate #1 errors on startup.
+     */
+    static void attachStandbyCandidates(
+            org.json.JSONObject media,
+            String primaryUrl,
+            Map<String, String> primaryHeaders,
+            List<SniffCandidate> standbyCandidates) {
+        if (media == null
+                || primaryUrl == null
+                || primaryUrl.trim().isEmpty()
+                || standbyCandidates == null
+                || standbyCandidates.isEmpty()) {
+            return;
+        }
+        JSONArray existing = media.optJSONArray("qualities");
+        if (existing != null && existing.length() > 1) {
+            return;
+        }
+        try {
+            JSONArray qualities = new JSONArray();
+            qualities.put(buildQualityEntry("嗅探主线路", primaryUrl.trim(), primaryHeaders));
+            int added = 0;
+            for (SniffCandidate st : standbyCandidates) {
+                if (st == null || st.url.isEmpty() || primaryUrl.trim().equals(st.url)) {
+                    continue;
+                }
+                added++;
+                qualities.put(buildQualityEntry("嗅探备用 " + added, st.url, st.headers));
+                if (added >= MAX_STANDBY_CANDIDATES) break;
+            }
+            if (qualities.length() > 1) {
+                media.put("qualities", qualities);
+                media.put("_qualityIdx", 0);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static org.json.JSONObject buildQualityEntry(
+            String name, String url, Map<String, String> headers) throws org.json.JSONException {
+        org.json.JSONObject obj = new org.json.JSONObject();
+        obj.put("name", name);
+        obj.put("url", url);
+        if (headers != null && !headers.isEmpty()) {
+            org.json.JSONObject hObj = new org.json.JSONObject();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                    hObj.put(e.getKey(), e.getValue());
+                }
+            }
+            if (hObj.length() > 0) {
+                obj.put("headers", hObj);
+            }
+        }
+        return obj;
+    }
+
     void found(String url, Map<String, String> captured) {
         main.post(
                 () -> {
-                    if (stopped || view == null) return;
+                    if (stopped || view == null || url == null) return;
+                    String cleanUrl = url.trim();
+                    if (cleanUrl.isEmpty() || capturedCandidates.containsKey(cleanUrl)) return;
                     Map<String, String> headers = new LinkedHashMap<>(initial);
-                    headers.putAll(captured);
+                    if (captured != null) headers.putAll(captured);
                     headers.remove("Host");
                     headers.remove("host");
                     headers.remove("Range");
@@ -379,13 +510,36 @@ public final class WebResolver {
                     if (!headers.containsKey("Referer") && !headers.containsKey("referer"))
                         headers.put("Referer", view.getUrl() == null ? origin : view.getUrl());
                     try {
-                        String cookie = CookieManager.getInstance().getCookie(url);
+                        String cookie = CookieManager.getInstance().getCookie(cleanUrl);
                         if (cookie != null && !cookie.isEmpty()) headers.put("Cookie", cookie);
                     } catch (Throwable ignored) {
                     }
-                    stop();
-                    callback.media(url, headers);
+                    capturedCandidates.put(
+                            cleanUrl,
+                            new SniffCandidate(cleanUrl, headers, scoreMediaCandidate(cleanUrl)));
+                    if (isDirectStreamScheme(cleanUrl) || capturedCandidates.size() >= 4) {
+                        deliverCapturedCandidates();
+                        return;
+                    }
+                    if (!coalesceScheduled) {
+                        coalesceScheduled = true;
+                        main.postDelayed(
+                                this::deliverCapturedCandidates, CANDIDATE_COALESCE_WINDOW_MS);
+                    }
                 });
+    }
+
+    private void deliverCapturedCandidates() {
+        if (stopped || capturedCandidates.isEmpty()) return;
+        List<SniffCandidate> ranked = rankCandidates(capturedCandidates.values());
+        if (ranked.isEmpty()) return;
+        SniffCandidate primary = ranked.get(0);
+        List<SniffCandidate> standby =
+                ranked.size() > 1
+                        ? new ArrayList<>(ranked.subList(1, ranked.size()))
+                        : Collections.<SniffCandidate>emptyList();
+        stop();
+        callback.mediaCandidates(primary.url, primary.headers, standby);
     }
 
     public void stop() {

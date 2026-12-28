@@ -26,12 +26,14 @@ import 'trailer_source.dart';
 import 'wogg_source.dart';
 import 'cloud_media_proxy.dart';
 import 'cloud_share.dart';
+import 'ali_device_session.dart';
 import 'ali_share.dart';
 import 'doh_resolver.dart';
 import 'windows_system_proxy.dart';
 import 'source_playback.dart';
 import 'source_verification.dart';
 import 'models.dart';
+import 'pan_search_hub.dart';
 import 'personal_netdisk_library.dart';
 import 'quark_drive.dart';
 import 'quark_account.dart';
@@ -108,6 +110,17 @@ class CmsClient {
   final CatPawHost _scriptHost;
   final PythonSourceHost _pythonHost;
   final QuarkDriveClient? _quark;
+  AliShareClient? _aliShare;
+  AliShareClient _sharedAliClient() => _aliShare ??= AliShareClient(
+        client: _http,
+        credentialReader: _cloudCredential,
+        // Evaluate `_sourceCancelled` dynamically per check so the shared client
+        // reads the *current* request's Zone cancellation token instead of
+        // freezing the first caller's Completer forever.
+        isCancelled: () => _sourceCancelled(),
+        credentialWriter: (provider, value) async =>
+            (await StorageService.init()).setNetdiskCredential(provider, value),
+      );
   final Expando<Future<String>> _t4Extensions = Expando<Future<String>>();
   late final DrpySource _drpy = DrpySource(host: _scriptHost,
       read: (url, headers) => _getText(url, headers: headers));
@@ -268,12 +281,12 @@ class CmsClient {
   }
 
   static String cloudPlaybackError(CmsEpisode episode, Object? error) {
-    if (episode.cloudProvider == null) return '';
     final message = switch (error) {
-      AliShareException e => e.message,
+      AliShareException e => e.isCancelled ? '' : e.message,
       QuarkDriveException e => e.message,
       QuarkAccountException e => e.message,
-      FormatException e => e.message,
+      PersonalCloudException e => e.code == 'cancelled' ? '' : e.message,
+      FormatException e when episode.cloudProvider != null => e.message,
       _ => '',
     };
     if (message.isEmpty || message.length > 200 ||
@@ -306,10 +319,7 @@ class CmsClient {
       try { return await cloud.listShare(url); } finally { cloud.close(); }
     }
     if (AliShareClient.supportsShare(url)) {
-      final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
-      try { return await cloud.listShare(url); } finally { cloud.close(); }
+      return _sharedAliClient().listShare(url);
     }
     final uri = Uri.tryParse(url);
     if (uri?.host.toLowerCase() == 'pan.quark.cn' &&
@@ -1574,6 +1584,9 @@ class CmsClient {
   String _detailAction(CmsSite site) => site.type == 0 ? 'videolist' : 'detail';
 
   Future<(List<CmsCategory>, CmsListing)> fetchHome(CmsSite site) async {
+    if (site.isPanSearchHub) {
+      return (const <CmsCategory>[], const CmsListing());
+    }
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
@@ -1715,6 +1728,9 @@ class CmsClient {
     List<String> childIds = const [],
     CmsFilter? filter,
   }) async {
+    if (site.isPanSearchHub) {
+      return const CmsListing();
+    }
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
@@ -1939,6 +1955,15 @@ class CmsClient {
     String keyword, {
     int page = 1,
   }) async {
+    if (site.isPanSearchHub) {
+      return PanSearchHub.fetchSearch(
+        site,
+        keyword,
+        page: page,
+        httpClient: _http,
+        timeout: timeout,
+      );
+    }
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
@@ -3202,6 +3227,12 @@ class CmsClient {
     bool forceRefresh = false,
     bool bypassFallbackLines = false,
   }) async {
+    if (site.isPanSearchHub) {
+      return _mergeDetail(
+        PanSearchHub.resolveDetailVideo(site, fallback),
+        fallback,
+      );
+    }
     site = site.resolvedAdapterSite;
     if (fallback.id.startsWith('mmquark://owned?')) {
       return _mergeDetail(CmsVideo(id: fallback.id, title: fallback.title,
@@ -3916,47 +3947,66 @@ class CmsClient {
       }
     }
     if (firstLeaseTarget == null) return played;
+    final aliCredAtLease = (await _cloudCredential('ali')).trim();
+    final aliAccountAtLease = _aliShare?.activeAccountId ?? '';
     final lease = await CloudMediaLease.open(
       target: firstLeaseTarget,
       provider: CloudMediaProvider.ali,
       headers: played.headers,
       isCancelled: _sourceCancelled,
-      isCurrent: () async => true,
+      isCurrent: () async {
+        if (aliCredAtLease.isEmpty) return true;
+        final currentCred = (await _cloudCredential('ali')).trim();
+        if (currentCred.isEmpty) return false;
+        if (currentCred == aliCredAtLease) return true;
+        if (aliAccountAtLease.isNotEmpty &&
+            AliAccountTracker.belongsToAccount(aliAccountAtLease, currentCred)) {
+          return true;
+        }
+        return false;
+      },
       client: _http is ResilientHttpClient
           ? CloudMediaLease.createDefaultMediaClient()
           : null,
     );
-    final session = <String, Object>{'cloudMediaLease': lease};
-    CmsEpisode mapVariant(CmsEpisode item) {
-      final uri = Uri.tryParse(item.url);
-      if (uri != null &&
-          !uri.path.toLowerCase().endsWith('.m3u8') &&
-          !uri.query.toLowerCase().contains('m3u8') &&
-          CloudMediaLease.isTrustedAliMedia(uri)) {
+    try {
+      final session = <String, Object>{'cloudMediaLease': lease};
+      CmsEpisode mapVariant(CmsEpisode item) {
+        final uri = Uri.tryParse(item.url);
+        if (uri != null &&
+            !uri.path.toLowerCase().endsWith('.m3u8') &&
+            !uri.query.toLowerCase().contains('m3u8') &&
+            CloudMediaLease.isTrustedAliMedia(uri)) {
+          return CmsEpisode(
+            name: item.name,
+            url: lease.urlFor(uri).toString(),
+            headers: const {},
+            playbackSession: session,
+          );
+        }
         return CmsEpisode(
           name: item.name,
-          url: lease.urlFor(uri).toString(),
-          headers: const {},
+          url: item.url,
+          headers: item.headers,
           playbackSession: session,
         );
       }
-      return CmsEpisode(
-        name: item.name,
-        url: item.url,
-        headers: item.headers,
-        playbackSession: session,
-      );
-    }
 
-    final mappedVariants = played.variants.map(mapVariant).toList(growable: false);
-    final primary = mappedVariants.isNotEmpty ? mappedVariants.first : mapVariant(played);
-    return CmsEpisode(
-      name: played.name,
-      url: primary.url,
-      headers: primary.headers,
-      playbackSession: session,
-      variants: mappedVariants,
-    );
+      final mappedVariants =
+          played.variants.map(mapVariant).toList(growable: false);
+      final primary =
+          mappedVariants.isNotEmpty ? mappedVariants.first : mapVariant(played);
+      return CmsEpisode(
+        name: played.name,
+        url: primary.url,
+        headers: primary.headers,
+        playbackSession: session,
+        variants: mappedVariants,
+      );
+    } catch (_) {
+      await lease.close();
+      rethrow;
+    }
   }
 
   Future<CmsEpisode> resolveEpisodeForPlayback(
@@ -3985,11 +4035,7 @@ class CmsClient {
       try { return await cloud.resolve(episode); } finally { cloud.close(); }
     }
     if (AliShareClient.supportsEpisode(episode.url)) {
-      final cloud = AliShareClient(client: _http, credentialReader: _cloudCredential, isCancelled: _sourceCancelled,
-          credentialWriter: (provider, value) async =>
-              (await StorageService.init()).setNetdiskCredential(provider, value));
-      late final CmsEpisode played;
-      try { played = await cloud.resolve(episode); } finally { cloud.close(); }
+      final played = await _sharedAliClient().resolve(episode);
       return _wrapAliMediaLease(played);
     }
     if (episode.url.startsWith('mmquark://')) {

@@ -489,8 +489,7 @@ final class TvClearLogoResolver {
                 prewarmLogoDiskIndexAsync(context);
                 return "";
             }
-            String fileName =
-                    logoDiskFileName(key, TvTmdbArtworkClient.hasValidApiKey(context));
+            String fileName = logoDiskFileName(key, TvTmdbArtworkClient.hasValidApiKey(context));
             if (LOGO_DISK_INDEX.containsKey(fileName) && !logoDiskIndexDirPath.isEmpty()) {
                 String uri = toCanonicalFileUri(new File(logoDiskIndexDirPath, fileName));
                 if (!uri.isEmpty()) {
@@ -1170,7 +1169,6 @@ final class TvClearLogoResolver {
         Matcher qm = BOOK_QUOTE_PATTERN.matcher(cap);
         boolean hasAnyQuote = false;
         boolean matchedQuote = false;
-        boolean shortTitle = normTarget.length() <= 3;
         while (qm.find()) {
             String qt = qm.group(1);
             if (qt == null || qt.trim().isEmpty()) continue;
@@ -1179,24 +1177,14 @@ final class TvClearLogoResolver {
             String normQtBase =
                     ImmersivePoster.normalizeForStrictCompare(
                             TvTmdbArtworkClient.stripSeasonQualifier(qt));
-            if (shortTitle) {
-                if ((!normTarget.isEmpty()
-                                && (normQt.equals(normTarget) || normQtBase.equals(normTarget)))
-                        || (!normBase.isEmpty()
-                                && normBase.length() >= 2
-                                && (normQt.equals(normBase) || normQtBase.equals(normBase)))) {
-                    matchedQuote = true;
-                    break;
-                }
-            } else if ((!normTarget.isEmpty()
-                            && (normQt.equals(normTarget)
-                                    || normQt.contains(normTarget)
-                                    || normTarget.contains(normQt)))
+            // Always require exact equality on quoted titles (with season-stripped base allowed)
+            // so franchise titles like 《哈利波特》 never collide with installments like
+            // 《哈利波特与魔法石》 in either direction.
+            if ((!normTarget.isEmpty()
+                            && (normQt.equals(normTarget) || normQtBase.equals(normTarget)))
                     || (!normBase.isEmpty()
                             && normBase.length() >= 2
-                            && (normQt.equals(normBase)
-                                    || normQt.contains(normBase)
-                                    || normBase.contains(normQt)))) {
+                            && (normQt.equals(normBase) || normQtBase.equals(normBase)))) {
                 matchedQuote = true;
                 break;
             }
@@ -1258,27 +1246,87 @@ final class TvClearLogoResolver {
         final String cleanTitle = ImmersivePoster.normalizeTitleForBackdrop(rawCleanTitle);
         if (cleanTitle.isEmpty()) return "";
         final String cleanYear = ImmersivePoster.extractYearFallback(rawCleanYear, rawCleanTitle);
+        final List<String> candidateTitles =
+                TvTitleNormalizer.resolveArtworkCandidateTitles(
+                        null, item, rawCleanTitle, altTitles, "");
+        final String primaryLookupTitle =
+                candidateTitles.isEmpty() ? cleanTitle : candidateTitles.get(0);
 
         // Tier 0a: Manual override from SeriesScrapeStore always wins
+        String pinnedTmdbId = "";
+        String pinnedMediaType = "";
         if (item != null) {
             SeriesScrapeStore.OverrideRecord ov =
                     SeriesScrapeStore.load(
                             ctx, siteKey == null ? "" : siteKey, item.id, item.title, cleanYear);
-            if (ov != null && ov.logoUrl != null && !ov.logoUrl.trim().isEmpty()) {
-                return ov.logoUrl.trim();
+            if (ov != null) {
+                if (ov.scrapeDisabled || ov.logoDisabled) {
+                    return "";
+                }
+                if (ov.logoUrl != null && !ov.logoUrl.trim().isEmpty()) {
+                    return ov.logoUrl.trim();
+                }
+                if (ov.tmdbId != null
+                        && !ov.tmdbId.trim().isEmpty()
+                        && ("movie".equals(ov.mediaType) || "tv".equals(ov.mediaType))) {
+                    pinnedTmdbId = ov.tmdbId.trim();
+                    pinnedMediaType = ov.mediaType;
+                }
+            }
+        }
+        if (!pinnedTmdbId.isEmpty()) {
+            String byIdUrl = "";
+            if (TvTmdbArtworkClient.hasValidApiKey(ctx)) {
+                TvTmdbArtworkClient.ArtworkResult byId =
+                        TvTmdbArtworkClient.resolveArtworkById(
+                                ctx, pinnedMediaType, pinnedTmdbId, primaryLookupTitle);
+                if (byId != null && byId.hasLogo()) {
+                    byIdUrl = byId.logoUrl;
+                }
+            }
+            if (byIdUrl.isEmpty()) {
+                java.util.List<TvPublicLogoGallery.LogoChoice> choices =
+                        TvPublicLogoGallery.listLogoCandidatesById(pinnedMediaType, pinnedTmdbId);
+                if (!choices.isEmpty()) {
+                    byIdUrl = choices.get(0).url;
+                }
+            }
+            if (!byIdUrl.isEmpty()) {
+                Bitmap selected = loadSelectedLogo(ctx, byIdUrl);
+                if (selected != null) {
+                    return rememberSelection(
+                            ctx,
+                            siteKey,
+                            item,
+                            primaryLookupTitle,
+                            cleanYear,
+                            logoCacheKey(primaryLookupTitle, cleanYear),
+                            byIdUrl,
+                            selected,
+                            true);
+                }
             }
         }
 
-        // Instant memory / disk PNG cache check
-        String cached = peekCachedLogoUrl(ctx, cleanTitle, cleanYear);
-        if (!cached.isEmpty()) return cached;
+        // Instant memory / disk PNG cache check across primary & phonetically resolved candidates
+        for (String cand : candidateTitles) {
+            String cached = peekCachedLogoUrl(ctx, cand, cleanYear);
+            if (!cached.isEmpty()) return cached;
+        }
 
-        final String cacheKey = logoCacheKey(cleanTitle, cleanYear);
+        final String cacheKey = logoCacheKey(primaryLookupTitle, cleanYear);
+        final String rawCacheKey = logoCacheKey(cleanTitle, cleanYear);
         final String flightKey =
-                lookupKey(cleanTitle, cleanYear, likelyTvSeries, siteKey, item, altTitles);
+                lookupKey(
+                        primaryLookupTitle,
+                        cleanYear,
+                        likelyTvSeries,
+                        siteKey,
+                        item,
+                        candidateTitles);
         if (Thread.currentThread().isInterrupted()) return "";
         if (isNegativeCached(flightKey))
-            return previousSelection(ctx, siteKey, item, cleanTitle, cleanYear);
+            return previousSelection(ctx, siteKey, item, primaryLookupTitle, cleanYear);
         try {
             String resolved =
                     LOGO_IN_FLIGHT.get(
@@ -1288,18 +1336,20 @@ final class TvClearLogoResolver {
                                             ctx.getApplicationContext(),
                                             item,
                                             cleanTitle,
+                                            primaryLookupTitle,
+                                            candidateTitles,
                                             cleanYear,
                                             likelyTvSeries,
                                             cacheKey,
+                                            rawCacheKey,
                                             flightKey,
-                                            siteKey,
-                                            altTitles));
+                                            siteKey));
             if (resolved != null && !resolved.isEmpty()) return resolved;
         } catch (Exception ignored) {
         }
         return Thread.currentThread().isInterrupted()
                 ? ""
-                : previousSelection(ctx, siteKey, item, cleanTitle, cleanYear);
+                : previousSelection(ctx, siteKey, item, primaryLookupTitle, cleanYear);
     }
 
     private static String previousSelection(
@@ -1338,7 +1388,8 @@ final class TvClearLogoResolver {
             String rawCleanYear,
             boolean likelyTvSeries,
             List<String> altTitles) {
-        if (a == null || item == null || rawCleanTitle == null || rawCleanTitle.trim().isEmpty()) return;
+        if (a == null || item == null || rawCleanTitle == null || rawCleanTitle.trim().isEmpty())
+            return;
         if (item.poster != null && item.poster.contains("fixture.test")) return;
         final String cleanTitle = ImmersivePoster.normalizeTitleForBackdrop(rawCleanTitle);
         if (cleanTitle.isEmpty()) return;
@@ -1384,71 +1435,137 @@ final class TvClearLogoResolver {
     private static String resolveClearLogoUncached(
             Context ctx,
             Cms.Video item,
-            String cleanTitle,
+            String rawCleanTitle,
+            String primaryTitle,
+            List<String> candidateTitles,
             String cleanYear,
             boolean likelyTvSeries,
             String cacheKey,
+            String rawCacheKey,
             String flightKey,
-            String siteKey,
-            List<String> altTitles) {
-        String recheck = peekCachedLogoUrl(ctx, cleanTitle, cleanYear);
-        if (!recheck.isEmpty()) return recheck;
+            String siteKey) {
+        for (String cand : candidateTitles) {
+            String recheck = peekCachedLogoUrl(ctx, cand, cleanYear);
+            if (!recheck.isEmpty()) return recheck;
+        }
         if (isNegativeCached(flightKey)) return "";
         if (Thread.currentThread().isInterrupted()) return "";
         final boolean tmdbConfigured = TvTmdbArtworkClient.hasValidApiKey(ctx);
         String localizedWebTitle = null;
+        List<String> secondaryTitles =
+                candidateTitles.size() > 1
+                        ? candidateTitles.subList(1, candidateTitles.size())
+                        : java.util.Collections.emptyList();
 
         // Tier 2 (Optional when TMDB Key configured): TMDB official images.logos
         if (tmdbConfigured) {
             TvTmdbArtworkClient.ArtworkResult tmdb =
                     TvTmdbArtworkClient.resolveArtwork(
-                            ctx, cleanTitle, cleanYear, likelyTvSeries, altTitles);
+                            ctx, primaryTitle, cleanYear, likelyTvSeries, secondaryTitles);
             if (tmdb != null) localizedWebTitle = tmdb.localizedWebLogoTitle;
             if (tmdb != null && tmdb.hasLogo()) {
                 Bitmap selected = loadSelectedLogo(ctx, tmdb.logoUrl);
                 if (selected != null) {
-                    return rememberSelection(
-                            ctx,
-                            siteKey,
-                            item,
-                            cleanTitle,
-                            cleanYear,
-                            cacheKey,
-                            tmdb.logoUrl,
-                            selected,
-                            true);
+                    String uri =
+                            rememberSelection(
+                                    ctx,
+                                    siteKey,
+                                    item,
+                                    primaryTitle,
+                                    cleanYear,
+                                    cacheKey,
+                                    tmdb.logoUrl,
+                                    selected,
+                                    true);
+                    aliasRamCacheForRawTitle(rawCleanTitle, rawCacheKey, cacheKey, uri);
+                    return uri;
                 }
             }
         }
 
-        // Public TMDB galleries carry the territory on the logo itself. Try the exact work before
-        // relying on image-search captions. A null result means the gallery can be retried.
-        String galleryUrl = findPreferredGalleryLogo(cleanTitle, cleanYear, likelyTvSeries);
+        // Public TMDB galleries carry the territory on the logo itself. Allow movie->tv fallback
+        // ONLY when metadata is ambiguous (no single-episode line count) so a movie like
+        // "哈利波特" / "哈利波特与魔法石" does not silently hijack a TV reboot logo.
+        String galleryUrl = "";
+        String galleryMatchedTitle = primaryTitle;
+        boolean clearlySingleEpisodeFilm = false;
+        if (item != null && item.lines != null && !item.lines.isEmpty()) {
+            int maxEps = 0;
+            for (Cms.Line ln : item.lines) {
+                if (ln != null && ln.episodes != null) {
+                    maxEps = Math.max(maxEps, ln.episodes.size());
+                }
+            }
+            if (maxEps == 1) clearlySingleEpisodeFilm = true;
+        }
+        boolean allowCrossMediaFallback =
+                !likelyTvSeries
+                        && !clearlySingleEpisodeFilm
+                        && (siteKey != null
+                                && (siteKey.startsWith("pansou:")
+                                        || siteKey.startsWith("panapi:")
+                                        || siteKey.toLowerCase(Locale.ROOT).contains("pan")));
+        int galleryLimit = Math.min(3, candidateTitles.size());
+        for (int ci = 0; ci < galleryLimit; ci++) {
+            if (Thread.currentThread().isInterrupted()) return "";
+            String cand = candidateTitles.get(ci);
+            String hit = findPreferredGalleryLogo(cand, cleanYear, likelyTvSeries);
+            if (hit == null) {
+                galleryUrl = null;
+                break;
+            }
+            if (!hit.isEmpty()) {
+                galleryUrl = hit;
+                galleryMatchedTitle = cand;
+                break;
+            }
+            if (allowCrossMediaFallback && ci == 0) {
+                String altTypeHit = findPreferredGalleryLogo(cand, cleanYear, true);
+                if (altTypeHit != null && !altTypeHit.isEmpty()) {
+                    galleryUrl = altTypeHit;
+                    galleryMatchedTitle = cand;
+                    break;
+                }
+            }
+        }
         if (galleryUrl != null && !galleryUrl.isEmpty()) {
             Bitmap logo = loadSelectedLogo(ctx, galleryUrl);
             if (logo != null) {
-                return rememberSelection(
-                        ctx,
-                        siteKey,
-                        item,
-                        cleanTitle,
-                        cleanYear,
-                        cacheKey,
-                        galleryUrl,
-                        logo,
-                        tmdbConfigured);
+                String matchedCacheKey = logoCacheKey(galleryMatchedTitle, cleanYear);
+                String uri =
+                        rememberSelection(
+                                ctx,
+                                siteKey,
+                                item,
+                                galleryMatchedTitle,
+                                cleanYear,
+                                matchedCacheKey,
+                                galleryUrl,
+                                logo,
+                                tmdbConfigured);
+                aliasRamCacheForRawTitle(rawCleanTitle, rawCacheKey, matchedCacheKey, uri);
+                return uri;
             }
             // The official CDN can be temporarily unavailable. Permit another resolver pass.
         }
         if (Thread.currentThread().isInterrupted()) return "";
 
-        String queryBase = cleanTitle.trim();
+        String queryBase = primaryTitle.trim();
+        if (!TvTmdbArtworkClient.containsCjk(TvTmdbArtworkClient.stripSeasonQualifier(queryBase))) {
+            for (String cand : candidateTitles) {
+                if (TvTmdbArtworkClient.containsCjk(
+                        TvTmdbArtworkClient.stripSeasonQualifier(cand))) {
+                    queryBase = cand.trim();
+                    break;
+                }
+            }
+        }
         boolean allowEnglish = false;
         if (!TvTmdbArtworkClient.containsCjk(TvTmdbArtworkClient.stripSeasonQualifier(queryBase))) {
             if (localizedWebTitle == null) {
                 localizedWebTitle =
                         ImmersivePoster.localizedTitleForWebLogo(
-                                item, cleanTitle, cleanYear, likelyTvSeries);
+                                item, queryBase, cleanYear, likelyTvSeries);
             }
             if (!localizedWebTitle.isEmpty()) {
                 queryBase = localizedWebTitle;
@@ -1521,16 +1638,20 @@ final class TvClearLogoResolver {
                     LOGO_BITMAP_CACHE.put(winner.url, winner.bitmap);
                     return winner.url;
                 }
-                return rememberSelection(
-                        ctx,
-                        siteKey,
-                        item,
-                        cleanTitle,
-                        cleanYear,
-                        cacheKey,
-                        winner.url,
-                        winner.bitmap,
-                        false);
+                String matchedCacheKey = logoCacheKey(queryBase, cleanYear);
+                String uri =
+                        rememberSelection(
+                                ctx,
+                                siteKey,
+                                item,
+                                queryBase,
+                                cleanYear,
+                                matchedCacheKey,
+                                winner.url,
+                                winner.bitmap,
+                                false);
+                aliasRamCacheForRawTitle(rawCleanTitle, rawCacheKey, matchedCacheKey, uri);
+                return uri;
             }
         }
 
@@ -1542,6 +1663,19 @@ final class TvClearLogoResolver {
             recordNegative(flightKey);
         }
         return "";
+    }
+
+    private static void aliasRamCacheForRawTitle(
+            String rawCleanTitle, String rawCacheKey, String matchedCacheKey, String uri) {
+        if (uri == null
+                || uri.isEmpty()
+                || rawCacheKey == null
+                || rawCacheKey.equals(matchedCacheKey)) {
+            return;
+        }
+        if (!TvTitleNormalizer.isGenericPanPlaceholderTitle(rawCleanTitle)) {
+            LOGO_URI_CACHE.put(rawCacheKey, uri);
+        }
     }
 
     private static final class CandidateLogoResult {
@@ -1649,9 +1783,10 @@ final class TvClearLogoResolver {
         TvPublicLogoGallery.Candidate candidate =
                 TvPublicLogoGallery.findCandidate(title, year, series);
         if (candidate == null) return null;
-        if (candidate.url.isEmpty() || candidate.simplified) return candidate.url;
-        String simplified = probeSimplifiedLogo(title);
-        return simplified.isEmpty() ? candidate.url : simplified;
+        // Trust verified official TMDB public gallery logos directly instead of letting noisy Bing
+        // image searches overwrite an exact work-bound logo with a wrong installment/franchise
+        // logo.
+        return candidate.url;
     }
 
     static String probeSimplifiedLogo(String title) {

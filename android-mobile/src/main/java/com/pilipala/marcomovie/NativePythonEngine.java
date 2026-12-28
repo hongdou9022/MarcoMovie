@@ -95,8 +95,7 @@ public final class NativePythonEngine implements SourceEngine {
             if (clean.endsWith(".py")) return true;
         }
         if (s.api != null && s.api.startsWith("py_") && s.ext instanceof String) {
-            String extClean =
-                    ((String) s.ext).trim().split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+            String extClean = ((String) s.ext).trim().split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
             if (extClean.endsWith(".py")) return true;
         }
         return false;
@@ -208,39 +207,12 @@ public final class NativePythonEngine implements SourceEngine {
         if (runtimeReady) return;
         synchronized (INIT_LOCK) {
             if (runtimeReady) return;
-            File root = new File(app.getFilesDir(), "python311");
-            File versionFile = new File(root, ".version");
-            String expectedVersion = readAssetText(app, "python-native/runtime-version.txt").trim();
-            String abi = chooseDynloadAbi(app);
-            String expectedStamp = cacheStamp(expectedVersion, abi);
-            String currentStamp = versionFile.isFile() ? readFileText(versionFile).trim() : "";
-
+            File root = extractRuntimeFilesLocked(app, false);
             File stdlibZip = new File(root, "stdlib-pyc.zip");
             File siteDir = new File(root, "site-packages");
             File dynloadDir = new File(root, "lib-dynload");
             File runnerDir = new File(root, "runner");
-            File runnerPy = new File(runnerDir, "android_runner.py");
             File cacert = new File(siteDir, "certifi/cacert.pem");
-
-            if (needsRuntimeExtract(
-                    currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir)) {
-                makeWritableRecursive(root);
-                deleteRecursive(root);
-                root.mkdirs();
-                copyAssetToFile(app, "python-native/stdlib-pyc.zip", stdlibZip);
-                extractAssetZip(app, "python-native/site-packages.zip", siteDir);
-                extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
-                copyAssetToFile(app, "python-native/android_runner.py", runnerPy);
-                copyAssetToFile(
-                        app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
-                File baseInit = new File(runnerDir, "base/__init__.py");
-                if (!baseInit.exists()) {
-                    baseInit.getParentFile().mkdirs();
-                    writeBytes(baseInit, new byte[0]);
-                }
-                writeBytes(versionFile, expectedStamp.getBytes(StandardCharsets.UTF_8));
-            }
-            hardenDynloadPermissions(dynloadDir);
 
             byte[] initResultBytes =
                     nativeInit(
@@ -256,6 +228,122 @@ public final class NativePythonEngine implements SourceEngine {
             }
             runtimeReady = true;
         }
+    }
+
+    private static File extractRuntimeFilesLocked(Application app, boolean forceReextract)
+            throws IOException {
+        File root = new File(app.getFilesDir(), "python311");
+        File versionFile = new File(root, ".version");
+        String expectedVersion = readAssetText(app, "python-native/runtime-version.txt").trim();
+        String abi = chooseDynloadAbi(app);
+        String expectedStamp = cacheStamp(expectedVersion, abi);
+        String currentStamp = versionFile.isFile() ? readFileText(versionFile).trim() : "";
+
+        File stdlibZip = new File(root, "stdlib-pyc.zip");
+        File siteDir = new File(root, "site-packages");
+        File dynloadDir = new File(root, "lib-dynload");
+        File runnerDir = new File(root, "runner");
+        File runnerPy = new File(runnerDir, "android_runner.py");
+        File cacert = new File(siteDir, "certifi/cacert.pem");
+
+        if (forceReextract
+                || needsRuntimeExtract(
+                        currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir)) {
+            makeWritableRecursive(root);
+            deleteRecursive(root);
+            root.mkdirs();
+            copyAssetToFile(app, "python-native/stdlib-pyc.zip", stdlibZip);
+            extractAssetZip(app, "python-native/site-packages.zip", siteDir);
+            extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
+            copyAssetToFile(app, "python-native/android_runner.py", runnerPy);
+            copyAssetToFile(
+                    app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
+            File baseInit = new File(runnerDir, "base/__init__.py");
+            if (!baseInit.exists()) {
+                baseInit.getParentFile().mkdirs();
+                writeBytes(baseInit, new byte[0]);
+            }
+            writeBytes(versionFile, expectedStamp.getBytes(StandardCharsets.UTF_8));
+        }
+        hardenDynloadPermissions(dynloadDir);
+        return root;
+    }
+
+    static boolean isRuntimeExtracted(android.content.Context ctx) {
+        if (ctx == null || ctx.getFilesDir() == null) return false;
+        File root = new File(ctx.getFilesDir(), "python311");
+        File versionFile = new File(root, ".version");
+        File stdlibZip = new File(root, "stdlib-pyc.zip");
+        File siteDir = new File(root, "site-packages");
+        File dynloadDir = new File(root, "lib-dynload");
+        File runnerPy = new File(root, "runner/android_runner.py");
+        File cacert = new File(siteDir, "certifi/cacert.pem");
+        if (!versionFile.isFile()) return false;
+        try {
+            String expectedVersion = readAssetText(ctx, "python-native/runtime-version.txt").trim();
+            String abi = chooseDynloadAbi(ctx);
+            String expectedStamp = cacheStamp(expectedVersion, abi);
+            String currentStamp = readFileText(versionFile).trim();
+            return !needsRuntimeExtract(
+                    currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir);
+        } catch (Throwable ignored) {
+            return stdlibZip.isFile()
+                    && cacert.isFile()
+                    && runnerPy.isFile()
+                    && hasDynloadExtensions(dynloadDir);
+        }
+    }
+
+    static boolean isInterpreterLoadedInMemory() {
+        return runtimeReady;
+    }
+
+    static long runtimeDiskBytes(android.content.Context ctx) {
+        if (ctx == null) return 0L;
+        long total = 0L;
+        if (ctx.getFilesDir() != null) {
+            total += computeDiskBytes(new File(ctx.getFilesDir(), "python311"));
+        }
+        if (ctx.getCacheDir() != null) {
+            total += computeDiskBytes(new File(ctx.getCacheDir(), "python-spiders"));
+        }
+        return total;
+    }
+
+    static void installOrRepairRuntimeFiles(Application app, boolean forceReextract)
+            throws IOException {
+        if (app == null) throw new IOException("Application 不可用");
+        synchronized (INIT_LOCK) {
+            extractRuntimeFilesLocked(app, forceReextract && !runtimeReady);
+        }
+    }
+
+    static long clearExtractedRuntimeFiles(android.content.Context ctx) {
+        if (ctx == null) return 0L;
+        synchronized (INIT_LOCK) {
+            long before = runtimeDiskBytes(ctx);
+            if (ctx.getCacheDir() != null) {
+                deleteRecursive(new File(ctx.getCacheDir(), "python-spiders"));
+            }
+            if (!runtimeReady && ctx.getFilesDir() != null) {
+                File root = new File(ctx.getFilesDir(), "python311");
+                makeWritableRecursive(root);
+                deleteRecursive(root);
+            }
+            long after = runtimeDiskBytes(ctx);
+            return Math.max(0L, before - after);
+        }
+    }
+
+    private static long computeDiskBytes(File file) {
+        if (file == null || !file.exists()) return 0L;
+        if (file.isFile()) return Math.max(0L, file.length());
+        long sum = 0L;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File c : children) sum += computeDiskBytes(c);
+        }
+        return sum;
     }
 
     static String selectDynloadAbi(
@@ -280,7 +368,7 @@ public final class NativePythonEngine implements SourceEngine {
         return process64Bit ? "arm64-v8a" : "armeabi-v7a";
     }
 
-    private static String chooseDynloadAbi(Application app) {
+    private static String chooseDynloadAbi(android.content.Context app) {
         return selectDynloadAbi(
                 Build.SUPPORTED_ABIS,
                 CspEngine.isCurrentProcess64Bit(),
@@ -288,7 +376,7 @@ public final class NativePythonEngine implements SourceEngine {
                 assetExists(app, "python-native/lib-dynload-armeabi-v7a.zip"));
     }
 
-    private static boolean assetExists(Application app, String path) {
+    private static boolean assetExists(android.content.Context app, String path) {
         try (InputStream ignored = app.getAssets().open(path)) {
             return true;
         } catch (IOException missing) {
@@ -539,7 +627,8 @@ public final class NativePythonEngine implements SourceEngine {
         }
     }
 
-    private static String readAssetText(Application app, String assetPath) throws IOException {
+    private static String readAssetText(android.content.Context app, String assetPath)
+            throws IOException {
         try (InputStream in = app.getAssets().open(assetPath)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(256);
             byte[] buf = new byte[1024];

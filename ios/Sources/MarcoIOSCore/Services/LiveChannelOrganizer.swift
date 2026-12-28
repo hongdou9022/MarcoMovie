@@ -331,13 +331,19 @@ public enum LiveChannelOrganizer {
             return suffix.isEmpty ? "cgtn" : "cgtn\(suffix)"
         }
         let normalizedSat = cleaned.replacingOccurrences(of: "衛視", with: "卫视")
+        let fullCleanedKey = replaceAll(sepStripRe, in: normalizedSat.lowercased(), with: "")
+        if let preMapped = MarcoModuleManager.shared.resolveLiveChannelAlias(for: fullCleanedKey) {
+            return preMapped
+        }
         if let satRange = normalizedSat.range(of: "卫视") {
             let prefix = replaceAll(sepStripRe, in: String(normalizedSat[..<satRange.lowerBound]), with: "")
             if !prefix.isEmpty {
-                return "\(prefix.lowercased())卫视"
+                let satKey = "\(prefix.lowercased())卫视"
+                return MarcoModuleManager.shared.resolveLiveChannelAlias(for: satKey) ?? satKey
             }
         }
-        return replaceAll(sepStripRe, in: cleaned.lowercased(), with: "")
+        let baseKey = replaceAll(sepStripRe, in: cleaned.lowercased(), with: "")
+        return MarcoModuleManager.shared.resolveLiveChannelAlias(for: baseKey) ?? baseKey
     }
 
     // MARK: - Channel Classification & Organization

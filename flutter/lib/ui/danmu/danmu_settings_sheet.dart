@@ -27,6 +27,7 @@ class DanmuSettingsSheet extends StatefulWidget {
     int? episodeNumber,
   )? onSearchCandidates;
   final ValueChanged<DanmuCandidate>? onSelectCandidate;
+  final List<DanmuCandidate> initialCandidates;
   final String initialSearchKeyword;
   final int? initialEpisodeNumber;
   final VoidCallback? onOpenAiMatch;
@@ -41,12 +42,16 @@ class DanmuSettingsSheet extends StatefulWidget {
     this.onEpisodeOffsetChanged,
     this.onSearchCandidates,
     this.onSelectCandidate,
+    this.initialCandidates = const [],
     this.initialSearchKeyword = '',
     this.initialEpisodeNumber,
     this.onOpenAiMatch,
   });
 
   static Color resolveSurfaceColor(BuildContext context) {
+    if (isWindowsDesktopUi) {
+      return const Color(0xFF1A1B1F);
+    }
     final reduce = GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
         MediaQuery.highContrastOf(context);
@@ -65,6 +70,7 @@ class DanmuSettingsSheet extends StatefulWidget {
       int? episodeNumber,
     )? onSearchCandidates,
     ValueChanged<DanmuCandidate>? onSelectCandidate,
+    List<DanmuCandidate> initialCandidates = const [],
     String initialSearchKeyword = '',
     int? initialEpisodeNumber,
     VoidCallback? onOpenAiMatch,
@@ -82,6 +88,7 @@ class DanmuSettingsSheet extends StatefulWidget {
         onEpisodeOffsetChanged: onEpisodeOffsetChanged,
         onSearchCandidates: onSearchCandidates,
         onSelectCandidate: onSelectCandidate,
+        initialCandidates: initialCandidates,
         initialSearchKeyword: initialSearchKeyword,
         initialEpisodeNumber: initialEpisodeNumber,
         onOpenAiMatch: onOpenAiMatch,
@@ -460,13 +467,12 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
   Future<void> _openManualMatchDialog() async {
     final searcher = widget.onSearchCandidates;
     if (searcher == null) return;
-    final kwCtrl = TextEditingController(text: widget.initialSearchKeyword);
-    final epCtrl = TextEditingController(
-      text: widget.initialEpisodeNumber != null && widget.initialEpisodeNumber! > 0
-          ? '${widget.initialEpisodeNumber}'
-          : '',
-    );
-    List<DanmuCandidate> results = const [];
+    var keyword = widget.initialSearchKeyword;
+    var episode = (widget.initialEpisodeNumber ?? 0) > 0
+        ? '${widget.initialEpisodeNumber}'
+        : '';
+    List<DanmuCandidate> results = widget.initialCandidates;
+    var revision = 0;
     bool loading = false;
     String? errorMsg;
 
@@ -475,26 +481,28 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
           Future<void> runSearch() async {
-            final kw = kwCtrl.text.trim();
+            if (loading) return;
+            final request = ++revision;
+            final kw = keyword.trim();
             if (kw.isEmpty) return;
-            final epNum = int.tryParse(epCtrl.text.trim());
+            final epNum = int.tryParse(episode.trim());
             setDlgState(() {
               loading = true;
               errorMsg = null;
             });
             try {
               final list = await searcher(kw, epNum);
-              if (!ctx.mounted) return;
+              if (!ctx.mounted || request != revision) return;
               setDlgState(() {
                 results = list;
                 loading = false;
                 if (list.isEmpty) errorMsg = '未找到匹配的弹幕剧集，可尝试调整片名或集数';
               });
-            } catch (e) {
-              if (!ctx.mounted) return;
+            } catch (_) {
+              if (!ctx.mounted || request != revision) return;
               setDlgState(() {
                 loading = false;
-                errorMsg = '搜索失败：$e';
+                errorMsg = '搜索失败，请检查弹幕服务地址与网络';
               });
             }
           }
@@ -505,8 +513,9 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
               '手动匹配弹幕',
               style: TextStyle(color: Colors.white, fontSize: 16),
             ),
+            scrollable: true,
             content: SizedBox(
-              width: 440,
+              width: 460,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -514,22 +523,24 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                     children: [
                       Expanded(
                         flex: 3,
-                        child: TextField(
-                          controller: kwCtrl,
+                        child: TextFormField(
+                          initialValue: keyword,
+                          onChanged: (value) => keyword = value,
                           style: const TextStyle(color: Colors.white),
                           decoration: const InputDecoration(
                             labelText: '剧名 / 番剧名',
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
-                          onSubmitted: (_) => runSearch(),
+                          onFieldSubmitted: (_) => runSearch(),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         flex: 1,
-                        child: TextField(
-                          controller: epCtrl,
+                        child: TextFormField(
+                          initialValue: episode,
+                          onChanged: (value) => episode = value,
                           keyboardType: TextInputType.number,
                           style: const TextStyle(color: Colors.white),
                           decoration: const InputDecoration(
@@ -537,7 +548,7 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
-                          onSubmitted: (_) => runSearch(),
+                          onFieldSubmitted: (_) => runSearch(),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -562,10 +573,10 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                       ),
                     )
                   else if (results.isNotEmpty)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 280),
+                    SizedBox(
+                      width: 460,
+                      height: (results.length * 72.0).clamp(72.0, 280.0),
                       child: ListView.separated(
-                        shrinkWrap: true,
                         itemCount: results.length,
                         separatorBuilder: (_, __) =>
                             const Divider(height: 1, color: Colors.white12),
@@ -586,9 +597,13 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                               ),
                             ),
                             subtitle: Text(
-                              cand.episodeTitle.isNotEmpty
-                                  ? cand.episodeTitle
-                                  : 'ID ${cand.animeId}',
+                              [
+                                cand.episodeTitle.isNotEmpty
+                                    ? cand.episodeTitle
+                                    : 'ID ${cand.animeId}',
+                                if (cand.sourceOrigin.isNotEmpty)
+                                  Uri.tryParse(cand.sourceOrigin)?.host ?? '',
+                              ].join(' · '),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -605,6 +620,9 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                               ),
                             ),
                             onTap: () {
+                              if (!_settings.enabled) {
+                                _update(_settings.copyWith(enabled: true));
+                              }
                               widget.onSelectCandidate?.call(cand);
                               if (mounted) {
                                 setState(() {
@@ -631,8 +649,7 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
         },
       ),
     );
-    kwCtrl.dispose();
-    epCtrl.dispose();
+    revision++;
   }
 
   @override
@@ -674,6 +691,21 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
               ),
             ],
           ),
+          _sectionTitle('滚动速度'),
+          Wrap(
+            spacing: 8,
+            children: DanmuSettings.speedOptions.map((opt) {
+              final selected = (_settings.speedMultiplier - opt).abs() < 0.01;
+              return ChoiceChip(
+                key: ValueKey('danmu-speed-$opt'),
+                label: Text('${opt}×'),
+                selected: selected,
+                onSelected: (_) =>
+                    _update(_settings.copyWith(speedMultiplier: opt)),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
           if (_matchSummary.isNotEmpty ||
               widget.onEpisodeOffsetChanged != null ||
               widget.onSearchCandidates != null) ...[
@@ -788,20 +820,6 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
             onChangeEnd: (v) =>
                 _update(_settings.copyWith(fontSize: v), persist: true),
           ),
-          _sectionTitle('滚动速度'),
-          Wrap(
-            spacing: 8,
-            children: DanmuSettings.speedOptions.map((opt) {
-              final selected = (_settings.speedMultiplier - opt).abs() < 0.01;
-              return ChoiceChip(
-                label: Text('${opt}x'),
-                selected: selected,
-                onSelected: (_) =>
-                    _update(_settings.copyWith(speedMultiplier: opt)),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 12),
           _sectionTitle(
             '时间轴偏移：${_settings.timeOffsetMs >= 0 ? '+' : ''}${(_settings.timeOffsetMs / 1000).toStringAsFixed(1)}s',
           ),

@@ -10,6 +10,7 @@ import java.util.Map;
 /** Decode the leading sync frame of a bounded MPEG-TS segment, without starting playback. */
 final class TvHlsFramePreview {
     private static final int MAX_PREFIX = 768 * 1024;
+    private static final int PLAYBACK_FAST_PREFIX = 512 * 1024;
     private static final int PLAYBACK_MAX_PREFIX = 1536 * 1024;
     private static final int MAX_INIT_MAP_BYTES = 192 * 1024;
     private final URI uri;
@@ -28,6 +29,8 @@ final class TvHlsFramePreview {
         this.uri = uri;
         this.userAgent = userAgent;
         this.playbackMode = playbackMode;
+        // Never allocate hardware MediaMetadataRetriever while main TV video playback is active.
+        this.preferSoftwareDecoder = playbackMode;
     }
 
     static TvHlsFramePreview from(String url, Map<String, String> headers) {
@@ -93,18 +96,51 @@ final class TvHlsFramePreview {
         TvPreviewHlsIndex.Segment part = index.at(ms);
         if (part == null) return null;
         long started = android.os.SystemClock.uptimeMillis();
-        int maxBytes = playbackMode ? PLAYBACK_MAX_PREFIX : MAX_PREFIX;
-        byte[] rawBytes =
-                part.byteRangeLength > 0L
-                        ? TvSeekStoryboard.download(
-                                part.uri,
-                                maxBytes,
-                                budget,
-                                true,
-                                part.byteRangeOffset,
-                                part.byteRangeLength)
-                        : TvSeekStoryboard.download(part.uri, maxBytes, budget, true);
+        int initialBytes =
+                playbackMode
+                        ? (part.byteRangeLength > 0L ? PLAYBACK_MAX_PREFIX : PLAYBACK_FAST_PREFIX)
+                        : MAX_PREFIX;
+        byte[] rawBytes = downloadSegmentPrefix(part, initialBytes, budget);
         if (budget.cancelled()) throw new IOException("Preview cancelled");
+        Bitmap decoded = decodeSegmentPayload(part, rawBytes, budget, perf, started);
+        if (decoded != null) return decoded;
+        // 4K HEVC/high-bitrate HLS segments may need >512 KiB to contain the first complete
+        // keyframe. Retry once with the expanded 1.5 MiB prefix when the initial read was capped.
+        if (playbackMode
+                && part.byteRangeLength <= 0L
+                && rawBytes.length >= PLAYBACK_FAST_PREFIX
+                && !budget.cancelled()) {
+            byte[] expandedBytes = downloadSegmentPrefix(part, PLAYBACK_MAX_PREFIX, budget);
+            if (!budget.cancelled() && expandedBytes.length > rawBytes.length) {
+                Bitmap expandedFrame =
+                        decodeSegmentPayload(part, expandedBytes, budget, perf, started);
+                if (expandedFrame != null) return expandedFrame;
+            }
+        }
+        throw new IOException("Preview decoder frame");
+    }
+
+    private byte[] downloadSegmentPrefix(
+            TvPreviewHlsIndex.Segment part, int maxBytes, TvPreviewRangeFile.Budget budget)
+            throws IOException {
+        return part.byteRangeLength > 0L
+                ? TvSeekStoryboard.download(
+                        part.uri,
+                        maxBytes,
+                        budget,
+                        true,
+                        part.byteRangeOffset,
+                        part.byteRangeLength)
+                : TvSeekStoryboard.download(part.uri, maxBytes, budget, true);
+    }
+
+    private Bitmap decodeSegmentPayload(
+            TvPreviewHlsIndex.Segment part,
+            byte[] rawBytes,
+            TvPreviewRangeFile.Budget budget,
+            TvSeekPerf perf,
+            long started)
+            throws IOException {
         final byte[] decrypted = decryptIfNeeded(part, rawBytes, budget);
         final byte[] mediaBytes;
         final int offset;
@@ -128,6 +164,23 @@ final class TvHlsFramePreview {
         }
         if (perf != null)
             perf.report(TvSeekPerf.Event.SEGMENT, "ts_ready", part.start, part.end, started, 0, 0);
+        if (budget.cancelled()) throw new IOException("Preview cancelled");
+        // Primary: pure-CPU FFmpeg 7.1 single-keyframe memory decoder (handles 4K/10-bit HEVC,
+        // H.264, open-GOP CRA, MPEG-TS non-zero PTS, and fMP4 with zero VPU contention).
+        if (TvFfmpegFrameExtractor.isAvailable()) {
+            Bitmap ffFrame =
+                    TvFfmpegFrameExtractor.decodeMemory(
+                            mediaBytes,
+                            offset,
+                            size,
+                            TvFfmpegFrameExtractor.DEFAULT_MAX_W,
+                            TvFfmpegFrameExtractor.DEFAULT_MAX_H,
+                            budget::cancelled);
+            if (ffFrame != null) {
+                preferSoftwareDecoder = true;
+                return ffFrame;
+            }
+        }
         MediaDataSource source =
                 new MediaDataSource() {
                     @Override
@@ -171,7 +224,7 @@ final class TvHlsFramePreview {
                 preferSoftwareDecoder = true;
                 return swFrame;
             }
-            throw new IOException("Preview decoder frame");
+            return null;
         } finally {
             source.close();
         }

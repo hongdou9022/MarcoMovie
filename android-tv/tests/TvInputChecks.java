@@ -253,17 +253,24 @@ public final class TvInputChecks {
         check(live.step(1) == 0, "next wraps to first");
         check(live.queueStep(1) && live.queueStep(1), "rapid channel steps accumulate");
         check(live.index == 11, "queued steps do not change the currently playing channel");
-        check(live.peekQueuedTarget() == 1 && live.peekQueuedTarget() == 1,
+        check(
+                live.peekQueuedTarget() == 1 && live.peekQueuedTarget() == 1,
                 "banner can read the pending target without taking it");
-        check(live.takeQueuedStep() == 1 && live.takeQueuedStep() == -1,
+        check(
+                live.takeQueuedStep() == 1 && live.takeQueuedStep() == -1,
                 "only the last channel in a burst is handed to the player once");
-        check(live.peekQueuedTarget() == -1, "no preview remains after the player takes the target");
-        check(live.queueStep(-1) && live.queueStep(1) && live.takeQueuedStep() == 11,
+        check(
+                live.peekQueuedTarget() == -1,
+                "no preview remains after the player takes the target");
+        check(
+                live.queueStep(-1) && live.queueStep(1) && live.takeQueuedStep() == 11,
                 "reversing direction during a burst returns to the current channel");
         live.queueStep(1);
         Collections.swap(live.channels, 0, 3);
         check(live.peekQueuedTarget() == 3, "banner follows the same target across reordering");
-        check(live.takeQueuedStep() == 3, "queued target retains channel identity across reordering");
+        check(
+                live.takeQueuedStep() == 3,
+                "queued target retains channel identity across reordering");
         Collections.swap(live.channels, 0, 3);
 
         live.digit(1);
@@ -286,17 +293,22 @@ public final class TvInputChecks {
     }
 
     private static void testLiveOrderMoves() {
-        java.util.List<String> order = new java.util.ArrayList<>(java.util.Arrays.asList("a", "b", "c", "d"));
+        java.util.List<String> order =
+                new java.util.ArrayList<>(java.util.Arrays.asList("a", "b", "c", "d"));
         int position = LiveOrderPolicy.moveAdjacent(order, 2, -1);
         position = LiveOrderPolicy.moveAdjacent(order, position, -1);
-        check(position == 0 && order.equals(java.util.Arrays.asList("c", "a", "b", "d")),
+        check(
+                position == 0 && order.equals(java.util.Arrays.asList("c", "a", "b", "d")),
                 "two repeat events move one selected channel without rebuilding the order");
-        check(LiveOrderPolicy.moveAdjacent(order, position, -1) == -1 && "c".equals(order.get(0)),
+        check(
+                LiveOrderPolicy.moveAdjacent(order, position, -1) == -1 && "c".equals(order.get(0)),
                 "repeated moves stop cleanly at the boundary");
         long favorite = LiveOrderPolicy.groupId("收藏");
         long news = LiveOrderPolicy.groupId("新闻");
-        check(favorite != news && news != LiveOrderPolicy.MANAGE_ID
-                && news == LiveOrderPolicy.groupId(new String("新闻")),
+        check(
+                favorite != news
+                        && news != LiveOrderPolicy.MANAGE_ID
+                        && news == LiveOrderPolicy.groupId(new String("新闻")),
                 "group ids survive replacement and the manage row has its own id");
     }
 
@@ -307,45 +319,64 @@ public final class TvInputChecks {
         drawer.append(2, 120);
         check(drawer.index(120) == 1 && osd.index(120) == 0, "drawer and OSD do not share digits");
         osd.clear();
-        check(osd.index(120) == -1 && drawer.index(120) == 1, "clearing OSD leaves drawer digits alone");
-        check(TvLiveInputPolicy.acceptsNumber(true, true, false, false), "active playback can tune a number");
-        check(!TvLiveInputPolicy.acceptsNumber(true, true, true, false)
-                && !TvLiveInputPolicy.acceptsNumber(true, true, false, true)
-                && !TvLiveInputPolicy.acceptsNumber(false, true, false, false),
+        check(
+                osd.index(120) == -1 && drawer.index(120) == 1,
+                "clearing OSD leaves drawer digits alone");
+        check(
+                TvLiveInputPolicy.acceptsNumber(true, true, false, false),
+                "active playback can tune a number");
+        check(
+                !TvLiveInputPolicy.acceptsNumber(true, true, true, false)
+                        && !TvLiveInputPolicy.acceptsNumber(true, true, false, true)
+                        && !TvLiveInputPolicy.acceptsNumber(false, true, false, false),
                 "late number commit cannot tune through a modal, drawer or changed session");
-        check(!TvLiveInputPolicy.modalOwnsPress(1050, 500)
-                && TvLiveInputPolicy.modalOwnsPress(1050, 1100),
+        check(
+                !TvLiveInputPolicy.modalOwnsPress(1050, 500)
+                        && TvLiveInputPolicy.modalOwnsPress(1050, 1100),
                 "releasing the opening press stays in the panel but a fresh press can dismiss");
 
         TvLiveInputPolicy.Step step = new TvLiveInputPolicy.Step();
-        check(step.press(20, false, 1000) == 1500, "a press schedules fallback even without an up event");
-        check(step.press(20, true, 1119) == 0 && step.press(20, true, 1120) == 1500,
+        check(
+                step.press(20, false, 1000) == 1500,
+                "a press schedules fallback even without an up event");
+        check(
+                step.press(20, true, 1119) == 0 && step.press(20, true, 1120) == 1500,
                 "filtered repeats preserve the fallback and accepted repeats renew it");
-        check(!step.release(19) && step.release(20) && TvLiveInputPolicy.STEP_SETTLE_MS == 400,
+        check(
+                !step.release(19) && step.release(20) && TvLiveInputPolicy.STEP_SETTLE_MS == 400,
                 "matching release replaces the fallback with regular settling");
         step.press(20, false, 3000);
         step.reset();
-        check(!step.release(20) && step.press(20, true, 4600) == 0, "timeout ignores a late repeat or release");
-        check(TvLiveInputPolicy.hidesBannerOnBack(true, false, false)
-                && !TvLiveInputPolicy.hidesBannerOnBack(true, true, false)
-                && !TvLiveInputPolicy.hidesBannerOnBack(true, false, true),
+        check(
+                !step.release(20) && step.press(20, true, 4600) == 0,
+                "timeout ignores a late repeat or release");
+        check(
+                TvLiveInputPolicy.hidesBannerOnBack(true, false, false)
+                        && !TvLiveInputPolicy.hidesBannerOnBack(true, true, false)
+                        && !TvLiveInputPolicy.hidesBannerOnBack(true, false, true),
                 "BACK during connecting or buffering can exit instead of dismissing the banner");
 
         TvLiveInputPolicy.Buffering buffering = new TvLiveInputPolicy.Buffering();
-        check(buffering.update(true, true, 0L) == TvLiveInputPolicy.Buffering.Notice.NONE,
+        check(
+                buffering.update(true, true, 0L) == TvLiveInputPolicy.Buffering.Notice.NONE,
                 "initial connecting is not a buffering incident");
         buffering.update(false, false, 1L);
-        check(buffering.update(true, false, 100L) == TvLiveInputPolicy.Buffering.Notice.CHIP
-                && buffering.update(true, false, 500L) == TvLiveInputPolicy.Buffering.Notice.NONE,
+        check(
+                buffering.update(true, false, 100L) == TvLiveInputPolicy.Buffering.Notice.CHIP
+                        && buffering.update(true, false, 500L)
+                                == TvLiveInputPolicy.Buffering.Notice.NONE,
                 "first buffering incident only shows its chip and duplicate notifications are ignored");
         buffering.update(false, false, 600L);
-        check(buffering.update(true, false, 60_100L) == TvLiveInputPolicy.Buffering.Notice.BANNER,
+        check(
+                buffering.update(true, false, 60_100L) == TvLiveInputPolicy.Buffering.Notice.BANNER,
                 "a second separate buffering incident within sixty seconds opens the banner");
         buffering.update(false, false, 61_000L);
-        check(buffering.update(true, false, 120_101L) == TvLiveInputPolicy.Buffering.Notice.CHIP,
+        check(
+                buffering.update(true, false, 120_101L) == TvLiveInputPolicy.Buffering.Notice.CHIP,
                 "incidents more than sixty seconds apart show only a chip");
         buffering.reset();
-        check(buffering.update(true, false, 120_102L) == TvLiveInputPolicy.Buffering.Notice.CHIP,
+        check(
+                buffering.update(true, false, 120_102L) == TvLiveInputPolicy.Buffering.Notice.CHIP,
                 "tuning resets buffering incidents");
     }
 }

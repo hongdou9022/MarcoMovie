@@ -245,6 +245,63 @@ public final class NetdiskShareResolver: @unchecked Sendable {
         return ResilientHttpClient.isLoopbackHost(host)
     }
 
+    /// Returns `true` when `CmsClient` should route `rawUrl` through `resolveViaNativeNetdisk`.
+    /// Prevents arbitrary non-netdisk HTTP(S) stream URLs from being falsely hijacked just
+    /// because a VOD line name happens to contain keywords such as "移动", "夸克", "115", or "189".
+    public static func shouldInterceptForNativeNetdisk(rawUrl: String, lineName: String = "") -> Bool {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || isLoopbackHttpUrl(trimmed) {
+            return false
+        }
+        if isSharePageOrCustomScheme(trimmed) {
+            return true
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            if detectDriveKey(for: trimmed, lineName: "") != nil {
+                return true
+            }
+            let lowerLine = lineName.lowercased()
+            let isExclusiveNetdiskAlias = lowerLine.contains("夸父")
+                || lowerLine.contains("优汐")
+                || lowerLine.contains("嘟嘟")
+                || lowerLine.contains("阿狸")
+            let looksLikeHls = lower.contains(".m3u8") || lower.contains(".m3u")
+            return isExclusiveNetdiskAlias && !looksLikeHls
+        }
+        return detectDriveKey(for: trimmed, lineName: lineName) != nil
+    }
+
+    /// Returns `true` when an already-resolved direct HTTP(S) CDN download URL carries its own
+    /// presigned auth query parameters (e.g. spider shared-pool Quark `auth_key` + `token`,
+    /// OSS/S3 `X-Amz-Signature` / `OSSAccessKeyId`, or timed CDN `sign` + `t`), so we must not
+    /// require or inject the user's personal netdisk cookie onto third-party shared-pool URLs.
+    public static func isSelfSignedDirectDownloadUrl(_ rawUrl: String) -> Bool {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isSharePageOrCustomScheme(trimmed),
+              let url = URL(string: CmsParser.normalizeUrl(trimmed)),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let query = url.query?.lowercased(),
+              !query.isEmpty
+        else {
+            return false
+        }
+        if query.contains("auth_key=") && (query.contains("token=") || query.contains("abt=")) {
+            return true
+        }
+        if query.contains("x-oss-signature=")
+            || query.contains("x-amz-signature=")
+            || query.contains("ossaccesskeyid=")
+            || query.contains("q-signature=")
+            || (query.contains("signature=") && query.contains("expires="))
+            || (query.contains("sign=") && (query.contains("t=") || query.contains("expires=")))
+        {
+            return true
+        }
+        return false
+    }
+
     public static func buildPolicy(
         driveKey: String,
         credential: String,
@@ -258,16 +315,21 @@ public final class NetdiskShareResolver: @unchecked Sendable {
             return nil
         }
 
+        let spiderSuppliedAuth = extraHeaders.contains { key, val in
+            let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let clean = val.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !clean.isEmpty && (lower == "cookie" || lower == "authorization")
+        }
         let hasNativeCredential = !credential.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var headers = extraHeaders.filter { key, _ in
             let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if lower == "x-ali-refresh-token" || lower == "refresh-token" || lower == "x-refresh-token" {
                 return false
             }
-            if hasNativeCredential && (lower == "cookie" || lower == "cookie2" || lower == "authorization" || lower == "proxy-authorization") {
+            if !spiderSuppliedAuth && hasNativeCredential && (lower == "cookie" || lower == "cookie2" || lower == "authorization" || lower == "proxy-authorization") {
                 return false
             }
-            if (canonical == "ali" || canonical == "pikpak") && lower == "authorization" {
+            if !spiderSuppliedAuth && (canonical == "ali" || canonical == "pikpak") && lower == "authorization" {
                 return false
             }
             return true
@@ -287,7 +349,7 @@ public final class NetdiskShareResolver: @unchecked Sendable {
             if headers.keys.allSatisfy({ $0.lowercased() != "user-agent" }) {
                 headers["User-Agent"] = defaultUserAgent(for: canonical)
             }
-            if canonical != "pikpak" {
+            if canonical != "pikpak" && !spiderSuppliedAuth {
                 let cleanCred = NetdiskSessionValidator.extractCleanCredential(driveKey: canonical, credential: credential)
                 let lowerClean = cleanCred.lowercased()
                 if lowerClean.hasPrefix("bearer ") || lowerClean.hasPrefix("basic ") {
@@ -437,14 +499,14 @@ public final class NetdiskShareResolver: @unchecked Sendable {
             )
         } else {
             let credential = storage.netdiskCredential(for: driveKey)
-            guard NetdiskSessionValidator.isUsable(driveKey: driveKey, credential: credential) else {
-                throw MarcoError.netdiskAuthRequired(
-                    driveKey: driveKey,
-                    message: "请先在「设置 -> 4K 网盘账号」登录\(driveInfo.tvName)（\(driveInfo.providerName)）"
-                )
-            }
+            let effectiveCredential: String = {
+                if Self.isSelfSignedDirectDownloadUrl(trimmed) {
+                    return ""
+                }
+                return NetdiskSessionValidator.isUsable(driveKey: driveKey, credential: credential) ? credential : ""
+            }()
             guard let directUrl = URL(string: CmsParser.normalizeUrl(trimmed)),
-                  let policy = Self.buildPolicy(driveKey: driveKey, credential: credential, extraHeaders: extraHeaders)
+                  let policy = Self.buildPolicy(driveKey: driveKey, credential: effectiveCredential, extraHeaders: extraHeaders)
             else {
                 throw MarcoError.invalidFormat("无效的网盘直链地址")
             }

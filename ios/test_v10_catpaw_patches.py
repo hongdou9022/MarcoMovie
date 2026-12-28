@@ -2345,6 +2345,491 @@ module.exports = { start };
         self.assertEqual(res["defaultArgs"], 0)
         self.assertEqual(res["defaultMode"], "catvod_default")
 
+    def test_15_es2023_node20_polyfills_inside_catpaw_worker(self) -> None:
+        """Verify host.cjs installs ES2023/Node 20+ shims for NodeMobile v18.20.4 (V8 10.2) and executes 9280-style .toSorted()/.toReversed() bundles."""
+        script = r"""
+const hostSrc = fs.readFileSync(path.join(catpawDir, 'host.cjs'), 'utf8');
+for (const marker of [
+  'Array.prototype.toSorted',
+  'Array.prototype.toReversed',
+  'Array.prototype.toSpliced',
+  'Array.prototype.with',
+  'Array.prototype.findLast',
+  'Array.prototype.findLastIndex',
+  'Object.groupBy',
+  'Promise.withResolvers',
+  'URL.canParse',
+  'AbortSignal.any',
+]) {
+  assert.ok(hostSrc.includes(marker), `host.cjs missing ES2023/Node20 polyfill for ${marker}`);
+}
+
+// 1. Adversarial execution inside an isolated vm context where ALL 10 ES2023 APIs are deleted (simulating Node v18.20.4 / V8 10.2)
+const polyfillStart = hostSrc.indexOf('// ES2023 / Node 20+ compatibility shims for iOS NodeMobile v18.20.4');
+assert.ok(polyfillStart > 0, 'Missing ES2023 polyfill header in host.cjs');
+const polyfillEnd = hostSrc.indexOf('if (workerData && workerData.root)', polyfillStart);
+assert.ok(polyfillEnd > polyfillStart, 'Missing end anchor after ES2023 polyfill block');
+const polyfillCode = hostSrc.slice(polyfillStart, polyfillEnd);
+
+const sandbox = {
+  URL: class MockURL {
+    constructor(input, base) {
+      if (base !== undefined) new globalThis.URL(input, base);
+      else new globalThis.URL(input);
+    }
+  },
+  AbortController,
+  AbortSignal: function MockAbortSignal() {},
+  Promise: class MockPromise extends Promise {},
+};
+// Ensure none of the 10 APIs exist before running the polyfill block
+const ctx = vm.createContext(sandbox);
+vm.runInContext(`
+  delete Array.prototype.toSorted;
+  delete Array.prototype.toReversed;
+  delete Array.prototype.toSpliced;
+  delete Array.prototype.with;
+  delete Array.prototype.findLast;
+  delete Array.prototype.findLastIndex;
+  delete Object.groupBy;
+  delete Promise.withResolvers;
+  delete URL.canParse;
+  delete AbortSignal.any;
+`, ctx);
+vm.runInContext(polyfillCode, ctx);
+const shimCheck = vm.runInContext(`
+  const orig = [3, 1, 2];
+  const sorted = orig.toSorted((a, b) => a - b);
+  const reversed = orig.toReversed();
+  const spliced = orig.toSpliced(1, 1, 9, 8);
+  const replaced = orig.with(-1, 42);
+  const lastEven = [1, 2, 3, 4, 5].findLast(x => x % 2 === 0);
+  const lastEvenIdx = [1, 2, 3, 4, 5].findLastIndex(x => x % 2 === 0);
+  const grouped = Object.groupBy(['aa', 'b', 'cc'], s => s.length);
+  const wr = Promise.withResolvers();
+  wr.resolve('resolved_ok');
+  const urlGood = URL.canParse('https://catpaw.marco.test/cat/index.js');
+  const urlBad = URL.canParse('not a valid url');
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const combined = AbortSignal.any([ac1.signal, ac2.signal]);
+  ac2.abort('boom_reason');
+  ({
+    origUnmutated: orig.join(','),
+    sorted: sorted.join(','),
+    reversed: reversed.join(','),
+    spliced: spliced.join(','),
+    replaced: replaced.join(','),
+    lastEven,
+    lastEvenIdx,
+    groupedKeys: Object.keys(grouped).sort().join(','),
+    groupedLen2: grouped['2'].join(','),
+    urlGood,
+    urlBad,
+    combinedAborted: combined.aborted,
+    combinedReason: combined.reason,
+  });
+`, ctx);
+assert.equal(shimCheck.origUnmutated, '3,1,2');
+assert.equal(shimCheck.sorted, '1,2,3');
+assert.equal(shimCheck.reversed, '2,1,3');
+assert.equal(shimCheck.spliced, '3,9,8,2');
+assert.equal(shimCheck.replaced, '3,1,42');
+assert.equal(shimCheck.lastEven, 4);
+assert.equal(shimCheck.lastEvenIdx, 3);
+assert.equal(shimCheck.groupedKeys, '1,2');
+assert.equal(shimCheck.groupedLen2, 'aa,cc');
+assert.equal(shimCheck.urlGood, true);
+assert.equal(shimCheck.urlBad, false);
+assert.equal(shimCheck.combinedAborted, true);
+assert.equal(shimCheck.combinedReason, 'boom_reason');
+
+// 2. End-to-end CatPaw worker test executing a bundle that relies on toSorted() & toReversed()
+const { spawn } = require('child_process');
+const http = require('http');
+
+function waitForReady(readyFile, timeoutMs = 8000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      try {
+        if (fs.existsSync(readyFile)) {
+          const parsed = JSON.parse(fs.readFileSync(readyFile, 'utf8'));
+          if (parsed && parsed.port > 0 && parsed.secret) return resolve(parsed);
+        }
+      } catch (_) {}
+      if (Date.now() - start > timeoutMs) return reject(new Error('ready.json timeout'));
+      setTimeout(tick, 40);
+    };
+    tick();
+  });
+}
+
+function httpReq(port, method, urlPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, timeout: 10000 }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+(async () => {
+  const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'marco-es2023-'));
+  const readyFile = path.join(runtimeRoot, 'ready.json');
+  const bundleCode = `'use strict';
+async function start() {
+  const items = [
+    { key: 'b', rank: 2 },
+    { key: 'a', rank: 1 },
+  ].toSorted((x, y) => x.rank - y.rank).toReversed();
+  const server = global.catServerFactory((req, res) => {
+    const u = new URL('http://127.0.0.1' + req.url);
+    if (req.method === 'GET' && u.pathname === '/t4') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        sites: items.map(it => ({ key: 'k_' + it.key, name: 'Site ' + it.key, type: 4, api: '/api/spider/' + it.key + '/0' }))
+      }));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(3000, '0.0.0.0', resolve);
+  });
+}
+module.exports = { start };
+`;
+  const hash = crypto.createHash('sha256').update(bundleCode, 'utf8').digest('hex');
+  const dir = path.join(runtimeRoot, hash);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.cjs'), bundleCode, 'utf8');
+
+  const child = spawn(process.execPath, [path.join(catpawDir, 'host.cjs'), runtimeRoot, readyFile], {
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  child.stdout.resume();
+  child.stderr.resume();
+  try {
+    const { port, secret } = await waitForReady(readyFile);
+    const resp = await httpReq(port, 'GET', `/${secret}/${hash}/t4`);
+    assert.equal(resp.status, 200, `Expected 200, got ${resp.status}: ${resp.body}`);
+    const parsed = JSON.parse(resp.body);
+    assert.deepEqual(parsed.sites.map(s => s.key), ['k_b', 'k_a']);
+    console.log(JSON.stringify({ ok: true, siteKeys: parsed.sites.map(s => s.key) }));
+  } finally {
+    try { child.stdin.end(); } catch (_) {}
+    try { child.kill('SIGTERM'); } catch (_) {}
+    await new Promise(resolve => {
+      const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} resolve(); }, 2000);
+      child.once('exit', () => { clearTimeout(t); resolve(); });
+    });
+    fs.rmSync(runtimeRoot, { recursive: true, force: true });
+  }
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        res = self._run_node(script)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["siteKeys"], ["k_b", "k_a"])
+
+    def test_16_catpaw_60s_timeout_and_allowlisted_503_reason(self) -> None:
+        """Verify host.cjs raises CatPaw cold-start timeout to 60s (keeping DRPY 25s) and exposes allowlisted 503 reason without leaking stacks/paths."""
+        script = r"""
+const hostSrc = fs.readFileSync(path.join(catpawDir, 'host.cjs'), 'utf8');
+assert.ok(
+  hostSrc.includes("kind === 'catpaw' ? 60000 : 25000"),
+  'host.cjs must grant 60000ms cold-start timeout to CatPaw bundles while preserving 25000ms for DRPY'
+);
+
+const { spawn } = require('child_process');
+const http = require('http');
+
+function waitForReady(readyFile, timeoutMs = 8000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      try {
+        if (fs.existsSync(readyFile)) {
+          const parsed = JSON.parse(fs.readFileSync(readyFile, 'utf8'));
+          if (parsed && parsed.port > 0 && parsed.secret) return resolve(parsed);
+        }
+      } catch (_) {}
+      if (Date.now() - start > timeoutMs) return reject(new Error('ready.json timeout'));
+      setTimeout(tick, 40);
+    };
+    tick();
+  });
+}
+
+function httpReq(port, method, urlPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, timeout: 10000 }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+(async () => {
+  const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'marco-503-reason-'));
+  const readyFile = path.join(runtimeRoot, 'ready.json');
+  const failingBundle = `'use strict';
+async function start() {
+  throw new Error('secret_internal_token /Users/private/leak_path');
+}
+module.exports = { start };
+`;
+  const hash = crypto.createHash('sha256').update(failingBundle, 'utf8').digest('hex');
+  const dir = path.join(runtimeRoot, hash);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.cjs'), failingBundle, 'utf8');
+
+  const child = spawn(process.execPath, [path.join(catpawDir, 'host.cjs'), runtimeRoot, readyFile], {
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  child.stdout.resume();
+  child.stderr.resume();
+  try {
+    const { port, secret } = await waitForReady(readyFile);
+    const resp = await httpReq(port, 'GET', `/${secret}/${hash}/t4`);
+    assert.equal(resp.status, 503, `Expected 503 for crashing bundle, got ${resp.status}: ${resp.body}`);
+    const parsed = JSON.parse(resp.body);
+    assert.equal(parsed.error, 'source_runtime_unavailable');
+    assert.equal(parsed.reason, 'bundle_start_failed');
+    assert.ok(!resp.body.includes('secret_internal_token'), '503 body must NEVER leak raw exception messages');
+    assert.ok(!resp.body.includes('/Users/private/leak_path'), '503 body must NEVER leak filesystem paths');
+    console.log(JSON.stringify({ ok: true, status: resp.status, error: parsed.error, reason: parsed.reason }));
+  } finally {
+    try { child.stdin.end(); } catch (_) {}
+    try { child.kill('SIGTERM'); } catch (_) {}
+    await new Promise(resolve => {
+      const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} resolve(); }, 2000);
+      child.once('exit', () => { clearTimeout(t); resolve(); });
+    });
+    fs.rmSync(runtimeRoot, { recursive: true, force: true });
+  }
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        res = self._run_node(script)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"], 503)
+        self.assertEqual(res["error"], "source_runtime_unavailable")
+        self.assertEqual(res["reason"], "bundle_start_failed")
+
+    def test_17_catpaw_empty_t4_fallback_wexfnw_credential_preservation_and_utf8_spider_routes(self) -> None:
+        """Verify patched host.cjs: (1) falls back from HTTP 200 {} /t4 to /config, (2) preserves in-source state/wexfnwconfig.json credentials without blank overwrites & mirrors aliases, and (3) proxies safe UTF-8 Chinese spider paths."""
+        script = r"""
+const { spawn } = require('child_process');
+const http = require('http');
+
+function waitForReady(readyFile, timeoutMs = 8000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      try {
+        if (fs.existsSync(readyFile)) {
+          const parsed = JSON.parse(fs.readFileSync(readyFile, 'utf8'));
+          if (parsed && parsed.port > 0 && parsed.secret) return resolve(parsed);
+        }
+      } catch (_) {}
+      if (Date.now() - start > timeoutMs) return reject(new Error('ready.json timeout'));
+      setTimeout(tick, 40);
+    };
+    tick();
+  });
+}
+
+function httpReq(port, method, urlPath, bodyObj = null) {
+  return new Promise((resolve, reject) => {
+    const payload = bodyObj !== null ? JSON.stringify(bodyObj) : null;
+    const headers = payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {};
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers, timeout: 10000 }, (res) => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+(async () => {
+  const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'marco-wexfnw-e2e-'));
+  const readyFile = path.join(runtimeRoot, 'ready.json');
+
+  // Pre-seed Marco root wexfnwconfig.json with empty quark (must NOT wipe in-source quark!) + non-empty 115, tianyi, yidong, guangya, uc.
+  fs.writeFileSync(path.join(runtimeRoot, 'wexfnwconfig.json'), JSON.stringify({
+    pan: {
+      quark: { cookie: '', token: '' },
+      '115': { cookie: 'MARCO_115_COOKIE=1' },
+      tianyi: { cookie: 'MARCO_189_COOKIE=1' },
+      yidong: { cookie: 'MARCO_139_SESSION=1' },
+      guangya: { token: 'MARCO_GY_TOKEN=1' },
+      uc: { cookie: 'MARCO_UC_COOKIE=1', refreshToken: 'MARCO_UC_REFRESH=1' }
+    }
+  }), 'utf8');
+
+  const putLogPath = path.join(runtimeRoot, 'put_log.json');
+  const syntheticBundle = `'use strict';
+const fs = require('fs');
+
+let srv = null;
+const putCalls = [];
+
+async function start() {
+  srv = global.catServerFactory((req, res) => {
+    const rawUrl = req.url || '/';
+    const urlPath = rawUrl.split('?')[0];
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      if (req.method === 'PUT' && urlPath.startsWith('/website/api/')) {
+        putCalls.push({ url: urlPath, body: rawBody });
+        fs.writeFileSync(${JSON.stringify(putLogPath)}, JSON.stringify(putCalls), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      // Mimic bundles that return HTTP 200 {} on /t4 while serving all sites on /config
+      if (urlPath === '/t4') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{}');
+        return;
+      }
+      if (urlPath === '/config') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          video: {
+            sites: [
+              { key: '少儿教育', name: '少儿课堂', type: 3, api: '/spider/少儿教育/3' },
+              { key: 'demo_pan', name: '演示网盘', type: 3, api: '/spider/demo_pan/3' }
+            ]
+          }
+        }));
+        return;
+      }
+      let decodedPath = urlPath;
+      try { decodedPath = decodeURIComponent(urlPath); } catch (_) {}
+      if (decodedPath.includes('/spider/少儿教育/3')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ class: [{ type_id: 'kids', type_name: '少儿' }], list: [] }));
+        return;
+      }
+      if (decodedPath.includes('/spider/demo_pan/3')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ class: [{ type_id: 'movie', type_name: '电影' }], list: [] }));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not_found', path: urlPath }));
+    });
+  });
+  await new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(3000, '0.0.0.0', resolve);
+  });
+}
+
+async function stop() {
+  if (srv) await new Promise(resolve => srv.close(resolve));
+}
+
+module['expor'+'ts'] = { start, stop };
+`;
+
+  const hash = crypto.createHash('sha256').update(syntheticBundle, 'utf8').digest('hex');
+  const dir = path.join(runtimeRoot, hash);
+  const stateDir = path.join(dir, 'state');
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.cjs'), syntheticBundle, 'utf8');
+  // Pre-seed in-source wexfnw state logged in via /website UI
+  fs.writeFileSync(path.join(stateDir, 'wexfnwconfig.json'), JSON.stringify({
+    pan: {
+      quark: { cookie: 'IN_SOURCE_QUARK_SESSION=1' }
+    }
+  }), 'utf8');
+
+  const child = spawn(process.execPath, [path.join(catpawDir, 'host.cjs'), runtimeRoot, readyFile], {
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  child.stdout.resume();
+  child.stderr.resume();
+  try {
+    const { port, secret } = await waitForReady(readyFile);
+
+    // 1. /t4 must fall back from HTTP 200 {} to /config and expose both sites
+    const t4Resp = await httpReq(port, 'GET', `/${secret}/${hash}/t4`);
+    assert.equal(t4Resp.status, 200, `Expected 200 on /t4, got ${t4Resp.status}: ${t4Resp.body}`);
+    const t4Json = JSON.parse(t4Resp.body);
+    assert.ok(Array.isArray(t4Json.sites) && t4Json.sites.length === 2, `Expected 2 fallback sites, got: ${t4Resp.body}`);
+
+    // 2. Percent-encoded Chinese UTF-8 spider key must route cleanly with HTTP 200
+    const zhResp = await httpReq(port, 'GET', `/${secret}/${hash}/api/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3?ac=home`);
+    assert.equal(zhResp.status, 200, `Expected 200 on UTF-8 Chinese spider route, got ${zhResp.status}: ${zhResp.body}`);
+    const zhJson = JSON.parse(zhResp.body);
+    assert.equal(zhJson.class[0].type_name, '少儿');
+
+    // 3. Path traversal in spider route must still be blocked
+    const travResp = await httpReq(port, 'GET', `/${secret}/${hash}/api/spider/..%2Fsecret/3?ac=home`);
+    assert.notEqual(travResp.status, 200, 'Path traversal spider key must be rejected');
+
+    // 4. Verify in-source quark cookie was preserved and Marco 115/tianyi/yidong mirrored to wexfnw buckets
+    const stateAfter = JSON.parse(fs.readFileSync(path.join(stateDir, 'wexfnwconfig.json'), 'utf8'));
+    assert.equal(
+      stateAfter.pan.quark.cookie,
+      'IN_SOURCE_QUARK_SESSION=1',
+      'Blank Marco quark slot must NEVER overwrite existing in-source quark session'
+    );
+    assert.equal(stateAfter.pan.pan115.cookie, 'MARCO_115_COOKIE=1', 'Marco 115 cookie must mirror into wexfnw pan115');
+    assert.equal(stateAfter.pan.pan189.cookie, 'MARCO_189_COOKIE=1', 'Marco tianyi cookie must mirror into wexfnw pan189');
+    assert.equal(stateAfter.pan.new139.cookie, 'MARCO_139_SESSION=1', 'Marco yidong cookie must mirror into wexfnw new139');
+
+    // 5. Verify PUT credential sync pushed non-empty alias endpoints and NEVER pushed empty quark
+    const putCalls = fs.existsSync(putLogPath) ? JSON.parse(fs.readFileSync(putLogPath, 'utf8')) : [];
+    const putUrls = putCalls.map(c => c.url);
+    assert.ok(!putUrls.some(u => u.includes('/quark/')), `Empty Marco quark must NOT fire PUT overwrite: ${JSON.stringify(putUrls)}`);
+    assert.ok(putUrls.includes('/website/api/pan115/cookie'), `Expected PUT /website/api/pan115/cookie, got ${JSON.stringify(putUrls)}`);
+    assert.ok(putUrls.includes('/website/api/pan189/cookie'), `Expected PUT /website/api/pan189/cookie, got ${JSON.stringify(putUrls)}`);
+    assert.ok(putUrls.includes('/website/api/new139/session'), `Expected PUT /website/api/new139/session, got ${JSON.stringify(putUrls)}`);
+    assert.ok(putUrls.includes('/website/api/guangya/token'), `Expected PUT /website/api/guangya/token, got ${JSON.stringify(putUrls)}`);
+
+    console.log(JSON.stringify({ ok: true, siteCount: t4Json.sites.length, putCount: putUrls.length }));
+  } finally {
+    try { child.stdin.end(); } catch (_) {}
+    try { child.kill('SIGTERM'); } catch (_) {}
+    await new Promise(resolve => {
+      const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} resolve(); }, 2000);
+      child.once('exit', () => { clearTimeout(t); resolve(); });
+    });
+    fs.rmSync(runtimeRoot, { recursive: true, force: true });
+  }
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        res = self._run_node(script)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["siteCount"], 2)
+        self.assertGreaterEqual(res["putCount"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -599,7 +599,7 @@ public final class MobileDetailOverhaulChecks {
         // CrashReportStore
         String mpvSrc = readUtf8(new File(srcRoot, "MpvPlayer.java"));
         int releaseIdx = mpvSrc.indexOf("private void releaseInternal()");
-        String releaseBody = releaseIdx >= 0 ? mpvSrc.substring(releaseIdx, releaseIdx + 1200) : "";
+        String releaseBody = releaseIdx >= 0 ? mpvSrc.substring(releaseIdx, releaseIdx + 1800) : "";
         int detachIdx = releaseBody.indexOf("MPVLib.detachSurface()");
         int stopIdx = releaseBody.indexOf("MPVLib.command(new String[] {\"stop\"})");
         check(

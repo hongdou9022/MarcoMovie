@@ -165,7 +165,7 @@ void main() {
       expect(
         props,
         containsAll(const [
-          ('hwdec', 'd3d11va'),
+          ('hwdec', 'auto-safe'),
           ('scale', 'bilinear'),
           ('cscale', 'bilinear'),
           ('dscale', 'bilinear'),
@@ -328,13 +328,13 @@ void main() {
           qualityPreset: WindowsQualityPreset.balancedHq,
           preferZeroCopyD3d11: true,
         ),
-        'd3d11va',
+        'd3d11va,d3d11va-copy',
       );
       expect(
         WindowsVideoQualityController.resolveHardwareDecoder(
           qualityPreset: WindowsQualityPreset.ecoCompat,
         ),
-        'd3d11va',
+        'auto-safe',
       );
 
       // Anime4K enabled -> d3d11va-copy, and applyQualityPreset does not overwrite Anime4K spline36

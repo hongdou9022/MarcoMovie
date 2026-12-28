@@ -112,6 +112,12 @@ class Cms {
     }
 }
 class JsEngine { static boolean eligible(Cms.Site site) { return site.api.endsWith(".js"); } }
+class PanSearchHub { static boolean isManagedSite(Cms.Site site) { return false; } }
+class PanSearchSupport {
+    static boolean isPushSite(Cms.Site site) { return false; }
+    static boolean isPanSearchSite(Cms.Site site) { return false; }
+    static boolean isPushOrPanSearchApi(String api) { return false; }
+}
 class SourceEngine { boolean verified; }
 class ProxyAddress { static int port = 45678; }
 class AccountPanel {

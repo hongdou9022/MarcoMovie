@@ -11,6 +11,7 @@ import 'catpaw_embedded_engine.dart';
 import 'ohos_runtime.dart';
 import 'quark_account.dart';
 import 'storage_service.dart';
+import 'windows_modules.dart';
 
 class GuardBootstrapException extends FormatException {
   final String code;
@@ -82,20 +83,18 @@ class CatPawHost {
     return path;
   }
 
-  static Future<String?> _resolveWindowsNodeExecutable(Directory appDir) async {
-    final base = _stripWinExtendedPrefix(appDir.path);
-    final sep = Platform.pathSeparator;
-    final candidates = <String>[
-      '$base${sep}data${sep}node${sep}node.exe',
-      '$base${sep}node${sep}node.exe',
-    ];
-    for (final candidate in candidates) {
-      if (await File(candidate).exists()) {
-        return candidate;
-      }
-    }
-    return null;
+  static String? _windowsNode() {
+    final path = WindowsModules.instance.executable(WindowsModule.node);
+    return path == null ? null : _stripWinExtendedPrefix(path);
   }
+
+  void _checkWindowsService() {
+    if (Platform.isWindows && !OhosRuntime.isOhos &&
+        executable == null && bootstrap == null && _windowsNode() == null) {
+      throw const FormatException('猫源服务需要 Node.js，请到「设置 → 模块管理」下载或启用后重试');
+    }
+  }
+
   Future<Uri>? _starting;
   Future<Uri>? _recovering;
   Uri? _base;
@@ -373,8 +372,7 @@ class CatPawHost {
         executable == null &&
         bootstrap == null &&
         useEmbeddedRuntime != false) {
-      final app = File(Platform.resolvedExecutable).parent;
-      final resolvedWinNode = await _resolveWindowsNodeExecutable(app);
+      final resolvedWinNode = _windowsNode();
       if (resolvedWinNode == null) {
         // Bundled Node.js sidecar not found (e.g. slim build or custom launcher):
         // fall back seamlessly to the bundled in-process QuickJS-NG engine so
@@ -426,8 +424,7 @@ class CatPawHost {
       if (executable != null) {
         node = executable!;
       } else if (Platform.isWindows) {
-        node = (await _resolveWindowsNodeExecutable(app)) ??
-            '${_stripWinExtendedPrefix(app.path)}${Platform.pathSeparator}data${Platform.pathSeparator}node${Platform.pathSeparator}node.exe';
+        node = _windowsNode() ?? '';
       } else {
         node = '${app.parent.path}/Frameworks/node/bin/node';
       }
@@ -1605,6 +1602,7 @@ class CatPawHost {
 
   Future<String> install(String code) async {
     if (!isBundle(code)) throw const FormatException('没有 CatPaw 服务入口');
+    _checkWindowsService();
     if (_useEmbeddedEngine) {
       throw StateError(
         '鸿蒙端暂不支持直接运行 Node.js CatPaw 服务包。请在配对的 Android 设备导入并启用同一服务包，再将含 catpaw:// 站点的配置导入本机',
@@ -1694,7 +1692,9 @@ class CatPawHost {
     final root = await _storage();
     _checkCancellation(cancellation);
     final drpy = File('${root.path}/${logical.host}/drpy.json');
-    if (await drpy.exists()) {
+    final hasDrpy = await drpy.exists();
+    if (!hasDrpy) _checkWindowsService();
+    if (hasDrpy) {
       final drpyLen = await drpy.length();
       if (!const ['/api/drpy', '/_release', '/proxy'].contains(logical.path) ||
           (logical.hasQuery && logical.path != '/proxy') ||

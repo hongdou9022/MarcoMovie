@@ -918,8 +918,7 @@ public final class Batch3MobileChecks {
                                 ex,
                                 401,
                                 "application/json",
-                                "{\"error\":\"Invalid API key\"}"
-                                        .getBytes(StandardCharsets.UTF_8));
+                                "{\"error\":\"Invalid API key\"}".getBytes(StandardCharsets.UTF_8));
                     }
                 });
         mdbServer.start();
@@ -1721,7 +1720,8 @@ public final class Batch3MobileChecks {
             mgrB.worker.shutdownNow();
         }
 
-        // 7c. Upgrade constructor (code > old) clears last_attempt, metadata, partial_sha, release.apk & release.part
+        // 7c. Upgrade constructor (code > old) clears last_attempt, metadata, partial_sha,
+        // release.apk & release.part
         File dirC = new File(base, "upgrade-clean");
         File updatesDirC = new File(dirC, "updates");
         updatesDirC.mkdirs();
@@ -1816,7 +1816,8 @@ public final class Batch3MobileChecks {
         }
 
         // 7e. Newer offer found via checkOnScreenOpen in "download" mode -> discovers offer
-        //     without unsolicited download; 5m offer cooldown & backwards clock; ready() blocks recheck.
+        //     without unsolicited download; 5m offer cooldown & backwards clock; ready() blocks
+        // recheck.
         File dirE = new File(base, "offer-cooldown");
         dirE.mkdirs();
         Context ctxE =

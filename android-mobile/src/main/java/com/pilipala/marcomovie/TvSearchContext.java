@@ -28,9 +28,7 @@ final class TvSearchContext {
      * cookie sync refreshes idle engines while config and privacy scope remain unchanged.
      */
     boolean matchesSession(Object config, boolean privateMode) {
-        return epoch == EPOCH.get()
-                && this.config == config
-                && this.privateMode == privateMode;
+        return epoch == EPOCH.get() && this.config == config && this.privateMode == privateMode;
     }
 
     static void revokeAll() {

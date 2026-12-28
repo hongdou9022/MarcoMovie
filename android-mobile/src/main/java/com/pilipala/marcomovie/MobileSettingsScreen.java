@@ -155,13 +155,76 @@ final class MobileSettingsScreen {
         container.addView(sv, new FrameLayout.LayoutParams(-1, -1));
 
         int curSub = MobileRootShell.settingsSubPage;
-        int transitionDir = computeTransitionDirection(lastRenderedSubPage, curSub);
         lastRenderedSubPage = curSub;
 
         populate(shell, body, sv);
+    }
 
-        if (transitionDir != 0 && container.getChildCount() <= 1) {
-            MobileMotion.animatePageSwap(sv, transitionDir, 28f);
+    /**
+     * Lightweight O(1) in-place badge refresh for a cached warm Settings Root container so global
+     * tab switches ({@code 首页 / 直播 / 我的 <-> 设置}) take 0ms without re-inflating views or waking IME.
+     */
+    static void refreshRootBadgesInPlace(final MobileRootShell shell, final View root) {
+        if (shell == null || shell.a == null || root == null) return;
+        final MainActivity a = shell.a;
+        View walletBadge = root.findViewWithTag("settings-wallet-hub-badge");
+        if (walletBadge instanceof TextView) {
+            final TextView wb = (TextView) walletBadge;
+            String next =
+                    MobileWalletCardDeck.formatSettingsHubBadge(
+                            a,
+                            () -> {
+                                if (UiCompat.isAttached(wb)) {
+                                    wb.setText(
+                                            MobileWalletCardDeck.formatSettingsHubBadge(a, null));
+                                }
+                            });
+            if (!next.contentEquals(wb.getText())) {
+                wb.setText(next);
+            }
+        }
+        setNavRowBadgeValue(
+                root, "ms-grp-1", a.config == null ? "未导入" : (a.config.sites.size() + " 个片源"));
+        setNavRowBadgeValue(
+                root,
+                "ms-grp-2",
+                MobileTheme.themeModeLabel(MobileTheme.themeMode(a))
+                        + " · "
+                        + MobileRootShell.shellChromeStyleLabel(
+                                MobileRootShell.resolveShellChromeStyle(a)));
+        setNavRowBadgeValue(
+                root, "ms-grp-3", shortEngineName(a.prefs.getInt(Prefs.PLAYER_ENGINE, 0)));
+        setNavRowBadgeValue(
+                root,
+                "ms-grp-4",
+                buildSubtitleDanmuSummary(
+                        AiBetaGate.isUnlocked(a),
+                        a.mobilePrefs().getBoolean(Prefs.SUBTITLE_BILINGUAL, true),
+                        a.prefs.getBoolean(Prefs.DANMAKU_DEFAULT, true)));
+        setNavRowBadgeValue(
+                root,
+                "ms-grp-5",
+                buildServiceSummary(
+                        a,
+                        () -> {
+                            if (UiCompat.isAttached(root)) {
+                                setNavRowBadgeValue(root, "ms-grp-5", buildServiceSummary(a, null));
+                            }
+                        }));
+        setNavRowBadgeValue(root, "ms-grp-6", CloudSyncDialog.compactSettingsBadge(a));
+        setNavRowBadgeValue(root, "ms-grp-7", formatUpdateBadge(a));
+    }
+
+    private static void setNavRowBadgeValue(View root, String rowTag, String value) {
+        if (root == null || rowTag == null || value == null) return;
+        View row = root.findViewWithTag(rowTag);
+        if (row == null) return;
+        View valView = row.findViewWithTag("nav-row-value");
+        if (valView instanceof TextView) {
+            TextView tv = (TextView) valView;
+            if (!value.contentEquals(tv.getText())) {
+                tv.setText(value);
+            }
         }
     }
 
@@ -235,7 +298,7 @@ final class MobileSettingsScreen {
         navRow.setPadding(0, 0, 0, a.dp(16));
 
         FrameLayout backBtn = new FrameLayout(a);
-        backBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        backBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileIcons.IconView backIcon =
                 MobileIcons.create(a, MobileIcons.IC_BACK, 18f, p.textPrimary);
         backIcon.setStrokeWidthUnits(2.2f);
@@ -325,8 +388,7 @@ final class MobileSettingsScreen {
                                     sv.getChildCount() > 0
                                             ? Math.max(
                                                     0,
-                                                    sv.getChildAt(0).getHeight()
-                                                            - sv.getHeight())
+                                                    sv.getChildAt(0).getHeight() - sv.getHeight())
                                             : targetY;
                             int clamped = Math.min(targetY, maxScroll);
                             if (sv.getScrollY() != clamped) {
@@ -475,6 +537,15 @@ final class MobileSettingsScreen {
                     }
                 });
 
+        // Dedicated Single-Entry 3D Wallet Hub Gateway Card (源与资源卡包) — opens the standalone
+        // full-screen interactive spring & pinch-spacing Wallet Hub aligned 1:1 with iOS/HarmonyOS!
+        View walletEntryCard =
+                MobileWalletCardDeck.buildSettingsHubEntryCard(
+                        shell, () -> reloadPreservingScroll(shell, sv));
+        LinearLayout.LayoutParams wsLp = new LinearLayout.LayoutParams(-1, -2);
+        wsLp.bottomMargin = a.dp(18);
+        groupsBox.addView(walletEntryCard, wsLp);
+
         // Adaptive 1-column (phone) vs 2-column (unfolded foldable / landscape tablet) overview
         LinearLayout leftCol = groupsBox;
         LinearLayout rightCol = groupsBox;
@@ -511,8 +582,7 @@ final class MobileSettingsScreen {
         switch (subPage) {
             case MobileSettingsIndex.SUB_SOURCES:
                 {
-                    String siteVal =
-                            a.config == null ? "未导入" : (a.config.sites.size() + " 个片源");
+                    String siteVal = a.config == null ? "未导入" : (a.config.sites.size() + " 个片源");
                     return tagged(
                             MobileSectionGroup.navRow(
                                     a,
@@ -520,9 +590,7 @@ final class MobileSettingsScreen {
                                     TINT_GREEN,
                                     "片源与直播",
                                     siteVal,
-                                    () ->
-                                            openSubPage(
-                                                    shell, MobileSettingsIndex.SUB_SOURCES, "")),
+                                    () -> openSubPage(shell, MobileSettingsIndex.SUB_SOURCES, "")),
                             "ms-grp-1");
                 }
             case MobileSettingsIndex.SUB_APPEARANCE:
@@ -553,9 +621,7 @@ final class MobileSettingsScreen {
                                     TINT_BLUE,
                                     "播放与触控手势",
                                     engineVal,
-                                    () ->
-                                            openSubPage(
-                                                    shell, MobileSettingsIndex.SUB_PLAYBACK, "")),
+                                    () -> openSubPage(shell, MobileSettingsIndex.SUB_PLAYBACK, "")),
                             "ms-grp-3");
                 }
             case MobileSettingsIndex.SUB_SUBTITLE:
@@ -573,25 +639,41 @@ final class MobileSettingsScreen {
                                     TINT_VIOLET,
                                     "字幕与弹幕",
                                     subDanmuVal,
-                                    () ->
-                                            openSubPage(
-                                                    shell, MobileSettingsIndex.SUB_SUBTITLE, "")),
+                                    () -> openSubPage(shell, MobileSettingsIndex.SUB_SUBTITLE, "")),
                             "ms-grp-4");
                 }
             case MobileSettingsIndex.SUB_SERVICES:
                 {
-                    String serviceVal = buildServiceSummary(a);
-                    return tagged(
-                            MobileSectionGroup.navRow(
+                    final View[] rowRef = new View[1];
+                    String serviceVal =
+                            buildServiceSummary(
                                     a,
-                                    MobileIcons.IC_SPARKLE,
-                                    TINT_AMBER,
-                                    "媒体库、刮削与 AI",
-                                    serviceVal,
-                                    () ->
-                                            openSubPage(
-                                                    shell, MobileSettingsIndex.SUB_SERVICES, "")),
-                            "ms-grp-5");
+                                    () -> {
+                                        if (rowRef[0] != null && UiCompat.isAttached(rowRef[0])) {
+                                            View valView =
+                                                    rowRef[0].findViewWithTag("nav-row-value");
+                                            if (valView instanceof TextView) {
+                                                ((TextView) valView)
+                                                        .setText(buildServiceSummary(a, null));
+                                            }
+                                        }
+                                    });
+                    View built =
+                            tagged(
+                                    MobileSectionGroup.navRow(
+                                            a,
+                                            MobileIcons.IC_SPARKLE,
+                                            TINT_AMBER,
+                                            "媒体库、刮削与 AI",
+                                            serviceVal,
+                                            () ->
+                                                    openSubPage(
+                                                            shell,
+                                                            MobileSettingsIndex.SUB_SERVICES,
+                                                            "")),
+                                    "ms-grp-5");
+                    rowRef[0] = built;
+                    return built;
                 }
             case MobileSettingsIndex.SUB_SYNC:
                 {
@@ -807,6 +889,24 @@ final class MobileSettingsScreen {
         chromeStyleRow.addView(chromeStyleSeg, new LinearLayout.LayoutParams(-1, -2));
         homeNavRows.add(chromeStyleRow);
         homeNavRows.add(
+                mobileIntRow(
+                        shell,
+                        sv,
+                        "ms-pill-swipe-mode",
+                        MobileIcons.IC_GESTURE,
+                        TINT_TEAL,
+                        "灵动丸卡片切换方式",
+                        Prefs.DYNAMIC_PILL_SWIPE_MODE,
+                        new String[] {"一直顺向轮换（任意方向滑向下一张）", "上滑下一张 · 下滑返回上一张", "下滑下一张 · 上滑返回上一张"},
+                        new String[] {"一直轮换", "上滑下张", "下滑下张"},
+                        new int[] {
+                            MobileDynamicPill.SWIPE_MODE_LOOP_FORWARD,
+                            MobileDynamicPill.SWIPE_MODE_UP_NEXT_DOWN_PREV,
+                            MobileDynamicPill.SWIPE_MODE_DOWN_NEXT_UP_PREV
+                        },
+                        MobileDynamicPill.SWIPE_MODE_LOOP_FORWARD,
+                        false));
+        homeNavRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
                                 a,
@@ -868,7 +968,7 @@ final class MobileSettingsScreen {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
 
-        // Section ①: 订阅与默认片源
+        // Section ①: 订阅与默认片源 (with 1-tap gateway into standalone 3D Wallet Hub)
         int activeDepots =
                 (a.config != null && a.config.depots != null) ? a.config.depots.length() : 0;
         int removedDepots = a.config != null ? SourcePicker.countRemovedDepots(a, a.config) : 0;
@@ -889,6 +989,20 @@ final class MobileSettingsScreen {
                         : "历史订阅";
         String lastAuto = a.prefs.getString(Prefs.SUBSCRIPTION_LAST_AUTO_STATUS, "").trim();
         List<View> cfgRows = new ArrayList<>();
+        cfgRows.add(
+                tagged(
+                        MobileSectionGroup.navRow(
+                                a,
+                                MobileIcons.IC_FOLDER,
+                                TINT_BLUE,
+                                "源与资源卡包 (3D 卡包)",
+                                activeSites > 0 ? (activeSites + " 站点") : "双指捏合",
+                                () ->
+                                        MobileWalletCardDeck.show(
+                                                a,
+                                                MobileWalletCardDeck.TAB_SUBSCRIPTIONS,
+                                                () -> reloadPreservingScroll(shell, sv))),
+                        "ms-wallet-hub"));
         cfgRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
@@ -931,6 +1045,16 @@ final class MobileSettingsScreen {
                                         SourcePicker.showMobileDepotCardsSheet(
                                                 a, hasMultiDepots ? 0 : 1)),
                         "ms-saved-configs"));
+        cfgRows.add(
+                tagged(
+                        MobileSectionGroup.navRow(
+                                a,
+                                MobileIcons.IC_ENGINE,
+                                TINT_GREEN,
+                                "模块管理",
+                                MobileModuleManagerSheet.statusSummary(a),
+                                () -> MobileModuleManagerSheet.show(a, a::refresh)),
+                        "ms-module-manager"));
         cfgRows.add(
                 coreToggleRow(
                         a,
@@ -1009,8 +1133,25 @@ final class MobileSettingsScreen {
                         "ms-live-stall-timeout"));
         addSection(a, body, "电视直播", null, liveRows);
 
-        // Section ③: 聚合搜索
+        // Section ③: 聚合搜索与盘搜
         List<View> searchRows = new ArrayList<>();
+        if (!a.privateMode) {
+            int panConfiguredCount = PanSearchHub.totalConfiguredCount(a);
+            searchRows.add(
+                    tagged(
+                            MobileSectionGroup.navRow(
+                                    a,
+                                    MobileIcons.IC_NETDISK,
+                                    TINT_BLUE,
+                                    "盘搜与 PanSou 接口配置",
+                                    panConfiguredCount > 0
+                                            ? ("自配 " + panConfiguredCount + " 个 + 订阅自动提取")
+                                            : "自配 PanSou / 自定义接口 / 订阅提取",
+                                    () ->
+                                            PanSearchHub.showConfigDialog(
+                                                    a, () -> reloadPreservingScroll(shell, sv))),
+                            "ms-pan-search-hub"));
+        }
         int searchGroupCount = MobileSearchPage.activeSearchGroupCount(a);
         searchRows.add(
                 tagged(
@@ -1171,7 +1312,19 @@ final class MobileSettingsScreen {
                         "播完自动连播",
                         Prefs.AUTO_NEXT,
                         true,
-                        null));
+                        () -> {
+                            if (a.prefs.getBoolean(Prefs.AUTO_NEXT, true)
+                                    && a.prefs.getInt(Prefs.REPEAT_MODE, 0) == 1) {
+                                a.prefs.edit().putInt(Prefs.REPEAT_MODE, 0).apply();
+                                if (a.player != null) {
+                                    try {
+                                        a.player.setRepeatOne(false);
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                a.toast("已开启自动连播，已自动关闭单集循环");
+                            }
+                        }));
         startRows.add(
                 mobileToggleRow(
                         a,
@@ -1190,6 +1343,30 @@ final class MobileSettingsScreen {
                         TINT_BLUE,
                         "自动跳过片头",
                         Prefs.THEINTRODB_AUTO_SKIP,
+                        true,
+                        null));
+        startRows.add(
+                mobileToggleRow(
+                        a,
+                        "ms-cloud-transfer-auto",
+                        MobileIcons.IC_NETDISK,
+                        TINT_TEAL,
+                        "网盘分享免弹窗自动转存播放",
+                        Prefs.CLOUD_TRANSFER_AUTO,
+                        true,
+                        () ->
+                                a.mobilePrefs()
+                                        .edit()
+                                        .putBoolean(Prefs.CLOUD_TRANSFER_PROMPTED, true)
+                                        .apply()));
+        startRows.add(
+                mobileToggleRow(
+                        a,
+                        "ms-cloud-transfer-cleanup",
+                        MobileIcons.IC_TRASH,
+                        TINT_CORAL,
+                        "网盘转存播完后默认删除",
+                        Prefs.CLOUD_TRANSFER_CLEANUP_DEFAULT,
                         true,
                         null));
         addSection(
@@ -1255,7 +1432,12 @@ final class MobileSettingsScreen {
                                 "双击与长按",
                                 () -> editFullscreenGestures(a)),
                         "ms-zone-gestures"));
-        float curBoost = a.mobilePrefs().getFloat(Prefs.LONG_PRESS_SPEED, 2.0f);
+        float curBoost =
+                PlayerSpeedSliderMath.clampAndQuantize(
+                        a.mobilePrefs()
+                                .getFloat(
+                                        Prefs.LONG_PRESS_SPEED,
+                                        PlayerSpeedSliderMath.DEFAULT_LONG_PRESS_BOOST_SPEED));
         hudGestureRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
@@ -1263,28 +1445,24 @@ final class MobileSettingsScreen {
                                 MobileIcons.IC_SPEED,
                                 TINT_BLUE,
                                 "长按加速倍速",
-                                String.format(Locale.US, "%.1f×", curBoost),
-                                () -> {
-                                    String[] labels = {"1.5×", "2.0×（推荐）", "2.5×", "3.0×", "4.0×"};
-                                    float[] vals = {1.5f, 2.0f, 2.5f, 3.0f, 4.0f};
-                                    int sel = 1;
-                                    for (int i = 0; i < vals.length; i++) {
-                                        if (Math.abs(vals[i] - curBoost) < 0.1f) sel = i;
-                                    }
-                                    MobileBottomSheet.showPicker(
-                                            a,
-                                            "长按加速倍速",
-                                            "长按画面右滑可平滑提速，松手恢复原速",
-                                            labels,
-                                            sel,
-                                            idx -> {
-                                                a.mobilePrefs()
-                                                        .edit()
-                                                        .putFloat(Prefs.LONG_PRESS_SPEED, vals[idx])
-                                                        .apply();
-                                                reloadPreservingScroll(shell, sv);
-                                            });
-                                }),
+                                PlayerSpeedSliderMath.formatSpeed(curBoost),
+                                () ->
+                                        showSpeedSliderSheet(
+                                                a,
+                                                "长按加速倍速",
+                                                "全屏隐藏控制栏时长按画面的初始倍速，继续左右滑动可在 0.5×–5.0× 连续调速",
+                                                curBoost,
+                                                PlayerSpeedSliderMath
+                                                        .DEFAULT_LONG_PRESS_BOOST_SPEED,
+                                                nextSpeed -> {
+                                                    a.mobilePrefs()
+                                                            .edit()
+                                                            .putFloat(
+                                                                    Prefs.LONG_PRESS_SPEED,
+                                                                    nextSpeed)
+                                                            .apply();
+                                                    reloadPreservingScroll(shell, sv);
+                                                })),
                         "ms-long-speed"));
         int hudMask = a.mobilePrefs().getInt(Prefs.PLAYER_CORNER_HUD, 7);
         int hudAnchor =
@@ -1381,6 +1559,7 @@ final class MobileSettingsScreen {
                         || a.prefs.getInt(Prefs.ASPECT, 0) != 0
                         || !a.prefs.getBoolean(Prefs.HDR_TONE_MAPPING, true)
                         || a.prefs.getBoolean(Prefs.ANIME4K_ENABLED, false)
+                        || a.mobilePrefs().getInt(Prefs.MOTION_INTERPOLATION_MODE, 0) != 0
                         || a.prefs.getBoolean(Prefs.LETTERBOX_BLUR, false)
                         || a.prefs.getInt(Prefs.LOUDNESS_BOOST, 0) != 0
                         || a.prefs.getInt(Prefs.PICTURE_EFFECT, 0) != 0
@@ -1404,6 +1583,22 @@ final class MobileSettingsScreen {
                         || !a.mobilePrefs().getBoolean(Prefs.FOLDABLE_TABLETOP_SPLIT_HUD, true);
 
         List<View> tuneRows = new ArrayList<>();
+        tuneRows.add(
+                mobileIntRow(
+                        shell,
+                        sv,
+                        "ms-motion-interp",
+                        MobileIcons.IC_SPEED,
+                        TINT_GREEN,
+                        "视频插帧 (60帧流畅)",
+                        Prefs.MOTION_INTERPOLATION_MODE,
+                        new String[] {
+                            "关闭（默认省电 · 原生帧率直出）", "标准 60 帧（防果冻自然顺滑 · 推荐）", "丝滑 60 帧（动态帧混合增强 · 较高功耗）"
+                        },
+                        new String[] {"已关闭", "标准 60 帧", "丝滑 60 帧"},
+                        new int[] {0, 1, 2},
+                        0,
+                        false));
         tuneRows.add(
                 MobileSectionGroup.navRow(
                         a,
@@ -1554,7 +1749,10 @@ final class MobileSettingsScreen {
         rebuild[0] =
                 () -> {
                     container.removeAllViews();
-                    float curSpeed = a.prefs.getFloat(Prefs.PLAY_SPEED, 1.0f);
+                    float curSpeed =
+                            PlayerSpeedSliderMath.clampAndQuantize(
+                                    a.prefs.getFloat(
+                                            Prefs.PLAY_SPEED, PlayerSpeedSliderMath.DEFAULT_SPEED));
                     List<View> avRows = new ArrayList<>();
                     avRows.add(
                             tagged(
@@ -1564,42 +1762,25 @@ final class MobileSettingsScreen {
                                             TINT_TEAL,
                                             "默认播放倍速",
                                             formatSpeed(curSpeed),
-                                            () -> {
-                                                String[] labels = {
-                                                    "0.5×",
-                                                    "0.75×",
-                                                    "1.0×（标准）",
-                                                    "1.25×",
-                                                    "1.5×",
-                                                    "2.0×"
-                                                };
-                                                float[] vals = {
-                                                    0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f
-                                                };
-                                                int sel = 2;
-                                                for (int i = 0; i < vals.length; i++) {
-                                                    if (Math.abs(vals[i] - curSpeed) < 0.05f) {
-                                                        sel = i;
-                                                    }
-                                                }
-                                                MobileBottomSheet.showPicker(
-                                                        a,
-                                                        "默认播放倍速",
-                                                        "新起播影片默认使用该速度",
-                                                        labels,
-                                                        sel,
-                                                        idx -> {
-                                                            a.prefs
-                                                                    .edit()
-                                                                    .putFloat(
-                                                                            Prefs.PLAY_SPEED,
-                                                                            vals[idx])
-                                                                    .apply();
-                                                            if (rebuild[0] != null)
-                                                                rebuild[0].run();
-                                                            reloadPreservingScroll(shell, sv);
-                                                        });
-                                            }),
+                                            () ->
+                                                    showSpeedSliderSheet(
+                                                            a,
+                                                            "默认播放倍速",
+                                                            "滑动连续调节新起播影片默认倍速（0.5×–5.0×，步进 0.05×）",
+                                                            curSpeed,
+                                                            PlayerSpeedSliderMath.DEFAULT_SPEED,
+                                                            nextSpeed -> {
+                                                                a.prefs
+                                                                        .edit()
+                                                                        .putFloat(
+                                                                                Prefs.PLAY_SPEED,
+                                                                                nextSpeed)
+                                                                        .apply();
+                                                                if (rebuild[0] != null) {
+                                                                    rebuild[0].run();
+                                                                }
+                                                                reloadPreservingScroll(shell, sv);
+                                                            })),
                                     "ms-play-speed"));
                     avRows.add(
                             coreIntRow(
@@ -1613,6 +1794,24 @@ final class MobileSettingsScreen {
                                     new String[] {"自适应", "拉伸铺满", "16:9 宽屏", "4:3 经典", "裁切填充"},
                                     new String[] {"自适应", "铺满", "16:9", "4:3", "裁切"},
                                     new int[] {0, 1, 2, 3, 4},
+                                    0,
+                                    false));
+                    avRows.add(
+                            mobileIntRow(
+                                    shell,
+                                    sv,
+                                    "ms-motion-interp-sheet",
+                                    MobileIcons.IC_SPEED,
+                                    TINT_GREEN,
+                                    "视频插帧 (60帧流畅)",
+                                    Prefs.MOTION_INTERPOLATION_MODE,
+                                    new String[] {
+                                        "关闭（默认省电 · 原生帧率直出）",
+                                        "标准 60 帧（防果冻自然顺滑 · 推荐）",
+                                        "丝滑 60 帧（动态帧混合增强 · 较高功耗）"
+                                    },
+                                    new String[] {"已关闭", "标准 60 帧", "丝滑 60 帧"},
+                                    new int[] {0, 1, 2},
                                     0,
                                     false));
                     avRows.add(
@@ -2103,12 +2302,24 @@ final class MobileSettingsScreen {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
 
-        // Section ①: 云盘与媒体库
+        // Section ①: 云盘与媒体库 (with 1-tap gateway into standalone 3D Netdisk & Media Wallet)
         int loggedDrives = AccountPanel.loggedDriveCount(a);
         int readyVaultDrives = NetdiskCookieSync.countConfiguredDrives(a);
         int alistCount = AlistAccounts.list(a).size();
         int embyCount = MobileEmbyAccounts.listSaved(a).size();
         List<View> driveRows = new ArrayList<>();
+        driveRows.add(
+                MobileSectionGroup.navRow(
+                        a,
+                        MobileIcons.IC_FOLDER,
+                        TINT_BLUE,
+                        "网盘与资源库 3D 卡包",
+                        loggedDrives > 0 ? ("已授权 " + loggedDrives + "/11") : "11 网盘 · 6 协议",
+                        () ->
+                                MobileWalletCardDeck.show(
+                                        a,
+                                        MobileWalletCardDeck.TAB_NETDISK,
+                                        () -> reloadPreservingScroll(shell, sv))));
         driveRows.add(
                 tagged(
                         MobileSectionGroup.navRow(
@@ -2691,7 +2902,7 @@ final class MobileSettingsScreen {
         LinearLayout pill = a.row();
         pill.setTag(tagKey);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setBackground(MobileTheme.subtleBg(a, 12));
+        pill.setBackground(MobileTheme.pillBg(a, false, 999));
         pill.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10));
         pill.addView(
                 MobileIcons.badge(a, icon, tint, 28, 15),
@@ -4122,7 +4333,9 @@ final class MobileSettingsScreen {
                         boolean sel = anchors[i] == curAnchor[0];
                         chipViews[i].setTextColor(sel ? p.accentOnFill : p.textPrimary);
                         chipViews[i].setBackground(
-                                sel ? a.bg(p.accent, 999) : MobileTheme.subtleBg(a, 999));
+                                sel
+                                        ? MobileTheme.accentPillBg(a, 999)
+                                        : MobileTheme.pillBg(a, false, 999));
                     }
                     previewStage.post(
                             () -> {
@@ -5089,7 +5302,7 @@ final class MobileSettingsScreen {
         LinearLayout btn = a.row();
         btn.setGravity(Gravity.CENTER_VERTICAL);
         btn.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        btn.setBackground(MobileTheme.subtleBg(a, 12));
+        btn.setBackground(MobileTheme.pillBg(a, false, 999));
 
         TextView tv = a.text(labelText, 13.5f, p.textPrimary);
         tv.setTypeface(null, Typeface.BOLD);
@@ -5242,9 +5455,13 @@ final class MobileSettingsScreen {
     }
 
     private static String buildServiceSummary(MainActivity a) {
+        return buildServiceSummary(a, null);
+    }
+
+    private static String buildServiceSummary(MainActivity a, Runnable onAsyncChanged) {
         boolean unlocked = AiBetaGate.isUnlocked(a);
         boolean hasAi = AiAssistantService.isConfigured(a);
-        int drives = AccountPanel.loggedDriveCount(a);
+        int drives = AccountPanel.loggedDriveCountFast(a, onAsyncChanged);
         if (hasAi && drives > 0) return "AI / " + drives + " 网盘";
         if (hasAi) return "AI / 网盘";
         if (drives > 0) return "已登 " + drives + " 网盘";
@@ -5272,15 +5489,243 @@ final class MobileSettingsScreen {
         return sb.toString();
     }
 
+    private interface SpeedCommitCallback {
+        void onSpeedCommitted(float quantizedSpeed);
+    }
+
+    /**
+     * Reusable iOS-style continuous {@code 0.5x–5.0x} sliding speed sheet for Settings ({@code
+     * 默认播放倍速} and {@code 长按加速倍速}).
+     */
+    private static void showSpeedSliderSheet(
+            final MainActivity a,
+            String title,
+            String subtitle,
+            float initialSpeed,
+            final float defaultResetSpeed,
+            final SpeedCommitCallback onCommit) {
+        final MobileTheme.Palette p = MobileTheme.of(a);
+        final float[] currentRef = {PlayerSpeedSliderMath.clampAndQuantize(initialSpeed)};
+        final float[] lastNotchRef = {PlayerSpeedSliderMath.matchingNotch(currentRef[0])};
+
+        LinearLayout content = a.vertical();
+        content.setTag("settings-speed-slider-sheet");
+        content.setPadding(a.dp(4), a.dp(2), a.dp(4), a.dp(6));
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subTv = a.text(subtitle, 12.5f, p.textSecondary);
+            subTv.setLineSpacing(a.dp(2), 1f);
+            content.addView(subTv, new LinearLayout.LayoutParams(-1, -2));
+            a.gap(content, 12);
+        }
+
+        // Value readout + reset pill row
+        LinearLayout readoutRow = a.row();
+        readoutRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView valueTv =
+                a.text(PlayerSpeedSliderMath.formatSpeed(currentRef[0]), 22f, p.accent);
+        valueTv.setTag("settings-speed-value-label");
+        valueTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            valueTv.setFontFeatureSettings("tnum");
+        }
+        readoutRow.addView(valueTv, new LinearLayout.LayoutParams(-2, -2));
+        readoutRow.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        String resetText = PlayerSpeedSliderMath.formatSpeed(defaultResetSpeed) + " 重置";
+        final TextView resetBtn = a.text(resetText, 12.5f, p.textPrimary);
+        resetBtn.setTag("settings-speed-reset-btn");
+        resetBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
+        resetBtn.setBackground(MobileTheme.pillBg(a, false, 12));
+        MobileMotion.bindPress(resetBtn, 0.94f);
+        readoutRow.addView(resetBtn, new LinearLayout.LayoutParams(-2, -2));
+        content.addView(readoutRow, new LinearLayout.LayoutParams(-1, -2));
+        a.gap(content, 12);
+
+        // Slider row: [ − ] [ SeekBar 0.5x..5.0x ] [ + ]
+        LinearLayout sliderRow = a.row();
+        sliderRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        final TextView minusBtn = a.text("−", 18f, p.textPrimary);
+        minusBtn.setTag("settings-speed-minus-btn");
+        minusBtn.setContentDescription("降低倍速");
+        minusBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        minusBtn.setGravity(Gravity.CENTER);
+        minusBtn.setBackground(MobileTheme.pillBg(a, false, 999));
+        MobileMotion.bindPress(minusBtn, 0.92f);
+        sliderRow.addView(minusBtn, new LinearLayout.LayoutParams(a.dp(34), a.dp(34)));
+
+        final SeekBar slider = new SeekBar(a);
+        slider.setTag("settings-speed-slider");
+        slider.setMax(PlayerSpeedSliderMath.SLIDER_MAX_PROGRESS);
+        slider.setProgress(PlayerSpeedSliderMath.speedToProgress(currentRef[0]));
+        UiCompat.tintSeekBar(slider, p.accent, p.isDark ? Color.WHITE : p.accent);
+        slider.setOnTouchListener(
+                (v, ev) -> {
+                    int act = ev.getActionMasked();
+                    if (act == android.view.MotionEvent.ACTION_DOWN
+                            || act == android.view.MotionEvent.ACTION_MOVE) {
+                        if (v.getParent() != null) {
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                    }
+                    return false;
+                });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(0, a.dp(34), 1f);
+        sbLp.leftMargin = a.dp(8);
+        sbLp.rightMargin = a.dp(8);
+        sliderRow.addView(slider, sbLp);
+
+        final TextView plusBtn = a.text("+", 18f, p.textPrimary);
+        plusBtn.setTag("settings-speed-plus-btn");
+        plusBtn.setContentDescription("提高倍速");
+        plusBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        plusBtn.setGravity(Gravity.CENTER);
+        plusBtn.setBackground(MobileTheme.pillBg(a, false, 999));
+        MobileMotion.bindPress(plusBtn, 0.92f);
+        sliderRow.addView(plusBtn, new LinearLayout.LayoutParams(a.dp(34), a.dp(34)));
+
+        content.addView(sliderRow, new LinearLayout.LayoutParams(-1, -2));
+
+        // Ruler scale labels (0.5× – 5×)
+        final TextView[] scaleViews = new TextView[PlayerSpeedSliderMath.RULER_SCALE_LABELS.length];
+        LinearLayout scaleRow = a.row();
+        scaleRow.setGravity(Gravity.CENTER_VERTICAL);
+        scaleRow.setPadding(a.dp(32), a.dp(4), a.dp(32), a.dp(2));
+        for (int i = 0; i < PlayerSpeedSliderMath.RULER_SCALE_LABELS.length; i++) {
+            if (i > 0) {
+                scaleRow.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+            }
+            TextView stv =
+                    a.text(PlayerSpeedSliderMath.RULER_SCALE_LABELS[i], 11.5f, p.textSecondary);
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                stv.setFontFeatureSettings("tnum");
+            }
+            stv.setGravity(Gravity.CENTER);
+            stv.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
+            scaleViews[i] = stv;
+            scaleRow.addView(stv, new LinearLayout.LayoutParams(-2, -2));
+        }
+        content.addView(scaleRow, new LinearLayout.LayoutParams(-1, -2));
+
+        final Runnable syncUi =
+                () -> {
+                    float q = currentRef[0];
+                    valueTv.setText(PlayerSpeedSliderMath.formatSpeed(q));
+                    boolean isDef = Math.abs(q - defaultResetSpeed) < 0.01f;
+                    resetBtn.setAlpha(isDef ? 0.45f : 1.0f);
+                    resetBtn.setEnabled(!isDef);
+                    for (int i = 0; i < scaleViews.length; i++) {
+                        boolean hit =
+                                Math.abs(q - PlayerSpeedSliderMath.RULER_SCALE_VALUES[i]) < 0.015f;
+                        scaleViews[i].setTextColor(hit ? p.accent : p.textSecondary);
+                        scaleViews[i].setTypeface(
+                                null,
+                                hit
+                                        ? android.graphics.Typeface.BOLD
+                                        : android.graphics.Typeface.NORMAL);
+                    }
+                };
+        syncUi.run();
+
+        final SpeedCommitCallback applyAndPersist =
+                next -> {
+                    float q = PlayerSpeedSliderMath.clampAndQuantize(next);
+                    currentRef[0] = q;
+                    lastNotchRef[0] = PlayerSpeedSliderMath.matchingNotch(q);
+                    int prog = PlayerSpeedSliderMath.speedToProgress(q);
+                    if (slider.getProgress() != prog) {
+                        slider.setProgress(prog);
+                    }
+                    syncUi.run();
+                    if (onCommit != null) {
+                        onCommit.onSpeedCommitted(q);
+                    }
+                };
+
+        for (int i = 0; i < scaleViews.length; i++) {
+            final float jump = PlayerSpeedSliderMath.RULER_SCALE_VALUES[i];
+            scaleViews[i].setOnClickListener(
+                    v -> {
+                        try {
+                            v.performHapticFeedback(
+                                    android.view.HapticFeedbackConstants.CLOCK_TICK);
+                        } catch (Throwable ignored) {
+                        }
+                        applyAndPersist.onSpeedCommitted(jump);
+                    });
+        }
+
+        minusBtn.setOnClickListener(
+                v -> {
+                    try {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    } catch (Throwable ignored) {
+                    }
+                    applyAndPersist.onSpeedCommitted(
+                            PlayerSpeedSliderMath.stepByDelta(
+                                    currentRef[0], -PlayerSpeedSliderMath.BUTTON_STEP_SIZE));
+                });
+
+        plusBtn.setOnClickListener(
+                v -> {
+                    try {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    } catch (Throwable ignored) {
+                    }
+                    applyAndPersist.onSpeedCommitted(
+                            PlayerSpeedSliderMath.stepByDelta(
+                                    currentRef[0], PlayerSpeedSliderMath.BUTTON_STEP_SIZE));
+                });
+
+        resetBtn.setOnClickListener(
+                v -> {
+                    try {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    } catch (Throwable ignored) {
+                    }
+                    applyAndPersist.onSpeedCommitted(defaultResetSpeed);
+                });
+
+        slider.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                        if (!fromUser) return;
+                        float q = PlayerSpeedSliderMath.progressToSpeed(progress);
+                        currentRef[0] = q;
+                        syncUi.run();
+                        float notch = PlayerSpeedSliderMath.matchingNotch(q);
+                        if (notch > 0f && Math.abs(notch - lastNotchRef[0]) >= 0.01f) {
+                            lastNotchRef[0] = notch;
+                            try {
+                                sb.performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.CLOCK_TICK);
+                            } catch (Throwable ignored) {
+                            }
+                        } else if (notch < 0f) {
+                            lastNotchRef[0] = -1f;
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar sb) {}
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar sb) {
+                        applyAndPersist.onSpeedCommitted(
+                                PlayerSpeedSliderMath.progressToSpeed(sb.getProgress()));
+                    }
+                });
+
+        MobileBottomSheet.show(a, title, content);
+    }
+
     private static String formatSpeed(float speed) {
-        if (Math.abs(speed - Math.round(speed)) < 0.01f) {
-            return String.format(Locale.US, "%.1f×", speed);
-        }
-        if (Math.abs(speed * 4f - Math.round(speed * 4f)) < 0.01f
-                && Math.abs(speed * 2f - Math.round(speed * 2f)) > 0.01f) {
-            return String.format(Locale.US, "%.2f×", speed);
-        }
-        return String.format(Locale.US, "%.1f×", speed);
+        return PlayerSpeedSliderMath.formatSpeed(speed);
     }
 
     private static String trimCompact(String text, int maxLen) {
@@ -5348,13 +5793,7 @@ final class MobileSettingsScreen {
                         ? ("自定义秒数（当前 " + currentSec + " 秒）…")
                         : "自定义秒数…";
         String[] labels = {
-            "关闭（仅手动换线）",
-            "3 秒 · 极速换源",
-            "5 秒 · 推荐",
-            "8 秒 · 均衡",
-            "10 秒",
-            "15 秒 · 弱网容错",
-            customItem
+            "关闭（仅手动换线）", "3 秒 · 极速换源", "5 秒 · 推荐", "8 秒 · 均衡", "10 秒", "15 秒 · 弱网容错", customItem
         };
         int selected = presetVals.length - 1;
         for (int i = 0; i < presetVals.length - 1; i++) {
@@ -5376,14 +5815,8 @@ final class MobileSettingsScreen {
                         showCustomLiveStallTimeoutSheet(a, currentSec, onSaved);
                         return;
                     }
-                    a.mobilePrefs()
-                            .edit()
-                            .putInt(Prefs.LIVE_STALL_SWITCH_SECONDS, chosen)
-                            .apply();
-                    a.toast(
-                            chosen <= 0
-                                    ? "已关闭直播卡顿自动换源"
-                                    : ("已设为卡顿 " + chosen + " 秒后自动换源"));
+                    a.mobilePrefs().edit().putInt(Prefs.LIVE_STALL_SWITCH_SECONDS, chosen).apply();
+                    a.toast(chosen <= 0 ? "已关闭直播卡顿自动换源" : ("已设为卡顿 " + chosen + " 秒后自动换源"));
                     if (onSaved != null) onSaved.run();
                 });
     }
@@ -5399,13 +5832,7 @@ final class MobileSettingsScreen {
                         ? String.valueOf(currentSec)
                         : String.valueOf(LiveQualityPolicy.DEFAULT_STALL_SWITCH_SECONDS);
         final EditText input =
-                formField(
-                        a,
-                        form,
-                        "超时秒数（2–60 秒，填 0 关闭自动换源）",
-                        "例如 4 或 6",
-                        initial,
-                        false);
+                formField(a, form, "超时秒数（2–60 秒，填 0 关闭自动换源）", "例如 4 或 6", initial, false);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
 
@@ -5439,10 +5866,7 @@ final class MobileSettingsScreen {
                             .putInt(Prefs.LIVE_STALL_SWITCH_SECONDS, normalized)
                             .apply();
                     if (handleRef[0] != null) handleRef[0].dismiss();
-                    a.toast(
-                            normalized <= 0
-                                    ? "已关闭直播卡顿自动换源"
-                                    : ("已设为卡顿 " + normalized + " 秒后自动换源"));
+                    a.toast(normalized <= 0 ? "已关闭直播卡顿自动换源" : ("已设为卡顿 " + normalized + " 秒后自动换源"));
                     if (onSaved != null) onSaved.run();
                 };
         input.setOnEditorActionListener(
@@ -5467,12 +5891,6 @@ final class MobileSettingsScreen {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "自定义直播换源超时",
-                        "连接直播流或播放缓冲卡顿超过该时长后自动切到下一线路",
-                        null,
-                        null,
-                        form,
-                        true);
+                        a, "自定义直播换源超时", "连接直播流或播放缓冲卡顿超过该时长后自动切到下一线路", null, null, form, true);
     }
 }

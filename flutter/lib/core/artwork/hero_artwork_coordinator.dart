@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
 import '../resilient_http_client.dart';
@@ -180,7 +181,7 @@ class ResolvedMediaIdentity {
 ///   [StrictClearLogoVerifier]. Never populated via blind image search.
 @immutable
 class HeroArtworkBundle {
-  static const int schemaVersion = 7;
+  static const int schemaVersion = 9;
 
   final String cacheKey;
   final String title;
@@ -414,6 +415,8 @@ class HeroArtworkCoordinator {
   final Map<String, Future<HeroArtworkBundle?>> _inFlight =
       <String, Future<HeroArtworkBundle?>>{};
   final Map<String, DateTime> _hostCircuitUntil = <String, DateTime>{};
+  String _biliBuvid3 = '';
+  Future<String>? _biliBuvidFuture;
 
   HeroArtworkCoordinator({
     http.Client? httpClient,
@@ -530,6 +533,27 @@ class HeroArtworkCoordinator {
     _putMemory(keyed);
   }
 
+  static final RegExp _movieMarkerRe = RegExp(
+    r'(?:电影|剧场版|大电影|枪版|抢先版|HD中字|BD中字|更新至\s*(?:高清|超清|蓝光|4K|8K|1080P|2160P|HD|BD|TC|TS|抢先版|中字)|\b(?:TC|TS|CAM)\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _tvEpisodeOrSeriesRe = RegExp(
+    r'(?:第\s*[0-9一二三四五六七八九十百]+\s*[季部集期话]|更新至\s*(?:第\s*)?\d+|更至\s*(?:第\s*)?\d+|全\s*\d+\s*[集期话]|(?:电视|连续|网|短|韩|日|美|英|泰|港|台|国|国产)剧|剧集|番剧|连载中?|动漫|综艺|\b(?:S0?\d{1,2}|EP?\d{1,3})\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _jpKrScriptRe = RegExp(r'[\u3040-\u30FF\uAC00-\uD7AF]');
+
+  static bool _isTmdbBackdrop(HeroArtworkBundle? b) =>
+      b != null &&
+      (b.backdropSource == 'tmdb' || b.backdropSource == 'tmdb_public');
+
+  static bool _isChineseOriginalTitle(String orig) {
+    final trimmed = orig.trim();
+    if (trimmed.isEmpty) return false;
+    if (_jpKrScriptRe.hasMatch(trimmed)) return false;
+    return CanonicalArtworkMatcher.containsCjk(trimmed);
+  }
+
   /// Shared heuristic inferring TV series vs feature film so Home Hero and
   /// Detail pages compute the exact same [buildCacheKey] and share 100% cache
   /// hits without duplicate network lookups.
@@ -539,23 +563,21 @@ class HeroArtworkCoordinator {
     String tag = '',
   }) {
     final hay = '$remarks $tag $title';
-    return hay.contains('集') ||
-        hay.contains('季') ||
-        hay.contains('更新') ||
-        hay.contains('剧') ||
-        hay.contains('番') ||
-        hay.contains('连载') ||
-        RegExp(r'\bS0?\d{1,2}\b', caseSensitive: false).hasMatch(hay);
+    if (_tvEpisodeOrSeriesRe.hasMatch(hay)) return true;
+    if (_movieMarkerRe.hasMatch(hay)) return false;
+    return false;
   }
 
   static String buildCacheKey({
     required String title,
     String year = '',
+    String siteName = '',
     bool? preferTv,
   }) {
     final q = CanonicalMediaQuery.parse(
       title: title,
       yearHint: year,
+      siteName: siteName,
       preferTv: preferTv,
     );
     final seasonTag = q.seasonNumber != null ? 's${q.seasonNumber}' : '';
@@ -584,16 +606,25 @@ class HeroArtworkCoordinator {
 
   static bool _isDirectTmdbHost(String host) {
     final h = host.toLowerCase();
-    return h == 'api.themoviedb.org' || h == 'image.tmdb.org';
+    return h == 'api.themoviedb.org' ||
+        h == 'image.tmdb.org' ||
+        h == 'www.themoviedb.org' ||
+        h == 'media.themoviedb.org';
   }
 
   /// 0ms synchronous memory cache peek.
   HeroArtworkBundle? peekCached({
     required String title,
     String year = '',
+    String siteName = '',
     bool? preferTv,
   }) {
-    final key = buildCacheKey(title: title, year: year, preferTv: preferTv);
+    final key = buildCacheKey(
+      title: title,
+      year: year,
+      siteName: siteName,
+      preferTv: preferTv,
+    );
     final hit = _memoryCache[key];
     if (hit == null) return null;
     if (_now().toUtc().difference(hit.resolvedAt.toUtc()) > positiveCacheTtl) {
@@ -618,6 +649,7 @@ class HeroArtworkCoordinator {
   Future<HeroArtworkBundle?> resolve({
     required String title,
     String year = '',
+    String siteName = '',
     bool? preferTv,
     bool isPrivate = false,
     bool forceRefresh = false,
@@ -626,6 +658,7 @@ class HeroArtworkCoordinator {
     final query = CanonicalMediaQuery.parse(
       title: title,
       yearHint: year,
+      siteName: siteName,
       preferTv: preferTv,
     );
     if (query.coreTitle.isEmpty) return null;
@@ -633,45 +666,58 @@ class HeroArtworkCoordinator {
     final cacheKey = buildCacheKey(
       title: title,
       year: year,
+      siteName: siteName,
       preferTv: preferTv,
     );
 
     if (!forceRefresh) {
-      final mem = peekCached(title: title, year: year, preferTv: preferTv);
+      // Check in-flight first so a progressive backdrop-only publish in Stage 1
+      // never short-circuits callers awaiting the full ClearLogo resolution.
+      final existing = _inFlight[cacheKey];
+      if (existing != null) return existing;
+
+      final mem = peekCached(
+        title: title,
+        year: year,
+        siteName: siteName,
+        preferTv: preferTv,
+      );
       if (mem != null) return mem;
 
       final negUntil = _negativeCache[cacheKey];
       if (negUntil != null && _now().toUtc().isBefore(negUntil)) {
         return null;
       }
+    }
 
-      final disk = await _readFromDisk(cacheKey);
-      if (disk != null) {
-        _putMemory(disk);
-        return disk;
+    // Register the in-flight future synchronously BEFORE any async disk read so
+    // concurrent cold-cache callers share a single disk check + network pass.
+    late final Future<HeroArtworkBundle?> future;
+    future = () async {
+      if (!forceRefresh) {
+        final disk = await _readFromDisk(cacheKey);
+        if (disk != null) {
+          _putMemory(disk);
+          return disk;
+        }
       }
-
-      final existing = _inFlight[cacheKey];
-      if (existing != null) return existing;
-    }
-
-    if (Platform.environment.containsKey('FLUTTER_TEST') &&
-        _injectedClient == null) {
-      return null;
-    }
-
-    final future = _resolveInternal(cacheKey: cacheKey, query: query);
-    _inFlight[cacheKey] = future;
-    try {
-      final result = await future;
+      if (Platform.environment.containsKey('FLUTTER_TEST') &&
+          _injectedClient == null) {
+        return null;
+      }
+      final result = await _resolveInternal(cacheKey: cacheKey, query: query);
       if (result != null && !result.isEmpty) {
         _negativeCache.remove(cacheKey);
-        _putMemory(result);
-        await _writeToDisk(result);
-        return result;
+        final persisted = await _writeToDisk(result);
+        _putMemory(persisted);
+        return persisted;
       }
       _negativeCache[cacheKey] = _now().toUtc().add(negativeCacheTtl);
       return null;
+    }();
+    _inFlight[cacheKey] = future;
+    try {
+      return await future;
     } finally {
       if (identical(_inFlight[cacheKey], future)) {
         _inFlight.remove(cacheKey);
@@ -895,6 +941,7 @@ class HeroArtworkCoordinator {
     // -------------------------------------------------------------------------
     final cfg = tmdbConfig;
     _TmdbResolution? tmdbRes;
+    _PublicTmdbGalleryResolution? publicTmdbRes;
     _MaoyanResolution? maoyanRes;
     _DoubanResolution? doubanRes;
     HeroArtworkBundle? iqiyiBundle;
@@ -916,6 +963,24 @@ class HeroArtworkCoordinator {
               preferIncomingLogo: true,
             );
           }
+        }()
+      else if (cfg.enabled)
+        () async {
+          // Zero-config TMDB public logo gallery: fetches official zh-CN / zh /
+          // en transparent PNG ClearLogos directly from themoviedb.org without
+          // requiring a user-supplied TMDB API key!
+          publicTmdbRes = await _resolveViaPublicTmdbGallery(
+            cacheKey: cacheKey,
+            query: query,
+            imageBaseUrl: cfg.normalizedImageBaseUrl,
+          );
+          if (publicTmdbRes?.bundle != null) {
+            publishBest(
+              publicTmdbRes!.bundle,
+              preferIncomingBackdrop: !_isTmdbBackdrop(best),
+              preferIncomingLogo: true,
+            );
+          }
         }(),
       () async {
         maoyanRes = await _resolveViaMaoyan(
@@ -925,7 +990,7 @@ class HeroArtworkCoordinator {
         if (maoyanRes?.bundle != null) {
           publishBest(
             maoyanRes!.bundle,
-            preferIncomingBackdrop: best == null || best!.backdropSource != 'tmdb',
+            preferIncomingBackdrop: !_isTmdbBackdrop(best),
           );
         }
       }(),
@@ -962,8 +1027,8 @@ class HeroArtworkCoordinator {
         if (doubanRes?.bundle != null) {
           publishBest(
             doubanRes!.bundle,
-            preferIncomingBackdrop: best == null ||
-                (best!.backdropSource != 'tmdb' && best!.backdropSource != 'maoyan'),
+            preferIncomingBackdrop:
+                !_isTmdbBackdrop(best) && best?.backdropSource != 'maoyan',
           );
         }
       }(),
@@ -973,8 +1038,30 @@ class HeroArtworkCoordinator {
     // drama/anime like 《宝珠》 or 《斗罗大陆2》) vs verified foreign-origin
     // (e.g., UK series 《艺术警探》).
     final bool? chineseOrigin = tmdbRes?.isChineseOrigin ??
+        publicTmdbRes?.isChineseOrigin ??
         maoyanRes?.isChineseOrigin ??
         doubanRes?.isChineseOrigin;
+
+    // If Stage 1 public TMDB gallery matched a foreign-origin work whose
+    // Chinese logo group was empty, and Stage 1 Maoyan/Douban/TMDB now confirms
+    // foreign origin, fetch the English official logo from that exact work ID!
+    if ((best == null || !best!.hasVerifiedClearLogo) &&
+        publicTmdbRes != null &&
+        publicTmdbRes!.tmdbId.isNotEmpty &&
+        chineseOrigin == false) {
+      final enFallback = await _fetchPublicTmdbEnglishLogoById(
+        cacheKey: cacheKey,
+        query: query,
+        mediaType: publicTmdbRes!.mediaType,
+        tmdbId: publicTmdbRes!.tmdbId,
+        matchedTitle: publicTmdbRes!.matchedTitle,
+        matchedYear: publicTmdbRes!.matchedYear,
+        imageBaseUrl: cfg.normalizedImageBaseUrl,
+      );
+      if (enFallback != null) {
+        publishBest(enFallback, preferIncomingLogo: true);
+      }
+    }
     // Metahub ClearLogos are English-only. Strictly forbid replacing a Chinese
     // drama/film's title with an English Metahub logo! Only allow Metahub's
     // original English logo when the work is explicitly verified as foreign-
@@ -982,65 +1069,118 @@ class HeroArtworkCoordinator {
     final bool allowEnglishMetahubLogo =
         !query.expectsChineseScript || chineseOrigin == false;
 
-    if (best != null &&
-        best!.backdropSource == 'tmdb' &&
+    final bool stage1Complete = _isTmdbBackdrop(best) &&
         best!.hasVerifiedBackdrop &&
-        (best!.hasVerifiedClearLogo || !allowEnglishMetahubLogo)) {
-      return best;
-    }
+        (best!.hasVerifiedClearLogo || !allowEnglishMetahubLogo);
 
-    // -------------------------------------------------------------------------
-    // Stage 2: Metahub / Cinemeta / IMDb Textless 1080p Backdrop Enrichment
-    //   (and English ClearLogo ONLY for verified foreign-origin works when no
-    //   Chinese ClearLogo exists). Never stalls Stage 1's fast paint!
-    // -------------------------------------------------------------------------
-    final tmdbImdbId = tmdbRes?.imdbId ?? '';
-    final latinCandidates = <String>[
-      ...?tmdbRes?.latinAliases,
-      ...?maoyanRes?.latinAliases,
-      ...?doubanRes?.latinAliases,
-      if (!query.expectsChineseScript && query.cleanedTitle.trim().isNotEmpty)
-        query.cleanedTitle.trim(),
-    ];
-    final inferredYear =
-        query.year ?? maoyanRes?.matchedYear ?? doubanRes?.matchedYear;
-    final wantCleanMetahubBackdrop = best == null ||
-        !best!.hasVerifiedBackdrop ||
-        best!.backdropSource != 'tmdb';
-    final wantMetahubPortrait = best == null || !best!.hasVerifiedPortraitPoster;
-    final wantMetahubLogo =
-        allowEnglishMetahubLogo && (best == null || !best!.hasVerifiedClearLogo);
+    if (!stage1Complete) {
+      // -----------------------------------------------------------------------
+      // Stage 2: Metahub / Cinemeta / IMDb Textless 1080p Backdrop Enrichment
+      //   (and English ClearLogo ONLY for verified foreign-origin works when no
+      //   Chinese ClearLogo exists). Never stalls Stage 1's fast paint!
+      // -----------------------------------------------------------------------
+      final tmdbImdbId = tmdbRes?.imdbId ?? '';
+      final latinCandidates = <String>[
+        ...?tmdbRes?.latinAliases,
+        ...?publicTmdbRes?.latinAliases,
+        ...?maoyanRes?.latinAliases,
+        ...?doubanRes?.latinAliases,
+        if (!query.expectsChineseScript && query.cleanedTitle.trim().isNotEmpty)
+          query.cleanedTitle.trim(),
+      ];
+      final inferredYear =
+          query.year ?? maoyanRes?.matchedYear ?? doubanRes?.matchedYear;
+      final wantCleanMetahubBackdrop = best == null ||
+          !best!.hasVerifiedBackdrop ||
+          !_isTmdbBackdrop(best);
+      final wantMetahubPortrait =
+          best == null || !best!.hasVerifiedPortraitPoster;
+      final wantMetahubLogo = allowEnglishMetahubLogo &&
+          (best == null || !best!.hasVerifiedClearLogo);
 
-    if (wantCleanMetahubBackdrop || wantMetahubPortrait || wantMetahubLogo) {
-      final metaBundle = await _resolveViaCinemetaMetahub(
-        cacheKey: cacheKey,
-        query: query,
-        knownImdbId: tmdbImdbId,
-        latinAliases: latinCandidates,
-        corroboratedYear: inferredYear,
-        allowDirectCjkImdbLookup: true,
-        needBackdrop: wantCleanMetahubBackdrop,
-        needPortrait: wantMetahubPortrait,
-        needLogo: wantMetahubLogo,
-        onPartialBundle: (partial) {
+      if (wantCleanMetahubBackdrop || wantMetahubPortrait || wantMetahubLogo) {
+        final metaBundle = await _resolveViaCinemetaMetahub(
+          cacheKey: cacheKey,
+          query: query,
+          knownImdbId: tmdbImdbId,
+          latinAliases: latinCandidates,
+          corroboratedYear: inferredYear,
+          allowDirectCjkImdbLookup: true,
+          needBackdrop: wantCleanMetahubBackdrop,
+          needPortrait: wantMetahubPortrait,
+          needLogo: wantMetahubLogo,
+          onPartialBundle: (partial) {
+            final preferMetaBg =
+                !_isTmdbBackdrop(best) && partial.hasVerifiedBackdrop;
+            publishBest(
+              partial,
+              preferIncomingBackdrop: preferMetaBg,
+              preferIncomingLogo: false,
+            );
+          },
+        );
+        if (metaBundle != null) {
           final preferMetaBg =
-              (best == null || best!.backdropSource != 'tmdb') &&
-                  partial.hasVerifiedBackdrop;
+              !_isTmdbBackdrop(best) && metaBundle.hasVerifiedBackdrop;
           publishBest(
-            partial,
+            metaBundle,
             preferIncomingBackdrop: preferMetaBg,
             preferIncomingLogo: false,
           );
-        },
-      );
-      if (metaBundle != null) {
-        final preferMetaBg = (best == null || best!.backdropSource != 'tmdb') &&
-            metaBundle.hasVerifiedBackdrop;
-        publishBest(
-          metaBundle,
-          preferIncomingBackdrop: preferMetaBg,
-          preferIncomingLogo: false,
-        );
+        }
+      }
+    }
+
+    // Pre-fetch verified TMDB backdrop & portrait bytes through our
+    // ResilientHttpClient (inherits WindowsSystemProxy + CmsDohResolver) so
+    // Windows Hero/Detail never break on proxy-unaware Image.network.
+    // Non-TMDB sources (e.g. HEAD-verified Metahub, domestic Maoyan/iQIYI)
+    // keep their lightweight HEAD/URL path without redundant GETs.
+    if (best != null && !best!.isEmpty) {
+      bool isTmdbAsset(String source, String url) {
+        if (source == 'tmdb' || source == 'tmdb_public') return true;
+        final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+        return host == 'image.tmdb.org' ||
+            host.endsWith('.tmdb.org') ||
+            host == 'media.themoviedb.org';
+      }
+
+      final needBgBytes = best!.backdropUrl.trim().isNotEmpty &&
+          isTmdbAsset(best!.backdropSource, best!.backdropUrl) &&
+          (best!.backdropMemoryBytes == null ||
+              best!.backdropMemoryBytes!.isEmpty);
+      final needVtBytes = best!.portraitPosterUrl.trim().isNotEmpty &&
+          isTmdbAsset(best!.portraitPosterSource, best!.portraitPosterUrl) &&
+          (best!.portraitPosterMemoryBytes == null ||
+              best!.portraitPosterMemoryBytes!.isEmpty);
+      if (needBgBytes || needVtBytes) {
+        Uint8List? bgBytes;
+        Uint8List? vtBytes;
+        await Future.wait<void>(<Future<void>>[
+          if (needBgBytes)
+            () async {
+              bgBytes = await _fetchVerifiedImageBytes(
+                url: best!.backdropUrl,
+                headers: best!.backdropHeaders,
+                timeout: logoDownloadTimeout,
+              );
+            }(),
+          if (needVtBytes)
+            () async {
+              vtBytes = await _fetchVerifiedImageBytes(
+                url: best!.portraitPosterUrl,
+                headers: best!.portraitPosterHeaders,
+                timeout: logoDownloadTimeout,
+              );
+            }(),
+        ]);
+        if (bgBytes != null || vtBytes != null) {
+          best = best!.copyWith(
+            backdropMemoryBytes: bgBytes ?? best!.backdropMemoryBytes,
+            portraitPosterMemoryBytes:
+                vtBytes ?? best!.portraitPosterMemoryBytes,
+          );
+        }
       }
     }
     return best;
@@ -1329,21 +1469,25 @@ class HeroArtworkCoordinator {
             }
           }
 
-          // Pick ClearLogo PNG: strictly prefer Chinese (CN/SG > zh > TW/HK)
-          // first, then language-neutral, then English as graceful fallback
-          // (rendered with Chinese sub-caption by WindowsCinemaTitleArt).
+          // Pick ClearLogo PNG (or SVG auto-rasterized to PNG by TMDB CDN):
+          // strictly prefer Chinese (CN/SG > zh > TW/HK) first, then
+          // language-neutral, then English as graceful fallback.
           final logos = decoded['logos'];
           if (logos is List) {
             int bestLangRank = 999;
             double bestLogoScore = -1.0;
             for (final raw in logos.whereType<Map>()) {
               final fp = (raw['file_path'] ?? '').toString().trim();
-              if (fp.isEmpty || !fp.toLowerCase().endsWith('.png')) continue;
+              final lowerFp = fp.toLowerCase();
+              if (fp.isEmpty ||
+                  (!lowerFp.endsWith('.png') && !lowerFp.endsWith('.svg'))) {
+                continue;
+              }
               final w = (raw['width'] as num?)?.toInt() ?? 0;
               final h = (raw['height'] as num?)?.toInt() ?? 0;
-              if (w < 140 || h < 28) continue;
+              if (w < 100 || h < 24) continue;
               final aspect = w / h;
-              if (aspect < 1.20 || aspect > 8.0) continue;
+              if (aspect < 0.75 || aspect > 8.0) continue;
 
               final lang = (raw['iso_639_1'] ?? '').toString().toLowerCase();
               final country =
@@ -1435,11 +1579,23 @@ class HeroArtworkCoordinator {
     StrictClearLogoResult? verifiedLogo;
     String diskPath = '';
     if (bestLogoPath.isNotEmpty) {
-      final logoUrl = '$imageBase/t/p/original$bestLogoPath';
+      // TMDB CDN rasterizes `.svg` ClearLogos to transparent PNG when
+      // requested as `.png` under `/t/p/w500/`, which is also ~10x faster and
+      // safer than 4K `/t/p/original` PNGs.
+      final pngLogoPath = bestLogoPath.toLowerCase().endsWith('.svg')
+          ? '${bestLogoPath.substring(0, bestLogoPath.length - 4)}.png'
+          : bestLogoPath;
       verifiedLogo = await _downloadAndVerifyLogo(
-        url: logoUrl,
+        url: '$imageBase/t/p/w500$pngLogoPath',
         headers: const <String, String>{},
         timeout: logoDownloadTimeout,
+        allowCompactTitleLogo: true,
+      );
+      verifiedLogo ??= await _downloadAndVerifyLogo(
+        url: '$imageBase/t/p/original$pngLogoPath',
+        headers: const <String, String>{},
+        timeout: logoDownloadTimeout,
+        allowCompactTitleLogo: true,
       );
       if (verifiedLogo != null) {
         diskPath = await _writePngToDisk(cacheKey, verifiedLogo.pngBytes);
@@ -1474,6 +1630,635 @@ class HeroArtworkCoordinator {
       latinAliases: tmdbLatinAliases.toList(growable: false),
       isChineseOrigin: matchedChineseOrigin,
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tier 1B: Zero-Config TMDB Public Logo Gallery (www.themoviedb.org)
+  //   Fetches official zh-CN / zh-SG / zh / en transparent PNG ClearLogos
+  //   directly from TMDB's public gallery pages without requiring an API key.
+  // ---------------------------------------------------------------------------
+
+  static final RegExp _publicTmdbTitlePathRe = RegExp(
+    r'^(?:https://www\.themoviedb\.org)?/(movie|tv)/([1-9][0-9]{0,9})(?:-[^/?#]+)?(?:\?[^#]*)?$',
+    caseSensitive: false,
+  );
+  static final RegExp _publicTmdbLogoPathRe = RegExp(
+    r'^/t/p/(?:original|w\d+(?:_and_h\d+_[a-z0-9_]+)?)/([A-Za-z0-9_-]{1,100}\.(?:png|svg))$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _publicTmdbImagePathRe = RegExp(
+    r'^/t/p/(?:original|w\d+(?:_and_h\d+_[a-z0-9_]+)?)/([A-Za-z0-9_-]{1,100}\.(?:jpg|jpeg|png|webp))$',
+    caseSensitive: false,
+  );
+
+  static Uri? _resolvePublicTmdbMediaUri(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('//')) {
+      return Uri.tryParse('https:$trimmed');
+    }
+    if (trimmed.startsWith('/t/p/')) {
+      final rel = Uri.tryParse(trimmed);
+      if (rel == null) return null;
+      return Uri.https('media.themoviedb.org', rel.path,
+          rel.hasQuery ? rel.queryParameters : null);
+    }
+    return Uri.tryParse(trimmed);
+  }
+
+  static String? _extractPublicTmdbLogoFilename(String href) {
+    final uri = _resolvePublicTmdbMediaUri(href);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return null;
+    final host = uri.host.toLowerCase();
+    if (host != 'image.tmdb.org' && host != 'media.themoviedb.org') {
+      return null;
+    }
+    return _publicTmdbLogoPathRe.firstMatch(uri.path)?.group(1);
+  }
+
+  static String? _extractPublicTmdbImageFilename(String href) {
+    final uri = _resolvePublicTmdbMediaUri(href);
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return null;
+    final host = uri.host.toLowerCase();
+    if (host != 'image.tmdb.org' && host != 'media.themoviedb.org') {
+      return null;
+    }
+    return _publicTmdbImagePathRe.firstMatch(uri.path)?.group(1);
+  }
+
+  Future<_PublicTmdbGalleryResolution?> _resolveViaPublicTmdbGallery({
+    required String cacheKey,
+    required CanonicalMediaQuery query,
+    required String imageBaseUrl,
+  }) async {
+    const webHost = 'www.themoviedb.org';
+    if (_isHostCircuitOpen(webHost)) return null;
+
+    final searchTypes = query.preferTv
+        ? const <String>['tv', 'movie']
+        : const <String>['movie', 'tv'];
+    final searchQueries = _buildSearchQueryVariants(query);
+    const webHeaders = <String, String>{
+      'User-Agent': _desktopUa,
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.5',
+    };
+
+    String matchedType = '';
+    String matchedId = '';
+    String matchedTitle = '';
+    String matchedOrig = '';
+    String matchedYear = '';
+    double bestScore = -1000.0;
+    final latinAliases = <String>{};
+
+    for (final mediaType in searchTypes) {
+      for (final sq in searchQueries.take(3)) {
+        try {
+          final uri = Uri.https(
+            webHost,
+            '/search/$mediaType',
+            <String, String>{'language': 'zh-CN', 'query': sq},
+          );
+          final resp = await _client
+              .get(uri, headers: webHeaders)
+              .timeout(directTmdbTimeout);
+          if (resp.statusCode == 403 || resp.statusCode == 429) {
+            _tripHostCircuit(webHost);
+            return null;
+          }
+          if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
+          if (resp.bodyBytes.length > 1024 * 1024) continue;
+          final doc = html_parser.parse(resp.body);
+          final results = doc.getElementById('${mediaType}_results') ??
+              doc.querySelector('.search_results.$mediaType .results') ??
+              doc.querySelector('.results') ??
+              doc.body;
+          if (results == null) continue;
+
+          for (final heading in results.querySelectorAll('a[data-media-type] > h2, .title a > h2')) {
+            final link = heading.parent;
+            if (link == null) continue;
+            final href = (link.attributes['href'] ?? '').trim();
+            final pathMatch = _publicTmdbTitlePathRe.firstMatch(href);
+            if (pathMatch == null || pathMatch.group(1) != mediaType) continue;
+            final dataMedia = (link.attributes['data-media-type'] ?? '').trim();
+            if (dataMedia.isNotEmpty && dataMedia != mediaType) continue;
+
+            // Real TMDB search HTML renders foreign titles as:
+            //   <h2>怪奇物语 <span class="title">(Stranger Things)</span></h2>
+            // or two <span> children. Inspect heading.nodes directly so the
+            // bare localized text node is NEVER discarded!
+            final localizedParts = <String>[];
+            String origRaw = '';
+            for (final node in heading.nodes) {
+              if (node.nodeType == 1) {
+                final text = (node.text ?? '').trim();
+                final isOrigSpan = text.startsWith('(') && text.endsWith(')');
+                if (isOrigSpan && origRaw.isEmpty) {
+                  origRaw = text;
+                } else if (text.isNotEmpty) {
+                  localizedParts.add(text);
+                }
+              } else {
+                final text = (node.text ?? '').trim();
+                if (text.isNotEmpty) localizedParts.add(text);
+              }
+            }
+            String localized = localizedParts.join(' ').trim();
+            if (localized.isEmpty) {
+              final spans = heading.querySelectorAll('span');
+              if (spans.length >= 2) {
+                localized = spans.first.text.trim();
+                if (origRaw.isEmpty) origRaw = spans[1].text.trim();
+              } else {
+                localized = heading.text.trim();
+              }
+            }
+            final original = origRaw.replaceAll(RegExp(r'^\(|\)$'), '').trim();
+            final dateNode = link.nextElementSibling;
+            final dateText = (dateNode != null &&
+                    dateNode.classes.contains('release_date'))
+                ? dateNode.text.trim()
+                : '';
+            final candYear =
+                CanonicalArtworkMatcher.extractYear(dateText)?.toString() ?? '';
+
+            final verdict = CanonicalArtworkMatcher.evaluate(
+              query: query,
+              candidateTitle: localized,
+              candidateOriginalTitle: original,
+              candidateYear: candYear,
+              candidateIsTv: mediaType == 'tv',
+              minScore: 82.0,
+              allowSeriesPremiereYear: mediaType == 'tv',
+            );
+            if (!verdict.accepted) continue;
+            if (verdict.score > bestScore) {
+              bestScore = verdict.score;
+              matchedType = mediaType;
+              matchedId = pathMatch.group(2)!;
+              matchedTitle = localized.isNotEmpty ? localized : original;
+              matchedOrig = original;
+              matchedYear = candYear;
+              if (_isLatinAlias(original)) {
+                final cleaned = _stripSeasonFromLatin(original);
+                if (cleaned.isNotEmpty) latinAliases.add(cleaned);
+              }
+            }
+          }
+        } on TimeoutException {
+          _tripHostCircuit(webHost);
+          return null;
+        } on SocketException {
+          _tripHostCircuit(webHost);
+          return null;
+        } catch (_) {}
+        if (matchedId.isNotEmpty && bestScore >= 110.0) break;
+      }
+      if (matchedId.isNotEmpty && bestScore >= 110.0) break;
+    }
+
+    if (matchedId.isEmpty) return null;
+
+    bool? isChineseOrigin;
+    if (matchedOrig.isNotEmpty) {
+      isChineseOrigin = _isChineseOriginalTitle(matchedOrig);
+    }
+
+    // Fetch Chinese ClearLogo, 16:9 widescreen backdrop, and 2:3 official
+    // portrait poster in parallel from this exact public TMDB gallery ID!
+    ({int rank, List<String> files})? zhPick;
+    ({String url, bool isTextless})? backdropPick;
+    String portraitUrl = '';
+    await Future.wait<void>(<Future<void>>[
+      () async {
+        zhPick = await _selectPublicTmdbChineseLogo(
+          mediaType: matchedType,
+          tmdbId: matchedId,
+          headers: webHeaders,
+          imageBaseUrl: imageBaseUrl,
+        );
+      }(),
+      () async {
+        backdropPick = await _selectPublicTmdbGalleryBackdrop(
+          mediaType: matchedType,
+          tmdbId: matchedId,
+          headers: webHeaders,
+          imageBaseUrl: imageBaseUrl,
+        );
+      }(),
+      () async {
+        portraitUrl = await _selectPublicTmdbGalleryPoster(
+              mediaType: matchedType,
+              tmdbId: matchedId,
+              headers: webHeaders,
+              imageBaseUrl: imageBaseUrl,
+            ) ??
+            '';
+      }(),
+    ]);
+
+    List<String> chosenFiles = zhPick?.files ?? const <String>[];
+    bool isLocalized = true;
+    if (chosenFiles.isEmpty &&
+        (!query.expectsChineseScript || isChineseOrigin == false)) {
+      final enPick = await _selectPublicTmdbGalleryLogo(
+        mediaType: matchedType,
+        tmdbId: matchedId,
+        locale: 'en-US',
+        imageLanguage: 'en',
+        headers: webHeaders,
+        imageBaseUrl: imageBaseUrl,
+        englishOnly: true,
+      );
+      if (enPick != null && enPick.files.isNotEmpty) {
+        chosenFiles = enPick.files;
+        isLocalized = !query.expectsChineseScript;
+      }
+    }
+
+    StrictClearLogoResult? verifiedLogo;
+    if (chosenFiles.isNotEmpty) {
+      verifiedLogo = await _downloadVerifiedPublicTmdbLogo(
+        files: chosenFiles,
+        imageBaseUrl: imageBaseUrl,
+      );
+    }
+
+    final backdropUrl = backdropPick?.url ?? '';
+    HeroArtworkBundle? bundle;
+    if (verifiedLogo != null ||
+        backdropUrl.isNotEmpty ||
+        portraitUrl.isNotEmpty) {
+      bundle = HeroArtworkBundle(
+        cacheKey: cacheKey,
+        title: query.cleanedTitle,
+        year: query.year?.toString() ?? matchedYear,
+        identity: ResolvedMediaIdentity(
+          source: 'tmdb_public',
+          externalId: '$matchedType:$matchedId',
+          matchedTitle: matchedTitle,
+          matchedYear: matchedYear,
+          isTv: matchedType == 'tv',
+        ),
+        backdropUrl: backdropUrl,
+        backdropSource: backdropUrl.isNotEmpty ? 'tmdb_public' : '',
+        backdropIsTextless: backdropPick?.isTextless ?? false,
+        portraitPosterUrl: portraitUrl,
+        portraitPosterSource: portraitUrl.isNotEmpty ? 'tmdb_public' : '',
+        clearLogoPngBytes: verifiedLogo?.pngBytes,
+        clearLogoDiskPath: '',
+        clearLogoWidth: verifiedLogo?.width ?? 0,
+        clearLogoHeight: verifiedLogo?.height ?? 0,
+        clearLogoDarkInk: verifiedLogo?.isDarkInk ?? false,
+        clearLogoIsLocalized: isLocalized,
+        clearLogoSource: verifiedLogo != null ? 'tmdb_public' : '',
+        resolvedAt: _now().toUtc(),
+      );
+    }
+
+    return _PublicTmdbGalleryResolution(
+      bundle: bundle,
+      mediaType: matchedType,
+      tmdbId: matchedId,
+      matchedTitle: matchedTitle,
+      matchedYear: matchedYear,
+      latinAliases: latinAliases.toList(growable: false),
+      isChineseOrigin: isChineseOrigin,
+    );
+  }
+
+  Future<StrictClearLogoResult?> _downloadVerifiedPublicTmdbLogo({
+    required List<String> files,
+    required String imageBaseUrl,
+  }) async {
+    for (final file in files.take(3)) {
+      final w500 = await _downloadAndVerifyLogo(
+        url: '$imageBaseUrl/t/p/w500/$file',
+        headers: const <String, String>{},
+        timeout: logoDownloadTimeout,
+        allowCompactTitleLogo: true,
+      );
+      if (w500 != null) return w500;
+      final orig = await _downloadAndVerifyLogo(
+        url: '$imageBaseUrl/t/p/original/$file',
+        headers: const <String, String>{},
+        timeout: logoDownloadTimeout,
+        allowCompactTitleLogo: true,
+      );
+      if (orig != null) return orig;
+    }
+    return null;
+  }
+
+  Future<HeroArtworkBundle?> _fetchPublicTmdbEnglishLogoById({
+    required String cacheKey,
+    required CanonicalMediaQuery query,
+    required String mediaType,
+    required String tmdbId,
+    required String matchedTitle,
+    required String matchedYear,
+    required String imageBaseUrl,
+  }) async {
+    const webHost = 'www.themoviedb.org';
+    if (_isHostCircuitOpen(webHost)) return null;
+    const webHeaders = <String, String>{
+      'User-Agent': _desktopUa,
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+    final enPick = await _selectPublicTmdbGalleryLogo(
+      mediaType: mediaType,
+      tmdbId: tmdbId,
+      locale: 'en-US',
+      imageLanguage: 'en',
+      headers: webHeaders,
+      imageBaseUrl: imageBaseUrl,
+      englishOnly: true,
+    );
+    if (enPick == null || enPick.files.isEmpty) return null;
+    final verifiedLogo = await _downloadVerifiedPublicTmdbLogo(
+      files: enPick.files,
+      imageBaseUrl: imageBaseUrl,
+    );
+    if (verifiedLogo == null) return null;
+    return HeroArtworkBundle(
+      cacheKey: cacheKey,
+      title: query.cleanedTitle,
+      year: query.year?.toString() ?? matchedYear,
+      identity: ResolvedMediaIdentity(
+        source: 'tmdb_public',
+        externalId: '$mediaType:$tmdbId',
+        matchedTitle: matchedTitle,
+        matchedYear: matchedYear,
+        isTv: mediaType == 'tv',
+      ),
+      clearLogoPngBytes: verifiedLogo.pngBytes,
+      clearLogoDiskPath: '',
+      clearLogoWidth: verifiedLogo.width,
+      clearLogoHeight: verifiedLogo.height,
+      clearLogoDarkInk: verifiedLogo.isDarkInk,
+      clearLogoIsLocalized: !query.expectsChineseScript,
+      clearLogoSource: 'tmdb_public',
+      resolvedAt: _now().toUtc(),
+    );
+  }
+
+  Future<({int rank, List<String> files})?> _selectPublicTmdbChineseLogo({
+    required String mediaType,
+    required String tmdbId,
+    required Map<String, String> headers,
+    required String imageBaseUrl,
+  }) async {
+    final first = await _selectPublicTmdbGalleryLogo(
+      mediaType: mediaType,
+      tmdbId: tmdbId,
+      locale: 'zh-CN',
+      imageLanguage: 'zh',
+      headers: headers,
+      imageBaseUrl: imageBaseUrl,
+      englishOnly: false,
+    );
+    if (first != null && first.rank >= 3) {
+      return (rank: first.rank, files: first.files);
+    }
+    // Check CN/SG regional buckets if busy gallery paginated before mainland logos.
+    if (first != null && first.hasRegionalLink) {
+      for (final region in const <String>['CN', 'SG']) {
+        final regional = await _selectPublicTmdbGalleryLogo(
+          mediaType: mediaType,
+          tmdbId: tmdbId,
+          locale: 'zh-CN',
+          imageLanguage: 'zh',
+          imageRegion: region,
+          headers: headers,
+          imageBaseUrl: imageBaseUrl,
+          englishOnly: false,
+        );
+        if (regional != null && regional.rank >= 3) {
+          return (rank: regional.rank, files: regional.files);
+        }
+      }
+    }
+    return first != null ? (rank: first.rank, files: first.files) : null;
+  }
+
+  Future<({int rank, List<String> files, bool hasRegionalLink})?>
+      _selectPublicTmdbGalleryLogo({
+    required String mediaType,
+    required String tmdbId,
+    required String locale,
+    required String imageLanguage,
+    String? imageRegion,
+    required Map<String, String> headers,
+    required String imageBaseUrl,
+    required bool englishOnly,
+  }) async {
+    const webHost = 'www.themoviedb.org';
+    try {
+      final params = <String, String>{
+        'language': locale,
+        'image_language': imageLanguage,
+        if (imageRegion != null && imageRegion.isNotEmpty)
+          'image_region': imageRegion,
+      };
+      final uri = Uri.https(webHost, '/$mediaType/$tmdbId/images/logos', params);
+      final resp = await _client
+          .get(uri, headers: headers)
+          .timeout(directTmdbTimeout);
+      if (resp.statusCode == 403 || resp.statusCode == 429) {
+        _tripHostCircuit(webHost);
+        return null;
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) return null;
+      if (resp.bodyBytes.length > 1024 * 1024) return null;
+      final doc = html_parser.parse(resp.body);
+      // Verify TMDB did not silently fall back to another active language tab
+      // when the requested language bucket is empty (e.g. zh -> en).
+      final activeTabHref = doc
+              .querySelector('ul.panel li.active a[href*="image_language="], a.active[href*="image_language="]')
+              ?.attributes['href'] ??
+          '';
+      if (activeTabHref.isNotEmpty) {
+        final rawTab = Uri.tryParse(activeTabHref);
+        final activeLang =
+            rawTab?.queryParameters['image_language']?.toLowerCase();
+        if (activeLang != null &&
+            activeLang.isNotEmpty &&
+            activeLang != imageLanguage.toLowerCase() &&
+            !(imageLanguage == 'zh' && activeLang.startsWith('zh'))) {
+          return null;
+        }
+      }
+      final hasRegionalLink =
+          doc.querySelector('a[href*="image_region=CN"], a[href*="image_region=SG"]') !=
+              null;
+      final cards = doc.querySelectorAll('ul.images.logos > li');
+      final scored = <({int rank, String file})>[];
+      final seenFiles = <String>{};
+      for (final card in cards) {
+        final tag = card.querySelector('input[data-kind="title_logo"][data-language]');
+        final source = card.querySelector('.image_content > a.image[href]');
+        if (source == null) continue;
+        final href = (source.attributes['href'] ?? '').trim();
+        final rawFile = _extractPublicTmdbLogoFilename(href);
+        if (rawFile == null) continue;
+        final pngFile = rawFile.toLowerCase().endsWith('.svg')
+            ? '${rawFile.substring(0, rawFile.length - 4)}.png'
+            : rawFile;
+        if (!seenFiles.add(pngFile)) continue;
+
+        final lang = (tag?.attributes['data-language'] ?? imageLanguage)
+            .trim()
+            .toLowerCase();
+        final region = (tag?.attributes['data-region'] ?? imageRegion ?? '')
+            .trim()
+            .toUpperCase();
+        int rank;
+        if (englishOnly) {
+          if (lang != 'en' && !lang.startsWith('en-')) continue;
+          rank = 1;
+        } else {
+          if (lang != 'zh' && !lang.startsWith('zh-')) continue;
+          if (region == 'CN' || region == 'SG') {
+            rank = 3;
+          } else if (region == 'TW' || region == 'HK' || region == 'MO') {
+            rank = 1;
+          } else {
+            rank = 2;
+          }
+        }
+        scored.add((rank: rank, file: pngFile));
+      }
+      if (scored.isEmpty) return null;
+      scored.sort((a, b) => b.rank.compareTo(a.rank));
+      return (
+        rank: scored.first.rank,
+        files: scored.take(3).map((e) => e.file).toList(growable: false),
+        hasRegionalLink: hasRegionalLink,
+      );
+    } on TimeoutException {
+      _tripHostCircuit(webHost);
+      return null;
+    } on SocketException {
+      _tripHostCircuit(webHost);
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches a verified 16:9 widescreen backdrop from TMDB's public gallery
+  /// (`/{type}/{id}/images/backdrops`), preferring textless (`xx` / no language)
+  /// stills so wide desktop Hero canvases look cinematic and crisp.
+  Future<({String url, bool isTextless})?> _selectPublicTmdbGalleryBackdrop({
+    required String mediaType,
+    required String tmdbId,
+    required Map<String, String> headers,
+    required String imageBaseUrl,
+  }) async {
+    const webHost = 'www.themoviedb.org';
+    if (_isHostCircuitOpen(webHost)) return null;
+    for (final params in const <Map<String, String>>[
+      {'language': 'zh-CN', 'image_language': 'xx'},
+      {'language': 'zh-CN'},
+    ]) {
+      try {
+        final uri = Uri.https(
+          webHost,
+          '/$mediaType/$tmdbId/images/backdrops',
+          params,
+        );
+        final resp = await _client
+            .get(uri, headers: headers)
+            .timeout(directTmdbTimeout);
+        if (resp.statusCode == 403 || resp.statusCode == 429) {
+          _tripHostCircuit(webHost);
+          return null;
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
+        if (resp.bodyBytes.length > 1024 * 1024) continue;
+        final doc = html_parser.parse(resp.body);
+        // Strictly scope to `ul.images.backdrops > li` so unrelated header
+        // portrait posters are NEVER picked as widescreen backdrops.
+        final cards = doc.querySelectorAll('ul.images.backdrops > li');
+        for (final node in cards) {
+          final source =
+              node.querySelector('.image_content > a.image[href], a.image[href]');
+          if (source == null) continue;
+          final rawFile = _extractPublicTmdbImageFilename(
+            source.attributes['href'] ?? '',
+          );
+          if (rawFile == null) continue;
+          final isTextless = params['image_language'] == 'xx';
+          return (
+            url: '$imageBaseUrl/t/p/w1280/$rawFile',
+            isTextless: isTextless,
+          );
+        }
+      } on TimeoutException {
+        _tripHostCircuit(webHost);
+        return null;
+      } on SocketException {
+        _tripHostCircuit(webHost);
+        return null;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Fetches a verified 2:3 vertical official poster from TMDB's public gallery
+  /// (`/{type}/{id}/images/posters`) for narrow / portrait Windows hero views.
+  Future<String?> _selectPublicTmdbGalleryPoster({
+    required String mediaType,
+    required String tmdbId,
+    required Map<String, String> headers,
+    required String imageBaseUrl,
+  }) async {
+    const webHost = 'www.themoviedb.org';
+    if (_isHostCircuitOpen(webHost)) return null;
+    for (final params in const <Map<String, String>>[
+      {'language': 'zh-CN', 'image_language': 'zh'},
+      {'language': 'zh-CN'},
+    ]) {
+      try {
+        final uri = Uri.https(
+          webHost,
+          '/$mediaType/$tmdbId/images/posters',
+          params,
+        );
+        final resp = await _client
+            .get(uri, headers: headers)
+            .timeout(directTmdbTimeout);
+        if (resp.statusCode == 403 || resp.statusCode == 429) {
+          _tripHostCircuit(webHost);
+          return null;
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
+        if (resp.bodyBytes.length > 1024 * 1024) continue;
+        final doc = html_parser.parse(resp.body);
+        final cards = doc.querySelectorAll('ul.images.posters > li');
+        for (final node in cards) {
+          final source =
+              node.querySelector('.image_content > a.image[href], a.image[href]');
+          if (source == null) continue;
+          final rawFile = _extractPublicTmdbImageFilename(
+            source.attributes['href'] ?? '',
+          );
+          if (rawFile == null) continue;
+          return '$imageBaseUrl/t/p/w780/$rawFile';
+        }
+      } on TimeoutException {
+        _tripHostCircuit(webHost);
+        return null;
+      } on SocketException {
+        _tripHostCircuit(webHost);
+        return null;
+      } catch (_) {}
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------
@@ -1973,7 +2758,7 @@ class HeroArtworkCoordinator {
             matchedPortraitUrl = extractDoubanPortrait(decoded);
             doubanChineseOrigin = _inferChineseOriginFromText(subtitle) ??
                 (origTitle.isNotEmpty
-                    ? CanonicalArtworkMatcher.containsCjk(origTitle)
+                    ? _isChineseOriginalTitle(origTitle)
                     : null);
             recordLatinAliases(origTitle, akaList);
           }
@@ -2398,6 +3183,7 @@ class HeroArtworkCoordinator {
             url: logoUrl,
             headers: const <String, String>{},
             timeout: logoDownloadTimeout,
+            allowCompactTitleLogo: true,
           );
           if (verifiedLogo != null) {
             logoDiskPath = await _writePngToDisk(cacheKey, verifiedLogo!.pngBytes);
@@ -2785,6 +3571,41 @@ class HeroArtworkCoordinator {
   // Tier 2B: Bilibili PGC Structured Exact Match (16:9 Cover + Title Logo PNG)
   // ---------------------------------------------------------------------------
 
+  Future<String> _ensureBiliBuvid3() async {
+    if (_biliBuvid3.isNotEmpty) return _biliBuvid3;
+    final existing = _biliBuvidFuture;
+    if (existing != null) return existing;
+    final task = () async {
+      try {
+        final resp = await _client.get(
+          Uri.https('api.bilibili.com', '/x/frontend/finger/spi'),
+          headers: const <String, String>{
+            'User-Agent': _desktopUa,
+            'Referer': 'https://www.bilibili.com/',
+            'Accept': 'application/json',
+          },
+        ).timeout(domesticTimeout);
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final doc = jsonDecode(resp.body);
+          final b3 = doc is Map && doc['data'] is Map
+              ? (doc['data']['b_3'] ?? '').toString().trim()
+              : '';
+          if (b3.isNotEmpty) {
+            _biliBuvid3 = b3;
+            return b3;
+          }
+        }
+      } catch (_) {}
+      return 'INFOC000-0000-0000-0000-000000000000infoc';
+    }();
+    _biliBuvidFuture = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_biliBuvidFuture, task)) _biliBuvidFuture = null;
+    }
+  }
+
   Future<HeroArtworkBundle?> _resolveViaBilibili({
     required String cacheKey,
     required CanonicalMediaQuery query,
@@ -2792,10 +3613,11 @@ class HeroArtworkCoordinator {
     final searchTypes = query.preferTv
         ? const <String>['media_bangumi', 'media_ft']
         : const <String>['media_ft', 'media_bangumi'];
-    const headers = <String, String>{
+    final buvid3 = await _ensureBiliBuvid3();
+    final headers = <String, String>{
       'User-Agent': _desktopUa,
       'Referer': 'https://search.bilibili.com/',
-      'Cookie': 'buvid3=INFOC000-0000-0000-0000-000000000000infoc; b_nut=1700000000',
+      'Cookie': 'buvid3=$buvid3; b_nut=${_now().millisecondsSinceEpoch ~/ 1000}',
       'Accept': 'application/json',
     };
 
@@ -2857,6 +3679,42 @@ class HeroArtworkCoordinator {
 
           var logoUrl =
               (item['title_logo'] ?? item['logo'] ?? '').toString().trim();
+          final ssid = (item['season_id'] ?? '').toString().trim();
+          if (logoUrl.isEmpty && ssid.isNotEmpty) {
+            try {
+              final seasonResp = await _client.get(
+                Uri.https(
+                  'api.bilibili.com',
+                  '/pgc/view/web/season',
+                  <String, String>{'season_id': ssid},
+                ),
+                headers: headers,
+              ).timeout(domesticTimeout);
+              if (seasonResp.statusCode >= 200 && seasonResp.statusCode < 300) {
+                final sDoc = jsonDecode(seasonResp.body);
+                final sRes = sDoc is Map ? sDoc['result'] : null;
+                if (sRes is Map) {
+                  logoUrl = (sRes['title_logo'] ?? sRes['logo'] ?? '')
+                      .toString()
+                      .trim();
+                  if (bgUrl.isEmpty) {
+                    var hc = (sRes['horizontal_cover_169'] ??
+                            sRes['horizontal_cover_16_9'] ??
+                            '')
+                        .toString()
+                        .trim();
+                    if (hc.startsWith('//')) hc = 'https:$hc';
+                    if (hc.startsWith('http://')) {
+                      hc = hc.replaceFirst('http://', 'https://');
+                    }
+                    final at = hc.indexOf('@');
+                    if (at > 0) hc = hc.substring(0, at);
+                    if (TmdbUserConfig.isValidHttpUrl(hc)) bgUrl = hc;
+                  }
+                }
+              }
+            } catch (_) {}
+          }
           if (logoUrl.startsWith('//')) logoUrl = 'https:$logoUrl';
           if (logoUrl.startsWith('http://')) {
             logoUrl = logoUrl.replaceFirst('http://', 'https://');
@@ -2872,6 +3730,7 @@ class HeroArtworkCoordinator {
                 'Referer': 'https://www.bilibili.com/',
               },
               timeout: domesticTimeout,
+              allowCompactTitleLogo: true,
             );
             if (verifiedLogo != null) {
               diskPath = await _writePngToDisk(cacheKey, verifiedLogo.pngBytes);
@@ -2879,14 +3738,15 @@ class HeroArtworkCoordinator {
           }
 
           if (bgUrl.isEmpty && verifiedLogo == null) continue;
-          final ssid = (item['season_id'] ?? item['media_id'] ?? '').toString();
+          final effectiveId =
+              ssid.isNotEmpty ? ssid : (item['media_id'] ?? '').toString();
           return HeroArtworkBundle(
             cacheKey: cacheKey,
             title: query.cleanedTitle,
             year: query.year?.toString() ?? '',
             identity: ResolvedMediaIdentity(
               source: 'bilibili',
-              externalId: ssid.isNotEmpty ? ssid : candTitle,
+              externalId: effectiveId.isNotEmpty ? effectiveId : candTitle,
               matchedTitle: candTitle,
               matchedYear: candYear,
               isTv: isTv,
@@ -2918,6 +3778,7 @@ class HeroArtworkCoordinator {
     required String url,
     required Map<String, String> headers,
     required Duration timeout,
+    bool allowCompactTitleLogo = false,
   }) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null ||
@@ -2942,10 +3803,16 @@ class HeroArtworkCoordinator {
       }
       try {
         return await Isolate.run(
-          () => StrictClearLogoVerifier.verifyAndTrim(bytes),
+          () => StrictClearLogoVerifier.verifyAndTrim(
+            bytes,
+            allowCompactTitleLogo: allowCompactTitleLogo,
+          ),
         );
       } catch (_) {
-        return StrictClearLogoVerifier.verifyAndTrim(bytes);
+        return StrictClearLogoVerifier.verifyAndTrim(
+          bytes,
+          allowCompactTitleLogo: allowCompactTitleLogo,
+        );
       }
     } catch (_) {
       return null;
@@ -2994,27 +3861,43 @@ class HeroArtworkCoordinator {
     }
   }
 
-  Future<void> _writeToDisk(HeroArtworkBundle bundle) async {
+  Future<HeroArtworkBundle> _writeToDisk(HeroArtworkBundle bundle) async {
     final dir = _cacheDir;
-    if (dir == null) return;
+    if (dir == null) return bundle;
     try {
       if (!await dir.exists()) await dir.create(recursive: true);
       final hash = _cacheFileHash(bundle.cacheKey);
-      if (bundle.backdropMemoryBytes != null &&
-          bundle.backdropMemoryBytes!.isNotEmpty) {
-        final bgPath = '${dir.path}${Platform.pathSeparator}${hash}_bg.img';
-        await _writeAtomically(bgPath, bundle.backdropMemoryBytes!);
+      var persisted = bundle;
+      // Persist the winning ClearLogo PNG once here (eliminates parallel
+      // resolver disk overwrite races across Stage 1 / Stage 2).
+      if (bundle.clearLogoPngBytes != null &&
+          bundle.clearLogoPngBytes!.isNotEmpty) {
+        final pngPath = await _writePngToDisk(
+          bundle.cacheKey,
+          bundle.clearLogoPngBytes!,
+        );
+        if (pngPath.isNotEmpty && pngPath != bundle.clearLogoDiskPath) {
+          persisted = persisted.copyWith(clearLogoDiskPath: pngPath);
+        }
       }
-      if (bundle.portraitPosterMemoryBytes != null &&
-          bundle.portraitPosterMemoryBytes!.isNotEmpty) {
+      if (persisted.backdropMemoryBytes != null &&
+          persisted.backdropMemoryBytes!.isNotEmpty) {
+        final bgPath = '${dir.path}${Platform.pathSeparator}${hash}_bg.img';
+        await _writeAtomically(bgPath, persisted.backdropMemoryBytes!);
+      }
+      if (persisted.portraitPosterMemoryBytes != null &&
+          persisted.portraitPosterMemoryBytes!.isNotEmpty) {
         final vtPath = '${dir.path}${Platform.pathSeparator}${hash}_vt.img';
-        await _writeAtomically(vtPath, bundle.portraitPosterMemoryBytes!);
+        await _writeAtomically(vtPath, persisted.portraitPosterMemoryBytes!);
       }
       final target = '${dir.path}${Platform.pathSeparator}$hash.json';
       final bytes =
-          Uint8List.fromList(utf8.encode(jsonEncode(bundle.toMetaJson())));
+          Uint8List.fromList(utf8.encode(jsonEncode(persisted.toMetaJson())));
       await _writeAtomically(target, bytes);
-    } catch (_) {}
+      return persisted;
+    } catch (_) {
+      return bundle;
+    }
   }
 
   Future<void> _writeAtomically(String targetPath, Uint8List bytes) async {
@@ -3140,6 +4023,26 @@ class _TmdbResolution {
   const _TmdbResolution({
     required this.bundle,
     this.imdbId = '',
+    this.latinAliases = const <String>[],
+    this.isChineseOrigin,
+  });
+}
+
+class _PublicTmdbGalleryResolution {
+  final HeroArtworkBundle? bundle;
+  final String mediaType;
+  final String tmdbId;
+  final String matchedTitle;
+  final String matchedYear;
+  final List<String> latinAliases;
+  final bool? isChineseOrigin;
+
+  const _PublicTmdbGalleryResolution({
+    this.bundle,
+    required this.mediaType,
+    required this.tmdbId,
+    required this.matchedTitle,
+    required this.matchedYear,
     this.latinAliases = const <String>[],
     this.isChineseOrigin,
   });

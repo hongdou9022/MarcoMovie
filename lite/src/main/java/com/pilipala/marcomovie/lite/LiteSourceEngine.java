@@ -324,6 +324,17 @@ public final class LiteSourceEngine {
             throw new IOException("该线路依赖已失效的本地网盘代理端口，请切换其他线路");
         }
 
+        // A local capability URL must never be sent to a third-party parsing service.
+        if (LiteLocalProxy.isOwnMediaAddress(resolvedUrl)) {
+            Map<String, String> merged = mergeSiteAndPluginHeaders(site, resolvedUrl, headers);
+            return new PlayResolution(resolvedUrl, merged, "plugin-direct", "", danmaku, subtitle,
+                    originalEpisodeUrl);
+        }
+
+        if (LiteLocalProxy.isProtectedLoopbackAddress(resolvedUrl)) {
+            throw new IOException("本地代理会话已失效，请重新选择播放线路");
+        }
+
         if (isNonHttpMediaScheme(resolvedUrl)) {
             return new PlayResolution(
                     resolvedUrl, headers, "plugin-direct", "", danmaku, subtitle, originalEpisodeUrl);
@@ -377,7 +388,7 @@ public final class LiteSourceEngine {
             return new PlayResolution(
                     resolvedUrl, merged, "plugin-direct", "", danmaku, subtitle, originalEpisodeUrl);
         }
-        throw new IOException("无法解析该线路播放地址：" + resolvedUrl);
+        throw new IOException("无法解析该线路播放地址：" + LiteLocalProxy.redactCapability(resolvedUrl));
     }
 
     private static PlayResolution tryWebSniffFallback(

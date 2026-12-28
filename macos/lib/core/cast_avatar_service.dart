@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'series_scraper.dart';
+import 'tmdb_service.dart';
 
 /// A single cast or crew member displayed in the avatar carousel on the Detail
 /// and Portrait Player screens.
@@ -386,6 +387,49 @@ class CastAvatarService {
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
       return fallback;
     }
+
+    // 0. Official TMDB credits first (when TMDB is configured): gives accurate
+    // cast/directors & reliable portraits through user's TMDB image proxy.
+    if (!wantMotionComic &&
+        cleanTitle.isNotEmpty &&
+        TmdbArtworkService.currentConfig.isConfigured) {
+      try {
+        final matches = await TmdbArtworkService.instance
+            .searchMatches(
+              cleanTitle,
+              year: year,
+              preferTv: TmdbArtworkService.inferPreferTv(cleanTitle) ? true : null,
+              maxResults: 4,
+            )
+            .timeout(const Duration(seconds: 9));
+        final picked = matches.firstOrNull;
+        if (picked != null && picked.tmdbId > 0) {
+          final credits = await TmdbArtworkService.instance
+              .fetchCredits(
+                mediaType: picked.mediaType,
+                tmdbId: picked.tmdbId,
+              )
+              .timeout(const Duration(seconds: 9));
+          if (credits.isNotEmpty) {
+            final tmdbMembers = <CastMember>[];
+            for (final c in credits) {
+              if (c.avatarUrl.isNotEmpty) {
+                _putActorPhoto(c.name, c.avatarUrl);
+              }
+              tmdbMembers.add(
+                CastMember(
+                  name: c.name,
+                  role: c.role,
+                  avatarUrl: c.avatarUrl,
+                ),
+              );
+            }
+            return tmdbMembers;
+          }
+        }
+      } catch (_) {}
+    }
+
     List<CastMember> doubanMembers = const [];
     try {
       String id = doubanId;

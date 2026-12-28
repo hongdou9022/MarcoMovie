@@ -187,7 +187,7 @@ class _WindowsTmdbSettingsCardState extends State<WindowsTmdbSettingsCard> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '配置个人 TMDB v3 API Key 或 v4 Bearer Token 后，首页与详情页将按同一实体 ID 成对拉取官方 16:9 无字横图与中文艺术字；未配置时仅走豆瓣/B站精确匹配并自动优雅回退文字标题。',
+                      '未配置 Key 时已自动启用免配置 TMDB 公开艺术字与国内结构化片源匹配；配置个人 TMDB v3 API Key 或 v4 Bearer Token 后，可进一步解锁官方 4K 无字横图与自定义反代加速。',
                       style: TextStyle(
                         color: t.inkSecondary,
                         fontSize: 12.5,

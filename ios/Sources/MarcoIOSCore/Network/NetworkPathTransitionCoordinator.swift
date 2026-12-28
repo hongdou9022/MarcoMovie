@@ -653,7 +653,7 @@ public final class NetworkPathTransitionCoordinator: @unchecked Sendable {
 
     private static func extractPrimaryInterfaceNames(from path: NWPath) -> [String] {
         path.availableInterfaces
-            .filter { !isTunnelInterfaceName($0.name) }
+            .filter { !isTunnelInterfaceName($0.name) && path.usesInterfaceType($0.type) }
             .map { "\($0.name):\($0.type)" }
             .sorted()
     }

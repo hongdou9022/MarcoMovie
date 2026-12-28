@@ -5,6 +5,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -27,6 +29,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -524,7 +527,8 @@ final class MobileSearchPage {
 
     static String normalizeSearchGroupName(String rawName) {
         if (rawName == null) return "";
-        String collapsed = rawName.replace('\n', ' ').replace('\r', ' ').trim().replaceAll("\\s+", " ");
+        String collapsed =
+                rawName.replace('\n', ' ').replace('\r', ' ').trim().replaceAll("\\s+", " ");
         if (collapsed.length() > 24) {
             collapsed = collapsed.substring(0, 24).trim();
         }
@@ -554,7 +558,9 @@ final class MobileSearchPage {
                     JSONArray sitesArr = gObj.optJSONArray("sites");
                     if (id.isEmpty() || name.isEmpty() || sitesArr == null) continue;
                     List<String> keys = new ArrayList<>();
-                    for (int j = 0; j < sitesArr.length() && keys.size() < MAX_SITES_PER_GROUP; j++) {
+                    for (int j = 0;
+                            j < sitesArr.length() && keys.size() < MAX_SITES_PER_GROUP;
+                            j++) {
                         String sk = sitesArr.optString(j, "").trim();
                         if (!sk.isEmpty()) keys.add(sk);
                     }
@@ -780,7 +786,8 @@ final class MobileSearchPage {
         hydratedPrivateMode = false;
         String prev = a.mobilePrefs().getString(Prefs.MOBILE_SEARCH_GROUPS_JSON, "");
         String encoded =
-                encodeSearchGroupsForScope(prev, scopeKey, ACTIVE_SCOPE_GROUPS, activeSearchGroupId);
+                encodeSearchGroupsForScope(
+                        prev, scopeKey, ACTIVE_SCOPE_GROUPS, activeSearchGroupId);
         if (encoded.isEmpty()) {
             a.mobilePrefs().edit().remove(Prefs.MOBILE_SEARCH_GROUPS_JSON).apply();
         } else {
@@ -830,7 +837,10 @@ final class MobileSearchPage {
             }
             if (trimmed.startsWith("{")) {
                 JSONObject obj = new JSONObject(trimmed);
-                String key = (scopeKey == null || scopeKey.trim().isEmpty()) ? "default" : scopeKey.trim();
+                String key =
+                        (scopeKey == null || scopeKey.trim().isEmpty())
+                                ? "default"
+                                : scopeKey.trim();
                 JSONArray arr = obj.optJSONArray(key);
                 if (arr != null) {
                     for (int i = 0; i < arr.length(); i++) {
@@ -947,10 +957,7 @@ final class MobileSearchPage {
             Set<String> selectedKeys,
             boolean onlySelected) {
         if (scopeSites == null || scopeSites.isEmpty()) return Collections.emptyList();
-        String q =
-                filterQuery == null
-                        ? ""
-                        : filterQuery.trim().toLowerCase(java.util.Locale.ROOT);
+        String q = filterQuery == null ? "" : filterQuery.trim().toLowerCase(java.util.Locale.ROOT);
         List<Cms.Site> out = new ArrayList<>(scopeSites.size());
         for (Cms.Site s : scopeSites) {
             if (s == null) continue;
@@ -960,8 +967,7 @@ final class MobileSearchPage {
             if (!q.isEmpty()) {
                 String name = s.name == null ? "" : s.name.toLowerCase(java.util.Locale.ROOT);
                 String key = s.key == null ? "" : s.key.toLowerCase(java.util.Locale.ROOT);
-                String group =
-                        SourcePicker.siteGroup(s).toLowerCase(java.util.Locale.ROOT);
+                String group = SourcePicker.siteGroup(s).toLowerCase(java.util.Locale.ROOT);
                 if (!name.contains(q) && !key.contains(q) && !group.contains(q)) {
                     continue;
                 }
@@ -971,8 +977,7 @@ final class MobileSearchPage {
         return out;
     }
 
-    private static List<Cms.Site> collectAvailableSearchableSites(
-            MainActivity a, Cms.Config cfg) {
+    private static List<Cms.Site> collectAvailableSearchableSites(MainActivity a, Cms.Config cfg) {
         List<Cms.Site> out = new ArrayList<>();
         if (a == null || cfg == null || cfg.sites == null) return out;
         for (Cms.Site s : cfg.sites) {
@@ -996,7 +1001,8 @@ final class MobileSearchPage {
         }
         String diskScopeKey = configScopeKey(a.configOrigin, a.config);
         String effectiveScopeKey = (a.privateMode ? "priv:" : "pub:") + diskScopeKey;
-        if (a.privateMode == hydratedPrivateMode && effectiveScopeKey.equals(hydratedPinnedScopeKey)) {
+        if (a.privateMode == hydratedPrivateMode
+                && effectiveScopeKey.equals(hydratedPinnedScopeKey)) {
             return;
         }
         hydratedPrivateMode = a.privateMode;
@@ -1167,8 +1173,7 @@ final class MobileSearchPage {
 
     static boolean isNonMediaUtilitySite(Cms.Site s) {
         if (s == null) return true;
-        if (SourceController.isConfigOrNetdiskSite(s)
-                || ConfigCenterBridge.isConfigCenterSite(s)) {
+        if (SourceController.isConfigOrNetdiskSite(s) || ConfigCenterBridge.isConfigCenterSite(s)) {
             return true;
         }
         String api = s.api == null ? "" : s.api.toLowerCase(java.util.Locale.ROOT);
@@ -1190,7 +1195,8 @@ final class MobileSearchPage {
 
     private static boolean isLightweightHttpSite(Cms.Site s) {
         if (s == null) return false;
-        return s.supported()
+        return PanSearchHub.isManagedSite(s)
+                || s.supported()
                 || HttpT4Engine.eligible(s)
                 || (s.api != null
                         && (s.api.startsWith("emby://account/")
@@ -1426,6 +1432,7 @@ final class MobileSearchPage {
     static void invalidateSession() {
         PAGE_TOKEN.incrementAndGet();
         QUERY_SEQ.incrementAndGet();
+        MobileOnlineSuggest.clearCache();
         synchronized (SESSION_LOCK) {
             SITE_SEARCH_CACHE.clear();
             if (activeSession != null) {
@@ -1434,6 +1441,62 @@ final class MobileSearchPage {
                 activeSession = null;
             }
         }
+    }
+
+    /** Strips IME composing apostrophes and collapses spaces for phonetic/online lookup. */
+    static String sanitizeSuggestInput(String raw) {
+        if (raw == null) return "";
+        return raw.replace("'", "").replace("’", "").trim().replaceAll("\\s+", " ");
+    }
+
+    /**
+     * Returns true when explicit submit should attempt initials-to-Chinese-title resolution before
+     * fanning out across all spiders (e.g. {@code lldq}, {@code qyn}, {@code scj}, {@code zl2}).
+     */
+    static boolean shouldResolveInitialsOnSubmit(String query, boolean literalOnly) {
+        if (literalOnly) return false;
+        String clean = sanitizeSuggestInput(query);
+        return MobileOnlineSuggest.isAsciiInitialsToken(clean);
+    }
+
+    /** Responsive column count for the Mobile live suggestion panel (1-col phone, 2-col tablet). */
+    static int suggestGridColumns(float stageWidthDp) {
+        return stageWidthDp >= 560f ? 2 : 1;
+    }
+
+    /**
+     * Synchronous best-effort initials resolution from the instant offline index + cached online
+     * suggestions. Returns the resolved Chinese title when strongly matched, {@code ""} when
+     * unresolved (allowing optional online lookup in public mode), or {@code rawQuery.trim()} when
+     * explicit literal search is requested.
+     */
+    static String resolveExplicitSubmitSync(
+            String rawQuery,
+            boolean literalOnly,
+            boolean privateMode,
+            PhoneticSearchIndex phonetic,
+            List<String> recentHistory) {
+        String trimmed = rawQuery == null ? "" : rawQuery.trim();
+        if (trimmed.isEmpty() || !shouldResolveInitialsOnSubmit(trimmed, literalOnly)) {
+            return trimmed;
+        }
+        String clean = sanitizeSuggestInput(trimmed);
+        boolean numeric = MobileOnlineSuggest.isNumericInitialsToken(clean);
+        List<String> local =
+                phonetic == null
+                        ? Collections.<String>emptyList()
+                        : phonetic.suggestTitles(clean, 8, true, recentHistory);
+        MobileOnlineSuggest.Result cached =
+                privateMode
+                        ? MobileOnlineSuggest.Result.EMPTY
+                        : MobileOnlineSuggest.peekCachedDetailed(clean, false);
+        List<String> merged =
+                cached.isEmpty()
+                        ? local
+                        : MobileOnlineSuggest.mergeDetailedSuggestions(
+                                cached, local, clean, phonetic, 8);
+        return MobileOnlineSuggest.selectAutoPrediction(
+                merged, clean, phonetic, numeric, !cached.isEmpty());
     }
 
     static void clearCachedResults() {
@@ -1575,15 +1638,62 @@ final class MobileSearchPage {
         }
     }
 
+    // Use the actual pane, including split windows and side rails. Each segment needs a
+    // touch target plus room for its widest label at the current system text size.
+    static boolean stackSearchModes(int width, int touch, int labelWidth, int gap) {
+        return width < 4 * Math.max(touch, labelWidth + gap) + 3 * gap;
+    }
+
+    private static TextView searchChoice(MainActivity a, String label, String description) {
+        TextView button = a.text(label, 13f, MobileTheme.of(a).textPrimary);
+        button.setContentDescription(description);
+        button.setGravity(Gravity.CENTER);
+        button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
+        button.setMinHeight(a.dp(48));
+        button.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
+        MobileMotion.bindPress(button, 0.96f);
+        return button;
+    }
+
+    // Keep the touch target at least 48dp high while drawing a compact inner capsule.
+    private static void searchCapsule(MainActivity a, TextView button, Drawable fill, int insetDp) {
+        int inset = a.dp(insetDp);
+        button.setBackground(fill == null ? null : new InsetDrawable(fill, 0, inset, 0, inset));
+        button.setPadding(a.dp(4), a.dp(9), a.dp(4), a.dp(9));
+    }
+
+    private static void selectSearchSegment(MainActivity a, TextView button, boolean selected) {
+        MobileTheme.Palette p = MobileTheme.of(a);
+        button.setSelected(selected);
+        button.setTextColor(selected ? p.textPrimary : p.textSecondary);
+        button.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        button.setElevation(selected ? a.dp(1f) : 0);
+        searchCapsule(a, button, selected ? MobileTheme.selectedSegment(a) : null, 9);
+    }
+
+    private static LinearLayout searchPair(MainActivity a, TextView first, TextView second) {
+        LinearLayout pair = a.row();
+        pair.setBackground(MobileTheme.insetControl(a, MobileTheme.controlTray(a, 12), 0, 6));
+        pair.setPadding(a.dp(3), 0, a.dp(3), 0);
+        pair.addView(first, new LinearLayout.LayoutParams(0, -2, 1f));
+        pair.addView(second, new LinearLayout.LayoutParams(0, -2, 1f));
+        return pair;
+    }
+
     static void render(final MobileRootShell shell, final FrameLayout container) {
         final MainActivity a = shell.a;
         final MobileTheme.Palette p = MobileTheme.of(a);
-        if (!a.privateMode) hydrateSiteStatsIfNeeded(a.mobilePrefs());
+        if (!a.privateMode) {
+            hydrateSiteStatsIfNeeded(a.mobilePrefs());
+            HotTitleCatalog.ensureLoadedAsync(a, null);
+        }
         syncPinnedSitesForActiveConfig(a);
         final MainActivity.Screen owner = a.current;
         final SearchSession[] displayedSession = {null};
         final long[] pageTokenHolder = {beginPage()};
         final Runnable[] onReattachSync = {null};
+        final Runnable[] cancelSuggestionsRef = {null};
 
         LinearLayout page = a.vertical();
         MobilePostureLayout.AdaptiveShellSpec adaptive = shell.currentAdaptiveSpec();
@@ -1622,6 +1732,9 @@ final class MobileSearchPage {
 
                     @Override
                     public void onViewDetachedFromWindow(View v) {
+                        if (cancelSuggestionsRef[0] != null) {
+                            cancelSuggestionsRef[0].run();
+                        }
                         if (PAGE_TOKEN.get() != pageTokenHolder[0]) return;
                         SearchSession s = displayedSession[0];
                         if (s != null
@@ -1648,132 +1761,214 @@ final class MobileSearchPage {
             FrameLayout backChip = new FrameLayout(a);
             backChip.setTag("search-back-btn");
             backChip.setContentDescription("返回");
-            backChip.setBackground(MobileTheme.unifiedChromeBg(a, false, 999f));
             MobileIcons.IconView backIc =
-                    MobileIcons.create(a, MobileIcons.IC_BACK, 16.5f, p.textPrimary);
+                    MobileIcons.create(a, MobileIcons.IC_BACK, 20f, p.textPrimary);
             backIc.setStrokeWidthUnits(2.1f);
             backChip.addView(
-                    backIc, new FrameLayout.LayoutParams(a.dp(16.5f), a.dp(16.5f), Gravity.CENTER));
+                    backIc, new FrameLayout.LayoutParams(a.dp(20), a.dp(20), Gravity.CENTER));
             MobileMotion.bindPress(backChip, 0.90f);
             backChip.setOnClickListener(v -> shell.returnFromOverlayTab());
-            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(38), a.dp(38));
-            bkLp.rightMargin = a.dp(8);
+            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            bkLp.leftMargin = -a.dp(10);
             searchRow.addView(backChip, bkLp);
         }
 
         final EditText input = new EditText(a);
-        LinearLayout searchBar = MobileSectionGroup.searchBar(a, input, "搜索电影、剧集、动漫、演员…", null);
-        searchRow.addView(searchBar, new LinearLayout.LayoutParams(0, a.dp(42), 1f));
+        final Runnable[] dismissSuggestionsRef = {null};
+        LinearLayout searchBar =
+                MobileSectionGroup.searchBar(
+                        a,
+                        input,
+                        "搜索片名 / 拼音首字母 / 演员…",
+                        () -> {
+                            if (dismissSuggestionsRef[0] != null) {
+                                dismissSuggestionsRef[0].run();
+                            }
+                            input.requestFocus();
+                        });
+        searchBar.setMinimumHeight(a.dp(48));
+        searchBar.setPadding(a.dp(12), 0, 0, 0);
+        searchRow.addView(searchBar, new LinearLayout.LayoutParams(0, -2, 1f));
 
         FrameLayout pasteChip = new FrameLayout(a);
-        pasteChip.setBackground(MobileTheme.subtleBg(a, 14));
         pasteChip.setContentDescription("粘贴剪贴板");
         MobileIcons.IconView pasteIcon =
                 MobileIcons.create(a, MobileIcons.IC_CLIPBOARD, 17f, p.textSecondary);
         pasteChip.addView(
                 pasteIcon, new FrameLayout.LayoutParams(a.dp(17), a.dp(17), Gravity.CENTER));
         MobileMotion.bindPress(pasteChip, 0.92f);
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(a.dp(40), a.dp(42));
-        pLp.leftMargin = a.dp(8);
-        searchRow.addView(pasteChip, pLp);
+        // Paste replaces the decorative magnifier, so the editable area keeps its width.
+        searchBar.getChildAt(0).setVisibility(View.GONE);
+        searchBar.addView(pasteChip, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
 
-        TextView goBtn = a.text("搜索", 13.5f, p.accentOnFill);
+        TextView goBtn = a.text("搜索", 15f, p.accent);
         goBtn.setTypeface(null, Typeface.BOLD);
         goBtn.setGravity(Gravity.CENTER);
-        goBtn.setPadding(a.dp(16), 0, a.dp(16), 0);
-        goBtn.setBackground(MobileTheme.accentPillBg(a, 14));
+        goBtn.setSingleLine(true);
+        goBtn.setMinWidth(a.dp(48));
+        goBtn.setMinHeight(a.dp(48));
+        goBtn.setPadding(a.dp(6), 0, a.dp(6), 0);
         MobileMotion.bindPress(goBtn, 0.94f);
-        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(-2, a.dp(42));
-        goLp.leftMargin = a.dp(8);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(-2, -2);
+        goLp.leftMargin = a.dp(4);
+        goLp.rightMargin = -a.dp(6);
         searchRow.addView(goBtn, goLp);
 
         page.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
 
-        // 1b. Fuzzy vs Exact Match mode toggle row (原 7: 精准搜索模式)
+        // 1a. Dual Search Mode Switcher: 订阅源搜索 vs 盘搜 (PanSou / 自定义接口 / 订阅源自动提取)
+        final int[] searchChannelMode = {
+            (a.config == null || a.config.sites == null || a.config.sites.isEmpty())
+                            && !a.privateMode
+                            && PanSearchHub.totalConfiguredCount(a) > 0
+                    ? PanSearchHub.MODE_PAN_SEARCH
+                    : PanSearchHub.getSearchMode(a)
+        };
+        final Runnable[] retriggerActiveQueryRef = {null};
+        final Runnable[] abortModeSessionRef = {null};
+        // Keep the query pinned. If the keyboard, a short window or large text crowds
+        // the page, filters and history scroll without consuming the whole results area.
+        ScrollView filters =
+                new ScrollView(a) {
+                    @Override
+                    protected void onMeasure(int widthSpec, int heightSpec) {
+                        if (MeasureSpec.getMode(heightSpec) == MeasureSpec.AT_MOST) {
+                            int available = MeasureSpec.getSize(heightSpec);
+                            heightSpec =
+                                    MeasureSpec.makeMeasureSpec(available / 2, MeasureSpec.AT_MOST);
+                        }
+                        super.onMeasure(widthSpec, heightSpec);
+                    }
+                };
+        LinearLayout controls = a.vertical();
+        filters.addView(controls, new FrameLayout.LayoutParams(-1, -2));
+        page.addView(filters, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView vodTabPill = searchChoice(a, "订阅源", "订阅源搜索");
+        vodTabPill.setTag("mobile-search-tab-vod");
+        final TextView panTabPill = searchChoice(a, "盘搜", "盘搜");
+        panTabPill.setTag("mobile-search-tab-pan");
         final boolean[] exactMode = {
             a.mobilePrefs().getBoolean(Prefs.MOBILE_SEARCH_EXACT_MODE, false)
         };
-        LinearLayout modeRow = a.row();
-        modeRow.setGravity(Gravity.CENTER_VERTICAL);
-        modeRow.setPadding(0, a.dp(10), 0, a.dp(2));
+        final TextView fuzzyPill = searchChoice(a, "模糊", "模糊聚合，精确命中优先");
+        final TextView exactPill = searchChoice(a, "精准", "精准匹配，仅显示完整片名一致的结果");
+        final LinearLayout channelRow = searchPair(a, vodTabPill, panTabPill);
+        final LinearLayout modeRow = searchPair(a, fuzzyPill, exactPill);
+        LinearLayout switches =
+                new LinearLayout(a) {
+                    @Override
+                    protected void onMeasure(int widthSpec, int heightSpec) {
+                        int gap = a.dp(8);
+                        int labelWidth = (int) Math.ceil(vodTabPill.getPaint().measureText("订阅源"));
+                        boolean stack =
+                                stackSearchModes(
+                                        MeasureSpec.getSize(widthSpec), a.dp(48), labelWidth, gap);
+                        setOrientation(stack ? VERTICAL : HORIZONTAL);
+                        for (int i = 0; i < getChildCount(); i++) {
+                            LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
+                            lp.width = stack ? -1 : 0;
+                            lp.weight = stack ? 0f : 1f;
+                            lp.leftMargin = !stack && i > 0 ? gap : 0;
+                            lp.topMargin = 0;
+                        }
+                        super.onMeasure(widthSpec, heightSpec);
+                    }
+                };
+        switches.setPadding(0, a.dp(2), 0, 0);
+        switches.addView(channelRow, new LinearLayout.LayoutParams(0, -2, 1f));
+        switches.addView(modeRow, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout tools = a.row();
+        tools.addView(switches, new LinearLayout.LayoutParams(0, -2, 1f));
+        FrameLayout panConfigPill = new FrameLayout(a);
+        panConfigPill.setTag("mobile-search-pan-config");
+        panConfigPill.setContentDescription("盘搜配置");
+        if (android.os.Build.VERSION.SDK_INT >= 26) panConfigPill.setTooltipText("盘搜配置");
+        panConfigPill.addView(
+                MobileIcons.create(a, MobileIcons.IC_SETTINGS, 20f, p.textSecondary),
+                new FrameLayout.LayoutParams(a.dp(20), a.dp(20), Gravity.CENTER));
+        MobileMotion.bindPress(panConfigPill, 0.94f);
+        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+        settingsLp.leftMargin = a.dp(4);
+        settingsLp.rightMargin = -a.dp(6);
+        settingsLp.topMargin = a.dp(2);
+        settingsLp.gravity = Gravity.TOP;
+        tools.addView(panConfigPill, settingsLp);
+        controls.addView(tools, new LinearLayout.LayoutParams(-1, -2));
 
-        final TextView fuzzyPill = a.text("模糊聚合", 12.5f, p.textPrimary);
-        fuzzyPill.setSingleLine(true);
-        fuzzyPill.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
-        MobileMotion.bindPress(fuzzyPill, 0.94f);
-        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(-2, -2);
-        fLp.rightMargin = a.dp(8);
-        modeRow.addView(fuzzyPill, fLp);
-
-        final TextView exactPill = a.text("精准匹配", 12.5f, p.textPrimary);
-        exactPill.setSingleLine(true);
-        exactPill.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
-        MobileMotion.bindPress(exactPill, 0.94f);
-        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(-2, -2);
-        eLp.rightMargin = a.dp(8);
-        modeRow.addView(exactPill, eLp);
-
-        final TextView modeHint = a.text("", 11.5f, p.textTertiary);
-        modeHint.setSingleLine(true);
-        modeHint.setEllipsize(TextUtils.TruncateAt.END);
-        modeRow.addView(modeHint, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        final TextView aiDiscoverPill;
-        if (AiBetaGate.isUnlocked(a)) {
-            aiDiscoverPill = a.text("AI 找片", 12f, p.accent);
-            aiDiscoverPill.setTypeface(null, Typeface.BOLD);
-            aiDiscoverPill.setSingleLine(true);
-            aiDiscoverPill.setPadding(a.dp(11), a.dp(6), a.dp(11), a.dp(6));
-            aiDiscoverPill.setBackground(
-                    a.bg(MobileTheme.withAlpha(p.accent, p.isDark ? 0x26 : 0x16), 999));
-            MobileMotion.bindPress(aiDiscoverPill, 0.94f);
-            LinearLayout.LayoutParams aiLp = new LinearLayout.LayoutParams(-2, -2);
-            aiLp.leftMargin = a.dp(8);
-            modeRow.addView(aiDiscoverPill, aiLp);
-        } else {
-            aiDiscoverPill = null;
-        }
-        page.addView(modeRow, new LinearLayout.LayoutParams(-1, -2));
-
-        // 1c. Multi-depot / Multi-source scope selector + One-Tap Search All (指定片源多选 & 一键全搜)
-        LinearLayout scopeRow = a.row();
-        scopeRow.setGravity(Gravity.CENTER_VERTICAL);
-        scopeRow.setPadding(0, a.dp(6), 0, a.dp(2));
-
+        final LinearLayout actions = a.row();
+        final LinearLayout subscriptionExtras = a.vertical();
+        final FrameLayout groupSlot = new FrameLayout(a);
+        groupSlot.setVisibility(View.GONE);
         final boolean hasMultiDepots =
                 a.config != null && a.config.depots != null && a.config.depots.length() > 1;
-        final TextView multiScopeBtn = a.text(hasMultiDepots ? "指定片源 / 多仓" : "指定片源", 12f, p.textPrimary);
+        final boolean hasScope = a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots);
+        final TextView multiScopeBtn = searchChoice(a, "指定片源", "选择片源或仓库");
         multiScopeBtn.setTag("search-multi-source-btn");
-        multiScopeBtn.setTypeface(null, Typeface.BOLD);
-        multiScopeBtn.setSingleLine(true);
-        multiScopeBtn.setEllipsize(TextUtils.TruncateAt.END);
-        multiScopeBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
-        multiScopeBtn.setBackground(MobileTheme.subtleBg(a, 999));
-        MobileMotion.bindPress(multiScopeBtn, 0.94f);
-        LinearLayout.LayoutParams msLp = new LinearLayout.LayoutParams(-2, -2);
-        msLp.rightMargin = a.dp(8);
-        scopeRow.addView(multiScopeBtn, msLp);
-
-        final TextView allDepotsBtn = a.text(hasMultiDepots ? "一键全搜 (全仓)" : "全部片源", 12f, p.accent);
+        final TextView allDepotsBtn =
+                searchChoice(
+                        a,
+                        hasMultiDepots ? "全仓搜索" : "全部片源",
+                        hasMultiDepots ? "一键搜索全部仓库" : "搜索全部片源");
         allDepotsBtn.setTag("search-all-depots-btn");
-        allDepotsBtn.setTypeface(null, Typeface.BOLD);
-        allDepotsBtn.setSingleLine(true);
-        allDepotsBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
-        allDepotsBtn.setBackground(
-                a.bg(MobileTheme.withAlpha(p.accent, p.isDark ? 0x24 : 0x16), 999));
-        MobileMotion.bindPress(allDepotsBtn, 0.94f);
-        LinearLayout.LayoutParams adLp = new LinearLayout.LayoutParams(-2, -2);
-        adLp.rightMargin = a.dp(8);
-        scopeRow.addView(allDepotsBtn, adLp);
-
-        final TextView scopeSummaryTv = a.text("", 11f, p.textTertiary);
-        scopeSummaryTv.setSingleLine(true);
-        scopeSummaryTv.setEllipsize(TextUtils.TruncateAt.END);
-        scopeRow.addView(scopeSummaryTv, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(scopeRow, new LinearLayout.LayoutParams(-1, -2));
+        final TextView aiDiscoverPill =
+                AiBetaGate.isUnlocked(a) ? searchChoice(a, "AI 找片", "AI 找片") : null;
+        for (TextView action : new TextView[] {multiScopeBtn, allDepotsBtn, aiDiscoverPill}) {
+            if (action == null) continue;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (action == allDepotsBtn || action == aiDiscoverPill) lp.leftMargin = a.dp(6);
+            actions.addView(action, lp);
         }
+        if (aiDiscoverPill != null) {
+            searchCapsule(a, aiDiscoverPill, MobileTheme.pillBg(a, false, 999), 6);
+            aiDiscoverPill.setTextColor(p.accent);
+        }
+        actions.addView(groupSlot, new LinearLayout.LayoutParams(0, -2, 1f));
+        controls.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        controls.addView(subscriptionExtras, new LinearLayout.LayoutParams(-1, -2));
 
+        final Runnable syncChannelPills =
+                () -> {
+                    boolean pan = searchChannelMode[0] == PanSearchHub.MODE_PAN_SEARCH;
+                    selectSearchSegment(a, vodTabPill, !pan);
+                    selectSearchSegment(a, panTabPill, pan);
+                    subscriptionExtras.setVisibility(!pan && hasScope ? View.VISIBLE : View.GONE);
+                    groupSlot.setVisibility(
+                            !pan && groupSlot.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+                    multiScopeBtn.setVisibility(!pan && hasScope ? View.VISIBLE : View.GONE);
+                    allDepotsBtn.setVisibility(!pan && hasScope ? View.VISIBLE : View.GONE);
+                    panConfigPill.setVisibility(pan && !a.privateMode ? View.VISIBLE : View.GONE);
+                    input.setHint(pan ? "搜索网盘资源" : "片名、首字母或演员");
+                };
+        syncChannelPills.run();
+
+        vodTabPill.setOnClickListener(
+                v -> {
+                    if (searchChannelMode[0] == PanSearchHub.MODE_SUBSCRIPTION) return;
+                    searchChannelMode[0] = PanSearchHub.MODE_SUBSCRIPTION;
+                    PanSearchHub.setSearchMode(a, PanSearchHub.MODE_SUBSCRIPTION);
+                    syncChannelPills.run();
+                    if (abortModeSessionRef[0] != null) abortModeSessionRef[0].run();
+                    if (retriggerActiveQueryRef[0] != null) retriggerActiveQueryRef[0].run();
+                });
+        panTabPill.setOnClickListener(
+                v -> {
+                    if (searchChannelMode[0] == PanSearchHub.MODE_PAN_SEARCH) return;
+                    searchChannelMode[0] = PanSearchHub.MODE_PAN_SEARCH;
+                    PanSearchHub.setSearchMode(a, PanSearchHub.MODE_PAN_SEARCH);
+                    syncChannelPills.run();
+                    if (abortModeSessionRef[0] != null) abortModeSessionRef[0].run();
+                    if (retriggerActiveQueryRef[0] != null) retriggerActiveQueryRef[0].run();
+                });
+        panConfigPill.setOnClickListener(
+                v ->
+                        PanSearchHub.showConfigDialog(
+                                a,
+                                () -> {
+                                    if (retriggerActiveQueryRef[0] != null) {
+                                        retriggerActiveQueryRef[0].run();
+                                    }
+                                }));
         // 1c-2. Quick-Switch Custom Search Groups Strip (多个自定义搜索分组一键切换)
         final HorizontalScrollView groupStripScroll = new HorizontalScrollView(a);
         groupStripScroll.setTag("search-group-chips-strip");
@@ -1783,7 +1978,7 @@ final class MobileSearchPage {
         groupStripRow.setGravity(Gravity.CENTER_VERTICAL);
         groupStripScroll.addView(groupStripRow);
         if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(groupStripScroll, new LinearLayout.LayoutParams(-1, -2));
+            subscriptionExtras.addView(groupStripScroll, new LinearLayout.LayoutParams(-1, -2));
         }
 
         // 1d. Active pinned-sources removable chip strip (visible whenever user pins fixed sources)
@@ -1796,7 +1991,7 @@ final class MobileSearchPage {
         pinnedStripRow.setGravity(Gravity.CENTER_VERTICAL);
         pinnedStripScroll.addView(pinnedStripRow);
         if (a.config != null && (!a.config.sites.isEmpty() || hasMultiDepots)) {
-            page.addView(pinnedStripScroll, new LinearLayout.LayoutParams(-1, -2));
+            subscriptionExtras.addView(pinnedStripScroll, new LinearLayout.LayoutParams(-1, -2));
         }
 
         final Runnable[] runSearchRefForChips = new Runnable[1];
@@ -1826,44 +2021,53 @@ final class MobileSearchPage {
                     if (activeGrp != null) {
                         multiScopeBtn.setText(
                                 "分组 · " + activeGrp.name + " (" + activeGrpAvailCount + ")");
-                        scopeSummaryTv.setText(
-                                "仅搜分组「"
-                                        + activeGrp.name
-                                        + "」的 "
-                                        + activeGrpAvailCount
-                                        + " 个片源");
+                        multiScopeBtn.setContentDescription(
+                                "仅搜分组「" + activeGrp.name + "」的 " + activeGrpAvailCount + " 个片源");
                     } else if (depCount > 0 && siteCount > 0) {
                         multiScopeBtn.setText("已选 " + depCount + "仓+" + siteCount + "源");
-                        scopeSummaryTv.setText("仅搜索已勾选的仓与片源");
+                        multiScopeBtn.setContentDescription("仅搜索已勾选的仓与片源");
                     } else if (depCount > 0 && customActive) {
                         multiScopeBtn.setText("多仓 · " + depCount + " 个子仓");
-                        scopeSummaryTv.setText("同步搜索已勾选子仓库");
+                        multiScopeBtn.setContentDescription("同步搜索已勾选子仓库");
                     } else if (siteCount > 0) {
                         multiScopeBtn.setText("固定源 · " + siteCount + " 个");
-                        scopeSummaryTv.setText("仅搜索已固定的 " + siteCount + " 个片源");
+                        multiScopeBtn.setContentDescription("仅搜索已固定的 " + siteCount + " 个片源");
                     } else {
-                        multiScopeBtn.setText(hasMultiDepots ? "指定片源 / 多仓" : "指定片源");
-                        scopeSummaryTv.setText(
+                        multiScopeBtn.setText(hasMultiDepots ? "选仓 / 片源" : "指定片源");
+                        multiScopeBtn.setContentDescription(
                                 hasMultiDepots ? ("当前仓库 · 共" + totalDepots + "子仓") : "当前全部可用片源");
                     }
                     // Issue #214: Mutually exclusive active pill styling matching 模糊/精准模式
+                    multiScopeBtn.setContentDescription(
+                            multiScopeBtn.getText() + "，" + multiScopeBtn.getContentDescription());
+                    multiScopeBtn.setSelected(customActive);
+                    allDepotsBtn.setSelected(!customActive);
                     multiScopeBtn.setTextColor(customActive ? p.accent : p.textSecondary);
                     multiScopeBtn.setTypeface(null, customActive ? Typeface.BOLD : Typeface.NORMAL);
-                    multiScopeBtn.setBackground(MobileTheme.pillBg(a, customActive, 999));
+                    searchCapsule(
+                            a,
+                            multiScopeBtn,
+                            customActive ? MobileTheme.pillBg(a, true, 11) : null,
+                            7);
 
                     allDepotsBtn.setTextColor(!customActive ? p.accent : p.textSecondary);
                     allDepotsBtn.setTypeface(null, !customActive ? Typeface.BOLD : Typeface.NORMAL);
-                    allDepotsBtn.setBackground(MobileTheme.pillBg(a, !customActive, 999));
+                    searchCapsule(
+                            a,
+                            allDepotsBtn,
+                            !customActive ? MobileTheme.pillBg(a, true, 11) : null,
+                            7);
 
                     // Render Quick-Switch Custom Search Groups Strip
                     groupStripRow.removeAllViews();
+                    groupSlot.removeAllViews();
+                    groupSlot.setVisibility(View.GONE);
                     if (a.config != null && !a.config.sites.isEmpty()) {
                         groupStripScroll.setVisibility(View.VISIBLE);
                         Set<String> availKeys = new LinkedHashSet<>();
                         for (Cms.Site s : availSearchable) availKeys.add(s.key);
                         for (final SearchSourceGroup grp : grpState.groups) {
-                            boolean isThisActive =
-                                    activeGrp != null && activeGrp.id.equals(grp.id);
+                            boolean isThisActive = activeGrp != null && activeGrp.id.equals(grp.id);
                             int grpAvail = 0;
                             for (String sk : grp.siteKeys) {
                                 if (availKeys.contains(sk)) grpAvail++;
@@ -1874,8 +2078,7 @@ final class MobileSearchPage {
                                             11.5f,
                                             isThisActive ? p.accent : p.textSecondary);
                             gChip.setTag("search-group-chip:" + grp.id);
-                            gChip.setTypeface(
-                                    null, isThisActive ? Typeface.BOLD : Typeface.NORMAL);
+                            gChip.setTypeface(null, isThisActive ? Typeface.BOLD : Typeface.NORMAL);
                             gChip.setSingleLine(true);
                             gChip.setPadding(a.dp(11), a.dp(5), a.dp(11), a.dp(5));
                             gChip.setBackground(MobileTheme.pillBg(a, isThisActive, 999));
@@ -1928,7 +2131,7 @@ final class MobileSearchPage {
                         newGrpChip.setTag("search-group-create-btn");
                         newGrpChip.setGravity(Gravity.CENTER_VERTICAL);
                         newGrpChip.setPadding(a.dp(10), a.dp(5), a.dp(11), a.dp(5));
-                        newGrpChip.setBackground(MobileTheme.subtleBg(a, 999));
+                        newGrpChip.setBackground(MobileTheme.pillBg(a, false, 999));
                         MobileIcons.IconView plusIc =
                                 MobileIcons.create(a, MobileIcons.IC_PLUS, 11.5f, p.accent);
                         LinearLayout.LayoutParams picLp =
@@ -1961,13 +2164,32 @@ final class MobileSearchPage {
                                                         runSearchRefForChips[0].run();
                                                     }
                                                 }));
-                        groupStripRow.addView(newGrpChip, new LinearLayout.LayoutParams(-2, -2));
+                        if (grpState.groups.isEmpty() && aiDiscoverPill == null) {
+                            // Keep an empty group shortcut in the same toolbar as source selection.
+                            groupStripScroll.setVisibility(View.GONE);
+                            newGrpChip.setGravity(Gravity.CENTER);
+                            newGrpChip.setBackground(null);
+                            newGrpChip.setPadding(a.dp(3), 0, a.dp(3), 0);
+                            newGrpChip.setMinimumHeight(a.dp(48));
+                            newGrpChip.setContentDescription("新建搜索分组");
+                            newGrpTv.setText("新建分组");
+                            newGrpTv.setTextSize(13);
+                            newGrpTv.setEllipsize(TextUtils.TruncateAt.END);
+                            groupSlot.addView(newGrpChip, new FrameLayout.LayoutParams(-1, -2));
+                            groupSlot.setVisibility(
+                                    searchChannelMode[0] == PanSearchHub.MODE_SUBSCRIPTION
+                                            ? View.VISIBLE
+                                            : View.GONE);
+                        } else {
+                            groupStripRow.addView(
+                                    newGrpChip, new LinearLayout.LayoutParams(-2, -2));
+                        }
                         if (!grpState.groups.isEmpty()) {
                             TextView manageGrpChip = a.text("管理分组", 11.5f, p.textSecondary);
                             manageGrpChip.setTag("search-group-manage-btn");
                             manageGrpChip.setSingleLine(true);
                             manageGrpChip.setPadding(a.dp(10), a.dp(5), a.dp(10), a.dp(5));
-                            manageGrpChip.setBackground(MobileTheme.subtleBg(a, 999));
+                            manageGrpChip.setBackground(MobileTheme.pillBg(a, false, 999));
                             MobileMotion.bindPress(manageGrpChip, 0.94f);
                             manageGrpChip.setOnClickListener(
                                     v ->
@@ -2035,7 +2257,7 @@ final class MobileSearchPage {
                         saveAsGrp.setTypeface(null, Typeface.BOLD);
                         saveAsGrp.setSingleLine(true);
                         saveAsGrp.setPadding(a.dp(10), a.dp(4.5f), a.dp(10), a.dp(4.5f));
-                        saveAsGrp.setBackground(MobileTheme.subtleBg(a, 999));
+                        saveAsGrp.setBackground(MobileTheme.pillBg(a, false, 999));
                         MobileMotion.bindPress(saveAsGrp, 0.94f);
                         saveAsGrp.setOnClickListener(
                                 v ->
@@ -2064,7 +2286,7 @@ final class MobileSearchPage {
                         clearPinned.setTag("search-pinned-clear-btn");
                         clearPinned.setSingleLine(true);
                         clearPinned.setPadding(a.dp(10), a.dp(4.5f), a.dp(10), a.dp(4.5f));
-                        clearPinned.setBackground(MobileTheme.subtleBg(a, 999));
+                        clearPinned.setBackground(MobileTheme.pillBg(a, false, 999));
                         MobileMotion.bindPress(clearPinned, 0.94f);
                         clearPinned.setOnClickListener(
                                 v -> {
@@ -2089,20 +2311,15 @@ final class MobileSearchPage {
         final Runnable updateModePills =
                 () -> {
                     boolean exact = exactMode[0];
-                    fuzzyPill.setTextColor(!exact ? p.accent : p.textSecondary);
-                    fuzzyPill.setTypeface(null, !exact ? Typeface.BOLD : Typeface.NORMAL);
-                    fuzzyPill.setBackground(MobileTheme.pillBg(a, !exact, 999));
-                    exactPill.setTextColor(exact ? p.accent : p.textSecondary);
-                    exactPill.setTypeface(null, exact ? Typeface.BOLD : Typeface.NORMAL);
-                    exactPill.setBackground(MobileTheme.pillBg(a, exact, 999));
-                    modeHint.setText(exact ? "仅保留原始完整片名完全一致的结果" : "精确命中优先 · 跨源聚合");
+                    selectSearchSegment(a, fuzzyPill, !exact);
+                    selectSearchSegment(a, exactPill, exact);
                 };
         updateModePills.run();
 
         // 2. History chips + status row
         final LinearLayout historySection = a.vertical();
-        historySection.setPadding(0, a.dp(10), 0, a.dp(4));
-        page.addView(historySection, new LinearLayout.LayoutParams(-1, -2));
+        historySection.setPadding(0, 0, 0, 0);
+        controls.addView(historySection, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout statusRow = a.row();
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2114,6 +2331,7 @@ final class MobileSearchPage {
         statusRow.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final TextView pauseResumeBtn = a.text("暂停", 11.5f, p.accent);
+        pauseResumeBtn.setMinHeight(a.dp(36));
         pauseResumeBtn.setTag("search-pause-resume-btn");
         pauseResumeBtn.setTypeface(null, Typeface.BOLD);
         pauseResumeBtn.setSingleLine(true);
@@ -2127,6 +2345,7 @@ final class MobileSearchPage {
         statusRow.addView(pauseResumeBtn, prLp);
 
         final TextView stopBtn = a.text("结束", 11.5f, p.danger);
+        stopBtn.setMinHeight(a.dp(36));
         stopBtn.setTag("search-stop-btn");
         stopBtn.setTypeface(null, Typeface.BOLD);
         stopBtn.setSingleLine(true);
@@ -2140,9 +2359,23 @@ final class MobileSearchPage {
 
         page.addView(statusRow, new LinearLayout.LayoutParams(-1, -2));
 
-        // 3. Results area (either Top Filter Pills + Vertical Scroll, or Left Sidebar + Right List)
+        // 3. Content host: Results area + Live Initial-Letter / Title Suggestion Panel
+        final FrameLayout contentHost = new FrameLayout(a);
+        page.addView(contentHost, new LinearLayout.LayoutParams(-1, 0, 1f));
+
         final FrameLayout resultsStage = new FrameLayout(a);
-        page.addView(resultsStage, new LinearLayout.LayoutParams(-1, 0, 1f));
+        contentHost.addView(resultsStage, new FrameLayout.LayoutParams(-1, -1));
+
+        final ScrollView suggestScroll = new ScrollView(a);
+        suggestScroll.setTag("search-suggest-panel");
+        suggestScroll.setVerticalScrollBarEnabled(false);
+        suggestScroll.setVisibility(View.GONE);
+        suggestScroll.setClickable(true);
+        suggestScroll.setFocusable(false);
+        final LinearLayout suggestCol = a.vertical();
+        suggestCol.setPadding(0, a.dp(8), 0, a.dp(24));
+        suggestScroll.addView(suggestCol, new ScrollView.LayoutParams(-1, -2));
+        contentHost.addView(suggestScroll, new FrameLayout.LayoutParams(-1, -1));
 
         final IncrementalResultPlan renderPlan = new IncrementalResultPlan();
         final LinearLayout[] filterContainerRef = {null};
@@ -2640,19 +2873,74 @@ final class MobileSearchPage {
                     }
                 });
 
+        final boolean[] suppressSuggestWatcher = {false};
+        final AtomicInteger suggestSeq = new AtomicInteger(0);
+        final Future<?>[] offlineSuggestFuture = {null};
+        final Future<?>[] onlineSuggestFuture = {null};
+        final Runnable[] pendingOnlineSuggest = {null};
+        final String[] lastSuggestQuery = {""};
+        final List<String>[] lastSuggestValues = new List[] {Collections.<String>emptyList()};
+        final String[] lastStrongPrediction = {""};
+        final Runnable[] runSearchLiteralRef = {null};
+
+        final Runnable cancelSuggestions =
+                () -> {
+                    suggestSeq.incrementAndGet();
+                    if (pendingOnlineSuggest[0] != null) {
+                        a.ui.removeCallbacks(pendingOnlineSuggest[0]);
+                        pendingOnlineSuggest[0] = null;
+                    }
+                    if (offlineSuggestFuture[0] != null) {
+                        offlineSuggestFuture[0].cancel(true);
+                        offlineSuggestFuture[0] = null;
+                    }
+                    if (onlineSuggestFuture[0] != null) {
+                        onlineSuggestFuture[0].cancel(true);
+                        onlineSuggestFuture[0] = null;
+                    }
+                };
+        cancelSuggestionsRef[0] = cancelSuggestions;
+
+        final Runnable dismissSuggestions =
+                () -> {
+                    cancelSuggestions.run();
+                    if (suggestScroll.getVisibility() != View.GONE) {
+                        suggestScroll.setVisibility(View.GONE);
+                        historySection.setVisibility(View.VISIBLE);
+                        statusRow.setVisibility(View.VISIBLE);
+                        resultsStage.setVisibility(View.VISIBLE);
+                    }
+                };
+        dismissSuggestionsRef[0] = dismissSuggestions;
+
+        final StringAction setInputProgrammatically =
+                text -> {
+                    String safe = text == null ? "" : text;
+                    suppressSuggestWatcher[0] = true;
+                    try {
+                        input.clearComposingText();
+                        input.setText(safe);
+                        input.setSelection(safe.length());
+                    } finally {
+                        suppressSuggestWatcher[0] = false;
+                    }
+                };
+
         final Runnable renderHistory =
                 new Runnable() {
                     @Override
                     public void run() {
                         historySection.removeAllViews();
+                        historySection.setPadding(0, 0, 0, 0);
                         if (a.privateMode) return;
                         List<String> hist = readSearchHistory(a);
                         if (hist.isEmpty()) return;
+                        historySection.setPadding(0, a.dp(6), 0, a.dp(2));
                         LinearLayout hRow = a.row();
                         hRow.setGravity(Gravity.CENTER_VERTICAL);
                         TextView hTitle = a.text("最近搜索", 12.5f, p.textSecondary);
                         hTitle.setTypeface(null, Typeface.BOLD);
-                        hRow.addView(hTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+                        hRow.addView(hTitle);
 
                         TextView clear = a.text("清空", 12.5f, p.danger);
                         clear.setTypeface(null, Typeface.BOLD);
@@ -2674,30 +2962,42 @@ final class MobileSearchPage {
                                                     }
                                                     run();
                                                 }));
-                        hRow.addView(clear);
-                        historySection.addView(hRow);
+                        clear.setMinHeight(a.dp(40));
+                        clear.setGravity(Gravity.CENTER);
+                        clear.setMinWidth(a.dp(48));
 
                         HorizontalScrollView hsv = new HorizontalScrollView(a);
                         hsv.setHorizontalScrollBarEnabled(false);
-                        hsv.setPadding(0, a.dp(8), 0, 0);
+                        hsv.setPadding(a.dp(8), 0, 0, 0);
                         LinearLayout pills = a.row();
                         for (final String kw : hist) {
                             TextView chip = a.text(kw, 12.5f, p.textPrimary);
-                            chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
-                            chip.setBackground(MobileTheme.subtleBg(a, 999));
+                            chip.setMinHeight(a.dp(40));
+                            chip.setGravity(Gravity.CENTER);
+                            chip.setSingleLine(true);
+                            chip.setMaxWidth(a.dp(180));
+                            chip.setEllipsize(TextUtils.TruncateAt.END);
+                            chip.setBackground(
+                                    MobileTheme.insetControl(a, MobileTheme.subtleBg(a, 10), 0, 5));
+                            chip.setPadding(a.dp(11), a.dp(7), a.dp(11), a.dp(7));
                             MobileMotion.bindPress(chip, 0.94f);
                             chip.setOnClickListener(
                                     v -> {
-                                        input.setText(kw);
-                                        input.setSelection(kw.length());
-                                        runSearch[0].run();
+                                        setInputProgrammatically.accept(kw);
+                                        if (runSearchLiteralRef[0] != null) {
+                                            runSearchLiteralRef[0].run();
+                                        } else {
+                                            runSearch[0].run();
+                                        }
                                     });
                             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                             lp.rightMargin = a.dp(8);
                             pills.addView(chip, lp);
                         }
                         hsv.addView(pills);
-                        historySection.addView(hsv);
+                        hRow.addView(hsv, new LinearLayout.LayoutParams(0, -2, 1f));
+                        hRow.addView(clear);
+                        historySection.addView(hRow);
                     }
                 };
 
@@ -2762,12 +3062,21 @@ final class MobileSearchPage {
                         return;
                     }
                     PluginDialogStyler.clearInteractivePluginUiLeaseIfNoVisibleDialog(a);
-                    SearchSourceGroup activeGroup = currentInMemoryGroupState().activeGroup();
+                    final boolean isPanModeNow =
+                            searchChannelMode[0] == PanSearchHub.MODE_PAN_SEARCH;
+                    final List<Cms.Site> modePartitioned =
+                            PanSearchHub.partitionSitesForMode(a, sites, searchChannelMode[0]);
+                    SearchSourceGroup activeGroup =
+                            isPanModeNow ? null : currentInMemoryGroupState().activeGroup();
                     Set<String> effectivePinned =
-                            resolveEffectiveSelectedSiteKeys(SELECTED_SITE_KEYS, sites);
-                    final boolean skipUtility = effectivePinned.isEmpty() && activeGroup == null;
+                            isPanModeNow
+                                    ? Collections.emptySet()
+                                    : resolveEffectiveSelectedSiteKeys(
+                                            SELECTED_SITE_KEYS, modePartitioned);
+                    final boolean skipUtility =
+                            !isPanModeNow && effectivePinned.isEmpty() && activeGroup == null;
                     final Set<String> warmKeys = new LinkedHashSet<>();
-                    for (Cms.Site cand : sites) {
+                    for (Cms.Site cand : modePartitioned) {
                         if (SourceController.hasWarmEngine(a, cand)) {
                             warmKeys.add(cand.key);
                         }
@@ -2776,7 +3085,7 @@ final class MobileSearchPage {
                             a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
                     final List<Cms.Site> searchable =
                             orderSitesForFastSearch(
-                                    SourcePreferences.prioritized(a, sites),
+                                    SourcePreferences.prioritized(a, modePartitioned),
                                     prefSiteKey,
                                     warmKeys,
                                     skipUtility);
@@ -2784,9 +3093,11 @@ final class MobileSearchPage {
                         invalidateSession();
                         displayedSession[0] = null;
                         statusText.setText(
-                                activeGroup != null
-                                        ? ("当前搜索分组「" + activeGroup.name + "」中没有可用片源")
-                                        : "当前勾选的仓库/片源中没有可搜索的线路");
+                                isPanModeNow
+                                        ? "暂无可用盘搜源，请点击上方齿轮「盘搜配置」添加 PanSou 地址、自定义接口或导入含盘搜的订阅源"
+                                        : (activeGroup != null
+                                                ? ("当前搜索分组「" + activeGroup.name + "」中没有可用片源")
+                                                : "当前勾选的仓库/片源中没有可搜索的线路"));
                         syncSearchControls.run();
                         renderZeroHitsEmpty(shell, resultsStage, q);
                         return;
@@ -2981,18 +3292,28 @@ final class MobileSearchPage {
                     coordinator.start(searchable, q);
                 };
 
-        runSearch[0] =
-                () -> {
-                    final String q = input.getText().toString().trim();
+        final StringAction launchResolvedSearch =
+                resolvedQ -> {
+                    final String q = resolvedQ == null ? "" : resolvedQ.trim();
                     if (q.isEmpty()) {
                         MobileMotion.shakeInvalid(input);
                         a.toast("请输入搜索关键词");
                         return;
                     }
-                    if (a.config == null || a.config.sites.isEmpty()) {
+                    boolean panModeLaunch = searchChannelMode[0] == PanSearchHub.MODE_PAN_SEARCH;
+                    boolean hasSubscriptionSites =
+                            a.config != null && a.config.sites != null && !a.config.sites.isEmpty();
+                    if (!panModeLaunch && !hasSubscriptionSites) {
                         UiWidgets.showMobileImportDialog(a);
                         return;
                     }
+                    if (panModeLaunch
+                            && !hasSubscriptionSites
+                            && PanSearchHub.buildConfiguredSites(a).isEmpty()) {
+                        PanSearchHub.showConfigDialog(a, null);
+                        return;
+                    }
+                    dismissSuggestions.run();
                     final long request = beginResolution();
                     pageTokenHolder[0] = request;
                     displayedSession[0] = null;
@@ -3000,6 +3321,13 @@ final class MobileSearchPage {
                     hideSoftKeyboard(a, input);
                     saveSearchHistory(a, q);
                     renderHistory.run();
+                    if (!a.privateMode && a.phonetic != null) {
+                        final PhoneticSearchIndex idx = a.phonetic;
+                        try {
+                            a.phoneticWork.execute(() -> idx.prefer(q));
+                        } catch (Exception ignored) {
+                        }
+                    }
 
                     renderPlan.reset();
                     mountedStageQuerySeq[0] = -1L;
@@ -3019,10 +3347,16 @@ final class MobileSearchPage {
                     final TvSearchContext scope =
                             new TvSearchContext(activeConfig, a.privateMode, a.engineEpoch);
                     final int generation = a.generation;
-                    if (!SELECTED_DEPOT_URLS.isEmpty() && activeConfig.depots != null) {
+                    if (!SELECTED_DEPOT_URLS.isEmpty()
+                            && activeConfig != null
+                            && activeConfig.depots != null) {
                         statusText.setText("正在同步加载勾选的 " + SELECTED_DEPOT_URLS.size() + " 个子仓库…");
                     } else {
                         statusText.setText("正在准备片源列表…");
+                    }
+                    if (!hasSubscriptionSites) {
+                        runWithSites.start(q, activeConfig, Collections.emptyList());
+                        return;
                     }
                     resolveSearchTargetsAsync(
                             a,
@@ -3035,6 +3369,518 @@ final class MobileSearchPage {
                                 }
                             });
                 };
+
+        abortModeSessionRef[0] =
+                () -> {
+                    dismissSuggestions.run();
+                    final long aborted = beginResolution();
+                    pageTokenHolder[0] = aborted;
+                    displayedSession[0] = null;
+                    renderPlan.reset();
+                    mountedStageQuerySeq[0] = -1L;
+                    filterContainerRef[0] = null;
+                    listContainerRef[0] = null;
+                    listScrollRef[0] = null;
+                    pagerRowRef[0] = null;
+                    renderedQuerySeq[0] = -1L;
+                    renderedFilterKey[0] = "";
+                    renderedPageIdx[0] = -1;
+                    renderedPageItemCount[0] = 0;
+                    allFilterChipRef[0] = null;
+                    siteFilterChips.clear();
+                    resultsStage.removeAllViews();
+                    statusText.setText("");
+                    syncSearchControls.run();
+                };
+
+        retriggerActiveQueryRef[0] =
+                () -> {
+                    String cur = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (!cur.isEmpty()) {
+                        launchResolvedSearch.accept(cur);
+                    }
+                };
+
+        final QuerySubmitAction submitQuery =
+                (rawInput, literalOnly) -> {
+                    final String q = rawInput == null ? "" : rawInput.trim();
+                    if (q.isEmpty()) {
+                        MobileMotion.shakeInvalid(input);
+                        a.toast("请输入搜索关键词");
+                        return;
+                    }
+                    boolean panModeLaunch = searchChannelMode[0] == PanSearchHub.MODE_PAN_SEARCH;
+                    boolean hasSubscriptionSites =
+                            a.config != null && a.config.sites != null && !a.config.sites.isEmpty();
+                    if (!panModeLaunch && !hasSubscriptionSites) {
+                        UiWidgets.showMobileImportDialog(a);
+                        return;
+                    }
+                    if (panModeLaunch
+                            && !hasSubscriptionSites
+                            && PanSearchHub.buildConfiguredSites(a).isEmpty()) {
+                        PanSearchHub.showConfigDialog(a, null);
+                        return;
+                    }
+                    if (!shouldResolveInitialsOnSubmit(q, literalOnly)) {
+                        launchResolvedSearch.accept(q);
+                        return;
+                    }
+                    final String clean = sanitizeSuggestInput(q);
+                    if (clean.equals(lastSuggestQuery[0]) && !lastStrongPrediction[0].isEmpty()) {
+                        String picked = lastStrongPrediction[0];
+                        setInputProgrammatically.accept(picked);
+                        launchResolvedSearch.accept(picked);
+                        return;
+                    }
+                    List<String> recent = readSearchHistory(a);
+                    String syncResolved =
+                            resolveExplicitSubmitSync(q, false, a.privateMode, a.phonetic, recent);
+                    if (!syncResolved.isEmpty()) {
+                        setInputProgrammatically.accept(syncResolved);
+                        launchResolvedSearch.accept(syncResolved);
+                        return;
+                    }
+                    if (a.privateMode) {
+                        launchResolvedSearch.accept(q);
+                        return;
+                    }
+                    // Pure ASCII initials not yet in local/cached suggestions: resolve quickly
+                    // online before fanning out to spiders (aligned with TV explicit submit).
+                    dismissSuggestions.run();
+                    final long request = beginResolution();
+                    pageTokenHolder[0] = request;
+                    displayedSession[0] = null;
+                    syncSearchControls.run();
+                    hideSoftKeyboard(a, input);
+                    statusText.setText("正在联想片名「" + clean + "」…");
+                    final Cms.Config activeConfig = a.config;
+                    final TvSearchContext scope =
+                            new TvSearchContext(activeConfig, a.privateMode, a.engineEpoch);
+                    final int generation = a.generation;
+                    final PhoneticSearchIndex idx = a.phonetic;
+                    final boolean numeric = MobileOnlineSuggest.isNumericInitialsToken(clean);
+                    try {
+                        onlineSuggestFuture[0] =
+                                MobileOnlineSuggest.submit(
+                                        () -> {
+                                            if (a.privateMode
+                                                    || Thread.currentThread().isInterrupted()) {
+                                                return;
+                                            }
+                                            MobileOnlineSuggest.Result online =
+                                                    MobileOnlineSuggest.fetchDetailed(
+                                                            clean, false, idx, 8);
+                                            List<String> local =
+                                                    idx == null
+                                                            ? Collections.<String>emptyList()
+                                                            : idx.suggestTitles(
+                                                                    clean, 8, true, recent);
+                                            List<String> merged =
+                                                    online.isEmpty()
+                                                            ? local
+                                                            : MobileOnlineSuggest
+                                                                    .mergeDetailedSuggestions(
+                                                                            online, local, clean,
+                                                                            idx, 8);
+                                            final String predicted =
+                                                    MobileOnlineSuggest.selectAutoPrediction(
+                                                            merged,
+                                                            clean,
+                                                            idx,
+                                                            numeric,
+                                                            !online.isEmpty());
+                                            final String resolved =
+                                                    predicted.isEmpty() ? q : predicted;
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (a.isFinishing()
+                                                                || a.isDestroyed()
+                                                                || a.switchingPrivacy
+                                                                || request != PAGE_TOKEN.get()
+                                                                || generation != a.generation
+                                                                || !scope.matches(
+                                                                        a.config,
+                                                                        a.privateMode,
+                                                                        a.engineEpoch)) {
+                                                            return;
+                                                        }
+                                                        if (!predicted.isEmpty()) {
+                                                            setInputProgrammatically.accept(
+                                                                    predicted);
+                                                        }
+                                                        launchResolvedSearch.accept(resolved);
+                                                    });
+                                        });
+                    } catch (Exception ignored) {
+                        launchResolvedSearch.accept(q);
+                    }
+                };
+
+        runSearch[0] = () -> submitQuery.accept(input.getText().toString(), false);
+        runSearchLiteralRef[0] = () -> submitQuery.accept(input.getText().toString(), true);
+
+        final SuggestRenderAction renderSuggestPanel =
+                (queryLabel, loadingOnline) -> {
+                    final String cleanQ = queryLabel == null ? "" : queryLabel.trim();
+                    if (cleanQ.isEmpty()) {
+                        dismissSuggestions.run();
+                        return;
+                    }
+                    List<String> values = lastSuggestValues[0];
+                    if (values == null) values = Collections.emptyList();
+
+                    historySection.setVisibility(View.GONE);
+                    statusRow.setVisibility(View.GONE);
+                    resultsStage.setVisibility(View.GONE);
+                    suggestScroll.setVisibility(View.VISIBLE);
+                    suggestScroll.scrollTo(0, 0);
+                    suggestCol.removeAllViews();
+
+                    LinearLayout head = a.row();
+                    head.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView headTitle = a.text("猜你想搜", 13.5f, p.textPrimary);
+                    headTitle.setTypeface(null, Typeface.BOLD);
+                    head.addView(headTitle);
+
+                    String metaLabel;
+                    if (a.privateMode) {
+                        metaLabel =
+                                values.isEmpty() ? "离线词库联想" : ("离线词库联想 · " + values.size() + " 条");
+                    } else if (!values.isEmpty()) {
+                        metaLabel = "首字母/片名联想 · " + values.size() + " 条";
+                    } else {
+                        metaLabel = loadingOnline ? "正在联想片名…" : "首字母/片名联想";
+                    }
+                    TextView headMeta = a.text("  ·  " + metaLabel, 11.5f, p.textTertiary);
+                    headMeta.setSingleLine(true);
+                    headMeta.setEllipsize(TextUtils.TruncateAt.END);
+                    head.addView(headMeta, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                    TextView collapseBtn = a.text("收起", 12f, p.textSecondary);
+                    collapseBtn.setTag("search-suggest-dismiss-btn");
+                    collapseBtn.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
+                    collapseBtn.setBackground(MobileTheme.pillBg(a, false, 999));
+                    MobileMotion.bindPress(collapseBtn, 0.94f);
+                    collapseBtn.setOnClickListener(
+                            v -> {
+                                dismissSuggestions.run();
+                                hideSoftKeyboard(a, input);
+                            });
+                    head.addView(collapseBtn);
+                    LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(-1, -2);
+                    hLp.bottomMargin = a.dp(10);
+                    suggestCol.addView(head, hLp);
+
+                    float density = a.getResources().getDisplayMetrics().density;
+                    int stageW = contentHost.getWidth();
+                    if (stageW <= 0) stageW = Math.max(1, a.windowWidth() - a.dp(32));
+                    int cols = suggestGridColumns(stageW / Math.max(1f, density));
+                    int count = Math.min(12, values.size());
+                    int gap = a.dp(8);
+                    LinearLayout row = null;
+                    for (int i = 0; i < count; i++) {
+                        final String title = values.get(i);
+                        boolean rowStart = (i % cols == 0);
+                        if (rowStart) {
+                            row = a.row();
+                            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                            rlp.bottomMargin = gap;
+                            suggestCol.addView(row, rlp);
+                        }
+                        LinearLayout tile = a.row();
+                        tile.setTag("search-suggest-item:" + title);
+                        tile.setGravity(Gravity.CENTER_VERTICAL);
+                        tile.setMinimumHeight(a.dp(44));
+                        tile.setPadding(a.dp(13), a.dp(10), a.dp(12), a.dp(10));
+                        tile.setBackground(MobileTheme.cardBg(a, 12));
+                        MobileMotion.bindPress(tile, 0.97f);
+
+                        int rankNum = i + 1;
+                        int rankColor =
+                                rankNum <= 3
+                                        ? (p.isDark ? 0xFFF5C16C : 0xFFD97706)
+                                        : p.textTertiary;
+                        TextView rankTv =
+                                a.text(
+                                        String.format(Locale.ROOT, "%02d", rankNum),
+                                        12.5f,
+                                        rankColor);
+                        rankTv.setTypeface(null, Typeface.BOLD);
+                        LinearLayout.LayoutParams rkLp =
+                                new LinearLayout.LayoutParams(a.dp(24), -2);
+                        rkLp.rightMargin = a.dp(8);
+                        tile.addView(rankTv, rkLp);
+
+                        TextView nameTv = a.text(title, 14f, p.textPrimary);
+                        nameTv.setTypeface(null, Typeface.BOLD);
+                        nameTv.setSingleLine(true);
+                        nameTv.setEllipsize(TextUtils.TruncateAt.END);
+                        tile.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                        MobileIcons.IconView goIc =
+                                MobileIcons.create(a, MobileIcons.IC_SEARCH, 14f, p.textTertiary);
+                        LinearLayout.LayoutParams icLp =
+                                new LinearLayout.LayoutParams(a.dp(14), a.dp(14));
+                        icLp.leftMargin = a.dp(8);
+                        tile.addView(goIc, icLp);
+
+                        tile.setOnClickListener(
+                                v -> {
+                                    setInputProgrammatically.accept(title);
+                                    submitQuery.accept(title, true);
+                                });
+                        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                        if (cols > 1 && (i % cols) < cols - 1) {
+                            tLp.rightMargin = gap;
+                        }
+                        row.addView(tile, tLp);
+                    }
+                    if (cols > 1 && count % cols != 0 && row != null) {
+                        row.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1f));
+                    }
+
+                    TextView directBtn =
+                            a.text(
+                                    "直接搜索「" + cleanQ + "」",
+                                    13f,
+                                    count == 0 ? p.accentOnFill : p.accent);
+                    directBtn.setTag("search-suggest-direct:" + cleanQ);
+                    directBtn.setTypeface(null, Typeface.BOLD);
+                    directBtn.setGravity(Gravity.CENTER);
+                    directBtn.setSingleLine(true);
+                    directBtn.setEllipsize(TextUtils.TruncateAt.END);
+                    directBtn.setPadding(a.dp(16), a.dp(11), a.dp(16), a.dp(11));
+                    directBtn.setBackground(
+                            count == 0
+                                    ? MobileTheme.accentPillBg(a, 12)
+                                    : a.bg(
+                                            MobileTheme.withAlpha(p.accent, p.isDark ? 0x24 : 0x14),
+                                            12));
+                    MobileMotion.bindPress(directBtn, 0.96f);
+                    directBtn.setOnClickListener(
+                            v -> {
+                                setInputProgrammatically.accept(cleanQ);
+                                submitQuery.accept(cleanQ, true);
+                            });
+                    LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, -2);
+                    dLp.topMargin = a.dp(4);
+                    suggestCol.addView(directBtn, dLp);
+                };
+
+        final StringAction scheduleLiveSuggestions =
+                rawText -> {
+                    final String clean = sanitizeSuggestInput(rawText);
+                    if (clean.isEmpty() || clean.length() > 36) {
+                        lastSuggestQuery[0] = "";
+                        lastSuggestValues[0] = Collections.emptyList();
+                        lastStrongPrediction[0] = "";
+                        dismissSuggestions.run();
+                        return;
+                    }
+                    cancelSuggestions.run();
+                    final int ticket = suggestSeq.get();
+                    final boolean isPrivate = a.privateMode;
+                    final boolean pinyinMode = MobileOnlineSuggest.isPinyinLikeQuery(clean);
+                    final boolean numeric = MobileOnlineSuggest.isNumericInitialsToken(clean);
+                    final List<String> recent = readSearchHistory(a);
+                    try {
+                        offlineSuggestFuture[0] =
+                                a.phoneticWork.submit(
+                                        () -> {
+                                            if (a.phonetic == null) {
+                                                try {
+                                                    a.phoneticReady.await(6, TimeUnit.SECONDS);
+                                                } catch (InterruptedException interrupted) {
+                                                    Thread.currentThread().interrupt();
+                                                    return;
+                                                }
+                                            }
+                                            if (Thread.currentThread().isInterrupted()) return;
+                                            final PhoneticSearchIndex idx = a.phonetic;
+                                            final List<String> localValues =
+                                                    idx == null
+                                                            ? Collections.<String>emptyList()
+                                                            : idx.suggestTitles(
+                                                                    clean, 12, pinyinMode, recent);
+                                            final MobileOnlineSuggest.Result cachedOnline =
+                                                    isPrivate
+                                                            ? MobileOnlineSuggest.Result.EMPTY
+                                                            : MobileOnlineSuggest
+                                                                    .peekCachedDetailed(
+                                                                            clean, false);
+                                            final boolean usedCachedOnline =
+                                                    !cachedOnline.isEmpty();
+                                            final List<String> initialValues =
+                                                    usedCachedOnline
+                                                            ? MobileOnlineSuggest
+                                                                    .mergeDetailedSuggestions(
+                                                                            cachedOnline,
+                                                                            localValues,
+                                                                            clean,
+                                                                            idx,
+                                                                            12)
+                                                            : localValues;
+                                            final String strongInitial =
+                                                    MobileOnlineSuggest.selectAutoPrediction(
+                                                            initialValues,
+                                                            clean,
+                                                            idx,
+                                                            numeric,
+                                                            usedCachedOnline);
+                                            a.ui.post(
+                                                    () -> {
+                                                        if (a.isFinishing()
+                                                                || a.isDestroyed()
+                                                                || a.switchingPrivacy
+                                                                || ticket != suggestSeq.get()
+                                                                || !clean.equals(
+                                                                        sanitizeSuggestInput(
+                                                                                input.getText()
+                                                                                        .toString()))) {
+                                                            return;
+                                                        }
+                                                        lastSuggestQuery[0] = clean;
+                                                        lastSuggestValues[0] = initialValues;
+                                                        lastStrongPrediction[0] = strongInitial;
+                                                        boolean willFetchOnline =
+                                                                !usedCachedOnline && !a.privateMode;
+                                                        renderSuggestPanel.accept(
+                                                                clean, willFetchOnline);
+                                                        if (willFetchOnline) {
+                                                            Runnable dispatch =
+                                                                    () -> {
+                                                                        pendingOnlineSuggest[0] =
+                                                                                null;
+                                                                        if (a.privateMode
+                                                                                || a.isFinishing()
+                                                                                || a.isDestroyed()
+                                                                                || ticket
+                                                                                        != suggestSeq
+                                                                                                .get()
+                                                                                || !clean.equals(
+                                                                                        sanitizeSuggestInput(
+                                                                                                input.getText()
+                                                                                                        .toString()))) {
+                                                                            return;
+                                                                        }
+                                                                        try {
+                                                                            onlineSuggestFuture[0] =
+                                                                                    MobileOnlineSuggest
+                                                                                            .submit(
+                                                                                                    () -> {
+                                                                                                        if (a.privateMode
+                                                                                                                || Thread
+                                                                                                                        .currentThread()
+                                                                                                                        .isInterrupted()) {
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        final
+                                                                                                        MobileOnlineSuggest
+                                                                                                                        .Result
+                                                                                                                online =
+                                                                                                                        MobileOnlineSuggest
+                                                                                                                                .fetchDetailed(
+                                                                                                                                        clean,
+                                                                                                                                        false,
+                                                                                                                                        idx,
+                                                                                                                                        12);
+                                                                                                        if (Thread
+                                                                                                                .currentThread()
+                                                                                                                .isInterrupted()) {
+                                                                                                            return;
+                                                                                                        }
+                                                                                                        final
+                                                                                                        List<
+                                                                                                                        String>
+                                                                                                                merged =
+                                                                                                                        online
+                                                                                                                                        .isEmpty()
+                                                                                                                                ? localValues
+                                                                                                                                : MobileOnlineSuggest
+                                                                                                                                        .mergeDetailedSuggestions(
+                                                                                                                                                online,
+                                                                                                                                                localValues,
+                                                                                                                                                clean,
+                                                                                                                                                idx,
+                                                                                                                                                12);
+                                                                                                        final
+                                                                                                        String
+                                                                                                                strongMerged =
+                                                                                                                        MobileOnlineSuggest
+                                                                                                                                .selectAutoPrediction(
+                                                                                                                                        merged,
+                                                                                                                                        clean,
+                                                                                                                                        idx,
+                                                                                                                                        numeric,
+                                                                                                                                        !online
+                                                                                                                                                .isEmpty());
+                                                                                                        a
+                                                                                                                .ui
+                                                                                                                .post(
+                                                                                                                        () -> {
+                                                                                                                            if (a.privateMode
+                                                                                                                                    || a
+                                                                                                                                            .isFinishing()
+                                                                                                                                    || a
+                                                                                                                                            .isDestroyed()
+                                                                                                                                    || a.switchingPrivacy
+                                                                                                                                    || ticket
+                                                                                                                                            != suggestSeq
+                                                                                                                                                    .get()
+                                                                                                                                    || !clean
+                                                                                                                                            .equals(
+                                                                                                                                                    sanitizeSuggestInput(
+                                                                                                                                                            input.getText()
+                                                                                                                                                                    .toString()))) {
+                                                                                                                                return;
+                                                                                                                            }
+                                                                                                                            lastSuggestQuery[
+                                                                                                                                            0] =
+                                                                                                                                    clean;
+                                                                                                                            lastSuggestValues[
+                                                                                                                                            0] =
+                                                                                                                                    merged;
+                                                                                                                            lastStrongPrediction[
+                                                                                                                                            0] =
+                                                                                                                                    strongMerged;
+                                                                                                                            renderSuggestPanel
+                                                                                                                                    .accept(
+                                                                                                                                            clean,
+                                                                                                                                            false);
+                                                                                                                        });
+                                                                                                    });
+                                                                        } catch (
+                                                                                Exception ignored) {
+                                                                            onlineSuggestFuture[0] =
+                                                                                    null;
+                                                                        }
+                                                                    };
+                                                            pendingOnlineSuggest[0] = dispatch;
+                                                            a.ui.postDelayed(dispatch, 130L);
+                                                        }
+                                                    });
+                                        });
+                    } catch (Exception ignored) {
+                        offlineSuggestFuture[0] = null;
+                    }
+                };
+
+        input.addTextChangedListener(
+                new android.text.TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence s, int start, int count, int after) {}
+
+                    @Override
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(android.text.Editable s) {
+                        if (suppressSuggestWatcher[0]) return;
+                        scheduleLiveSuggestions.accept(s == null ? "" : s.toString());
+                    }
+                });
 
         runSearchRefForChips[0] = runSearch[0];
         View.OnClickListener switchMode =
@@ -3081,7 +3927,9 @@ final class MobileSearchPage {
                     activeSearchGroupId = "";
                     persistPinnedSitesIfAllowed(a);
                     persistSearchGroupsIfAllowed(a);
-                    if (a.config != null && a.config.depots != null && a.config.depots.length() > 1) {
+                    if (a.config != null
+                            && a.config.depots != null
+                            && a.config.depots.length() > 1) {
                         for (int i = 0; i < a.config.depots.length(); i++) {
                             JSONObject dep = a.config.depots.optJSONObject(i);
                             String u = dep == null ? "" : dep.optString("url", "").trim();
@@ -3108,9 +3956,8 @@ final class MobileSearchPage {
                                             return;
                                         }
                                         String cleanTitle = pickedTitle.trim();
-                                        input.setText(cleanTitle);
-                                        input.setSelection(cleanTitle.length());
-                                        runSearch[0].run();
+                                        setInputProgrammatically.accept(cleanTitle);
+                                        submitQuery.accept(cleanTitle, true);
                                     }));
         }
 
@@ -3137,9 +3984,8 @@ final class MobileSearchPage {
                                 && clip.getItemAt(0).getText() != null) {
                             String txt = clip.getItemAt(0).getText().toString().trim();
                             if (!txt.isEmpty()) {
-                                input.setText(txt);
-                                input.setSelection(txt.length());
-                                runSearch[0].run();
+                                setInputProgrammatically.accept(txt);
+                                submitQuery.accept(txt, false);
                                 return;
                             }
                         }
@@ -3166,14 +4012,13 @@ final class MobileSearchPage {
         if (!MobileRootShell.pendingSearchKeyword.isEmpty()) {
             String kw = MobileRootShell.pendingSearchKeyword;
             MobileRootShell.pendingSearchKeyword = "";
-            input.setText(kw);
-            input.setSelection(kw.length());
-            runSearch[0].run();
+            setInputProgrammatically.accept(kw);
+            submitQuery.accept(kw, true);
         } else {
             SearchSession cached = cachedSessionFor(a.privateMode, a.config, a.engineEpoch);
             if (cached != null && !cached.keyword.isEmpty() && cached.exactMode == exactMode[0]) {
                 displayedSession[0] = cached;
-                input.setText(cached.keyword);
+                setInputProgrammatically.accept(cached.keyword);
                 if (cached.isActive()
                         && !cached.bind(owner, pageTokenHolder[0], a.generation, onBatchUi)) {
                     onPageExit();
@@ -3238,7 +4083,7 @@ final class MobileSearchPage {
         MobileTheme.Palette p = MobileTheme.of(a);
         tv.setTextColor(active ? p.accent : p.textSecondary);
         tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
-        tv.setBackground(MobileTheme.pillBg(a, active, verticalSidebar ? 12 : 999));
+        tv.setBackground(active ? MobileTheme.pillBg(a, true, 11) : null);
     }
 
     private static TextView addPlatformFilterItem(
@@ -3255,12 +4100,14 @@ final class MobileSearchPage {
         if (verticalSidebar) tv.setMaxLines(2);
         tv.setEllipsize(TextUtils.TruncateAt.END);
         tv.setPadding(
-                a.dp(12), a.dp(verticalSidebar ? 9 : 6), a.dp(12), a.dp(verticalSidebar ? 9 : 6));
-        tv.setBackground(MobileTheme.pillBg(a, active, verticalSidebar ? 12 : 999));
+                a.dp(9), a.dp(verticalSidebar ? 8 : 6), a.dp(9), a.dp(verticalSidebar ? 8 : 6));
+        tv.setMinHeight(a.dp(40));
+        tv.setGravity(Gravity.CENTER_VERTICAL);
+        tv.setBackground(active ? MobileTheme.pillBg(a, true, 11) : null);
         MobileMotion.bindPress(tv, 0.94f);
         tv.setOnClickListener(v -> onTap.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(verticalSidebar ? -1 : -2, -2);
-        if (verticalSidebar) lp.bottomMargin = a.dp(7);
+        if (verticalSidebar) lp.bottomMargin = a.dp(3);
         else lp.rightMargin = a.dp(8);
         parent.addView(tv, lp);
         return tv;
@@ -3665,7 +4512,7 @@ final class MobileSearchPage {
 
                             FrameLayout editBtn = new FrameLayout(a);
                             editBtn.setContentDescription("编辑分组");
-                            editBtn.setBackground(MobileTheme.subtleBg(a, 999));
+                            editBtn.setBackground(MobileTheme.pillBg(a, false, 999));
                             editBtn.addView(
                                     MobileIcons.create(a, MobileIcons.IC_EDIT, 14f, p.textPrimary),
                                     new FrameLayout.LayoutParams(
@@ -3688,7 +4535,7 @@ final class MobileSearchPage {
 
                             FrameLayout delBtn = new FrameLayout(a);
                             delBtn.setContentDescription("删除分组");
-                            delBtn.setBackground(MobileTheme.subtleBg(a, 999));
+                            delBtn.setBackground(MobileTheme.pillBg(a, false, 999));
                             delBtn.addView(
                                     MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger),
                                     new FrameLayout.LayoutParams(
@@ -3746,7 +4593,7 @@ final class MobileSearchPage {
         TextView allBtn = a.text("恢复搜索全源", 12.5f, p.textPrimary);
         allBtn.setTypeface(null, Typeface.BOLD);
         allBtn.setGravity(Gravity.CENTER);
-        allBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        allBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(allBtn, 0.95f);
         allBtn.setOnClickListener(
                 v -> {
@@ -3783,13 +4630,7 @@ final class MobileSearchPage {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "自定义搜索分组",
-                        "点击分组即可启用（仅检索组内片源），再次点击恢复全部片源",
-                        null,
-                        null,
-                        content,
-                        true);
+                        a, "自定义搜索分组", "点击分组即可启用（仅检索组内片源），再次点击恢复全部片源", null, null, content, true);
     }
 
     private static void showSearchGroupEditorSheet(
@@ -3819,7 +4660,8 @@ final class MobileSearchPage {
         nameInput.setHintTextColor(p.textTertiary);
         nameInput.setTextColor(p.textPrimary);
         nameInput.setTextSize(14f);
-        nameInput.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(24)});
+        nameInput.setFilters(
+                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(24)});
         nameInput.setPadding(a.dp(12), a.dp(9), a.dp(12), a.dp(9));
         nameInput.setBackground(MobileTheme.subtleBg(a, 12));
         if (existing != null) {
@@ -3839,7 +4681,7 @@ final class MobileSearchPage {
                 TextView pChip = a.text(preset, 11.5f, p.textSecondary);
                 pChip.setSingleLine(true);
                 pChip.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-                pChip.setBackground(MobileTheme.subtleBg(a, 999));
+                pChip.setBackground(MobileTheme.pillBg(a, false, 999));
                 MobileMotion.bindPress(pChip, 0.94f);
                 pChip.setOnClickListener(
                         v -> {
@@ -3894,13 +4736,13 @@ final class MobileSearchPage {
         final TextView selAllVisBtn = a.text("全选当前", 11.5f, p.accent);
         selAllVisBtn.setTypeface(null, Typeface.BOLD);
         selAllVisBtn.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
-        selAllVisBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        selAllVisBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(selAllVisBtn, 0.94f);
         batchRow.addView(selAllVisBtn);
 
         final TextView clearDraftBtn = a.text("清空已选", 11.5f, p.textSecondary);
         clearDraftBtn.setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(4));
-        clearDraftBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        clearDraftBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(clearDraftBtn, 0.94f);
         LinearLayout.LayoutParams cdlp = new LinearLayout.LayoutParams(-2, -2);
         cdlp.leftMargin = a.dp(6);
@@ -3935,9 +4777,10 @@ final class MobileSearchPage {
                         LinearLayout pager = a.row();
                         pager.setGravity(Gravity.CENTER_VERTICAL);
                         pager.setPadding(0, 0, 0, a.dp(6));
-                        TextView prevB = a.text("上一页", 11.5f, pageIndex[0] > 0 ? p.accent : p.textTertiary);
+                        TextView prevB =
+                                a.text("上一页", 11.5f, pageIndex[0] > 0 ? p.accent : p.textTertiary);
                         prevB.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-                        prevB.setBackground(MobileTheme.subtleBg(a, 999));
+                        prevB.setBackground(MobileTheme.pillBg(a, false, 999));
                         if (pageIndex[0] > 0) {
                             prevB.setOnClickListener(
                                     v -> {
@@ -3947,10 +4790,7 @@ final class MobileSearchPage {
                         }
                         pager.addView(prevB);
                         TextView pgInfo =
-                                a.text(
-                                        (pageIndex[0] + 1) + " / " + pages,
-                                        11.5f,
-                                        p.textSecondary);
+                                a.text((pageIndex[0] + 1) + " / " + pages, 11.5f, p.textSecondary);
                         pgInfo.setGravity(Gravity.CENTER);
                         pager.addView(pgInfo, new LinearLayout.LayoutParams(0, -2, 1f));
                         TextView nextB =
@@ -3959,7 +4799,7 @@ final class MobileSearchPage {
                                         11.5f,
                                         pageIndex[0] + 1 < pages ? p.accent : p.textTertiary);
                         nextB.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-                        nextB.setBackground(MobileTheme.subtleBg(a, 999));
+                        nextB.setBackground(MobileTheme.pillBg(a, false, 999));
                         if (pageIndex[0] + 1 < pages) {
                             nextB.setOnClickListener(
                                     v -> {
@@ -4076,7 +4916,7 @@ final class MobileSearchPage {
             TextView cancelBtn = a.text("取消", 12.5f, p.textPrimary);
             cancelBtn.setTypeface(null, Typeface.BOLD);
             cancelBtn.setGravity(Gravity.CENTER);
-            cancelBtn.setBackground(MobileTheme.subtleBg(a, 999));
+            cancelBtn.setBackground(MobileTheme.pillBg(a, false, 999));
             MobileMotion.bindPress(cancelBtn, 0.95f);
             cancelBtn.setOnClickListener(
                     v -> {
@@ -4087,8 +4927,7 @@ final class MobileSearchPage {
             footer.addView(cancelBtn, clp);
         }
 
-        TextView saveBtn =
-                a.text(existing != null ? "保存分组" : "保存并启用", 12.5f, p.accentOnFill);
+        TextView saveBtn = a.text(existing != null ? "保存分组" : "保存并启用", 12.5f, p.accentOnFill);
         saveBtn.setTypeface(null, Typeface.BOLD);
         saveBtn.setGravity(Gravity.CENTER);
         saveBtn.setBackground(MobileTheme.accentPillBg(a, 999));
@@ -4162,7 +5001,8 @@ final class MobileSearchPage {
 
         final JSONArray depots = a.config.depots;
         final boolean hasDepots = depots != null && depots.length() > 1;
-        // Default directly to individual sites multi-select tab so users can pin fixed sources in 1 tap.
+        // Default directly to individual sites multi-select tab so users can pin fixed sources in 1
+        // tap.
         final int[] activeTab = {
             (hasDepots && SELECTED_SITE_KEYS.isEmpty() && !SELECTED_DEPOT_URLS.isEmpty()) ? 0 : 1
         };
@@ -4221,16 +5061,17 @@ final class MobileSearchPage {
                         selectionStatusTv.setText(
                                 "已固定 " + selDepots + " 个子仓 + " + selSites + " 个片源（搜索时仅检索已选范围）");
                     } else if (selSites > 0) {
-                        selectionStatusTv.setText(
-                                "已固定 " + selSites + " 个片源（后续搜索将仅检索这些源，重启自动记住）");
+                        selectionStatusTv.setText("已固定 " + selSites + " 个片源（后续搜索将仅检索这些源，重启自动记住）");
                     } else if (selDepots > 0) {
                         selectionStatusTv.setText("已勾选 " + selDepots + " 个多仓子库");
                     } else {
-                        selectionStatusTv.setText("当前未限定固定源（将检索全部 " + scopeSites.size() + " 个可用片源）");
+                        selectionStatusTv.setText(
+                                "当前未限定固定源（将检索全部 " + scopeSites.size() + " 个可用片源）");
                     }
                     onlySelChip.setText(selSites > 0 ? ("仅看已选 (" + selSites + ")") : "仅看已选");
                     onlySelChip.setTextColor(onlySelected[0] ? p.accent : p.textSecondary);
-                    onlySelChip.setTypeface(null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
+                    onlySelChip.setTypeface(
+                            null, onlySelected[0] ? Typeface.BOLD : Typeface.NORMAL);
                     onlySelChip.setBackground(MobileTheme.pillBg(a, onlySelected[0], 999));
 
                     int cols = 2;
@@ -4390,7 +5231,9 @@ final class MobileSearchPage {
             LinearLayout seg =
                     MobileSectionGroup.segmentedControl(
                             a,
-                            new String[] {"多仓子库 (" + depots.length() + ")", "指定片源 (" + scopeSites.size() + ")"},
+                            new String[] {
+                                "多仓子库 (" + depots.length() + ")", "指定片源 (" + scopeSites.size() + ")"
+                            },
                             activeTab[0],
                             idx -> {
                                 activeTab[0] = idx;
@@ -4411,7 +5254,7 @@ final class MobileSearchPage {
         TextView clearBtn = a.text("恢复全源", 12.5f, p.textPrimary);
         clearBtn.setTypeface(null, Typeface.BOLD);
         clearBtn.setGravity(Gravity.CENTER);
-        clearBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        clearBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(clearBtn, 0.95f);
         clearBtn.setOnClickListener(
                 v -> {
@@ -4430,7 +5273,7 @@ final class MobileSearchPage {
         TextView selectAllBtn = a.text("全选当前", 12.5f, p.textPrimary);
         selectAllBtn.setTypeface(null, Typeface.BOLD);
         selectAllBtn.setGravity(Gravity.CENTER);
-        selectAllBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        selectAllBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(selectAllBtn, 0.95f);
         selectAllBtn.setOnClickListener(
                 v -> {
@@ -4665,9 +5508,7 @@ final class MobileSearchPage {
         c.jar = src.jar;
         c.originalKey = src.siteId();
         c.originalApi =
-                (src.originalApi != null && !src.originalApi.isEmpty())
-                        ? src.originalApi
-                        : src.api;
+                (src.originalApi != null && !src.originalApi.isEmpty()) ? src.originalApi : src.api;
         c.group = src.group;
         c.sourceOrigin = src.sourceOrigin;
         c.type = src.type;
@@ -4728,6 +5569,18 @@ final class MobileSearchPage {
 
     private interface ResolvedSearchRunner {
         void start(String q, Cms.Config activeConfig, List<Cms.Site> sites);
+    }
+
+    private interface StringAction {
+        void accept(String value);
+    }
+
+    private interface QuerySubmitAction {
+        void accept(String rawInput, boolean literalOnly);
+    }
+
+    private interface SuggestRenderAction {
+        void accept(String queryLabel, boolean loadingOnline);
     }
 
     private static void showSoftKeyboard(MainActivity a, View v) {

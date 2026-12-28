@@ -41,6 +41,7 @@ public final class JsEngine implements SourceEngine {
     private final String proxyKey = UUID.randomUUID().toString().replace("-", "");
     private final Application app;
     private final Cms.Site site;
+    private final String accountScope;
     private final SharedPreferences storage;
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor(
@@ -417,6 +418,7 @@ public final class JsEngine implements SourceEngine {
         operationTimeoutMillis = timeoutMillis;
         app = application;
         site = selected;
+        accountScope = NetdiskCookieSync.siteScope(config, selected);
         storage = app.getSharedPreferences("js-source-" + hash(site.key), 0);
         if (!eligible(site)) throw new IOException("这个来源不是支持的 JavaScript 模块地址");
         try {
@@ -542,9 +544,32 @@ public final class JsEngine implements SourceEngine {
                 a -> {
                     String key = string(a, 1) + "\n" + string(a, 2);
                     String operation = string(a, 0);
-                    if (operation.equals("get")) return storage.getString(key, "");
-                    if (operation.equals("delete")) storage.edit().remove(key).apply();
-                    else storage.edit().putString(key, string(a, 3)).apply();
+                    if (operation.equals("get")) {
+                        String cur = storage.getString(key, "");
+                        String healed =
+                                NetdiskCookieSync.healScopedJsStorageCredential(
+                                        app, accountScope, key, cur);
+                        if (healed != null && !healed.isEmpty() && !healed.equals(cur)) {
+                            storage.edit().putString(key, healed).apply();
+                            return healed;
+                        }
+                        return cur;
+                    }
+                    if (operation.equals("delete")) {
+                        String healed =
+                                NetdiskCookieSync.healScopedJsStorageCredential(
+                                        app, accountScope, key, "");
+                        if (healed != null && !healed.isEmpty()) {
+                            storage.edit().putString(key, healed).apply();
+                        } else {
+                            storage.edit().remove(key).apply();
+                        }
+                    } else {
+                        String safeVal =
+                                NetdiskCookieSync.sanitizeScopedJsStorageWrite(
+                                        app, accountScope, key, string(a, 3));
+                        storage.edit().putString(key, safeVal).apply();
+                    }
                     return "";
                 });
         bind(global, "__hostHtml", a -> html(string(a, 0), string(a, 1), string(a, 2)));
@@ -1140,6 +1165,9 @@ public final class JsEngine implements SourceEngine {
                                         + TimeUnit.MILLISECONDS.toNanos(
                                                 opts.getLong("callTimeout")))
                         : deadline;
+        address =
+                NetdiskCookieSync.rewriteRuntimeLoopbackAccountUrl(
+                        app, address, ProxyAddress.port, accountScope);
         URL next = new URL(Cms.normalizeHttp(address));
         String urlAuthorization = null;
         if (next.getUserInfo() != null) {

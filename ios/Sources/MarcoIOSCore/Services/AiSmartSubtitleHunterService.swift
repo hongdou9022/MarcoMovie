@@ -299,6 +299,8 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         query: AiSubtitleHuntQuery,
         assrtToken: String = "",
         openSubtitlesApiKey: String = "",
+        customApiUrl: String = "",
+        customApiKey: String = "",
         isPrivateSpace: Bool = false
     ) async throws -> [AiSubtitleRemoteCandidate] {
         try enforceAccessGates(isPrivateSpace: isPrivateSpace)
@@ -309,6 +311,10 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         guard !searchTerms.isEmpty else { return [] }
 
         let customProvider = self.customSearchProvider
+        let cleanCustomUrl = customApiUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCustomKey = customApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowLiveZeroKeyFallback = (self.httpFetcher == nil)
+
         let collected: [AiSubtitleRemoteCandidate] = await withTaskGroup(of: [AiSubtitleRemoteCandidate].self) { group in
             // 1. ASSRT (`api.assrt.net`)
             group.addTask { [self] in
@@ -320,7 +326,25 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
                 await self.searchOpenSubtitles(query: query, terms: searchTerms, apiKey: openSubtitlesApiKey)
             }
 
-            // 3. Optional injected custom search provider
+            // 3. User-configured custom subtitle search API (`OnlineSubtitleSearchService`)
+            if !cleanCustomUrl.isEmpty {
+                group.addTask {
+                    await Self.searchConfiguredCustomEndpoint(
+                        query: query,
+                        customApiUrl: cleanCustomUrl,
+                        customApiKey: cleanCustomKey
+                    )
+                }
+            }
+
+            // 4. Zero-Key Public Bilibili CC Subtitle Discovery (`api.bilibili.com` + `hdslb.com`)
+            if allowLiveZeroKeyFallback {
+                group.addTask { [self] in
+                    await self.searchBilibiliPublicCcSubtitles(query: query, terms: searchTerms)
+                }
+            }
+
+            // 5. Optional injected custom search provider
             if let provider = customProvider {
                 group.addTask {
                     (try? await provider(query)) ?? []
@@ -340,7 +364,7 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
             let cleanUrl = item.downloadUrl.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let parsed = URL(string: cleanUrl),
                   let scheme = parsed.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" || scheme == "file"
+                  scheme == "http" || scheme == "https" || scheme == "file" || scheme == "opensubtitles-file"
             else { continue }
             let adjustedScore = max(
                 item.score,
@@ -383,8 +407,9 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
 
     /// Unpacks `.zip` / `.gz` subtitle payloads (selecting the best subtitle entry by format,
     /// Chinese/bilingual language hints, and target `episodeIndex`), auto-detects legacy charsets
-    /// (UTF-8 / UTF-16LE / UTF-16BE / GB18030 / Big5 / Shift-JIS / EUC-KR / ISO-8859-1),
-    /// transcodes to UTF-8, and parses structured `SubtitleCueItem` records.
+    /// (UTF-8 / UTF-16LE / UTF-16BE / GB18030 / Big5 / Shift-JIS / EUC-KR / ISO-8859-1) as well as
+    /// Bilibili CC JSON (`{"body":[{"from":...,"to":...,"content":"..."}]}`), transcodes to UTF-8,
+    /// and parses structured `SubtitleCueItem` records.
     public func unpackAndDecodeSubtitlePayload(
         data: Data,
         fileNameHint: String = "",
@@ -425,6 +450,22 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
             throw MarcoError.invalidFormat("解压后的字幕内容为空")
         }
 
+        // Auto-convert Bilibili / JSON CC subtitle `{ "body": [{ "from": 1.2, "to": 3.4, "content": "..." }] }`
+        if let biliSrt = Self.convertBilibiliJsonSubtitleToSrtIfApplicable(workingData) {
+            let cues = SubtitleDocumentCodec.parse(biliSrt)
+            if !cues.isEmpty {
+                let cleanStem = resolvedFileName.isEmpty ? "bilibili_cc.srt" : "\(Self.sanitizeFileStem(resolvedFileName)).srt"
+                return AiSubtitleUnpackedDocument(
+                    fileName: cleanStem,
+                    format: "srt",
+                    rawText: biliSrt,
+                    detectedEncoding: "UTF-8 (JSON-CC)",
+                    cues: cues,
+                    wasArchiveUnpacked: wasArchiveUnpacked
+                )
+            }
+        }
+
         let detectedEncoding = Self.detectEncodingLabel(workingData)
         let decodedText = SubtitleDocumentCodec.decodeSubtitleData(workingData)
         let cues = SubtitleDocumentCodec.parse(decodedText)
@@ -447,6 +488,41 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         )
     }
 
+    public static func convertBilibiliJsonSubtitleToSrtIfApplicable(_ data: Data) -> String? {
+        guard let firstNonWs = data.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D }),
+              firstNonWs == 0x7B, // '{'
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let body = obj["body"] as? [[String: Any]],
+              !body.isEmpty
+        else { return nil }
+
+        func formatSrtTime(_ seconds: Double) -> String {
+            let totalMs = max(0, Int((seconds * 1000.0).rounded()))
+            let h = totalMs / 3_600_000
+            let m = (totalMs % 3_600_000) / 60_000
+            let s = (totalMs % 60_000) / 1000
+            let ms = totalMs % 1000
+            return String(format: "%02d:%02d:%02d,%03d", h, m, s, ms)
+        }
+
+        var lines: [String] = []
+        var idx = 1
+        for item in body {
+            let content = cleanText(item["content"])
+            guard !content.isEmpty else { continue }
+            let fromSec = (item["from"] as? NSNumber)?.doubleValue
+                ?? Double(cleanText(item["from"]))
+                ?? 0
+            let toSec = (item["to"] as? NSNumber)?.doubleValue
+                ?? Double(cleanText(item["to"]))
+                ?? (fromSec + 2.0)
+            guard toSec >= fromSec else { continue }
+            lines.append("\(idx)\n\(formatSrtTime(fromSec)) --> \(formatSrtTime(max(fromSec + 0.2, toSec)))\n\(content)\n")
+            idx += 1
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     // MARK: - Stage 4: End-to-End Hunt, Decode, Refine & Materialize
 
     public func huntAndRefineSubtitle(
@@ -461,6 +537,8 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         refinementMode: AiSubtitleRefinementMode = .overwriteIncomplete,
         assrtToken: String = "",
         openSubtitlesApiKey: String = "",
+        customApiUrl: String = "",
+        customApiKey: String = "",
         isPrivateSpace: Bool = false
     ) async throws -> AiSubtitleHuntResult {
         try enforceAccessGates(isPrivateSpace: isPrivateSpace)
@@ -477,6 +555,8 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
             query: query,
             assrtToken: assrtToken,
             openSubtitlesApiKey: openSubtitlesApiKey,
+            customApiUrl: customApiUrl,
+            customApiKey: customApiKey,
             isPrivateSpace: isPrivateSpace
         )
         guard !candidates.isEmpty else {
@@ -487,7 +567,7 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         var unpackedDoc: AiSubtitleUnpackedDocument?
         var lastError: Error?
 
-        for candidate in candidates.prefix(3) {
+        for candidate in candidates.prefix(4) {
             try Task.checkCancellation()
             do {
                 let rawBytes = try await downloadCandidateBytes(candidate)
@@ -620,6 +700,175 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
 
     // MARK: - Provider Clients (Allowlisted Hosts Only)
 
+    private static func searchConfiguredCustomEndpoint(
+        query: AiSubtitleHuntQuery,
+        customApiUrl: String,
+        customApiKey: String
+    ) async -> [AiSubtitleRemoteCandidate] {
+        let onlineService = OnlineSubtitleSearchService()
+        let creds = OnlineSubtitleCredentials(customApiUrl: customApiUrl, customApiKey: customApiKey)
+        guard let resp = try? await onlineService.searchSubtitles(
+            query: query.canonicalTitle,
+            year: query.year,
+            seasonNumber: query.seasonNumber,
+            episodeIndex: query.episodeIndex,
+            credentials: creds,
+            isPrivateSpace: false
+        ) else { return [] }
+        return resp.candidates.compactMap { cand in
+            guard !cand.downloadUrl.isEmpty else { return nil }
+            return AiSubtitleRemoteCandidate(
+                id: cand.id,
+                provider: "自定义字幕站",
+                title: cand.title,
+                language: cand.language,
+                format: cand.format,
+                downloadUrl: cand.downloadUrl,
+                headers: cand.headers,
+                score: cand.score
+            )
+        }
+    }
+
+    /// Zero-Key public Bilibili CC JSON subtitle discovery (`api.bilibili.com/x/player/v2` -> `hdslb.com`).
+    private func searchBilibiliPublicCcSubtitles(
+        query: AiSubtitleHuntQuery,
+        terms: [String]
+    ) async -> [AiSubtitleRemoteCandidate] {
+        guard let primaryTerm = terms.first else { return [] }
+        let desktopUa = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        let cookie = "buvid3=MARCO000-0000-4000-8000-000000000000infoc; b_nut=1700000000"
+        let epIdx = max(1, query.episodeIndex ?? 1)
+        let kw = (query.episodeIndex ?? 0) > 1 ? "\(primaryTerm) 第\(epIdx)集" : primaryTerm
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#/")
+        let encodedKw = kw.addingPercentEncoding(withAllowedCharacters: allowed) ?? kw
+
+        var targets: [(bvid: String, aid: String, cid: String, title: String)] = []
+
+        // 1. Check PGC bangumi/film first
+        for sType in ["media_bangumi", "media_ft"] {
+            guard targets.isEmpty,
+                  let sUrl = URL(string: "https://api.bilibili.com/x/web-interface/search/type?search_type=\(sType)&keyword=\(encodedKw)")
+            else { continue }
+            var req = URLRequest(url: sUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 7)
+            req.setValue(desktopUa, forHTTPHeaderField: "User-Agent")
+            req.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, resp) = try? await session.marcoData(for: req),
+                  let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let dMap = root["data"] as? [String: Any],
+                  let list = dMap["result"] as? [[String: Any]]
+            else { continue }
+            for item in list.prefix(2) {
+                let rawTitle = Self.cleanText(item["title"]).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                let eps = (item["eps"] as? [[String: Any]]) ?? []
+                if eps.indices.contains(epIdx - 1) {
+                    let ep = eps[epIdx - 1]
+                    let cid = Self.cleanText(ep["cid"])
+                    let aid = Self.cleanText(ep["aid"])
+                    let bvid = Self.cleanText(ep["bvid"])
+                    if !cid.isEmpty && (!aid.isEmpty || !bvid.isEmpty) {
+                        targets.append((bvid, aid, cid, rawTitle))
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback to UGC video search
+        if targets.isEmpty,
+           let vSearchUrl = URL(string: "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=\(encodedKw)")
+        {
+            var req = URLRequest(url: vSearchUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 7)
+            req.setValue(desktopUa, forHTTPHeaderField: "User-Agent")
+            req.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+            req.setValue(cookie, forHTTPHeaderField: "Cookie")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let (data, resp) = try? await session.marcoData(for: req),
+               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let dMap = root["data"] as? [String: Any],
+               let list = dMap["result"] as? [[String: Any]]
+            {
+                for item in list.prefix(2) {
+                    let bvid = Self.cleanText(item["bvid"])
+                    guard !bvid.isEmpty,
+                          let viewUrl = URL(string: "https://api.bilibili.com/x/web-interface/view?bvid=\(bvid)")
+                    else { continue }
+                    let rawTitle = Self.cleanText(item["title"]).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                    var vReq = URLRequest(url: viewUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 7)
+                    vReq.setValue(desktopUa, forHTTPHeaderField: "User-Agent")
+                    vReq.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+                    vReq.setValue(cookie, forHTTPHeaderField: "Cookie")
+                    if let (vData, vResp) = try? await session.marcoData(for: vReq),
+                       let vHttp = vResp as? HTTPURLResponse, (200...299).contains(vHttp.statusCode),
+                       let vRoot = (try? JSONSerialization.jsonObject(with: vData)) as? [String: Any],
+                       let vMap = vRoot["data"] as? [String: Any]
+                    {
+                        let aid = Self.cleanText(vMap["aid"])
+                        let pages = (vMap["pages"] as? [[String: Any]]) ?? []
+                        let cid: String
+                        if pages.count > 1 && pages.indices.contains(epIdx - 1) {
+                            cid = Self.cleanText(pages[epIdx - 1]["cid"])
+                        } else {
+                            cid = Self.firstNonEmpty(Self.cleanText(vMap["cid"]), Self.cleanText(pages.first?["cid"]))
+                        }
+                        if !cid.isEmpty {
+                            targets.append((bvid, aid, cid, rawTitle))
+                        }
+                    }
+                }
+            }
+        }
+
+        var out: [AiSubtitleRemoteCandidate] = []
+        for target in targets.prefix(3) {
+            let idParam = !target.bvid.isEmpty ? "bvid=\(target.bvid)" : "aid=\(target.aid)"
+            guard let playerUrl = URL(string: "https://api.bilibili.com/x/player/v2?cid=\(target.cid)&\(idParam)") else {
+                continue
+            }
+            var pReq = URLRequest(url: playerUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 7)
+            pReq.setValue(desktopUa, forHTTPHeaderField: "User-Agent")
+            pReq.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
+            pReq.setValue(cookie, forHTTPHeaderField: "Cookie")
+            guard let (pData, pResp) = try? await session.marcoData(for: pReq),
+                  let pHttp = pResp as? HTTPURLResponse, (200...299).contains(pHttp.statusCode),
+                  let pRoot = (try? JSONSerialization.jsonObject(with: pData)) as? [String: Any],
+                  let pMap = pRoot["data"] as? [String: Any],
+                  let subContainer = pMap["subtitle"] as? [String: Any],
+                  let subtitles = subContainer["subtitles"] as? [[String: Any]]
+            else { continue }
+
+            for sub in subtitles {
+                var subUrl = Self.cleanText(sub["subtitle_url"])
+                guard !subUrl.isEmpty else { continue }
+                if subUrl.hasPrefix("//") { subUrl = "https:\(subUrl)" }
+                else if subUrl.hasPrefix("http://") { subUrl = "https://" + subUrl.dropFirst(7) }
+                let lan = Self.cleanText(sub["lan"])
+                let lanDoc = Self.cleanText(sub["lan_doc"])
+                let displayTitle = "\(target.title) (\(lanDoc.isEmpty ? lan : lanDoc))"
+                out.append(
+                    AiSubtitleRemoteCandidate(
+                        id: "bilibili_cc|\(target.cid)|\(lan)",
+                        provider: "哔哩哔哩公开字幕",
+                        title: displayTitle,
+                        language: lan.isEmpty ? lanDoc : lan,
+                        format: "srt",
+                        downloadUrl: subUrl,
+                        headers: [
+                            "User-Agent": desktopUa,
+                            "Referer": "https://www.bilibili.com/",
+                        ],
+                        score: scoreRemoteCandidate(title: displayTitle, language: "\(lan) \(lanDoc)", format: "srt", query: query)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
     private func searchAssrt(
         query: AiSubtitleHuntQuery,
         terms: [String],
@@ -667,7 +916,9 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
                 let subtype = Self.cleanText(item["subtype"]).lowercased()
 
                 let directUrl = Self.cleanText(item["url"])
-                if !directUrl.isEmpty {
+                let directExt = Self.fileExtensionLower(from: directUrl)
+                // Only use search-level `directUrl` when it is NOT an unpackable `.rar`/`.7z` archive!
+                if !directUrl.isEmpty && directExt != "rar" && directExt != "7z" {
                     out.append(
                         AiSubtitleRemoteCandidate(
                             id: "assrt|\(subId.isEmpty ? directUrl : subId)",
@@ -732,36 +983,30 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
               let first = subs.first
         else { return nil }
 
-        let filename = Self.firstNonEmpty(
+        let fallbackFileName = Self.firstNonEmpty(
             Self.cleanText(first["filename"]),
             Self.cleanText(first["native_name"]),
             fallbackTitle
         )
         let lang = Self.firstNonEmpty(Self.extractAssrtLanguage(from: first["lang"]), fallbackLang)
-        let downloadUrl: String = {
-            let direct = Self.cleanText(first["url"])
-            if !direct.isEmpty { return direct }
-            if let fileList = first["filelist"] as? [[String: Any]] {
-                for f in fileList {
-                    let u = Self.cleanText(f["url"])
-                    if !u.isEmpty { return u }
-                }
-            }
-            return ""
-        }()
-        guard !downloadUrl.isEmpty else { return nil }
+        let picked = OnlineSubtitleSearchService.selectBestAssrtDownloadEntry(
+            from: first,
+            fallbackFileName: fallbackFileName,
+            episodeIndex: query.episodeIndex
+        )
+        guard !picked.url.isEmpty else { return nil }
 
-        let ext = Self.fileExtensionLower(from: filename)
+        let ext = Self.fileExtensionLower(from: picked.fileName)
         let format = ext.isEmpty ? Self.cleanText(first["subtype"]).lowercased() : ext
         return AiSubtitleRemoteCandidate(
             id: "assrt|\(subId)",
             provider: "ASSRT 射手网",
-            title: filename,
+            title: picked.fileName,
             language: lang,
             format: format,
-            downloadUrl: downloadUrl,
+            downloadUrl: picked.url,
             headers: [:],
-            score: scoreRemoteCandidate(title: filename, language: lang, format: format, query: query)
+            score: scoreRemoteCandidate(title: picked.fileName, language: lang, format: format, query: query)
         )
     }
 
@@ -775,40 +1020,28 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
             return []
         }
 
-        var out: [AiSubtitleRemoteCandidate] = []
         let primaryTerm = !query.originalTitle.isEmpty ? query.originalTitle : (terms.first ?? query.canonicalTitle)
-        var components = URLComponents(string: Self.openSubtitlesSearchEndpoint)
-        var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "query", value: primaryTerm),
-            URLQueryItem(name: "languages", value: "zh-cn,zh-tw,en"),
-        ]
-        if let season = query.seasonNumber, season > 0 {
-            queryItems.append(URLQueryItem(name: "season_number", value: "\(season)"))
+        var list = await performOpenSubtitlesSearchRequest(
+            term: primaryTerm,
+            year: query.year,
+            seasonNumber: query.seasonNumber,
+            episodeIndex: query.episodeIndex,
+            apiKey: cleanKey
+        )
+        // Retry without strict `year` filter when CMS release year differs by ±1 from IMDb/TMDB year
+        if list.isEmpty && !query.year.isEmpty {
+            list = await performOpenSubtitlesSearchRequest(
+                term: primaryTerm,
+                year: "",
+                seasonNumber: query.seasonNumber,
+                episodeIndex: query.episodeIndex,
+                apiKey: cleanKey
+            )
         }
-        if let ep = query.episodeIndex, ep > 0 {
-            queryItems.append(URLQueryItem(name: "episode_number", value: "\(ep)"))
-        }
-        if !query.year.isEmpty {
-            queryItems.append(URLQueryItem(name: "year", value: query.year))
-        }
-        components?.queryItems = queryItems
-        guard let url = components?.url else { return [] }
+        guard !list.isEmpty else { return [] }
 
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.httpMethod = "GET"
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("MarcoMovieIOS v1.0", forHTTPHeaderField: "User-Agent")
-        if !cleanKey.isEmpty {
-            req.setValue(cleanKey, forHTTPHeaderField: "Api-Key")
-        }
-
-        guard let (data, http) = try? await performRequest(req),
-              (200...299).contains(http.statusCode),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let list = root["data"] as? [[String: Any]]
-        else { return [] }
-
-        for entry in list.prefix(5) {
+        var out: [AiSubtitleRemoteCandidate] = []
+        for entry in list.prefix(6) {
             let entryId = Self.cleanText(entry["id"])
             let attrs = (entry["attributes"] as? [String: Any]) ?? entry
             let feature = attrs["feature_details"] as? [String: Any]
@@ -833,11 +1066,13 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
                 Self.cleanText(firstFile?["url"]),
                 Self.cleanText(attrs["url"])
             )
+            // Lazily defer `POST /api/v1/download` until `downloadCandidateBytes` so a single search
+            // never burns 5 daily OpenSubtitles download quota slots!
             if downloadUrl.isEmpty,
                let fileId = Self.parseIntValue(firstFile?["file_id"]),
                !cleanKey.isEmpty
             {
-                downloadUrl = (await resolveOpenSubtitlesDownloadLink(fileId: fileId, apiKey: cleanKey)) ?? ""
+                downloadUrl = "opensubtitles-file://\(fileId)"
             }
             guard !downloadUrl.isEmpty else { continue }
 
@@ -859,6 +1094,46 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
             )
         }
         return out
+    }
+
+    private func performOpenSubtitlesSearchRequest(
+        term: String,
+        year: String,
+        seasonNumber: Int?,
+        episodeIndex: Int?,
+        apiKey: String
+    ) async -> [[String: Any]] {
+        var components = URLComponents(string: Self.openSubtitlesSearchEndpoint)
+        var queryItems: [URLQueryItem] = [
+            URLQueryItem(name: "query", value: term),
+            URLQueryItem(name: "languages", value: "zh-cn,zh-tw,en"),
+        ]
+        if let season = seasonNumber, season > 0 {
+            queryItems.append(URLQueryItem(name: "season_number", value: "\(season)"))
+        }
+        if let ep = episodeIndex, ep > 0 {
+            queryItems.append(URLQueryItem(name: "episode_number", value: "\(ep)"))
+        }
+        if !year.isEmpty {
+            queryItems.append(URLQueryItem(name: "year", value: year))
+        }
+        components?.queryItems = queryItems
+        guard let url = components?.url else { return [] }
+
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("MarcoMovieIOS v1.0", forHTTPHeaderField: "User-Agent")
+        if !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "Api-Key")
+        }
+
+        guard let (data, http) = try? await performRequest(req),
+              (200...299).contains(http.statusCode),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let list = root["data"] as? [[String: Any]]
+        else { return [] }
+        return list
     }
 
     private func resolveOpenSubtitlesDownloadLink(fileId: Int, apiKey: String) async -> String? {
@@ -969,7 +1244,22 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
     }
 
     private func downloadCandidateBytes(_ candidate: AiSubtitleRemoteCandidate) async throws -> Data {
-        guard let url = URL(string: candidate.downloadUrl) else {
+        var effectiveUrlString = candidate.downloadUrl
+        var effectiveHeaders = candidate.headers
+
+        if effectiveUrlString.lowercased().hasPrefix("opensubtitles-file://") {
+            let idStr = String(effectiveUrlString.dropFirst("opensubtitles-file://".count))
+            guard let fileId = Int(idStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let apiKey = effectiveHeaders["Api-Key"], !apiKey.isEmpty,
+                  let resolvedLink = await resolveOpenSubtitlesDownloadLink(fileId: fileId, apiKey: apiKey)
+            else {
+                throw MarcoError.networkFailure("解析 OpenSubtitles 字幕下载直链失败或今日配额已满")
+            }
+            effectiveUrlString = resolvedLink
+            effectiveHeaders.removeValue(forKey: "Api-Key")
+        }
+
+        guard let url = URL(string: effectiveUrlString) else {
             throw MarcoError.invalidFormat("字幕下载地址无效")
         }
         if url.isFileURL {
@@ -981,7 +1271,7 @@ public final class AiSmartSubtitleHunterService: @unchecked Sendable {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.httpMethod = "GET"
-        for (k, v) in candidate.headers {
+        for (k, v) in effectiveHeaders {
             req.setValue(v, forHTTPHeaderField: k)
         }
         let (data, http) = try await performRequest(req)

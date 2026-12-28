@@ -10,11 +10,8 @@
 
 - **切换全新双通道 OTA 升级架构**：
   - 应用内更新通道切换至 `macos-ota.json` 与 `/movie/ota/` 官网代理路线，兼容后续应用内与官网网盘同步发布、仅 GitHub Release 延迟 72 小时公开的发布节奏。
-- **新增云端远程公告与不可关闭强升门禁**：
-  - 接入与官网统一控制面联动的 `RemoteNoticeService` 与原生 SwiftUI 全屏门禁视图，支持按版本范围定向下发一次性公告或无法关闭的强制升级提示、离线缓存状态与升级后自动解锁。
-  - 触发强升门禁时自动暂停当前播放并安全屏蔽应用内切页交互，提供官网下载跳转与版本状态重新检测入口。
 - **工程与测试加固**：
-  - 对齐 `macos_headless_core_bridge_test` 更新检查链路至 `macos-ota.json`，同步提升全量原生 / Flutter 回归套件稳定性。
+  - 对齐 `macos_headless_core_bridge_test` 更新检查链路至 `macos-ota.json`，同步提升全量原生 / Flutter 回归套件稳定性与运行可靠性。
 
 ## 包信息与构建记录
 

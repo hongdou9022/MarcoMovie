@@ -1,17 +1,52 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/curated_discovery.dart';
 import '../core/models.dart';
 import '../core/storage_service.dart';
 import 'apple_theme.dart';
+import 'desktop_horizontal_scroller.dart';
 import 'ios_liquid_glass.dart';
 import 'motion/ios27_springs.dart';
 import 'motion/motion_tokens.dart';
 import 'poster_expand_route.dart';
 import 'poster_image.dart';
+import 'windows/windows_fluent_tokens.dart';
+import 'windows_appearance.dart';
+import 'windows_title_bar.dart';
+
+ApplePalette _resolveCuratedPalette(
+  BuildContext context, {
+  required bool windowsDesktopStyle,
+}) {
+  final useWindowsTokens = windowsDesktopStyle ||
+      (isWindowsDesktopUi && WindowsAppearanceScope.maybeOf(context) != null);
+  if (!useWindowsTokens) {
+    return ApplePalette.of(context);
+  }
+  final t = WinFluentTokens.of(context);
+  return ApplePalette(
+    isDark: t.dark,
+    background: t.stageCanvas,
+    canvas: t.shellCanvas,
+    groupedPrimary: t.cardSurface,
+    groupedSecondary: t.elevatedSurface,
+    groupedTertiary: t.controlFill,
+    fill: t.controlFill,
+    fillStrong: t.controlHover,
+    labelPrimary: t.inkPrimary,
+    labelSecondary: t.inkSecondary,
+    labelTertiary: t.inkTertiary,
+    separator: t.strokeSubtle,
+    glassBorder: t.strokeStrong,
+    glassSolid: t.elevatedSurface,
+    systemBlue: t.accent,
+  );
+}
 
 /// Callback carrying the tapped poster card's live [BuildContext], corner
 /// radius, and unique [cardId] so the host can launch a zero-ghosting
@@ -58,6 +93,8 @@ class CuratedDiscoverySection extends StatefulWidget {
   final Color? headerInkOverride;
   final Color? secondaryInkOverride;
   final IosCuratedDockHost? dockHost;
+  final double horizontalPadding;
+  final bool windowsDesktopStyle;
 
   static const List<String> defaultDiscoverySectionIds = <String>[
     StorageService.homeSectionWidescreenRadar,
@@ -78,6 +115,8 @@ class CuratedDiscoverySection extends StatefulWidget {
     this.headerInkOverride,
     this.secondaryInkOverride,
     this.dockHost,
+    this.horizontalPadding = 16.0,
+    this.windowsDesktopStyle = false,
   });
 
   @override
@@ -195,6 +234,7 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
           onOpenVideo: widget.onOpenVideo,
           onOpenVideoFromCard: widget.onOpenVideoFromCard,
           dockHost: dockHost,
+          windowsDesktopStyle: widget.windowsDesktopStyle,
         ),
         transitionsBuilder: (routeCtx, animation, __, child) {
           final isReduced = MediaQuery.disableAnimationsOf(routeCtx);
@@ -233,6 +273,8 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
 
     final hdrInk = widget.headerInkOverride;
     final subInk = widget.secondaryInkOverride;
+    final hPad = widget.horizontalPadding;
+    final winStyle = widget.windowsDesktopStyle;
     return switch (sectionId) {
       StorageService.homeSectionWidescreenRadar => _LandscapeDiscoveryShelf(
           key: Key('curated-module-${trendingSpec.id}'),
@@ -242,6 +284,8 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
           palette: palette,
           headerInkOverride: hdrInk,
           secondaryInkOverride: subInk,
+          horizontalPadding: hPad,
+          windowsDesktopStyle: winStyle,
           onOpenAll: () => _openCollectionWithWall(
             trendingSpec,
             customTitle: '光影风向标',
@@ -258,79 +302,84 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
               badgeText: '藤蔓特辑',
               inkOverride: hdrInk,
               secondaryInkOverride: subInk,
+              horizontalPadding: hPad,
+              windowsDesktopStyle: winStyle,
             ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              key: const Key('curated-editorial-collections'),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  _EditorialCollectionCard(
-                    key: Key('curated-module-${varietySpec.id}'),
-                    title: '当月欢笑 · 热门综艺',
-                    items: _itemsFor(varietySpec.id),
-                    tintBase: palette.isDark
-                        ? const Color(0xFF3E3A32)
-                        : const Color(0xFF70685A),
-                    accentColor: varietySpec.accentColor,
-                    onOpenCollection: () => _openCollectionWithWall(
-                      varietySpec,
-                      customTitle: '当月欢笑 · 热门综艺',
-                      entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+            SizedBox(height: winStyle ? 12 : 10),
+            _CuratedHorizontalViewport(
+              builder: (context, controller) => SingleChildScrollView(
+                key: const Key('curated-editorial-collections'),
+                controller: controller,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: Row(
+                  children: [
+                    _EditorialCollectionCard(
+                      key: Key('curated-module-${varietySpec.id}'),
+                      title: '当月欢笑 · 热门综艺',
+                      items: _itemsFor(varietySpec.id),
+                      tintBase: palette.isDark
+                          ? const Color(0xFF3E3A32)
+                          : const Color(0xFF70685A),
+                      accentColor: varietySpec.accentColor,
+                      onOpenCollection: () => _openCollectionWithWall(
+                        varietySpec,
+                        customTitle: '当月欢笑 · 热门综艺',
+                        entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
+                      onOpenVideo: _openVideoFromCard,
                     ),
-                    onOpenVideo: _openVideoFromCard,
-                  ),
-                  const SizedBox(width: 14),
-                  _EditorialCollectionCard(
-                    key: const Key('curated-editorial-cn-drama'),
-                    title: '当月热追 · 精选剧集',
-                    items: _itemsFor(cnHotSpec.id),
-                    tintBase: palette.isDark
-                        ? const Color(0xFF21312F)
-                        : const Color(0xFF3A5451),
-                    accentColor: cnHotSpec.accentColor,
-                    onOpenCollection: () => _openCollectionWithWall(
-                      cnHotSpec,
-                      customTitle: '当月热追 · 精选剧集',
-                      entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                    const SizedBox(width: 14),
+                    _EditorialCollectionCard(
+                      key: const Key('curated-editorial-cn-drama'),
+                      title: '当月热追 · 精选剧集',
+                      items: _itemsFor(cnHotSpec.id),
+                      tintBase: palette.isDark
+                          ? const Color(0xFF21312F)
+                          : const Color(0xFF3A5451),
+                      accentColor: cnHotSpec.accentColor,
+                      onOpenCollection: () => _openCollectionWithWall(
+                        cnHotSpec,
+                        customTitle: '当月热追 · 精选剧集',
+                        entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
+                      onOpenVideo: _openVideoFromCard,
                     ),
-                    onOpenVideo: _openVideoFromCard,
-                  ),
-                  const SizedBox(width: 14),
-                  _EditorialCollectionCard(
-                    key: const Key('curated-editorial-douban'),
-                    title: '高分必刷 · 影迷片单',
-                    items: _itemsFor(doubanSpec.id),
-                    tintBase: palette.isDark
-                        ? const Color(0xFF1D3125)
-                        : const Color(0xFF31523E),
-                    accentColor: doubanSpec.accentColor,
-                    onOpenCollection: () => _openCollectionWithWall(
-                      doubanSpec,
-                      customTitle: '高分必刷 · 影迷片单',
-                      entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                    const SizedBox(width: 14),
+                    _EditorialCollectionCard(
+                      key: const Key('curated-editorial-douban'),
+                      title: '高分必刷 · 影迷片单',
+                      items: _itemsFor(doubanSpec.id),
+                      tintBase: palette.isDark
+                          ? const Color(0xFF1D3125)
+                          : const Color(0xFF31523E),
+                      accentColor: doubanSpec.accentColor,
+                      onOpenCollection: () => _openCollectionWithWall(
+                        doubanSpec,
+                        customTitle: '高分必刷 · 影迷片单',
+                        entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
+                      onOpenVideo: _openVideoFromCard,
                     ),
-                    onOpenVideo: _openVideoFromCard,
-                  ),
-                  const SizedBox(width: 14),
-                  _EditorialCollectionCard(
-                    key: const Key('curated-editorial-rt'),
-                    title: '口碑风向 · 全球严选',
-                    items: _itemsFor(rtSpec.id),
-                    tintBase: palette.isDark
-                        ? const Color(0xFF372028)
-                        : const Color(0xFF5D3542),
-                    accentColor: rtSpec.accentColor,
-                    onOpenCollection: () => _openCollectionWithWall(
-                      rtSpec,
-                      customTitle: '口碑风向 · 全球严选',
-                      entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                    const SizedBox(width: 14),
+                    _EditorialCollectionCard(
+                      key: const Key('curated-editorial-rt'),
+                      title: '口碑风向 · 全球严选',
+                      items: _itemsFor(rtSpec.id),
+                      tintBase: palette.isDark
+                          ? const Color(0xFF372028)
+                          : const Color(0xFF5D3542),
+                      accentColor: rtSpec.accentColor,
+                      onOpenCollection: () => _openCollectionWithWall(
+                        rtSpec,
+                        customTitle: '口碑风向 · 全球严选',
+                        entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
+                      onOpenVideo: _openVideoFromCard,
                     ),
-                    onOpenVideo: _openVideoFromCard,
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -343,6 +392,8 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
           palette: palette,
           headerInkOverride: hdrInk,
           secondaryInkOverride: subInk,
+          horizontalPadding: hPad,
+          windowsDesktopStyle: winStyle,
           showRankBadges: true,
           onOpenAll: () => _openCollectionWithWall(
             cnHotSpec,
@@ -359,60 +410,66 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
               palette: palette,
               inkOverride: hdrInk,
               secondaryInkOverride: subInk,
+              horizontalPadding: hPad,
+              windowsDesktopStyle: winStyle,
             ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              key: const Key('curated-category-pills'),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  for (final entry in [
-                    (
-                      spec: disneySpec,
-                      label: '轻松解压',
-                      style: CuratedWallEntranceStyle.tetrisTumble,
-                    ),
-                    (
-                      spec: cnHotSpec,
-                      label: '高能热剧',
-                      style: CuratedWallEntranceStyle.blackHoleVortex,
-                    ),
-                    (
-                      spec: varietySpec,
-                      label: '下饭综艺',
-                      style: CuratedWallEntranceStyle.gravityStack,
-                    ),
-                    (
-                      spec: trendingSpec,
-                      label: '院线新片',
-                      style: CuratedWallEntranceStyle.blackHoleVortex,
-                    ),
-                    (
-                      spec: marvelSpec,
-                      label: '热血超英',
-                      style: CuratedWallEntranceStyle.tetrisTumble,
-                    ),
-                    (
-                      spec: dcSpec,
-                      label: '暗黑悬疑',
-                      style: CuratedWallEntranceStyle.blackHoleVortex,
-                    ),
-                  ]) ...[
-                    _StackedCategoryPill(
-                      label: entry.label,
-                      items: _itemsFor(entry.spec.id),
-                      palette: palette,
-                      onTap: () => _openCollectionWithWall(
-                        entry.spec,
-                        customTitle: entry.label,
-                        entranceStyle: entry.style,
+            SizedBox(height: winStyle ? 12 : 10),
+            _CuratedHorizontalViewport(
+              builder: (context, controller) => SingleChildScrollView(
+                key: const Key('curated-category-pills'),
+                controller: controller,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: Row(
+                  children: [
+                    for (final entry in [
+                      (
+                        spec: disneySpec,
+                        label: '轻松解压',
+                        style: CuratedWallEntranceStyle.tetrisTumble,
                       ),
-                    ),
-                    const SizedBox(width: 10),
+                      (
+                        spec: cnHotSpec,
+                        label: '高能热剧',
+                        style: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
+                      (
+                        spec: varietySpec,
+                        label: '下饭综艺',
+                        style: CuratedWallEntranceStyle.gravityStack,
+                      ),
+                      (
+                        spec: trendingSpec,
+                        label: '院线新片',
+                        style: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
+                      (
+                        spec: marvelSpec,
+                        label: '热血超英',
+                        style: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
+                      (
+                        spec: dcSpec,
+                        label: '暗黑悬疑',
+                        style: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
+                    ]) ...[
+                      _StackedCategoryPill(
+                        label: entry.label,
+                        items: _itemsFor(entry.spec.id),
+                        palette: palette,
+                        windowsDesktopStyle: winStyle,
+                        onTap: () => _openCollectionWithWall(
+                          entry.spec,
+                          customTitle: entry.label,
+                          entranceStyle: entry.style,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ],
@@ -426,48 +483,53 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
               badgeText: widget.hasUserSources ? '点播自动匹配片源' : '需添加片源播放',
               inkOverride: hdrInk,
               secondaryInkOverride: subInk,
+              horizontalPadding: hPad,
+              windowsDesktopStyle: winStyle,
             ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              key: const Key('curated-studio-shelf'),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  _StudioFanCard(
-                    key: Key('curated-module-${disneySpec.id}'),
-                    style: _StudioBrandStyle.disney,
-                    spec: disneySpec,
-                    items: _itemsFor(disneySpec.id),
-                    onTap: () => _openCollectionWithWall(
-                      disneySpec,
-                      entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+            SizedBox(height: winStyle ? 12 : 10),
+            _CuratedHorizontalViewport(
+              builder: (context, controller) => SingleChildScrollView(
+                key: const Key('curated-studio-shelf'),
+                controller: controller,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: Row(
+                  children: [
+                    _StudioFanCard(
+                      key: Key('curated-module-${disneySpec.id}'),
+                      style: _StudioBrandStyle.disney,
+                      spec: disneySpec,
+                      items: _itemsFor(disneySpec.id),
+                      onTap: () => _openCollectionWithWall(
+                        disneySpec,
+                        entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  _StudioFanCard(
-                    key: Key('curated-module-${marvelSpec.id}'),
-                    style: _StudioBrandStyle.marvel,
-                    spec: marvelSpec,
-                    items: _itemsFor(marvelSpec.id),
-                    onTap: () => _openCollectionWithWall(
-                      marvelSpec,
-                      entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                    const SizedBox(width: 12),
+                    _StudioFanCard(
+                      key: Key('curated-module-${marvelSpec.id}'),
+                      style: _StudioBrandStyle.marvel,
+                      spec: marvelSpec,
+                      items: _itemsFor(marvelSpec.id),
+                      onTap: () => _openCollectionWithWall(
+                        marvelSpec,
+                        entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  _StudioFanCard(
-                    key: Key('curated-module-${dcSpec.id}'),
-                    style: _StudioBrandStyle.dc,
-                    spec: dcSpec,
-                    items: _itemsFor(dcSpec.id),
-                    onTap: () => _openCollectionWithWall(
-                      dcSpec,
-                      entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                    const SizedBox(width: 12),
+                    _StudioFanCard(
+                      key: Key('curated-module-${dcSpec.id}'),
+                      style: _StudioBrandStyle.dc,
+                      spec: dcSpec,
+                      items: _itemsFor(dcSpec.id),
+                      onTap: () => _openCollectionWithWall(
+                        dcSpec,
+                        entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -480,64 +542,69 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
               palette: palette,
               inkOverride: hdrInk,
               secondaryInkOverride: subInk,
+              horizontalPadding: hPad,
+              windowsDesktopStyle: winStyle,
             ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              key: const Key('curated-mosaic-shelf'),
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  _PosterWallMosaicCard(
-                    key: Key('curated-module-${doubanSpec.id}'),
-                    title: '高分殿堂',
-                    subtitle: '影迷严选年度佳作',
-                    items: _itemsFor(doubanSpec.id),
-                    accentColor: doubanSpec.accentColor,
-                    palette: palette,
-                    onTap: () => _openCollectionWithWall(
-                      doubanSpec,
-                      customTitle: '高分殿堂',
-                      entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+            SizedBox(height: winStyle ? 12 : 10),
+            _CuratedHorizontalViewport(
+              builder: (context, controller) => SingleChildScrollView(
+                key: const Key('curated-mosaic-shelf'),
+                controller: controller,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.symmetric(horizontal: hPad),
+                child: Row(
+                  children: [
+                    _PosterWallMosaicCard(
+                      key: Key('curated-module-${doubanSpec.id}'),
+                      title: '高分殿堂',
+                      subtitle: '影迷严选年度佳作',
+                      items: _itemsFor(doubanSpec.id),
+                      accentColor: doubanSpec.accentColor,
+                      palette: palette,
+                      onTap: () => _openCollectionWithWall(
+                        doubanSpec,
+                        customTitle: '高分殿堂',
+                        entranceStyle: CuratedWallEntranceStyle.tetrisTumble,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 14),
-                  _PosterWallMosaicCard(
-                    key: Key('curated-module-${rtSpec.id}'),
-                    title: '口碑新片',
-                    subtitle: '全球影评新鲜直击',
-                    items: _itemsFor(rtSpec.id),
-                    accentColor: rtSpec.accentColor,
-                    palette: palette,
-                    onTap: () => _openCollectionWithWall(
-                      rtSpec,
-                      customTitle: '口碑新片',
-                      entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                    const SizedBox(width: 14),
+                    _PosterWallMosaicCard(
+                      key: Key('curated-module-${rtSpec.id}'),
+                      title: '口碑新片',
+                      subtitle: '全球影评新鲜直击',
+                      items: _itemsFor(rtSpec.id),
+                      accentColor: rtSpec.accentColor,
+                      palette: palette,
+                      onTap: () => _openCollectionWithWall(
+                        rtSpec,
+                        customTitle: '口碑新片',
+                        entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 14),
-                  _PosterWallMosaicCard(
-                    key: const Key('curated-mosaic-hero-universe'),
-                    title: '英雄宇宙',
-                    subtitle: '漫威 · DC 史诗巡礼',
-                    items: [
-                      ..._itemsFor(marvelSpec.id).take(6),
-                      ..._itemsFor(dcSpec.id).take(6),
-                    ],
-                    accentColor: marvelSpec.accentColor,
-                    palette: palette,
-                    onTap: () => _openCollectionWithWall(
-                      marvelSpec,
-                      customTitle: '英雄宇宙',
-                      customItems: [
-                        ..._itemsFor(marvelSpec.id),
-                        ..._itemsFor(dcSpec.id),
+                    const SizedBox(width: 14),
+                    _PosterWallMosaicCard(
+                      key: const Key('curated-mosaic-hero-universe'),
+                      title: '英雄宇宙',
+                      subtitle: '漫威 · DC 史诗巡礼',
+                      items: [
+                        ..._itemsFor(marvelSpec.id).take(6),
+                        ..._itemsFor(dcSpec.id).take(6),
                       ],
-                      entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      accentColor: marvelSpec.accentColor,
+                      palette: palette,
+                      onTap: () => _openCollectionWithWall(
+                        marvelSpec,
+                        customTitle: '英雄宇宙',
+                        customItems: [
+                          ..._itemsFor(marvelSpec.id),
+                          ..._itemsFor(dcSpec.id),
+                        ],
+                        entranceStyle: CuratedWallEntranceStyle.blackHoleVortex,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -548,7 +615,10 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ApplePalette.of(context);
+    final palette = _resolveCuratedPalette(
+      context,
+      windowsDesktopStyle: widget.windowsDesktopStyle,
+    );
     final ids = widget.visibleSectionIds ??
         CuratedDiscoverySection.defaultDiscoverySectionIds;
     final builtSlots = <Widget>[];
@@ -575,6 +645,54 @@ class _CuratedDiscoverySectionState extends State<CuratedDiscoverySection> {
   }
 }
 
+class _CuratedHorizontalViewport extends StatefulWidget {
+  final Widget Function(BuildContext context, ScrollController? controller)
+      builder;
+
+  const _CuratedHorizontalViewport({required this.builder});
+
+  @override
+  State<_CuratedHorizontalViewport> createState() =>
+      _CuratedHorizontalViewportState();
+}
+
+class _CuratedHorizontalViewportState
+    extends State<_CuratedHorizontalViewport> {
+  ScrollController? _controller;
+
+  bool get _useDesktopScroller =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_useDesktopScroller) {
+      _controller = ScrollController();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_useDesktopScroller) {
+      return widget.builder(context, null);
+    }
+    return DesktopHorizontalScroller(
+      controller: _controller,
+      mapVerticalWheel: false,
+      child: widget.builder(context, _controller),
+    );
+  }
+}
+
 class _SectionHeaderRow extends StatelessWidget {
   final String title;
   final ApplePalette palette;
@@ -582,6 +700,8 @@ class _SectionHeaderRow extends StatelessWidget {
   final VoidCallback? onTapChevron;
   final Color? inkOverride;
   final Color? secondaryInkOverride;
+  final double horizontalPadding;
+  final bool windowsDesktopStyle;
 
   const _SectionHeaderRow({
     required this.title,
@@ -590,6 +710,8 @@ class _SectionHeaderRow extends StatelessWidget {
     this.onTapChevron,
     this.inkOverride,
     this.secondaryInkOverride,
+    this.horizontalPadding = 16.0,
+    this.windowsDesktopStyle = false,
   });
 
   @override
@@ -599,21 +721,36 @@ class _SectionHeaderRow extends StatelessWidget {
         (inkOverride != null
             ? inkOverride!.withValues(alpha: 0.78)
             : palette.labelSecondary);
-    final badgeFg = inkOverride ?? palette.accent;
-    final badgeBg = inkOverride != null
-        ? inkOverride!.withValues(alpha: 0.14)
-        : palette.accent.withValues(alpha: 0.12);
+    final badgeFg = windowsDesktopStyle
+        ? palette.accent
+        : (inkOverride ?? palette.accent);
+    final badgeBg = windowsDesktopStyle
+        ? palette.accent.withValues(alpha: palette.isDark ? 0.16 : 0.12)
+        : (inkOverride != null
+            ? inkOverride!.withValues(alpha: 0.14)
+            : palette.accent.withValues(alpha: 0.12));
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
       child: Row(
         children: [
+          if (windowsDesktopStyle) ...[
+            Container(
+              width: 3,
+              height: 17,
+              decoration: BoxDecoration(
+                color: palette.accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
           Text(
             title,
             style: TextStyle(
               color: titleColor,
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.35,
+              fontSize: windowsDesktopStyle ? 18.5 : 18,
+              fontWeight: windowsDesktopStyle ? FontWeight.w600 : FontWeight.w800,
+              letterSpacing: windowsDesktopStyle ? -0.2 : -0.35,
             ),
           ),
           if (badgeText != null && badgeText!.isNotEmpty) ...[
@@ -640,16 +777,22 @@ class _SectionHeaderRow extends StatelessWidget {
           ],
           const Spacer(),
           if (onTapChevron != null)
-            CupertinoButton(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              minimumSize: const Size(28, 28),
-              onPressed: onTapChevron,
-              child: Icon(
-                CupertinoIcons.chevron_right,
-                size: 16,
-                color: chevronColor,
-              ),
-            ),
+            windowsDesktopStyle
+                ? WinButton(
+                    '查看全部',
+                    icon: CupertinoIcons.chevron_right,
+                    onPressed: onTapChevron,
+                  )
+                : CupertinoButton(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    minimumSize: const Size(28, 28),
+                    onPressed: onTapChevron,
+                    child: Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 16,
+                      color: chevronColor,
+                    ),
+                  ),
         ],
       ),
     );
@@ -664,6 +807,8 @@ class _PortraitDiscoveryShelf extends StatelessWidget {
   final ApplePalette palette;
   final Color? headerInkOverride;
   final Color? secondaryInkOverride;
+  final double horizontalPadding;
+  final bool windowsDesktopStyle;
   final bool showRankBadges;
   final VoidCallback onOpenAll;
   final CuratedCardOpenCallback onOpenVideo;
@@ -676,6 +821,8 @@ class _PortraitDiscoveryShelf extends StatelessWidget {
     required this.palette,
     this.headerInkOverride,
     this.secondaryInkOverride,
+    this.horizontalPadding = 16.0,
+    this.windowsDesktopStyle = false,
     this.showRankBadges = false,
     required this.onOpenAll,
     required this.onOpenVideo,
@@ -693,33 +840,38 @@ class _PortraitDiscoveryShelf extends StatelessWidget {
           onTapChevron: onOpenAll,
           inkOverride: headerInkOverride,
           secondaryInkOverride: secondaryInkOverride,
+          horizontalPadding: horizontalPadding,
+          windowsDesktopStyle: windowsDesktopStyle,
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: windowsDesktopStyle ? 12 : 10),
         SizedBox(
           height: 168 + 42 * textScale,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 11),
-            itemBuilder: (context, index) {
-              final video = items[index];
-              final cid = 'curated-portrait-${video.id}-$index';
-              return _CuratedPosterCard(
-                video: video,
-                cardId: cid,
-                accentColor: accentColor,
-                palette: palette,
-                inkOverride: headerInkOverride,
-                secondaryInkOverride: secondaryInkOverride,
-                rankNumber: showRankBadges ? index + 1 : null,
-                onTap: (cardCtx) {
-                  HapticFeedback.selectionClick();
-                  onOpenVideo(video, cardCtx, 13.0, cid);
-                },
-              );
-            },
+          child: _CuratedHorizontalViewport(
+            builder: (context, controller) => ListView.separated(
+              controller: controller,
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 11),
+              itemBuilder: (context, index) {
+                final video = items[index];
+                final cid = 'curated-portrait-${video.id}-$index';
+                return _CuratedPosterCard(
+                  video: video,
+                  cardId: cid,
+                  accentColor: accentColor,
+                  palette: palette,
+                  inkOverride: headerInkOverride,
+                  secondaryInkOverride: secondaryInkOverride,
+                  rankNumber: showRankBadges ? index + 1 : null,
+                  onTap: (cardCtx) {
+                    HapticFeedback.selectionClick();
+                    onOpenVideo(video, cardCtx, 13.0, cid);
+                  },
+                );
+              },
+            ),
           ),
         ),
       ],
@@ -735,6 +887,8 @@ class _LandscapeDiscoveryShelf extends StatelessWidget {
   final ApplePalette palette;
   final Color? headerInkOverride;
   final Color? secondaryInkOverride;
+  final double horizontalPadding;
+  final bool windowsDesktopStyle;
   final VoidCallback onOpenAll;
   final CuratedCardOpenCallback onOpenVideo;
 
@@ -746,6 +900,8 @@ class _LandscapeDiscoveryShelf extends StatelessWidget {
     required this.palette,
     this.headerInkOverride,
     this.secondaryInkOverride,
+    this.horizontalPadding = 16.0,
+    this.windowsDesktopStyle = false,
     required this.onOpenAll,
     required this.onOpenVideo,
   });
@@ -762,31 +918,36 @@ class _LandscapeDiscoveryShelf extends StatelessWidget {
           onTapChevron: onOpenAll,
           inkOverride: headerInkOverride,
           secondaryInkOverride: secondaryInkOverride,
+          horizontalPadding: horizontalPadding,
+          windowsDesktopStyle: windowsDesktopStyle,
         ),
-        const SizedBox(height: 10),
+        SizedBox(height: windowsDesktopStyle ? 12 : 10),
         SizedBox(
           height: 126 + 40 * textScale,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 12),
-            itemBuilder: (context, index) {
-              final video = items[index];
-              final cid = 'curated-landscape-${video.id}-$index';
-              return _CuratedLandscapeCard(
-                video: video,
-                cardId: cid,
-                palette: palette,
-                inkOverride: headerInkOverride,
-                secondaryInkOverride: secondaryInkOverride,
-                onTap: (cardCtx) {
-                  HapticFeedback.selectionClick();
-                  onOpenVideo(video, cardCtx, 14.0, cid);
-                },
-              );
-            },
+          child: _CuratedHorizontalViewport(
+            builder: (context, controller) => ListView.separated(
+              controller: controller,
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final video = items[index];
+                final cid = 'curated-landscape-${video.id}-$index';
+                return _CuratedLandscapeCard(
+                  video: video,
+                  cardId: cid,
+                  palette: palette,
+                  inkOverride: headerInkOverride,
+                  secondaryInkOverride: secondaryInkOverride,
+                  onTap: (cardCtx) {
+                    HapticFeedback.selectionClick();
+                    onOpenVideo(video, cardCtx, 14.0, cid);
+                  },
+                );
+              },
+            ),
           ),
         ),
       ],
@@ -825,7 +986,9 @@ class _CuratedLandscapeCard extends StatelessWidget {
     final imgUrl = CuratedDiscoveryService.backdropFor(video);
 
     BuildContext? posterCtx;
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       key: Key('curated-landscape-${video.id}'),
       onTap: () => onTap(posterCtx ?? context),
       behavior: HitTestBehavior.opaque,
@@ -850,7 +1013,7 @@ class _CuratedLandscapeCard extends StatelessWidget {
                             : Colors.black.withValues(alpha: 0.06),
                         width: 0.8,
                       ),
-                      boxShadow: [
+                      boxShadow: isWindowsDesktopUi && !palette.isDark ? null : [
                         BoxShadow(
                           color: Colors.black.withValues(
                             alpha: palette.isDark ? 0.32 : 0.10,
@@ -954,6 +1117,7 @@ class _CuratedLandscapeCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -989,7 +1153,9 @@ class _EditorialCollectionCard extends StatelessWidget {
     final heroBackdrop =
         heroItem != null ? CuratedDiscoveryService.backdropFor(heroItem) : '';
 
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onOpenCollection,
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -1193,6 +1359,7 @@ class _EditorialCollectionCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1220,7 +1387,9 @@ class _EditorialMiniWideTile extends StatelessWidget {
     ].join(' · ');
 
     BuildContext? posterCtx;
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: () => onTap(posterCtx ?? context),
       behavior: HitTestBehavior.opaque,
       child: Column(
@@ -1287,6 +1456,7 @@ class _EditorialMiniWideTile extends StatelessWidget {
             ),
         ],
       ),
+    ),
     );
   }
 }
@@ -1478,7 +1648,9 @@ class _StudioFanCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final collageItems = items.take(4).toList(growable: false);
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -1590,6 +1762,7 @@ class _StudioFanCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -1695,36 +1868,44 @@ class _StackedCategoryPill extends StatelessWidget {
   final String label;
   final List<CmsVideo> items;
   final ApplePalette palette;
+  final bool windowsDesktopStyle;
   final VoidCallback onTap;
 
   const _StackedCategoryPill({
     required this.label,
     required this.items,
     required this.palette,
+    this.windowsDesktopStyle = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final stack = items.take(3).toList(growable: false);
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
         constraints: const BoxConstraints(minHeight: 58),
         padding: const EdgeInsets.fromLTRB(12, 6, 16, 6),
         decoration: BoxDecoration(
-          color: palette.isDark
-              ? const Color(0xFF1C1F28)
-              : palette.groupedPrimary,
+          color: windowsDesktopStyle
+              ? palette.groupedPrimary
+              : (palette.isDark
+                  ? const Color(0xFF1C1F28)
+                  : palette.groupedPrimary),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: palette.isDark
-                ? Colors.white.withValues(alpha: 0.11)
-                : Colors.black.withValues(alpha: 0.06),
+            color: windowsDesktopStyle
+                ? palette.glassBorder
+                : (palette.isDark
+                    ? Colors.white.withValues(alpha: 0.11)
+                    : Colors.black.withValues(alpha: 0.06)),
             width: 0.8,
           ),
-          boxShadow: [
+          boxShadow: isWindowsDesktopUi && !palette.isDark ? null : [
             BoxShadow(
               color: Colors.black.withValues(
                 alpha: palette.isDark ? 0.24 : 0.06,
@@ -1794,6 +1975,7 @@ class _StackedCategoryPill extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -1824,7 +2006,9 @@ class _PosterWallMosaicCard extends StatelessWidget {
         ? const <CmsVideo>[]
         : List<CmsVideo>.generate(12, (i) => items[i % items.length]);
 
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
@@ -1966,6 +2150,7 @@ class _PosterWallMosaicCard extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -2029,7 +2214,9 @@ class _CuratedPosterCard extends StatelessWidget {
     final placeholder = _buildFallbackThumb(video.title, palette);
 
     BuildContext? posterCtx;
-    return GestureDetector(
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
       key: Key('curated-poster-${video.id}'),
       onTap: () => onTap(posterCtx ?? context),
       behavior: HitTestBehavior.opaque,
@@ -2053,7 +2240,7 @@ class _CuratedPosterCard extends StatelessWidget {
                               : Colors.black.withValues(alpha: 0.06),
                           width: 0.8,
                         ),
-                        boxShadow: [
+                        boxShadow: isWindowsDesktopUi && !palette.isDark ? null : [
                           BoxShadow(
                             color: Colors.black.withValues(
                               alpha: palette.isDark ? 0.32 : 0.09,
@@ -2170,6 +2357,7 @@ class _CuratedPosterCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -2196,6 +2384,7 @@ class _CuratedGravityWallPage extends StatefulWidget {
   final ValueChanged<CmsVideo> onOpenVideo;
   final CuratedCardOpenCallback? onOpenVideoFromCard;
   final IosCuratedDockHost? dockHost;
+  final bool windowsDesktopStyle;
 
   const _CuratedGravityWallPage({
     required this.title,
@@ -2207,6 +2396,7 @@ class _CuratedGravityWallPage extends StatefulWidget {
     required this.onOpenVideo,
     this.onOpenVideoFromCard,
     this.dockHost,
+    this.windowsDesktopStyle = false,
   });
 
   @override
@@ -2224,6 +2414,10 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
   bool _playedHaptic3 = false;
   bool _initialized = false;
   bool _userInteracted = false;
+  bool _suppressTapFromEntranceSettle = false;
+  WindowsTitleBarConfig? _previousWindowsTitleBarConfig;
+  double? _previousWindowsScrollProgress;
+  bool _ownsWindowsChromeOverride = false;
 
   static const int _maxAnimatedCards = 12;
   static const List<double> _stackAngles = [
@@ -2276,6 +2470,32 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final isWinFrame = isWindowsDesktopUi &&
+        context.findAncestorWidgetOfExactType<WindowsImmersiveFrame>() != null;
+    if (isWinFrame && !_ownsWindowsChromeOverride) {
+      _ownsWindowsChromeOverride = true;
+      _previousWindowsTitleBarConfig =
+          WindowsImmersiveFrame.titleBarConfig.value;
+      _previousWindowsScrollProgress =
+          WindowsImmersiveFrame.scrollProgress.value;
+      final prev = _previousWindowsTitleBarConfig!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        WindowsImmersiveFrame.scrollProgress.value = 0.0;
+        WindowsImmersiveFrame.titleBarConfig.value = WindowsTitleBarConfig(
+          showBack: false,
+          showBrand: prev.showBrand,
+          onBrandTap: prev.onBrandTap,
+          showSearchBox: false,
+          searchQuery: prev.searchQuery,
+          onOpenSearch: prev.onOpenSearch,
+          privacyUnlocked: prev.privacyUnlocked,
+          onLockPrivacy: prev.onLockPrivacy,
+          transparentOnTop: true,
+          lightInkOnTop: false,
+        );
+      });
+    }
     if (_initialized) return;
     _initialized = true;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
@@ -2313,6 +2533,18 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
 
   @override
   void dispose() {
+    if (_ownsWindowsChromeOverride) {
+      final restoreConfig = _previousWindowsTitleBarConfig;
+      final restoreScroll = _previousWindowsScrollProgress;
+      scheduleMicrotask(() {
+        if (restoreConfig != null) {
+          WindowsImmersiveFrame.titleBarConfig.value = restoreConfig;
+        }
+        if (restoreScroll != null) {
+          WindowsImmersiveFrame.scrollProgress.value = restoreScroll;
+        }
+      });
+    }
     _ctrl.removeListener(_handleAnimationTick);
     _ctrl.dispose();
     _scrollCtrl.dispose();
@@ -2321,7 +2553,12 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
 
   @override
   Widget build(BuildContext context) {
-    final palette = ApplePalette.of(context);
+    final useWindowsStyle = widget.windowsDesktopStyle ||
+        (isWindowsDesktopUi && WindowsAppearanceScope.maybeOf(context) != null);
+    final palette = _resolveCuratedPalette(
+      context,
+      windowsDesktopStyle: useWindowsStyle,
+    );
     final topSafePad = MediaQuery.paddingOf(context).top;
     final bottomSafePad = MediaQuery.paddingOf(context).bottom;
     final animCount = math.min(widget.items.length, _maxAnimatedCards);
@@ -2329,7 +2566,14 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
     final headerContentH = hasSubtitle ? 52.0 : 44.0;
     final topPad = topSafePad + headerContentH + 18.0;
 
-    return Scaffold(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+      },
+      child: Focus(
+        autofocus: useWindowsStyle,
+        child: Scaffold(
       key: const Key('curated-gravity-wall-page'),
       backgroundColor: palette.background,
       body: Stack(
@@ -2368,10 +2612,14 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
             builder: (context, constraints) {
               final width = constraints.maxWidth;
               final height = constraints.maxHeight;
-              const hPad = 16.0;
+              final hPad = useWindowsStyle && width >= 1000 ? 28.0 : 16.0;
               const crossSpacing = 12.0;
               const mainSpacing = 14.0;
-              final crossCount = width >= 620 ? 4 : 3;
+              final crossCount = useWindowsStyle
+                  ? (width >= 1360
+                      ? 6
+                      : (width >= 1000 ? 5 : (width >= 620 ? 4 : 3)))
+                  : (width >= 620 ? 4 : 3);
               final cellW =
                   (width - hPad * 2 - crossSpacing * (crossCount - 1)) /
                       crossCount;
@@ -2400,10 +2648,26 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
                     children: [
                       Listener(
                         behavior: HitTestBehavior.translucent,
-                        onPointerDown: (_) => _finishEntranceForInteraction(),
-                        child: NotificationListener<ScrollStartNotification>(
-                          onNotification: (_) {
-                            _finishEntranceForInteraction();
+                        onPointerDown: (_) {
+                          _suppressTapFromEntranceSettle =
+                              !_userInteracted && _ctrl.value < 0.995;
+                          _finishEntranceForInteraction();
+                        },
+                        onPointerCancel: (_) {
+                          _suppressTapFromEntranceSettle = false;
+                        },
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: (notification) {
+                            if (notification is ScrollStartNotification) {
+                              _suppressTapFromEntranceSettle = false;
+                              _finishEntranceForInteraction();
+                            }
+                            if (_ownsWindowsChromeOverride &&
+                                notification.metrics.axis == Axis.vertical) {
+                              WindowsImmersiveFrame.updateScrollOffset(
+                                notification.metrics.pixels,
+                              );
+                            }
                             return false;
                           },
                           child: Opacity(
@@ -2513,6 +2777,10 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
                       accentColor: widget.accentColor,
                       palette: palette,
                       onTap: (cardCtx) {
+                        if (_suppressTapFromEntranceSettle) {
+                          _suppressTapFromEntranceSettle = false;
+                          return;
+                        }
                         HapticFeedback.selectionClick();
                         if (widget.onOpenVideoFromCard != null) {
                           widget.onOpenVideoFromCard!(v, cardCtx, 13.0, cid);
@@ -2565,32 +2833,39 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
                 padding: EdgeInsets.fromLTRB(14, topSafePad + 6, 14, 18),
                 child: Row(
                   children: [
-                    IosNativeGlassButton(
-                      style: 'circle',
-                      symbol: 'chevron.left',
-                      symbolSize: 16,
-                      width: 38,
-                      height: 38,
-                      accessibilityLabel: '返回',
-                      onTap: () => Navigator.of(context).maybePop(),
-                      fallback: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
+                    if (useWindowsStyle)
+                      WinButton(
+                        '返回',
+                        icon: CupertinoIcons.chevron_back,
+                        onPressed: () => Navigator.of(context).maybePop(),
+                      )
+                    else
+                      IosNativeGlassButton(
+                        style: 'circle',
+                        symbol: 'chevron.left',
+                        symbolSize: 16,
+                        width: 38,
+                        height: 38,
+                        accessibilityLabel: '返回',
                         onTap: () => Navigator.of(context).maybePop(),
-                        child: LiquidGlass(
-                          width: 38,
-                          height: 38,
-                          borderRadius: 999,
-                          tint: palette.isDark
-                              ? const Color(0x401E1E24)
-                              : const Color(0xCCFFFFFF),
-                          child: Icon(
-                            CupertinoIcons.chevron_back,
-                            size: 18,
-                            color: palette.labelPrimary,
+                        fallback: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => Navigator.of(context).maybePop(),
+                          child: LiquidGlass(
+                            width: 38,
+                            height: 38,
+                            borderRadius: 999,
+                            tint: palette.isDark
+                                ? const Color(0x401E1E24)
+                                : const Color(0xCCFFFFFF),
+                            child: Icon(
+                              CupertinoIcons.chevron_back,
+                              size: 18,
+                              color: palette.labelPrimary,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -2677,6 +2952,8 @@ class _CuratedGravityWallPageState extends State<_CuratedGravityWallPage>
             ),
         ],
       ),
+    ),
+    ),
     );
   }
 

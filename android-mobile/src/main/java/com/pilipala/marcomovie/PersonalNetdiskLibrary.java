@@ -79,6 +79,7 @@ final class PersonalNetdiskLibrary {
         String baiduPanBase = "https://pan.baidu.com";
         String baiduPcsBase = "https://d.pcs.baidu.com";
 
+        String aliShareBase = MobileShareReader.ALI_ORIGIN;
         String aliAuthBase = "https://auth.aliyundrive.com";
         String aliApiBase = "https://api.aliyundrive.com";
         String aliPdsBase = "https://bj29.api.aliyunpds.com";
@@ -88,6 +89,8 @@ final class PersonalNetdiskLibrary {
     static final class PersonalCloudException extends IOException {
         final String code;
         final boolean requiresReauth;
+        String ucFileName = "";
+        long ucFileSize;
 
         PersonalCloudException(String code, String message, boolean requiresReauth) {
             super(message);
@@ -198,6 +201,8 @@ final class PersonalNetdiskLibrary {
         final Map<String, String> headers;
         final List<PlayVariant> variants;
         final CloudMediaProxy.Lease proxyLease;
+        TransferReceipt newTransfer;
+        String ucSourceDimensions = "";
 
         ResolvedMedia(
                 String provider,
@@ -214,6 +219,31 @@ final class PersonalNetdiskLibrary {
             this.headers = headers;
             this.variants = variants;
             this.proxyLease = proxyLease;
+        }
+
+        void attachQualities(JSONObject media) throws org.json.JSONException {
+            if ("uc".equals(provider)
+                    && variants != null
+                    && !variants.isEmpty()
+                    && !variants.get(0).useProxy) {
+                media.put("_ucLimited", variants.get(0).name);
+                if (!ucSourceDimensions.isEmpty())
+                    media.put("_ucSourceDimensions", ucSourceDimensions);
+            }
+            if (variants == null || variants.size() < 2) return;
+            JSONArray qualities = new JSONArray();
+            for (int i = 0; i < variants.size(); i++) {
+                PlayVariant variant = variants.get(i);
+                if (i > 0 && variant.useProxy) continue;
+                Map<String, String> requestHeaders = i == 0 ? headers : variant.headers;
+                JSONObject row =
+                        new JSONObject()
+                                .put("name", variant.name)
+                                .put("url", i == 0 ? playUrl : variant.url);
+                if (!requestHeaders.isEmpty()) row.put("headers", new JSONObject(requestHeaders));
+                qualities.put(row);
+            }
+            if (qualities.length() > 1) media.put("qualities", qualities).put("_qualityIdx", 0);
         }
     }
 
@@ -637,21 +667,7 @@ final class PersonalNetdiskLibrary {
             JSONObject pJson = parseJsonSafe(pRes.body);
             JSONObject pData = pJson != null ? pJson.optJSONObject("data") : null;
             JSONArray vList = pData != null ? pData.optJSONArray("video_list") : null;
-            if (vList != null) {
-                for (int i = 0; i < vList.length(); i++) {
-                    JSONObject v = vList.optJSONObject(i);
-                    if (v == null || !v.optBoolean("available", true)) continue;
-                    JSONObject vi = v.optJSONObject("video_info");
-                    if (vi == null || !vi.optBoolean("available", true)) continue;
-                    String u = vi.optString("url", "").trim();
-                    String resLabel = v.optString("resolution", "").trim();
-                    if (!u.isEmpty()) {
-                        variants.add(
-                                new PlayVariant(
-                                        formatQuarkResLabel(resLabel), u, playHeaders, false));
-                    }
-                }
-            }
+            appendTranscodes(variants, vList, playHeaders, false);
         } catch (IOException ignored) {
         }
 
@@ -964,7 +980,18 @@ final class PersonalNetdiskLibrary {
         final String fileToken;
         final String parentFid;
 
-        QuarkShareResolvedFile(String fid, String stoken, String fileToken, String parentFid) {
+        final String name;
+        final long size;
+
+        QuarkShareResolvedFile(
+                String fid,
+                String stoken,
+                String fileToken,
+                String parentFid,
+                String name,
+                long size) {
+            this.name = name;
+            this.size = size;
             this.fid = fid;
             this.stoken = stoken;
             this.fileToken = fileToken;
@@ -1038,8 +1065,8 @@ final class PersonalNetdiskLibrary {
         return refreshQuarkPuus(cookies, null);
     }
 
-    private boolean refreshQuarkPuus(
-            Map<String, String> cookies, CloudMediaProxy.AccessGuard guard) throws IOException {
+    private boolean refreshQuarkPuus(Map<String, String> cookies, CloudMediaProxy.AccessGuard guard)
+            throws IOException {
         if (cookies == null || cookies.isEmpty()) return false;
         if (guard != null && !guard.isCurrent()) return false;
         String prevPuus = NetdiskStore.cookieValueIgnoreCase(cookies, "__puus");
@@ -1218,7 +1245,8 @@ final class PersonalNetdiskLibrary {
                     }
                     String token = row.optString("share_fid_token", "").trim();
                     if (token.isEmpty()) return null;
-                    return new QuarkShareResolvedFile(rowFid, stoken, token, dirFid);
+                    return new QuarkShareResolvedFile(
+                            rowFid, stoken, token, dirFid, row.optString("file_name"), actualSize);
                 }
                 if (list.length() < 100) break;
             }
@@ -1269,11 +1297,18 @@ final class PersonalNetdiskLibrary {
             if (rows.length() < 100) break;
         }
         if (!guard.isCurrent()) return "";
+        return createQuarkFolder(QUARK_TEMP_FOLDER_NAME, cookies, guard);
+    }
+
+    private String createQuarkFolder(
+            String name, Map<String, String> cookies, CloudMediaProxy.AccessGuard guard)
+            throws IOException, org.json.JSONException {
+        if (!guard.isCurrent()) return "";
         String createUrl = endpoints.quarkDriveBase + "/1/clouddrive/file?pr=ucpro&fr=pc";
         JSONObject createBody =
                 new JSONObject()
                         .put("pdir_fid", "0")
-                        .put("file_name", QUARK_TEMP_FOLDER_NAME)
+                        .put("file_name", name)
                         .put("dir_path", "")
                         .put("dir_init_lock", false);
         HttpRes created =
@@ -1289,80 +1324,6 @@ final class PersonalNetdiskLibrary {
         return data == null ? "" : data.optString("fid", "").trim();
     }
 
-    private void trimQuarkTempFolderBestEffort(
-            String tempDirFid, Map<String, String> cookies, CloudMediaProxy.AccessGuard guard) {
-        if (tempDirFid == null || tempDirFid.isEmpty() || !guard.isCurrent()) return;
-        try {
-            String url =
-                    endpoints.quarkDriveBase
-                            + "/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid="
-                            + urlEncode(tempDirFid)
-                            + "&_page=1&_size=50&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc";
-            HttpRes res =
-                    httpRequest("GET", url, quarkCookieHeaders(cookies, false), null, cookies);
-            if (!guard.isCurrent()) return;
-            JSONObject data = quarkOkData(res);
-            JSONArray rows = data == null ? null : data.optJSONArray("list");
-            if (rows == null || rows.length() <= 5) return;
-            JSONArray toDelete = new JSONArray();
-            for (int i = 3; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                if (row == null) continue;
-                String f = row.optString("fid", "").trim();
-                if (!f.isEmpty()) toDelete.put(f);
-            }
-            if (toDelete.length() == 0) return;
-            String delUrl = endpoints.quarkDriveBase + "/1/clouddrive/file/delete?pr=ucpro&fr=pc";
-            JSONObject delBody =
-                    new JSONObject()
-                            .put("action_type", 2)
-                            .put("filelist", toDelete)
-                            .put("exclude_fids", new JSONArray());
-            httpRequest(
-                    "POST", delUrl, quarkCookieHeaders(cookies, true), delBody.toString(), cookies);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private String findSavedFileInTempFolder(
-            String tempDirFid,
-            long expectedSize,
-            long savedAfterMs,
-            Map<String, String> cookies,
-            CloudMediaProxy.AccessGuard guard) {
-        if (tempDirFid == null || tempDirFid.isEmpty() || !guard.isCurrent()) return "";
-        try {
-            String url =
-                    endpoints.quarkDriveBase
-                            + "/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid="
-                            + urlEncode(tempDirFid)
-                            + "&_page=1&_size=20&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,updated_at:desc";
-            HttpRes res =
-                    httpRequest("GET", url, quarkCookieHeaders(cookies, false), null, cookies);
-            if (!guard.isCurrent()) return "";
-            JSONObject data = quarkOkData(res);
-            JSONArray rows = data == null ? null : data.optJSONArray("list");
-            if (rows == null) return "";
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject row = rows.optJSONObject(i);
-                if (row == null) continue;
-                boolean isDir = row.optBoolean("dir", false) || row.optInt("file_type", 1) == 0;
-                if (isDir) continue;
-                String rowFid = row.optString("fid", "").trim();
-                if (rowFid.isEmpty()) continue;
-                long actualSize = row.optLong("size", 0L);
-                long updatedAt = row.optLong("updated_at", row.optLong("created_at", 0L));
-                if (expectedSize > 0L) {
-                    if (actualSize == expectedSize) return rowFid;
-                } else if (updatedAt >= savedAfterMs - 5000L) {
-                    return rowFid;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return "";
-    }
-
     private String saveQuarkShareFile(
             String shareId,
             String fid,
@@ -1375,7 +1336,6 @@ final class PersonalNetdiskLibrary {
             CloudMediaProxy.AccessGuard guard)
             throws IOException, org.json.JSONException {
         if (!guard.isCurrent()) return "";
-        long saveStartedMs = System.currentTimeMillis();
         String saveUrl =
                 endpoints.quarkDriveBase + "/1/clouddrive/share/sharepage/save?pr=ucpro&fr=pc";
         JSONObject body =
@@ -1437,11 +1397,6 @@ final class PersonalNetdiskLibrary {
                 lastStatus = taskData == null ? -1 : taskData.optInt("status", -1);
                 if (lastStatus == 2) {
                     owned = extractSavedQuarkFid(taskData);
-                    if (owned.isEmpty()) {
-                        owned =
-                                findSavedFileInTempFolder(
-                                        tempDirFid, expectedSize, saveStartedMs, cookies, guard);
-                    }
                     break;
                 }
                 if (lastStatus != 0 && lastStatus != 1) {
@@ -1494,7 +1449,6 @@ final class PersonalNetdiskLibrary {
             AppLog.i("CloudPlayback", "Quark share recovery rejected: temp folder unavailable");
             return null;
         }
-        trimQuarkTempFolderBestEffort(tempDirFid, cookies, guard);
 
         String ownedFid = "";
         boolean usedRefreshed = false;
@@ -1537,6 +1491,127 @@ final class PersonalNetdiskLibrary {
             return null;
         }
 
+        return streamSavedQuark(spec, ownedFid, cookies, guard);
+    }
+
+    private static final Object QUARK_SAVE_LOCK = new Object();
+
+    JSONObject selectedQuarkFile(
+            QuarkShareSpec spec, String grant, CloudMediaProxy.AccessGuard guard)
+            throws IOException, org.json.JSONException {
+        if (spec == null || !guard.isCurrent() || !grant.equals(requireCredential("quark")))
+            return null;
+        QuarkShareResolvedFile file =
+                refreshQuarkShareFile(
+                        spec, new LinkedHashMap<>(NetdiskStore.parseCookieMap(grant)), guard);
+        if (file == null || !isVideoFileName(file.name) || file.size <= 0 || !guard.isCurrent())
+            return null;
+        return new JSONObject().put("name", file.name).put("size", file.size);
+    }
+
+    private String quarkTransferKey(QuarkShareSpec spec, long size) {
+        return "quark_saved_"
+                + NetdiskStore.sha256Hex(
+                        new JSONArray()
+                                .put(NetdiskStore.getAccountId(store, "quark"))
+                                .put(spec.shareId)
+                                .put(spec.fid)
+                                .put(size)
+                                .toString());
+    }
+
+    boolean hasQuarkDestination(String selection, long size) {
+        QuarkShareSpec spec = parseQuarkShareSpec(selection);
+        return spec != null && !store.getString(quarkTransferKey(spec, size), "").isEmpty();
+    }
+
+    ResolvedMedia openQuarkDestination(
+            String selection,
+            String name,
+            long size,
+            String grant,
+            CloudMediaProxy.AccessGuard current,
+            CloudMediaProxy.AccessGuard authorized,
+            boolean allowSave)
+            throws IOException, org.json.JSONException {
+        synchronized (QUARK_SAVE_LOCK) {
+            QuarkShareSpec spec = parseQuarkShareSpec(selection);
+            if (spec == null || !current.isCurrent() || !grant.equals(requireCredential("quark")))
+                return null;
+            String owner = NetdiskStore.getAccountId(store, "quark");
+            if (owner.isEmpty()) return null;
+            String key = quarkTransferKey(spec, size);
+            String folder = store.getString(key, "");
+            String fid = store.getString(key + "_file", "");
+            boolean fresh = folder.isEmpty();
+            Map<String, String> cookies = new LinkedHashMap<>(NetdiskStore.parseCookieMap(grant));
+            if (fresh) {
+                if (!allowSave) return null;
+                QuarkShareResolvedFile file = refreshQuarkShareFile(spec, cookies, current);
+                if (file == null
+                        || !name.equals(file.name)
+                        || size != file.size
+                        || !current.isCurrent()) return null;
+                folder =
+                        createQuarkFolder(
+                                "MarcoMovie-"
+                                        + java.util.UUID.randomUUID().toString().substring(0, 12),
+                                cookies,
+                                current);
+                if (folder.isEmpty() || "0".equals(folder) || !current.isCurrent()) return null;
+                store.putString(key, folder);
+                fid =
+                        saveQuarkShareFile(
+                                spec.shareId,
+                                file.fid,
+                                file.stoken,
+                                file.fileToken,
+                                file.parentFid,
+                                folder,
+                                size,
+                                cookies,
+                                current);
+                if (fid.equals(file.fid)) return null;
+                if (!fid.isEmpty()) store.putString(key + "_file", fid);
+            }
+            if (!current.isCurrent()) return null;
+            FolderPage page = listQuark(folder, 1);
+            if (!owner.equals(page.accountId) || page.hasMore || page.items.size() != 1)
+                return null;
+            CloudItem file = page.items.get(0);
+            if (file.directory
+                    || !file.name.equals(name)
+                    || file.sizeBytes != size
+                    || file.fid.isEmpty()
+                    || (!fid.isEmpty() && !fid.equals(file.fid))
+                    || !current.isCurrent()) return null;
+            store.putString(key + "_file", file.fid);
+            CloudMediaProxy.Lease lease = streamSavedQuark(spec, file.fid, cookies, authorized);
+            if (lease == null) return null;
+            CloudMediaProxy proxy = customProxy == null ? CloudMediaProxy.shared() : customProxy;
+            boolean hls = HlsStreamProxy.looksLikeHls(lease.upstreamUrl, "");
+            ResolvedMedia media =
+                    new ResolvedMedia(
+                            "quark",
+                            owner,
+                            name,
+                            hls ? lease.upstreamUrl : proxy.leaseUrl(lease),
+                            hls ? lease.upstreamHeaders : java.util.Collections.emptyMap(),
+                            java.util.Collections.emptyList(),
+                            hls ? null : lease);
+            if (hls) proxy.releaseLease(lease);
+            if (fresh && !fid.isEmpty())
+                media.newTransfer = new TransferReceipt(key, folder, file, grant);
+            return media;
+        }
+    }
+
+    private CloudMediaProxy.Lease streamSavedQuark(
+            QuarkShareSpec spec,
+            String ownedFid,
+            Map<String, String> cookies,
+            CloudMediaProxy.AccessGuard guard)
+            throws IOException, org.json.JSONException {
         String dlUrl =
                 endpoints.quarkDriveBase
                         + "/1/clouddrive/file/download?pr=ucpro&fr=pc&uc_param_str=";
@@ -1547,7 +1622,6 @@ final class PersonalNetdiskLibrary {
         String downloadUa = QUARK_UA;
         boolean refreshedFor412 = false;
         boolean sleptFor404 = false;
-        boolean resavedFor404 = false;
         for (int attempt = 0; attempt < 4 && guard.isCurrent(); attempt++) {
             dlRes =
                     httpRequest(
@@ -1586,32 +1660,6 @@ final class PersonalNetdiskLibrary {
                         return null;
                     }
                     continue;
-                }
-                if (!resavedFor404 && guard.isCurrent()) {
-                    resavedFor404 = true;
-                    QuarkShareResolvedFile refreshed = refreshQuarkShareFile(spec, cookies, guard);
-                    String resavedFid =
-                            refreshed != null && guard.isCurrent()
-                                    ? saveQuarkShareFile(
-                                            spec.shareId,
-                                            refreshed.fid,
-                                            refreshed.stoken,
-                                            refreshed.fileToken,
-                                            refreshed.parentFid,
-                                            tempDirFid,
-                                            spec.expectedSize,
-                                            cookies,
-                                            guard)
-                                    : "";
-                    if (!resavedFid.isEmpty() && !resavedFid.equals(ownedFid)) {
-                        ownedFid = resavedFid;
-                        dlBody = new JSONObject().put("fids", new JSONArray().put(ownedFid));
-                        AppLog.i(
-                                "CloudPlayback",
-                                "Quark share download hit HTTP 404/21001; re-saved fresh fid and"
-                                        + " retrying");
-                        continue;
-                    }
                 }
             }
             break;
@@ -1879,9 +1927,7 @@ final class PersonalNetdiskLibrary {
         if (b0 == 0x00 && b1 == 0x00 && b2 == 0x01 && (b3 == 0xBA || b3 == 0xB3)) return true;
         // MPEG-TS (188-byte packet sync 0x47) or BDAV M2TS (192-byte packet sync at +4 and +196)
         if (b0 == 0x47 && (len < 189 || (header[188] & 0xFF) == 0x47)) return true;
-        if (len >= 197
-                && (header[4] & 0xFF) == 0x47
-                && (header[196] & 0xFF) == 0x47) {
+        if (len >= 197 && (header[4] & 0xFF) == 0x47 && (header[196] & 0xFF) == 0x47) {
             return true;
         }
         return false;
@@ -1946,7 +1992,23 @@ final class PersonalNetdiskLibrary {
         final byte[] bytes;
         final int httpCode;
 
+        final long resourceSize;
+
         MediaProbeResult(byte[] bytes, int httpCode) {
+            this(bytes, httpCode, null);
+        }
+
+        MediaProbeResult(byte[] bytes, int httpCode, String contentRange) {
+            long size = -1;
+            if (contentRange != null && contentRange.startsWith("bytes 0-")) {
+                try {
+                    size =
+                            Long.parseLong(
+                                    contentRange.substring(contentRange.lastIndexOf('/') + 1));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            this.resourceSize = size;
             this.bytes = bytes == null ? new byte[0] : bytes;
             this.httpCode = httpCode;
         }
@@ -1995,7 +2057,8 @@ final class PersonalNetdiskLibrary {
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost(host)) {
                     return new MediaProbeResult(new byte[0], -1);
                 }
-                boolean sameOrigin = !crossedOrigin && CloudMediaProxy.isSameOrigin(originUri, hopUri);
+                boolean sameOrigin =
+                        !crossedOrigin && CloudMediaProxy.isSameOrigin(originUri, hopUri);
                 if (!sameOrigin) {
                     crossedOrigin = true;
                 }
@@ -2008,7 +2071,15 @@ final class PersonalNetdiskLibrary {
                 }
                 boolean allowFullCookie =
                         targetIsTestLoopback
-                                || (sameOrigin && isHttps && host.endsWith(".quark.cn"));
+                                || (sameOrigin
+                                        && isHttps
+                                        && (host.endsWith(".quark.cn")
+                                                || (host.endsWith(".uc.cn")
+                                                        && mediaHeaders != null
+                                                        && (endpoints.ucOrigin + "/")
+                                                                .equals(
+                                                                        mediaHeaders.get(
+                                                                                "Referer")))));
                 boolean allowScopedVendorCookie =
                         !allowFullCookie
                                 && !leftVendorCloud
@@ -2089,10 +2160,13 @@ final class PersonalNetdiskLibrary {
                         if (r < 0) break;
                         total += r;
                     }
-                    if (total == buf.length) return new MediaProbeResult(buf, code);
+                    if (total == buf.length)
+                        return new MediaProbeResult(
+                                buf, code, conn.getHeaderField("Content-Range"));
                     byte[] trimmed = new byte[total];
                     System.arraycopy(buf, 0, trimmed, 0, total);
-                    return new MediaProbeResult(trimmed, code);
+                    return new MediaProbeResult(
+                            trimmed, code, conn.getHeaderField("Content-Range"));
                 }
             } catch (Exception ignored) {
                 return new MediaProbeResult(new byte[0], -1);
@@ -2156,6 +2230,93 @@ final class PersonalNetdiskLibrary {
         } catch (Exception ignored) {
             return "";
         }
+    }
+
+    private static Map<String, String> ucMediaHeaders(String address, Map<String, String> headers) {
+        Map<String, String> scoped = new LinkedHashMap<>(headers);
+        scoped.remove("Cookie");
+        try {
+            java.net.URI dest = java.net.URI.create(address);
+            if ("https".equalsIgnoreCase(dest.getScheme())
+                    && dest.getHost() != null
+                    && dest.getHost().toLowerCase(Locale.ROOT).endsWith(".uc.cn")
+                    && dest.getUserInfo() == null
+                    && dest.getPort() == -1
+                    && headers.containsKey("Cookie")) scoped.put("Cookie", headers.get("Cookie"));
+        } catch (IllegalArgumentException ignored) {
+        }
+        return scoped;
+    }
+
+    private static int nominalWidth(String res) {
+        if ("4k".equalsIgnoreCase(res)) return 3840;
+        if ("2k".equalsIgnoreCase(res)) return 2560;
+        if ("super".equalsIgnoreCase(res)) return 1920;
+        if ("high".equalsIgnoreCase(res)) return 1280;
+        if ("normal".equalsIgnoreCase(res)) return 854;
+        if ("low".equalsIgnoreCase(res)) return 480;
+        return 0;
+    }
+
+    // UC distinguishes a prepared rendition ("available") from a playable one
+    // ("accessable" in the web response). A listed tier alone grants no access.
+    private static boolean ucCanPlay(JSONObject row) {
+        return row != null
+                && row.optBoolean("accessable", true)
+                && row.optBoolean("accessible", true)
+                && row.optBoolean("available", true)
+                && !ucPlaceholder(row);
+    }
+
+    // The service may list the smallest encode first. Keep verified originals ahead of
+    // transcodes, and prefer actual dimensions over nominal tiers for cropped video.
+    static void appendTranscodes(
+            List<PlayVariant> variants, JSONArray list, Map<String, String> headers, boolean uc) {
+        if (list == null) return;
+        java.util.TreeMap<Long, PlayVariant> sorted =
+                new java.util.TreeMap<>(Collections.reverseOrder());
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (PlayVariant existing : variants) seen.add(existing.url);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject v = list.optJSONObject(i);
+            JSONObject vi = v == null ? null : v.optJSONObject("video_info");
+            if (vi == null
+                    || !v.optBoolean("available", true)
+                    || !vi.optBoolean("available", true)
+                    || (uc && (!ucCanPlay(vi) || !ucCanPlay(v)))) continue;
+            String url = vi.optString("url", "").trim();
+            if (!(url.startsWith("https://") || url.startsWith("http://")) || !seen.add(url))
+                continue;
+            String tier = v.optString("resolution", "").trim();
+            int width = vi.optInt("width", v.optInt("width"));
+            int height = vi.optInt("height", v.optInt("height"));
+            int nominal = nominalWidth(tier);
+            int edge = Math.max(width, height);
+            if (width <= 0 || height <= 0)
+                edge = width > 0 ? width : height > 0 ? height * 16 / 9 : nominal;
+            int rate =
+                    Math.max(0, Math.min(100000000, vi.optInt("bitrate", vi.optInt("bit_rate"))));
+            long score = 100000001L * edge + rate;
+            if (uc)
+                AppLog.i(
+                        "CloudPlayback",
+                        "UC stream tier="
+                                + nominal
+                                + " dimensions="
+                                + width
+                                + "x"
+                                + height
+                                + " bitrate="
+                                + rate);
+            String label =
+                    width > 0 && height > 0 ? width + "×" + height : formatQuarkResLabel(tier);
+            Map<String, String> scoped = uc ? ucMediaHeaders(url, headers) : headers;
+            if (uc && v.optBoolean("_multiEnd"))
+                scoped = Collections.singletonMap("User-Agent", NetdiskAuthService.UC_TV_UA);
+            if (!sorted.containsKey(score))
+                sorted.put(score, new PlayVariant(label, url, scoped, false));
+        }
+        variants.addAll(sorted.values());
     }
 
     private static String formatQuarkResLabel(String res) {
@@ -2255,14 +2416,57 @@ final class PersonalNetdiskLibrary {
         PersonalCloudException originalFailure = null;
         if (!shareToken.isEmpty() && !fileToken.isEmpty()) {
             try {
-                return downloadUcShare(
-                        fid, share, shareToken, fileToken, item.optLong("size"), guard);
+                CloudMediaProxy.Lease lease =
+                        downloadUcShare(
+                                fid, share, shareToken, fileToken, item.optLong("size"), guard);
+                if (lease != null) return lease;
+                // A stale share token can produce a non-success response without a login error.
+                // Renew once below, keeping the exact folder, file ID and size checks.
             } catch (PersonalCloudException failure) {
                 if (!"uc_share_placeholder".equals(failure.code)) throw failure;
                 originalFailure = failure;
             }
         }
-        if (!guard.isCurrent()) return null;
+        JSONObject file = refreshUcFile(item, guard);
+        if (file != null) {
+            String renewed = file.optString("sToken");
+            String nextToken = file.optString("share_fid_token");
+            for (String client : new String[] {"h5", "pc"}) {
+                CloudMediaProxy.Lease playback =
+                        previewUcShare(
+                                fid,
+                                share,
+                                renewed,
+                                nextToken,
+                                file.optLong("size"),
+                                guard,
+                                client);
+                if (playback != null) return playback;
+            }
+            if (!renewed.equals(shareToken) || !nextToken.equals(fileToken)) {
+                try {
+                    CloudMediaProxy.Lease retried =
+                            downloadUcShare(
+                                    fid, share, renewed, nextToken, file.optLong("size"), guard);
+                    if (retried != null) return retried;
+                } catch (PersonalCloudException failure) {
+                    if (!"uc_share_placeholder".equals(failure.code)) throw failure;
+                    originalFailure = failure;
+                }
+            }
+            if (originalFailure != null) {
+                originalFailure.ucFileName = file.optString("file_name");
+                originalFailure.ucFileSize = file.optLong("size");
+            }
+        }
+        if (originalFailure != null) throw originalFailure;
+        return null;
+    }
+
+    private JSONObject refreshUcFile(JSONObject item, CloudMediaProxy.AccessGuard guard)
+            throws IOException, org.json.JSONException {
+        String fid = item.optString("fid"), share = item.optString("sId");
+        if (fid.isEmpty() || share.isEmpty() || !guard.isCurrent()) return null;
         String base = endpoints.ucApiBase + "/1/clouddrive/share/sharepage/";
         String query = "?pr=UCBrowser&fr=pc";
         Map<String, String> headers = ucHeaders();
@@ -2303,18 +2507,167 @@ final class PersonalNetdiskLibrary {
                 long expected = item.optLong("size"), actual = file.optLong("size");
                 String nextToken = file.optString("share_fid_token");
                 if (nextToken.isEmpty()
-                        || (expected > 0 && actual > 0 && expected != actual)
-                        || (renewed.equals(shareToken) && nextToken.equals(fileToken))) {
-                    if (originalFailure != null) throw originalFailure;
-                    return null;
-                }
+                        || file.optBoolean("dir")
+                        || file.optInt("file_type", 1) == 0
+                        || (expected > 0 && actual != expected)) return null;
                 AppLog.i("CloudPlayback", "UC refreshed selected share file");
-                return downloadUcShare(fid, share, renewed, nextToken, expected, guard);
+                return file.put("sToken", renewed);
             }
             if (files.length() < 100) break;
         }
-        if (originalFailure != null) throw originalFailure;
         return null;
+    }
+
+    private static final Object UC_SAVE_LOCK = new Object();
+
+    static boolean matchesUcTransfer(JSONObject file, String name, long size) {
+        return file != null
+                && size > 0
+                && size == file.optLong("size")
+                && name != null
+                && name.equals(file.optString("file_name"))
+                && !file.optBoolean("dir")
+                && file.optInt("file_type", 1) != 0
+                && isVideoFileName(name);
+    }
+
+    private String ucTransferKey(JSONObject item, long size) {
+        String owner = NetdiskStore.getAccountId(store, NetdiskStore.DRIVE_UC);
+        return "uc_saved_"
+                + NetdiskStore.sha256Hex(
+                        new JSONArray()
+                                .put(owner)
+                                .put(item.optString("sId"))
+                                .put(item.optString("fid"))
+                                .put(size)
+                                .toString());
+    }
+
+    boolean hasUcDestination(JSONObject item, long size) {
+        return !store.getString(ucTransferKey(item, size), "").isEmpty();
+    }
+
+    // Only called after explicit approval. An uncertain write is reconciled by listing the
+    // recorded destination on retry. A replay never grants new cleanup authority.
+    ResolvedMedia openUcDestination(
+            JSONObject item,
+            String name,
+            long size,
+            String granted,
+            CloudMediaProxy.AccessGuard guard,
+            boolean allowSave)
+            throws IOException, org.json.JSONException {
+        synchronized (UC_SAVE_LOCK) {
+            if (!guard.isCurrent() || refreshedUcCookie(granted).isEmpty()) return null;
+            String owner = NetdiskStore.getAccountId(store, NetdiskStore.DRIVE_UC);
+            if (owner.isEmpty()) return null;
+            String key = ucTransferKey(item, size);
+            String folder = store.getString(key, "");
+            String base = endpoints.ucApiBase + "/1/clouddrive/";
+            String query = "?pr=UCBrowser&fr=pc";
+            String owned = store.getString(key + "_file", "");
+            boolean createdHere = folder.isEmpty();
+            if (folder.isEmpty()) {
+                if (!allowSave) return null;
+                JSONObject file = refreshUcFile(item, guard);
+                if (!matchesUcTransfer(file, name, size) || !guard.isCurrent()) return null;
+                String folderName =
+                        "MarcoMovie-" + java.util.UUID.randomUUID().toString().substring(0, 12);
+                JSONObject mkdir =
+                        new JSONObject()
+                                .put("pdir_fid", "0")
+                                .put("file_name", folderName)
+                                .put("dir_path", "")
+                                .put("dir_init_lock", false);
+                JSONObject created =
+                        ucShareData(
+                                quarkOrUcJsonPost(
+                                        true,
+                                        base + "file" + query,
+                                        mkdir.toString(),
+                                        ucSession.cookies));
+                folder = created == null ? "" : created.optString("fid", "");
+                if (folder.isEmpty() || "0".equals(folder) || !guard.isCurrent()) return null;
+                JSONObject body =
+                        new JSONObject()
+                                .put("fid_list", new JSONArray().put(item.getString("fid")))
+                                .put(
+                                        "fid_token_list",
+                                        new JSONArray().put(file.getString("share_fid_token")))
+                                .put("to_pdir_fid", folder)
+                                .put("pwd_id", item.getString("sId"))
+                                .put("stoken", file.getString("sToken"))
+                                .put(
+                                        "pdir_fid",
+                                        item.optString("pdir_fid").isEmpty()
+                                                ? "0"
+                                                : item.optString("pdir_fid"))
+                                .put("scene", "link");
+                if (!guard.isCurrent()) return null;
+                store.putString(key, folder);
+                HttpRes response =
+                        quarkOrUcJsonPost(
+                                true,
+                                base + "share/sharepage/save" + query,
+                                body.toString(),
+                                ucSession.cookies);
+                JSONObject data = ucShareData(response);
+                JSONObject status = parseJsonSafe(response.body);
+                AppLog.i(
+                        "CloudPlayback",
+                        "UC save HTTP "
+                                + response.code
+                                + " code "
+                                + (status == null ? -1 : status.optInt("code")));
+                String task = data == null ? "" : data.optString("task_id");
+                for (int i = 0; !task.isEmpty() && guard.isCurrent() && i < 15; i++) {
+                    try {
+                        Thread.sleep(350);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return null;
+                    }
+                    data =
+                            ucShareData(
+                                    httpRequest(
+                                            "GET",
+                                            base
+                                                    + "task"
+                                                    + query
+                                                    + "&task_id="
+                                                    + urlEncode(task)
+                                                    + "&retry_index="
+                                                    + i,
+                                            ucHeaders(),
+                                            null,
+                                            ucSession.cookies));
+                    if (data == null || data.optInt("status") >= 2) break;
+                }
+                owned = extractSavedQuarkFid(data);
+                if (!owned.isEmpty()) store.putString(key + "_file", owned);
+            }
+            if (!guard.isCurrent()) return null;
+            FolderPage page = listUc(folder, 1);
+            if (page.hasMore || page.items.size() != 1 || !owner.equals(page.accountId))
+                return null;
+            CloudItem saved = page.items.get(0);
+            if (saved.directory
+                    || !name.equals(saved.name)
+                    || saved.sizeBytes != size
+                    || (!owned.isEmpty() && !owned.equals(saved.fid))
+                    || !guard.isCurrent()) return null;
+            store.putString(key + "_file", saved.fid);
+            AppLog.i("CloudPlayback", "UC saved file verified, bytes=" + size);
+            ResolvedMedia media = resolveUc(saved);
+            if (createdHere
+                    && media != null
+                    && !owned.isEmpty()
+                    && owned.equals(saved.fid)
+                    && !owned.equals(item.optString("fid"))) {
+                media.newTransfer = new TransferReceipt(key, folder, saved, granted);
+            }
+            return media;
+        }
     }
 
     private static JSONObject ucShareData(HttpRes response) {
@@ -2325,6 +2678,69 @@ final class PersonalNetdiskLibrary {
                         && json.optInt("code", 0) == 0
                 ? json.optJSONObject("data")
                 : null;
+    }
+
+    // Use only the current user's share playback grant. A preview must identify the
+    // complete selected resource before it can replace a transfer or a saved copy.
+    private CloudMediaProxy.Lease previewUcShare(
+            String fid,
+            String share,
+            String token,
+            String fileToken,
+            long size,
+            CloudMediaProxy.AccessGuard guard,
+            String client) {
+        if (size <= 0 || token.isEmpty() || fileToken.isEmpty() || !guard.isCurrent()) return null;
+        try {
+            String api =
+                    endpoints.ucApiBase
+                            + "/1/clouddrive/share/sharepage/video_preview?pr=UCBrowser&fr="
+                            + client
+                            + "&pwd_id="
+                            + urlEncode(share)
+                            + "&fid="
+                            + urlEncode(fid)
+                            + "&stoken="
+                            + urlEncode(token)
+                            + "&fid_token="
+                            + urlEncode(fileToken);
+            HttpRes response =
+                    httpRequest(
+                            "GET", api, ucHeaders(), null, new LinkedHashMap<>(ucSession.cookies));
+            JSONObject data = ucShareData(response);
+            JSONObject info = data == null ? null : data.optJSONObject("play_info");
+            AppLog.i(
+                    "CloudPlayback",
+                    "UC preview "
+                            + client
+                            + " HTTP="
+                            + response.code
+                            + " bytes="
+                            + (info == null ? -1 : info.optLong("size"))
+                            + " duration="
+                            + (info == null ? 0 : info.optLong("duration")));
+            if (!ucCanPlay(info)
+                    || !guard.isCurrent()
+                    || !fid.equals(info.optString("fid", fid))
+                    || (info.optLong("size") > 0 && info.optLong("size") != size)) return null;
+            String address = ucOriginalAddress(info.optString("url"), customProxy != null);
+            if (address.isEmpty()) return null;
+            Map<String, String> headers = ucHeaders();
+            headers.remove("Cookie");
+            headers.remove("Accept");
+            MediaProbeResult probe = probeMediaRangeWithStatus(address, headers, 0, 256);
+            AppLog.i(
+                    "CloudPlayback",
+                    "UC preview range=" + probe.httpCode + " bytes=" + probe.resourceSize);
+            if (probe.httpCode != 206
+                    || probe.resourceSize != size
+                    || probe.bytes.length < 32
+                    || !guard.isCurrent()) return null;
+            CloudMediaProxy proxy = customProxy == null ? CloudMediaProxy.shared() : customProxy;
+            return proxy.createLease(address, headers, guard);
+        } catch (IOException | IllegalArgumentException invalid) {
+            return null;
+        }
     }
 
     private CloudMediaProxy.Lease downloadUcShare(
@@ -2362,9 +2778,9 @@ final class PersonalNetdiskLibrary {
         JSONArray rows = result.optJSONArray("data");
         JSONObject row = rows == null || rows.length() != 1 ? null : rows.optJSONObject(0);
         if (row == null) return rejectUcShare("no unique file");
-        if ("ffc6341c056de41cf4ab95343d9c22fe".equalsIgnoreCase(row.optString("md5")))
+        if (ucPlaceholder(row) && row.optString("download_url").isEmpty())
             throw new PersonalCloudException(
-                    "uc_share_placeholder", "UC 网盘为此线路返回了占位文件，未提供所选视频。", false);
+                    "uc_share_placeholder", "UC 网盘返回了占位文件，未提供所选视频。", false);
         String returnedFid = row.isNull("fid") ? "" : row.optString("fid");
         if (!returnedFid.isEmpty() && !fid.equals(returnedFid))
             return rejectUcShare("different file");
@@ -2373,22 +2789,17 @@ final class PersonalNetdiskLibrary {
             return rejectUcShare("different size");
         if (returnedFid.isEmpty() && !(actual > 0 && actual == expected))
             return rejectUcShare("unidentified file");
-        String address = row.optString("download_url");
-        java.net.URI uri = java.net.URI.create(address);
-        if (uri.getHost() == null
-                || uri.getUserInfo() != null
-                || (uri.getPort() != -1 && uri.getPort() != 443))
-            return rejectUcShare("invalid media address");
-        if ("http".equalsIgnoreCase(uri.getScheme())) {
-            address = "https" + address.substring(address.indexOf(':'));
-        } else if (!"https".equalsIgnoreCase(uri.getScheme())) {
-            return rejectUcShare("unsupported media scheme");
-        }
+        String address = ucOriginalAddress(row);
+        if (address.isEmpty() || !guard.isCurrent()) return null;
+        // A valid file ID and advertised size do not prove the CDN returned the file.
+        // This also covers new substitute clips with an unfamiliar checksum.
+        long size = expected > 0 ? expected : actual;
+        if (size <= 0) return null;
+        if (!verifiedUcOriginal(row, size))
+            throw new PersonalCloudException("uc_share_placeholder", "UC 网盘未提供可验证的原文件。", false);
         if (!guard.isCurrent()) return null;
-        Map<String, String> media = ucHeaders();
-        String host = uri.getHost().toLowerCase(Locale.ROOT);
-        if (!host.endsWith(".uc.cn")) media.remove("Cookie");
-        return CloudMediaProxy.shared().createLease(address, media, guard);
+        CloudMediaProxy proxy = customProxy == null ? CloudMediaProxy.shared() : customProxy;
+        return proxy.createLease(address, ucMediaHeaders(address, ucHeaders()), guard);
     }
 
     private static CloudMediaProxy.Lease rejectUcShare(String reason) {
@@ -2479,6 +2890,52 @@ final class PersonalNetdiskLibrary {
                 NetdiskStore.DRIVE_UC, folderId, page, hasMore, "", accountId, "", items);
     }
 
+    static boolean ucPlaceholder(JSONObject row) {
+        return row != null
+                && "ffc6341c056de41cf4ab95343d9c22fe".equalsIgnoreCase(row.optString("md5"));
+    }
+
+    static String ucOriginalAddress(String url, boolean allowTestLoopback) {
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            if (uri.getHost() == null || uri.getUserInfo() != null) return "";
+            if (allowTestLoopback
+                    && "127.0.0.1".equals(uri.getHost())
+                    && "http".equals(uri.getScheme())) return url;
+            if (uri.getPort() != -1 && uri.getPort() != 443) return "";
+            if ("http".equalsIgnoreCase(uri.getScheme()))
+                return "https" + url.substring(url.indexOf(':'));
+            return "https".equalsIgnoreCase(uri.getScheme()) ? url : "";
+        } catch (IllegalArgumentException malformed) {
+            return "";
+        }
+    }
+
+    private String ucOriginalAddress(JSONObject row) {
+        return ucOriginalAddress(row.optString("download_url").trim(), customProxy != null);
+    }
+
+    // File metadata sometimes describes the source even when the CDN sends a short preview.
+    // Check the HTTP resource itself, without trusting the advertised size alone.
+    private boolean verifiedUcOriginal(JSONObject row, long expected) {
+        if (expected <= 0 || (row.optLong("size") > 0 && row.optLong("size") != expected))
+            return false;
+        String url = ucOriginalAddress(row);
+        if (url.isEmpty()) return false;
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("User-Agent", UC_UA);
+        headers.put("Referer", endpoints.ucOrigin + "/");
+        headers.put("Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
+        MediaProbeResult result =
+                probeMediaRangeWithStatus(url, ucMediaHeaders(url, headers), 0, 256);
+        AppLog.i(
+                "CloudPlayback",
+                "UC original range=" + result.httpCode + " bytes=" + result.resourceSize);
+        return result.httpCode == 206
+                && result.resourceSize == expected
+                && result.bytes.length == 256;
+    }
+
     private ResolvedMedia resolveUc(CloudItem item) throws IOException {
         String cred = requireCredential(NetdiskStore.DRIVE_UC);
         prepareUcSession(cred);
@@ -2488,74 +2945,223 @@ final class PersonalNetdiskLibrary {
         List<PlayVariant> variants = new ArrayList<>();
         // Multi-end acceleration: when UC TV Open-API token is configured, attempt the TV-end
         // high-speed download & streaming route first, then fall back seamlessly to PC Web API.
-        tryResolveUcViaTvApi(item.fid, variants);
+        JSONArray streams = new JSONArray();
+        tryResolveUcViaTvApi(item.fid, item.sizeBytes, variants, streams);
 
         Map<String, String> mediaHeaders = new LinkedHashMap<>();
         mediaHeaders.put("Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
         mediaHeaders.put("User-Agent", UC_UA);
         mediaHeaders.put("Referer", endpoints.ucOrigin + "/");
 
-        String dlUrl = endpoints.ucApiBase + "/1/clouddrive/file/download?pr=UCBrowser&fr=pc";
-        JSONObject dlBody = new JSONObject();
-        try {
-            dlBody.put("fids", new JSONArray().put(item.fid));
-        } catch (Exception ignored) {
-        }
-        HttpRes dlRes =
-                httpRequest("POST", dlUrl, reqHeaders, dlBody.toString(), ucSession.cookies);
-        JSONObject dlJson = parseJsonSafe(dlRes.body);
-        checkUcAuthError(dlRes.code, dlJson);
-        mediaHeaders.put("Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
-        if (dlJson != null) {
-            JSONArray data = dlJson.optJSONArray("data");
-            if (data != null && data.length() > 0) {
-                JSONObject first = data.optJSONObject(0);
-                String u = first != null ? first.optString("download_url", "").trim() : "";
-                if (!u.isEmpty()) variants.add(new PlayVariant("原画", u, mediaHeaders, true));
+        // Both requests address the same saved fid in the same authenticated account.
+        // Some UC responses contain the selected file's metadata but a different CDN object.
+        if (variants.isEmpty()) {
+            for (String query : new String[] {"?pr=UCBrowser&fr=pc", ""}) {
+                if (!cred.equals(requireCredential("uc"))) throw new IOException("UC 账号已变化");
+                try {
+                    String dlUrl = endpoints.ucApiBase + "/1/clouddrive/file/download" + query;
+                    String body =
+                            new JSONObject().put("fids", new JSONArray().put(item.fid)).toString();
+                    reqHeaders.put("Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
+                    // The optional endpoint can reject a valid web session. Never let it
+                    // replace the authenticated PC cookie jar or invalidate the login.
+                    HttpRes res =
+                            httpRequest(
+                                    "POST",
+                                    dlUrl,
+                                    reqHeaders,
+                                    body,
+                                    query.isEmpty()
+                                            ? new LinkedHashMap<>(ucSession.cookies)
+                                            : ucSession.cookies);
+                    JSONObject reply = parseJsonSafe(res.body);
+                    JSONArray files = reply == null ? null : reply.optJSONArray("data");
+                    JSONObject row =
+                            files != null && files.length() == 1 ? files.optJSONObject(0) : null;
+                    AppLog.i(
+                            "CloudPlayback",
+                            "UC personal "
+                                    + (query.isEmpty() ? "default" : "pc")
+                                    + " HTTP="
+                                    + res.code
+                                    + " code="
+                                    + (reply == null ? -1 : reply.optInt("code"))
+                                    + " placeholder="
+                                    + ucPlaceholder(row));
+                    if (!query.isEmpty()) checkUcAuthError(res.code, reply);
+                    if (res.code != 200
+                            || row == null
+                            || reply.optInt("code") != 0
+                            || reply.optInt("status", 200) != 200
+                            || !item.fid.equals(row.optString("fid", item.fid))) continue;
+                    String address = ucOriginalAddress(row);
+                    if (address.isEmpty() || !verifiedUcOriginal(row, item.sizeBytes)) continue;
+                    mediaHeaders.put(
+                            "Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
+                    variants.add(
+                            new PlayVariant(
+                                    "原画", address, ucMediaHeaders(address, mediaHeaders), true));
+                    break;
+                } catch (PersonalCloudException auth) {
+                    if (auth.requiresReauth) throw auth;
+                } catch (IOException | org.json.JSONException unavailable) {
+                    AppLog.i(
+                            "CloudPlayback",
+                            "UC download unavailable: " + unavailable.getClass().getSimpleName());
+                }
             }
         }
 
-        String playApi = endpoints.ucApiBase + "/1/clouddrive/file/v2/play?pr=UCBrowser&fr=pc";
-        JSONObject playBody = new JSONObject();
-        try {
-            playBody.put("fid", item.fid);
-            playBody.put("resolutions", "normal,low,high,super,2k,4k");
-            playBody.put("supports", "fmp4,m3u8");
-        } catch (Exception ignored) {
+        String sourceDimensions = "";
+        for (String mode : new String[] {"pc", "h5", "project", "default"}) {
+            String dimensions = collectUcStreams(item, mode, streams);
+            if (sourceDimensions.isEmpty()) sourceDimensions = dimensions;
+            if (!variants.isEmpty() || hasUcHighQuality(streams)) break;
         }
-        try {
-            HttpRes pRes =
-                    httpRequest(
-                            "POST", playApi, reqHeaders, playBody.toString(), ucSession.cookies);
-            JSONObject pJson = parseJsonSafe(pRes.body);
-            JSONObject pData = pJson != null ? pJson.optJSONObject("data") : null;
-            JSONArray vList = pData != null ? pData.optJSONArray("video_list") : null;
-            if (vList != null) {
-                for (int i = 0; i < vList.length(); i++) {
-                    JSONObject v = vList.optJSONObject(i);
-                    JSONObject vi = v != null ? v.optJSONObject("video_info") : null;
-                    String u = vi != null ? vi.optString("url", "").trim() : "";
-                    String resLabel = v != null ? v.optString("resolution", "").trim() : "";
-                    if (!u.isEmpty()) {
-                        variants.add(
-                                new PlayVariant(
-                                        formatQuarkResLabel(resLabel), u, mediaHeaders, false));
-                    }
-                }
-            }
-        } catch (IOException ignored) {
-        }
+        mediaHeaders.put("Cookie", NetdiskAuthService.formatCookieMap(ucSession.cookies));
+        appendTranscodes(variants, streams, mediaHeaders, true);
 
         if (variants.isEmpty()) {
             throw new PersonalCloudException("resolve_failed", "未能获取 UC 网盘播放地址", false);
         }
-        return wrapWithLease(NetdiskStore.DRIVE_UC, item, variants);
+        ResolvedMedia media = wrapWithLease(NetdiskStore.DRIVE_UC, item, variants);
+        media.ucSourceDimensions = sourceDimensions;
+        return media;
     }
 
-    private void tryResolveUcViaTvApi(String fid, List<PlayVariant> outVariants) {
+    private static boolean hasUcHighQuality(JSONArray streams) {
+        for (int i = 0; i < streams.length(); i++) {
+            JSONObject row = streams.optJSONObject(i);
+            JSONObject info = row == null ? null : row.optJSONObject("video_info");
+            if (ucCanPlay(row)
+                    && ucCanPlay(info)
+                    && !info.optString("url").isEmpty()
+                    && info.optInt("width") >= 1920) return true;
+        }
+        return false;
+    }
+
+    // The source metadata and each playable encode have separate dimensions.
+    // Never infer the source dimensions from an advertised quality or the filename.
+    static String ucSourceDimensions(JSONObject data, long expected) {
+        if (data == null || expected <= 0) return "";
+        JSONObject meta = data.optJSONObject("meta");
+        if (meta == null
+                || data.optLong("size", expected) != expected
+                || meta.optLong("size", data.optLong("size")) != expected) return "";
+        int width = meta.optInt("width"), height = meta.optInt("height");
+        return width > 0 && height > 0 && width <= 32768 && height <= 32768
+                ? width + "×" + height
+                : "";
+    }
+
+    private String collectUcStreams(CloudItem item, String mode, JSONArray out) {
+        boolean project = "project".equals(mode);
+        try {
+            String url =
+                    endpoints.ucApiBase
+                            + "/1/clouddrive/file/v2/play"
+                            + ("default".equals(mode)
+                                    ? "/project"
+                                    : (project ? "/project" : "")
+                                            + "?pr=UCBrowser&fr="
+                                            + (project ? "pc" : mode));
+            JSONObject body =
+                    new JSONObject()
+                            .put("fid", item.fid)
+                            .put("resolutions", "low,normal,high,super,2k,4k")
+                            .put("supports", "fmp4_av,m3u8,dolby_vision");
+            Map<String, String> headers = ucHeaders();
+            headers.put("Content-Type", "application/json; charset=UTF-8");
+            HttpRes res =
+                    httpRequest(
+                            "POST",
+                            url,
+                            headers,
+                            body.toString(),
+                            new LinkedHashMap<>(ucSession.cookies));
+            JSONObject data = ucShareData(res);
+            JSONArray list = data == null ? null : data.optJSONArray("video_list");
+            JSONObject status = parseJsonSafe(res.body);
+            AppLog.i(
+                    "CloudPlayback",
+                    "UC mode="
+                            + mode
+                            + " HTTP="
+                            + res.code
+                            + " code="
+                            + (status == null ? -1 : status.optInt("code"))
+                            + " streams="
+                            + (list == null ? 0 : list.length()));
+            if (list == null
+                    || !item.fid.equals(data.optString("fid", item.fid))
+                    || (item.sizeBytes > 0
+                            && data.optLong("size") > 0
+                            && data.optLong("size") != item.sizeBytes)) return "";
+            String dimensions = ucSourceDimensions(data, item.sizeBytes);
+            JSONObject meta = data.optJSONObject("meta");
+            AppLog.i(
+                    "CloudPlayback",
+                    "UC source dimensions="
+                            + dimensions
+                            + " duration="
+                            + (meta == null ? 0 : meta.optLong("duration"))
+                            + " size="
+                            + (meta == null ? 0 : meta.optLong("size")));
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject row = list.optJSONObject(i);
+                if (row == null) continue;
+                JSONObject info = row.optJSONObject("video_info");
+                AppLog.i(
+                        "CloudPlayback",
+                        "UC tier="
+                                + nominalWidth(row.optString("resolution"))
+                                + " memberTier="
+                                + ucTierLabel(row.optString("member_right"))
+                                + " right="
+                                + ucTierLabel(row.optString("right"))
+                                + " access="
+                                + (row.has("accessable") ? row.optBoolean("accessable") : "unknown")
+                                + " available="
+                                + row.optBoolean("available", true)
+                                + " hasMedia="
+                                + (info != null && !info.optString("url").isEmpty())
+                                + " width="
+                                + (info == null ? 0 : info.optInt("width")));
+                out.put(row);
+            }
+            return dimensions;
+        } catch (IOException | org.json.JSONException ignored) {
+            // Only optional renditions. Keep other valid addresses.
+            return "";
+        }
+    }
+
+    private static String ucTierLabel(String tier) {
+        switch (tier) {
+            case "VIP":
+            case "SUPER_VIP":
+            case "Z_VIP":
+            case "NORMAL":
+            case "FREE":
+            case "SVIP":
+            case "MEMBER":
+            case "NON_MEMBER":
+            case "LIMIT":
+                return tier;
+            default:
+                return "unknown";
+        }
+    }
+
+    private void tryResolveUcViaTvApi(
+            String fid, long expected, List<PlayVariant> outVariants, JSONArray streams) {
         if (fid == null || fid.trim().isEmpty() || outVariants == null) return;
         NetdiskStore.UcTvCredential tvCred = NetdiskStore.getUcTvCredential(store);
-        if (tvCred == null || !tvCred.isValid()) return;
+        if (tvCred == null || !tvCred.isValid()) {
+            AppLog.i("CloudPlayback", "UC multi-end not configured");
+            return;
+        }
         try {
             long now = System.currentTimeMillis();
             if (!tvCred.isAccessTokenFresh(now)) {
@@ -2571,14 +3177,63 @@ final class PersonalNetdiskLibrary {
             if (dlJson != null && dlJson.optInt("status", -1) == 0) {
                 JSONObject data = dlJson.optJSONObject("data");
                 String dlUrl = data != null ? data.optString("download_url", "").trim() : "";
-                if (!dlUrl.isEmpty()) {
-                    Map<String, String> tvMediaHeaders = new LinkedHashMap<>();
-                    tvMediaHeaders.put("User-Agent", NetdiskAuthService.UC_TV_UA);
-                    outVariants.add(new PlayVariant("原画 · TV多端加速", dlUrl, tvMediaHeaders, true));
-                    AppLog.i("CloudPlayback", "UC TV multi-end download link resolved");
+                if (!dlUrl.isEmpty() && expected > 0) {
+                    if (dlUrl.startsWith("http://")) dlUrl = "https://" + dlUrl.substring(7);
+                    Map<String, String> tvHeaders = new LinkedHashMap<>();
+                    tvHeaders.put("User-Agent", NetdiskAuthService.UC_TV_UA);
+                    MediaProbeResult result = probeMediaRangeWithStatus(dlUrl, tvHeaders, 0, 256);
+                    AppLog.i(
+                            "CloudPlayback",
+                            "UC multi-end range="
+                                    + result.httpCode
+                                    + " bytes="
+                                    + result.resourceSize
+                                    + " expected="
+                                    + expected);
+                    if (dlUrl.startsWith("https://")
+                            && result.httpCode == 206
+                            && result.resourceSize == expected
+                            && result.bytes.length == 256) {
+                        outVariants.add(new PlayVariant("原画 · TV多端加速", dlUrl, tvHeaders, true));
+                        return;
+                    }
                 }
             }
-        } catch (Throwable ignored) {
+            JSONObject play = callUcTvFileApi(tvCred, "play", fid);
+            JSONObject data =
+                    play != null && play.optInt("status", -1) == 0
+                            ? play.optJSONObject("data")
+                            : null;
+            JSONArray list = data == null ? null : data.optJSONArray("video_list");
+            AppLog.i(
+                    "CloudPlayback",
+                    "UC multi-end playback status="
+                            + (play == null ? -1 : play.optInt("status"))
+                            + " streams="
+                            + (list == null ? 0 : list.length()));
+            if (list != null)
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject row = list.optJSONObject(i);
+                    JSONObject info = row == null ? null : row.optJSONObject("video_info");
+                    if (!ucCanPlay(row) || !ucCanPlay(info) || info.optString("url").isEmpty())
+                        continue;
+                    // A successful response can still be the 60s membership trailer.
+                    // Only accept a transcode when its length matches the provider's source
+                    // metadata.
+                    long original = data.optLong("duration");
+                    long duration = info.optLong("duration");
+                    AppLog.i(
+                            "CloudPlayback",
+                            "UC multi-end video width="
+                                    + info.optInt("width")
+                                    + " duration="
+                                    + duration
+                                    + " original="
+                                    + original);
+                    if (original > 61 && duration > 61 && Math.abs(original - duration) <= 1)
+                        streams.put(row.put("_multiEnd", true));
+                }
+        } catch (Exception ignored) {
             // Fall through cleanly to the PC Web Cookie resolution path.
         }
     }
@@ -2640,7 +3295,723 @@ final class PersonalNetdiskLibrary {
     // 3. BAIDU
     // =========================================================================
 
-    private void probeBaiduOwner(String cookie) throws IOException {
+    private static String firstBaiduField(JSONObject item, String... names) {
+        for (String name : names) {
+            String value = item.optString(name, "").trim();
+            if (!value.isEmpty() && !"null".equals(value)) return value;
+        }
+        return "";
+    }
+
+    private static String baiduShareCookie(JSONObject item, String grant) {
+        String key =
+                firstBaiduField(
+                        item, "sekey", "seKey", "randsk", "BDCLND", "bdclnd", "share_sekey");
+        if (!key.matches("[a-zA-Z0-9_%.+=/-]{1,512}")) return grant;
+        if (key.contains("%25")) key = key.replace("%25", "%");
+        if (!key.contains("%")) key = urlEncode(key);
+        return grant + "; BDCLND=" + key;
+    }
+
+    private static String baiduShortLink(JSONObject item) {
+        String surl = item.optString("surl").trim();
+        if (surl.startsWith("https://pan.baidu.com/s/"))
+            surl = surl.substring(surl.lastIndexOf('/') + 1);
+        if (surl.contains("?")) surl = surl.substring(0, surl.indexOf('?'));
+        if (!surl.matches("[a-zA-Z0-9_-]{4,80}")) return "";
+        return surl.startsWith("1") ? surl : "1" + surl;
+    }
+
+    private static String baiduFid(JSONObject item) {
+        return item.optString("fs_id", item.optString("fsid"));
+    }
+
+    private static String baiduShareId(JSONObject item) {
+        return item.optString("shareid", item.optString("share_id"));
+    }
+
+    private static boolean validBaiduSelection(JSONObject item) {
+        return baiduFid(item).matches("[0-9]{1,20}")
+                && baiduShareId(item).matches("[0-9]{1,20}")
+                && item.optString("uk").matches("[0-9]{1,20}")
+                && item.optInt("isdir") == 0;
+    }
+
+    JSONObject selectedBaiduFile(JSONObject item, String grant, CloudMediaProxy.AccessGuard guard)
+            throws IOException {
+        if (!validBaiduSelection(item) || !guard.isCurrent()) return null;
+        String path = item.optString("path");
+        if (path.toLowerCase(Locale.ROOT).startsWith("%2f")) {
+            try {
+                path = java.net.URLDecoder.decode(path, "UTF-8");
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        }
+        int slash = path.lastIndexOf('/');
+        String dir = slash > 0 ? path.substring(0, slash) : "/";
+        String shortLink = baiduShortLink(item);
+        Map<String, String> headers = baiduHeaders(baiduShareCookie(item, grant), BAIDU_WEB_UA);
+        if (!shortLink.isEmpty())
+            headers.put("Referer", endpoints.baiduPanBase + "/s/" + shortLink);
+        String base =
+                endpoints.baiduPanBase
+                        + "/share/list?web=1&app_id=250528&clienttype=0"
+                        + "&channel=chunlei&order=name&desc=0&showempty=0&num=100";
+        String target = "/".equals(dir) ? "&root=1" : "&dir=" + urlEncode(dir).replace("+", "%20");
+        String ids = "&uk=" + item.optString("uk") + "&shareid=" + baiduShareId(item);
+        // Some adapters use a full /s/1… link, others expose only the short identifier.
+        String selector = shortLink.isEmpty() ? ids : "&shorturl=" + shortLink.substring(1);
+        String root = "&root=1";
+        for (int pass = 0; pass < 2 && guard.isCurrent(); pass++) {
+            if (pass == 1) {
+                if (target.equals(root)) break;
+                target = root;
+            }
+            for (int page = 1; page <= 5 && guard.isCurrent(); page++) {
+                HttpRes response =
+                        httpRequest(
+                                "GET",
+                                base + selector + target + "&page=" + page,
+                                headers,
+                                null,
+                                null);
+                JSONObject json = parseJsonSafe(response.body);
+                if (page == 1
+                        && !shortLink.isEmpty()
+                        && json != null
+                        && json.optInt("errno") != 0) {
+                    AppLog.i("CloudPlayback", "Baidu short list errno=" + json.optInt("errno"));
+                    selector = "&shorturl=" + shortLink;
+                    response =
+                            httpRequest(
+                                    "GET",
+                                    base + selector + target + "&page=1",
+                                    headers,
+                                    null,
+                                    null);
+                    json = parseJsonSafe(response.body);
+                }
+                JSONArray files = json == null ? null : json.optJSONArray("list");
+                AppLog.i(
+                        "CloudPlayback",
+                        "Baidu list errno="
+                                + (json == null ? -999 : json.optInt("errno"))
+                                + " rows="
+                                + (files == null ? 0 : files.length())
+                                + " root="
+                                + target.equals(root));
+                if (response.code != 200 || files == null || json.optInt("errno") != 0) break;
+                for (int i = 0; i < files.length(); i++) {
+                    JSONObject file = files.optJSONObject(i);
+                    if (file == null || !baiduFid(item).equals(baiduFid(file))) continue;
+                    long size = file.optLong("size");
+                    if (file.optInt("isdir") != 0
+                            || size <= 0
+                            || !isVideoFileName(file.optString("server_filename"))
+                            || (item.optLong("size") > 0 && size != item.optLong("size")))
+                        return null;
+                    return file;
+                }
+                if (files.length() < 100) break;
+            }
+        }
+        return null;
+    }
+
+    private String baiduTransferKey(JSONObject item, long size) {
+        return "baidu_saved_"
+                + NetdiskStore.sha256Hex(
+                        new JSONArray()
+                                .put(NetdiskStore.getAccountId(store, NetdiskStore.DRIVE_BAIDU))
+                                .put(item.optString("uk"))
+                                .put(baiduShareId(item))
+                                .put(baiduFid(item))
+                                .put(size)
+                                .toString());
+    }
+
+    boolean hasBaiduDestination(JSONObject item, long size) {
+        return !store.getString(baiduTransferKey(item, size), "").isEmpty();
+    }
+
+    // A valid membership does not guarantee a web transfer session. Do not offer a write
+    // that the current session cannot authorize, and never attach credentials to the result.
+    boolean canTransferBaiduShare(
+            JSONObject item, long size, String grant, CloudMediaProxy.AccessGuard guard)
+            throws IOException {
+        if (!validBaiduSelection(item)
+                || size <= 0
+                || !guard.isCurrent()
+                || !grant.equals(requireCredential(NetdiskStore.DRIVE_BAIDU))) return false;
+        if (hasBaiduDestination(item, size)) return true;
+        try {
+            return !baiduWebSession(NetdiskStore.parseCookieMap(grant), guard).isEmpty();
+        } catch (PersonalCloudException unavailable) {
+            if (unavailable.requiresReauth) return false;
+            throw unavailable;
+        }
+    }
+
+    static String baiduDiskRedirect(String origin, String from, String location) {
+        if (location == null || location.isEmpty() || location.indexOf('\\') >= 0) return "";
+        try {
+            java.net.URI base = new java.net.URI(origin);
+            java.net.URI next = new java.net.URI(from).resolve(location).normalize();
+            String path = next.getRawPath();
+            if (base.getHost() == null
+                    || !base.getScheme().equalsIgnoreCase(next.getScheme())
+                    || !base.getHost().equalsIgnoreCase(next.getHost())
+                    || base.getPort() != next.getPort()
+                    || next.getRawUserInfo() != null
+                    || next.getRawFragment() != null
+                    || !("/disk/home".equals(path) || "/disk/main".equals(path))) return "";
+            return next.toASCIIString();
+        } catch (java.net.URISyntaxException | IllegalArgumentException invalid) {
+            return "";
+        }
+    }
+
+    // Only the disk's own login redirect can initiate a first-party passport round trip.
+    static String baiduPassportRedirect(String origin, String location) {
+        if (!"https://pan.baidu.com".equals(origin) || location == null) return "";
+        try {
+            java.net.URI uri = new java.net.URI(location);
+            if ("https".equals(uri.getScheme())
+                    && "passport.baidu.com".equals(uri.getRawAuthority())
+                    && uri.getRawFragment() == null
+                    && uri.getRawPath().matches("/v3/login/(api|main)/auth/?"))
+                return uri.toASCIIString();
+        } catch (java.net.URISyntaxException ignored) {
+        }
+        return "";
+    }
+
+    private void warmBaiduDisk(
+            Map<String, String> cookies,
+            Map<String, String> headers,
+            CloudMediaProxy.AccessGuard guard)
+            throws IOException {
+        String base = endpoints.baiduPanBase;
+        Set<String> visited = new HashSet<>();
+        for (String path : new String[] {"/disk/home", "/disk/main"}) {
+            String url = base + path;
+            while (!url.isEmpty() && visited.size() < 5 && visited.add(url) && guard.isCurrent()) {
+                HttpRes page = httpRequest("GET", url, headers, null, cookies);
+                String passport = baiduPassportRedirect(base, page.location);
+                if (!passport.isEmpty() && visited.add(passport) && guard.isCurrent()) {
+                    Map<String, String> login = new LinkedHashMap<>();
+                    for (String field :
+                            new String[] {
+                                "BDUSS", "BDUSS_BFESS", "BAIDUID", "BAIDUID_BFESS", "PTOKEN"
+                            }) {
+                        if (cookies.containsKey(field)) login.put(field, cookies.get(field));
+                    }
+                    Map<String, String> auth =
+                            baiduHeaders(NetdiskAuthService.formatCookieMap(login), BAIDU_WEB_UA);
+                    Map<String, String> fresh = new LinkedHashMap<>();
+                    page = httpRequest("GET", passport, auth, null, fresh);
+                    AppLog.i(
+                            "CloudPlayback",
+                            "Baidu passport HTTP "
+                                    + page.code
+                                    + " renewed="
+                                    + fresh.containsKey("STOKEN"));
+                    for (String field : new String[] {"STOKEN", "STOKEN_BFESS"}) {
+                        if (fresh.containsKey(field)) cookies.put(field, fresh.get(field));
+                    }
+                    url = passport;
+                }
+                headers.put("Cookie", NetdiskAuthService.formatCookieMap(cookies));
+                String next = baiduDiskRedirect(base, url, page.location);
+                url = next;
+            }
+        }
+    }
+
+    private String baiduWebSession(Map<String, String> cookies, CloudMediaProxy.AccessGuard guard)
+            throws IOException {
+        String base = endpoints.baiduPanBase;
+        Map<String, String> headers =
+                baiduHeaders(NetdiskAuthService.formatCookieMap(cookies), BAIDU_WEB_UA);
+        headers.put("Referer", base + "/disk/main");
+        String fields = urlEncode("[\"bdstoken\",\"uk\"]");
+        String url =
+                base
+                        + "/api/gettemplatevariable?fields="
+                        + fields
+                        + "&channel=chunlei&web=1&app_id=250528&clienttype=0";
+        for (int attempt = 0; attempt < 2 && guard.isCurrent(); attempt++) {
+            if (attempt == 1) {
+                // Only the first-party disk origin can refresh this in-memory browser session.
+                warmBaiduDisk(cookies, headers, guard);
+                if (!guard.isCurrent()) return "";
+            }
+            HttpRes response = httpRequest("GET", url, headers, null, cookies);
+            JSONObject json = parseJsonSafe(response.body);
+            JSONObject result = json == null ? null : json.optJSONObject("result");
+            if (response.code == 200
+                    && result != null
+                    && json.optInt("errno", 0) == 0
+                    && guard.isCurrent()
+                    && !result.optString("bdstoken", "").isEmpty()) {
+                long uk = result.optLong("uk");
+                if (uk > 0
+                        && !("baidu:uk:" + uk)
+                                .equals(NetdiskStore.getAccountId(store, NetdiskStore.DRIVE_BAIDU)))
+                    return "";
+                return result.optString("bdstoken");
+            }
+            AppLog.i(
+                    "CloudPlayback",
+                    "Baidu session HTTP "
+                            + response.code
+                            + " errno="
+                            + (json == null ? -999 : json.optInt("errno")));
+            if (attempt == 1) checkBaiduAuthError(response.code, json);
+        }
+        return "";
+    }
+
+    static boolean finishedTransfer(int positionMs, int durationMs) {
+        return durationMs > 0
+                && positionMs > 0
+                && positionMs <= durationMs + 1500L
+                && durationMs - positionMs <= Math.min(1500, durationMs / 100);
+    }
+
+    // A receipt is minted from a successful provider response, never from an episode,
+    // history, a path supplied by a plugin, or a previously saved destination.
+    static final class TransferReceipt {
+        final String key, folder, drive, owner, fid, name, credentialDigest;
+        final long bytes;
+        private final String share;
+        private final MobileShareCopy.Saved copy;
+
+        private TransferReceipt(String key, String folder, CloudItem file, String grant) {
+            this(key, folder, file, grant, null, null);
+        }
+
+        private TransferReceipt(
+                String key,
+                String folder,
+                CloudItem file,
+                String grant,
+                String share,
+                MobileShareCopy.Saved copy) {
+            this.share = share;
+            this.copy = copy;
+            this.key = key;
+            this.folder = folder;
+            drive = file.provider;
+            owner = file.accountId;
+            fid = file.fid;
+            name = file.name;
+            bytes = file.sizeBytes;
+            credentialDigest = NetdiskStore.sha256Hex(grant);
+        }
+
+        boolean matches(CloudItem file) {
+            return !file.directory
+                    && !fid.isEmpty()
+                    && !fid.equals("0")
+                    && !fid.equals(folder)
+                    && drive.equals(file.provider)
+                    && owner.equals(file.accountId)
+                    && fid.equals(file.fid)
+                    && name.equals(file.name)
+                    && bytes > 0
+                    && bytes == file.sizeBytes;
+        }
+    }
+
+    boolean cleanupTransfer(TransferReceipt r, CloudMediaProxy.AccessGuard guard) throws Exception {
+        if (r == null || !guard.isCurrent()) return false;
+        if ("ali".equals(r.drive)) return cleanupAliTransfer(r, guard);
+        boolean baidu = NetdiskStore.DRIVE_BAIDU.equals(r.drive);
+        boolean quark = NetdiskStore.DRIVE_QUARK.equals(r.drive);
+        if (!baidu && !quark && !NetdiskStore.DRIVE_UC.equals(r.drive)) return false;
+        synchronized (baidu ? BAIDU_SAVE_LOCK : quark ? QUARK_SAVE_LOCK : UC_SAVE_LOCK) {
+            String grant = requireCredential(r.drive);
+            if (!r.credentialDigest.equals(NetdiskStore.sha256Hex(grant))
+                    || r.owner.isEmpty()
+                    || !r.owner.equals(NetdiskStore.getAccountId(store, r.drive))
+                    || !r.folder.equals(store.getString(r.key, ""))
+                    || !r.fid.equals(store.getString(r.key + "_file", ""))) return false;
+            Map<String, String> cookies = NetdiskStore.parseCookieMap(grant);
+            String token = "";
+            if (baidu) {
+                if (!r.folder.matches("/MarcoMovie-[0-9a-f]{8}-[0-9a-f]{3}")
+                        || r.name.contains("/")
+                        || r.name.contains("\\")
+                        || !verifyBaiduGrant(grant)) return false;
+                token = baiduWebSession(cookies, guard);
+                if (token.isEmpty()) return false;
+            } else if (!quark && refreshedUcCookie(grant).isEmpty()) return false;
+            if (!guard.isCurrent()) return false;
+            FolderPage page =
+                    baidu
+                            ? listBaidu(r.folder, 1)
+                            : quark ? listQuark(r.folder, 1) : listUc(r.folder, 1);
+            if (page.hasMore
+                    || page.items.size() != 1
+                    || !r.owner.equals(page.accountId)
+                    || !r.matches(page.items.get(0))
+                    || !guard.isCurrent()
+                    || !grant.equals(requireCredential(r.drive))) return false;
+            if (baidu) {
+                String path = r.folder + "/" + r.name;
+                if (!path.equals(page.items.get(0).path)) return false;
+                Map<String, String> headers =
+                        baiduHeaders(NetdiskAuthService.formatCookieMap(cookies), BAIDU_WEB_UA);
+                headers.put("Content-Type", "application/x-www-form-urlencoded");
+                HttpRes res =
+                        httpRequest(
+                                "POST",
+                                endpoints.baiduPanBase
+                                        + "/api/filemanager?opera=delete&async=0&web=1&app_id=250528&clienttype=0&bdstoken="
+                                        + urlEncode(token),
+                                headers,
+                                "filelist=" + urlEncode(new JSONArray().put(path).toString()),
+                                null);
+                JSONObject result = parseJsonSafe(res.body);
+                if (res.code != 200 || result == null || result.optInt("errno", -1) != 0)
+                    return false;
+            } else {
+                JSONObject body =
+                        new JSONObject()
+                                .put("action_type", 2)
+                                .put("filelist", new JSONArray().put(r.fid))
+                                .put("exclude_fids", new JSONArray());
+                HttpRes res =
+                        quark
+                                ? httpRequest(
+                                        "POST",
+                                        endpoints.quarkDriveBase
+                                                + "/1/clouddrive/file/delete?pr=ucpro&fr=pc",
+                                        quarkCookieHeaders(cookies, true),
+                                        body.toString(),
+                                        cookies)
+                                : quarkOrUcJsonPost(
+                                        true,
+                                        endpoints.ucApiBase
+                                                + "/1/clouddrive/file/delete?pr=UCBrowser&fr=pc",
+                                        body.toString(),
+                                        ucSession.cookies);
+                if (ucShareData(res) == null) return false;
+            }
+            // Do not forget the saved copy until a second listing confirms its absence.
+            if (!guard.isCurrent() || !grant.equals(requireCredential(r.drive))) return false;
+            FolderPage after =
+                    baidu
+                            ? listBaidu(r.folder, 1)
+                            : quark ? listQuark(r.folder, 1) : listUc(r.folder, 1);
+            if (!after.items.isEmpty() || after.hasMore || !r.owner.equals(after.accountId))
+                return false;
+            store.remove(r.key + "_file");
+            store.remove(r.key);
+            return true;
+        }
+    }
+
+    private static final Object BAIDU_SAVE_LOCK = new Object();
+
+    ResolvedMedia openBaiduDestination(
+            JSONObject item,
+            String name,
+            long size,
+            String grant,
+            CloudMediaProxy.AccessGuard guard,
+            boolean allowSave)
+            throws IOException {
+        synchronized (BAIDU_SAVE_LOCK) {
+            if (!validBaiduSelection(item) || !guard.isCurrent() || !verifyBaiduGrant(grant))
+                return null;
+            String owner = NetdiskStore.getAccountId(store, NetdiskStore.DRIVE_BAIDU);
+            if (owner.isEmpty()) return null;
+            String key = baiduTransferKey(item, size);
+            String createdFid = "";
+            String folder = store.getString(key, "");
+            if (folder.isEmpty()) {
+                if (!allowSave) return null;
+                JSONObject file = selectedBaiduFile(item, grant, guard);
+                if (file == null
+                        || !name.equals(file.optString("server_filename"))
+                        || size != file.optLong("size")
+                        || !guard.isCurrent()) return null;
+                Map<String, String> headers =
+                        baiduHeaders(baiduShareCookie(item, grant), BAIDU_WEB_UA);
+                String link = baiduShortLink(item);
+                if (!link.isEmpty()) headers.put("Referer", endpoints.baiduPanBase + "/s/" + link);
+                headers.put("Content-Type", "application/x-www-form-urlencoded");
+                String query = "app_id=250528&web=1&clienttype=0&channel=chunlei";
+                String base = endpoints.baiduPanBase;
+                Map<String, String> cookies =
+                        new LinkedHashMap<>(NetdiskStore.parseCookieMap(grant));
+                String value = baiduWebSession(cookies, guard);
+                String refreshed = NetdiskAuthService.formatCookieMap(cookies);
+                headers.put("Cookie", baiduShareCookie(item, refreshed));
+                if (value.isEmpty() || !guard.isCurrent()) {
+                    AppLog.i("CloudPlayback", "Baidu web transfer session unavailable");
+                    return null;
+                }
+                query += "&bdstoken=" + urlEncode(value);
+                folder = "/MarcoMovie-" + java.util.UUID.randomUUID().toString().substring(0, 12);
+                Map<String, String> personal = baiduHeaders(refreshed, BAIDU_WEB_UA);
+                personal.put("Referer", base + "/disk/main");
+                personal.put("Content-Type", "application/x-www-form-urlencoded");
+                HttpRes create =
+                        httpRequest(
+                                "POST",
+                                base + "/api/create?" + query + "&a=commit",
+                                personal,
+                                "path=" + urlEncode(folder) + "&isdir=1&block_list=%5B%5D",
+                                null);
+                JSONObject created = parseJsonSafe(create.body);
+                checkBaiduAuthError(create.code, created);
+                if (create.code != 200) return null;
+                AppLog.i(
+                        "CloudPlayback",
+                        "Baidu create errno=" + (created == null ? -999 : created.optInt("errno")));
+                if (created == null
+                        || created.optInt("errno", -1) != 0
+                        || !folder.equals(created.optString("path"))
+                        || !guard.isCurrent()) return null;
+                store.putString(key, folder);
+                String transfer =
+                        base
+                                + "/share/transfer?"
+                                + query
+                                + "&shareid="
+                                + baiduShareId(item)
+                                + "&from="
+                                + item.optString("uk")
+                                + "&ondup=newcopy&async=0";
+                JSONObject result =
+                        parseJsonSafe(
+                                httpRequest(
+                                                "POST",
+                                                transfer,
+                                                headers,
+                                                "fsidlist="
+                                                        + urlEncode("[" + baiduFid(item) + "]")
+                                                        + "&path="
+                                                        + urlEncode(folder),
+                                                null)
+                                        .body);
+                if (result != null && result.optInt("errno", -1) == 0) {
+                    JSONObject extra = result.optJSONObject("extra");
+                    JSONArray entries = extra == null ? null : extra.optJSONArray("list");
+                    JSONObject row =
+                            entries != null && entries.length() == 1
+                                    ? entries.optJSONObject(0)
+                                    : null;
+                    if (row != null
+                            && baiduFid(item).equals(row.optString("from_fs_id"))
+                            && (folder + "/" + name).equals(row.optString("to"))) {
+                        createdFid = row.optString("to_fs_id");
+                    }
+                }
+                AppLog.i(
+                        "CloudPlayback",
+                        "Baidu save errno=" + (result == null ? -999 : result.optInt("errno")));
+            }
+            if (!guard.isCurrent()) return null;
+            FolderPage page = listBaidu(folder, 1);
+            if (page.hasMore || page.items.size() != 1 || !owner.equals(page.accountId))
+                return null;
+            CloudItem saved = page.items.get(0);
+            String owned = store.getString(key + "_file", "");
+            if (saved.directory
+                    || !name.equals(saved.name)
+                    || size != saved.sizeBytes
+                    || !saved.path.equals(folder + "/" + name)
+                    || saved.fid.isEmpty()
+                    || (!owned.isEmpty() && !owned.equals(saved.fid))
+                    || !guard.isCurrent()) return null;
+            store.putString(key + "_file", saved.fid);
+            AppLog.i("CloudPlayback", "Baidu saved file verified, bytes=" + size);
+            ResolvedMedia media = resolveBaidu(saved);
+            if (media != null
+                    && createdFid.matches("[1-9][0-9]{0,19}")
+                    && createdFid.equals(saved.fid)) {
+                media.newTransfer = new TransferReceipt(key, folder, saved, grant);
+            }
+            return media;
+        }
+    }
+
+    CloudMediaProxy.Lease openBaiduShare(
+            JSONObject item, String grant, CloudMediaProxy.AccessGuard guard) throws IOException {
+        String fid = baiduFid(item), share = baiduShareId(item), uk = item.optString("uk");
+        if (!validBaiduSelection(item) || !guard.isCurrent()) return null;
+        String url =
+                endpoints.baiduPanBase
+                        + "/share/streaming?uk="
+                        + uk
+                        + "&shareid="
+                        + share
+                        + "&fid="
+                        + fid
+                        + "&type=M3U8_AUTO_480&app_id=250528&clienttype=0&web=1";
+        Map<String, String> headers = baiduHeaders(baiduShareCookie(item, grant), BAIDU_WEB_UA);
+        String link = baiduShortLink(item);
+        if (!link.isEmpty()) headers.put("Referer", endpoints.baiduPanBase + "/s/" + link);
+        if (!link.isEmpty()) {
+            Map<String, String> cookies = NetdiskStore.parseCookieMap(grant);
+            try {
+                if (!baiduWebSession(cookies, guard).isEmpty()) {
+                    headers.put(
+                            "Cookie",
+                            baiduShareCookie(item, NetdiskAuthService.formatCookieMap(cookies)));
+                }
+            } catch (PersonalCloudException unavailable) {
+                // A shared stream can still be available without the disk web session.
+            }
+            if (!guard.isCurrent()) return null;
+        }
+        String fields = "sign,timestamp";
+        HttpRes config =
+                httpRequest(
+                        "GET",
+                        endpoints.baiduPanBase
+                                + "/share/tplconfig?fields="
+                                + fields
+                                + "&shareid="
+                                + share
+                                + "&uk="
+                                + uk
+                                + "&web=1&app_id=250528&clienttype=0&channel=chunlei",
+                        headers,
+                        null,
+                        null);
+        JSONObject metadata = parseJsonSafe(config.body);
+        JSONObject data = metadata == null ? null : metadata.optJSONObject("data");
+        AppLog.i(
+                "CloudPlayback",
+                "Baidu config HTTP "
+                        + config.code
+                        + " errno="
+                        + (metadata == null ? -999 : metadata.optInt("errno"))
+                        + " fields="
+                        + (data != null && data.has("sign") && data.has("timestamp")));
+        if (data != null
+                && metadata.optInt("errno") == 0
+                && data.optLong("timestamp") > 0
+                && !data.optString("sign").isEmpty()) {
+            url +=
+                    "&sign="
+                            + urlEncode(data.optString("sign"))
+                            + "&timestamp="
+                            + data.optLong("timestamp");
+        }
+        if (!guard.isCurrent()) return null;
+        HttpRes response = httpRequest("GET", url, headers, null, null);
+        JSONObject result = parseJsonSafe(response.body);
+        AppLog.i(
+                "CloudPlayback",
+                "Baidu shared stream HTTP "
+                        + response.code
+                        + " errno "
+                        + (result == null ? -999 : result.optInt("errno", -998)));
+        if (!guard.isCurrent()) return null;
+        if (response.code == 200 && response.body.trim().startsWith("#EXTM3U"))
+            return CloudMediaProxy.shared().createLease(url, headers, guard);
+        // A share can expose the original file even when no transcoded playlist exists.
+        if (data == null
+                || metadata.optInt("errno", -1) != 0
+                || data.optLong("timestamp") <= 0
+                || data.optString("sign").isEmpty()) return null;
+        String endpoint =
+                endpoints.baiduPanBase
+                        + "/api/sharedownload?channel=chunlei&web=1&app_id=250528"
+                        + "&clienttype=0&sign="
+                        + urlEncode(data.optString("sign"))
+                        + "&timestamp="
+                        + data.optLong("timestamp");
+        String body =
+                "encrypt=0&product=share&uk="
+                        + uk
+                        + "&primaryid="
+                        + share
+                        + "&fid_list="
+                        + urlEncode("[" + fid + "]");
+        String secret =
+                NetdiskStore.cookieValueIgnoreCase(
+                        NetdiskStore.parseCookieMap(headers.get("Cookie")), "BDCLND");
+        if (!secret.isEmpty()) {
+            try {
+                body +=
+                        "&extra="
+                                + urlEncode(
+                                        "{\"sekey\":"
+                                                + JSONObject.quote(
+                                                        java.net.URLDecoder.decode(secret, "UTF-8"))
+                                                + "}");
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        }
+        headers.put("Content-Type", "application/x-www-form-urlencoded");
+        HttpRes download = httpRequest("POST", endpoint, headers, body, null);
+        JSONObject source = parseJsonSafe(download.body);
+        AppLog.i(
+                "CloudPlayback",
+                "Baidu original HTTP "
+                        + download.code
+                        + " errno="
+                        + (source == null ? -999 : source.optInt("errno", -1)));
+        if (download.code != 200
+                || source == null
+                || source.optInt("errno", -1) != 0
+                || !guard.isCurrent()) return null;
+        JSONArray files = source.optJSONArray("list");
+        JSONObject video = files != null && files.length() == 1 ? files.optJSONObject(0) : null;
+        if (video == null || !fid.equals(video.optString("fs_id")) || video.optInt("isdir") != 0)
+            return null;
+        String address = video.optString("dlink");
+        try {
+            java.net.URI dest = new java.net.URI(address);
+            if (!"https".equals(dest.getScheme())
+                    || dest.getHost() == null
+                    || dest.getRawUserInfo() != null
+                    || dest.getPort() != -1
+                    || !("pan.baidu.com".equals(dest.getHost())
+                            || dest.getHost().endsWith(".baidupcs.com")
+                            || dest.getHost().endsWith(".pcs.baidu.com"))) return null;
+        } catch (java.net.URISyntaxException invalid) {
+            return null;
+        }
+        Map<String, String> media = baiduHeaders(headers.get("Cookie"), BAIDU_MEDIA_UA);
+        MediaProbeResult probe = probeMediaRangeWithStatus(address, media, 0, 256);
+        long expected = video.optLong("size", item.optLong("size"));
+        AppLog.i(
+                "CloudPlayback",
+                "Baidu original probe HTTP="
+                        + probe.httpCode
+                        + " bytes="
+                        + probe.resourceSize
+                        + " expected="
+                        + expected);
+        if (probe.httpCode != 206
+                || probe.bytes.length < 32
+                || !guard.isCurrent()
+                || (expected > 0 && expected != probe.resourceSize)
+                || (item.optLong("size") > 0 && item.optLong("size") != probe.resourceSize))
+            return null;
+        // Slow-start with bounded ranges so the player receives MP4 headers promptly.
+        return CloudMediaProxy.shared()
+                .createLease(address, media, guard, 192 * 1024, 4, 4 * 1024 * 1024L);
+    }
+
+    boolean verifyBaiduGrant(String grant) throws IOException {
+        return grant != null
+                && grant.equals(requireCredential(NetdiskStore.DRIVE_BAIDU))
+                && probeBaiduOwner(grant)
+                && grant.equals(requireCredential(NetdiskStore.DRIVE_BAIDU));
+    }
+
+    private boolean probeBaiduOwner(String cookie) throws IOException {
         String url =
                 endpoints.baiduPanBase
                         + "/rest/2.0/membership/user/info?method=query&clienttype=0&app_id=250528&web=1";
@@ -2655,8 +4026,10 @@ final class PersonalNetdiskLibrary {
             if (uk > 0L) {
                 NetdiskStore.recordVerifiedOwner(
                         store, NetdiskStore.DRIVE_BAIDU, "baidu:uk:" + uk, cookie);
+                return true;
             }
         }
+        return false;
     }
 
     private void checkBaiduAuthError(int httpCode, JSONObject json) throws PersonalCloudException {
@@ -2808,7 +4181,7 @@ final class PersonalNetdiskLibrary {
                     endpoints.baiduPanBase
                             + "/api/streaming?path="
                             + urlEncode(item.path)
-                            + "&app_id=250528&clienttype=0&type=M3U8_AUTO_1080&vip=2";
+                            + "&app_id=250528&clienttype=0&type=M3U8_AUTO_1080";
             variants.add(new PlayVariant("流畅转码", hlsUrl, mediaHeaders, false));
         }
 
@@ -2821,6 +4194,338 @@ final class PersonalNetdiskLibrary {
     // =========================================================================
     // 4. ALI (ALIPAN)
     // =========================================================================
+
+    private static final Object ALI_SAVE_LOCK = new Object();
+
+    void prepareAliShare() throws IOException {
+        AliSession session = requireAliSession(requireCredential("ali"));
+        if (session.userId.isEmpty()
+                || session.driveId.isEmpty()
+                || !("ali:uid:" + session.userId).equals(NetdiskStore.getAccountId(store, "ali")))
+            throw new IOException("请核对阿里云盘账号");
+    }
+
+    private String aliCopyKey(JSONObject choice) {
+        return "ali_shared_"
+                + NetdiskStore.sha256Hex(
+                        NetdiskStore.getAccountId(store, "ali")
+                                + "|"
+                                + choice.optString("share")
+                                + "|"
+                                + choice.optString("id")
+                                + "|"
+                                + choice.optLong("size"));
+    }
+
+    boolean hasAliDestination(JSONObject choice) {
+        return !store.getString(aliCopyKey(choice), "").isEmpty();
+    }
+
+    private boolean aliCurrent(AliSession session, CloudMediaProxy.AccessGuard guard) {
+        return guard.isCurrent()
+                && ("ali:uid:" + session.userId).equals(NetdiskStore.getAccountId(store, "ali"))
+                && session.sourceRefreshToken.equals(
+                        NetdiskStore.extractAliRefreshToken(
+                                NetdiskStore.getCredential(store, "ali")));
+    }
+
+    ResolvedMedia openAliDestination(
+            JSONObject choice,
+            String name,
+            long size,
+            String grant,
+            CloudMediaProxy.AccessGuard guard,
+            boolean allowSave)
+            throws Exception {
+        synchronized (ALI_SAVE_LOCK) {
+            if (!guard.isCurrent()
+                    || !grant.equals(requireCredential("ali"))
+                    || size <= 0
+                    || !name.equals(choice.optString("name"))
+                    || size != choice.optLong("size")
+                    || !isVideoFileName(name)
+                    || !"ali".equals(MobileShareReader.key(choice.optString("share")))) return null;
+            String key = aliCopyKey(choice);
+            String folder = store.getString(key, "");
+            boolean create = folder.isEmpty();
+            if (create && !allowSave) return null;
+            AliSession session = requireAliSession(grant);
+            if (!aliCurrent(session, guard) || !key.equals(aliCopyKey(choice))) return null;
+            String owned = store.getString(key + "_file", "");
+            if (create) {
+                MobileShareReader reader =
+                        shareReader(
+                                choice.getString("share"), "", () -> aliCurrent(session, guard));
+                MobileShareReader.Entry row = reader.verify(choice);
+                if (row == null || !aliCurrent(session, guard)) return null;
+                String unique =
+                        "MarcoMovie-" + java.util.UUID.randomUUID().toString().substring(0, 12);
+                JSONObject body =
+                        new JSONObject()
+                                .put("drive_id", session.driveId)
+                                .put("name", unique)
+                                .put("type", "folder")
+                                .put("parent_file_id", "root")
+                                .put("check_name_mode", "refuse");
+                HttpRes response =
+                        httpRequest(
+                                "POST",
+                                endpoints.aliPdsBase + "/adrive/v2/file/createWithFolders",
+                                aliHeaders(session),
+                                body.toString(),
+                                null);
+                JSONObject made = parseJsonOrThrow(response, "阿里云盘");
+                folder = made.optString("file_id");
+                if (response.code < 200
+                        || response.code >= 300
+                        || folder.isEmpty()
+                        || "root".equals(folder)
+                        || made.optBoolean("exist")
+                        || made.has("code")
+                        || !unique.equals(made.optString("name", unique))
+                        || !aliCurrent(session, guard)) return null;
+                FolderPage empty = listAli(folder, 1, "");
+                if (empty.hasMore || !empty.items.isEmpty() || !aliCurrent(session, guard))
+                    return null;
+                owned =
+                        reader.copyAli(
+                                row, "Bearer " + session.accessToken, session.driveId, folder);
+                store.putString(key, folder);
+                if (!owned.isEmpty()) store.putString(key + "_file", owned);
+            }
+            if (!aliCurrent(session, guard)) return null;
+            FolderPage page = listAli(folder, 1, "");
+            if (page.hasMore || page.items.size() != 1 || !aliCurrent(session, guard)) return null;
+            CloudItem saved = page.items.get(0);
+            if (saved.directory
+                    || saved.sizeBytes != size
+                    || !name.equals(saved.name)
+                    || (!owned.isEmpty() && !saved.fid.equals(owned))
+                    || saved.fid.equals(choice.optString("id"))) return null;
+            ResolvedMedia media = resolveAli(saved);
+            if (create && !owned.isEmpty() && aliCurrent(session, guard))
+                media.newTransfer =
+                        new TransferReceipt(key, folder, saved, requireCredential("ali"));
+            return media;
+        }
+    }
+
+    private boolean cleanupAliTransfer(TransferReceipt r, CloudMediaProxy.AccessGuard guard)
+            throws Exception {
+        synchronized (ALI_SAVE_LOCK) {
+            String grant = requireCredential("ali");
+            if (!r.key.startsWith("ali_shared_")
+                    || !r.credentialDigest.equals(NetdiskStore.sha256Hex(grant))
+                    || !r.owner.equals(NetdiskStore.getAccountId(store, "ali"))
+                    || !guard.isCurrent()) return false;
+            AliSession session = requireAliSession(grant);
+            if (!aliCurrent(session, guard) || !r.owner.equals("ali:uid:" + session.userId))
+                return false;
+            FolderPage page = listAli(r.folder, 1, "");
+            if (page.hasMore
+                    || page.items.size() != 1
+                    || !r.matches(page.items.get(0))
+                    || !r.folder.equals(store.getString(r.key, ""))
+                    || !r.fid.equals(store.getString(r.key + "_file", ""))
+                    || !aliCurrent(session, guard)) return false;
+            JSONObject body =
+                    new JSONObject().put("drive_id", session.driveId).put("file_id", r.fid);
+            HttpRes response =
+                    httpRequest(
+                            "POST",
+                            endpoints.aliApiBase + "/v2/recyclebin/trash",
+                            aliHeaders(session),
+                            body.toString(),
+                            null);
+            if (response.code < 200 || response.code >= 300 || !aliCurrent(session, guard))
+                return false;
+            FolderPage after = listAli(r.folder, 1, "");
+            if (after.hasMore || !after.items.isEmpty() || !aliCurrent(session, guard))
+                return false;
+            store.remove(r.key + "_file");
+            store.remove(r.key);
+            return true;
+        }
+    }
+
+    private static final Object MOBILE_COPY_LOCK = new Object();
+
+    private String mobileCopyKey(JSONObject file, String grant) {
+        return "mobile_copy_"
+                + NetdiskStore.sha256Hex(
+                        grant
+                                + "\n"
+                                + file.optString("share")
+                                + "\n"
+                                + file.optString("id")
+                                + "\n"
+                                + file.optLong("size")
+                                + "\n"
+                                + file.optString("name"));
+    }
+
+    boolean hasMobileDestination(JSONObject file, String grant) {
+        return !store.getString(mobileCopyKey(file, grant), "").isEmpty();
+    }
+
+    ResolvedMedia openMobileDestination(
+            JSONObject file,
+            String drive,
+            String name,
+            long size,
+            String grant,
+            CloudMediaProxy.AccessGuard current,
+            CloudMediaProxy.AccessGuard authorized,
+            boolean allowSave)
+            throws Exception {
+        synchronized (MOBILE_COPY_LOCK) {
+            String link = file.getString("share");
+            if (!current.isCurrent()
+                    || !drive.equals(MobileShareReader.key(link))
+                    || grant.isEmpty()
+                    || size <= 0
+                    || size != file.optLong("size")
+                    || !name.equals(file.optString("name"))
+                    || !isVideoFileName(name)) return null;
+            String key = mobileCopyKey(file, grant);
+            MobileShareReader reader = shareReader(link, grant, current);
+            MobileShareCopy api = new MobileShareCopy(reader);
+            String prior = store.getString(key, "");
+            MobileShareCopy.Saved saved;
+            if (prior.isEmpty()) {
+                if (!allowSave) return null;
+                saved = api.copy(file);
+                store.putString(key, saved.folder + ":" + saved.id);
+            } else {
+                String[] ids = prior.split(":", 2);
+                if (ids.length != 2) return null;
+                saved = api.existing(ids[0], ids[1], name, size);
+                if (saved == null) {
+                    store.remove(key);
+                    return null;
+                }
+            }
+            if (!current.isCurrent()) return null;
+            CloudMediaProxy.Lease lease =
+                    verifiedShareLease(api.address(saved), reader.ref, size, authorized);
+            if (lease == null) return null;
+            String owner = NetdiskStore.sha256Hex(grant);
+            ResolvedMedia media =
+                    new ResolvedMedia(
+                            drive,
+                            owner,
+                            name,
+                            CloudMediaProxy.shared().leaseUrl(lease),
+                            Collections.emptyMap(),
+                            Collections.emptyList(),
+                            lease);
+            if (prior.isEmpty() && saved.confirmed) {
+                CloudItem item =
+                        new CloudItem(drive, saved.id, name, "", "", owner, false, size, "");
+                media.newTransfer =
+                        new TransferReceipt(key, saved.folder, item, grant, link, saved);
+            }
+            return media;
+        }
+    }
+
+    boolean cleanupMobileTransfer(
+            TransferReceipt r, String grant, CloudMediaProxy.AccessGuard guard) throws Exception {
+        synchronized (MOBILE_COPY_LOCK) {
+            if (r == null
+                    || r.copy == null
+                    || !r.copy.confirmed
+                    || !guard.isCurrent()
+                    || grant.isEmpty()
+                    || !r.drive.equals(MobileShareReader.key(r.share))
+                    || !r.credentialDigest.equals(NetdiskStore.sha256Hex(grant))
+                    || !(r.folder + ":" + r.fid).equals(store.getString(r.key, ""))) return false;
+            if (!new MobileShareCopy(shareReader(r.share, grant, guard)).trash(r.copy))
+                return false;
+            store.remove(r.key);
+            return true;
+        }
+    }
+
+    static String sharePayload(JSONObject body, Map<String, String> headers) throws Exception {
+        if (body == null) return null;
+        if (!"application/x-www-form-urlencoded".equals(headers.get("Content-Type")))
+            return body.toString();
+        StringBuilder form = new StringBuilder();
+        java.util.Iterator<String> keys = body.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (form.length() > 0) form.append('&');
+            form.append(urlEncode(key)).append('=').append(urlEncode(body.optString(key)));
+        }
+        return form.toString();
+    }
+
+    MobileShareReader shareReader(String link, String credential, CloudMediaProxy.AccessGuard guard)
+            throws Exception {
+        return shareReader(link, credential, guard, 0);
+    }
+
+    MobileShareReader shareReader(
+            String link, String credential, CloudMediaProxy.AccessGuard guard, long deadlineNanos)
+            throws Exception {
+        return new MobileShareReader(
+                link,
+                credential,
+                (url, body, headers) -> {
+                    if (!guard.isCurrent()) throw new IOException("授权状态已变化");
+                    if (url.startsWith(MobileShareReader.ALI_ORIGIN + "/"))
+                        url =
+                                endpoints.aliShareBase
+                                        + url.substring(MobileShareReader.ALI_ORIGIN.length());
+                    long remainingMs =
+                            deadlineNanos == 0
+                                    ? 20000
+                                    : (deadlineNanos - System.nanoTime()) / 1000000L;
+                    if (remainingMs <= 0) throw new IOException("分享读取超时");
+                    int timeout = (int) Math.min(remainingMs, deadlineNanos == 0 ? 20000 : 3500);
+                    HttpRes response =
+                            httpRequest(
+                                    body == null ? "GET" : "POST",
+                                    url,
+                                    headers,
+                                    sharePayload(body, headers),
+                                    null,
+                                    timeout);
+                    if (response.code < 200 || response.code >= 300 || !guard.isCurrent())
+                        throw new IOException("网盘未提供此分享");
+                    return parseJsonSafe(response.body);
+                });
+    }
+
+    CloudMediaProxy.Lease openManagedShare(
+            MobileShareReader reader,
+            MobileShareReader.Entry entry,
+            CloudMediaProxy.AccessGuard guard)
+            throws Exception {
+        if (!guard.isCurrent()) return null;
+        AliSession session =
+                "ali".equals(reader.drive) ? requireAliSession(requireCredential("ali")) : null;
+        String url =
+                reader.direct(
+                        entry,
+                        session == null ? "" : "Bearer " + session.accessToken,
+                        session == null ? "" : session.driveId);
+        return verifiedShareLease(url, reader.ref, entry.size, guard);
+    }
+
+    private CloudMediaProxy.Lease verifiedShareLease(
+            String url, String ref, long size, CloudMediaProxy.AccessGuard guard) throws Exception {
+        if (url.isEmpty() || !guard.isCurrent()) return null;
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Referer", ref);
+        MediaProbeResult probe = probeMediaRangeWithStatus(url, headers, 0, 256);
+        if (probe.httpCode != 206
+                || probe.resourceSize != size
+                || probe.bytes.length < 32
+                || !guard.isCurrent()) return null;
+        return CloudMediaProxy.shared().createLease(url, headers, guard);
+    }
 
     private synchronized AliSession requireAliSession(String storedCred) throws IOException {
         String rt = NetdiskStore.extractAliRefreshToken(storedCred);
@@ -2960,6 +4665,7 @@ final class PersonalNetdiskLibrary {
                         "阿里云盘目录读取失败：" + json.optString("message", "HTTP " + res.code),
                         false);
             }
+            if (json.optJSONArray("items") == null) throw new IOException("无法核对阿里云盘目录");
             lastJson = json;
             activeMarker = json.optString("next_marker", "").trim();
             if (step + 1 < stepCount && activeMarker.isEmpty()) {
@@ -3175,7 +4881,10 @@ final class PersonalNetdiskLibrary {
         final int code;
         final String body;
 
-        HttpRes(int code, String body) {
+        final String location;
+
+        HttpRes(int code, String body, String location) {
+            this.location = location;
             this.code = code;
             this.body = body;
         }
@@ -3188,12 +4897,23 @@ final class PersonalNetdiskLibrary {
             String jsonBody,
             Map<String, String> cookieJar)
             throws IOException {
+        return httpRequest(method, urlStr, headers, jsonBody, cookieJar, 20000);
+    }
+
+    private static HttpRes httpRequest(
+            String method,
+            String urlStr,
+            Map<String, String> headers,
+            String jsonBody,
+            Map<String, String> cookieJar,
+            int timeout)
+            throws IOException {
         HttpURLConnection conn = ProxyAddress.openHttpConnection(new URL(urlStr));
         try {
             conn.setRequestMethod(method);
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(20_000);
+            conn.setConnectTimeout(Math.min(15000, timeout));
+            conn.setReadTimeout(timeout);
             if (headers != null) {
                 for (Map.Entry<String, String> e : headers.entrySet()) {
                     if (e.getKey() != null && e.getValue() != null) {
@@ -3213,7 +4933,8 @@ final class PersonalNetdiskLibrary {
             NetdiskAuthService.collectSetCookies(conn, cookieJar);
             InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String body = stream != null ? readUtf8(stream, 4 * 1024 * 1024) : "";
-            return new HttpRes(code, body);
+            return new HttpRes(
+                    code, body, code >= 300 && code < 400 ? conn.getHeaderField("Location") : null);
         } finally {
             conn.disconnect();
         }
@@ -3768,7 +5489,8 @@ final class PersonalNetdiskLibrary {
         } else {
             cookies =
                     new LinkedHashMap<>(
-                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+                            NetdiskStore.parseCookieMap(
+                                    requireCredential(NetdiskStore.DRIVE_QUARK)));
         }
         String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, true);
         String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
@@ -3811,9 +5533,10 @@ final class PersonalNetdiskLibrary {
                         .replaceFirst("^https?://", "")
                         .replaceAll("/+$", "");
         String authInfo = preData.optString("auth_info", "").trim();
-        String callbackJson = preData.optJSONObject("callback") != null
-                ? preData.optJSONObject("callback").toString()
-                : "";
+        String callbackJson =
+                preData.optJSONObject("callback") != null
+                        ? preData.optJSONObject("callback").toString()
+                        : "";
         if (taskId.isEmpty() || objKey.isEmpty() || bucket.isEmpty() || uploadUrlHost.isEmpty()) {
             throw new IOException(label + "预上传参数不完整");
         }
@@ -3907,11 +5630,19 @@ final class PersonalNetdiskLibrary {
                                 android.util.Base64.NO_WRAP);
         String completeDate = formatRfc1123GmtNow();
         StringBuilder compMeta = new StringBuilder();
-        compMeta.append("POST\n").append(xmlMd5B64).append("\napplication/xml\n").append(completeDate);
+        compMeta.append("POST\n")
+                .append(xmlMd5B64)
+                .append("\napplication/xml\n")
+                .append(completeDate);
         if (!cbB64.isEmpty()) compMeta.append("\nx-oss-callback:").append(cbB64);
         compMeta.append("\nx-oss-date:").append(completeDate);
         compMeta.append("\nx-oss-user-agent:").append(ossUa);
-        compMeta.append("\n/").append(bucket).append("/").append(objKey).append("?uploadId=").append(uploadId);
+        compMeta.append("\n/")
+                .append(bucket)
+                .append("/")
+                .append(objKey)
+                .append("?uploadId=")
+                .append(uploadId);
 
         JSONObject auth2Body = new JSONObject();
         try {
@@ -3940,7 +5671,14 @@ final class PersonalNetdiskLibrary {
         compHdrs.put("x-oss-date", completeDate);
         compHdrs.put("x-oss-user-agent", ossUa);
         postBinaryBytes(
-                "https://" + bucket + "." + uploadUrlHost + "/" + objKey + "?uploadId=" + urlEncode(uploadId),
+                "https://"
+                        + bucket
+                        + "."
+                        + uploadUrlHost
+                        + "/"
+                        + objKey
+                        + "?uploadId="
+                        + urlEncode(uploadId),
                 compHdrs,
                 xmlBytes);
 
@@ -3971,7 +5709,8 @@ final class PersonalNetdiskLibrary {
         } else {
             cookies =
                     new LinkedHashMap<>(
-                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+                            NetdiskStore.parseCookieMap(
+                                    requireCredential(NetdiskStore.DRIVE_QUARK)));
         }
         String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, false);
         if (folderFid.isEmpty()) return Collections.emptyList();
@@ -4178,9 +5917,7 @@ final class PersonalNetdiskLibrary {
         String s = iso.trim();
         if (s.isEmpty()) return 0L;
         String[] patterns = {
-            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            "yyyy-MM-dd HH:mm:ss"
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd HH:mm:ss"
         };
         for (String p : patterns) {
             try {

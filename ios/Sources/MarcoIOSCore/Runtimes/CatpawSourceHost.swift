@@ -87,7 +87,7 @@ private final class CatpawTransitionRegistrationBox: @unchecked Sendable {
 public enum ChecksumSource {
     public static let maxBundleBytes: Int = 16 * 1024 * 1024
     public static let maxStandaloneScriptBytes: Int = 6 * 1024 * 1024
-    public static let companionConfigProbeTimeoutSeconds: TimeInterval = 3.5
+    public static let companionConfigProbeTimeoutSeconds: TimeInterval = 6.0
     public static let md5MismatchErrorMessage = "脚本 MD5 校验不一致，请稍后重试"
 
     public enum EntryKind: Equatable, Sendable {
@@ -442,8 +442,8 @@ public actor CatpawSourceHost {
 
     private static func makeLoopbackSession() -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 30
-        cfg.timeoutIntervalForResource = 60
+        cfg.timeoutIntervalForRequest = 70
+        cfg.timeoutIntervalForResource = 120
         cfg.httpShouldSetCookies = false
         return URLSession(configuration: cfg)
     }
@@ -911,18 +911,60 @@ public actor CatpawSourceHost {
         return candidate
     }
 
-    /// Returns `true` when `code` is a packaged CatPawJS or `CatVodSpiderios` server bundle (`index.cjs` / `index.js`).
+    /// Returns `true` when `code` is a packaged CatPawJS or `CatVodSpiderios` server bundle (`index.cjs` / `index.js`),
+    /// including obfuscated server bundles that export `start` / `stop` via bracketed or plain CommonJS exports.
     public static func isBundle(_ code: String) -> Bool {
         if code.contains("catServerFactory") || code.contains("catDartServerPort") {
             return true
         }
-        return code.contains("CatVodSpider")
+        if code.contains("CatVodSpider")
             && (code.contains("/full-config")
                 || code.contains("/config")
                 || code.contains("start")
                 || code.contains("stop")
                 || code.contains("exports")
                 || code.contains("module.exports"))
+        {
+            return true
+        }
+        let hasServerStartFn = code.contains("async function start(")
+            || code.contains("function start(")
+        let hasServerStopFn = code.contains("async function stop(")
+            || code.contains("function stop(")
+        let hasCjsExport = code.contains("module.exports")
+            || code.contains("module['expor'+'ts']")
+            || code.contains("module[\"expor\"+\"ts\"]")
+            || code.contains("module['exports']")
+            || code.contains("module[\"exports\"]")
+            || code.contains("exports.start")
+            || code.contains("Object.assign(exports")
+            || code.contains("Object.assign(module.exports")
+        let exportsStartAndStop = hasCjsExport
+            && (code.contains("'start':start")
+                || code.contains("\"start\":start")
+                || code.contains("start:start")
+                || code.contains("start: start")
+                || code.contains("{start,stop}")
+                || code.contains("{ start, stop }")
+                || code.contains("exports.start"))
+            && (code.contains("'stop':stop")
+                || code.contains("\"stop\":stop")
+                || code.contains("stop:stop")
+                || code.contains("stop: stop")
+                || code.contains("{start,stop}")
+                || code.contains("{ start, stop }")
+                || code.contains("exports.stop"))
+        if hasServerStartFn && hasServerStopFn && exportsStartAndStop {
+            return true
+        }
+        if hasCjsExport
+            && code.contains("SITES")
+            && code.contains("HANDLERS")
+            && exportsStartAndStop
+        {
+            return true
+        }
+        return false
     }
 
     /// Validates whether `value` is a canonical 64-character lowercase SHA-256 hex digest.
@@ -1349,7 +1391,7 @@ public actor CatpawSourceHost {
 
         // 1. `catpaw://<64-hex>/<path>[?<query>]`
         if lower.hasPrefix("catpaw://") {
-            guard let comps = URLComponents(string: trimmed),
+            guard let comps = URLComponents(string: CmsParser.normalizeUrl(trimmed)),
                   let host = comps.host?.lowercased(),
                   isValidBundleHash(host)
             else {
@@ -1368,7 +1410,7 @@ public actor CatpawSourceHost {
 
         // 2. Stale loopback `http://127.0.0.1:<port>/<64-hex-secret>/<64-hex-hash>/<tail>` (or `localhost`)
         if lower.hasPrefix("http://127.0.0.1:") || lower.hasPrefix("http://localhost:") {
-            guard let comps = URLComponents(string: trimmed) else { return nil }
+            guard let comps = URLComponents(string: CmsParser.normalizeUrl(trimmed)) else { return nil }
             let encodedPath = comps.percentEncodedPath
             let segments = encodedPath.split(separator: "/", omittingEmptySubsequences: true)
             if segments.count >= 3 {
@@ -1502,7 +1544,7 @@ public actor CatpawSourceHost {
             let lower = trimmed.lowercased()
 
             if lower.hasPrefix("catpaw://") {
-                guard let comps = URLComponents(string: trimmed),
+                guard let comps = URLComponents(string: CmsParser.normalizeUrl(trimmed)),
                       let host = comps.host?.lowercased(),
                       host == lowerHash
                 else {
@@ -1520,7 +1562,7 @@ public actor CatpawSourceHost {
             }
 
             if lower.hasPrefix("http://127.0.0.1:") || lower.hasPrefix("http://localhost:") {
-                guard let comps = URLComponents(string: trimmed) else { return nil }
+                guard let comps = URLComponents(string: CmsParser.normalizeUrl(trimmed)) else { return nil }
                 let encodedPath = comps.percentEncodedPath
                 let segs = encodedPath.split(separator: "/", omittingEmptySubsequences: true)
                 let apiTail: String
@@ -1902,7 +1944,7 @@ public actor CatpawSourceHost {
         companionConfigCode: String? = nil,
         storage: IOSStorageManager? = nil,
         fetcher: BundleSourceFetcher? = nil,
-        installTimeoutSeconds: TimeInterval = 30.0
+        installTimeoutSeconds: TimeInterval = 65.0
     ) async throws -> String {
         guard Self.isBundle(code) else {
             throw MarcoError.invalidFormat("脚本不是有效的 CatPawJS 服务包")
@@ -1916,7 +1958,7 @@ public actor CatpawSourceHost {
         // Step 2: Stage untouched raw bundle bytes at `<sha256>/index.cjs`
         let hash = try stageCatpawBundle(code: code)
 
-        // Step 3: Stage explicit companion config or concurrently probe sibling `index.config.js` (3.5s soft timeout)
+        // Step 3: Stage explicit companion config or concurrently probe sibling `index.config.js` (6.0s soft timeout)
         if let explicitCfg = companionConfigCode {
             stageCompanionConfigIfValid(code: explicitCfg, bundleHash: hash)
         } else if let srcUrl = sourceUrl,
@@ -1943,14 +1985,35 @@ public actor CatpawSourceHost {
             }
         }
 
-        // Step 4: Query `GET /<hash>/t4` and normalize transient loopback URLs to durable `catpaw://<hash>`
-        let rawT4 = try await callEndpoint(
-            path: "/\(hash)/t4",
-            body: [:],
-            storage: nil,
-            timeoutSeconds: effectiveInstallTimeout,
-            startupTimeoutSeconds: effectiveStartupTimeout
-        )
+        // Step 4: Query `GET /<hash>/t4` and normalize transient loopback URLs to durable `catpaw://<hash>`.
+        // Remote-bootstrapping shells (e.g. `catpaw-shell` loaders downloading a 6-10MB real bundle on first start)
+        // may cache the real bundle to disk right near the startup timeout; retry once on `bundle_timeout` so the
+        // second attempt boots directly from the warm on-disk cache.
+        let rawT4: String
+        do {
+            rawT4 = try await callEndpoint(
+                path: "/\(hash)/t4",
+                body: [:],
+                storage: nil,
+                timeoutSeconds: effectiveInstallTimeout,
+                startupTimeoutSeconds: effectiveStartupTimeout
+            )
+        } catch let err as MarcoError {
+            if case .scriptExecutionFailed(let msg) = err,
+               msg.contains("HTTP 503"),
+               (msg.contains("启动超时") || msg.contains("bundle_timeout"))
+            {
+                rawT4 = try await callEndpoint(
+                    path: "/\(hash)/t4",
+                    body: [:],
+                    storage: nil,
+                    timeoutSeconds: effectiveInstallTimeout,
+                    startupTimeoutSeconds: effectiveStartupTimeout
+                )
+            } else {
+                throw err
+            }
+        }
         return try Self.normalizeT4Config(rawT4, bundleHash: hash)
     }
 
@@ -2620,6 +2683,12 @@ public actor CatpawSourceHost {
         timeoutSeconds: TimeInterval = 25.0,
         startupTimeoutSeconds: TimeInterval = 12.0
     ) async throws -> String {
+        guard MarcoModuleManager.shared.isCoreEngineEnabled(MarcoModuleManager.coreJsEngineId) else {
+            throw MarcoError.unsupported("已在「模块管理」中停用 JavaScript 脚本引擎，请开启后再使用 CatPaw 源")
+        }
+        if MarcoModuleManager.shared.prefersStrictQuickJsSandbox {
+            throw MarcoError.unsupported("模块管理当前处于「纯轻量沙盒模式」，如需使用 CatPaw Node 源请切换为「双栈自动加速」")
+        }
         let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
         let isPrivateRequest: Bool = {
             if let isPrivate, isPrivate { return true }
@@ -2693,7 +2762,7 @@ public actor CatpawSourceHost {
             let siteSpider = (siteDict["spider"] as? String) ?? ""
 
             if siteApi.lowercased().hasPrefix("catpaw://"),
-               let comps = URLComponents(string: siteApi),
+               let comps = URLComponents(string: CmsParser.normalizeUrl(siteApi)),
                let host = comps.host, !host.isEmpty
             {
                 siteAliasHost = host
@@ -2851,9 +2920,46 @@ public actor CatpawSourceHost {
         }
 
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw MarcoError.scriptExecutionFailed("CatPaw 接口返回 HTTP \(http.statusCode)")
+            throw MarcoError.scriptExecutionFailed(
+                Self.formatHttpStatusError(statusCode: http.statusCode, responseBody: data)
+            )
         }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    public static func formatHttpStatusError(statusCode: Int, responseBody: Data) -> String {
+        let base = "CatPaw 接口返回 HTTP \(statusCode)"
+        guard !responseBody.isEmpty,
+              let obj = (try? JSONSerialization.jsonObject(with: responseBody)) as? [String: Any]
+        else {
+            return base
+        }
+        let reason = (obj["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch reason {
+        case "bundle_timeout":
+            return "\(base)（服务启动超时，远程依赖包可能下载较慢，请稍后重试）"
+        case "bundle_start_failed":
+            return "\(base)（服务包初始化失败，请检查配置或网络连通性）"
+        case "bundle_exited":
+            return "\(base)（服务运行进程意外退出）"
+        case "runtime_limit", "runtime_queue_timeout":
+            return "\(base)（运行时并发已满，请稍后重试）"
+        default:
+            break
+        }
+        if let rawMsg = (obj["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawMsg.isEmpty
+        {
+            let cleanMsg = rawMsg
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanMsg.isEmpty {
+                let capped = cleanMsg.count > 120 ? String(cleanMsg.prefix(120)) + "…" : cleanMsg
+                return "\(base)（\(capped)）"
+            }
+        }
+        return base
     }
 
     private func probeHealth(base: URL) async -> Bool {

@@ -393,6 +393,7 @@ class DefaultWindowsWindowPlatformAdapter
 
 /// Restores, centers, and persists the Windows desktop window position & size.
 class WindowsWindowBoundsController {
+  static bool pictureInPicture = false;
   static WindowsWindowBoundsController? _shared;
 
   static WindowsWindowBoundsController? get shared => _shared;
@@ -502,7 +503,7 @@ class WindowsWindowBoundsController {
   void scheduleCapture({
     Duration debounce = const Duration(milliseconds: 300),
   }) {
-    if (_disposed || _restoring) return;
+    if (_disposed || _restoring || pictureInPicture) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(debounce, () {
       if (!_disposed) {
@@ -516,7 +517,7 @@ class WindowsWindowBoundsController {
   /// Ignores minimized and player-fullscreen states so transient states never
   /// overwrite the user's normal desktop window bounds.
   Future<void> captureAndPersist({bool immediate = false}) async {
-    if (_disposed || _restoring) return;
+    if (_disposed || _restoring || pictureInPicture) return;
     _debounceTimer?.cancel();
     _debounceTimer = null;
     try {
@@ -532,6 +533,7 @@ class WindowsWindowBoundsController {
         }
       } else {
         final rect = await adapter.getBounds();
+        if (pictureInPicture) return;
         if (rect != null) {
           final candidate = WindowsWindowBounds(
             left: rect.left,

@@ -2836,8 +2836,7 @@ public final class AiBetaLabChecks {
                 MobileSettingsIndex.search("dock", false, false);
         List<MobileSettingsIndex.Entry> tabletDockHits =
                 MobileSettingsIndex.search("dock", false, true);
-        List<MobileSettingsIndex.Entry> glassHits =
-                MobileSettingsIndex.search("毛玻璃", false, true);
+        List<MobileSettingsIndex.Entry> glassHits = MobileSettingsIndex.search("毛玻璃", false, true);
         check(
                 phoneDockHits.isEmpty() && tabletDockHits.isEmpty() && glassHits.isEmpty(),
                 "P2-2: Settings search omits retired legacy Dock and frosted-glass entries");

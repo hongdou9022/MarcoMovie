@@ -485,7 +485,18 @@ def _run_test_pass(
         cmd.append(f"-only-testing:{only_testing}")
 
     rc, log_text = _run_streaming(cmd, env=pass_env, log_path=log_path)
-    return rc, _parse_xcodebuild_test_summary(log_text)
+    summary = _parse_xcodebuild_test_summary(log_text)
+    if os.environ.get("GITHUB_ACTIONS") and (rc or summary["total_failed"]):
+        # Surface XCTest locations without uploading any user data from assertion values.
+        pattern = r"IOSSimulatorVerificationTests\.swift:(\d+)(?::\d+)?: error: [^\n]*?\b(test\w+)"
+        locations = dict.fromkeys(re.findall(pattern, log_text))
+        for line, test in list(locations)[:8]:
+            print(
+                f"::error file=ios/Tests/MarcoMovieIOSSimulatorTests/IOSSimulatorVerificationTests.swift,"
+                f"line={line}::{prefix} {test} failed",
+                flush=True,
+            )
+    return rc, summary
 
 
 def main() -> int:

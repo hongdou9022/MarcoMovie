@@ -235,7 +235,7 @@ final class MobileFilterSheet {
                     pill.setGravity(Gravity.CENTER);
                     pill.setPadding(a.dp(13), a.dp(6.5f), a.dp(13), a.dp(6.5f));
                     styleCapsule(a, p, pill, active);
-                    MobileMotion.bindPress(pill, 0.94f);
+                    MobileMotion.bindTactilePress(pill, 0.94f);
                     pill.setOnClickListener(
                             v -> {
                                 if (!toggleSelection(selections, def.dimension, choiceVal)) return;
@@ -299,7 +299,7 @@ final class MobileFilterSheet {
             pill.setTextColor(p.accentOnFill);
             pill.setTypeface(null, Typeface.BOLD);
         } else {
-            pill.setBackground(MobileTheme.subtleBg(a, 999));
+            pill.setBackground(MobileTheme.tonalPillBg(a, false, 999f));
             pill.setTextColor(p.textPrimary);
             pill.setTypeface(null, Typeface.NORMAL);
         }

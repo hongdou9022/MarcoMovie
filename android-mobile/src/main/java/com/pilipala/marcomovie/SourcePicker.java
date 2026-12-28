@@ -1954,9 +1954,7 @@ final class SourcePicker {
                                                             a, specs, false);
                                             final Cms.Config ready =
                                                     retainDepotsAfterMerge(
-                                                            merged.config,
-                                                            merged.origin,
-                                                            previous);
+                                                            merged.config, merged.origin, previous);
                                             a.ui.post(
                                                     () -> {
                                                         if (a.isFinishing()
@@ -2054,7 +2052,11 @@ final class SourcePicker {
 
     private static boolean removeDepotsInPlace(
             MainActivity a, Cms.Config config, java.util.List<org.json.JSONObject> targets) {
-        if (a == null || a.prefs == null || config == null || targets == null || targets.isEmpty()) {
+        if (a == null
+                || a.prefs == null
+                || config == null
+                || targets == null
+                || targets.isEmpty()) {
             return false;
         }
         String key = depotProfileKey(config, a.configOrigin);
@@ -2138,8 +2140,7 @@ final class SourcePicker {
                         }
                     }
                     config.depots =
-                            filterRemovedDepots(
-                                    rebuilt, savedDepots.optJSONArray("removedDepots"));
+                            filterRemovedDepots(rebuilt, savedDepots.optJSONArray("removedDepots"));
                     a.toast(idx == 0 ? "已恢复全部已删子仓" : "已恢复子仓");
                     if (onRestored != null) onRestored.run();
                 });
@@ -2842,9 +2843,7 @@ final class SourcePicker {
                         if (s == null) continue;
                         if (!qLower.isEmpty()) {
                             String n =
-                                    s.name == null
-                                            ? ""
-                                            : s.name.toLowerCase(java.util.Locale.ROOT);
+                                    s.name == null ? "" : s.name.toLowerCase(java.util.Locale.ROOT);
                             String g = siteGroup(s).toLowerCase(java.util.Locale.ROOT);
                             if (!n.contains(qLower) && !g.contains(qLower)) continue;
                         }
@@ -2969,14 +2968,24 @@ final class SourcePicker {
                         restoreBtn.setBackground(MobileTheme.pillBg(a, true, 999));
                         MobileMotion.bindPress(restoreBtn, 0.95f);
                         restoreBtn.setOnClickListener(
-                                v ->
-                                        showMobileRestoreRemovedSheet(
-                                                a, a.config, rebuildAll[0]));
+                                v -> showMobileRestoreRemovedSheet(a, a.config, rebuildAll[0]));
                         LinearLayout.LayoutParams rlp =
                                 new LinearLayout.LayoutParams(0, a.dp(38), 1f);
                         rlp.rightMargin = a.dp(6);
                         footer.addView(restoreBtn, rlp);
                     }
+
+                    TextView moduleBtn = a.text("模块管理", 12f, p.textPrimary);
+                    moduleBtn.setTag("source-mobile-module-manager");
+                    moduleBtn.setTypeface(null, Typeface.BOLD);
+                    moduleBtn.setGravity(Gravity.CENTER);
+                    moduleBtn.setBackground(MobileTheme.subtleBg(a, 999));
+                    MobileMotion.bindPress(moduleBtn, 0.95f);
+                    moduleBtn.setOnClickListener(
+                            v -> MobileModuleManagerSheet.show(a, rebuildAll[0]));
+                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, a.dp(38), 1f);
+                    mlp.rightMargin = a.dp(6);
+                    footer.addView(moduleBtn, mlp);
 
                     TextView depotBtn = a.text("多仓 / 订阅", 12f, p.accentOnFill);
                     depotBtn.setTypeface(null, Typeface.BOLD);
@@ -2994,13 +3003,7 @@ final class SourcePicker {
 
         handleRef[0] =
                 MobileBottomSheet.showHandle(
-                        a,
-                        "片源与线路管理",
-                        "点选切换 · 点右侧 … 可删除/编辑单条线路，或使用批量删除",
-                        null,
-                        null,
-                        content,
-                        true);
+                        a, "片源与线路管理", "点选切换 · 点右侧 … 可删除/编辑单条线路，或使用批量删除", null, null, content, true);
     }
 
     /** Clean Mobile Bottom Sheet for batch move group, batch delete, and restoring deleted routes. */
@@ -3091,7 +3094,11 @@ final class SourcePicker {
                             !visibleSites.isEmpty() && visChecked >= visibleSites.size();
                     TextView selSummary =
                             a.text(
-                                    "已选 " + selectedIds.size() + " 条（当前列表 " + visibleSites.size() + " 条）",
+                                    "已选 "
+                                            + selectedIds.size()
+                                            + " 条（当前列表 "
+                                            + visibleSites.size()
+                                            + " 条）",
                                     12f,
                                     p.textSecondary);
                     selSummary.setTypeface(null, Typeface.BOLD);
@@ -3519,7 +3526,8 @@ final class SourcePicker {
                                         if (allChecked) chosenDepotIds.clear();
                                         else {
                                             for (int k = 0; k < curDepots.length(); k++) {
-                                                String id = depotIdentity(curDepots.optJSONObject(k));
+                                                String id =
+                                                        depotIdentity(curDepots.optJSONObject(k));
                                                 if (!id.isEmpty()) chosenDepotIds.add(id);
                                             }
                                         }
@@ -3550,8 +3558,7 @@ final class SourcePicker {
                             final String dUrl = dep.optString("url", "").trim();
                             final String dName = dep.optString("name", "子仓库 " + (i + 1)).trim();
                             final String dId = depotIdentity(dep);
-                            final boolean isCur =
-                                    !dUrl.isEmpty() && dUrl.equals(activeDepotUrl);
+                            final boolean isCur = !dUrl.isEmpty() && dUrl.equals(activeDepotUrl);
                             final boolean checked = chosenDepotIds.contains(dId);
                             Runnable onDeleteDepot =
                                     (!multiMode[0] && curDepots.length() > 1)
@@ -3582,16 +3589,14 @@ final class SourcePicker {
                                                                     String nextUrl =
                                                                             nextDep == null
                                                                                     ? ""
-                                                                                    : nextDep
-                                                                                            .optString(
+                                                                                    : nextDep.optString(
                                                                                                     "url",
                                                                                                     "")
                                                                                             .trim();
                                                                     String nextName =
                                                                             nextDep == null
                                                                                     ? "下一子仓"
-                                                                                    : nextDep
-                                                                                            .optString(
+                                                                                    : nextDep.optString(
                                                                                                     "name",
                                                                                                     "下一子仓")
                                                                                             .trim();
@@ -3603,8 +3608,7 @@ final class SourcePicker {
                                                                                         + nextName
                                                                                         + "」…");
                                                                         switchMobileWarehouse(
-                                                                                a,
-                                                                                previous,
+                                                                                a, previous,
                                                                                 nextUrl);
                                                                     }
                                                                     return;
@@ -3922,8 +3926,7 @@ final class SourcePicker {
                                                         String nextUrl =
                                                                 nextDep == null
                                                                         ? ""
-                                                                        : nextDep
-                                                                                .optString(
+                                                                        : nextDep.optString(
                                                                                         "url", "")
                                                                                 .trim();
                                                         if (handleRef[0] != null)
@@ -4236,8 +4239,11 @@ final class SourcePicker {
                         a,
                         "多仓与订阅管理",
                         "点选切换 · 支持删除/恢复多仓子仓与管理源内线路 · 批量合并与删除",
-                        null,
-                        null,
+                        "↻ 刷新订阅",
+                        () -> {
+                            if (handleRef[0] != null) handleRef[0].dismiss();
+                            SourceController.runDailyAutoUpdateIfNeeded(a, true);
+                        },
                         content,
                         true);
 
@@ -4276,7 +4282,7 @@ final class SourcePicker {
                 });
     }
 
-    private static void showRenameSubscriptionSheet(
+    static void showRenameSubscriptionSheet(
             final MainActivity a,
             final ConfigLibrary library,
             final ConfigLibrary.Entry entry,
@@ -4572,7 +4578,7 @@ final class SourcePicker {
         return clean.length() > 24 ? clean.substring(0, 24) + "…" : clean;
     }
 
-    private static void switchMobileWarehouse(
+    static void switchMobileWarehouse(
             final MainActivity a, final Cms.Config previous, final String url) {
         final long importSeq = SourceController.beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;

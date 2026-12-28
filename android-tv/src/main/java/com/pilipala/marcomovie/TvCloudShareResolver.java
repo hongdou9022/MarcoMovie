@@ -49,23 +49,110 @@ final class TvCloudShareResolver {
 
     private static final String QUARK_DRIVE_BASE = "https://drive-pc.quark.cn";
     private static final String QUARK_REFERER = "https://pan.quark.cn/";
-    private static final String QUARK_UA =
+    static final String QUARK_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 "
                     + "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
 
     private static final String UC_API_BASE = "https://pc-api.uc.cn";
     private static final String UC_ORIGIN = "https://drive.uc.cn";
-    private static final String UC_UA =
+    static final String UC_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     + "(KHTML, like Gecko) uc-cloud-drive/2.5.20 Chrome/100.0.4896.160 Safari/537.36";
+
+    static final String BAIDU_UA = "netdisk;P2SP;3.0.10.22";
+
+    static String defaultMediaUaForUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        try {
+            URI uri = URI.create(url.trim());
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            if (host.equals("quark.cn") || host.endsWith(".quark.cn")) return QUARK_UA;
+            if (host.equals("uc.cn")
+                    || host.endsWith(".uc.cn")
+                    || host.equals("ucweb.com")
+                    || host.endsWith(".ucweb.com")) {
+                return UC_UA;
+            }
+            if (host.equals("baidupcs.com")
+                    || host.endsWith(".baidupcs.com")
+                    || host.equals("pcs.baidu.com")
+                    || host.endsWith(".pcs.baidu.com")
+                    || host.equals("pan.baidu.com")) {
+                return BAIDU_UA;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    static boolean isCookieDomainAllowed(String host, String cookieDomainSuffix) {
+        if (host == null || cookieDomainSuffix == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        String suffix = cookieDomainSuffix.trim().toLowerCase(Locale.ROOT);
+        if (h.isEmpty() || suffix.isEmpty()) return false;
+        String base = suffix.startsWith(".") ? suffix.substring(1) : suffix;
+        if (base.isEmpty()) return false;
+        if (h.equals(base) || h.endsWith("." + base)) return true;
+        if ("baidu.com".equals(base) || "baidupcs.com".equals(base)) {
+            return h.equals("baidu.com")
+                    || h.endsWith(".baidu.com")
+                    || h.equals("baidupcs.com")
+                    || h.endsWith(".baidupcs.com");
+        }
+        if ("115.com".equals(base)
+                || "115cdn.net".equals(base)
+                || "115cdn.com".equals(base)
+                || "anxia.com".equals(base)) {
+            return h.equals("115.com")
+                    || h.endsWith(".115.com")
+                    || h.equals("115cdn.net")
+                    || h.endsWith(".115cdn.net")
+                    || h.equals("115cdn.com")
+                    || h.endsWith(".115cdn.com")
+                    || h.equals("anxia.com")
+                    || h.endsWith(".anxia.com");
+        }
+        if ("uc.cn".equals(base) || "ucweb.com".equals(base)) {
+            return h.equals("uc.cn")
+                    || h.endsWith(".uc.cn")
+                    || h.equals("ucweb.com")
+                    || h.endsWith(".ucweb.com");
+        }
+        return false;
+    }
+
+    static boolean shouldInvalidateCachedUrlForStatus(int code) {
+        return code == 401 || code == 403 || code == 404 || code == 410 || code == 412;
+    }
+
+    static void mergeSetCookieHeaders(HttpURLConnection conn, Map<String, String> cookieJar) {
+        if (conn == null || cookieJar == null) return;
+        Map<String, List<String>> respHeaders = conn.getHeaderFields();
+        if (respHeaders == null) return;
+        for (Map.Entry<String, List<String>> entry : respHeaders.entrySet()) {
+            if (!"Set-Cookie".equalsIgnoreCase(entry.getKey()) || entry.getValue() == null) {
+                continue;
+            }
+            for (String sc : entry.getValue()) {
+                if (sc == null || sc.isEmpty()) continue;
+                String firstPart = sc.split(";", 2)[0].trim();
+                int eq = firstPart.indexOf('=');
+                if (eq > 0) {
+                    String k = firstPart.substring(0, eq).trim();
+                    String v = firstPart.substring(eq + 1).trim();
+                    if (!k.isEmpty() && !v.isEmpty()) cookieJar.put(k, v);
+                }
+            }
+        }
+    }
 
     private static final String TEMP_FOLDER_NAME = "marco_temp";
     private static final long LEASE_TTL_MS = 6L * 3600L * 1000L;
     private static final long RESOLVED_URL_TTL_MS = 3L * 60L * 1000L;
     private static final int MAX_LEASES = 48;
-    static final int PARALLEL_LANES = 6;
-    static final int PARALLEL_SLICE_BYTES = 512 * 1024;
+    static final int PARALLEL_LANES = 10;
+    static final int PARALLEL_SLICE_BYTES = 1024 * 1024;
     static volatile long parallelMinFileBytes = 16L * 1024L * 1024L;
     static volatile long parallelMinSpanBytes = 2L * 1024L * 1024L;
 
@@ -83,11 +170,11 @@ final class TvCloudShareResolver {
     private static ThreadPoolExecutor createPrefetchPool() {
         ThreadPoolExecutor pool =
                 new ThreadPoolExecutor(
-                        12,
-                        12,
+                        20,
+                        20,
                         30L,
                         TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<>(64),
+                        new LinkedBlockingQueue<>(128),
                         r -> {
                             Thread t = new Thread(r, "tv-cloud-range");
                             t.setDaemon(true);
@@ -99,6 +186,23 @@ final class TvCloudShareResolver {
 
     interface AccessGuard {
         boolean isCurrent();
+    }
+
+    static final class RefreshedLease {
+        final String upstreamUrl;
+        final Map<String, String> headers;
+
+        RefreshedLease(String upstreamUrl, Map<String, String> headers) {
+            this.upstreamUrl = upstreamUrl == null ? "" : upstreamUrl.trim();
+            this.headers =
+                    headers == null
+                            ? Collections.<String, String>emptyMap()
+                            : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
+        }
+    }
+
+    interface LeaseRefresher {
+        RefreshedLease refresh() throws IOException;
     }
 
     static final class CloudAuthExpiredException extends IOException {
@@ -120,20 +224,34 @@ final class TvCloudShareResolver {
     }
 
     static final class StreamLease {
+        private static final long REFRESH_COOLDOWN_MS = 1500L;
         final String id = UUID.randomUUID().toString().replace("-", "");
-        final String upstreamUrl;
-        final Map<String, String> headers;
+        volatile String upstreamUrl;
+        volatile Map<String, String> headers;
         final String cookieDomainSuffix;
         final AccessGuard guard;
+        final LeaseRefresher refresher;
         final long expiresAtMs;
+        final Object refreshLock = new Object();
         volatile String resolvedUrl;
         volatile long resolvedAtMs;
+        volatile long lastRefreshedAtMs;
+        volatile boolean serialModeAfter412;
 
         StreamLease(
                 String upstreamUrl,
                 Map<String, String> headers,
                 String cookieDomainSuffix,
                 AccessGuard guard) {
+            this(upstreamUrl, headers, cookieDomainSuffix, guard, null);
+        }
+
+        StreamLease(
+                String upstreamUrl,
+                Map<String, String> headers,
+                String cookieDomainSuffix,
+                AccessGuard guard,
+                LeaseRefresher refresher) {
             this.upstreamUrl = upstreamUrl;
             this.headers =
                     headers == null
@@ -142,6 +260,7 @@ final class TvCloudShareResolver {
             this.cookieDomainSuffix =
                     cookieDomainSuffix == null ? "" : cookieDomainSuffix.toLowerCase(Locale.ROOT);
             this.guard = guard;
+            this.refresher = refresher;
             this.expiresAtMs = System.currentTimeMillis() + LEASE_TTL_MS;
         }
 
@@ -165,6 +284,59 @@ final class TvCloudShareResolver {
         void invalidateResolvedUrl() {
             resolvedUrl = null;
             resolvedAtMs = 0L;
+        }
+
+        void mergeResponseCookies(HttpURLConnection conn, String host) {
+            if (conn == null || !isCookieDomainAllowed(host, cookieDomainSuffix)) return;
+            Map<String, String> existing = headers;
+            String curCookie = "";
+            String cookieKey = "Cookie";
+            for (Map.Entry<String, String> e : existing.entrySet()) {
+                if ("cookie".equalsIgnoreCase(e.getKey())) {
+                    cookieKey = e.getKey();
+                    curCookie = e.getValue() == null ? "" : e.getValue();
+                    break;
+                }
+            }
+            Map<String, String> jar = new LinkedHashMap<>(parseCookieMap(curCookie));
+            int beforeHash = jar.hashCode();
+            mergeSetCookieHeaders(conn, jar);
+            if (jar.hashCode() != beforeHash && !jar.isEmpty()) {
+                Map<String, String> updated = new LinkedHashMap<>(existing);
+                updated.put(cookieKey, formatCookieMap(jar));
+                headers = Collections.unmodifiableMap(updated);
+            }
+        }
+
+        boolean refreshLeaseIfPossible(boolean causedBy412) {
+            if (causedBy412) serialModeAfter412 = true;
+            if (refresher == null) return false;
+            long callerTime = System.currentTimeMillis();
+            synchronized (refreshLock) {
+                if (lastRefreshedAtMs > 0L
+                        && callerTime - lastRefreshedAtMs < REFRESH_COOLDOWN_MS) {
+                    // Another concurrent lane just refreshed this lease; reuse the new URL/cookies.
+                    return true;
+                }
+                if (guard != null && !guard.isCurrent()) return false;
+                try {
+                    RefreshedLease fresh = refresher.refresh();
+                    if (fresh != null && !fresh.upstreamUrl.isEmpty()) {
+                        this.upstreamUrl = fresh.upstreamUrl;
+                        if (fresh.headers != null && !fresh.headers.isEmpty()) {
+                            this.headers = fresh.headers;
+                        }
+                        this.resolvedUrl = null;
+                        this.resolvedAtMs = 0L;
+                        this.serialModeAfter412 = false;
+                        this.lastRefreshedAtMs = System.currentTimeMillis();
+                        return true;
+                    }
+                } catch (Throwable err) {
+                    AppLog.w("CloudPlayback", "Lease refresh after HTTP error failed", err);
+                }
+                return false;
+            }
         }
     }
 
@@ -284,31 +456,92 @@ final class TvCloudShareResolver {
         }
     }
 
+    static final int LOCAL_PROXY_PROBE_CONNECT_TIMEOUT_MS = 1500;
+    static final int LOCAL_PROXY_PROBE_READ_TIMEOUT_MS = 6500;
+    static final int LOCAL_PROXY_PROBE_DEADLINE_MS = 6500;
+
+    private static final okhttp3.OkHttpClient LOCAL_PROXY_PROBE_CLIENT =
+            new okhttp3.OkHttpClient.Builder()
+                    .proxy(java.net.Proxy.NO_PROXY)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .retryOnConnectionFailure(false)
+                    .build();
+
     static boolean deliversLocalProxyBytes(String url, Map<String, String> headers) {
         if (url == null || url.trim().isEmpty()) return false;
-        HttpURLConnection conn = null;
+        int totalBudgetMs = RequestScope.boundedTimeoutMs(LOCAL_PROXY_PROBE_DEADLINE_MS, 1200);
+        if (totalBudgetMs <= 0) return false;
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalBudgetMs);
         try {
-            conn = ProxyAddress.openHttpConnection(new URL(url));
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(3000);
-            if (headers != null) {
-                for (Map.Entry<String, String> e : headers.entrySet()) {
-                    if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
-                        conn.setRequestProperty(e.getKey(), e.getValue());
+            String current = url.trim();
+            for (int hop = 0; hop < 3; hop++) {
+                RequestScope.checkCurrent();
+                long remMs = TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime());
+                if (remMs <= 100L) return false;
+                long connTimeout =
+                        Math.max(100L, Math.min(LOCAL_PROXY_PROBE_CONNECT_TIMEOUT_MS, remMs));
+                long readTimeout =
+                        Math.max(100L, Math.min(LOCAL_PROXY_PROBE_READ_TIMEOUT_MS, remMs));
+                okhttp3.OkHttpClient hopClient =
+                        LOCAL_PROXY_PROBE_CLIENT
+                                .newBuilder()
+                                .connectTimeout(connTimeout, TimeUnit.MILLISECONDS)
+                                .readTimeout(readTimeout, TimeUnit.MILLISECONDS)
+                                .callTimeout(remMs, TimeUnit.MILLISECONDS)
+                                .build();
+                okhttp3.Request.Builder req = new okhttp3.Request.Builder().url(current);
+                if (headers != null) {
+                    for (Map.Entry<String, String> e : headers.entrySet()) {
+                        if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                            try {
+                                req.header(e.getKey(), e.getValue());
+                            } catch (IllegalArgumentException ignored) {
+                            }
+                        }
                     }
                 }
+                req.header("Range", "bytes=0-15");
+                okhttp3.Call call = hopClient.newCall(req.build());
+                Runnable cancelHook = call::cancel;
+                RequestScope.onCancel(cancelHook);
+                try (okhttp3.Response resp = call.execute()) {
+                    int status = resp.code();
+                    if (status == 301
+                            || status == 302
+                            || status == 303
+                            || status == 307
+                            || status == 308) {
+                        String loc = resp.header("Location");
+                        if (loc == null || loc.trim().isEmpty()) return false;
+                        URL resolved = new URL(new URL(current), loc.trim());
+                        String scheme = resolved.getProtocol();
+                        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                            return false;
+                        }
+                        String host = resolved.getHost();
+                        boolean isLoopback =
+                                ProxyAddress.isLoopbackHost(host) || "::1".equals(host);
+                        if (!isLoopback) {
+                            // Local proxy is alive and issued a valid upstream HTTP(S) redirect.
+                            return true;
+                        }
+                        current = resolved.toString();
+                        continue;
+                    }
+                    if (status != 200 && status != 206) return false;
+                    okhttp3.ResponseBody body = resp.body();
+                    if (body == null) return false;
+                    try (InputStream input = body.byteStream()) {
+                        return input.read() >= 0;
+                    }
+                } finally {
+                    RequestScope.offCancel(cancelHook);
+                }
             }
-            conn.setRequestProperty("Range", "bytes=0-15");
-            int status = conn.getResponseCode();
-            if (status != 200 && status != 206) return false;
-            try (InputStream input = conn.getInputStream()) {
-                return input.read() >= 0;
-            }
-        } catch (IOException unavailable) {
             return false;
-        } finally {
-            if (conn != null) conn.disconnect();
+        } catch (IOException | IllegalArgumentException unavailable) {
+            return false;
         }
     }
 
@@ -549,16 +782,29 @@ final class TvCloudShareResolver {
             return null;
         }
         final Context app = context.getApplicationContext();
-        final String granted = grantedCookie.trim();
+        final String initialGranted = grantedCookie.trim();
+        final java.util.concurrent.atomic.AtomicReference<String> expectedQuark =
+                new java.util.concurrent.atomic.AtomicReference<>(initialGranted);
         final AccessGuard guard =
-                () ->
-                        granted.equals(
-                                NetdiskCookieSync.approvedCredentials(app, config, site)
-                                        .get("quark"));
+                () -> {
+                    String cur =
+                            NetdiskCookieSync.approvedCredentials(app, config, site).get("quark");
+                    return cur != null
+                            && (cur.equals(expectedQuark.get()) || cur.equals(initialGranted));
+                };
         if (!guard.isCurrent()) return null;
 
-        Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(granted));
+        String activeCookie = refreshedQuarkCookie(app, initialGranted);
+        if (activeCookie.isEmpty()) activeCookie = initialGranted;
+        if (!activeCookie.equals(initialGranted)) {
+            expectedQuark.set(activeCookie);
+        }
+        Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(activeCookie));
         String tempDirFid = ensureQuarkTempFolder(cookies, guard);
+        if (tempDirFid.isEmpty() && !activeCookie.equals(initialGranted) && guard.isCurrent()) {
+            cookies = new LinkedHashMap<>(parseCookieMap(initialGranted));
+            tempDirFid = ensureQuarkTempFolder(cookies, guard);
+        }
         if (tempDirFid.isEmpty() || !guard.isCurrent()) return null;
         trimQuarkTempFolderBestEffort(tempDirFid, cookies, guard);
 
@@ -652,7 +898,59 @@ final class TvCloudShareResolver {
                     String address = normalizeHttpsUrl(row.optString("download_url", ""));
                     if (address != null) {
                         Map<String, String> mediaHeaders = buildQuarkMediaHeaders(address, cookies);
-                        originalProxyUrl = registerLease(address, mediaHeaders, ".quark.cn", guard);
+                        final String savedFid = ownedFid;
+                        final String dlEndpoint = dlUrl;
+                        LeaseRefresher origRefresher =
+                                () -> {
+                                    if (!guard.isCurrent()) return null;
+                                    String latest =
+                                            NetdiskCookieSync.approvedCredentials(app, config, site)
+                                                    .get("quark");
+                                    if (latest == null || latest.isEmpty()) {
+                                        latest = expectedQuark.get();
+                                    }
+                                    String rotated = refreshedQuarkCookie(app, latest);
+                                    if (!rotated.isEmpty()) {
+                                        expectedQuark.set(rotated);
+                                        latest = rotated;
+                                    }
+                                    Map<String, String> freshJar =
+                                            new LinkedHashMap<>(parseCookieMap(latest));
+                                    try {
+                                        String reqPayload =
+                                                new JSONObject()
+                                                        .put("fids", new JSONArray().put(savedFid))
+                                                        .toString();
+                                        HttpRes r =
+                                                httpRequest(
+                                                        "POST",
+                                                        dlEndpoint,
+                                                        quarkCookieHeaders(freshJar, true),
+                                                        reqPayload,
+                                                        freshJar);
+                                        JSONObject rj = parseJsonSafe(r.body);
+                                        JSONArray rRows =
+                                                rj != null ? rj.optJSONArray("data") : null;
+                                        JSONObject rRow =
+                                                rRows != null && rRows.length() > 0
+                                                        ? rRows.optJSONObject(0)
+                                                        : null;
+                                        String freshUrl =
+                                                rRow != null
+                                                        ? normalizeHttpsUrl(
+                                                                rRow.optString("download_url", ""))
+                                                        : null;
+                                        if (freshUrl == null) return null;
+                                        return new RefreshedLease(
+                                                freshUrl,
+                                                buildQuarkMediaHeaders(freshUrl, freshJar));
+                                    } catch (JSONException je) {
+                                        throw new IOException(je);
+                                    }
+                                };
+                        originalProxyUrl =
+                                registerLease(
+                                        address, mediaHeaders, ".quark.cn", guard, origRefresher);
                     }
                 }
             }
@@ -698,8 +996,74 @@ final class TvCloudShareResolver {
                     if (u == null) continue;
                     if (topTranscodedVariant == null) topTranscodedVariant = v;
                     String label = formatQuarkResLabel(v.optString("resolution", ""));
+                    final String targetRes = v.optString("resolution", "");
+                    final String savedFid = ownedFid;
+                    final String playEndpoint = playApi;
                     Map<String, String> playHeaders = buildQuarkMediaHeaders(u, cookies);
-                    String proxyUrl = registerLease(u, playHeaders, ".quark.cn", guard);
+                    LeaseRefresher transcodeRefresher =
+                            () -> {
+                                if (!guard.isCurrent()) return null;
+                                String latest =
+                                        NetdiskCookieSync.approvedCredentials(app, config, site)
+                                                .get("quark");
+                                if (latest == null || latest.isEmpty()) {
+                                    latest = expectedQuark.get();
+                                }
+                                String rotated = refreshedQuarkCookie(app, latest);
+                                if (!rotated.isEmpty()) {
+                                    expectedQuark.set(rotated);
+                                    latest = rotated;
+                                }
+                                Map<String, String> freshJar =
+                                        new LinkedHashMap<>(parseCookieMap(latest));
+                                try {
+                                    String reqPayload =
+                                            new JSONObject()
+                                                    .put("fid", savedFid)
+                                                    .put(
+                                                            "resolutions",
+                                                            "4k,2k,super,high,normal,low")
+                                                    .put("supports", "fmp4")
+                                                    .toString();
+                                    HttpRes pr =
+                                            httpRequest(
+                                                    "POST",
+                                                    playEndpoint,
+                                                    quarkCookieHeaders(freshJar, true),
+                                                    reqPayload,
+                                                    freshJar);
+                                    JSONObject pj = parseJsonSafe(pr.body);
+                                    JSONObject pd = pj != null ? pj.optJSONObject("data") : null;
+                                    JSONArray vl =
+                                            pd != null ? pd.optJSONArray("video_list") : null;
+                                    if (vl == null) return null;
+                                    String freshUrl = null;
+                                    for (int i = 0; i < vl.length(); i++) {
+                                        JSONObject cand = vl.optJSONObject(i);
+                                        if (cand == null) continue;
+                                        JSONObject cvi = cand.optJSONObject("video_info");
+                                        String cu =
+                                                normalizeHttpsUrl(
+                                                        cvi != null
+                                                                ? cvi.optString("url", "")
+                                                                : "");
+                                        if (cu == null) continue;
+                                        if (targetRes.equalsIgnoreCase(
+                                                cand.optString("resolution", ""))) {
+                                            freshUrl = cu;
+                                            break;
+                                        }
+                                        if (freshUrl == null) freshUrl = cu;
+                                    }
+                                    if (freshUrl == null) return null;
+                                    return new RefreshedLease(
+                                            freshUrl, buildQuarkMediaHeaders(freshUrl, freshJar));
+                                } catch (JSONException je) {
+                                    throw new IOException(je);
+                                }
+                            };
+                    String proxyUrl =
+                            registerLease(u, playHeaders, ".quark.cn", guard, transcodeRefresher);
                     transcodedPairs.add(label);
                     transcodedPairs.add(proxyUrl);
                 }
@@ -749,6 +1113,68 @@ final class TvCloudShareResolver {
                 "CloudPlayback",
                 "TV Quark share resolved directly (" + (qualityPairs.size() / 2) + " variants)");
         return result.toString();
+    }
+
+    /**
+     * Refreshes a Quark cookie header via official {@code drive-pc.quark.cn/1/clouddrive/config}
+     * (and {@code /member} fallback) so rotated short-lived {@code __puus} tokens never trigger
+     * HTTP 412 on subsequent playback sessions. Falls back to {@code grantedCookie} on transient
+     * network failures while propagating explicit auth expiry (HTTP 401 / code 31001..31003).
+     */
+    static String refreshedQuarkCookie(Context context, String grantedCookie) throws IOException {
+        if (grantedCookie == null || grantedCookie.trim().isEmpty()) return "";
+        String trimmed = grantedCookie.trim();
+        Map<String, String> parsed = parseCookieMap(trimmed);
+        boolean hasPus = !cookieValueIgnoreCase(parsed, "__pus").isEmpty();
+        boolean hadPuus = !cookieValueIgnoreCase(parsed, "__puus").isEmpty();
+        if (!hasPus) return trimmed;
+        Map<String, String> cookies = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : parsed.entrySet()) {
+            if ("__puus".equalsIgnoreCase(e.getKey())) continue;
+            cookies.put(e.getKey(), e.getValue());
+        }
+        try {
+            String url = QUARK_DRIVE_BASE + "/1/clouddrive/config?pr=ucpro&fr=pc";
+            HttpRes res =
+                    httpRequest("GET", url, quarkCookieHeaders(cookies, false), null, cookies);
+            checkQuarkAuthFailure(res);
+            if (cookieValueIgnoreCase(cookies, "__puus").isEmpty()) {
+                String memberUrl =
+                        QUARK_DRIVE_BASE
+                                + "/1/clouddrive/member?pr=ucpro&fr=pc&uc_param_str=&fetch_subscribe=true&_ch=home&fetch_identity=true";
+                HttpRes mRes =
+                        httpRequest(
+                                "GET",
+                                memberUrl,
+                                quarkCookieHeaders(cookies, false),
+                                null,
+                                cookies);
+                checkQuarkAuthFailure(mRes);
+            }
+        } catch (CloudAuthExpiredException authExpired) {
+            throw authExpired;
+        } catch (IOException transientErr) {
+            return trimmed;
+        }
+        if (cookieValueIgnoreCase(cookies, "__puus").isEmpty()) {
+            return hadPuus ? trimmed : formatCookieMap(cookies);
+        }
+        String refreshed = formatCookieMap(cookies);
+        if (context != null && !refreshed.isEmpty() && !refreshed.equals(trimmed)) {
+            NetdiskCookieSync.rotateExistingCredentialInPlace(context, "quark", trimmed, refreshed);
+        }
+        return refreshed;
+    }
+
+    static void rotateVaultQuarkCookieBestEffort(Context context) {
+        if (context == null) return;
+        try {
+            String quark = NetdiskCookieSync.readVaultMap(context).get("quark");
+            if (quark != null && !quark.isEmpty()) {
+                refreshedQuarkCookie(context, quark);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Refreshes a UC cookie header via official {@code pc-api.uc.cn/1/clouddrive/config}. */
@@ -812,15 +1238,20 @@ final class TvCloudShareResolver {
         final Context app = context.getApplicationContext();
         final String granted = grantedCookie.trim();
         final String grantedTv = grantedUcTvToken == null ? "" : grantedUcTvToken.trim();
+        final java.util.concurrent.atomic.AtomicReference<String> expectedUc =
+                new java.util.concurrent.atomic.AtomicReference<>(granted);
         final AccessGuard guard =
-                () ->
-                        granted.equals(
-                                NetdiskCookieSync.approvedCredentials(app, config, site).get("uc"));
+                () -> {
+                    String cur = NetdiskCookieSync.approvedCredentials(app, config, site).get("uc");
+                    return cur != null && (cur.equals(expectedUc.get()) || cur.equals(granted));
+                };
         final AccessGuard tvGuard =
                 () -> {
                     Map<String, String> approvedNow =
                             NetdiskCookieSync.approvedCredentials(app, config, site);
-                    return granted.equals(approvedNow.get("uc"))
+                    String curUc = approvedNow.get("uc");
+                    return curUc != null
+                            && (curUc.equals(expectedUc.get()) || curUc.equals(granted))
                             && grantedTv.equals(approvedNow.get("uc_tv"));
                 };
         if (!guard.isCurrent()) return null;
@@ -883,6 +1314,12 @@ final class TvCloudShareResolver {
 
         String freshCookie = refreshedUcCookie(granted);
         if (freshCookie.isEmpty() || !guard.isCurrent()) return null;
+        if (!freshCookie.equals(granted)) {
+            if (NetdiskCookieSync.rotateExistingCredentialInPlace(
+                    app, "uc", granted, freshCookie)) {
+                expectedUc.set(freshCookie);
+            }
+        }
         Map<String, String> cookies = new LinkedHashMap<>(parseCookieMap(freshCookie));
 
         // 0. UC Dual-Mode TV OpenAPI acceleration (save with PC Cookie① + stream via UC TV Token②)
@@ -969,12 +1406,9 @@ final class TvCloudShareResolver {
         String cached = lease.cachedResolvedUrl();
         if (cached != null) {
             try {
-                OpenedConn direct = openSingleUrl(lease, cached, rangeHeader, activeSet);
+                OpenedConn direct = openSingleUrl(lease, cached, rangeHeader, activeSet, null);
                 if (direct != null) {
-                    if (direct.code == 401
-                            || direct.code == 403
-                            || direct.code == 404
-                            || direct.code == 410) {
+                    if (shouldInvalidateCachedUrlForStatus(direct.code)) {
                         lease.invalidateResolvedUrl();
                         closeQuietlyDisconnect(direct.conn, activeSet);
                     } else if (direct.code >= 300 && direct.code < 400) {
@@ -988,22 +1422,54 @@ final class TvCloudShareResolver {
                 lease.invalidateResolvedUrl();
             }
         }
-        String current = lease.upstreamUrl;
-        for (int hop = 0; hop < 6; hop++) {
-            OpenedConn step = openSingleUrl(lease, current, rangeHeader, activeSet);
-            if (step == null) return null;
-            int code = step.code;
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = step.conn.getHeaderField("Location");
-                closeQuietlyDisconnect(step.conn, activeSet);
-                if (loc == null || loc.trim().isEmpty()) return null;
-                current = new URL(new URL(current), loc.trim()).toString();
+        boolean refreshedOnce = false;
+        boolean retriedWithDefaultUa = false;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String current = lease.upstreamUrl;
+            OpenedConn terminal = null;
+            for (int hop = 0; hop < 6; hop++) {
+                OpenedConn step = openSingleUrl(lease, current, rangeHeader, activeSet, null);
+                if (step == null) return null;
+                int code = step.code;
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = step.conn.getHeaderField("Location");
+                    closeQuietlyDisconnect(step.conn, activeSet);
+                    if (loc == null || loc.trim().isEmpty()) return null;
+                    current = new URL(new URL(current), loc.trim()).toString();
+                    continue;
+                }
+                if (code >= 200 && code < 300) {
+                    lease.cacheResolvedUrl(current);
+                    return step;
+                }
+                terminal = step;
+                break;
+            }
+            if (terminal == null) return null;
+            int code = terminal.code;
+            if ((code == 412 || code == 403 || code == 401)
+                    && !refreshedOnce
+                    && lease.refreshLeaseIfPossible(code == 412)) {
+                refreshedOnce = true;
+                closeQuietlyDisconnect(terminal.conn, activeSet);
                 continue;
             }
-            if (code >= 200 && code < 300) {
-                lease.cacheResolvedUrl(current);
+            if (code == 412 && !retriedWithDefaultUa) {
+                String fallbackUa = defaultMediaUaForUrl(terminal.finalUrl);
+                if (!fallbackUa.isEmpty()) {
+                    retriedWithDefaultUa = true;
+                    lease.serialModeAfter412 = true;
+                    closeQuietlyDisconnect(terminal.conn, activeSet);
+                    OpenedConn retried =
+                            openSingleUrl(
+                                    lease, terminal.finalUrl, rangeHeader, activeSet, fallbackUa);
+                    if (retried != null && retried.code >= 200 && retried.code < 300) {
+                        lease.cacheResolvedUrl(terminal.finalUrl);
+                    }
+                    return retried;
+                }
             }
-            return step;
+            return terminal;
         }
         return null;
     }
@@ -1012,7 +1478,8 @@ final class TvCloudShareResolver {
             StreamLease lease,
             String targetUrl,
             String rangeHeader,
-            Set<HttpURLConnection> activeSet)
+            Set<HttpURLConnection> activeSet,
+            String overrideUa)
             throws IOException {
         URL url = new URL(targetUrl);
         HttpURLConnection conn = ProxyAddress.openHttpConnection(url);
@@ -1021,11 +1488,28 @@ final class TvCloudShareResolver {
         conn.setReadTimeout(25_000);
         conn.setRequestMethod("GET");
         String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT);
-        boolean allowCookie =
-                !lease.cookieDomainSuffix.isEmpty() && host.endsWith(lease.cookieDomainSuffix);
-        for (Map.Entry<String, String> h : lease.headers.entrySet()) {
+        boolean allowCookie = isCookieDomainAllowed(host, lease.cookieDomainSuffix);
+        boolean hasUa = false;
+        Map<String, String> hdrs = lease.headers;
+        for (Map.Entry<String, String> h : hdrs.entrySet()) {
             if ("cookie".equalsIgnoreCase(h.getKey()) && !allowCookie) continue;
+            if ("user-agent".equalsIgnoreCase(h.getKey())) {
+                hasUa = true;
+                if (overrideUa != null && !overrideUa.isEmpty()) {
+                    conn.setRequestProperty(h.getKey(), overrideUa);
+                    continue;
+                }
+            }
             conn.setRequestProperty(h.getKey(), h.getValue());
+        }
+        if (!hasUa) {
+            String fallbackUa =
+                    overrideUa != null && !overrideUa.isEmpty()
+                            ? overrideUa
+                            : defaultMediaUaForUrl(targetUrl);
+            if (!fallbackUa.isEmpty()) {
+                conn.setRequestProperty("User-Agent", fallbackUa);
+            }
         }
         conn.setRequestProperty("Accept-Encoding", "identity");
         if (rangeHeader != null && !rangeHeader.trim().isEmpty()) {
@@ -1038,6 +1522,7 @@ final class TvCloudShareResolver {
         }
         try {
             int code = conn.getResponseCode();
+            lease.mergeResponseCookies(conn, host);
             return new OpenedConn(conn, code, targetUrl);
         } catch (IOException err) {
             closeQuietlyDisconnect(conn, activeSet);
@@ -1178,7 +1663,9 @@ final class TvCloudShareResolver {
                     return new Object[] {responseCode, mime, bounded, respHeaders};
                 }
                 int lanes =
-                        (total >= parallelMinFileBytes && clientLen >= parallelMinSpanBytes)
+                        (!lease.serialModeAfter412
+                                        && total >= parallelMinFileBytes
+                                        && clientLen >= parallelMinSpanBytes)
                                 ? PARALLEL_LANES
                                 : 1;
                 InputStream parallel =
@@ -1362,6 +1849,9 @@ final class TvCloudShareResolver {
                     if (opened == null) throw new IOException("Cloud range open failed");
                     int code = opened.code;
                     if (code != 206 && !(code == 200 && reqFrom == 0)) {
+                        if (code == 412 || code == 403 || code == 401) {
+                            lease.refreshLeaseIfPossible(code == 412);
+                        }
                         throw new IOException("Cloud range HTTP " + code);
                     }
                     long[] cr =
@@ -1625,6 +2115,15 @@ final class TvCloudShareResolver {
             Map<String, String> mediaHeaders,
             String cookieDomainSuffix,
             AccessGuard guard) {
+        return registerLease(upstreamUrl, mediaHeaders, cookieDomainSuffix, guard, null);
+    }
+
+    static String registerLease(
+            String upstreamUrl,
+            Map<String, String> mediaHeaders,
+            String cookieDomainSuffix,
+            AccessGuard guard,
+            LeaseRefresher refresher) {
         if (LEASES.size() >= MAX_LEASES) {
             long now = System.currentTimeMillis();
             Iterator<Map.Entry<String, StreamLease>> it = LEASES.entrySet().iterator();
@@ -1637,7 +2136,8 @@ final class TvCloudShareResolver {
             }
             if (LEASES.size() >= MAX_LEASES) LEASES.clear();
         }
-        StreamLease lease = new StreamLease(upstreamUrl, mediaHeaders, cookieDomainSuffix, guard);
+        StreamLease lease =
+                new StreamLease(upstreamUrl, mediaHeaders, cookieDomainSuffix, guard, refresher);
         LEASES.put(lease.id, lease);
         return LocalProxy.rewrite(
                 "http://127.0.0.1:9978/proxy?do=" + ACTION + "&lease=" + lease.id);
@@ -1789,8 +2289,7 @@ final class TvCloudShareResolver {
         return false;
     }
 
-    private static void checkQuarkShareInvalid(HttpRes response)
-            throws CloudShareInvalidException {
+    private static void checkQuarkShareInvalid(HttpRes response) throws CloudShareInvalidException {
         if (response == null) return;
         JSONObject json = parseJsonSafe(response.body);
         int status = json != null ? json.optInt("status", 200) : 200;

@@ -151,7 +151,11 @@ final class TvSetupGuide {
      * focus. Match Android's physical press identity, not a time delay that also eats a new tap.
      */
     static final class WelcomeKeys {
-        enum Decision { PASS, CONSUME, OPEN_GUIDE }
+        enum Decision {
+            PASS,
+            CONSUME,
+            OPEN_GUIDE
+        }
 
         private int keyCode = KeyEvent.KEYCODE_UNKNOWN;
         private int deviceId;
@@ -159,8 +163,10 @@ final class TvSetupGuide {
 
         Decision dispatch(
                 boolean showing, int code, int action, int repeat, int device, long down) {
-            if (keyCode == code && keyCode != KeyEvent.KEYCODE_UNKNOWN
-                    && deviceId == device && downTime == down) {
+            if (keyCode == code
+                    && keyCode != KeyEvent.KEYCODE_UNKNOWN
+                    && deviceId == device
+                    && downTime == down) {
                 if (action == KeyEvent.ACTION_UP) keyCode = KeyEvent.KEYCODE_UNKNOWN;
                 return Decision.CONSUME;
             }

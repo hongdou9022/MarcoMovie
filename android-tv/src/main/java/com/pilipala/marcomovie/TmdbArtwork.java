@@ -2,9 +2,13 @@ package com.pilipala.marcomovie;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -14,8 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /** TV-only, optional TMDB artwork lookup. Credentials are never attached to image requests. */
 final class TmdbArtwork {
@@ -23,6 +25,11 @@ final class TmdbArtwork {
     private static final String API_PRIMARY = "https://api.themoviedb.org/3";
     private static final String API_ALTERNATE = "https://api.tmdb.org/3";
     private static final String KEY_ALTERNATE = "prefer_alternate_api";
+
+    static String alternateApiOrigin() {
+        return API_ALTERNATE.substring(0, API_ALTERNATE.length() - 2);
+    }
+
     private static final Map<String, Images> cache =
             new LinkedHashMap<String, Images>(48, .75f, true) {
                 protected boolean removeEldestEntry(Map.Entry<String, Images> eldest) {
@@ -36,7 +43,11 @@ final class TmdbArtwork {
     }
 
     static boolean configured(Context c) {
-        return storage(c).contains(KEY);
+        return storage(c).contains(KEY) || TvTmdbArtworkClient.hasValidApiKey(c);
+    }
+
+    static String sanitizeCredential(String input) {
+        return TvTmdbArtworkClient.sanitizeApiKey(input);
     }
 
     static String readStoredCredential(Context c) {
@@ -45,14 +56,22 @@ final class TmdbArtwork {
             String encrypted = storage(c).getString(KEY, "");
             if (encrypted == null || encrypted.isEmpty()) return "";
             String token = SecureStorage.decrypt(encrypted);
-            return token == null ? "" : token.trim();
+            return token == null ? "" : sanitizeCredential(token);
         } catch (Throwable ignored) {
             return "";
         }
     }
 
+    static void configureBestEffort(Context c, String input) {
+        if (c == null) return;
+        try {
+            configure(c, input == null ? "" : input);
+        } catch (Throwable ignored) {
+        }
+    }
+
     static void configure(Context c, String input) throws Exception {
-        String value = input.trim();
+        String value = sanitizeCredential(input);
         SharedPreferences.Editor e = storage(c).edit();
         if (value.isEmpty()) e.remove(KEY);
         else {
@@ -138,6 +157,56 @@ final class TmdbArtwork {
                 + Math.min(40, img.optInt("vote_count"));
     }
 
+    static String selectBestTextlessOrLocalizedPoster(
+            JSONArray posters, String fallbackPosterPath, String imageBase) {
+        String base =
+                (imageBase == null || imageBase.trim().isEmpty())
+                        ? "https://image.tmdb.org"
+                        : TvTmdbArtworkClient.normalizeProxyBase(imageBase);
+        if (base.isEmpty()) base = "https://image.tmdb.org";
+        String bestPath = "";
+        int bestScore = Integer.MIN_VALUE;
+        if (posters != null) {
+            for (int i = 0; i < Math.min(150, posters.length()); i++) {
+                JSONObject img = posters.optJSONObject(i);
+                if (img == null) continue;
+                String fp = img.optString("file_path", "").trim();
+                if (!fp.matches("/[a-zA-Z0-9_-]{1,100}\\.(jpg|png|webp)")) continue;
+                int w = img.optInt("width", 0);
+                int h = img.optInt("height", 0);
+                if (w > 0 && w < 500) continue;
+                if (w > 0 && h > 0 && (w > h * 0.85 || w < h * 0.50)) continue;
+                String rawIso =
+                        img.isNull("iso_639_1") ? "" : img.optString("iso_639_1", "").trim();
+                String iso = rawIso.toLowerCase(java.util.Locale.ROOT);
+                boolean textless =
+                        iso.isEmpty()
+                                || "null".equals(iso)
+                                || "xx".equals(iso)
+                                || "und".equals(iso);
+                int sc = 0;
+                if (textless) sc += (w >= 500 ? 1500 : 100);
+                else if ("zh".equals(iso) || "cn".equals(iso)) sc += 300;
+                else if ("en".equals(iso)) sc += 150;
+                if (w >= 1400) sc += 600;
+                else if (w >= 1000) sc += 450;
+                else if (w >= 680) sc += 250;
+                sc += Math.min(80, (int) Math.round(img.optDouble("vote_average", 0.0) * 8.0));
+                sc += Math.min(40, img.optInt("vote_count", 0));
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestPath = fp;
+                }
+            }
+        }
+        if (bestPath.isEmpty()
+                && fallbackPosterPath != null
+                && fallbackPosterPath.matches("/[a-zA-Z0-9_-]{1,100}\\.(jpg|png|webp)")) {
+            bestPath = fallbackPosterPath;
+        }
+        return bestPath.isEmpty() ? "" : (base + "/t/p/w780" + bestPath);
+    }
+
     static void collect(
             MainActivity a, String title, String year, boolean series, Set<String> out) {
         Images images = lookup(a, title, year, series, true);
@@ -162,8 +231,15 @@ final class TmdbArtwork {
         if (now < retryAfter) return null;
         try {
             String encrypted = storage(a).getString(KEY, "");
-            String token = SecureStorage.decrypt(encrypted);
+            String token =
+                    (encrypted == null || encrypted.isEmpty())
+                            ? ""
+                            : sanitizeCredential(SecureStorage.decrypt(encrypted));
+            if (token.isEmpty()) {
+                token = TvTmdbArtworkClient.getApiKey(a);
+            }
             if (token == null || token.isEmpty()) return null;
+            String imageBase = TvTmdbArtworkClient.getImageBaseUrl(a);
             JSONObject search =
                     api(
                             a,
@@ -174,16 +250,23 @@ final class TmdbArtwork {
             Images images = new Images();
             if (item != null && !Thread.currentThread().isInterrupted()) {
                 String route =
-                        "/" + item.getString("media_type") + "/" + item.getLong("id") + "/images";
-                if (needBackdrops) images = rank(api(a, route, token).optJSONArray("backdrops"));
-                String path = item.optString("poster_path");
-                if (path.matches("/[a-zA-Z0-9_-]{1,100}\\.(jpg|png|webp)")) {
-                    images.portrait = "https://image.tmdb.org/t/p/w500" + path;
-                }
+                        "/"
+                                + item.getString("media_type")
+                                + "/"
+                                + item.getLong("id")
+                                + "/images?include_image_language=null,xx,zh,en";
+                JSONObject galleryJson = api(a, route, token);
+                if (needBackdrops) images = rank(galleryJson.optJSONArray("backdrops"));
+                images.portrait =
+                        selectBestTextlessOrLocalizedPoster(
+                                galleryJson.optJSONArray("posters"),
+                                item.optString("poster_path"),
+                                imageBase);
             }
             images.backdropsLoaded = item == null || needBackdrops;
             images.expires = now + 30L * 60 * 1000;
-            if (!encrypted.equals(storage(a).getString(KEY, "")) || a.privateMode) return null;
+            if ((encrypted != null && !encrypted.equals(storage(a).getString(KEY, "")))
+                    || a.privateMode) return null;
             synchronized (cache) {
                 Images prior = cache.get(key);
                 if (prior == null

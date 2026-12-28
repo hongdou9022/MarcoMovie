@@ -1,5 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
+import 'dart:ui' show ImageFilter, lerpDouble;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'apple_theme.dart';
 import 'ios_liquid_glass.dart';
@@ -450,7 +451,8 @@ class _IosGlassPopoverOverlayState extends State<_IosGlassPopoverOverlay>
     final screen = media.size;
     final safe = media.padding;
     final reduceMotion = Ios27ConcentricGeometry.isReduceMotion(context);
-    const menuRadius = 24.0;
+    final isWindows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    final menuRadius = isWindows ? 10.0 : 24.0;
 
     final layout = computeIosGlassPopoverLayout(
       screen: screen,
@@ -465,7 +467,8 @@ class _IosGlassPopoverOverlayState extends State<_IosGlassPopoverOverlay>
     final morphAlignment = layout.morphAlignment;
 
     final isDark = forceDark || ApplePalette.isDarkOf(context);
-    final reduce = IosLiquidGlassBridge.reduceTransparency ||
+    final reduce = isWindows ||
+        IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
         MediaQuery.highContrastOf(context);
@@ -474,9 +477,11 @@ class _IosGlassPopoverOverlayState extends State<_IosGlassPopoverOverlay>
     final dividerColor = isDark
         ? Colors.white.withValues(alpha: 0.12)
         : Colors.black.withValues(alpha: 0.08);
-    final specularBorderColor = isDark
-        ? Colors.white.withValues(alpha: 0.24)
-        : Colors.black.withValues(alpha: 0.09);
+    final specularBorderColor = isWindows
+        ? (isDark ? const Color(0x24FFF7EB) : const Color(0x181F1914))
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.24)
+            : Colors.black.withValues(alpha: 0.09));
 
     final bubble = Theme(
       data: Theme.of(context).copyWith(
@@ -527,55 +532,105 @@ class _IosGlassPopoverOverlayState extends State<_IosGlassPopoverOverlay>
                   child: Transform.scale(
                     scale: scale,
                     alignment: morphAlignment,
-                    child: DecoratedBox(
-                      key: const Key('ios-glass-popover-bubble'),
-                      decoration: ShapeDecoration(
-                        shape: Ios27ConcentricGeometry.continuousShape(
-                          radius: currentRadius,
-                          side: BorderSide(
-                            color: specularBorderColor,
-                            width: 0.75,
-                          ),
-                        ),
-                        shadows: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: (isDark ? 0.44 : 0.16) * clampedT,
-                            ),
-                            blurRadius: 28,
-                            spreadRadius: -4,
-                            offset: const Offset(0, 12),
-                          ),
-                        ],
-                      ),
-                      child: ClipPath(
-                        clipper: ShapeBorderClipper(
-                          shape: Ios27ConcentricGeometry.continuousShape(
-                            radius: currentRadius,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: LiquidGlass(
-                          borderRadius: currentRadius,
-                          blur: 24,
-                          tint: isDark
-                              ? const Color(0x001E1E22)
-                              : const Color(0x00FFFFFF),
-                          rimStrength: 1.0,
-                          elevated: false,
-                          child: DecoratedBox(
+                    child: isWindowsDesktopUi
+                        ? Container(
+                            key: const Key('ios-glass-popover-bubble'),
                             decoration: BoxDecoration(
-                              color: reduce
-                                  ? Colors.transparent
-                                  : (isDark
-                                      ? const Color(0x8A15161B)
-                                      : const Color(0x9EFFFFFF)),
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: (isDark ? 0.44 : 0.14) * clampedT,
+                                  ),
+                                  blurRadius: 24,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ],
                             ),
-                            child: menuChild,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(
+                                  sigmaX: 14,
+                                  sigmaY: 14,
+                                ),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: isDark
+                                          ? const [
+                                              Color(0xDC24211E),
+                                              Color(0xEC181614),
+                                            ]
+                                          : const [
+                                              Color(0xE8FFFDF9),
+                                              Color(0xF2F4EFE7),
+                                            ],
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0x2EFFF5E6)
+                                          : const Color(0x241F1914),
+                                      width: 1.0,
+                                    ),
+                                  ),
+                                  child: menuChild,
+                                ),
+                              ),
+                            ),
+                          )
+                        : DecoratedBox(
+                            key: const Key('ios-glass-popover-bubble'),
+                            decoration: ShapeDecoration(
+                              shape: Ios27ConcentricGeometry.continuousShape(
+                                radius: currentRadius,
+                                side: BorderSide(
+                                  color: specularBorderColor,
+                                  width: 0.75,
+                                ),
+                              ),
+                              shadows: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: (isDark ? 0.44 : 0.16) * clampedT,
+                                  ),
+                                  blurRadius: 28,
+                                  spreadRadius: -4,
+                                  offset: const Offset(0, 12),
+                                ),
+                              ],
+                            ),
+                            child: ClipPath(
+                              clipper: ShapeBorderClipper(
+                                shape: Ios27ConcentricGeometry.continuousShape(
+                                  radius: currentRadius,
+                                ),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: LiquidGlass(
+                                borderRadius: currentRadius,
+                                blur: 24,
+                                tint: isDark
+                                    ? const Color(0x001E1E22)
+                                    : const Color(0x00FFFFFF),
+                                rimStrength: 1.0,
+                                elevated: false,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: reduce
+                                        ? Colors.transparent
+                                        : (isDark
+                                            ? const Color(0x8A15161B)
+                                            : const Color(0x9EFFFFFF)),
+                                  ),
+                                  child: menuChild,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               );

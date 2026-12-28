@@ -779,6 +779,19 @@ final class SubscriptionManager {
                     cleanActiveOrigin,
                     new RefreshCandidate(cleanActiveOrigin, "", "", activeDigest, 0L, false));
         }
+        String activeWarehouseRoot = extractWarehouseRoot(activeRaw);
+        JSONArray freshParentDepots = null;
+        if (Cms.isHttp(activeWarehouseRoot)
+                && !activeWarehouseRoot.equals(cleanActiveOrigin)
+                && !candidates.containsKey(activeWarehouseRoot)) {
+            // Active config is a child depot or merged sub-warehouse group under a parent
+            // multi-warehouse root URL: probe the parent catalog for newly added/renamed depots.
+            try {
+                String parentFetched = fetcher.fetch(activeWarehouseRoot);
+                freshParentDepots = extractCatalogDepots(parentFetched, activeWarehouseRoot);
+            } catch (Throwable ignored) {
+            }
+        }
 
         int checked = 0;
         int updated = 0;
@@ -798,11 +811,31 @@ final class SubscriptionManager {
             }
             checked++;
             try {
+                String existingRaw = "";
+                if (c.url.equals(cleanActiveOrigin) && activeRaw != null && !activeRaw.isEmpty()) {
+                    existingRaw = activeRaw;
+                } else if (c.fromLibrary) {
+                    ConfigLibrary.Entry prevEntry = byOrigin.get(c.url);
+                    if (prevEntry != null) {
+                        try {
+                            existingRaw = library.raw(prevEntry);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
                 String fetched = fetcher.fetch(c.url);
-                Cms.Config parsed = Cms.parseConfig(fetched, c.url);
+                if (c.url.equals(activeWarehouseRoot)) {
+                    JSONArray candidateDepots = extractCatalogDepots(fetched, c.url);
+                    if (candidateDepots != null && candidateDepots.length() > 0) {
+                        freshParentDepots = candidateDepots;
+                    }
+                }
+                Cms.Config parsed =
+                        resolveFetchedSubscriptionConfig(c.url, fetched, existingRaw, fetcher);
                 String validRaw =
                         c.url.equals(cleanActiveOrigin)
-                                ? preserveWarehouseMetadata(parsed.raw, activeRaw)
+                                ? preserveWarehouseMetadata(
+                                        parsed.raw, activeRaw, freshParentDepots)
                                 : parsed.raw;
                 String newDigest = ConfigLibrary.hash(validRaw);
                 String saveName =
@@ -847,7 +880,16 @@ final class SubscriptionManager {
                             && mergedLibEntry != null
                             && !mergedLibEntry.digest.isEmpty()
                             && !mergedLibEntry.digest.equals(activeDigest);
-            if (anyMemberChanged || mergedOutOfSync) {
+            boolean parentDepotsChanged =
+                    freshParentDepots != null
+                            && freshParentDepots.length() > 0
+                            && activeRaw != null
+                            && !activeRaw.isEmpty()
+                            && !ConfigLibrary.hash(
+                                            preserveWarehouseMetadata(
+                                                    activeRaw, activeRaw, freshParentDepots))
+                                    .equals(activeDigest);
+            if (anyMemberChanged || mergedOutOfSync || parentDepotsChanged) {
                 List<ConfigLibrary.Entry> refreshedEntries = library.entries();
                 Map<String, ConfigLibrary.Entry> latestByOrigin =
                         new HashMap<String, ConfigLibrary.Entry>();
@@ -876,7 +918,9 @@ final class SubscriptionManager {
                 }
                 if (rebuildBundles.size() == activeMembers.size()) {
                     MergedResult rebuilt = mergeSources(rebuildBundles);
-                    String rebuiltRaw = preserveWarehouseMetadata(rebuilt.rawJson, activeRaw);
+                    String rebuiltRaw =
+                            preserveWarehouseMetadata(
+                                    rebuilt.rawJson, activeRaw, freshParentDepots);
                     activeChanged = true;
                     nextActiveRaw = rebuiltRaw;
                     nextActiveOrigin = rebuilt.origin;
@@ -898,7 +942,7 @@ final class SubscriptionManager {
         } else if (Cms.isHttp(cleanActiveOrigin)) {
             String newRaw = refreshedRawByUrl.get(cleanActiveOrigin);
             if (newRaw != null && !newRaw.isEmpty()) {
-                newRaw = preserveWarehouseMetadata(newRaw, activeRaw);
+                newRaw = preserveWarehouseMetadata(newRaw, activeRaw, freshParentDepots);
                 boolean differsFromActive =
                         changedUrls.contains(cleanActiveOrigin)
                                 || (!activeDigest.isEmpty()
@@ -930,12 +974,113 @@ final class SubscriptionManager {
                 updatedNames);
     }
 
+    private static String extractWarehouseRoot(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        try {
+            String clean = Cms.withoutComments(raw).trim();
+            if (!clean.startsWith("{")) return "";
+            JSONObject obj = new JSONObject(clean);
+            return Cms.optSafeString(obj, com.pilipala.source.Warehouse.ROOT, "").trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static JSONArray extractCatalogDepots(String raw, String origin) {
+        if (raw == null || raw.trim().isEmpty()) return null;
+        try {
+            String clean = Cms.withoutComments(raw).trim();
+            if (!clean.startsWith("{")) return null;
+            JSONObject obj = new JSONObject(clean);
+            if (!com.pilipala.source.Warehouse.isCatalog(obj)) return null;
+            return com.pilipala.source.Warehouse.depots(obj, origin);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Resolves a fetched subscription payload while preserving any active child warehouse ({@code
+     * _marco_origin}) previously chosen inside a multi-warehouse ({@code urls}/{@code storeHouse})
+     * subscription and updating {@code _marco_depots} from the freshly fetched parent catalog.
+     */
+    static Cms.Config resolveFetchedSubscriptionConfig(
+            String subscriptionOrigin, String fetchedRaw, String existingRaw, Fetcher fetcher)
+            throws Exception {
+        if (fetchedRaw == null || fetchedRaw.trim().isEmpty()) {
+            throw new IOException("订阅返回空内容");
+        }
+        String prevLeafOrigin = "";
+        if (existingRaw != null && !existingRaw.trim().isEmpty()) {
+            try {
+                String cleanPrev = Cms.withoutComments(existingRaw).trim();
+                if (cleanPrev.startsWith("{")) {
+                    JSONObject prevObj = new JSONObject(cleanPrev);
+                    prevLeafOrigin =
+                            Cms.optSafeString(prevObj, com.pilipala.source.Warehouse.ORIGIN, "")
+                                    .trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (Cms.isHttp(prevLeafOrigin) && !prevLeafOrigin.equals(subscriptionOrigin)) {
+            try {
+                JSONArray freshDepots = extractCatalogDepots(fetchedRaw, subscriptionOrigin);
+                if (freshDepots != null && freshDepots.length() > 0) {
+                    boolean stillListed = false;
+                    for (int i = 0; i < freshDepots.length(); i++) {
+                        JSONObject d = freshDepots.optJSONObject(i);
+                        if (d != null && prevLeafOrigin.equals(d.optString("url", "").trim())) {
+                            stillListed = true;
+                            break;
+                        }
+                    }
+                    if (stillListed) {
+                        String freshLeafRaw = fetcher.fetch(prevLeafOrigin);
+                        if (freshLeafRaw != null && !freshLeafRaw.trim().isEmpty()) {
+                            Cms.Config leafParsed =
+                                    Cms.parseConfigWithFetcher(
+                                            freshLeafRaw, prevLeafOrigin, fetcher::fetch);
+                            if (!leafParsed.sites.isEmpty() || freshLeafRaw.contains("\"lives\"")) {
+                                String parentCatalogJson =
+                                        new JSONObject()
+                                                .put(
+                                                        com.pilipala.source.Warehouse.DEPOTS,
+                                                        freshDepots)
+                                                .put(
+                                                        com.pilipala.source.Warehouse.ROOT,
+                                                        subscriptionOrigin)
+                                                .toString();
+                                String combined =
+                                        com.pilipala.source.Warehouse.retainDirectory(
+                                                leafParsed.raw,
+                                                prevLeafOrigin,
+                                                parentCatalogJson,
+                                                raw -> new JSONObject(Cms.withoutComments(raw)));
+                                return Cms.parseConfigWithFetcher(
+                                        combined, prevLeafOrigin, fetcher::fetch);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return Cms.parseConfigWithFetcher(fetchedRaw, subscriptionOrigin, fetcher::fetch);
+    }
+
     /**
      * Preserves parent multi-warehouse directory metadata ({@code _marco_depots} and {@code
-     * _marco_warehouse}) when auto-refresh rebuilds a {@code merged://} configuration from its
-     * refreshed member sub-warehouses (#297).
+     * _marco_warehouse}) when auto-refresh rebuilds a {@code merged://} or child-depot
+     * configuration (#297), substituting {@code freshParentDepots} whenever the parent catalog was
+     * freshly queried during this refresh cycle.
      */
     static String preserveWarehouseMetadata(String rebuiltRaw, String previousActiveRaw) {
+        return preserveWarehouseMetadata(rebuiltRaw, previousActiveRaw, null);
+    }
+
+    static String preserveWarehouseMetadata(
+            String rebuiltRaw, String previousActiveRaw, JSONArray freshParentDepots) {
         if (rebuiltRaw == null
                 || rebuiltRaw.trim().isEmpty()
                 || previousActiveRaw == null
@@ -946,10 +1091,13 @@ final class SubscriptionManager {
             String cleanPrev = Cms.withoutComments(previousActiveRaw).trim();
             if (!cleanPrev.startsWith("{")) return rebuiltRaw;
             JSONObject prevObj = new JSONObject(cleanPrev);
-            JSONArray prevDepots = prevObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
+            JSONArray effectiveDepots =
+                    (freshParentDepots != null && freshParentDepots.length() > 0)
+                            ? freshParentDepots
+                            : prevObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
             String prevRoot =
                     Cms.optSafeString(prevObj, com.pilipala.source.Warehouse.ROOT, "").trim();
-            boolean hasDepots = prevDepots != null && prevDepots.length() > 0;
+            boolean hasDepots = effectiveDepots != null && effectiveDepots.length() > 0;
             boolean hasRoot = !prevRoot.isEmpty();
             if (!hasDepots && !hasRoot) return rebuiltRaw;
             String cleanRebuilt = Cms.withoutComments(rebuiltRaw).trim();
@@ -963,12 +1111,17 @@ final class SubscriptionManager {
             }
             boolean modified = false;
             if (hasDepots) {
-                JSONArray existing =
-                        rebuiltObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
-                if (existing == null || existing.length() == 0) {
+                JSONArray existing = rebuiltObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
+                boolean replaceWithFresh =
+                        freshParentDepots != null
+                                && freshParentDepots.length() > 0
+                                && (existing == null
+                                        || !existing.toString()
+                                                .equals(freshParentDepots.toString()));
+                if (replaceWithFresh || existing == null || existing.length() == 0) {
                     rebuiltObj.put(
                             com.pilipala.source.Warehouse.DEPOTS,
-                            new JSONArray(prevDepots.toString()));
+                            new JSONArray(effectiveDepots.toString()));
                     modified = true;
                 }
             }

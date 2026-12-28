@@ -29,17 +29,46 @@ import java.util.Set;
  *   (hidden when 0 episodes selected) and destructive deletion confirmation.
  */
 final class MobileDownloads {
+    private static final java.util.WeakHashMap<View, MobileDownloads> ACTIVE_VIEWS =
+            new java.util.WeakHashMap<>();
+    private static final long ACTIVE_TICK_INTERVAL_MS = 650L;
+
     private final MainActivity a;
     private final DownloadManager manager;
     private final LinearLayout holder;
     private final Map<String, Row> rows = new HashMap<>();
-    private final int ticket;
     private String signature = "";
     private final HashSet<String> expanded = new HashSet<>();
     private final Set<String> selectedIds = new LinkedHashSet<>();
     private boolean batchMode;
     private Map<String, WatchHistory.Entry> bookmarks = new HashMap<>();
     private long historyRevision;
+    private TextView toolbarSummaryView;
+    private boolean tickScheduled;
+    private final java.util.concurrent.atomic.AtomicBoolean uiPushPending =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final Runnable tickTask = this::tick;
+    private final Runnable coalescedUiRefreshTask =
+            new Runnable() {
+                @Override
+                public void run() {
+                    uiPushPending.set(false);
+                    if (isLiveHost()) {
+                        update();
+                        syncHeartbeatSchedule();
+                    }
+                }
+            };
+    private final Runnable managerUiListener =
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (a == null || a.isFinishing()) return;
+                    if (uiPushPending.compareAndSet(false, true)) {
+                        a.ui.post(coalescedUiRefreshTask);
+                    }
+                }
+            };
 
     /** Pure-JVM summary of current batch selection over the live download snapshot. */
     static final class BatchSelectionStats {
@@ -97,8 +126,7 @@ final class MobileDownloads {
         selectedIds.retainAll(live);
     }
 
-    static int countSelectedInGroup(
-            Set<String> selectedIds, List<DownloadManager.Task> group) {
+    static int countSelectedInGroup(Set<String> selectedIds, List<DownloadManager.Task> group) {
         if (selectedIds == null || selectedIds.isEmpty() || group == null || group.isEmpty()) {
             return 0;
         }
@@ -109,8 +137,7 @@ final class MobileDownloads {
         return count;
     }
 
-    static void toggleGroupSelection(
-            Set<String> selectedIds, List<DownloadManager.Task> group) {
+    static void toggleGroupSelection(Set<String> selectedIds, List<DownloadManager.Task> group) {
         if (selectedIds == null || group == null || group.isEmpty()) return;
         int selected = countSelectedInGroup(selectedIds, group);
         if (selected == group.size()) {
@@ -124,8 +151,7 @@ final class MobileDownloads {
         }
     }
 
-    static void toggleSelectAllTasks(
-            Set<String> selectedIds, List<DownloadManager.Task> tasks) {
+    static void toggleSelectAllTasks(Set<String> selectedIds, List<DownloadManager.Task> tasks) {
         if (selectedIds == null || tasks == null || tasks.isEmpty()) return;
         pruneSelection(selectedIds, tasks);
         if (selectedIds.size() >= tasks.size()) {
@@ -203,8 +229,97 @@ final class MobileDownloads {
         a = activity;
         manager = DownloadManager.get(activity);
         holder = activity.vertical();
-        ticket = activity.generation;
+        holder.setTag("mobile-downloads-live-holder");
         parent.addView(holder, new LinearLayout.LayoutParams(-1, -2));
+        synchronized (ACTIVE_VIEWS) {
+            ACTIVE_VIEWS.put(holder, this);
+        }
+        holder.addOnAttachStateChangeListener(
+                new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {
+                        DownloadManager.addUiListener(managerUiListener);
+                        onPageVisible();
+                    }
+
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                        DownloadManager.removeUiListener(managerUiListener);
+                        stopHeartbeat();
+                    }
+                });
+        if (UiCompat.isAttached(holder)) {
+            DownloadManager.addUiListener(managerUiListener);
+        }
+    }
+
+    /**
+     * Immediately refreshes any mounted {@link MobileDownloads} view inside a warm Library tab
+     * container and restarts its live transfer heartbeat when active transfers exist.
+     */
+    static boolean refreshIfAttached(View root) {
+        if (root == null) return false;
+        View hit = root.findViewWithTag("mobile-downloads-live-holder");
+        if (hit == null) return false;
+        MobileDownloads view;
+        synchronized (ACTIVE_VIEWS) {
+            view = ACTIVE_VIEWS.get(hit);
+        }
+        if (view == null) return false;
+        view.onPageVisible();
+        return true;
+    }
+
+    static boolean hasActiveTransfers(List<DownloadManager.Task> tasks) {
+        if (tasks == null || tasks.isEmpty()) return false;
+        for (DownloadManager.Task t : tasks) {
+            if (t != null
+                    && (t.state == DownloadManager.RUNNING || t.state == DownloadManager.WAITING)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isLiveHost() {
+        return a != null
+                && !a.isFinishing()
+                && (android.os.Build.VERSION.SDK_INT < 17 || !a.isDestroyed())
+                && UiCompat.isAttached(holder);
+    }
+
+    void onPageVisible() {
+        if (a == null || a.isFinishing()) return;
+        DownloadManager.addUiListener(managerUiListener);
+        update();
+        syncHeartbeatSchedule();
+    }
+
+    private void stopHeartbeat() {
+        tickScheduled = false;
+        uiPushPending.set(false);
+        if (a != null && a.ui != null) {
+            a.ui.removeCallbacks(tickTask);
+            a.ui.removeCallbacks(coalescedUiRefreshTask);
+        }
+    }
+
+    private void syncHeartbeatSchedule() {
+        if (!isLiveHost()) {
+            stopHeartbeat();
+            return;
+        }
+        if (!hasActiveTransfers(manager.snapshot())) {
+            // Zero idle wakeups / battery drain once all downloads are completed, paused, or
+            // failed!
+            tickScheduled = false;
+            a.ui.removeCallbacks(tickTask);
+            return;
+        }
+        if (!tickScheduled) {
+            tickScheduled = true;
+            a.ui.postDelayed(tickTask, ACTIVE_TICK_INTERVAL_MS);
+        }
     }
 
     /** Renders the download list into the Library tab and keeps it refreshed while visible. */
@@ -231,13 +346,42 @@ final class MobileDownloads {
         }
         MobileDownloads view = new MobileDownloads(a, parent);
         view.rebuild();
-        a.ui.postDelayed(view::tick, 1000);
+        view.syncHeartbeatSchedule();
     }
 
     private void tick() {
-        if (ticket != a.generation || !holder.isAttachedToWindow() || a.isFinishing()) return;
-        if (a.foreground) update();
-        a.ui.postDelayed(this::tick, 1000);
+        tickScheduled = false;
+        if (!isLiveHost()) {
+            stopHeartbeat();
+            return;
+        }
+        if (a.foreground || holder.hasWindowFocus()) {
+            update();
+        }
+        syncHeartbeatSchedule();
+    }
+
+    private static String formatToolbarSummaryLabel(
+            List<DownloadManager.Task> tasks, BatchSelectionStats stats, boolean batchMode) {
+        int active = 0;
+        int done = 0;
+        for (DownloadManager.Task t : tasks) {
+            if (t.state == DownloadManager.RUNNING || t.state == DownloadManager.WAITING) active++;
+            if (t.state == DownloadManager.DONE) done++;
+        }
+        String label;
+        if (batchMode) {
+            label = "已选 " + stats.selectedCount + " / " + stats.totalCount + " 项";
+            if (stats.selectedBytes > 0L) {
+                label = label + " · 约 " + DownloadManager.size(stats.selectedBytes);
+            }
+        } else {
+            label = "共 " + tasks.size() + " 项 · 进行中 " + active + " · 已完成 " + done;
+            if (stats.totalBytes > 0L) {
+                label = label + " · " + DownloadManager.size(stats.totalBytes);
+            }
+        }
+        return label;
     }
 
     private void update() {
@@ -246,9 +390,19 @@ final class MobileDownloads {
             rebuild();
             return;
         }
+        if (toolbarSummaryView != null) {
+            BatchSelectionStats stats = computeBatchStats(selectedIds, tasks);
+            String nextSummary = formatToolbarSummaryLabel(tasks, stats, batchMode);
+            if (!nextSummary.contentEquals(toolbarSummaryView.getText())) {
+                toolbarSummaryView.setText(nextSummary);
+            }
+        }
         for (DownloadManager.Task t : tasks) {
             Row row = rows.get(t.id);
-            if (row != null && t.state == DownloadManager.RUNNING) bind(row, t);
+            if (row != null
+                    && (t.state == DownloadManager.RUNNING || t.state == DownloadManager.WAITING)) {
+                bind(row, t);
+            }
         }
     }
 
@@ -270,6 +424,7 @@ final class MobileDownloads {
         MobileTheme.Palette p = MobileTheme.of(a);
         holder.removeAllViews();
         rows.clear();
+        toolbarSummaryView = null;
         List<DownloadManager.Task> tasks = manager.snapshot();
         signature = signature(tasks);
         historyRevision = WatchHistory.revision();
@@ -357,7 +512,8 @@ final class MobileDownloads {
         }
         box.setBackground(bg);
         if (fullySelected) {
-            MobileIcons.IconView ic = MobileIcons.create(a, MobileIcons.IC_CHECK, 12.5f, p.accentOnFill);
+            MobileIcons.IconView ic =
+                    MobileIcons.create(a, MobileIcons.IC_CHECK, 12.5f, p.accentOnFill);
             ic.setStrokeWidthUnits(2.4f);
             box.addView(ic, new FrameLayout.LayoutParams(a.dp(12.5f), a.dp(12.5f), Gravity.CENTER));
         } else if (partiallySelected) {
@@ -419,7 +575,11 @@ final class MobileDownloads {
                                 + group.size()
                                 + " 集"
                                 + (first.line.isEmpty() ? "" : " · " + first.line));
-        TextView detail = a.text(detailText, 12f, batchMode && selectedInGroup > 0 ? p.accent : p.textSecondary);
+        TextView detail =
+                a.text(
+                        detailText,
+                        12f,
+                        batchMode && selectedInGroup > 0 ? p.accent : p.textSecondary);
         detail.setSingleLine(true);
         detail.setEllipsize(TextUtils.TruncateAt.END);
         info.addView(detail);
@@ -428,7 +588,7 @@ final class MobileDownloads {
         TextView toggle = a.text(expanded.contains(key) ? "收起" : "选集", 13, p.accent);
         toggle.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
         if (batchMode) {
-            toggle.setBackground(MobileTheme.subtleBg(a, 999));
+            toggle.setBackground(MobileTheme.pillBg(a, false, 999));
             toggle.setOnClickListener(
                     v -> {
                         if (!expanded.add(key)) expanded.remove(key);
@@ -497,19 +657,9 @@ final class MobileDownloads {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(a.dp(4), 0, a.dp(4), 0);
 
-        String label;
-        if (batchMode) {
-            label = "已选 " + stats.selectedCount + " / " + stats.totalCount + " 项";
-            if (stats.selectedBytes > 0L) {
-                label = label + " · 约 " + DownloadManager.size(stats.selectedBytes);
-            }
-        } else {
-            label = "共 " + tasks.size() + " 项 · 进行中 " + active + " · 已完成 " + done;
-            if (stats.totalBytes > 0L) {
-                label = label + " · " + DownloadManager.size(stats.totalBytes);
-            }
-        }
+        String label = formatToolbarSummaryLabel(tasks, stats, batchMode);
         TextView summary = a.text(label, 12.5f, batchMode ? p.textPrimary : p.textSecondary);
+        toolbarSummaryView = summary;
         if (batchMode) summary.setTypeface(null, Typeface.BOLD);
         summary.setSingleLine(true);
         summary.setEllipsize(TextUtils.TruncateAt.END);
@@ -568,7 +718,7 @@ final class MobileDownloads {
                                 0,
                                 "选已完成 (" + done + ")",
                                 p.textPrimary,
-                                MobileTheme.subtleBg(a, 999));
+                                MobileTheme.pillBg(a, false, 999));
                 selDoneBtn.setTag("downloads-batch-select-done");
                 selDoneBtn.setOnClickListener(
                         v -> {
@@ -585,7 +735,7 @@ final class MobileDownloads {
                                 0,
                                 "选失败 (" + failed + ")",
                                 p.danger,
-                                MobileTheme.subtleBg(a, 999));
+                                MobileTheme.pillBg(a, false, 999));
                 selFailedBtn.setTag("downloads-batch-select-failed");
                 selFailedBtn.setOnClickListener(
                         v -> {
@@ -630,7 +780,7 @@ final class MobileDownloads {
                                 MobileIcons.IC_PAUSE,
                                 "暂停 (" + stats.selectedActive + ")",
                                 p.textPrimary,
-                                MobileTheme.subtleBg(a, 999));
+                                MobileTheme.pillBg(a, false, 999));
                 pauseSelBtn.setTag("downloads-batch-pause");
                 pauseSelBtn.setOnClickListener(
                         v -> {
@@ -655,10 +805,9 @@ final class MobileDownloads {
                             hasSelection ? p.danger : p.textTertiary,
                             hasSelection
                                     ? a.bg(
-                                            MobileTheme.withAlpha(
-                                                    p.danger, p.isDark ? 0x33 : 0x1A),
+                                            MobileTheme.withAlpha(p.danger, p.isDark ? 0x33 : 0x1A),
                                             999)
-                                    : MobileTheme.subtleBg(a, 999));
+                                    : MobileTheme.pillBg(a, false, 999));
             deleteSelBtn.setTag("downloads-batch-delete");
             deleteSelBtn.setOnClickListener(
                     v -> {
@@ -684,7 +833,7 @@ final class MobileDownloads {
                         MobileIcons.IC_EDIT,
                         "批量管理",
                         p.textPrimary,
-                        MobileTheme.subtleBg(a, 999));
+                        MobileTheme.pillBg(a, false, 999));
         batchBtn.setTag("downloads-batch-manage");
         batchBtn.setOnClickListener(
                 v -> {
@@ -722,7 +871,7 @@ final class MobileDownloads {
                                 MobileIcons.IC_PAUSE,
                                 "全部暂停",
                                 p.textPrimary,
-                                MobileTheme.subtleBg(a, 999));
+                                MobileTheme.pillBg(a, false, 999));
                 pauseAll.setTag("downloads-pause-all");
                 pauseAll.setOnClickListener(
                         v -> {
@@ -845,8 +994,9 @@ final class MobileDownloads {
 
             FrameLayout removeBtn = new FrameLayout(a);
             removeBtn.setTag("download-delete:" + t.id);
-            removeBtn.setBackground(MobileTheme.subtleBg(a, 999));
-            MobileIcons.IconView trashIc = MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger);
+            removeBtn.setBackground(MobileTheme.pillBg(a, false, 999));
+            MobileIcons.IconView trashIc =
+                    MobileIcons.create(a, MobileIcons.IC_TRASH, 14f, p.danger);
             removeBtn.addView(
                     trashIc, new FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER));
             MobileMotion.bindPress(removeBtn, 0.90f);
@@ -878,7 +1028,8 @@ final class MobileDownloads {
             return pillButton(
                     MobileIcons.IC_PLAY, "继续", p.accent, MobileTheme.pillBg(a, true, 999));
         }
-        return pillButton(MobileIcons.IC_PAUSE, "暂停", p.textPrimary, MobileTheme.subtleBg(a, 999));
+        return pillButton(
+                MobileIcons.IC_PAUSE, "暂停", p.textPrimary, MobileTheme.pillBg(a, false, 999));
     }
 
     private void bind(Row row, DownloadManager.Task t) {
@@ -905,9 +1056,7 @@ final class MobileDownloads {
         }
         row.status.setText(statusText);
         row.status.setTextColor(
-                state == DownloadManager.RUNNING && t.retrying
-                        ? p.warning
-                        : statusColor(state, p));
+                state == DownloadManager.RUNNING && t.retrying ? p.warning : statusColor(state, p));
         float done = Math.max(0, t.percent());
         weight(row.fill, done);
         weight(row.rest, 100f - done);
@@ -1248,7 +1397,7 @@ final class MobileDownloads {
                         startLbl.setTextColor(p.accentOnFill);
                         startLbl.setText("开始缓存 (" + count + " 集)");
                     } else {
-                        startBtn.setBackground(MobileTheme.subtleBg(a, 999));
+                        startBtn.setBackground(MobileTheme.pillBg(a, false, 999));
                         dlIcon.setTint(p.textTertiary);
                         startLbl.setTextColor(p.textTertiary);
                         startLbl.setText("请选择要缓存的剧集");

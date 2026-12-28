@@ -310,8 +310,8 @@ void main() {
         });
         addTearDown(errSub.cancel);
 
-        // Inject an unavailable filter (`dynaudnorm`) into real libmpv-2.dll!
-        ctrl.debugAudioFilterOverride = 'lavfi=[dynaudnorm=f=150:g=15:p=0.95]';
+        // Use an intentionally nonexistent filter even on full FFmpeg builds.
+        ctrl.debugAudioFilterOverride = 'lavfi=[marco_missing_audio_filter]';
         await ctrl.loadSaved();
         await ctrl.applyLoudnessPreset(
           player,

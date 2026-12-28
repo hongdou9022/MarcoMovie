@@ -16,11 +16,16 @@
     <meta-data android:name="com.pilipala.marcomovie.EDITION" android:value="tv" />
     <service android:name=".TvNativeCheckService" android:process=":source_check" android:exported="false" />
     <provider android:name=".UpdateApkProvider" android:authorities="com.pilipala.marcomovie.updates" android:exported="false" android:grantUriPermissions="true" />
-    <activity android:name=".MainActivity" android:theme="@style/TvStartingWindow" android:icon="@mipmap/mm_tv_launcher" android:banner="@drawable/mm_tv_banner" android:logo="@drawable/mm_tv_banner" android:exported="true" android:launchMode="singleTask" android:screenOrientation="unspecified" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout">
+    <activity android:name=".MainActivity" android:theme="@style/TvStartingWindow" android:icon="@mipmap/mm_tv_launcher" android:banner="@drawable/mm_tv_banner" android:logo="@drawable/mm_tv_banner" android:exported="true" android:launchMode="singleTask" android:screenOrientation="unspecified" android:configChanges="keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density">
       <intent-filter android:icon="@drawable/mm_tv_banner">
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
         <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="com.pilipala.marcomovie.action.SEARCH" />
+        <action android:name="android.intent.action.SEARCH" />
+        <category android:name="android.intent.category.DEFAULT" />
       </intent-filter>
     </activity>
   </application>

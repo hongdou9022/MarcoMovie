@@ -227,7 +227,10 @@ final class TvLiveEpgCard extends LinearLayout {
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int maxWidth = MeasureSpec.getSize(widthMeasureSpec);
             int widthMode = MeasureSpec.getMode(widthMeasureSpec);
-            int avail = widthMode == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : Math.max(0, maxWidth);
+            int avail =
+                    widthMode == MeasureSpec.UNSPECIFIED
+                            ? Integer.MAX_VALUE
+                            : Math.max(0, maxWidth);
             int x = 0;
             int y = 0;
             int rowH = 0;

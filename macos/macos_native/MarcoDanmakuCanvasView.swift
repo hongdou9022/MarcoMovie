@@ -173,7 +173,9 @@ final class MarcoDanmakuEngine: ObservableObject {
     self.selectedAnimeId = selectedAnimeId ?? payload.candidates.first?.animeId
     self.comments = payload.comments
     self.statusText = payload.comments.isEmpty
-      ? "未匹配到弹幕"
+      ? (payload.candidates.isEmpty
+          ? "未匹配到弹幕"
+          : "找到 \(payload.candidates.count) 个候选弹幕，点击弹幕图标选择")
       : "已载入 \(payload.comments.count) 条弹幕"
     rebuildPreparedComments()
     bumpRevision()

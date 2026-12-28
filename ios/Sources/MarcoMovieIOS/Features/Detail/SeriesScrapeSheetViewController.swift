@@ -785,21 +785,22 @@ public final class SeriesScrapeSheetViewController: UIViewController, UISearchBa
         }
         store.storage.saveEpisodeScrapeOverrides(epMap)
 
+        let targetTitle = video.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchedTitle = seriesDraft.matchedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveYear = seriesDraft.matchedYear.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? video.year
+            : seriesDraft.matchedYear
+        let animeDecision = AnimeContextResolver.resolve(
+            title: targetTitle,
+            tag: video.tag,
+            remarks: video.remarks,
+            wantMotionComic: seriesDraft.isMotionComic ? true : nil
+        )
+        let effectiveMotionComic = seriesDraft.isMotionComic || animeDecision.isMotionComic
+        let effectiveAnime = !effectiveMotionComic && animeDecision.isAnime
+
         let scrapedPosterUrl = seriesDraft.posterUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !scrapedPosterUrl.isEmpty {
-            let targetTitle = video.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matchedTitle = seriesDraft.matchedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            let effectiveYear = seriesDraft.matchedYear.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? video.year
-                : seriesDraft.matchedYear
-            let animeDecision = AnimeContextResolver.resolve(
-                title: targetTitle,
-                tag: video.tag,
-                remarks: video.remarks,
-                wantMotionComic: seriesDraft.isMotionComic ? true : nil
-            )
-            let effectiveMotionComic = seriesDraft.isMotionComic || animeDecision.isMotionComic
-            let effectiveAnime = !effectiveMotionComic && animeDecision.isAnime
             _ = PosterImageLoader.shared.loadImage(
                 urlString: scrapedPosterUrl,
                 headers: site.headers,
@@ -827,6 +828,46 @@ public final class SeriesScrapeSheetViewController: UIViewController, UISearchBa
                     PosterImageLoader.shared.mirrorScrapedPortraitArtwork(
                         image,
                         resolvedUrl: scrapedPosterUrl,
+                        title: matchedTitle,
+                        year: effectiveYear,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime,
+                        isPrivate: false
+                    )
+                }
+            }
+        }
+
+        let scrapedBackdropUrl = seriesDraft.backdropUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !scrapedBackdropUrl.isEmpty && !CuratedDiscoveryService.isLikelyVerticalPosterUrl(scrapedBackdropUrl) {
+            _ = PosterImageLoader.shared.loadLandscapeCardArtwork(
+                urlString: nil,
+                backdropUrl: scrapedBackdropUrl,
+                headers: site.headers,
+                isPrivate: false,
+                title: targetTitle.isEmpty ? matchedTitle : targetTitle,
+                year: effectiveYear,
+                maxPixelDimension: 1280,
+                priority: .backgroundPrefetch,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime
+            ) { image in
+                guard let image = image else { return }
+                if !targetTitle.isEmpty {
+                    PosterImageLoader.shared.mirrorScrapedLandscapeArtwork(
+                        image,
+                        resolvedUrl: scrapedBackdropUrl,
+                        title: targetTitle,
+                        year: effectiveYear,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime,
+                        isPrivate: false
+                    )
+                }
+                if !matchedTitle.isEmpty && matchedTitle != targetTitle {
+                    PosterImageLoader.shared.mirrorScrapedLandscapeArtwork(
+                        image,
+                        resolvedUrl: scrapedBackdropUrl,
                         title: matchedTitle,
                         year: effectiveYear,
                         wantMotionComic: effectiveMotionComic,

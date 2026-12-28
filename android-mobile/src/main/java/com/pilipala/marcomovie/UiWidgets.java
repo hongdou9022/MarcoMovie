@@ -70,7 +70,7 @@ final class UiWidgets {
 
     static void bindTouchFeedback(View v) {
         if (v == null) return;
-        MobileMotion.bindPress(v, 0.94f);
+        MobileMotion.bindTactilePress(v, 0.95f);
     }
 
     static void bindCardTouchFeedback(
@@ -181,7 +181,7 @@ final class UiWidgets {
         customNameInput.setTextSize(14f);
         customNameInput.setSingleLine(true);
         customNameInput.setPadding(a.dp(14), a.dp(11), a.dp(14), a.dp(11));
-        customNameInput.setBackground(MobileTheme.subtleBg(a, 14));
+        customNameInput.setBackground(MobileTheme.outlinedBg(a, p.bgSubtle, p.hairline, 14f));
 
         final String detectedClip = readClipboardImportCandidate(a);
         if (detectedClip != null) {
@@ -190,11 +190,11 @@ final class UiWidgets {
             LinearLayout clipCard = a.row();
             clipCard.setGravity(Gravity.CENTER_VERTICAL);
             clipCard.setPadding(a.dp(14), a.dp(13), a.dp(14), a.dp(13));
-            clipCard.setBackground(MobileTheme.accentPillBg(a, 16));
-            MobileMotion.bindPress(clipCard, 0.96f);
+            clipCard.setBackground(MobileTheme.softAccentPillBg(a, 16f));
+            MobileMotion.bindTactilePress(clipCard, 0.96f);
 
             FrameLayout clipBadge = new FrameLayout(a);
-            clipBadge.setBackground(a.bg(MobileTheme.withAlpha(p.accent, 0x22), 10));
+            clipBadge.setBackground(MobileTheme.iconMedallionBg(a, p.accent, 10f));
             MobileIcons.IconView clipIcon =
                     MobileIcons.create(a, MobileIcons.IC_CLIPBOARD, 18f, p.accent);
             clipBadge.addView(
@@ -247,7 +247,7 @@ final class UiWidgets {
         input.setLongClickable(true);
         input.setTextIsSelectable(true);
         input.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
-        input.setBackground(MobileTheme.subtleBg(a, 14));
+        input.setBackground(MobileTheme.outlinedBg(a, p.bgSubtle, p.hairline, 14f));
         String savedOrigin = a.prefs.getString(Prefs.ORIGIN, "");
         if (!savedOrigin.isEmpty()) {
             input.setText(savedOrigin);
@@ -256,15 +256,15 @@ final class UiWidgets {
         panel.addView(input, new LinearLayout.LayoutParams(-1, -2));
         a.gap(panel, 8);
         panel.addView(customNameInput, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(panel, 10);
+        a.gap(panel, 12);
 
         TextView submitBtn = a.text("导入输入内容", 14.5f, p.accentOnFill);
         submitBtn.setTypeface(null, Typeface.BOLD);
         submitBtn.setGravity(Gravity.CENTER);
-        submitBtn.setMinimumHeight(a.dp(46));
+        submitBtn.setMinimumHeight(a.dp(48));
         submitBtn.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12));
-        submitBtn.setBackground(a.bg(p.accent, 14));
-        MobileMotion.bindPress(submitBtn, 0.96f);
+        submitBtn.setBackground(MobileTheme.primaryActionBg(a));
+        MobileMotion.bindTactilePress(submitBtn, 0.96f);
         submitBtn.setOnClickListener(
                 v -> {
                     String raw = input.getText().toString().trim();

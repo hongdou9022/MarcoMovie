@@ -35,6 +35,58 @@ import java.util.regex.Pattern;
 final class TvArtisticTitleView extends FrameLayout {
     static final int STYLE_GILDED = 0;
     static final int STYLE_WARM_JADE = 1;
+    static final int MAX_RASTER_WIDTH_PX = 1920;
+    static final int MAX_RASTER_HEIGHT_PX = 480;
+    static final long MAX_RASTER_PIXELS = 640_000L;
+
+    static boolean canRasterizeCalligraphyToBitmap(int widthPx, int heightPx) {
+        return widthPx > 0
+                && heightPx > 0
+                && widthPx <= MAX_RASTER_WIDTH_PX
+                && heightPx <= MAX_RASTER_HEIGHT_PX
+                && (long) widthPx * (long) heightPx <= MAX_RASTER_PIXELS;
+    }
+
+    static String buildCalligraphyRasterKey(
+            String title,
+            String seal,
+            int widthPx,
+            int heightPx,
+            int styleVariant,
+            boolean fixedSlotHeight,
+            boolean compactMode,
+            int maxTextHeightPx,
+            float baseTextSizeSp,
+            float density,
+            float scaledDensity) {
+        String safeTitle = title == null ? "" : title;
+        String safeSeal = seal == null ? "" : seal;
+        return safeTitle.length()
+                + ":"
+                + safeTitle
+                + "|"
+                + safeSeal.length()
+                + ":"
+                + safeSeal
+                + "|"
+                + widthPx
+                + "x"
+                + heightPx
+                + "|"
+                + styleVariant
+                + "|"
+                + (fixedSlotHeight ? 1 : 0)
+                + "|"
+                + (compactMode ? 1 : 0)
+                + "|"
+                + maxTextHeightPx
+                + "|"
+                + Math.round(baseTextSizeSp * 10f)
+                + "|"
+                + Math.round(density * 100f)
+                + "|"
+                + Math.round(scaledDensity * 100f);
+    }
 
     private static final Pattern ENGLISH_SUBTITLE_PATTERN =
             Pattern.compile("([A-Za-z][A-Za-z0-9'\":&\\-\\s]{2,42})");
@@ -99,6 +151,7 @@ final class TvArtisticTitleView extends FrameLayout {
 
     void setBaseTextSizeSp(float sp) {
         this.baseTextSizeSp = Math.max(18f, Math.min(48f, sp));
+        calligraphyView.markContentDirty();
         calligraphyView.requestLayout();
         calligraphyView.invalidate();
     }
@@ -106,6 +159,7 @@ final class TvArtisticTitleView extends FrameLayout {
     void setMaxTextWidthPx(int px) {
         if (px > 0) {
             this.maxTextWidthPx = px;
+            calligraphyView.markContentDirty();
             calligraphyView.requestLayout();
             calligraphyView.invalidate();
         }
@@ -131,6 +185,7 @@ final class TvArtisticTitleView extends FrameLayout {
         maxTextHeightPx =
                 resolveTextHeightCapPx(
                         explicitMaxTextHeightPx, explicitMaxTextHeight, compactMode, density);
+        calligraphyView.markContentDirty();
         calligraphyView.requestLayout();
         calligraphyView.invalidate();
     }
@@ -144,6 +199,7 @@ final class TvArtisticTitleView extends FrameLayout {
         maxTextHeightPx =
                 resolveTextHeightCapPx(
                         explicitMaxTextHeightPx, explicitMaxTextHeight, compact, density);
+        calligraphyView.markContentDirty();
         logoView.requestLayout();
         calligraphyView.requestLayout();
         invalidate();
@@ -187,7 +243,10 @@ final class TvArtisticTitleView extends FrameLayout {
     }
 
     void setStyleVariant(int variant) {
-        this.styleVariant = variant == STYLE_WARM_JADE ? STYLE_WARM_JADE : STYLE_GILDED;
+        int next = variant == STYLE_WARM_JADE ? STYLE_WARM_JADE : STYLE_GILDED;
+        if (this.styleVariant == next) return;
+        this.styleVariant = next;
+        calligraphyView.markBitmapDirty();
         calligraphyView.invalidate();
     }
 
@@ -230,8 +289,12 @@ final class TvArtisticTitleView extends FrameLayout {
     void setFixedSlotHeight(boolean enabled) {
         if (this.fixedSlotHeight == enabled) return;
         this.fixedSlotHeight = enabled;
+        calligraphyView.markBitmapDirty();
         int size = enabled ? LayoutParams.MATCH_PARENT : LayoutParams.WRAP_CONTENT;
-        int grav = enabled ? (Gravity.START | Gravity.BOTTOM) : (Gravity.START | Gravity.CENTER_VERTICAL);
+        int grav =
+                enabled
+                        ? (Gravity.START | Gravity.BOTTOM)
+                        : (Gravity.START | Gravity.CENTER_VERTICAL);
         calligraphyView.setLayoutParams(new LayoutParams(size, size, grav));
         logoView.setLayoutParams(new LayoutParams(size, size, grav));
         if (enabled && !showingClearLogo && !logoOnly) {
@@ -374,6 +437,7 @@ final class TvArtisticTitleView extends FrameLayout {
             logoView.setAlpha(1f);
             calligraphyView.setVisibility(hiddenVis);
         }
+        calligraphyView.releaseRasterBitmap();
         if (!fixedSlotHeight || !isLaidOut() || getWidth() <= 0 || getHeight() <= 0) {
             requestLayout();
         } else {
@@ -643,8 +707,15 @@ final class TvArtisticTitleView extends FrameLayout {
         private final Paint sealFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sealStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ornamentPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint rasterPaint =
+                new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF sealRect = new RectF();
         private final Rect textBounds = new Rect();
+        private Bitmap rasterBitmap;
+        private int rasterBleedLeft;
+        private int rasterBleedTop;
+        private String rasterCacheKey = "";
+        private boolean bitmapDirty = true;
 
         private String[] cachedLines = new String[0];
         private String cachedSeal = "";
@@ -740,10 +811,35 @@ final class TvArtisticTitleView extends FrameLayout {
 
         void markContentDirty() {
             layoutDirty = true;
+            bitmapDirty = true;
+        }
+
+        void markBitmapDirty() {
+            bitmapDirty = true;
+        }
+
+        void releaseRasterBitmap() {
+            // Never call Bitmap.recycle() synchronously on bitmaps already handed to HWUI
+            // Canvas.drawBitmap(): RenderThread may still sample Frame N asynchronously. Clearing
+            // references lets NativeAllocationRegistry/GC free native pixels safely after draw.
+            bitmapDirty = true;
+            rasterCacheKey = "";
+            rasterBitmap = null;
+            rasterBleedLeft = 0;
+            rasterBleedTop = 0;
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            releaseRasterBitmap();
+            super.onDetachedFromWindow();
         }
 
         private void computeTextLayout(int availW, float density) {
             if (availW <= 0) availW = maxTextWidthPx;
+            if (layoutDirty || lastLayoutAvailW != availW) {
+                bitmapDirty = true;
+            }
             lastLayoutAvailW = availW;
             layoutDirty = false;
             float padX = 4f * density;
@@ -786,7 +882,8 @@ final class TvArtisticTitleView extends FrameLayout {
                 strokePaint.setTextSize(cachedTextSizePx);
                 strokePaint.setStrokeWidth(Math.max(1.0f, 1.25f * density));
                 shadowPaint.setTextSize(cachedTextSizePx);
-                boolean tight = compactMode || cachedTextSizePx <= spToPx(20f) || maxTextHeightPx > 0;
+                boolean tight =
+                        compactMode || cachedTextSizePx <= spToPx(20f) || maxTextHeightPx > 0;
                 sealTextPaint.setTextSize(spToPx(tight ? 10f : 11f));
                 return;
             }
@@ -928,15 +1025,109 @@ final class TvArtisticTitleView extends FrameLayout {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float density = Math.max(1f, getResources().getDisplayMetrics().density);
-            int availW = Math.min(maxTextWidthPx, Math.max(1, getWidth()));
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            float density = Math.max(1f, dm.density);
+            float scaledDensity = Math.max(1f, dm.scaledDensity);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            int availW = Math.min(maxTextWidthPx, w);
             if (layoutDirty || lastLayoutAvailW != availW) {
                 computeTextLayout(availW, density);
             }
-            if (cachedLines.length == 0) return;
-            int h = Math.max(1, getHeight());
+            if (cachedLines.length == 0) {
+                releaseRasterBitmap();
+                return;
+            }
             float contentH = Math.max(1f, Math.min(h, cachedContentH > 0f ? cachedContentH : h));
             float topOffset = fixedSlotHeight ? Math.max(0f, h - contentH) : 0f;
+            Paint.FontMetrics fm = fillPaint.getFontMetrics();
+            int bleedLeft = Math.max(4, (int) Math.ceil(3f * density));
+            int bleedRight = Math.max(8, (int) Math.ceil(8f * density));
+            int bleedTop =
+                    Math.max(6, (int) Math.ceil(Math.max(0f, fm.ascent - fm.top) + 4f * density));
+            int bleedBottom =
+                    Math.max(
+                            8,
+                            (int) Math.ceil(Math.max(0f, fm.bottom - fm.descent) + 6f * density));
+            int contentW = Math.min(w, Math.max(1, cachedMeasuredW));
+            float lastBaselineRel =
+                    -fm.ascent + 1.5f * density + (cachedLines.length - 1) * cachedLineHeight;
+            float drawnBottom =
+                    Math.max(
+                            contentH,
+                            lastBaselineRel
+                                    + Math.max(
+                                            fm.bottom + 3.0f * density,
+                                            Math.max(2f * density, fm.descent * 0.52f)
+                                                    + Math.max(2f, 2.2f * density)));
+            if (!cachedSeal.isEmpty()) {
+                float sealH = cachedSealH > 0f ? cachedSealH : 20f * density;
+                float sealGap = cachedSealGap > 0f ? cachedSealGap : 4f * density;
+                float sealBottom =
+                        cachedSealOnNewLine
+                                ? (lastBaselineRel + fm.descent + sealGap + sealH + 2f * density)
+                                : (lastBaselineRel + sealH * 0.2f + 2f * density);
+                drawnBottom = Math.max(drawnBottom, sealBottom);
+            }
+            int rasterContentH = Math.max(1, (int) Math.ceil(drawnBottom));
+            int rasterW = contentW + bleedLeft + bleedRight;
+            int rasterH = rasterContentH + bleedTop + bleedBottom;
+
+            // Pre-render multi-pass stroked/gradient CJK calligraphy into an immutable off-screen
+            // software ARGB_8888 bitmap sized to tight text bounds + bleed margins so large
+            // fake-bold stroked glyphs never thrash Android TV HWUI/Mali GPU A8 font atlases.
+            if (canRasterizeCalligraphyToBitmap(rasterW, rasterH)) {
+                String key =
+                        buildCalligraphyRasterKey(
+                                title,
+                                cachedSeal,
+                                rasterW,
+                                rasterH,
+                                styleVariant,
+                                fixedSlotHeight,
+                                compactMode,
+                                maxTextHeightPx,
+                                baseTextSizeSp,
+                                density,
+                                scaledDensity);
+                if (bitmapDirty
+                        || rasterBitmap == null
+                        || rasterBitmap.getWidth() != rasterW
+                        || rasterBitmap.getHeight() != rasterH
+                        || !key.equals(rasterCacheKey)) {
+                    try {
+                        Bitmap fresh =
+                                Bitmap.createBitmap(rasterW, rasterH, Bitmap.Config.ARGB_8888);
+                        Canvas offscreen = new Canvas(fresh);
+                        offscreen.translate(bleedLeft, bleedTop);
+                        renderCalligraphyToCanvas(
+                                offscreen, contentW, rasterContentH, contentH, 0f, density);
+                        rasterBitmap = fresh;
+                        rasterBleedLeft = bleedLeft;
+                        rasterBleedTop = bleedTop;
+                        rasterCacheKey = key;
+                        bitmapDirty = false;
+                    } catch (OutOfMemoryError oom) {
+                        releaseRasterBitmap();
+                    }
+                }
+                if (rasterBitmap != null) {
+                    canvas.drawBitmap(
+                            rasterBitmap,
+                            -rasterBleedLeft,
+                            topOffset - rasterBleedTop,
+                            rasterPaint);
+                    return;
+                }
+            } else {
+                releaseRasterBitmap();
+            }
+            renderCalligraphyToCanvas(canvas, w, h, contentH, topOffset, density);
+        }
+
+        private void renderCalligraphyToCanvas(
+                Canvas canvas, int w, int h, float contentH, float topOffset, float density) {
             if (cachedShaderH != Math.round(contentH)
                     || Math.abs(cachedShaderTop - topOffset) > 0.5f
                     || cachedVariant != styleVariant) {
@@ -975,10 +1166,9 @@ final class TvArtisticTitleView extends FrameLayout {
             }
 
             // Subtle cinema-poster gold/jade hairline ornament under fallback title
-            float barW =
-                    Math.min(Math.max(54f * density, lastLineW * 0.44f), getWidth() - padX * 2f);
+            float barW = Math.min(Math.max(54f * density, lastLineW * 0.44f), w - padX * 2f);
             float barY = lastBaseline + Math.max(2f * density, fm.descent * 0.52f);
-            if (barW > 20f && barY + 2f * density < getHeight()) {
+            if (barW > 20f && barY + 2f * density < h) {
                 if (Math.abs(cachedOrnPadX - padX) > 0.5f
                         || Math.abs(cachedOrnBarY - barY) > 0.5f
                         || Math.abs(cachedOrnBarW - barW) > 0.5f

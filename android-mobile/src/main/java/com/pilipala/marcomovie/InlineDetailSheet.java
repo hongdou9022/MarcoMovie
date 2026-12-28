@@ -1,7 +1,6 @@
 package com.pilipala.marcomovie;
 
 import android.animation.ValueAnimator;
-import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -121,11 +120,7 @@ final class InlineDetailSheet extends ViewGroup {
         titleHeader = new FrameLayout(a);
         titleHeader.setTag("detail-inline-title-header");
         titleHeader.setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(8));
-        titleHeader.setBackground(
-                new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[] {0xCC0A0B0E, 0xA80A0B0E, 0x800A0B0E, Color.TRANSPARENT}));
-
+        // Keep the artwork continuous while the sheet moves. Only the glyphs cast a shadow.
         artisticTitle = new MobileArtisticTitleView(a);
         artisticTitle.setTag("detail-inline-artistic-title");
         artisticTitle.configureLayout(

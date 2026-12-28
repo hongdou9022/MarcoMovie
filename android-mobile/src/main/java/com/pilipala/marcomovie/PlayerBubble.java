@@ -11,6 +11,10 @@ final class PlayerBubble {
         void accept(int index);
     }
 
+    interface FloatAction {
+        void accept(float value);
+    }
+
     static Dialog show(
             MainActivity a,
             View anchor,

@@ -91,6 +91,10 @@ final class TvPlaybackTelemetry {
         String surfaceOutputName = "";
         int displayWidth;
         int displayHeight;
+        int physicalDisplayWidth;
+        int physicalDisplayHeight;
+        int maxSupportedDisplayWidth;
+        int maxSupportedDisplayHeight;
         float displayRefreshHz;
         int[] displaySupportedHdrTypes;
         boolean localMedia;
@@ -324,21 +328,34 @@ final class TvPlaybackTelemetry {
         if (!fpsText.isEmpty()) {
             renderRows.add(new Row("视频帧率", fpsText, TONE_NORMAL));
         }
-        if (h.displayRefreshHz > 1f) {
+        if (Float.isFinite(h.displayRefreshHz) && h.displayRefreshHz > 1f) {
             renderRows.add(
                     new Row(
                             "屏幕刷新",
                             String.format(Locale.US, "%.2f Hz", h.displayRefreshHz),
                             TONE_NORMAL));
         }
-        String tvOutput =
-                formatTvDisplayOutput(
+        boolean videoDecoderSoftware = isVideoSoftwareDecode(d, isMpv);
+        boolean hasDecodedVideo = width > 0 && height > 0;
+        boolean gpuRendered = isMpv || dv5Gl;
+        boolean hardwareVideoOverlay =
+                hasDecodedVideo && !gpuRendered && h.surfaceIsSurfaceView && !videoDecoderSoftware;
+        Row tvOutputRow =
+                buildTvDisplayOutputRow(
                         h.displayWidth,
                         h.displayHeight,
+                        h.physicalDisplayWidth,
+                        h.physicalDisplayHeight,
+                        h.maxSupportedDisplayWidth,
+                        h.maxSupportedDisplayHeight,
                         h.displayRefreshHz,
-                        h.displaySupportedHdrTypes);
-        if (!tvOutput.isEmpty()) {
-            renderRows.add(new Row("电视输出", tvOutput, TONE_NORMAL));
+                        h.displaySupportedHdrTypes,
+                        width,
+                        height,
+                        hardwareVideoOverlay,
+                        gpuRendered);
+        if (tvOutputRow != null) {
+            renderRows.add(tvOutputRow);
         }
         Row dropRow = buildDroppedFramesRow(d, isMpv);
         if (dropRow != null) {
@@ -1166,27 +1183,27 @@ final class TvPlaybackTelemetry {
         return "";
     }
 
+    private static String shortDisplayResolutionTag(int w, int h) {
+        int longEdge = Math.max(w, h);
+        if (longEdge >= 7200) return "8K";
+        if (longEdge >= 3600) return "4K";
+        if (longEdge >= 2400) return "2K";
+        if (longEdge >= 1800) return "1080P";
+        return w + "×" + h;
+    }
+
     static String formatTvDisplayOutput(
             int displayW, int displayH, float refreshHz, int[] supportedHdrTypes) {
         List<String> parts = new ArrayList<>(2);
+        boolean validHz = Float.isFinite(refreshHz) && refreshHz > 1f;
         if (displayW > 0 && displayH > 0) {
-            int longEdge = Math.max(displayW, displayH);
-            String resTag =
-                    longEdge >= 7200
-                            ? "8K"
-                            : (longEdge >= 3600
-                                    ? "4K"
-                                    : (longEdge >= 2400
-                                            ? "2K"
-                                            : (longEdge >= 1800
-                                                    ? "1080P"
-                                                    : (displayW + "×" + displayH))));
-            if (refreshHz > 1f) {
+            String resTag = shortDisplayResolutionTag(displayW, displayH);
+            if (validHz) {
                 parts.add(resTag + "@" + formatRefreshShort(refreshHz) + "Hz");
             } else {
                 parts.add(resTag);
             }
-        } else if (refreshHz > 1f) {
+        } else if (validHz) {
             parts.add(formatRefreshShort(refreshHz) + "Hz");
         }
         String hdrCaps = formatDisplayHdrCaps(supportedHdrTypes);
@@ -1194,6 +1211,91 @@ final class TvPlaybackTelemetry {
             parts.add(hdrCaps);
         }
         return joinBullets(parts);
+    }
+
+    /**
+     * Formats truthful TV display output accounting for Android TV's split 1080p UI framebuffer vs
+     * native 4K HWC hardware video overlay plane (e.g. MediaTek / Sony / TCL / Hisense / Xiaomi 4K
+     * panels reporting {@code 1920x1080} via {@code Display.getMode()} while {@code
+     * vendor.display-size} / {@code sys.display-size} is {@code 3840x2160}).
+     */
+    static Row buildTvDisplayOutputRow(
+            int activeW,
+            int activeH,
+            int physicalW,
+            int physicalH,
+            int maxSupportedW,
+            int maxSupportedH,
+            float refreshHz,
+            int[] supportedHdrTypes,
+            int videoW,
+            int videoH,
+            boolean hardwareVideoOverlay,
+            boolean gpuRendered) {
+        int activeLong = Math.max(activeW, activeH);
+        int physicalLong = Math.max(physicalW, physicalH);
+        int maxModeLong = Math.max(maxSupportedW, maxSupportedH);
+        int videoLong = Math.max(videoW, videoH);
+        String hdrCaps = formatDisplayHdrCaps(supportedHdrTypes);
+        boolean validHz = Float.isFinite(refreshHz) && refreshHz > 1f;
+        String hzSuffix = validHz ? ("@" + formatRefreshShort(refreshHz) + "Hz") : "";
+
+        // Case 1: Device exposes a switchable higher Display.Mode (e.g. 4K HDMI mode) while
+        // currently in a lower active mode — report honestly instead of claiming HWC 4K output.
+        if (activeW > 0 && activeH > 0 && maxModeLong > activeLong && videoLong >= 2400) {
+            String activeTag = shortDisplayResolutionTag(activeW, activeH);
+            String maxTag = shortDisplayResolutionTag(maxSupportedW, maxSupportedH);
+            List<String> parts = new ArrayList<>(2);
+            parts.add(activeTag + hzSuffix + "（设备支持 " + maxTag + "）");
+            if (!hdrCaps.isEmpty()) parts.add(hdrCaps);
+            return new Row("电视输出", joinBullets(parts), TONE_WARN);
+        }
+
+        // Case 2: Single-resolution Android UI mode where physical TV panel is verified higher
+        // (e.g. 4K panel with 1080p UI compositor via vendor.display-size / sys.display-size /
+        // Bravia QFHD).
+        if (activeW > 0 && activeH > 0 && physicalLong > activeLong && maxModeLong <= activeLong) {
+            String physTag = shortDisplayResolutionTag(physicalW, physicalH);
+            String activeTag = shortDisplayResolutionTag(activeW, activeH);
+            List<String> parts = new ArrayList<>(2);
+            int tone;
+            if (videoW <= 0 || videoH <= 0) {
+                parts.add(physTag + hzSuffix + "（面板 · UI " + activeTag + "）");
+                tone = TONE_NORMAL;
+            } else if (hardwareVideoOverlay) {
+                parts.add(physTag + hzSuffix + "（硬件直出 · UI " + activeTag + "）");
+                tone = TONE_GOOD;
+            } else if (gpuRendered) {
+                parts.add(activeTag + hzSuffix + "（GPU 渲染 · 面板 " + physTag + "）");
+                tone = TONE_WARN;
+            } else {
+                parts.add(activeTag + hzSuffix + "（UI 合成 · 面板 " + physTag + "）");
+                tone = TONE_WARN;
+            }
+            if (!hdrCaps.isEmpty()) parts.add(hdrCaps);
+            return new Row("电视输出", joinBullets(parts), tone);
+        }
+
+        // Case 3: Fixed 1080p Android UI mode (no higher Display.Mode and vendor.display-size
+        // unavailable/restricted), while actively playing 4K video through SurfaceView hardware
+        // video overlay on an HDR-capable TV: clearly label UI vs HWC video plane without
+        // fabricating an unverified panel resolution.
+        if (activeW > 0
+                && activeH > 0
+                && activeLong < 3600
+                && maxModeLong <= activeLong
+                && videoLong >= 3600
+                && hardwareVideoOverlay
+                && !hdrCaps.isEmpty()) {
+            String activeTag = shortDisplayResolutionTag(activeW, activeH);
+            List<String> parts = new ArrayList<>(2);
+            parts.add("UI " + activeTag + hzSuffix + "（硬件视频图层直出）");
+            parts.add(hdrCaps);
+            return new Row("电视输出", joinBullets(parts), TONE_GOOD);
+        }
+
+        String standard = formatTvDisplayOutput(activeW, activeH, refreshHz, supportedHdrTypes);
+        return standard.isEmpty() ? null : new Row("电视输出", standard, TONE_NORMAL);
     }
 
     static String formatDisplayHdrCaps(int[] types) {

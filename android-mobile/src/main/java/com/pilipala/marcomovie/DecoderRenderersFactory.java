@@ -2,11 +2,13 @@ package com.pilipala.marcomovie;
 
 import android.content.Context;
 import android.media.MediaCodecInfo.CodecCapabilities;
+import android.media.MediaCodecInfo.VideoCapabilities;
 import android.media.MediaCrypto;
 import android.media.MediaFormat;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
@@ -25,6 +27,7 @@ import androidx.media3.exoplayer.text.TextOutput;
 import androidx.media3.exoplayer.text.TextRenderer;
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,6 +43,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
     private final Context appContext;
     private final int mode;
     private final boolean displaySupportsDolbyVision;
+    private final float displayRefreshHz;
 
     DecoderRenderersFactory(Context context, int decoderMode) {
         super(context);
@@ -47,7 +51,14 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         appContext = context.getApplicationContext();
         mode = decoderMode;
         displaySupportsDolbyVision = hasDisplayDolbyVisionSupport(appContext);
+        displayRefreshHz = resolveDisplayRefreshHz(appContext);
         setEnableDecoderFallback(true);
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                forceEnableMediaCodecAsynchronousQueueing();
+            } catch (Throwable ignored) {
+            }
+        }
         setExtensionRendererMode(
                 (mode == 2
                                 || mode == 3
@@ -66,6 +77,124 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 || lower.contains("ffmpeg")
                 || lower.contains("libvpx")
                 || lower.contains("dav1d");
+    }
+
+    static float resolveDisplayRefreshHz(Context context) {
+        if (context == null) return 60f;
+        try {
+            android.hardware.display.DisplayManager dm =
+                    (android.hardware.display.DisplayManager)
+                            context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                android.view.Display display = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+                if (display != null) {
+                    float hz = display.getRefreshRate();
+                    if (!Float.isNaN(hz) && hz >= 30f && hz <= 240f) {
+                        return hz;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return 60f;
+    }
+
+    /**
+     * Pure-JVM MediaCodec operating-rate policy for smooth high-FPS accelerated playback:
+     * <ul>
+     *   <li>Software decoders return {@code -1f} (unset) so vendor DVFS hints never stall SW decode.
+     *   <li>HLS/TS high-FPS streams that omit container {@code frameRate} still request a proactive
+     *       {@code 60f * speed} hardware clock boost when {@code speed > 1.05x}.
+     *   <li>Clamps extreme rates (e.g. 120fps * 3x = 360fps) to the decoder's safe upper ceiling
+     *       (capped at 240fps) so MediaTek/Qualcomm/Kirin drivers never reject or throttle.
+     * </ul>
+     */
+    static float resolveCodecOperatingRate(
+            float targetPlaybackSpeed,
+            float formatFrameRate,
+            float maxSupportedFps,
+            boolean softwareCodec) {
+        if (softwareCodec) return -1f;
+        float speed =
+                (Float.isNaN(targetPlaybackSpeed) || targetPlaybackSpeed <= 0f)
+                        ? 1f
+                        : targetPlaybackSpeed;
+        float baseFps;
+        if (!Float.isNaN(formatFrameRate) && formatFrameRate > 1f) {
+            baseFps = formatFrameRate;
+        } else if (speed > 1.05f) {
+            baseFps = 60f;
+        } else {
+            return -1f;
+        }
+        float desired = baseFps * Math.max(1f, speed);
+        if (speed > 1.05f) {
+            desired *= 1.05f;
+        }
+        float ceiling = 240f;
+        if (!Float.isNaN(maxSupportedFps) && maxSupportedFps > 1f) {
+            ceiling = Math.min(240f, Math.max(60f, maxSupportedFps));
+        }
+        return Math.min(desired, ceiling);
+    }
+
+    /**
+     * Pure-JVM high-FPS accelerated frame-thinning predicate: skips redundant intermediate decoded
+     * output buffers when {@code sourceFps * speed} exceeds the physical display refresh ceiling
+     * (e.g. 60fps @ 2x = 120fps on a 60Hz display, or 120fps @ 2x = 240fps on 120Hz), preventing
+     * SurfaceFlinger BufferQueue saturation and decoder backpressure stalls.
+     */
+    static boolean shouldThinHighFpsOutputFrame(
+            float playbackSpeed,
+            float sourceFps,
+            float displayRefreshHz,
+            long bufferPresentationTimeUs,
+            long lastRenderedPtsUs,
+            boolean isLastBuffer,
+            boolean isDecodeOnlyBuffer) {
+        if (isLastBuffer
+                || isDecodeOnlyBuffer
+                || Float.isNaN(playbackSpeed)
+                || playbackSpeed <= 1.15f
+                || lastRenderedPtsUs == C.TIME_UNSET
+                || bufferPresentationTimeUs <= lastRenderedPtsUs) {
+            return false;
+        }
+        float safeDisplayHz =
+                (!Float.isNaN(displayRefreshHz)
+                                && displayRefreshHz >= 30f
+                                && displayRefreshHz <= 240f)
+                        ? displayRefreshHz
+                        : 60f;
+        float safeSourceFps =
+                (!Float.isNaN(sourceFps) && sourceFps >= 10f && sourceFps <= 240f)
+                        ? sourceFps
+                        : 30f;
+        float effectiveFps = safeSourceFps * playbackSpeed;
+        if (effectiveFps <= safeDisplayHz * 1.08f) {
+            return false;
+        }
+        long minPtsStepUs = (long) ((1_000_000.0 * playbackSpeed) / safeDisplayHz * 0.85);
+        long ptsDeltaUs = bufferPresentationTimeUs - lastRenderedPtsUs;
+        return ptsDeltaUs < minPtsStepUs;
+    }
+
+    /**
+     * Pure-JVM keyframe-drop threshold: widens Media3's default -500ms flush trigger to -1.25s
+     * during high-FPS accelerated playback so transient decode bursts smoothly drop individual
+     * output buffers instead of triggering repeated multi-second keyframe-flush freeze loops.
+     */
+    static long resolveKeyframeDropThresholdUs(float playbackSpeed, float sourceFps) {
+        if (!Float.isNaN(playbackSpeed) && playbackSpeed > 1.15f) {
+            boolean highFps =
+                    (!Float.isNaN(sourceFps) && sourceFps >= 45f)
+                            || (sourceFps <= 0f && playbackSpeed >= 1.5f)
+                            || (!Float.isNaN(sourceFps) && sourceFps * playbackSpeed >= 75f);
+            if (highFps) {
+                return -1_250_000L;
+            }
+        }
+        return -500_000L;
     }
 
     private static boolean isDolbyVisionConfigRecord(byte[] buf) {
@@ -228,6 +357,16 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 .build();
     }
 
+    static boolean hasConvertibleDolbyVisionMetadata(Format format) {
+        if (format == null || isDolbyVisionProfile5(format)) {
+            return false;
+        }
+        if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
+            return true;
+        }
+        return extractDolbyVisionProfile(format) > 0;
+    }
+
     static Format toBaseLayerFormat(Format format) {
         if (format == null) return null;
         // Dolby Vision Profile 5 uses proprietary IPT-PQ-C2 without an HEVC YCbCr base layer.
@@ -235,7 +374,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         if (isDolbyVisionProfile5(format)) {
             return ensureDolbyVisionMime(format);
         }
-        if (!MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
+        if (!hasConvertibleDolbyVisionMetadata(format)) {
             return format;
         }
         String codecsLower = format.codecs == null ? "" : format.codecs.toLowerCase(Locale.ROOT);
@@ -278,10 +417,11 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         if (isDolbyVisionProfile5(format)) {
             return ensureDolbyVisionMime(format);
         }
-        if (!MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) {
+        if (!hasConvertibleDolbyVisionMetadata(format)) {
             return format;
         }
-        if (hasNativeDolbyVisionDecoder(format)) {
+        if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)
+                && hasNativeDolbyVisionDecoder(format)) {
             return format;
         }
         return toBaseLayerFormat(format);
@@ -341,6 +481,196 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         handler,
                         listener,
                         MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY) {
+                    private float activePlaybackSpeed = 1f;
+                    private float activeSourceFps = Format.NO_VALUE;
+                    private long lastRenderedPtsUs = C.TIME_UNSET;
+                    private long lastKeyframeDropRealtimeMs = 0L;
+                    private boolean droppedOrSkippedInCall = false;
+
+                    @Override
+                    public void setPlaybackSpeed(
+                            float currentPlaybackSpeed, float targetPlaybackSpeed)
+                            throws ExoPlaybackException {
+                        float nextSpeed =
+                                targetPlaybackSpeed > 0f
+                                        ? targetPlaybackSpeed
+                                        : currentPlaybackSpeed;
+                        if (nextSpeed > 0f && !Float.isNaN(nextSpeed)) {
+                            activePlaybackSpeed = nextSpeed;
+                        }
+                        lastRenderedPtsUs = C.TIME_UNSET;
+                        super.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed);
+                    }
+
+                    @Override
+                    protected void onPositionReset(long positionUs, boolean joining)
+                            throws ExoPlaybackException {
+                        lastRenderedPtsUs = C.TIME_UNSET;
+                        super.onPositionReset(positionUs, joining);
+                    }
+
+                    @Override
+                    protected void onOutputFormatChanged(Format format, MediaFormat mediaFormat) {
+                        if (format != null && format.frameRate > 1f) {
+                            activeSourceFps = format.frameRate;
+                        } else if (mediaFormat != null
+                                && mediaFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            try {
+                                float mfFps = mediaFormat.getFloat(MediaFormat.KEY_FRAME_RATE);
+                                if (mfFps > 1f) activeSourceFps = mfFps;
+                            } catch (Throwable ignored) {
+                                try {
+                                    int mfFpsInt =
+                                            mediaFormat.getInteger(MediaFormat.KEY_FRAME_RATE);
+                                    if (mfFpsInt > 1) activeSourceFps = (float) mfFpsInt;
+                                } catch (Throwable ignored2) {
+                                }
+                            }
+                        }
+                        super.onOutputFormatChanged(format, mediaFormat);
+                    }
+
+                    @Override
+                    protected float getCodecOperatingRateV23(
+                            float targetPlaybackSpeed, Format format, Format[] streamFormats) {
+                        float maxFps = Format.NO_VALUE;
+                        if (streamFormats != null) {
+                            for (Format sf : streamFormats) {
+                                if (sf != null && sf.frameRate > maxFps) {
+                                    maxFps = sf.frameRate;
+                                }
+                            }
+                        }
+                        if (format != null && format.frameRate > maxFps) {
+                            maxFps = format.frameRate;
+                        }
+                        if (maxFps <= 1f && activeSourceFps > 1f) {
+                            maxFps = activeSourceFps;
+                        }
+                        MediaCodecInfo info = getCodecInfo();
+                        boolean sw = info != null && isSoftwareCodec(info);
+                        float supportedCeiling = Format.NO_VALUE;
+                        if (!sw
+                                && info != null
+                                && info.capabilities != null
+                                && format != null
+                                && format.width > 0
+                                && format.height > 0) {
+                            try {
+                                VideoCapabilities vc = info.capabilities.getVideoCapabilities();
+                                if (vc != null) {
+                                    android.util.Range<Double> fpsRange =
+                                            vc.getSupportedFrameRatesFor(
+                                                    format.width, format.height);
+                                    if (fpsRange != null && fpsRange.getUpper() != null) {
+                                        supportedCeiling = fpsRange.getUpper().floatValue();
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        float resolvedRate =
+                                resolveCodecOperatingRate(
+                                        targetPlaybackSpeed, maxFps, supportedCeiling, sw);
+                        return resolvedRate > 0f ? resolvedRate : CODEC_OPERATING_RATE_UNSET;
+                    }
+
+                    @Override
+                    protected boolean shouldDropOutputBuffer(
+                            long earlyUs, long elapsedRealtimeUs, boolean isLastBuffer) {
+                        if (!isLastBuffer
+                                && activePlaybackSpeed > 1.15f
+                                && activeSourceFps * activePlaybackSpeed >= 75f
+                                && earlyUs < -20_000L) {
+                            return true;
+                        }
+                        return super.shouldDropOutputBuffer(
+                                earlyUs, elapsedRealtimeUs, isLastBuffer);
+                    }
+
+                    @Override
+                    protected boolean shouldDropBuffersToKeyframe(
+                            long earlyUs, long elapsedRealtimeUs, boolean isLastBuffer) {
+                        if (isLastBuffer) return false;
+                        long thresholdUs =
+                                resolveKeyframeDropThresholdUs(
+                                        activePlaybackSpeed, activeSourceFps);
+                        if (earlyUs >= thresholdUs) {
+                            return false;
+                        }
+                        if (activePlaybackSpeed > 1.15f) {
+                            long nowMs = SystemClock.elapsedRealtime();
+                            if (lastKeyframeDropRealtimeMs > 0L
+                                    && (nowMs - lastKeyframeDropRealtimeMs) < 2_500L) {
+                                return false;
+                            }
+                            lastKeyframeDropRealtimeMs = nowMs;
+                        }
+                        return true;
+                    }
+
+                    @Override
+                    protected void dropOutputBuffer(
+                            MediaCodecAdapter codec, int index, long presentationTimeUs) {
+                        droppedOrSkippedInCall = true;
+                        super.dropOutputBuffer(codec, index, presentationTimeUs);
+                    }
+
+                    @Override
+                    protected void skipOutputBuffer(
+                            MediaCodecAdapter codec, int index, long presentationTimeUs) {
+                        droppedOrSkippedInCall = true;
+                        super.skipOutputBuffer(codec, index, presentationTimeUs);
+                    }
+
+                    @Override
+                    protected boolean processOutputBuffer(
+                            long positionUs,
+                            long elapsedRealtimeUs,
+                            MediaCodecAdapter codec,
+                            ByteBuffer buffer,
+                            int bufferIndex,
+                            int bufferFlags,
+                            int sampleCount,
+                            long bufferPresentationTimeUs,
+                            boolean isDecodeOnlyBuffer,
+                            boolean isLastBuffer,
+                            Format format)
+                            throws ExoPlaybackException {
+                        if (format != null && format.frameRate > 1f) {
+                            activeSourceFps = format.frameRate;
+                        }
+                        if (shouldThinHighFpsOutputFrame(
+                                activePlaybackSpeed,
+                                activeSourceFps,
+                                displayRefreshHz,
+                                bufferPresentationTimeUs,
+                                lastRenderedPtsUs,
+                                isLastBuffer,
+                                isDecodeOnlyBuffer)) {
+                            skipOutputBuffer(codec, bufferIndex, bufferPresentationTimeUs);
+                            return true;
+                        }
+                        droppedOrSkippedInCall = false;
+                        boolean processed =
+                                super.processOutputBuffer(
+                                        positionUs,
+                                        elapsedRealtimeUs,
+                                        codec,
+                                        buffer,
+                                        bufferIndex,
+                                        bufferFlags,
+                                        sampleCount,
+                                        bufferPresentationTimeUs,
+                                        isDecodeOnlyBuffer,
+                                        isLastBuffer,
+                                        format);
+                        if (processed && !isDecodeOnlyBuffer && !droppedOrSkippedInCall) {
+                            lastRenderedPtsUs = bufferPresentationTimeUs;
+                        }
+                        return processed;
+                    }
+
                     @Override
                     protected int supportsFormat(
                             MediaCodecSelector mediaCodecSelector, Format format)
@@ -497,6 +827,17 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                 super.getMediaCodecConfiguration(
                                         codecInfo, resolved, crypto, codecOperatingRate);
                         MediaFormat mf = config.mediaFormat;
+                        if (mf != null
+                                && Build.VERSION.SDK_INT >= 23
+                                && (codecInfo == null || !isSoftwareCodec(codecInfo))) {
+                            if (!mf.containsKey(MediaFormat.KEY_PRIORITY)) {
+                                mf.setInteger(MediaFormat.KEY_PRIORITY, 0);
+                            }
+                            if (Build.VERSION.SDK_INT >= 31
+                                    && !mf.containsKey("allow-frame-drop")) {
+                                mf.setInteger("allow-frame-drop", 1);
+                            }
+                        }
                         if (mf != null && Build.VERSION.SDK_INT >= 24) {
                             boolean isHdr =
                                     resolved != null && ColorInfo.isTransferHdr(resolved.colorInfo);
@@ -552,6 +893,9 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                     protected DecoderReuseEvaluation onInputFormatChanged(FormatHolder formatHolder)
                             throws ExoPlaybackException {
                         if (formatHolder != null && formatHolder.format != null) {
+                            if (formatHolder.format.frameRate > 1f) {
+                                activeSourceFps = formatHolder.format.frameRate;
+                            }
                             if (isDolbyVisionProfile5(formatHolder.format)) {
                                 formatHolder.format = ensureDolbyVisionMime(formatHolder.format);
                             } else if (mode == 2

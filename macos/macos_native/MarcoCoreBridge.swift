@@ -468,6 +468,9 @@ final class MarcoPosterImageCache {
   private let diskCache = MarcoPosterDiskCache()
 
   private var inflight: [String: Task<NSImage?, Never>] = [:]
+  /// Active user-configured TMDB image mirror base URL.
+  /// Empty means the default TMDB image host.
+  var activeTmdbImageBaseUrl: String = ""
   private let doubanBidCookie: String = {
     let chars = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
     var s = "bid="
@@ -494,15 +497,31 @@ final class MarcoPosterImageCache {
   }
 
   /// Upgrades known domestic & TMDB thumbnail URLs to full HD while preserving signed URLs.
+  /// When [tmdbImageBaseUrl] is configured to a custom proxy mirror, `/t/p/...` URLs from
+  /// saved history/favorites/overrides are rewritten to the active mirror AND kept at
+  /// fast `w1280` (landscape) / `w500` (card) sizes instead of forcing 2-8MB `/original/`.
   nonisolated static func upgradeImageUrlToHd(
     _ rawUrl: String,
-    preferLandscape: Bool = false
+    preferLandscape: Bool = false,
+    tmdbImageBaseUrl: String = ""
   ) -> String {
     var clean = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
     if clean.isEmpty { return "" }
     if clean.hasPrefix("//") {
       clean = "https:" + clean
     }
+    if let tpRange = clean.range(of: "/t/p/") {
+      var customBase = tmdbImageBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+      while customBase.hasSuffix("/") {
+        customBase.removeLast()
+      }
+      if customBase.hasPrefix("http://") || customBase.hasPrefix("https://") {
+        let suffix = String(clean[tpRange.lowerBound...])
+        clean = customBase + suffix
+      }
+    }
+    let isCustomTmdbMirror = clean.contains("/t/p/")
+      && !clean.lowercased().contains("://image.tmdb.org/")
     if clean.contains("doubanio.com") {
       if clean.hasPrefix("http://") {
         clean = "https://" + clean.dropFirst("http://".count)
@@ -533,6 +552,16 @@ final class MarcoPosterImageCache {
       if !clean.contains("qnmob") && clean.lowercased().hasSuffix(".webp") {
         clean = String(clean.dropLast(5)) + ".jpg"
       }
+    } else if preferLandscape && isCustomTmdbMirror {
+      clean = clean
+        .replacingOccurrences(of: "/t/p/original/", with: "/t/p/w1280/")
+        .replacingOccurrences(of: "/t/p/w300/", with: "/t/p/w1280/")
+        .replacingOccurrences(of: "/t/p/w780/", with: "/t/p/w1280/")
+    } else if !preferLandscape && isCustomTmdbMirror {
+      clean = clean
+        .replacingOccurrences(of: "/t/p/w300/", with: "/t/p/w500/")
+        .replacingOccurrences(of: "/t/p/w342/", with: "/t/p/w500/")
+        .replacingOccurrences(of: "/t/p/w780/", with: "/t/p/w500/")
     } else if preferLandscape
       && (clean.contains("/t/p/w300/") || clean.contains("/t/p/w780/") || clean.contains("/t/p/w1280/")) {
       // On Retina macOS (2880-5120px wide), TMDB w1280 (720p, often 32-100KB re-compressed)
@@ -644,14 +673,14 @@ final class MarcoPosterImageCache {
     let y = year.trimmingCharacters(in: .whitespacesAndNewlines)
     if isLandscape {
       if !t.isEmpty {
-        return "backdrop_hd3|\(norm)|\(t)|\(y)"
+        return "backdrop_hd4|\(norm)|\(t)|\(y)"
       }
-      return norm.isEmpty ? "backdrop_hd3||\(t)|\(y)" : "backdrop_hd3|\(norm)"
+      return norm.isEmpty ? "backdrop_hd4||\(t)|\(y)" : "backdrop_hd4|\(norm)"
     }
     if !norm.isEmpty {
       return norm
     }
-    return t.isEmpty ? "" : "title|\(t)|\(y)"
+    return t.isEmpty ? "" : "title_v2|\(t)|\(y)"
   }
 
   /// Synchronous O(1) memory lookup by raw URL + decode tier (also checks larger tiers for instant reuse).
@@ -1145,8 +1174,12 @@ final class MarcoPosterImageCache {
       }
     }
 
-    // Upgrade known domestic & TMDB CDNs to crisp HTTPS HD (Retina /original for TMDB backdrops)
-    clean = Self.upgradeImageUrlToHd(clean, preferLandscape: preferLandscape)
+    // Upgrade known domestic & TMDB CDNs to crisp HTTPS HD (keeping fast w1280/w500 on custom mirrors)
+    clean = Self.upgradeImageUrlToHd(
+      clean,
+      preferLandscape: preferLandscape,
+      tmdbImageBaseUrl: activeTmdbImageBaseUrl
+    )
 
     let resolvedUrl: URL? = URL(string: clean) ?? {
       if let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) {
@@ -1186,6 +1219,10 @@ final class MarcoPosterImageCache {
     } else if host.hasSuffix("sinaimg.cn") || host.hasSuffix("weibo.cn") {
       if mergedHeaders["Referer"] == nil {
         mergedHeaders["Referer"] = "https://weibo.com/"
+      }
+    } else if host.hasSuffix("bcebos.com") {
+      if mergedHeaders["Referer"] == nil {
+        mergedHeaders["Referer"] = "https://baike.baidu.com/"
       }
     } else if mergedHeaders["Referer"] == nil, !host.isEmpty {
       mergedHeaders["Referer"] = "\(scheme)://\(host)/"
@@ -1319,7 +1356,7 @@ final class MarcoPosterImageCache {
     let reqFallback = req.fallbackUrl
     let disk = self.diskCache
     let result: (MarcoDecodedPosterPayload, String)? = await Task.detached(priority: .userInitiated) {
-      let primaryTimeout: TimeInterval = reqFallback != nil ? 6.0 : 10.0
+      let primaryTimeout: TimeInterval = reqFallback != nil ? 9.0 : 10.0
       if let data = await Self.fetchDirectNetworkData(
         url: reqUrl,
         headers: reqHeaders,
@@ -1473,18 +1510,18 @@ final class MarcoPosterImageCache {
 
       if isLandscape {
         var lowResDirectFallback: (payload: MarcoDecodedPosterPayload, resolved: String)? = nil
-        if directReq != nil, Self.isLikelyDirectLandscapeUrl(trimmedUrl),
-           let (directLandscape, resolved) = await self.fetchDirectDecoded(
+        if directReq != nil,
+           let (directCandidate, resolved) = await self.fetchDirectDecoded(
              req: directReq,
              maxPixels: maxPixels,
              diskKey: diskKey,
              normUrl: normUrl,
              isLandscape: true
-           ),
-           Double(directLandscape.width) > Double(directLandscape.height) * 1.15 {
-          if directLandscape.width >= minWideWidth {
+           ) {
+          let isWide = Double(directCandidate.width) > Double(directCandidate.height) * 1.15
+          if isWide && directCandidate.width >= minWideWidth {
             return self.commitDecodedPoster(
-              directLandscape,
+              directCandidate,
               slotKey: slot,
               normalizedUrl: normUrl,
               rawUrl: trimmedUrl,
@@ -1497,7 +1534,9 @@ final class MarcoPosterImageCache {
               isLandscape: true
             )
           }
-          lowResDirectFallback = (directLandscape, resolved)
+          if isWide {
+            lowResDirectFallback = (directCandidate, resolved)
+          }
         }
         if let landscapePayload = await self.fetchCoreDecoded(
           urlString: trimmedUrl,
@@ -3649,6 +3688,7 @@ private struct MarcoBridgeCacheClearRes: Decodable {
 
 private struct MarcoBridgeSyncRunRes: Decodable {
   let message: String
+  let changed: Bool?
   let snapshot: MarcoAppSnapshot?
 }
 
@@ -4175,6 +4215,9 @@ final class MarcoAppStore: ObservableObject {
   private var lastRemoteNoticeFetchAt: Date?
   private var hasStartedRemoteNoticeCheck = false
   private var isCheckingRemoteNotice = false
+  private var hasStartedStartupWebdavSync = false
+  var activePlayerTeardownHandler: (() -> Void)?
+  var pendingFinalProgressTask: Task<Void, Never>?
 
   // Global Poster-Adaptive Ambient Glow forwarded to decoupled MarcoAmbientBackdropStore
   // (never @Published here so hover updates never re-diff MarcoAppStore observers!)
@@ -4204,10 +4247,31 @@ final class MarcoAppStore: ObservableObject {
   @Published var showAuthorContactSheet = false
 
   // TMDB Poster & Backdrop Scraping
-  @Published var tmdbConfig = MarcoTmdbConfig()
+  @Published var tmdbConfig = MarcoTmdbConfig() {
+    didSet {
+      MarcoPosterImageCache.shared.activeTmdbImageBaseUrl = tmdbConfig.imageBaseUrl
+    }
+  }
   @Published var isSavingTmdbConfig = false
   @Published var isTestingTmdb = false
   @Published var lastTmdbTestResult: MarcoTmdbTestResult? = nil
+
+  // Online Subtitle Search & Staging
+  @Published var onlineSubtitleConfig = MarcoOnlineSubtitleConfig()
+  @Published var isSavingOnlineSubtitleConfig = false
+
+  // Multi-Platform Ratings & Weekly Follow Calendar
+  @Published var trackingConfig = MarcoTrackingConfig()
+  @Published var isSavingTrackingConfig = false
+  @Published var isTestingMdblist = false
+  @Published var lastMdblistTestResult: MarcoMdblistTestResult? = nil
+  @Published var followCalendarEntries: [MarcoFollowCalendarEntry] = []
+  @Published var followCalendarTodayWeekday: Int = {
+    let dow = Calendar.current.component(.weekday, from: Date())
+    return dow == 1 ? 7 : (dow - 1)
+  }()
+  @Published var isLoadingFollowCalendar = false
+  @Published var showFollowCalendarSheet = false
 
   // Status Toast
   @Published var toastMessage: String?
@@ -4226,6 +4290,8 @@ final class MarcoAppStore: ObservableObject {
   @Published var selectedSiteKey = ""
   @Published var lives: [MarcoLiveSource] = []
   @Published var favorites: [MarcoFavorite] = []
+  @Published var favoriteUpdates: [MarcoFavoriteUpdateItem] = []
+  @Published var isCheckingFavoriteUpdates: Bool = false
   @Published var history: [MarcoHistoryItem] = []
   @Published var downloads: [MarcoDownloadTask] = []
   @Published var searchHistory: [String] = []
@@ -4377,6 +4443,10 @@ final class MarcoAppStore: ObservableObject {
     sites.first(where: { $0.key == selectedSiteKey }) ?? sites.first(where: { $0.supported }) ?? sites.first
   }
 
+  var unreadFavoriteUpdates: [MarcoFavoriteUpdateItem] {
+    favoriteUpdates.filter { $0.hasUnreadUpdate }
+  }
+
   var activeDownloadCount: Int {
     downloads.filter { $0.isActive }.count
   }
@@ -4430,6 +4500,20 @@ final class MarcoAppStore: ObservableObject {
       applyTmdbPosterUpdates(payload)
     case "heroArtworkUpdated":
       applyHeroArtworkUpdate(payload)
+    case "favoritesUpdated":
+      if let raw = payload["favorites"],
+         JSONSerialization.isValidJSONObject(raw),
+         let data = try? JSONSerialization.data(withJSONObject: raw),
+         let decoded = try? JSONDecoder().decode([MarcoFavorite].self, from: data) {
+        favorites = decoded
+      }
+    case "favoriteUpdatesChanged":
+      if let raw = payload["updates"],
+         JSONSerialization.isValidJSONObject(raw),
+         let data = try? JSONSerialization.data(withJSONObject: raw),
+         let decoded = try? JSONDecoder().decode([MarcoFavoriteUpdateItem].self, from: data) {
+        favoriteUpdates = decoded
+      }
     case "downloadsUpdated":
       if let raw = payload["downloads"],
          JSONSerialization.isValidJSONObject(raw),
@@ -4556,7 +4640,22 @@ final class MarcoAppStore: ObservableObject {
          !decoded.isEmpty {
         var merged = detailEpisodeMeta
         for item in decoded where item.episodeNumber > 0 {
-          merged[item.episodeNumber] = item
+          if let existing = merged[item.episodeNumber] {
+            let nextTitle = existing.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              ? item.title : existing.title
+            let nextSummary = existing.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              ? item.summary : existing.summary
+            let nextCover = existing.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              ? item.coverUrl : existing.coverUrl
+            merged[item.episodeNumber] = MarcoEpisodeMeta(
+              episodeNumber: item.episodeNumber,
+              title: nextTitle,
+              summary: nextSummary,
+              coverUrl: nextCover
+            )
+          } else {
+            merged[item.episodeNumber] = item
+          }
         }
         detailEpisodeMeta = merged
         isLoadingEpisodeMeta = false
@@ -5051,6 +5150,7 @@ final class MarcoAppStore: ObservableObject {
     removedSiteKeys = snapshot.removedSiteKeys
     lives = snapshot.lives
     favorites = snapshot.favorites
+    favoriteUpdates = snapshot.favoriteUpdates
     history = snapshot.history
     downloads = snapshot.downloads
     searchHistory = snapshot.searchHistory
@@ -5084,6 +5184,13 @@ final class MarcoAppStore: ObservableObject {
       }
       Task { @MainActor [weak self] in
         await self?.loadTmdbConfig()
+      }
+      Task { @MainActor [weak self] in
+        await self?.loadOnlineSubtitleConfig()
+        await self?.loadTrackingConfig()
+      }
+      Task { @MainActor [weak self] in
+        await self?.runStartupWebdavSyncIfEnabled()
       }
       async let homeTask: Void = loadHome(forceRefresh: false)
       async let curatedTask: Void = loadCuratedModules(forceRefresh: false)
@@ -5727,6 +5834,23 @@ final class MarcoAppStore: ObservableObject {
       let resolvedTitle = payload.video.title.isEmpty ? target.title : payload.video.title
       let resolvedYear = payload.video.year
       let maxEpCount = payload.video.lines.map(\.episodes.count).max() ?? 0
+      let maxScrapedEpNum = payload.video.lines
+        .flatMap(\.episodes)
+        .compactMap(\.effectiveEpisodeNumber)
+        .max() ?? maxEpCount
+      let detectedSeasonNum: Int? = {
+        if let s = payload.scrapeOverride?.seasonNumber, s > 0 { return s }
+        let seasons = payload.video.lines
+          .flatMap(\.episodes)
+          .compactMap(\.effectiveSeasonNumber)
+          .filter { $0 > 0 }
+        guard !seasons.isEmpty else { return nil }
+        var counts: [Int: Int] = [:]
+        for s in seasons { counts[s, default: 0] += 1 }
+        return counts.max(by: { $0.value < $1.value })?.key
+      }()
+      let overrideSource = payload.scrapeOverride?.source ?? ""
+      let overrideSubjectId = payload.scrapeOverride?.subjectId ?? ""
 
       if !payload.video.actor.isEmpty {
         Task { @MainActor [weak self] in
@@ -5754,13 +5878,20 @@ final class MarcoAppStore: ObservableObject {
               self.isLoadingEpisodeMeta = false
             }
           }
+          var metaParams: [String: Any] = [
+            "title": resolvedTitle,
+            "year": resolvedYear,
+            "episodeCount": maxEpCount,
+            "maxEpisodeNumber": maxScrapedEpNum,
+            "source": overrideSource,
+            "subjectId": overrideSubjectId,
+          ]
+          if let s = detectedSeasonNum, s > 0 {
+            metaParams["seasonNumber"] = s
+          }
           if let metaRes: MarcoBridgeEpisodeMetaRes = try? await self.bridge.call(
             "fetchEpisodeMetadata",
-            params: [
-              "title": resolvedTitle,
-              "year": resolvedYear,
-              "episodeCount": maxEpCount,
-            ]
+            params: metaParams
           ) {
             guard gen == self.detailLoadGen, self.presentedDetailTarget?.id == target.id else { return }
             var map: [Int: MarcoEpisodeMeta] = [:]
@@ -5928,7 +6059,18 @@ final class MarcoAppStore: ObservableObject {
   }
 
   func closePlayback() {
+    let teardown = activePlayerTeardownHandler
+    activePlayerTeardownHandler = nil
+    teardown?()
     activePlaybackRequest = nil
+  }
+
+  func awaitPendingFinalProgressFlush() async {
+    guard let task = pendingFinalProgressTask else { return }
+    await task.value
+    if pendingFinalProgressTask == task {
+      pendingFinalProgressTask = nil
+    }
   }
 
   func resolvePlayback(
@@ -5939,7 +6081,8 @@ final class MarcoAppStore: ObservableObject {
     lineName: String,
     episodeIndex: Int,
     episode: MarcoEpisode,
-    isLive: Bool
+    isLive: Bool,
+    ignoreResume: Bool = false
   ) async throws -> MarcoPlaybackResolution {
     var epDict: [String: Any] = [
       "name": episode.name,
@@ -5964,6 +6107,7 @@ final class MarcoAppStore: ObservableObject {
         "episodeIndex": episodeIndex,
         "episode": epDict,
         "isLive": isLive,
+        "ignoreResume": ignoreResume,
       ]
     )
   }
@@ -5980,10 +6124,12 @@ final class MarcoAppStore: ObservableObject {
     poster: String,
     lineName: String,
     episodeName: String,
+    episodeUrl: String = "",
     episodeIndex: Int,
     positionMs: Int,
     durationMs: Int,
-    paused: Bool
+    paused: Bool,
+    finalReport: Bool = false
   ) async {
     try? await bridge.callVoid(
       "reportPlaybackProgress",
@@ -5995,10 +6141,12 @@ final class MarcoAppStore: ObservableObject {
         "poster": poster,
         "lineName": lineName,
         "episodeName": episodeName,
+        "episodeUrl": episodeUrl,
         "episodeIndex": episodeIndex,
         "positionMs": positionMs,
         "durationMs": durationMs,
         "paused": paused,
+        "finalReport": finalReport,
       ]
     )
   }
@@ -6858,7 +7006,10 @@ final class MarcoAppStore: ObservableObject {
     autoSync: Bool,
     syncSubs: Bool,
     syncHistory: Bool,
-    syncDanmu: Bool
+    syncDanmu: Bool,
+    syncTmdbMirrors: Bool = false,
+    syncSkipSettings: Bool = false,
+    syncFavoriteCalibrations: Bool = false
   ) async {
     var params: [String: Any] = [
       "url": url,
@@ -6867,6 +7018,9 @@ final class MarcoAppStore: ObservableObject {
       "syncSubs": syncSubs,
       "syncHistory": syncHistory,
       "syncDanmu": syncDanmu,
+      "syncTmdbMirrors": syncTmdbMirrors,
+      "syncSkipSettings": syncSkipSettings,
+      "syncFavoriteCalibrations": syncFavoriteCalibrations,
     ]
     if let pw = password, !pw.isEmpty {
       params["password"] = pw
@@ -6877,6 +7031,31 @@ final class MarcoAppStore: ObservableObject {
       showToast("WebDAV 配置已保存")
     } catch {
       showToast("保存 WebDAV 失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  func runStartupWebdavSyncIfEnabled() async {
+    guard isBootstrapped,
+          !hasStartedStartupWebdavSync,
+          !syncConfig.webdavUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          syncConfig.autoSync else {
+      return
+    }
+    hasStartedStartupWebdavSync = true
+    do {
+      let res: MarcoBridgeSyncRunRes = try await bridge.call("syncRunWebdav")
+      if let snap = res.snapshot {
+        if res.changed == true {
+          applySnapshot(snap)
+          if syncConfig.syncTmdbMirrors {
+            await loadTmdbConfig()
+          }
+        } else {
+          syncConfig = snap.syncConfig
+        }
+      }
+    } catch {
+      // Best-effort silent background pull on startup.
     }
   }
 
@@ -7114,14 +7293,130 @@ final class MarcoAppStore: ObservableObject {
     }
   }
 
+  func checkFavoriteUpdates(force: Bool = false) async {
+    guard !isCheckingFavoriteUpdates else { return }
+    isCheckingFavoriteUpdates = true
+    defer { isCheckingFavoriteUpdates = false }
+    struct CheckRes: Decodable {
+      let updates: [MarcoFavoriteUpdateItem]?
+      let checkedCount: Int?
+      let unreadCount: Int?
+    }
+    do {
+      let res: CheckRes = try await bridge.call(
+        "checkFavoriteUpdates",
+        params: ["force": force]
+      )
+      if let list = res.updates {
+        favoriteUpdates = list
+      }
+      if force {
+        let unread = res.unreadCount ?? unreadFavoriteUpdates.count
+        let checked = res.checkedCount ?? 0
+        if unread > 0 {
+          showToast("检测到 \(unread) 部收藏剧集有新集更新")
+        } else if checked > 0 {
+          showToast("已检查 \(checked) 部收藏剧集，暂无新集更新")
+        } else {
+          showToast("当前暂无可检查的连载收藏剧集")
+        }
+      }
+    } catch {
+      if force {
+        showToast("检查收藏更新失败：\(error.localizedDescription)", isError: true)
+      }
+    }
+  }
+
+  func markFavoriteUpdateRead(siteKey: String, videoId: String) async {
+    struct MarkRes: Decodable {
+      let updates: [MarcoFavoriteUpdateItem]?
+    }
+    if let res: MarkRes = try? await bridge.call(
+      "markFavoriteUpdateRead",
+      params: ["siteKey": siteKey, "videoId": videoId]
+    ), let list = res.updates {
+      favoriteUpdates = list
+    }
+  }
+
+  func markAllFavoriteUpdatesRead() async {
+    struct MarkRes: Decodable {
+      let updates: [MarcoFavoriteUpdateItem]?
+    }
+    if let res: MarkRes = try? await bridge.call("markAllFavoriteUpdatesRead"),
+       let list = res.updates {
+      favoriteUpdates = list
+      showToast("已将全部追更提醒标为已读")
+    }
+  }
+
   // MARK: - Series Scrape Helpers
 
-  func searchScrapeCandidates(keyword: String) async -> [MarcoScrapeCandidate] {
+  func searchScrapeCandidates(keyword: String, filter: String = "all") async -> [MarcoScrapeCandidate] {
     let res: MarcoBridgeScrapeCandidatesRes? = try? await bridge.call(
       "searchScrapeCandidates",
-      params: ["keyword": keyword]
+      params: ["keyword": keyword, "filter": filter]
     )
     return res?.candidates ?? []
+  }
+
+  func fetchCandidateEpisodes(
+    source: String,
+    subjectId: String,
+    title: String,
+    year: String = "",
+    seasonNumber: Int? = nil,
+    episodeCount: Int = 0,
+    maxEpisodeNumber: Int = 0
+  ) async -> MarcoCandidateEpisodesPayload? {
+    var params: [String: Any] = [
+      "source": source,
+      "subjectId": subjectId,
+      "title": title,
+      "year": year,
+      "episodeCount": episodeCount,
+      "maxEpisodeNumber": maxEpisodeNumber,
+    ]
+    if let s = seasonNumber, s >= 0 {
+      params["seasonNumber"] = s
+    }
+    return try? await bridge.call("fetchCandidateEpisodes", params: params)
+  }
+
+  func saveEpisodeCalibration(
+    siteKey: String,
+    videoId: String,
+    stableKey: String,
+    rawName: String,
+    calibration: MarcoEpisodeCalibrationInput?,
+    clear: Bool = false,
+    cascadeItems: [[String: Any]] = []
+  ) async -> Bool {
+    do {
+      var params: [String: Any] = [
+        "siteKey": siteKey,
+        "videoId": videoId,
+        "stableKey": stableKey,
+        "rawName": rawName,
+        "clear": clear,
+      ]
+      if let cal = calibration, !clear {
+        params["calibration"] = cal.toDictionary()
+      }
+      if !cascadeItems.isEmpty && !clear {
+        params["cascadeItems"] = cascadeItems
+      }
+      try await bridge.callVoid("saveEpisodeCalibration", params: params)
+      showToast(clear ? "已恢复该集自动识别" : (cascadeItems.isEmpty ? "已保存单集手动刮削" : "已保存单集并顺延校准 \(cascadeItems.count) 集"))
+      if let target = presentedDetailTarget, target.videoId == videoId {
+        await loadDetail(for: target)
+      }
+      return true
+    } catch {
+      showToast("保存单集校准失败：\(error.localizedDescription)", isError: true)
+      return false
+    }
   }
 
   func saveScrapeOverride(siteKey: String, videoId: String, override: MarcoScrapeOverride) async {
@@ -7158,6 +7453,201 @@ final class MarcoAppStore: ObservableObject {
       showToast("清除刮削配置失败：\(error.localizedDescription)", isError: true)
     }
   }
+
+  // MARK: - Online Subtitle Search & Staging
+
+  func loadOnlineSubtitleConfig() async {
+    if let cfg: MarcoOnlineSubtitleConfig = try? await bridge.call("subtitleOnlineConfigGet") {
+      onlineSubtitleConfig = cfg
+    }
+  }
+
+  func saveOnlineSubtitleConfig(
+    assrtToken: String? = nil,
+    openSubtitlesApiKey: String? = nil,
+    clearAssrtToken: Bool = false,
+    clearOpenSubtitlesKey: Bool = false
+  ) async {
+    isSavingOnlineSubtitleConfig = true
+    defer { isSavingOnlineSubtitleConfig = false }
+    var params: [String: Any] = [
+      "clearAssrtToken": clearAssrtToken,
+      "clearOpenSubtitlesKey": clearOpenSubtitlesKey,
+    ]
+    if let token = assrtToken, !token.isEmpty {
+      params["assrtToken"] = token
+    }
+    if let key = openSubtitlesApiKey, !key.isEmpty {
+      params["openSubtitlesApiKey"] = key
+    }
+    do {
+      let updated: MarcoOnlineSubtitleConfig = try await bridge.call(
+        "subtitleOnlineConfigSave",
+        params: params
+      )
+      onlineSubtitleConfig = updated
+      showToast("在线字幕凭据已保存")
+    } catch {
+      showToast("保存在线字幕凭据失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  func searchOnlineSubtitles(
+    query: String,
+    manualQuery: Bool
+  ) async -> MarcoOnlineSubtitleSearchResult {
+    do {
+      return try await bridge.call(
+        "subtitleOnlineSearch",
+        params: ["query": query, "manualQuery": manualQuery]
+      )
+    } catch {
+      return MarcoOnlineSubtitleSearchResult(
+        query: query,
+        candidates: [],
+        configuredProviders: [],
+        message: "在线字幕搜索失败：\(error.localizedDescription)"
+      )
+    }
+  }
+
+  func downloadOnlineSubtitle(
+    candidate: MarcoOnlineSubtitleCandidate
+  ) async throws -> MarcoStagedOnlineSubtitle {
+    return try await bridge.call(
+      "subtitleOnlineDownload",
+      params: [
+        "provider": candidate.provider,
+        "id": candidate.id,
+        "title": candidate.title,
+        "language": candidate.language,
+        "format": candidate.format,
+      ]
+    )
+  }
+
+  // MARK: - Multi-Platform Ratings & Weekly Follow Calendar
+
+  func loadTrackingConfig() async {
+    if let cfg: MarcoTrackingConfig = try? await bridge.call("trackingConfigGet") {
+      trackingConfig = cfg
+    }
+  }
+
+  func saveTrackingConfig(
+    mdblistApiKey: String? = nil,
+    clearMdblistKey: Bool = false,
+    bangumiUsername: String? = nil,
+    bangumiToken: String? = nil,
+    clearBangumiToken: Bool = false,
+    traktClientId: String? = nil,
+    traktToken: String? = nil,
+    clearTrakt: Bool = false
+  ) async {
+    isSavingTrackingConfig = true
+    defer { isSavingTrackingConfig = false }
+    var params: [String: Any] = [
+      "clearMdblistKey": clearMdblistKey,
+      "clearBangumiToken": clearBangumiToken,
+      "clearTrakt": clearTrakt,
+    ]
+    if let k = mdblistApiKey, !k.isEmpty { params["mdblistApiKey"] = k }
+    if let u = bangumiUsername { params["bangumiUsername"] = u }
+    if let t = bangumiToken, !t.isEmpty { params["bangumiToken"] = t }
+    if let c = traktClientId, !c.isEmpty { params["traktClientId"] = c }
+    if let tk = traktToken, !tk.isEmpty { params["traktToken"] = tk }
+    do {
+      let updated: MarcoTrackingConfig = try await bridge.call(
+        "trackingConfigSave",
+        params: params
+      )
+      trackingConfig = updated
+      showToast("评分与追番配置已保存")
+    } catch {
+      showToast("保存评分与追番配置失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  func testMdblistConnection(apiKeyOverride: String = "") async {
+    isTestingMdblist = true
+    defer { isTestingMdblist = false }
+    do {
+      let res: MarcoMdblistTestResult = try await bridge.call(
+        "trackingTestMdblist",
+        params: ["mdblistApiKey": apiKeyOverride]
+      )
+      lastMdblistTestResult = res
+      showToast(res.message, isError: !res.ok)
+    } catch {
+      let fail = MarcoMdblistTestResult(
+        ok: false,
+        message: "MDBList 测试失败：\(error.localizedDescription)",
+        latencyMs: 0
+      )
+      lastMdblistTestResult = fail
+      showToast(fail.message, isError: true)
+    }
+  }
+
+  func clearMdblistCache() async {
+    do {
+      try await bridge.callVoid("trackingClearMdblistCache")
+      showToast("已清空 MDBList 评分缓存")
+    } catch {
+      showToast("清空 MDBList 缓存失败：\(error.localizedDescription)", isError: true)
+    }
+  }
+
+  func lookupMultiPlatformRatings(
+    title: String,
+    originalTitle: String = "",
+    year: String = "",
+    siteKey: String = "",
+    videoId: String = "",
+    tmdbId: Int = 0,
+    isTv: Bool = true,
+    knownTmdb: Double = 0,
+    knownDouban: Double = 0
+  ) async -> MarcoMultiPlatformRating? {
+    do {
+      return try await bridge.call(
+        "trackingLookupRatings",
+        params: [
+          "title": title,
+          "originalTitle": originalTitle,
+          "year": year,
+          "siteKey": siteKey,
+          "videoId": videoId,
+          "tmdbId": tmdbId,
+          "isTv": isTv,
+          "knownTmdb": knownTmdb,
+          "knownDouban": knownDouban,
+        ]
+      )
+    } catch {
+      return nil
+    }
+  }
+
+  func fetchFollowCalendar(forceRefresh: Bool = false) async {
+    guard !isLoadingFollowCalendar else { return }
+    isLoadingFollowCalendar = true
+    defer { isLoadingFollowCalendar = false }
+    do {
+      let res: MarcoFollowCalendarResponse = try await bridge.call(
+        "trackingFetchCalendar",
+        params: ["forceRefresh": forceRefresh]
+      )
+      followCalendarEntries = res.entries
+      if res.todayWeekday >= 1 && res.todayWeekday <= 7 {
+        followCalendarTodayWeekday = res.todayWeekday
+      }
+    } catch {
+      if forceRefresh {
+        showToast("刷新追番日历失败：\(error.localizedDescription)", isError: true)
+      }
+    }
+  }
 }
 
 // MARK: - Detail Payload Memberwise Helper
@@ -7169,6 +7659,8 @@ extension MarcoDetailPayload {
     video: MarcoVideo,
     isFavorite: Bool,
     history: MarcoHistoryItem?,
+    crossSourceResumeFromSite: String = "",
+    crossSourceMatchLabel: String = "",
     skipIntroSec: Int,
     skipOutroSec: Int,
     scrapeOverride: MarcoScrapeOverride?,
@@ -7179,6 +7671,8 @@ extension MarcoDetailPayload {
     self.video = video
     self.isFavorite = isFavorite
     self.history = history
+    self.crossSourceResumeFromSite = crossSourceResumeFromSite
+    self.crossSourceMatchLabel = crossSourceMatchLabel
     self.skipIntroSec = skipIntroSec
     self.skipOutroSec = skipOutroSec
     self.scrapeOverride = scrapeOverride

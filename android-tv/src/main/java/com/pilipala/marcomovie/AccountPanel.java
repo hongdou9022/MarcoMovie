@@ -52,6 +52,53 @@ final class AccountPanel {
     private static WeakReference<View> savedTvFocusRef;
     private static boolean tvOverlaySuspended;
 
+    static void requestSyncAllSources(MainActivity a) {
+        if (a != null) {
+            NetdiskCookieSync.confirmSyncAllSources(a);
+        }
+    }
+
+    static void setActivePageRefresh(Runnable refresh) {
+        activePageRefresh = refresh;
+    }
+
+    static void clearActivePageRefresh(Runnable refresh) {
+        if (activePageRefresh == refresh) {
+            activePageRefresh = null;
+        }
+    }
+
+    /**
+     * Returns true when a Config Center item represents a source-level netdisk enablement switch
+     * (such as {@code 启用网盘}, {@code 网盘开关}, {@code 云盘开关}, or {@code pankaiguan}), ensuring
+     * it is preserved and directly invokable from the standalone TV Netdisk Center.
+     */
+    static boolean isSourceNetdiskEnableCard(Cms.Video item) {
+        if (item == null || "folder".equalsIgnoreCase(item.tag)) return false;
+        String title = item.title == null ? "" : item.title.trim();
+        String remarks = item.remarks == null ? "" : item.remarks.trim();
+        String act = item.action == null ? "" : item.action.trim();
+        String id = item.id == null ? "" : item.id.trim();
+        String combined = (title + " " + remarks + " " + act + " " + id).toLowerCase(Locale.ROOT);
+        if (combined.contains("pankaiguan")
+                || combined.contains("panswitch")
+                || combined.contains("panenable")
+                || combined.contains("netdiskswitch")) {
+            return true;
+        }
+        boolean hasEnableVerb =
+                combined.contains("启用")
+                        || combined.contains("停用")
+                        || combined.contains("开关")
+                        || combined.contains("开启")
+                        || combined.contains("kaiguan");
+        if (!hasEnableVerb) return false;
+        return combined.contains("网盘")
+                || combined.contains("云盘")
+                || combined.contains("pan")
+                || PluginDialogStyler.detectDriveKeyFromLabel(title + " " + remarks) != null;
+    }
+
     static boolean shouldArmQrBubbleForEmbedItem(Cms.Video item, String detectedDrive) {
         if (item == null || "folder".equalsIgnoreCase(item.tag)) return false;
         String title = item.title == null ? "" : item.title.trim();
@@ -323,21 +370,61 @@ final class AccountPanel {
         return ordered;
     }
 
+    private static final class ConfigCentersCacheSnapshot {
+        final java.lang.ref.WeakReference<Cms.Config> configRef;
+        final String activeGroup;
+        final String preferredCenter;
+        final int siteCount;
+        final java.util.List<Cms.Site> sites;
+
+        ConfigCentersCacheSnapshot(
+                Cms.Config cfg,
+                String activeGroup,
+                String preferredCenter,
+                int siteCount,
+                java.util.List<Cms.Site> sites) {
+            this.configRef = new java.lang.ref.WeakReference<>(cfg);
+            this.activeGroup = activeGroup;
+            this.preferredCenter = preferredCenter;
+            this.siteCount = siteCount;
+            this.sites = sites;
+        }
+    }
+
+    private static volatile ConfigCentersCacheSnapshot configCentersCache;
+
     static java.util.List<Cms.Site> findAllConfigCenterSites(MainActivity a) {
-        if (a == null || a.config == null) return java.util.Collections.emptyList();
-        String activeGroup = "";
+        if (a == null || a.config == null || a.config.sites == null)
+            return java.util.Collections.emptyList();
+        Cms.Config cfg = a.config;
+        int siteCount = cfg.sites.size();
         String selectedKey = a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
+        String preferredCenter =
+                a.prefs != null ? a.prefs.getString(Prefs.ACCOUNT_CONFIG_CENTER_KEY, "") : "";
+        String activeGroup = "";
         if (!selectedKey.isEmpty()) {
-            for (Cms.Site s : a.config.sites) {
+            for (Cms.Site s : cfg.sites) {
                 if (s != null && selectedKey.equals(s.key)) {
                     activeGroup = SourcePicker.siteGroup(s);
                     break;
                 }
             }
         }
-        String preferredCenter =
-                a.prefs != null ? a.prefs.getString(Prefs.ACCOUNT_CONFIG_CENTER_KEY, "") : "";
-        return collectConfigCenterSites(a.config.sites, activeGroup, preferredCenter);
+        ConfigCentersCacheSnapshot snap = configCentersCache;
+        if (snap != null
+                && snap.configRef.get() == cfg
+                && snap.siteCount == siteCount
+                && activeGroup.equals(snap.activeGroup)
+                && preferredCenter.equals(snap.preferredCenter)) {
+            return snap.sites;
+        }
+        java.util.List<Cms.Site> resolved =
+                java.util.Collections.unmodifiableList(
+                        collectConfigCenterSites(cfg.sites, activeGroup, preferredCenter));
+        configCentersCache =
+                new ConfigCentersCacheSnapshot(
+                        cfg, activeGroup, preferredCenter, siteCount, resolved);
+        return resolved;
     }
 
     static Cms.Site findConfigCenterSite(MainActivity a) {
@@ -780,7 +867,7 @@ final class AccountPanel {
         }
     }
 
-    private static File[] credentialSearchDirs(MainActivity a) {
+    static File[] credentialSearchDirs(MainActivity a) {
         java.util.List<File> dirs = new java.util.ArrayList<>();
         File[] roots = {
             a.getCacheDir(),
@@ -1070,7 +1157,7 @@ final class AccountPanel {
     static void show(MainActivity a, View anchor) {
         if (a == null) return;
         if (a.isTvDevice()) {
-            showTvDialog(a, anchor);
+            TvNetdiskCenterScreen.open(a);
             return;
         }
         boolean hasCatPaw = CatPawSettings.available(a);
@@ -1410,7 +1497,7 @@ final class AccountPanel {
                         a.ensureStoragePermissionForNetdisk(
                                 () -> {
                                     if ("syncAllSources".equals(action)) {
-                                        NetdiskCookieSync.confirmSyncAllSources(a);
+                                        requestSyncAllSources(a);
                                         return;
                                     }
                                     PluginDialogStyler.clearDirectDriveForward();
@@ -1890,6 +1977,10 @@ final class AccountPanel {
                 centerScroll.setTag("account-config-center-tabs");
                 centerScroll.setHorizontalScrollBarEnabled(false);
                 centerScroll.setClipChildren(false);
+                centerScroll.setClipToPadding(false);
+                centerTabsRow.setClipChildren(false);
+                centerTabsRow.setClipToPadding(false);
+                centerTabsRow.setPadding(a.dp(4), a.dp(4), a.dp(6), a.dp(4));
                 centerScroll.addView(centerTabsRow, new FrameLayout.LayoutParams(-2, -2));
                 LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(-1, -2);
                 cslp.bottomMargin = a.dp(8);
@@ -1901,6 +1992,10 @@ final class AccountPanel {
                     new android.widget.HorizontalScrollView(a);
             catScroll.setHorizontalScrollBarEnabled(false);
             catScroll.setClipChildren(false);
+            catScroll.setClipToPadding(false);
+            embedCatsRow.setClipChildren(false);
+            embedCatsRow.setClipToPadding(false);
+            embedCatsRow.setPadding(a.dp(4), a.dp(4), a.dp(6), a.dp(4));
             catScroll.addView(embedCatsRow, new FrameLayout.LayoutParams(-2, -2));
             LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(-1, -2);
             csLp.bottomMargin = a.dp(8);
@@ -2183,7 +2278,7 @@ final class AccountPanel {
                 });
     }
 
-    private static void styleTvCompatPill(
+    static void styleTvCompatPill(
             MainActivity a, android.widget.Button item, int normalBg, int normalFg) {
         UiCompat.setDefaultFocusHighlightEnabled(item, false);
         item.setMinWidth(0);
@@ -2429,6 +2524,7 @@ final class AccountPanel {
 
     static boolean isRedundantEmbeddedNetdiskCard(Cms.Video item) {
         if (item == null) return true;
+        if (isSourceNetdiskEnableCard(item)) return false;
         String title = item.title == null ? "" : item.title.trim();
         String act = item.action == null ? "" : item.action.trim();
         String id = item.id == null ? "" : item.id.trim();
@@ -2510,7 +2606,7 @@ final class AccountPanel {
         return dynamicFallback;
     }
 
-    private static void showConfigCenterSwitcher(
+    static void showConfigCenterSwitcher(
             final MainActivity a,
             final java.util.List<Cms.Site> centers,
             final Cms.Site activeCenter,
@@ -2602,7 +2698,7 @@ final class AccountPanel {
         dispatchDriveLoginAction(a, configSite, drive, false);
     }
 
-    private static void dispatchDriveLoginAction(
+    static void dispatchDriveLoginAction(
             final MainActivity a,
             final Cms.Site preferredSite,
             final DriveSpec drive,
@@ -2820,7 +2916,8 @@ final class AccountPanel {
         icLp.rightMargin = a.dp(8);
         row.addView(iconCircle, icLp);
 
-        TextView orderTv = a.text("盘序优先：夸父 > 优汐 > 嘟嘟 > 阿狸", 13.5f, Color.WHITE);
+        TextView orderTv =
+                a.text("盘序优先：" + TvNetdiskOrderStore.driveSummary(a, 4), 13.5f, Color.WHITE);
         orderTv.setTypeface(null, Typeface.BOLD);
         orderTv.setSingleLine(true);
         orderTv.setEllipsize(TextUtils.TruncateAt.END);

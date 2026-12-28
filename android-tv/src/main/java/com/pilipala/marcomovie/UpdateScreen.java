@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.pilipala.marcomovie;
 
+import android.app.Activity;
+import android.app.PendingIntent;
 import android.content.*;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
@@ -30,6 +33,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * iOS Software Update (`通用 -> 软件更新`) inspired update center for Android Mobile and Android TV.
@@ -38,9 +42,19 @@ import java.util.Locale;
  */
 final class UpdateScreen {
     static final int INSTALL = 1401;
+    static final int INSTALL_MAX = 1412;
+    static final String ACTION_PACKAGE_INSTALL_RESULT =
+            "com.pilipala.marcomovie.action.UPDATE_PACKAGE_INSTALL_RESULT";
+    static final String EXTRA_INSTALL_SESSION_ID = "marco_update_session_id";
+    static final String EXTRA_INSTALL_NONCE = "marco_update_session_nonce";
+    private static volatile int activeInstallSessionId = -1;
+    private static volatile String activeInstallSessionNonce;
+    private static volatile boolean activeInstallSessionResponded;
     final MainActivity a;
     final UpdateManager updates;
     TextView status;
+    private int activeInstallRequestCode = -1;
+    private File stagedLegacyInstallApk;
     private TextView heroVersionTitle;
     private TextView heroMetaSubtitle;
     private TextView notesHeading;
@@ -264,6 +278,9 @@ final class UpdateScreen {
         // Primary & Secondary Action Buttons Row
         LinearLayout actionRow = a.row();
         actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        actionRow.setClipChildren(false);
+        actionRow.setClipToPadding(false);
+        actionRow.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4));
 
         primaryBtn =
                 a.button(
@@ -524,6 +541,8 @@ final class UpdateScreen {
         // Version, status, and primary update actions
         LinearLayout leftCard = a.vertical();
         leftCard.setTag("update-tv-hero");
+        leftCard.setClipChildren(false);
+        leftCard.setClipToPadding(false);
         leftCard.setPadding(a.dp(22), a.dp(20), a.dp(22), a.dp(20));
         leftCard.setBackground(cardSurface(0xd81c2421, 0xe6121816, 22, 0x2effffff));
 
@@ -683,6 +702,8 @@ final class UpdateScreen {
         // The changelog remains part of the left update/controls column.
         LinearLayout rightCard = a.vertical();
         rightCard.setTag("update-tv-notes-card");
+        rightCard.setClipChildren(false);
+        rightCard.setClipToPadding(false);
         rightCard.setPadding(a.dp(22), a.dp(20), a.dp(22), a.dp(20));
         rightCard.setBackground(cardSurface(0xc8171d24, 0xd812171d, 22, 0x26ffffff));
 
@@ -766,6 +787,8 @@ final class UpdateScreen {
         updateColumn.addView(rightCard, new LinearLayout.LayoutParams(-1, -2));
         a.gap(updateColumn, 14);
         LinearLayout bottomStrip = a.vertical();
+        bottomStrip.setClipChildren(false);
+        bottomStrip.setClipToPadding(false);
         bottomStrip.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(10));
         bottomStrip.setBackground(cardSurface(0xb81b2320, 0xb8131917, 18, 0x24ffffff));
 
@@ -1224,6 +1247,61 @@ final class UpdateScreen {
         return order;
     }
 
+    /**
+     * Android 6.0 (API 23) AOSP {@code PackageInstallerActivity} only accepts {@code file://} URIs
+     * (support for {@code content://} URIs was introduced in Android 7.0 / API 24). Passing a
+     * {@code content://} URI on API 23 throws {@code ActivityNotFoundException}.
+     */
+    static boolean shouldPreferFileUriForInstall(int sdkInt) {
+        return sdkInt < 24;
+    }
+
+    static List<String> installCandidateDescriptors(int sdkInt, boolean hasLegacyFile) {
+        List<String> actions = installActionOrder(sdkInt);
+        List<String> out = new ArrayList<String>();
+        if (shouldPreferFileUriForInstall(sdkInt) && hasLegacyFile) {
+            for (String action : actions) {
+                out.add("file|" + action + "|mime");
+            }
+            out.add("file|" + Intent.ACTION_INSTALL_PACKAGE + "|nomime");
+        }
+        for (String action : actions) {
+            out.add("content|" + action + "|mime");
+        }
+        out.add("content|" + Intent.ACTION_INSTALL_PACKAGE + "|nomime");
+        return out;
+    }
+
+    static boolean isInstallRequestCode(int requestCode) {
+        return requestCode >= INSTALL && requestCode <= INSTALL_MAX;
+    }
+
+    static boolean shouldConsumeInstallResult(int expectedRequestCode, int actualRequestCode) {
+        return isInstallRequestCode(expectedRequestCode)
+                && expectedRequestCode == actualRequestCode;
+    }
+
+    static boolean isValidPackageInstallerCallback(
+            String expectedNonce, int expectedSessionId, String actualNonce, int actualSessionId) {
+        return expectedSessionId >= 0
+                && expectedSessionId == actualSessionId
+                && expectedNonce != null
+                && !expectedNonce.isEmpty()
+                && expectedNonce.equals(actualNonce);
+    }
+
+    static boolean isPackageInstallerBlockedStatus(int status) {
+        return status == PackageInstaller.STATUS_FAILURE
+                || status == PackageInstaller.STATUS_FAILURE_BLOCKED
+                || status == PackageInstaller.STATUS_FAILURE_CONFLICT
+                || status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE
+                || status == PackageInstaller.STATUS_FAILURE_INVALID;
+    }
+
+    static boolean isPackageInstallCallbackIntent(Intent intent) {
+        return intent != null && ACTION_PACKAGE_INSTALL_RESULT.equals(intent.getAction());
+    }
+
     static String exportApkFileName(String version, boolean tvDevice) {
         String cleanVer = version == null ? "" : version.replaceAll("[^0-9A-Za-z._-]", "");
         while (cleanVer.contains("..")) {
@@ -1245,14 +1323,14 @@ final class UpdateScreen {
         for (Intent intent : candidates) {
             try {
                 if (a.getPackageManager().resolveActivity(intent, 0) == null) continue;
-                a.startActivity(intent);
+                a.startActivityDirect(intent);
                 return true;
             } catch (RuntimeException ignored) {
             }
         }
         for (Intent intent : candidates) {
             try {
-                a.startActivity(intent);
+                a.startActivityDirect(intent);
                 return true;
             } catch (RuntimeException ignored) {
             }
@@ -1281,19 +1359,18 @@ final class UpdateScreen {
             if (shouldPreferDirectInstallOnTv(a.isTvDevice(), false)) {
                 // OEM Android TV ROMs (Android 9/11 Xiaomi/Hisense/TCL/etc.) often expose a stub or
                 // non-functional MANAGE_UNKNOWN_APP_SOURCES page while allowing global unknown
-                // sources or local media-center APK installs. Always make direct install primary
-                // and keep both Settings & Save-to-Downloads one click away!
+                // sources APK installs. Keep two streamlined actions on a single horizontal row.
                 AppDialog dlg =
                         new AppDialog.Builder(a)
                                 .setTitle("安装 " + updates.available.version)
                                 .setMessage(
                                         hasPerAppSettings
-                                                ? "可先点击「直接尝试安装」；若电视系统拦截安装，可点击「打开授权页面」开启允许未知来源，或点击「保存到本机下载」后在电视媒体中心/电视管家中安装。"
-                                                : "该电视未提供应用级安装授权页（如小米澎湃 OS 电视）。可先点「确认安装」；若系统拦截，请前往「设置 → 账号与安全 → 安装未知来源的应用」开启允许，或点击「保存到本机下载」后在电视「媒体中心 / 电视管家」中直接安装。")
+                                                ? "可先点击「直接尝试安装」；若电视系统拦截安装，可点击「打开授权页面」开启允许未知来源。"
+                                                : "该电视未提供应用级安装授权页（如小米澎湃 OS 电视）。可先点「确认安装」；若系统拦截，请前往「设置 → 账号与安全 → 安装未知来源的应用」开启允许。")
                                 .setPositiveButton(
                                         hasPerAppSettings ? "直接尝试安装" : "确认安装",
                                         (d, n) -> prepareInstall())
-                                .setNeutralButton(
+                                .setNegativeButton(
                                         hasPerAppSettings ? "打开授权页面" : "打开安全设置",
                                         (d, n) -> {
                                             if (!openUnknownSourcesSettings()) {
@@ -1301,8 +1378,6 @@ final class UpdateScreen {
                                                         "请使用遥控器打开电视「设置 → 账号与安全 → 安装未知来源的应用」并设为允许。");
                                             }
                                         })
-                                .setNegativeButton(
-                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
                 Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -1321,8 +1396,7 @@ final class UpdateScreen {
                                                 a.notice("当前设备未提供授权页面，请前往系统设置开启未知来源安装，或直接尝试安装。");
                                             }
                                         })
-                                .setNeutralButton("直接尝试安装", (d, n) -> prepareInstall())
-                                .setNegativeButton("稍后", null)
+                                .setNegativeButton("直接尝试安装", (d, n) -> prepareInstall())
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
                 Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -1331,17 +1405,15 @@ final class UpdateScreen {
                 AppDialog dlg =
                         new AppDialog.Builder(a)
                                 .setTitle("安装 " + updates.available.version)
-                                .setMessage("当前系统未提供应用级安装授权页，可先点击「确认安装」，或点击「保存到本机下载」后在文件管理器中安装。")
+                                .setMessage("当前系统未提供应用级安装授权页，可先点击「确认安装」，或打开安全设置开启未知来源应用安装。")
                                 .setPositiveButton("确认安装", (d, n) -> prepareInstall())
-                                .setNeutralButton(
+                                .setNegativeButton(
                                         "打开安全设置",
                                         (d, n) -> {
                                             if (!openUnknownSourcesSettings()) {
                                                 a.notice("请前往系统安全设置开启未知来源应用安装。");
                                             }
                                         })
-                                .setNegativeButton(
-                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
                 Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -1382,41 +1454,353 @@ final class UpdateScreen {
         return intent;
     }
 
-    private boolean launchSystemInstaller() {
-        List<String> order = installActionOrder(Build.VERSION.SDK_INT);
-        for (String action : order) {
-            Intent intent =
-                    Intent.ACTION_VIEW.equals(action) ? viewInstallIntent() : installIntent();
+    private static Intent buildInstallIntent(String descriptor, Uri legacyFileUri) {
+        String[] parts = descriptor.split("\\|");
+        if (parts.length != 3) return null;
+        boolean useFile = "file".equals(parts[0]);
+        String action = parts[1];
+        boolean includeMime = "mime".equals(parts[2]);
+        Uri uri = useFile ? legacyFileUri : UpdateApkProvider.URI;
+        if (uri == null) return null;
+        if (!useFile && includeMime) {
+            return Intent.ACTION_VIEW.equals(action) ? viewInstallIntent() : installIntent();
+        }
+        Intent intent = new Intent(action);
+        if (includeMime) {
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+        } else {
+            intent.setData(uri);
+        }
+        if (!useFile) {
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("Marco Movie update", uri));
+        }
+        if (Intent.ACTION_INSTALL_PACKAGE.equals(action)) {
+            intent.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+        }
+        return intent;
+    }
+
+    private static List<Intent> buildInstallCandidateIntents(int sdkInt, File legacyStagedApk) {
+        Uri legacyUri =
+                legacyStagedApk != null && legacyStagedApk.isFile()
+                        ? Uri.fromFile(legacyStagedApk)
+                        : null;
+        List<String> descriptors = installCandidateDescriptors(sdkInt, legacyUri != null);
+        List<Intent> out = new ArrayList<Intent>(descriptors.size());
+        for (String descriptor : descriptors) {
+            Intent intent = buildInstallIntent(descriptor, legacyUri);
+            if (intent != null) out.add(intent);
+        }
+        return out;
+    }
+
+    private static File stageReadableApkForLegacyInstall(Context ctx, File verifiedApk) {
+        if (ctx == null || verifiedApk == null || !verifiedApk.isFile()) return null;
+        List<File> targets = new ArrayList<File>(2);
+        try {
+            File extCache = ctx.getExternalCacheDir();
+            if (extCache != null) {
+                targets.add(new File(new File(extCache, "updates"), "release.apk"));
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            File extDl = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (extDl != null) {
+                targets.add(new File(extDl, "MarcoMovie-update.apk"));
+            }
+        } catch (RuntimeException ignored) {
+        }
+        for (File target : targets) {
+            File parent = target.getParentFile();
+            if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) continue;
+            File tmp = new File(parent, target.getName() + ".tmp");
             try {
-                a.startActivityForResult(intent, INSTALL);
-                return true;
-            } catch (RuntimeException ignored) {
+                try (InputStream in = new FileInputStream(verifiedApk);
+                        OutputStream out = new FileOutputStream(tmp)) {
+                    copyStream(in, out);
+                }
+                if (target.exists()) target.delete();
+                if (tmp.renameTo(target)) {
+                    return target;
+                }
+            } catch (IOException | RuntimeException e) {
+                tmp.delete();
             }
         }
         try {
-            Intent detached = viewInstallIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            a.startActivity(detached);
-            return true;
-        } catch (RuntimeException ignored) {
-            return false;
+            verifiedApk.setReadable(true, false);
+        } catch (SecurityException ignored) {
         }
+        return verifiedApk;
+    }
+
+    private boolean launchSystemInstaller() {
+        activeInstallRequestCode = -1;
+        List<Intent> candidates =
+                buildInstallCandidateIntents(Build.VERSION.SDK_INT, stagedLegacyInstallApk);
+        PackageManager pm = a.getPackageManager();
+        for (int i = 0; i < candidates.size(); i++) {
+            Intent intent = candidates.get(i);
+            int reqCode = Math.min(INSTALL + i, INSTALL_MAX);
+            try {
+                if (pm != null && pm.resolveActivity(intent, 0) == null) continue;
+                a.startActivityForResult(intent, reqCode);
+                activeInstallRequestCode = reqCode;
+                return true;
+            } catch (RuntimeException e) {
+                AppLog.w("UpdateScreen", "Resolved installer launch failed: " + intent, e);
+            }
+        }
+        for (Intent candidate : candidates) {
+            try {
+                Intent detached = new Intent(candidate).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                a.startActivityDirect(detached);
+                activeInstallRequestCode = -1;
+                return true;
+            } catch (RuntimeException e) {
+                AppLog.w("UpdateScreen", "Detached installer launch failed: " + candidate, e);
+            }
+        }
+        return false;
+    }
+
+    private void launchPackageInstallerSession(
+            final UpdateManager.Release release, final int epoch) {
+        if (release == null) {
+            updates.prefs.edit().remove("pending_code").apply();
+            updates.message = "电视系统拦截了直接安装，可保存到本机下载目录安装";
+            showInstallBlockedDialog();
+            refresh();
+            return;
+        }
+        updates.busy = true;
+        updates.resetCancellation();
+        updates.message = "正在调用系统安装服务准备安装…";
+        refresh();
+        updates.worker.execute(
+                () -> {
+                    int sessionId = -1;
+                    final String nonce = UUID.randomUUID().toString();
+                    try {
+                        File apkFile = updates.apk();
+                        UpdateManager.verifyApk(a, apkFile, release);
+                        if (updates.cancelled()) throw new InterruptedException("cancelled");
+                        PackageInstaller installer = a.getPackageManager().getPackageInstaller();
+                        int previousSessionId = activeInstallSessionId;
+                        if (previousSessionId >= 0) {
+                            try {
+                                installer.abandonSession(previousSessionId);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        PackageInstaller.SessionParams params =
+                                new PackageInstaller.SessionParams(
+                                        PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                        params.setAppPackageName(a.getPackageName());
+                        params.setSize(apkFile.length());
+                        sessionId = installer.createSession(params);
+                        try (PackageInstaller.Session session = installer.openSession(sessionId)) {
+                            try (InputStream in = new FileInputStream(apkFile);
+                                    OutputStream out =
+                                            session.openWrite("base.apk", 0, apkFile.length())) {
+                                copyStream(in, out);
+                                session.fsync(out);
+                            }
+                            if (updates.cancelled()) throw new InterruptedException("cancelled");
+                            Intent callback =
+                                    new Intent(a, MainActivity.class)
+                                            .setAction(ACTION_PACKAGE_INSTALL_RESULT)
+                                            .putExtra(EXTRA_INSTALL_SESSION_ID, sessionId)
+                                            .putExtra(EXTRA_INSTALL_NONCE, nonce);
+                            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                            if (Build.VERSION.SDK_INT >= 31) {
+                                piFlags |= PendingIntent.FLAG_MUTABLE;
+                            }
+                            PendingIntent sender =
+                                    PendingIntent.getActivity(a, sessionId, callback, piFlags);
+                            activeInstallSessionId = sessionId;
+                            activeInstallSessionNonce = nonce;
+                            activeInstallSessionResponded = false;
+                            session.commit(sender.getIntentSender());
+                        }
+                        a.ui.post(
+                                () -> {
+                                    updates.busy = false;
+                                    if (!activeInstallSessionResponded
+                                            && nonce.equals(activeInstallSessionNonce)) {
+                                        updates.message = "请在系统安装页面确认或返回";
+                                        refresh();
+                                    }
+                                });
+                    } catch (final Exception error) {
+                        final boolean userCancelled =
+                                updates.cancelled() || error instanceof InterruptedException;
+                        if (!userCancelled) {
+                            AppLog.w(
+                                    "UpdateScreen",
+                                    "PackageInstaller session fallback failed",
+                                    error);
+                        }
+                        if (sessionId >= 0) {
+                            try {
+                                a.getPackageManager()
+                                        .getPackageInstaller()
+                                        .abandonSession(sessionId);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (nonce.equals(activeInstallSessionNonce)) {
+                            activeInstallSessionId = -1;
+                            activeInstallSessionNonce = null;
+                        }
+                        a.ui.post(
+                                () -> {
+                                    updates.busy = false;
+                                    updates.prefs.edit().remove("pending_code").apply();
+                                    if (userCancelled) {
+                                        updates.message = "已取消安装，当前版本不受影响";
+                                        refresh();
+                                        return;
+                                    }
+                                    updates.message = "电视系统拦截了直接安装，可保存到本机下载目录安装";
+                                    refresh();
+                                    if (!a.isFinishing()
+                                            && !a.isDestroyed()
+                                            && epoch == a.generation) {
+                                        showInstallBlockedDialog();
+                                    }
+                                });
+                    }
+                });
+    }
+
+    @SuppressWarnings("deprecation")
+    static void onPackageInstallerCallback(MainActivity a, Intent intent) {
+        if (a == null || intent == null) return;
+        int sessionId =
+                intent.getIntExtra(
+                        PackageInstaller.EXTRA_SESSION_ID,
+                        intent.getIntExtra(EXTRA_INSTALL_SESSION_ID, -1));
+        String nonce = intent.getStringExtra(EXTRA_INSTALL_NONCE);
+        if (!isValidPackageInstallerCallback(
+                activeInstallSessionNonce, activeInstallSessionId, nonce, sessionId)) {
+            return;
+        }
+        activeInstallSessionResponded = true;
+        UpdateManager updates = UpdateManager.get(a);
+        updates.busy = false;
+        int statusCode =
+                intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (statusCode == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null && !a.isFinishing() && !a.isDestroyed()) {
+                boolean launched = false;
+                try {
+                    a.startActivityDirect(confirm);
+                    launched = true;
+                } catch (RuntimeException firstError) {
+                    try {
+                        a.startActivityDirect(
+                                new Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        launched = true;
+                    } catch (RuntimeException secondError) {
+                        AppLog.w(
+                                "UpdateScreen",
+                                "PackageInstaller confirmation launch failed",
+                                secondError);
+                    }
+                }
+                if (launched) {
+                    updates.message = "请在系统安装页面确认或返回";
+                    if (a.updateScreen != null) a.updateScreen.refresh();
+                    return;
+                }
+            }
+            activeInstallSessionId = -1;
+            activeInstallSessionNonce = null;
+            try {
+                a.getPackageManager().getPackageInstaller().abandonSession(sessionId);
+            } catch (Throwable ignored) {
+            }
+            updates.prefs.edit().remove("pending_code").apply();
+            updates.message = "电视系统拦截了直接安装，可保存到本机下载目录安装";
+            if (a.updateScreen != null) {
+                a.updateScreen.refresh();
+                if (!a.isFinishing() && !a.isDestroyed()) {
+                    a.updateScreen.showInstallBlockedDialog();
+                }
+            }
+            return;
+        }
+        activeInstallSessionId = -1;
+        activeInstallSessionNonce = null;
+        updates.prefs.edit().remove("pending_code").apply();
+        if (statusCode == PackageInstaller.STATUS_SUCCESS) {
+            updates.message = "安装已完成";
+            if (a.updateScreen != null) a.updateScreen.refresh();
+            return;
+        }
+        String detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        if (detail != null && !detail.trim().isEmpty()) {
+            AppLog.w(
+                    "UpdateScreen", "PackageInstaller status=" + statusCode + " message=" + detail);
+        }
+        if (statusCode == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            boolean tvUnverifiedInstall =
+                    a.isTvDevice() && !canRequestPackageInstallsCompat(a) && updates.ready();
+            if (tvUnverifiedInstall) {
+                updates.message = "系统未完成安装。可确认「电视设置 → 账号与安全 → 安装未知来源的应用」已开启，或选择「保存到本机下载」后在电视媒体中心安装";
+                if (a.updateScreen != null) {
+                    a.updateScreen.refresh();
+                    a.updateScreen.showInstallBlockedDialog();
+                    return;
+                }
+            } else {
+                updates.message = "已返回应用；若取消安装，原版本继续保留";
+            }
+            if (a.updateScreen != null) a.updateScreen.refresh();
+            return;
+        }
+        if (statusCode == PackageInstaller.STATUS_FAILURE_STORAGE) {
+            updates.message = "本机可用存储空间不足，清理空间后可重新安装";
+            if (a.updateScreen != null) a.updateScreen.refresh();
+            a.notice("电视可用存储空间不足，无法完成安装，请先清理空间后重试。");
+            return;
+        }
+        if (isPackageInstallerBlockedStatus(statusCode)) {
+            updates.message = "电视系统拦截了直接安装，可保存到本机下载目录安装";
+            if (a.updateScreen != null) {
+                a.updateScreen.refresh();
+                if (!a.isFinishing() && !a.isDestroyed()) {
+                    a.updateScreen.showInstallBlockedDialog();
+                }
+            }
+            return;
+        }
+        updates.message = "已返回应用；若取消安装，原版本继续保留";
+        if (a.updateScreen != null) a.updateScreen.refresh();
     }
 
     private void showInstallBlockedDialog() {
-        new AppDialog.Builder(a)
-                .setTitle("电视系统限制了应用内直接安装")
-                .setMessage(
-                        "当前电视系统拒绝直接拉起安装器。请确认已在「设置 → 账号与安全」开启「安装未知来源的应用」；也可将已校验的新版安装包保存到本机 Download 目录，直接在电视自带的「媒体中心 / 高清播放器 / 电视管家」中点击安装（无需 U 盘或电脑）。")
-                .setPositiveButton("保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
-                .setNeutralButton(
-                        "打开安全设置",
-                        (d, n) -> {
-                            if (!openUnknownSourcesSettings()) {
-                                a.notice("请前往电视「设置 → 账号与安全 → 安装未知来源的应用」开启允许。");
-                            }
-                        })
-                .setNegativeButton("关闭", null)
-                .show();
+        AppDialog dlg =
+                new AppDialog.Builder(a)
+                        .setTitle("电视系统限制了应用内直接安装")
+                        .setMessage(
+                                "当前电视系统拒绝直接拉起安装器。请前往电视「设置 → 账号与安全」确认已开启「安装未知来源的应用」，开启后返回本页重试安装。")
+                        .setPositiveButton(
+                                "打开安全设置",
+                                (d, n) -> {
+                                    if (!openUnknownSourcesSettings()) {
+                                        a.notice("请前往电视「设置 → 账号与安全 → 安装未知来源的应用」开启允许。");
+                                    }
+                                })
+                        .setNegativeButton("关闭", null)
+                        .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
+                        .show();
+        Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) pos.requestFocus();
     }
 
     private void exportVerifiedApkToDownloads() {
@@ -1546,6 +1930,10 @@ final class UpdateScreen {
                 () -> {
                     try {
                         UpdateManager.verifyApk(a, updates.apk(), release);
+                        final File legacyStaged =
+                                shouldPreferFileUriForInstall(Build.VERSION.SDK_INT)
+                                        ? stageReadableApkForLegacyInstall(a, updates.apk())
+                                        : null;
                         a.ui.post(
                                 () -> {
                                     updates.busy = false;
@@ -1559,18 +1947,17 @@ final class UpdateScreen {
                                         updates.message = "校验完成，回到软件更新页后可继续安装";
                                         return;
                                     }
+                                    stagedLegacyInstallApk = legacyStaged;
                                     updates.prefs
                                             .edit()
                                             .putInt("pending_code", release.code)
                                             .apply();
                                     if (launchSystemInstaller()) {
                                         updates.message = "请在系统安装页面确认或返回";
+                                        refresh();
                                     } else {
-                                        updates.prefs.edit().remove("pending_code").apply();
-                                        updates.message = "电视系统拦截了直接安装，可保存到本机下载目录安装";
-                                        showInstallBlockedDialog();
+                                        launchPackageInstallerSession(release, epoch);
                                     }
-                                    refresh();
                                 });
                     } catch (Exception error) {
                         a.ui.post(
@@ -1583,7 +1970,23 @@ final class UpdateScreen {
                 });
     }
 
+    private boolean consumeExpectedInstallResult(int request) {
+        if (!shouldConsumeInstallResult(activeInstallRequestCode, request)) {
+            return false;
+        }
+        activeInstallRequestCode = -1;
+        return true;
+    }
+
     static void result(MainActivity a) {
+        result(a, INSTALL, Activity.RESULT_CANCELED);
+    }
+
+    static void result(MainActivity a, int request, int resultCode) {
+        if (a == null) return;
+        if (a.updateScreen != null && !a.updateScreen.consumeExpectedInstallResult(request)) {
+            return;
+        }
         UpdateManager updates = UpdateManager.get(a);
         updates.prefs.edit().remove("pending_code").apply();
         boolean tvUnverifiedInstall =

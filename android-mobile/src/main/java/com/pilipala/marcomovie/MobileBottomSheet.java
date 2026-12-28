@@ -245,11 +245,24 @@ final class MobileBottomSheet {
             Runnable onAction,
             View content,
             boolean allowScroll) {
+        return showHandle(a, title, subtitle, actionLabel, onAction, content, allowScroll, false);
+    }
+
+    private static SheetHandle showHandle(
+            MainActivity a,
+            String title,
+            String subtitle,
+            String actionLabel,
+            Runnable onAction,
+            View content,
+            boolean allowScroll,
+            boolean alert) {
         if (isActivityGone(a)) {
             return new SheetHandle(null, null, null, null);
         }
         final MobileTheme.Palette p = MobileTheme.of(a);
         final SheetDialog dlg = new SheetDialog(a, false);
+        dlg.alert = alert;
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         configureSheetWindow(a, dlg, false);
 
@@ -290,9 +303,11 @@ final class MobileBottomSheet {
                                             sheetDensity);
                             ViewGroup.LayoutParams lp = getChildAt(0).getLayoutParams();
                             lp.width =
-                                    wide
-                                            ? boundedWidth(usable, a.dp(48), a.dp(520))
-                                            : LayoutParams.MATCH_PARENT;
+                                    alert
+                                            ? boundedWidth(usable, a.dp(48), a.dp(320))
+                                            : wide
+                                                    ? boundedWidth(usable, a.dp(48), a.dp(520))
+                                                    : LayoutParams.MATCH_PARENT;
                         }
                         super.onMeasure(w, h);
                     }
@@ -308,7 +323,7 @@ final class MobileBottomSheet {
         boolean portrait = a.isPortrait();
         int winW = a.windowWidth();
         int winH = a.windowHeight();
-        boolean centeredCard = shouldUseCenteredSheetCard(winW, winH, sheetDensity);
+        boolean centeredCard = alert || shouldUseCenteredSheetCard(winW, winH, sheetDensity);
         int navInset = a.navigationBarHeight();
         int maxH = computeSafeSheetMaxHeightPx(winH, a.statusBarHeight(), navInset);
 
@@ -317,29 +332,30 @@ final class MobileBottomSheet {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setClickable(true);
         sheet.setPadding(
-                a.dp(18),
-                a.dp(10),
-                a.dp(18),
-                centeredCard ? a.dp(16) : (portrait ? navInset + a.dp(16) : a.dp(16)));
+                a.dp(20),
+                a.dp(11),
+                a.dp(20),
+                centeredCard ? a.dp(18) : (portrait ? navInset + a.dp(18) : a.dp(18)));
 
-        GradientDrawable sheetBg = new GradientDrawable();
-        sheetBg.setColor(p.bgSheet);
-        float r = a.dp(24);
-        if (centeredCard) {
-            sheetBg.setCornerRadius(r);
-        } else {
-            sheetBg.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
+        GradientDrawable sheetBg =
+                alert
+                        ? MobileTheme.modalSurfaceBg(a, 28f)
+                        : MobileTheme.sheetSurfaceBg(a, 28f, centeredCard ? 28f : 0f, false);
+        if (alert) {
+            sheet.setPadding(a.dp(18), a.dp(22), a.dp(18), a.dp(18));
         }
         sheet.setBackground(sheetBg);
-        UiCompat.setElevation(sheet, a.dp(16));
+        UiCompat.setElevation(sheet, a.dp(20));
 
-        // Centered drag handle
+        // Centered luminous pill drag handle
         View handle = new View(a);
-        handle.setBackground(a.bg(p.handleColor, 999));
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(4));
+        GradientDrawable handleBg = a.bg(p.handleColor, 999);
+        handleBg.setStroke(MobileTheme.hairlinePx(a), p.isDark ? 0x22FFFFFF : 0x100F172A);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(a.dp(40), a.dp(4.5f));
         handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = a.dp(12);
-        sheet.addView(handle, handleLp);
+        handleLp.bottomMargin = a.dp(13);
+        if (!alert) sheet.addView(handle, handleLp);
 
         // Header bar
         boolean hasTitle = title != null && !title.isEmpty();
@@ -382,25 +398,25 @@ final class MobileBottomSheet {
             header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
             if (hasAction || onAction != null) {
-                actionBtn = a.text(hasAction ? actionLabel : "", 14f, p.accent);
+                actionBtn = a.text(hasAction ? actionLabel : "", 13f, p.accent);
                 actionBtn.setTypeface(null, Typeface.BOLD);
                 actionBtn.setGravity(Gravity.CENTER);
-                actionBtn.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
+                actionBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
+                actionBtn.setBackground(MobileTheme.softAccentPillBg(a, 999f));
                 actionBtn.setMaxLines(2);
                 actionBtn.setEllipsize(TextUtils.TruncateAt.END);
                 actionBtn.setVisibility(hasAction ? View.VISIBLE : View.GONE);
-                MobileMotion.bindPress(actionBtn, 0.92f);
+                MobileMotion.bindTactilePress(actionBtn, 0.94f);
                 actionBtn.setOnClickListener(
                         v -> {
                             if (onAction != null) onAction.run();
                         });
                 LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-2, -2);
-                alp.rightMargin = a.dp(6);
+                alp.rightMargin = a.dp(8);
                 header.addView(actionBtn, alp);
             }
 
-            FrameLayout closeBtn =
-                    buildCloseButton(a, p.bgSubtle, p.textSecondary, dlg::dismissByUser);
+            FrameLayout closeBtn = buildCloseButton(a, false, p.textSecondary, dlg::dismissByUser);
             header.addView(closeBtn, new LinearLayout.LayoutParams(a.dp(32), a.dp(32)));
 
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
@@ -409,7 +425,7 @@ final class MobileBottomSheet {
         }
 
         attachSheetContent(a, sheet, content, allowScroll);
-        sheet.bindInteractiveDismiss(a, scrim, false, dlg::dismissByUser);
+        if (!alert) sheet.bindInteractiveDismiss(a, scrim, false, dlg::dismissByUser);
         dlg.attachSheetViews(scrim, sheet);
 
         FrameLayout.LayoutParams sheetLp =
@@ -417,7 +433,9 @@ final class MobileBottomSheet {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        if (centeredCard) {
+        if (alert) {
+            sheetLp.gravity = Gravity.CENTER;
+        } else if (centeredCard) {
             sheetLp.bottomMargin = navInset + a.dp(16);
         }
         sheetHost.addView(sheet, sheetLp);
@@ -472,10 +490,10 @@ final class MobileBottomSheet {
                 LinearLayout optRow = a.row();
                 optRow.setGravity(Gravity.CENTER_VERTICAL);
                 optRow.setMinimumHeight(a.dp(50));
-                optRow.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
+                optRow.setPadding(a.dp(15), a.dp(12), a.dp(15), a.dp(12));
                 if (active) {
-                    optRow.setBackground(a.bg(p.pillSelectedFill, 12));
-                    MobileMotion.bindPress(optRow, 0.985f);
+                    optRow.setBackground(MobileTheme.tonalPillBg(a, true, 14f));
+                    MobileMotion.bindTactilePress(optRow, 0.982f);
                 } else {
                     MobileSectionGroup.bindPressHighlight(optRow, p.bgPressed);
                 }
@@ -544,30 +562,30 @@ final class MobileBottomSheet {
             String confirmLabel,
             boolean destructive,
             Runnable onConfirm) {
+        return showConfirm(a, title, message, confirmLabel, destructive, onConfirm, null);
+    }
+
+    static Dialog showConfirm(
+            MainActivity a,
+            String title,
+            String message,
+            String confirmLabel,
+            boolean destructive,
+            Runnable onConfirm,
+            View option) {
         if (isActivityGone(a)) return null;
         final MobileTheme.Palette p = MobileTheme.of(a);
         final SheetHandle[] holder = new SheetHandle[1];
 
         LinearLayout box = a.vertical();
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(a.dp(6), a.dp(6), a.dp(6), a.dp(4));
-
         int tint = destructive ? p.danger : p.accent;
-        FrameLayout badge = new FrameLayout(a);
-        badge.setBackground(a.bg(MobileTheme.withAlpha(tint, p.isDark ? 0x2E : 0x1C), 14));
-        MobileIcons.IconView glyph =
-                MobileIcons.create(
-                        a, destructive ? MobileIcons.IC_WARNING : MobileIcons.IC_INFO, 24f, tint);
-        glyph.setStrokeWidthUnits(2.0f);
-        badge.addView(glyph, new FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER));
-        box.addView(badge, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
-
         if (title != null && !title.trim().isEmpty()) {
             TextView titleView = a.text(title.trim(), 17.5f, p.textPrimary);
             titleView.setTypeface(null, Typeface.BOLD);
             titleView.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-            tlp.topMargin = a.dp(14);
+            tlp.setMargins(a.dp(6), 0, a.dp(6), 0);
             box.addView(titleView, tlp);
         }
 
@@ -576,11 +594,15 @@ final class MobileBottomSheet {
             msgView.setGravity(Gravity.CENTER);
             msgView.setLineSpacing(a.dp(3f), 1f);
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
-            mlp.topMargin = a.dp(6);
+            mlp.setMargins(a.dp(6), a.dp(8), a.dp(6), 0);
             box.addView(msgView, mlp);
         }
 
-        a.gap(box, 20);
+        if (option != null) {
+            a.gap(box, 10);
+            box.addView(option, new LinearLayout.LayoutParams(-1, -2));
+        }
+        a.gap(box, option == null ? 20 : 12);
 
         String primaryText =
                 (confirmLabel != null && !confirmLabel.trim().isEmpty())
@@ -590,17 +612,18 @@ final class MobileBottomSheet {
         confirmBtn.setTypeface(null, Typeface.BOLD);
         confirmBtn.setGravity(Gravity.CENTER);
         confirmBtn.setMinimumHeight(a.dp(48));
-        confirmBtn.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
-        confirmBtn.setBackground(a.bg(tint, 14));
-        MobileMotion.bindPress(confirmBtn, 0.96f);
+        confirmBtn.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
+        confirmBtn.setBackground(
+                destructive ? MobileTheme.dangerActionBg(a, 16f) : MobileTheme.primaryActionBg(a));
+        MobileMotion.bindTactilePress(confirmBtn, 0.96f);
 
         TextView cancelBtn = a.text("取消", 15f, p.textPrimary);
         cancelBtn.setTypeface(null, Typeface.BOLD);
         cancelBtn.setGravity(Gravity.CENTER);
         cancelBtn.setMinimumHeight(a.dp(48));
-        cancelBtn.setPadding(a.dp(16), a.dp(13), a.dp(16), a.dp(13));
-        cancelBtn.setBackground(MobileTheme.subtleBg(a, 14));
-        MobileMotion.bindPress(cancelBtn, 0.96f);
+        cancelBtn.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
+        cancelBtn.setBackground(MobileTheme.tonalPillBg(a, false, 16f));
+        MobileMotion.bindTactilePress(cancelBtn, 0.96f);
 
         final boolean[] actionConsumed = {false};
         confirmBtn.setOnClickListener(
@@ -622,11 +645,36 @@ final class MobileBottomSheet {
                         },
                         null));
 
-        box.addView(confirmBtn, new LinearLayout.LayoutParams(-1, -2));
-        a.gap(box, 10);
-        box.addView(cancelBtn, new LinearLayout.LayoutParams(-1, -2));
-
-        holder[0] = showHandle(a, null, null, null, null, box, false);
+        // Keep the action order stable. Long labels and large text stack without truncation.
+        LinearLayout actions =
+                new LinearLayout(a) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        int gap = a.dp(10);
+                        int label =
+                                (int)
+                                        Math.ceil(
+                                                Math.max(
+                                                        confirmBtn
+                                                                .getPaint()
+                                                                .measureText(primaryText),
+                                                        cancelBtn.getPaint().measureText("取消")));
+                        boolean stack = MeasureSpec.getSize(w) < (label + a.dp(22)) * 2 + gap;
+                        setOrientation(stack ? VERTICAL : HORIZONTAL);
+                        for (int i = 0; i < getChildCount(); i++) {
+                            LayoutParams lp = (LayoutParams) getChildAt(i).getLayoutParams();
+                            lp.width = stack ? -1 : 0;
+                            lp.weight = stack ? 0 : 1;
+                            lp.leftMargin = !stack && i == 1 ? gap : 0;
+                            lp.topMargin = stack && i == 1 ? gap : 0;
+                        }
+                        super.onMeasure(w, h);
+                    }
+                };
+        actions.addView(cancelBtn, new LinearLayout.LayoutParams(0, -2, 1));
+        actions.addView(confirmBtn, new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        holder[0] = showHandle(a, null, null, null, null, box, true, true);
         return holder[0].dialog;
     }
 
@@ -736,26 +784,26 @@ final class MobileBottomSheet {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setClickable(true);
 
-        GradientDrawable sheetBg = new GradientDrawable();
-        sheetBg.setColor(solid ? 0xF5141720 : 0xE0141720);
-        float r = a.dp(22);
+        GradientDrawable sheetBg;
         if (sideMode) {
-            sheetBg.setCornerRadii(new float[] {r, r, 0f, 0f, 0f, 0f, r, r});
+            sheetBg = MobileTheme.sideSheetSurfaceBg(a, 24f);
             sheet.setPadding(a.dp(18), a.dp(18), a.dp(18), a.dp(18));
         } else {
-            sheetBg.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
-            sheet.setPadding(a.dp(18), a.dp(10), a.dp(18), navInset + a.dp(16));
+            sheetBg = MobileTheme.sheetSurfaceBg(a, 26f, 0f, true);
+            sheet.setPadding(a.dp(20), a.dp(11), a.dp(20), navInset + a.dp(18));
         }
-        sheetBg.setStroke(MobileTheme.hairlinePx(a), 0x22FFFFFF);
         sheet.setBackground(sheetBg);
-        UiCompat.setElevation(sheet, a.dp(16));
+        UiCompat.setElevation(sheet, a.dp(20));
 
         if (!sideMode) {
             View handle = new View(a);
-            handle.setBackground(a.bg(0x3DFFFFFF, 999));
-            LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(a.dp(36), a.dp(4));
+            GradientDrawable handleBg = a.bg(0x42FFFFFF, 999);
+            handleBg.setStroke(MobileTheme.hairlinePx(a), 0x26FFFFFF);
+            handle.setBackground(handleBg);
+            LinearLayout.LayoutParams handleLp =
+                    new LinearLayout.LayoutParams(a.dp(40), a.dp(4.5f));
             handleLp.gravity = Gravity.CENTER_HORIZONTAL;
-            handleLp.bottomMargin = a.dp(12);
+            handleLp.bottomMargin = a.dp(13);
             sheet.addView(handle, handleLp);
         }
 
@@ -766,17 +814,17 @@ final class MobileBottomSheet {
                 FrameLayout backBtn = new FrameLayout(a);
                 backBtn.setTag("mobile-sheet-back-btn");
                 backBtn.setContentDescription("返回上一级");
-                backBtn.setBackground(a.bg(0x22FFFFFF, 999));
+                backBtn.setBackground(MobileTheme.circularChromeButtonBg(a, true));
                 backBtn.addView(
                         MobileIcons.create(a, MobileIcons.IC_BACK, 16f, 0xFFF3F5F9),
                         new FrameLayout.LayoutParams(a.dp(16), a.dp(16), Gravity.CENTER));
-                MobileMotion.bindPress(backBtn, 0.90f);
+                MobileMotion.bindTactilePress(backBtn, 0.90f);
                 backBtn.setOnClickListener(
                         v -> {
                             dlg.dismiss();
                             onBack.run();
                         });
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(a.dp(30), a.dp(30));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(a.dp(32), a.dp(32));
                 blp.rightMargin = a.dp(10);
                 header.addView(backBtn, blp);
             }
@@ -786,9 +834,8 @@ final class MobileBottomSheet {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            FrameLayout closeBtn =
-                    buildCloseButton(a, 0x22FFFFFF, 0xFFD1D5DB, dlg::dismissAnimated);
-            header.addView(closeBtn, new LinearLayout.LayoutParams(a.dp(30), a.dp(30)));
+            FrameLayout closeBtn = buildCloseButton(a, true, 0xFFD1D5DB, dlg::dismissAnimated);
+            header.addView(closeBtn, new LinearLayout.LayoutParams(a.dp(32), a.dp(32)));
 
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.bottomMargin = a.dp(12);
@@ -1058,14 +1105,15 @@ final class MobileBottomSheet {
     }
 
     private static FrameLayout buildCloseButton(
-            MainActivity a, int circleColor, int iconColor, Runnable onClick) {
+            MainActivity a, boolean forceDarkCinema, int iconColor, Runnable onClick) {
         FrameLayout btn = new FrameLayout(a);
-        btn.setBackground(a.bg(circleColor, 999));
+        btn.setContentDescription("关闭");
+        btn.setBackground(MobileTheme.circularChromeButtonBg(a, forceDarkCinema));
         MobileIcons.IconView closeIcon =
                 MobileIcons.create(a, MobileIcons.IC_CLOSE, 14f, iconColor);
         closeIcon.setStrokeWidthUnits(2.2f);
         btn.addView(closeIcon, new FrameLayout.LayoutParams(a.dp(14), a.dp(14), Gravity.CENTER));
-        MobileMotion.bindPress(btn, 0.90f);
+        MobileMotion.bindTactilePress(btn, 0.90f);
         btn.setOnClickListener(
                 v -> {
                     if (onClick != null) onClick.run();
@@ -1090,13 +1138,24 @@ final class MobileBottomSheet {
                     .start();
             return;
         }
+        if (dlg.alert) {
+            backdrop.setAlpha(0f);
+            backdrop.animate()
+                    .alpha(1f)
+                    .setDuration(MotionTokens.DURATION_FAST_MS)
+                    .setInterpolator(MotionTokens.createDecelerateInterpolator())
+                    .start();
+            MobileMotion.animateModalSpringIn(sheet);
+            return;
+        }
         backdrop.setAlpha(0f);
         backdrop.animate()
                 .alpha(1f)
-                .setDuration(MotionTokens.DURATION_FAST_MS)
+                .setDuration(MotionTokens.DURATION_STANDARD_MS)
                 .setInterpolator(MotionTokens.createDecelerateInterpolator())
                 .start();
         final float fallbackOffset = fromRight ? a.dp(240) : a.dp(260);
+        sheet.setAlpha(0.82f);
         if (fromRight) {
             sheet.setTranslationX(fallbackOffset);
         } else {
@@ -1118,8 +1177,9 @@ final class MobileBottomSheet {
                             float dx = Math.max(a.dp(140), sheet.getWidth());
                             sheet.setTranslationX(dx);
                             sheet.animate()
+                                    .alpha(1f)
                                     .translationX(0f)
-                                    .setDuration(MotionTokens.DURATION_STANDARD_MS)
+                                    .setDuration(MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS)
                                     .setInterpolator(MotionTokens.createDecelerateInterpolator())
                                     .start();
                         } else {
@@ -1135,8 +1195,9 @@ final class MobileBottomSheet {
                                             : fallbackOffset;
                             sheet.setTranslationY(dy);
                             sheet.animate()
+                                    .alpha(1f)
                                     .translationY(0f)
-                                    .setDuration(MotionTokens.DURATION_STANDARD_MS)
+                                    .setDuration(MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS)
                                     .setInterpolator(MotionTokens.createDecelerateInterpolator())
                                     .start();
                         }
@@ -1153,6 +1214,7 @@ final class MobileBottomSheet {
     private static final class SheetDialog extends Dialog {
         private final MainActivity a;
         private final boolean sideMode;
+        private boolean alert;
         private View backdrop;
         private MaxHeightLinearLayout sheet;
         private android.view.ViewTreeObserver.OnPreDrawListener enterPreDrawListener;
@@ -1262,6 +1324,7 @@ final class MobileBottomSheet {
             detachEnterPreDrawListener();
             hideDialogSoftInput(this);
             if (sheet != null) {
+                MobileMotion.cancelModalSpring(sheet);
                 sheet.stopSpringBack();
             }
             if (!isShowing()
@@ -1310,6 +1373,22 @@ final class MobileBottomSheet {
                         .alpha(0f)
                         .setDuration(MotionTokens.REDUCE_MOTION_TRANSITION_DURATION_MS)
                         .setInterpolator(MotionTokens.createLinearInterpolator())
+                        .setListener(finishListener)
+                        .start();
+                return;
+            }
+            if (alert) {
+                backdrop.animate()
+                        .alpha(0f)
+                        .setDuration(MotionTokens.DURATION_FAST_MS)
+                        .setInterpolator(MotionTokens.createAccelerateInterpolator())
+                        .start();
+                sheet.animate()
+                        .alpha(0f)
+                        .scaleX(0.96f)
+                        .scaleY(0.96f)
+                        .setDuration(135)
+                        .setInterpolator(MotionTokens.createAccelerateInterpolator())
                         .setListener(finishListener)
                         .start();
                 return;

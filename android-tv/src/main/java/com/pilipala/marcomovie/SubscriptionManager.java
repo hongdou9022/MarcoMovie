@@ -773,8 +773,21 @@ final class SubscriptionManager {
             }
             checked++;
             try {
-                String fetched = fetcher.fetch(c.url);
-                Cms.Config parsed = Cms.parseConfig(fetched, c.url);
+                String prevRaw = "";
+                if (c.url.equals(cleanActiveOrigin) && activeRaw != null && !activeRaw.isEmpty()) {
+                    prevRaw = activeRaw;
+                } else {
+                    ConfigLibrary.Entry prevEntry = byOrigin.get(c.url);
+                    if (prevEntry != null) {
+                        try {
+                            prevRaw = library.raw(prevEntry);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                Cms.Config parsed =
+                        TvMultiSourceStore.resolveRefreshedSubscriptionConfig(
+                                c.url, prevRaw, fetcher);
                 String validRaw = parsed.raw;
                 String newDigest = ConfigLibrary.hash(validRaw);
                 String saveName =

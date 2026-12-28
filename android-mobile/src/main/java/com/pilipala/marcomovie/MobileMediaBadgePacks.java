@@ -255,10 +255,7 @@ final class MobileMediaBadgePacks {
                                     "默认内置 · 46 枚 160px 透明纯白影院徽章（深浅自适应）",
                                     "默认内置"),
                             new BuiltinPackMeta(
-                                    PACK_CINEMA_PRISM,
-                                    "影院棱镜精工",
-                                    "分体金属箔块 + 芯片针脚 + 彩虹光盘微雕",
-                                    "精工矢量"),
+                                    PACK_CINEMA_PRISM, "影院棱镜精工", "分体金属箔块 + 芯片针脚 + 彩虹光盘微雕", "精工矢量"),
                             new BuiltinPackMeta(
                                     PACK_IMAX_CELLULOID,
                                     "70mm 胶片典藏",
@@ -359,8 +356,7 @@ final class MobileMediaBadgePacks {
 
     static boolean showInCards(MainActivity a) {
         return isEnabled(a)
-                && (a == null
-                        || a.mobilePrefs().getBoolean(Prefs.MEDIA_BADGE_SHOW_IN_CARDS, true));
+                && (a == null || a.mobilePrefs().getBoolean(Prefs.MEDIA_BADGE_SHOW_IN_CARDS, true));
     }
 
     static String activePackId(MainActivity a) {
@@ -709,8 +705,7 @@ final class MobileMediaBadgePacks {
         if (pageTitle.isEmpty() && h1 != null) {
             pageTitle = h1.text().trim();
         }
-        String packName =
-                pageTitle.isEmpty() ? derivePackNameFromUrl(pageUrl, "网页徽章包") : pageTitle;
+        String packName = pageTitle.isEmpty() ? derivePackNameFromUrl(pageUrl, "网页徽章包") : pageTitle;
 
         // 1. Check for direct JSON / ZIP pack links advertised on the page
         String linkedUrl = "";
@@ -790,7 +785,8 @@ final class MobileMediaBadgePacks {
                 if (normKey.isEmpty()) continue;
                 String group = firstNonEmpty(el.attr("data-group"), currentGroup, "General");
                 String canonical = resolveCanonicalBadgeId(rawKey);
-                if (canonical == null) canonical = resolveCanonicalBadgeId(extractFilenameStem(resolved));
+                if (canonical == null)
+                    canonical = resolveCanonicalBadgeId(extractFilenameStem(resolved));
                 String effectiveKey = canonical != null ? canonical : normKey;
                 String label = firstNonEmpty(el.attr("alt"), el.attr("title"), rawKey);
                 items.add(new ParsedBadgeAsset(effectiveKey, canonical, group, label, resolved));
@@ -859,9 +855,7 @@ final class MobileMediaBadgePacks {
                 byte[] data = buf.toByteArray();
                 String lower = normalizedEntry.toLowerCase(Locale.ROOT);
                 String baseName =
-                        lower.contains("/")
-                                ? lower.substring(lower.lastIndexOf('/') + 1)
-                                : lower;
+                        lower.contains("/") ? lower.substring(lower.lastIndexOf('/') + 1) : lower;
                 if (manifestJson == null
                         && ("manifest.json".equals(baseName)
                                 || "badges.json".equals(baseName)
@@ -869,7 +863,9 @@ final class MobileMediaBadgePacks {
                     manifestJson = new String(data, StandardCharsets.UTF_8);
                     continue;
                 }
-                if (isSupportedImageExtension(lower) && data.length > 0 && data.length <= MAX_ICON_BYTES) {
+                if (isSupportedImageExtension(lower)
+                        && data.length > 0
+                        && data.length <= MAX_ICON_BYTES) {
                     File parent = outFile.getParentFile();
                     if (parent != null && !parent.exists()) parent.mkdirs();
                     try (FileOutputStream fos = new FileOutputStream(outFile)) {
@@ -899,12 +895,14 @@ final class MobileMediaBadgePacks {
                     String ref = item.sourceRef.replace('\\', '/').replaceFirst("^\\./", "");
                     File found = findFileInStaging(stagingDir, ref);
                     if (found != null && found.isFile()) {
-                        String rel =
-                                stagingDir
-                                        .toURI()
-                                        .relativize(found.toURI())
-                                        .getPath();
-                        registerBadgeMapping(badgeToRel, groupToKeys, item.key, item.canonicalId, item.group, rel);
+                        String rel = stagingDir.toURI().relativize(found.toURI()).getPath();
+                        registerBadgeMapping(
+                                badgeToRel,
+                                groupToKeys,
+                                item.key,
+                                item.canonicalId,
+                                item.group,
+                                rel);
                     } else if (ref.startsWith("data:")) {
                         String saved = writeDataUriToDir(ref, iconsDir, item.key);
                         if (saved != null) {
@@ -1021,13 +1019,16 @@ final class MobileMediaBadgePacks {
                 String savedFile = null;
                 if (item.sourceRef.startsWith("data:")) {
                     savedFile = writeDataUriToDir(item.sourceRef, iconsDir, item.key);
-                } else if (isSafeHttpUrl(item.sourceRef) && downloaded < MAX_REMOTE_ICON_DOWNLOADS) {
+                } else if (isSafeHttpUrl(item.sourceRef)
+                        && downloaded < MAX_REMOTE_ICON_DOWNLOADS) {
                     try {
                         HttpPayload iconRes = fetchUrlBytes(item.sourceRef, MAX_ICON_BYTES);
                         if (iconRes.statusCode >= 200
                                 && iconRes.statusCode < 300
                                 && iconRes.bytes.length > 0) {
-                            String ext = inferImageExt(item.sourceRef, iconRes.contentType, iconRes.bytes);
+                            String ext =
+                                    inferImageExt(
+                                            item.sourceRef, iconRes.contentType, iconRes.bytes);
                             if (ext != null) {
                                 String fileName = sanitizeFileStem(item.key) + "." + ext;
                                 File dst = new File(iconsDir, fileName);
@@ -1076,8 +1077,8 @@ final class MobileMediaBadgePacks {
                 packId);
     }
 
-    static ImportedPack importFromLocalBytes(
-            byte[] rawBytes, String displayName, File packsRootDir) throws IOException {
+    static ImportedPack importFromLocalBytes(byte[] rawBytes, String displayName, File packsRootDir)
+            throws IOException {
         if (rawBytes == null || rawBytes.length == 0) {
             throw new IOException("所选文件为空");
         }
@@ -1112,14 +1113,18 @@ final class MobileMediaBadgePacks {
                 String savedFile = null;
                 if (item.sourceRef.startsWith("data:")) {
                     savedFile = writeDataUriToDir(item.sourceRef, iconsDir, item.key);
-                } else if (isSafeHttpUrl(item.sourceRef) && downloaded < MAX_REMOTE_ICON_DOWNLOADS) {
+                } else if (isSafeHttpUrl(item.sourceRef)
+                        && downloaded < MAX_REMOTE_ICON_DOWNLOADS) {
                     try {
                         HttpPayload iconRes = fetchUrlBytes(item.sourceRef, MAX_ICON_BYTES);
                         if (iconRes.statusCode >= 200 && iconRes.statusCode < 300) {
-                            String ext = inferImageExt(item.sourceRef, iconRes.contentType, iconRes.bytes);
+                            String ext =
+                                    inferImageExt(
+                                            item.sourceRef, iconRes.contentType, iconRes.bytes);
                             if (ext != null) {
                                 String fileName = sanitizeFileStem(item.key) + "." + ext;
-                                try (FileOutputStream fos = new FileOutputStream(new File(iconsDir, fileName))) {
+                                try (FileOutputStream fos =
+                                        new FileOutputStream(new File(iconsDir, fileName))) {
                                     fos.write(iconRes.bytes);
                                 }
                                 savedFile = fileName;
@@ -1169,7 +1174,8 @@ final class MobileMediaBadgePacks {
             PackIndex cached = PACK_INDEX_CACHE.get(packId);
             if (cached != null) return cached;
         }
-        File indexFile = new File(new File(packsRootDir(ctx), sanitizePackId(packId)), "pack-index.json");
+        File indexFile =
+                new File(new File(packsRootDir(ctx), sanitizePackId(packId)), "pack-index.json");
         if (!indexFile.isFile()) return null;
         try {
             String raw = readFileUtf8(indexFile);
@@ -1484,8 +1490,14 @@ final class MobileMediaBadgePacks {
                     w = Math.round(innerH * clampedRatio + dp(9f));
                 }
             } else if (isSplitFoilBadge()) {
-                float leftW = Math.max(dp(heightDp * 1.05f), primaryPaint.measureText(spec.primaryText) + dp(10));
-                float rightW = Math.max(dp(heightDp * 1.15f), secondaryPaint.measureText(spec.secondaryText) + dp(11));
+                float leftW =
+                        Math.max(
+                                dp(heightDp * 1.05f),
+                                primaryPaint.measureText(spec.primaryText) + dp(10));
+                float rightW =
+                        Math.max(
+                                dp(heightDp * 1.15f),
+                                secondaryPaint.measureText(spec.secondaryText) + dp(11));
                 w = Math.round(leftW + rightW + dp(4));
             } else {
                 float extraSide =
@@ -1499,9 +1511,13 @@ final class MobileMediaBadgePacks {
                 if (spec.secondaryText != null && !spec.secondaryText.isEmpty()) {
                     textW = Math.max(textW, secondaryPaint.measureText(spec.secondaryText));
                 }
-                w = Math.max(Math.round(dp(heightDp * 1.55f)), Math.round(extraSide * 2f + glyphW + textW));
+                w =
+                        Math.max(
+                                Math.round(dp(heightDp * 1.55f)),
+                                Math.round(extraSide * 2f + glyphW + textW));
             }
-            setMeasuredDimension(resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
+            setMeasuredDimension(
+                    resolveSize(w, widthMeasureSpec), resolveSize(h, heightMeasureSpec));
         }
 
         @Override
@@ -1551,11 +1567,15 @@ final class MobileMediaBadgePacks {
         private void drawCinemaPrismBadge(Canvas canvas, float w, float h) {
             float r = dp(5.5f);
             if (isSplitFoilBadge()) {
-                float splitX = Math.max(dp(heightDp * 1.05f), primaryPaint.measureText(spec.primaryText) + dp(10));
+                float splitX =
+                        Math.max(
+                                dp(heightDp * 1.05f),
+                                primaryPaint.measureText(spec.primaryText) + dp(10));
                 splitX = Math.min(w - dp(16), splitX);
                 // Full dark obsidian shell
                 fillPaint.setShader(
-                        new LinearGradient(0, 0, 0, h, 0xFF212633, 0xFF12151D, Shader.TileMode.CLAMP));
+                        new LinearGradient(
+                                0, 0, 0, h, 0xFF212633, 0xFF12151D, Shader.TileMode.CLAMP));
                 canvas.drawRoundRect(boxRect, r, r, fillPaint);
 
                 // Left metallic foil block clipped to rounded left edge
@@ -1580,7 +1600,12 @@ final class MobileMediaBadgePacks {
                 canvas.drawPath(sheen, fillPaint);
                 // Crisp vertical bevel seam
                 fillPaint.setColor(0x55FFFFFF);
-                canvas.drawRect(splitX - dp(0.6f), boxRect.top, splitX + dp(0.4f), boxRect.bottom, fillPaint);
+                canvas.drawRect(
+                        splitX - dp(0.6f),
+                        boxRect.top,
+                        splitX + dp(0.4f),
+                        boxRect.bottom,
+                        fillPaint);
                 canvas.restore();
 
                 // Outer precision border
@@ -1592,7 +1617,12 @@ final class MobileMediaBadgePacks {
                 // Dark-etched bold primary on left foil block
                 primaryPaint.setShader(null);
                 primaryPaint.setColor(0xFF101217);
-                drawCenteredText(canvas, spec.primaryText, primaryPaint, (boxRect.left + splitX) * 0.5f, h * 0.5f);
+                drawCenteredText(
+                        canvas,
+                        spec.primaryText,
+                        primaryPaint,
+                        (boxRect.left + splitX) * 0.5f,
+                        h * 0.5f);
 
                 // Crisp wide-tracked secondary on right obsidian bay + subtle accent underline
                 secondaryPaint.setColor(blendWithWhite(spec.accentArgb, 0.45f));
@@ -1605,7 +1635,8 @@ final class MobileMediaBadgePacks {
                 fillPaint.setShader(null);
                 fillPaint.setColor(blendAlpha(spec.accentArgb, 0x88));
                 canvas.drawRoundRect(
-                        new RectF(splitX + dp(5), h - dp(4.2f), boxRect.right - dp(5), h - dp(2.8f)),
+                        new RectF(
+                                splitX + dp(5), h - dp(4.2f), boxRect.right - dp(5), h - dp(2.8f)),
                         dp(1),
                         dp(1),
                         fillPaint);
@@ -1623,17 +1654,31 @@ final class MobileMediaBadgePacks {
                 for (int i = 0; i < pinCount; i++) {
                     float px = die.left + dp(4) + i * pinSpan;
                     canvas.drawRect(px - dp(0.9f), dp(0.4f), px + dp(0.9f), die.top, fillPaint);
-                    canvas.drawRect(px - dp(0.9f), die.bottom, px + dp(0.9f), h - dp(0.4f), fillPaint);
+                    canvas.drawRect(
+                            px - dp(0.9f), die.bottom, px + dp(0.9f), h - dp(0.4f), fillPaint);
                 }
                 fillPaint.setShader(
                         new LinearGradient(
-                                die.left, die.top, die.right, die.bottom, 0xFF1D2434, 0xFF0E121A, Shader.TileMode.CLAMP));
+                                die.left,
+                                die.top,
+                                die.right,
+                                die.bottom,
+                                0xFF1D2434,
+                                0xFF0E121A,
+                                Shader.TileMode.CLAMP));
                 canvas.drawRoundRect(die, dp(4f), dp(4f), fillPaint);
                 strokePaint.setShader(null);
                 strokePaint.setStrokeWidth(dp(1.25f));
                 strokePaint.setColor(blendAlpha(spec.accentArgb, 0xEE));
                 canvas.drawRoundRect(die, dp(4f), dp(4f), strokePaint);
-                drawStackedTypography(canvas, die.left + dp(4), die.right - dp(4), die.top, die.bottom, 0xFFF8FAFC, blendWithWhite(spec.accentArgb, 0.35f));
+                drawStackedTypography(
+                        canvas,
+                        die.left + dp(4),
+                        die.right - dp(4),
+                        die.top,
+                        die.bottom,
+                        0xFFF8FAFC,
+                        blendWithWhite(spec.accentArgb, 0.35f));
                 return;
             }
 
@@ -1662,7 +1707,12 @@ final class MobileMediaBadgePacks {
                 canvas.drawRect(boxRect.left, boxRect.top, bayW, boxRect.bottom, fillPaint);
                 fillPaint.setShader(null);
                 fillPaint.setColor(blendAlpha(spec.accentArgb, 0x45));
-                canvas.drawRect(bayW - dp(0.6f), boxRect.top + dp(3), bayW, boxRect.bottom - dp(3), fillPaint);
+                canvas.drawRect(
+                        bayW - dp(0.6f),
+                        boxRect.top + dp(3),
+                        bayW,
+                        boxRect.bottom - dp(3),
+                        fillPaint);
                 canvas.restore();
                 drawRichGlyph(canvas, spec.glyph, bayW * 0.52f, h * 0.5f, h * 0.30f, false, true);
                 contentLeft = bayW + dp(5f);
@@ -1674,7 +1724,12 @@ final class MobileMediaBadgePacks {
                 canvas.clipPath(shapePath);
                 fillPaint.setShader(null);
                 fillPaint.setColor(spec.accentArgb);
-                canvas.drawRect(boxRect.left, boxRect.top, boxRect.left + dp(3.0f), boxRect.bottom, fillPaint);
+                canvas.drawRect(
+                        boxRect.left,
+                        boxRect.top,
+                        boxRect.left + dp(3.0f),
+                        boxRect.bottom,
+                        fillPaint);
                 canvas.restore();
                 contentLeft = padH + dp(2f);
             }
@@ -1703,7 +1758,11 @@ final class MobileMediaBadgePacks {
             shapePath.quadTo(w - dp(0.8f), dp(0.8f), w - dp(0.8f), r);
             shapePath.lineTo(w - dp(0.8f), h * 0.5f - notchR);
             shapePath.arcTo(
-                    new RectF(w - dp(0.8f) - notchR, h * 0.5f - notchR, w - dp(0.8f) + notchR, h * 0.5f + notchR),
+                    new RectF(
+                            w - dp(0.8f) - notchR,
+                            h * 0.5f - notchR,
+                            w - dp(0.8f) + notchR,
+                            h * 0.5f + notchR),
                     -90f,
                     -180f,
                     false);
@@ -1713,7 +1772,11 @@ final class MobileMediaBadgePacks {
             shapePath.quadTo(dp(0.8f), h - dp(0.8f), dp(0.8f), h - r);
             shapePath.lineTo(dp(0.8f), h * 0.5f + notchR);
             shapePath.arcTo(
-                    new RectF(dp(0.8f) - notchR, h * 0.5f - notchR, dp(0.8f) + notchR, h * 0.5f + notchR),
+                    new RectF(
+                            dp(0.8f) - notchR,
+                            h * 0.5f - notchR,
+                            dp(0.8f) + notchR,
+                            h * 0.5f + notchR),
                     90f,
                     -180f,
                     false);
@@ -1739,15 +1802,30 @@ final class MobileMediaBadgePacks {
             float startX = notchR + dp(4f);
             float endX = w - notchR - dp(4f);
             for (float px = startX; px < endX - perfW; px += dp(5.5f)) {
-                canvas.drawRoundRect(new RectF(px, dp(2.3f), px + perfW, dp(2.3f) + perfH), dp(0.5f), dp(0.5f), fillPaint);
-                canvas.drawRoundRect(new RectF(px, h - dp(2.3f) - perfH, px + perfW, h - dp(2.3f)), dp(0.5f), dp(0.5f), fillPaint);
+                canvas.drawRoundRect(
+                        new RectF(px, dp(2.3f), px + perfW, dp(2.3f) + perfH),
+                        dp(0.5f),
+                        dp(0.5f),
+                        fillPaint);
+                canvas.drawRoundRect(
+                        new RectF(px, h - dp(2.3f) - perfH, px + perfW, h - dp(2.3f)),
+                        dp(0.5f),
+                        dp(0.5f),
+                        fillPaint);
             }
 
             float padSide = notchR + dp(4.5f);
             float contentLeft = padSide;
             if (hasGlyph()) {
                 float gw = dp(heightDp * 0.54f);
-                drawRichGlyph(canvas, spec.glyph, contentLeft + gw * 0.42f, h * 0.5f, h * 0.25f, true, true);
+                drawRichGlyph(
+                        canvas,
+                        spec.glyph,
+                        contentLeft + gw * 0.42f,
+                        h * 0.5f,
+                        h * 0.25f,
+                        true,
+                        true);
                 contentLeft += gw;
             }
             drawStackedTypography(
@@ -1782,7 +1860,14 @@ final class MobileMediaBadgePacks {
 
             // Curved upper glass specular meniscus arc
             fillPaint.setShader(
-                    new LinearGradient(0, dp(1.5f), 0, h * 0.44f, 0x52FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+                    new LinearGradient(
+                            0,
+                            dp(1.5f),
+                            0,
+                            h * 0.44f,
+                            0x52FFFFFF,
+                            0x00FFFFFF,
+                            Shader.TileMode.CLAMP));
             canvas.drawRoundRect(
                     new RectF(dp(4.5f), dp(1.8f), w - dp(4.5f), h * 0.46f),
                     rad * 0.85f,
@@ -1800,7 +1885,14 @@ final class MobileMediaBadgePacks {
             float contentLeft = padH;
             if (hasGlyph()) {
                 float gw = dp(heightDp * 0.58f);
-                drawRichGlyph(canvas, spec.glyph, contentLeft + gw * 0.42f, h * 0.5f, h * 0.28f, false, true);
+                drawRichGlyph(
+                        canvas,
+                        spec.glyph,
+                        contentLeft + gw * 0.42f,
+                        h * 0.5f,
+                        h * 0.28f,
+                        false,
+                        true);
                 contentLeft += gw;
             }
             drawStackedTypography(
@@ -1830,7 +1922,8 @@ final class MobileMediaBadgePacks {
 
             int bgTop = onDarkSurface ? 0xFF2B313D : 0xFFE8ECF3;
             int bgBot = onDarkSurface ? 0xFF151820 : 0xFFD4DBE7;
-            fillPaint.setShader(new LinearGradient(0, 0, w, h, bgTop, bgBot, Shader.TileMode.CLAMP));
+            fillPaint.setShader(
+                    new LinearGradient(0, 0, w, h, bgTop, bgBot, Shader.TileMode.CLAMP));
             canvas.drawPath(shapePath, fillPaint);
 
             strokePaint.setShader(
@@ -1875,7 +1968,10 @@ final class MobileMediaBadgePacks {
                 contentLeft += gw;
             }
             int pCol = onDarkSurface ? 0xFFF1F5F9 : 0xFF0F172A;
-            int sCol = onDarkSurface ? blendWithWhite(spec.accentArgb, 0.20f) : darkenColor(spec.accentArgb, 0.65f);
+            int sCol =
+                    onDarkSurface
+                            ? blendWithWhite(spec.accentArgb, 0.20f)
+                            : darkenColor(spec.accentArgb, 0.65f);
             drawStackedTypography(
                     canvas,
                     contentLeft,
@@ -1929,105 +2025,124 @@ final class MobileMediaBadgePacks {
             int color = monoGold ? 0xFFE8C168 : spec.accentArgb;
             switch (glyph) {
                 case GLYPH_DUAL_LENS:
-                case GLYPH_ATMOS_ARC: {
-                    glyphPaint.setColor(
-                            monoGold
-                                    ? 0xFFF3D486
-                                    : (darkSurface ? 0xFFF8FAFC : 0xFF1E293B));
-                    float boxW = r * 1.85f;
-                    float boxH = r * 1.48f;
-                    RectF leftHalf = new RectF(cx - boxW * 0.52f, cy - boxH * 0.5f, cx - dp(0.7f), cy + boxH * 0.5f);
-                    RectF rightHalf = new RectF(cx + dp(0.7f), cy - boxH * 0.5f, cx + boxW * 0.52f, cy + boxH * 0.5f);
-                    c.drawRoundRect(leftHalf, dp(1.3f), dp(1.3f), glyphPaint);
-                    c.drawRoundRect(rightHalf, dp(1.3f), dp(1.3f), glyphPaint);
-                    glyphPaint.setColor(
-                            monoGold
-                                    ? 0xFF15120E
-                                    : (darkSurface ? 0xFF151924 : 0xFFE2E8F0));
-                    c.drawCircle(leftHalf.right, cy, boxH * 0.30f, glyphPaint);
-                    c.drawCircle(rightHalf.left, cy, boxH * 0.30f, glyphPaint);
-                    break;
-                }
-                case GLYPH_STARBURST: {
-                    int[] rays = {
-                        0xFFFF4D6D, 0xFFFF9F1C, 0xFFFFEA00, 0xFF34D399,
-                        0xFF22D3EE, 0xFF60A5FA, 0xFFA78BFA, 0xFFF472B6,
-                        0xFFFF6B6B, 0xFFFBBF24, 0xFF38BDF8, 0xFFC084FC
-                    };
-                    glyphPaint.setStyle(Paint.Style.STROKE);
-                    glyphPaint.setStrokeWidth(dp(1.35f));
-                    for (int i = 0; i < 12; i++) {
-                        double ang = Math.PI * 2.0 * i / 12.0;
-                        float inner = (i % 2 == 0) ? r * 0.28f : r * 0.42f;
-                        float outer = (i % 2 == 0) ? r * 1.08f : r * 0.84f;
-                        glyphPaint.setColor(monoGold ? 0xFFE8C168 : rays[i]);
-                        c.drawLine(
-                                (float) (cx + Math.cos(ang) * inner),
-                                (float) (cy + Math.sin(ang) * inner),
-                                (float) (cx + Math.cos(ang) * outer),
-                                (float) (cy + Math.sin(ang) * outer),
-                                glyphPaint);
+                case GLYPH_ATMOS_ARC:
+                    {
+                        glyphPaint.setColor(
+                                monoGold ? 0xFFF3D486 : (darkSurface ? 0xFFF8FAFC : 0xFF1E293B));
+                        float boxW = r * 1.85f;
+                        float boxH = r * 1.48f;
+                        RectF leftHalf =
+                                new RectF(
+                                        cx - boxW * 0.52f,
+                                        cy - boxH * 0.5f,
+                                        cx - dp(0.7f),
+                                        cy + boxH * 0.5f);
+                        RectF rightHalf =
+                                new RectF(
+                                        cx + dp(0.7f),
+                                        cy - boxH * 0.5f,
+                                        cx + boxW * 0.52f,
+                                        cy + boxH * 0.5f);
+                        c.drawRoundRect(leftHalf, dp(1.3f), dp(1.3f), glyphPaint);
+                        c.drawRoundRect(rightHalf, dp(1.3f), dp(1.3f), glyphPaint);
+                        glyphPaint.setColor(
+                                monoGold ? 0xFF15120E : (darkSurface ? 0xFF151924 : 0xFFE2E8F0));
+                        c.drawCircle(leftHalf.right, cy, boxH * 0.30f, glyphPaint);
+                        c.drawCircle(rightHalf.left, cy, boxH * 0.30f, glyphPaint);
+                        break;
                     }
-                    glyphPaint.setStyle(Paint.Style.FILL);
-                    glyphPaint.setColor(monoGold ? 0xFFFFF3C4 : 0xFFFFFFFF);
-                    c.drawCircle(cx, cy, dp(1.6f), glyphPaint);
-                    break;
-                }
-                case GLYPH_OPTICAL_DISC: {
-                    // Iridescent concentric optical disc
-                    glyphPaint.setStyle(Paint.Style.STROKE);
-                    glyphPaint.setStrokeWidth(dp(1.8f));
-                    glyphPaint.setColor(color);
-                    c.drawCircle(cx, cy, r * 0.86f, glyphPaint);
-                    glyphPaint.setStrokeWidth(dp(1.1f));
-                    glyphPaint.setColor(monoGold ? 0x99F3D486 : 0xCCA78BFA);
-                    c.drawArc(
-                            new RectF(cx - r * 0.62f, cy - r * 0.62f, cx + r * 0.62f, cy + r * 0.62f),
-                            -55f,
-                            110f,
-                            false,
-                            glyphPaint);
-                    glyphPaint.setColor(monoGold ? 0x88E8C168 : 0xCC34D399);
-                    c.drawArc(
-                            new RectF(cx - r * 0.62f, cy - r * 0.62f, cx + r * 0.62f, cy + r * 0.62f),
-                            125f,
-                            110f,
-                            false,
-                            glyphPaint);
-                    glyphPaint.setStyle(Paint.Style.FILL);
-                    glyphPaint.setColor(monoGold ? 0xFFF3D486 : 0xFFF8FAFC);
-                    c.drawCircle(cx, cy, dp(1.6f), glyphPaint);
-                    break;
-                }
-                case GLYPH_WAVE_BARS: {
-                    // Multi-band studio VU equalizer with glowing peak dots
-                    glyphPaint.setStyle(Paint.Style.STROKE);
-                    glyphPaint.setStrokeWidth(dp(1.45f));
-                    float[] heights = {0.38f, 0.78f, 1.04f, 0.86f, 0.48f};
-                    float step = r * 0.42f;
-                    float startX = cx - step * 2f;
-                    for (int i = 0; i < heights.length; i++) {
-                        float bx = startX + i * step;
-                        float bh = r * heights[i];
-                        glyphPaint.setColor(color);
-                        c.drawLine(bx, cy - bh * 0.72f, bx, cy + bh * 0.72f, glyphPaint);
+                case GLYPH_STARBURST:
+                    {
+                        int[] rays = {
+                            0xFFFF4D6D, 0xFFFF9F1C, 0xFFFFEA00, 0xFF34D399,
+                            0xFF22D3EE, 0xFF60A5FA, 0xFFA78BFA, 0xFFF472B6,
+                            0xFFFF6B6B, 0xFFFBBF24, 0xFF38BDF8, 0xFFC084FC
+                        };
+                        glyphPaint.setStyle(Paint.Style.STROKE);
+                        glyphPaint.setStrokeWidth(dp(1.35f));
+                        for (int i = 0; i < 12; i++) {
+                            double ang = Math.PI * 2.0 * i / 12.0;
+                            float inner = (i % 2 == 0) ? r * 0.28f : r * 0.42f;
+                            float outer = (i % 2 == 0) ? r * 1.08f : r * 0.84f;
+                            glyphPaint.setColor(monoGold ? 0xFFE8C168 : rays[i]);
+                            c.drawLine(
+                                    (float) (cx + Math.cos(ang) * inner),
+                                    (float) (cy + Math.sin(ang) * inner),
+                                    (float) (cx + Math.cos(ang) * outer),
+                                    (float) (cy + Math.sin(ang) * outer),
+                                    glyphPaint);
+                        }
                         glyphPaint.setStyle(Paint.Style.FILL);
                         glyphPaint.setColor(monoGold ? 0xFFFFF3C4 : 0xFFFFFFFF);
-                        c.drawCircle(bx, cy - bh * 0.88f, dp(0.85f), glyphPaint);
-                        glyphPaint.setStyle(Paint.Style.STROKE);
+                        c.drawCircle(cx, cy, dp(1.6f), glyphPaint);
+                        break;
                     }
-                    break;
-                }
-                case GLYPH_PLAY_DOT: {
-                    glyphPaint.setColor(color);
-                    Path tri = new Path();
-                    tri.moveTo(cx - r * 0.45f, cy - r * 0.55f);
-                    tri.lineTo(cx + r * 0.68f, cy);
-                    tri.lineTo(cx - r * 0.45f, cy + r * 0.55f);
-                    tri.close();
-                    c.drawPath(tri, glyphPaint);
-                    break;
-                }
+                case GLYPH_OPTICAL_DISC:
+                    {
+                        // Iridescent concentric optical disc
+                        glyphPaint.setStyle(Paint.Style.STROKE);
+                        glyphPaint.setStrokeWidth(dp(1.8f));
+                        glyphPaint.setColor(color);
+                        c.drawCircle(cx, cy, r * 0.86f, glyphPaint);
+                        glyphPaint.setStrokeWidth(dp(1.1f));
+                        glyphPaint.setColor(monoGold ? 0x99F3D486 : 0xCCA78BFA);
+                        c.drawArc(
+                                new RectF(
+                                        cx - r * 0.62f,
+                                        cy - r * 0.62f,
+                                        cx + r * 0.62f,
+                                        cy + r * 0.62f),
+                                -55f,
+                                110f,
+                                false,
+                                glyphPaint);
+                        glyphPaint.setColor(monoGold ? 0x88E8C168 : 0xCC34D399);
+                        c.drawArc(
+                                new RectF(
+                                        cx - r * 0.62f,
+                                        cy - r * 0.62f,
+                                        cx + r * 0.62f,
+                                        cy + r * 0.62f),
+                                125f,
+                                110f,
+                                false,
+                                glyphPaint);
+                        glyphPaint.setStyle(Paint.Style.FILL);
+                        glyphPaint.setColor(monoGold ? 0xFFF3D486 : 0xFFF8FAFC);
+                        c.drawCircle(cx, cy, dp(1.6f), glyphPaint);
+                        break;
+                    }
+                case GLYPH_WAVE_BARS:
+                    {
+                        // Multi-band studio VU equalizer with glowing peak dots
+                        glyphPaint.setStyle(Paint.Style.STROKE);
+                        glyphPaint.setStrokeWidth(dp(1.45f));
+                        float[] heights = {0.38f, 0.78f, 1.04f, 0.86f, 0.48f};
+                        float step = r * 0.42f;
+                        float startX = cx - step * 2f;
+                        for (int i = 0; i < heights.length; i++) {
+                            float bx = startX + i * step;
+                            float bh = r * heights[i];
+                            glyphPaint.setColor(color);
+                            c.drawLine(bx, cy - bh * 0.72f, bx, cy + bh * 0.72f, glyphPaint);
+                            glyphPaint.setStyle(Paint.Style.FILL);
+                            glyphPaint.setColor(monoGold ? 0xFFFFF3C4 : 0xFFFFFFFF);
+                            c.drawCircle(bx, cy - bh * 0.88f, dp(0.85f), glyphPaint);
+                            glyphPaint.setStyle(Paint.Style.STROKE);
+                        }
+                        break;
+                    }
+                case GLYPH_PLAY_DOT:
+                    {
+                        glyphPaint.setColor(color);
+                        Path tri = new Path();
+                        tri.moveTo(cx - r * 0.45f, cy - r * 0.55f);
+                        tri.lineTo(cx + r * 0.68f, cy);
+                        tri.lineTo(cx - r * 0.45f, cy + r * 0.55f);
+                        tri.close();
+                        c.drawPath(tri, glyphPaint);
+                        break;
+                    }
                 default:
                     break;
             }
@@ -2040,7 +2155,9 @@ final class MobileMediaBadgePacks {
             if ("dr_dv".equals(spec.id) || "dr_hdr10plus".equals(spec.id)) {
                 return new int[] {0xFF38BDF8, 0xFFA855F7, 0xFFF472B6};
             }
-            if ("aud_flac".equals(spec.id) || "src_remux".equals(spec.id) || "vid_av1".equals(spec.id)) {
+            if ("aud_flac".equals(spec.id)
+                    || "src_remux".equals(spec.id)
+                    || "vid_av1".equals(spec.id)) {
                 return new int[] {0xFF34D399, 0xFF22D3EE, 0xFF818CF8};
             }
             return new int[] {blendWithWhite(accent, 0.30f), 0xFF818CF8, 0xFF38BDF8};
@@ -2145,11 +2262,7 @@ final class MobileMediaBadgePacks {
         TextView importHdr = a.text("导入外部徽章包", 13.5f, p.textPrimary);
         importHdr.setTypeface(null, Typeface.BOLD);
         importCard.addView(importHdr);
-        TextView importSub =
-                a.text(
-                        "兼容标准 JSON 清单、ZIP 图标包，以及静态徽章展示网页链接",
-                        11.5f,
-                        p.textSecondary);
+        TextView importSub = a.text("兼容标准 JSON 清单、ZIP 图标包，以及静态徽章展示网页链接", 11.5f, p.textSecondary);
         importSub.setPadding(0, a.dp(3), 0, a.dp(10));
         importCard.addView(importSub);
 
@@ -2217,7 +2330,10 @@ final class MobileMediaBadgePacks {
                     String curActive = activePackId(a);
 
                     TextView builtinTitle =
-                            a.text("内置徽章方案（" + BUILTIN_PACKS.size() + " 套精选风格）", 12.5f, p.textSecondary);
+                            a.text(
+                                    "内置徽章方案（" + BUILTIN_PACKS.size() + " 套精选风格）",
+                                    12.5f,
+                                    p.textSecondary);
                     builtinTitle.setTypeface(null, Typeface.BOLD);
                     builtinTitle.setPadding(a.dp(4), 0, a.dp(4), a.dp(8));
                     packListHost.addView(builtinTitle);
@@ -2287,8 +2403,9 @@ final class MobileMediaBadgePacks {
                                                                 upsertImportedPack(a, updated);
                                                                 a.runOnUiThread(
                                                                         () -> {
-                                                                            importStatus.setTextColor(
-                                                                                    0xFF22C55E);
+                                                                            importStatus
+                                                                                    .setTextColor(
+                                                                                            0xFF22C55E);
                                                                             importStatus.setText(
                                                                                     "✓ 已更新「"
                                                                                             + updated.name
@@ -2306,8 +2423,9 @@ final class MobileMediaBadgePacks {
                                                                                 : err.getMessage();
                                                                 a.runOnUiThread(
                                                                         () -> {
-                                                                            importStatus.setTextColor(
-                                                                                    0xFFEF4444);
+                                                                            importStatus
+                                                                                    .setTextColor(
+                                                                                            0xFFEF4444);
                                                                             importStatus.setText(
                                                                                     "× " + msg);
                                                                         });
@@ -2318,9 +2436,7 @@ final class MobileMediaBadgePacks {
                                                     MobileBottomSheet.showConfirm(
                                                             a,
                                                             "删除徽章包？",
-                                                            "将移除「"
-                                                                    + pack.name
-                                                                    + "」及其本地缓存图标。",
+                                                            "将移除「" + pack.name + "」及其本地缓存图标。",
                                                             "确认删除",
                                                             true,
                                                             () -> {
@@ -2573,8 +2689,7 @@ final class MobileMediaBadgePacks {
                     new MediaBadgeView.BadgeFlowLayout(a, a.dp(6), false);
             for (BadgeSpec spec : entry.getValue()) {
                 View plaque =
-                        createBadgePlaque(
-                                a, spec.id, spec.primaryText, effectivePack, 26, true);
+                        createBadgePlaque(a, spec.id, spec.primaryText, effectivePack, 26, true);
                 flow.addView(plaque, new LinearLayout.LayoutParams(-2, a.dp(26)));
             }
             tray.addView(flow, new FrameLayout.LayoutParams(-1, -2));
@@ -2610,8 +2725,7 @@ final class MobileMediaBadgePacks {
         FrameLayout tray = new FrameLayout(a);
         tray.setBackground(a.bg(0xFF12141A, 18));
         tray.setPadding(a.dp(12), a.dp(11), a.dp(12), a.dp(11));
-        MediaBadgeView.BadgeFlowLayout flow =
-                new MediaBadgeView.BadgeFlowLayout(a, a.dp(6), false);
+        MediaBadgeView.BadgeFlowLayout flow = new MediaBadgeView.BadgeFlowLayout(a, a.dp(6), false);
         for (String id : badgeIds) {
             View plaque = createBadgePlaque(a, id, id, packId, 28, true);
             flow.addView(plaque, new LinearLayout.LayoutParams(-2, a.dp(28)));
@@ -2785,7 +2899,8 @@ final class MobileMediaBadgePacks {
         return row;
     }
 
-    private static void addHairlineDivider(MainActivity a, MobileTheme.Palette p, LinearLayout parent) {
+    private static void addHairlineDivider(
+            MainActivity a, MobileTheme.Palette p, LinearLayout parent) {
         View div = new View(a);
         div.setBackgroundColor(p.hairline);
         parent.addView(div, new LinearLayout.LayoutParams(-1, MobileTheme.hairlinePx(a)));
@@ -2798,66 +2913,452 @@ final class MobileMediaBadgePacks {
     private static List<BadgeSpec> buildCatalog() {
         List<BadgeSpec> list = new ArrayList<>();
         // Resolution
-        list.add(new BadgeSpec("res_8k", "Resolution", "8K", "ULTRA HD", GLYPH_NONE, 0xFFF4C553, false, false));
-        list.add(new BadgeSpec("res_4k", "Resolution", "4K", "ULTRA HD", GLYPH_NONE, 0xFFF4C553, false, false));
-        list.add(new BadgeSpec("res_2k", "Resolution", "2K", "QUAD HD", GLYPH_NONE, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("res_1080p", "Resolution", "1080", "FULL HD", GLYPH_NONE, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("res_720p", "Resolution", "720P", "HD", GLYPH_NONE, 0xFF94A3B8, false, false));
-        list.add(new BadgeSpec("res_sd", "Resolution", "SD", "480P", GLYPH_NONE, 0xFF94A3B8, false, true));
+        list.add(
+                new BadgeSpec(
+                        "res_8k",
+                        "Resolution",
+                        "8K",
+                        "ULTRA HD",
+                        GLYPH_NONE,
+                        0xFFF4C553,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "res_4k",
+                        "Resolution",
+                        "4K",
+                        "ULTRA HD",
+                        GLYPH_NONE,
+                        0xFFF4C553,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "res_2k",
+                        "Resolution",
+                        "2K",
+                        "QUAD HD",
+                        GLYPH_NONE,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "res_1080p",
+                        "Resolution",
+                        "1080",
+                        "FULL HD",
+                        GLYPH_NONE,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "res_720p",
+                        "Resolution",
+                        "720P",
+                        "HD",
+                        GLYPH_NONE,
+                        0xFF94A3B8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "res_sd", "Resolution", "SD", "480P", GLYPH_NONE, 0xFF94A3B8, false, true));
 
         // Source
-        list.add(new BadgeSpec("src_remux", "Source", "REMUX", "LOSSLESS", GLYPH_OPTICAL_DISC, 0xFF34D399, false, false));
-        list.add(new BadgeSpec("src_bluray", "Source", "Blu-ray", "DISC", GLYPH_OPTICAL_DISC, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("src_webdl", "Source", "WEB-DL", "", GLYPH_NONE, 0xFFE2E8F0, false, false));
-        list.add(new BadgeSpec("src_webrip", "Source", "WEBRip", "", GLYPH_NONE, 0xFF2DD4BF, false, false));
-        list.add(new BadgeSpec("src_hdtv", "Source", "HDTV", "", GLYPH_NONE, 0xFF60A5FA, false, true));
+        list.add(
+                new BadgeSpec(
+                        "src_remux",
+                        "Source",
+                        "REMUX",
+                        "LOSSLESS",
+                        GLYPH_OPTICAL_DISC,
+                        0xFF34D399,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "src_bluray",
+                        "Source",
+                        "Blu-ray",
+                        "DISC",
+                        GLYPH_OPTICAL_DISC,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "src_webdl", "Source", "WEB-DL", "", GLYPH_NONE, 0xFFE2E8F0, false, false));
+        list.add(
+                new BadgeSpec(
+                        "src_webrip",
+                        "Source",
+                        "WEBRip",
+                        "",
+                        GLYPH_NONE,
+                        0xFF2DD4BF,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "src_hdtv", "Source", "HDTV", "", GLYPH_NONE, 0xFF60A5FA, false, true));
 
         // Dynamic Range
-        list.add(new BadgeSpec("dr_dv", "Dynamic Range", "DOLBY", "VISION", GLYPH_DUAL_LENS, 0xFFA78BFA, false, false));
-        list.add(new BadgeSpec("dr_hdr10plus", "Dynamic Range", "HDR10+", "DYNAMIC", GLYPH_STARBURST, 0xFFC084FC, false, false));
-        list.add(new BadgeSpec("dr_hdr10", "Dynamic Range", "HDR10", "", GLYPH_STARBURST, 0xFF60A5FA, false, false));
-        list.add(new BadgeSpec("dr_hlg", "Dynamic Range", "HLG", "HDR", GLYPH_STARBURST, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("dr_hdr", "Dynamic Range", "HDR", "VIVID", GLYPH_STARBURST, 0xFF60A5FA, false, false));
-        list.add(new BadgeSpec("dr_sdr", "Dynamic Range", "SDR", "STANDARD", GLYPH_NONE, 0xFF94A3B8, false, true));
+        list.add(
+                new BadgeSpec(
+                        "dr_dv",
+                        "Dynamic Range",
+                        "DOLBY",
+                        "VISION",
+                        GLYPH_DUAL_LENS,
+                        0xFFA78BFA,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "dr_hdr10plus",
+                        "Dynamic Range",
+                        "HDR10+",
+                        "DYNAMIC",
+                        GLYPH_STARBURST,
+                        0xFFC084FC,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "dr_hdr10",
+                        "Dynamic Range",
+                        "HDR10",
+                        "",
+                        GLYPH_STARBURST,
+                        0xFF60A5FA,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "dr_hlg",
+                        "Dynamic Range",
+                        "HLG",
+                        "HDR",
+                        GLYPH_STARBURST,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "dr_hdr",
+                        "Dynamic Range",
+                        "HDR",
+                        "VIVID",
+                        GLYPH_STARBURST,
+                        0xFF60A5FA,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "dr_sdr",
+                        "Dynamic Range",
+                        "SDR",
+                        "STANDARD",
+                        GLYPH_NONE,
+                        0xFF94A3B8,
+                        false,
+                        true));
 
         // Video Codec
-        list.add(new BadgeSpec("vid_av1", "Video Codec", "AV1", "NEXT-GEN", GLYPH_NONE, 0xFF34D399, true, false));
-        list.add(new BadgeSpec("vid_hevc", "Video Codec", "H.265", "HEVC", GLYPH_NONE, 0xFF3B82F6, true, false));
-        list.add(new BadgeSpec("vid_vp9", "Video Codec", "VP9", "VIDEO", GLYPH_NONE, 0xFF818CF8, true, true));
-        list.add(new BadgeSpec("vid_avc", "Video Codec", "H.264", "AVC", GLYPH_NONE, 0xFF64748B, true, false));
+        list.add(
+                new BadgeSpec(
+                        "vid_av1",
+                        "Video Codec",
+                        "AV1",
+                        "NEXT-GEN",
+                        GLYPH_NONE,
+                        0xFF34D399,
+                        true,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "vid_hevc",
+                        "Video Codec",
+                        "H.265",
+                        "HEVC",
+                        GLYPH_NONE,
+                        0xFF3B82F6,
+                        true,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "vid_vp9",
+                        "Video Codec",
+                        "VP9",
+                        "VIDEO",
+                        GLYPH_NONE,
+                        0xFF818CF8,
+                        true,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "vid_avc",
+                        "Video Codec",
+                        "H.264",
+                        "AVC",
+                        GLYPH_NONE,
+                        0xFF64748B,
+                        true,
+                        false));
 
         // Audio Codec
-        list.add(new BadgeSpec("aud_atmos", "Audio Codec", "DOLBY", "ATMOS", GLYPH_ATMOS_ARC, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("aud_dtsx", "Audio Codec", "DTS:X", "SPATIAL", GLYPH_WAVE_BARS, 0xFFF59E0B, false, false));
-        list.add(new BadgeSpec("aud_truehd", "Audio Codec", "TrueHD", "", GLYPH_WAVE_BARS, 0xFF3B82F6, false, false));
-        list.add(new BadgeSpec("aud_dtshd_ma", "Audio Codec", "DTS-HD", "MASTER", GLYPH_WAVE_BARS, 0xFFF97316, false, false));
-        list.add(new BadgeSpec("aud_dtshd", "Audio Codec", "DTS-HD", "", GLYPH_WAVE_BARS, 0xFFFB923C, false, false));
-        list.add(new BadgeSpec("aud_dts", "Audio Codec", "DTS", "DIGITAL", GLYPH_WAVE_BARS, 0xFFFBBF24, false, false));
-        list.add(new BadgeSpec("aud_ddp", "Audio Codec", "DD+", "E-AC3", GLYPH_DUAL_LENS, 0xFF60A5FA, false, false));
-        list.add(new BadgeSpec("aud_dd", "Audio Codec", "DD", "AC3", GLYPH_DUAL_LENS, 0xFF94A3B8, false, true));
-        list.add(new BadgeSpec("aud_flac", "Audio Codec", "FLAC", "LOSSLESS", GLYPH_WAVE_BARS, 0xFF22C55E, false, false));
-        list.add(new BadgeSpec("aud_lpcm", "Audio Codec", "LPCM", "UNCOMP", GLYPH_WAVE_BARS, 0xFF2DD4BF, false, false));
-        list.add(new BadgeSpec("aud_opus", "Audio Codec", "OPUS", "AUDIO", GLYPH_WAVE_BARS, 0xFF818CF8, false, true));
-        list.add(new BadgeSpec("aud_aac", "Audio Codec", "AAC", "", GLYPH_NONE, 0xFF94A3B8, false, true));
+        list.add(
+                new BadgeSpec(
+                        "aud_atmos",
+                        "Audio Codec",
+                        "DOLBY",
+                        "ATMOS",
+                        GLYPH_ATMOS_ARC,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_dtsx",
+                        "Audio Codec",
+                        "DTS:X",
+                        "SPATIAL",
+                        GLYPH_WAVE_BARS,
+                        0xFFF59E0B,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_truehd",
+                        "Audio Codec",
+                        "TrueHD",
+                        "",
+                        GLYPH_WAVE_BARS,
+                        0xFF3B82F6,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_dtshd_ma",
+                        "Audio Codec",
+                        "DTS-HD",
+                        "MASTER",
+                        GLYPH_WAVE_BARS,
+                        0xFFF97316,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_dtshd",
+                        "Audio Codec",
+                        "DTS-HD",
+                        "",
+                        GLYPH_WAVE_BARS,
+                        0xFFFB923C,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_dts",
+                        "Audio Codec",
+                        "DTS",
+                        "DIGITAL",
+                        GLYPH_WAVE_BARS,
+                        0xFFFBBF24,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_ddp",
+                        "Audio Codec",
+                        "DD+",
+                        "E-AC3",
+                        GLYPH_DUAL_LENS,
+                        0xFF60A5FA,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_dd",
+                        "Audio Codec",
+                        "DD",
+                        "AC3",
+                        GLYPH_DUAL_LENS,
+                        0xFF94A3B8,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "aud_flac",
+                        "Audio Codec",
+                        "FLAC",
+                        "LOSSLESS",
+                        GLYPH_WAVE_BARS,
+                        0xFF22C55E,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_lpcm",
+                        "Audio Codec",
+                        "LPCM",
+                        "UNCOMP",
+                        GLYPH_WAVE_BARS,
+                        0xFF2DD4BF,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "aud_opus",
+                        "Audio Codec",
+                        "OPUS",
+                        "AUDIO",
+                        GLYPH_WAVE_BARS,
+                        0xFF818CF8,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "aud_aac", "Audio Codec", "AAC", "", GLYPH_NONE, 0xFF94A3B8, false, true));
 
         // Audio Channels
-        list.add(new BadgeSpec("ch_7_1", "Audio Channels", "7.1", "CH", GLYPH_NONE, 0xFF38BDF8, false, false));
-        list.add(new BadgeSpec("ch_5_1", "Audio Channels", "5.1", "CH", GLYPH_NONE, 0xFF60A5FA, false, false));
-        list.add(new BadgeSpec("ch_2_0", "Audio Channels", "2.0", "STEREO", GLYPH_NONE, 0xFF94A3B8, false, true));
+        list.add(
+                new BadgeSpec(
+                        "ch_7_1",
+                        "Audio Channels",
+                        "7.1",
+                        "CH",
+                        GLYPH_NONE,
+                        0xFF38BDF8,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "ch_5_1",
+                        "Audio Channels",
+                        "5.1",
+                        "CH",
+                        GLYPH_NONE,
+                        0xFF60A5FA,
+                        false,
+                        false));
+        list.add(
+                new BadgeSpec(
+                        "ch_2_0",
+                        "Audio Channels",
+                        "2.0",
+                        "STEREO",
+                        GLYPH_NONE,
+                        0xFF94A3B8,
+                        false,
+                        true));
 
         // Container
-        list.add(new BadgeSpec("ctr_mkv", "Container", "MKV", "MATROSKA", GLYPH_NONE, 0xFFF59E0B, false, true));
-        list.add(new BadgeSpec("ctr_mp4", "Container", "MP4", "MPEG-4", GLYPH_NONE, 0xFF60A5FA, false, true));
-        list.add(new BadgeSpec("ctr_ts", "Container", "TS", "STREAM", GLYPH_NONE, 0xFF94A3B8, false, true));
-        list.add(new BadgeSpec("ctr_iso", "Container", "ISO", "BDMV", GLYPH_OPTICAL_DISC, 0xFF34D399, false, true));
+        list.add(
+                new BadgeSpec(
+                        "ctr_mkv",
+                        "Container",
+                        "MKV",
+                        "MATROSKA",
+                        GLYPH_NONE,
+                        0xFFF59E0B,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "ctr_mp4",
+                        "Container",
+                        "MP4",
+                        "MPEG-4",
+                        GLYPH_NONE,
+                        0xFF60A5FA,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "ctr_ts",
+                        "Container",
+                        "TS",
+                        "STREAM",
+                        GLYPH_NONE,
+                        0xFF94A3B8,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "ctr_iso",
+                        "Container",
+                        "ISO",
+                        "BDMV",
+                        GLYPH_OPTICAL_DISC,
+                        0xFF34D399,
+                        false,
+                        true));
 
         // Streaming Platform
-        list.add(new BadgeSpec("plt_nf", "Platform", "NF", "NETFLIX", GLYPH_PLAY_DOT, 0xFFEF4444, false, true));
-        list.add(new BadgeSpec("plt_amzn", "Platform", "AMZN", "PRIME", GLYPH_PLAY_DOT, 0xFF38BDF8, false, true));
-        list.add(new BadgeSpec("plt_atvp", "Platform", "ATVP", "APPLE TV+", GLYPH_PLAY_DOT, 0xFFE2E8F0, false, true));
-        list.add(new BadgeSpec("plt_dsnp", "Platform", "DSNP", "DISNEY+", GLYPH_PLAY_DOT, 0xFF60A5FA, false, true));
-        list.add(new BadgeSpec("plt_max", "Platform", "MAX", "HBO", GLYPH_PLAY_DOT, 0xFFA855F7, false, true));
-        list.add(new BadgeSpec("plt_bili", "Platform", "BILI", "BILIBILI", GLYPH_PLAY_DOT, 0xFFF472B6, false, true));
+        list.add(
+                new BadgeSpec(
+                        "plt_nf",
+                        "Platform",
+                        "NF",
+                        "NETFLIX",
+                        GLYPH_PLAY_DOT,
+                        0xFFEF4444,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "plt_amzn",
+                        "Platform",
+                        "AMZN",
+                        "PRIME",
+                        GLYPH_PLAY_DOT,
+                        0xFF38BDF8,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "plt_atvp",
+                        "Platform",
+                        "ATVP",
+                        "APPLE TV+",
+                        GLYPH_PLAY_DOT,
+                        0xFFE2E8F0,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "plt_dsnp",
+                        "Platform",
+                        "DSNP",
+                        "DISNEY+",
+                        GLYPH_PLAY_DOT,
+                        0xFF60A5FA,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "plt_max",
+                        "Platform",
+                        "MAX",
+                        "HBO",
+                        GLYPH_PLAY_DOT,
+                        0xFFA855F7,
+                        false,
+                        true));
+        list.add(
+                new BadgeSpec(
+                        "plt_bili",
+                        "Platform",
+                        "BILI",
+                        "BILIBILI",
+                        GLYPH_PLAY_DOT,
+                        0xFFF472B6,
+                        false,
+                        true));
         return Collections.unmodifiableList(list);
     }
 
@@ -2958,8 +3459,13 @@ final class MobileMediaBadgePacks {
             String resolved = ref.startsWith("data:") ? ref : resolveUrl(baseUrl, ref);
             if (!isSupportedAssetRef(resolved)) continue;
             String canonical = resolveCanonicalBadgeId(rawKey);
-            if (canonical == null) canonical = resolveCanonicalBadgeId(extractFilenameStem(resolved));
-            String key = canonical != null ? canonical : normalizeBadgeKey(firstNonEmpty(rawKey, extractFilenameStem(resolved)));
+            if (canonical == null)
+                canonical = resolveCanonicalBadgeId(extractFilenameStem(resolved));
+            String key =
+                    canonical != null
+                            ? canonical
+                            : normalizeBadgeKey(
+                                    firstNonEmpty(rawKey, extractFilenameStem(resolved)));
             if (key.isEmpty()) continue;
             String group =
                     firstNonEmpty(
@@ -2967,7 +3473,8 @@ final class MobileMediaBadgePacks {
                             obj.optString("category", ""),
                             defaultGroup,
                             "General");
-            String label = firstNonEmpty(obj.optString("label", ""), obj.optString("name", ""), rawKey);
+            String label =
+                    firstNonEmpty(obj.optString("label", ""), obj.optString("name", ""), rawKey);
             out.add(new ParsedBadgeAsset(key, canonical, group, label, resolved));
         }
     }
@@ -3173,8 +3680,7 @@ final class MobileMediaBadgePacks {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty(
-                    "User-Agent", "MarcoMovie-Android/1.0 (+MediaBadgeImporter)");
+            conn.setRequestProperty("User-Agent", "MarcoMovie-Android/1.0 (+MediaBadgeImporter)");
             conn.setRequestProperty("Accept", "*/*");
             try {
                 int code = conn.getResponseCode();
@@ -3281,7 +3787,10 @@ final class MobileMediaBadgePacks {
 
     private static String inferImageExt(String url, String contentType, byte[] bytes) {
         if (bytes != null && bytes.length >= 4) {
-            if ((bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+            if ((bytes[0] & 0xFF) == 0x89
+                    && bytes[1] == 'P'
+                    && bytes[2] == 'N'
+                    && bytes[3] == 'G') {
                 return "png";
             }
             if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8) {
@@ -3341,7 +3850,9 @@ final class MobileMediaBadgePacks {
         String[] parts = relPath.split("/");
         if (parts.length >= 2) {
             String candidate = parts[parts.length - 2].trim();
-            if (!candidate.isEmpty() && !"icons".equalsIgnoreCase(candidate) && !"badges".equalsIgnoreCase(candidate)) {
+            if (!candidate.isEmpty()
+                    && !"icons".equalsIgnoreCase(candidate)
+                    && !"badges".equalsIgnoreCase(candidate)) {
                 return candidate;
             }
         }
@@ -3372,8 +3883,7 @@ final class MobileMediaBadgePacks {
     }
 
     private static String sanitizePackId(String id) {
-        String cleaned =
-                (id == null ? "" : id.trim()).replaceAll("[^a-zA-Z0-9_-]+", "_");
+        String cleaned = (id == null ? "" : id.trim()).replaceAll("[^a-zA-Z0-9_-]+", "_");
         return cleaned.isEmpty() ? "pack_custom" : cleaned;
     }
 

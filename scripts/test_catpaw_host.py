@@ -266,5 +266,86 @@ class HostChecks(unittest.TestCase):
                 self.get('/'+self.hash+bad)
             self.assertEqual(failure.exception.code, 403)
 
+    def test_12_t4_empty_200_fallback_unicode_spider_and_traversal_block(self):
+        bundle = r'''
+const http = require('node:http');
+exports.start = async () => {
+  const server = catServerFactory(async (req, res) => {
+    const base = 'http://127.0.0.1:' + server.address().port;
+    if (req.method === 'GET' && req.url === '/t4') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{}');
+    } else if (req.method === 'GET' && req.url === '/config') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        video: {
+          sites: [
+            { key: 'cy_demo', name: 'Demo', type: 3, api: '/spider/cy_demo/3', searchable: 1 },
+            { key: 'nodejs_少儿教育', name: '少儿|教育', type: 3, api: '/spider/少儿教育/3', searchable: 1 },
+            { key: 'nodejs_baseset', name: '配置中心', type: 3, api: '/spider/baseset/3' },
+            { key: 'bad_trav', name: 'Bad', type: 3, api: '/spider/../website/3' },
+          ],
+          parses: [{ name: 'P1', type: 1, url: 'https://parse.example.test/?url=' }],
+        },
+      }));
+    } else if (req.method === 'POST' && req.url === '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/init') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{}');
+    } else if (req.method === 'POST' && req.url === '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/home') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ class: [{ type_id: 'kids', type_name: '早教' }], list: [{ vod_id: 'k1', vod_name: '儿歌' }] }));
+    } else if (req.method === 'POST' && req.url === '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/category') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ got: body, list: [{ vod_id: 'k2', vod_name: '故事' }] }));
+    } else if (req.method === 'POST' && req.url === '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/play') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ parse: 0, url: base + '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/proxy/clip.ts' }));
+    } else if (req.method === 'GET' && req.url === '/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/proxy/clip.ts') {
+      res.setHeader('Content-Type', 'video/mp2t');
+      res.end(Buffer.from([7, 8, 9]));
+    } else {
+      res.statusCode = 404;
+      res.end('{}');
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+};
+'''
+        key = self.install(bundle)
+        with self.get('/' + key + '/t4') as response:
+            cfg = json.load(response)
+        self.assertEqual([s['key'] for s in cfg['sites']], ['cy_demo', 'nodejs_少儿教育'])
+        self.assertEqual(len(cfg.get('parses', [])), 1)
+        cn_api = cfg['sites'][1]['api']
+        self.assertEqual(cn_api, self.base + '/' + key + '/api/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3')
+
+        with urllib.request.urlopen(cn_api, timeout=8) as response:
+            home = json.load(response)
+        self.assertEqual(home['class'][0]['type_id'], 'kids')
+
+        with urllib.request.urlopen(cn_api + '?ac=detail&t=kids&pg=2', timeout=8) as response:
+            cat = json.load(response)
+        self.assertEqual(cat['got']['id'], 'kids')
+        self.assertEqual(cat['got']['page'], 2)
+
+        with urllib.request.urlopen(cn_api + '?play=k1&flag=main', timeout=8) as response:
+            play = json.load(response)
+        self.assertIn('/spider/%E5%B0%91%E5%84%BF%E6%95%99%E8%82%B2/3/proxy/clip.ts', play['url'])
+        with urllib.request.urlopen(play['url'], timeout=8) as response:
+            self.assertEqual(response.read(), bytes([7, 8, 9]))
+
+        for bad in [
+            '/api/spider/%2e%2e/3',
+            '/api/spider/..%2fwebsite/3',
+            '/api/../website',
+            '/spider/%2e%2e/3/proxy/clip.ts',
+        ]:
+            with self.assertRaises(urllib.error.HTTPError) as failure:
+                self.get('/' + key + bad)
+            self.assertEqual(failure.exception.code, 403)
+
 
 if __name__=='__main__': unittest.main()

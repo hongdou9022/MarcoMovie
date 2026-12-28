@@ -19,7 +19,8 @@ def method(file, signature):
 IME = '''package com.pilipala.marcomovie;
 class ImeHostSlice {
  final PinyinKeyboardModel keyboard; final TvSearchImeState imeDraft=new TvSearchImeState();
- boolean imeActive=true,syncingInput; int imeConnectionDepth,candidatePage,searches;
+ boolean imeActive=true,syncingInput,imeSoftInputConfirmed,userMovedRightPaneFocus;
+ int imeConnectionDepth,candidatePage,searches;
  Runnable pendingImeRead; String value; int from=-1,to=-1,cursor;
  final Host a=new Host(); final Widget composition=new Widget(),resultBody=new Widget();
  static class View {static final int VISIBLE=0;}
@@ -40,8 +41,16 @@ class ImeHostSlice {
 TAIL = '''package com.pilipala.marcomovie;
 import com.pilipala.marcomovie.hud.SleepTimerSheet;
 class TailHostSlice {
- final Host a=new Host(); final Cms.Site site=new Cms.Site(); final Timeline timeline=new Timeline();
- boolean pendingResumeIsIntro,outroSkipCancelledForEpisode; int pendingIntroSkipMs;
+ final Host a=new Host(); final Cms.Site site=new Cms.Site(); final Cms.Video video=new Cms.Video();
+ final Timeline timeline=new Timeline();
+ boolean pendingResumeIsIntro,pendingIntroSkipDirect,outroSkipCancelledForEpisode,playbackBuffering;
+ int pendingIntroSkipMs;
+ static class SeekPreview {void onPlaybackProgress(int pos,int dur){}}
+ SeekPreview seekFramePreview;
+ static class PlaybackController {
+  static void onVodPlaybackProgressTick(Host a,Cms.Site s,Cms.Video v,int line,int ep,int pos,int dur,long outro){}
+  static boolean tryCommitArmedSeamlessNext(Host a,boolean fromOutro){return false;}
+ }
  static class PlayerHudPrefs {static boolean isSkipCountdownEnabled(Host host){return host.countdownEnabled;}}
  static class Countdown {
   int requests,target;boolean isActive(){return requests>0;}
@@ -65,7 +74,9 @@ class TailHostSlice {
  static class Timeline {int max;void setEnabled(boolean b){}void setMax(int x){max=x;}int getMax(){return max;}void setProgress(int x){}}
  static class Gesture {boolean active; void syncRuntimeState(){}}
  static class Status {void setText(String s){}}
- static class Host {boolean tv=true,playing=true,prepared=true,controlsVisible=false,miniMode=false,countdownEnabled=false;Object markerHost;Gesture touchPlayerGesture=null;final Gesture seekGesture=new Gesture();
+ static class Host {boolean tv=true,foreground=true,playing=true,prepared=true,controlsVisible=false,miniMode=false,countdownEnabled=false;
+  int activeLine=0,activeEpisode=0;
+  Object markerHost;Gesture touchPlayerGesture=null;final Gesture seekGesture=new Gesture();
   final Player player=new Player();WatchHistory.Entry playingBookmark;final PrefsDouble prefs=new PrefsDouble();final Status playStatus=new Status();
   boolean isTvDevice(){return tv;}void showControls(boolean b){}void toast(String s){} }
  boolean isUserSeeking(){return false;}void recordUserSeek(int x){}boolean step(int x){return false;}
@@ -81,7 +92,9 @@ with tempfile.TemporaryDirectory(prefix='tv-v17-r3-') as tmp:
         'void captureImeUpdate()', 'void finishSystemIme(boolean commit)',
         'void updateAfterImeInput(boolean resetCandidates)'])+'\n}',encoding='utf8')
     tail.write_text(TAIL+'\n'.join(method('PlaybackControls.java', sig) for sig in [
-        'void tick()', 'private void executeSkipAction(boolean intro, int targetPositionMs)'])+'\n}',encoding='utf8')
+        'static boolean shouldApplyPendingResume(int currentPosMs, int targetMs, int durationMs)',
+        'void tick()',
+        'private void executeSkipAction(boolean intro, int targetPositionMs)'])+'\n}',encoding='utf8')
     cp=compile_real_android_sources(classes_dir=work/'classes',work_dir=work,
         test_sources=[ime,tail,ROOT/'android-tv/tests/TvV17ReviewFixChecks.java'])
     subprocess.run([str(resolve_jdk_bin()/('java'+SUFFIX)),'-Dfile.encoding=UTF-8','-cp',

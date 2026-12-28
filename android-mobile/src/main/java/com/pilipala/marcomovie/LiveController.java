@@ -54,8 +54,7 @@ final class LiveController {
                             @Override
                             public Thread newThread(Runnable r) {
                                 Thread t =
-                                        new Thread(
-                                                r, prefix + LIVE_THREAD_SEQ.getAndIncrement());
+                                        new Thread(r, prefix + LIVE_THREAD_SEQ.getAndIncrement());
                                 t.setDaemon(true);
                                 return t;
                             }
@@ -289,8 +288,7 @@ final class LiveController {
                     if (!CATALOG_CACHE.containsKey(key)) {
                         CATALOG_CACHE.put(
                                 key,
-                                new CachedCatalog(
-                                        cat, warmGuide, modified > 0 ? modified : now));
+                                new CachedCatalog(cat, warmGuide, modified > 0 ? modified : now));
                     }
                 }
                 return cat;
@@ -310,11 +308,7 @@ final class LiveController {
 
     private static void writeDiskSnapshotJson(
             MainActivity a, LiveCatalog.Source source, String json) {
-        if (a == null
-                || source == null
-                || json == null
-                || json.isEmpty()
-                || a.privateMode) {
+        if (a == null || source == null || json == null || json.isEmpty() || a.privateMode) {
             return;
         }
         File target = snapshotFileFor(a, source);
@@ -783,10 +777,7 @@ final class LiveController {
     }
 
     private static List<LiveQualityPolicy.NamedCatalog> collectNamedCatalogs(
-            List<LiveCatalog.Source> all,
-            LiveCatalog.Catalog[] results,
-            int cap,
-            Object monitor) {
+            List<LiveCatalog.Source> all, LiveCatalog.Catalog[] results, int cap, Object monitor) {
         List<LiveQualityPolicy.NamedCatalog> out = new java.util.ArrayList<>(cap);
         synchronized (monitor) {
             for (int i = 0; i < cap; i++) {
@@ -809,8 +800,7 @@ final class LiveController {
                         : "";
         String key = catalogCacheKey(a, source);
         synchronized (CATALOG_CACHE) {
-            CATALOG_CACHE.put(
-                    key, new CachedCatalog(catalog, guide, System.currentTimeMillis()));
+            CATALOG_CACHE.put(key, new CachedCatalog(catalog, guide, System.currentTimeMillis()));
         }
         if (!snapshotJson.isEmpty()) {
             LIVE_EXECUTOR.execute(() -> writeDiskSnapshotJson(a, source, snapshotJson));
@@ -846,8 +836,7 @@ final class LiveController {
             final LiveCatalog.Catalog catalog,
             final Runnable onUiUpdated) {
         if (a == null || catalog == null || catalog.channelCount() == 0) return;
-        final String userEpg =
-                a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
+        final String userEpg = a.prefs != null ? a.prefs.getString(Prefs.LIVE_EPG_URL, "") : "";
         final String epgUrl = LiveEpgService.firstEpgUrl(catalog, userEpg);
         if (epgUrl.isEmpty()) return;
         long now = System.currentTimeMillis();
@@ -905,8 +894,7 @@ final class LiveController {
                                     if (a.isFinishing()) return;
                                     LiveEpgService.applyGuideToCatalog(
                                             catalog, guide, System.currentTimeMillis());
-                                    if (a.liveSession != null
-                                            && a.liveSession.catalog == catalog) {
+                                    if (a.liveSession != null && a.liveSession.catalog == catalog) {
                                         a.liveSession.epgGuide = guide;
                                     }
                                     if (onUiUpdated != null) onUiUpdated.run();
@@ -925,8 +913,7 @@ final class LiveController {
         if (a == null || a.privateMode || a.isFinishing()) return;
         final List<LiveCatalog.Source> sources = sourcesFor(a);
         if (sources.isEmpty()) return;
-        String lastUrl =
-                a.prefs != null ? a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "") : "";
+        String lastUrl = a.prefs != null ? a.prefs.getString(Prefs.LIVE_LAST_SOURCE_URL, "") : "";
         LiveCatalog.Source chosen = sources.get(0);
         if (lastUrl != null && !lastUrl.isEmpty()) {
             for (LiveCatalog.Source s : sources) {
@@ -951,8 +938,7 @@ final class LiveController {
                             LiveCatalog.Catalog fromDisk = readDiskSnapshot(a, target);
                             if (fromDisk != null) return;
                         }
-                        LiveCatalog.Catalog loaded =
-                                loadCatalogProgressive(a, target, false, null);
+                        LiveCatalog.Catalog loaded = loadCatalogProgressive(a, target, false, null);
                         enrichCatalogWithEpgAsync(a, target, loaded, null);
                     } catch (Exception ignored) {
                     } finally {
@@ -980,9 +966,39 @@ final class LiveController {
             }
         }
         LiveCatalog.Stream chosen = preferred != null ? preferred : channel.streams.get(0);
+        if (preferred == null && channel.streams.size() > 1) {
+            List<FastStreamRacer.Candidate> raceCands =
+                    buildFastRaceCandidatesForChannel(channel, udpxy);
+            if (!raceCands.isEmpty()) {
+                int bestIdx =
+                        FastStreamRacer.selectInstantBestCandidateIndex(
+                                raceCands, 0, android.os.SystemClock.elapsedRealtime());
+                if (bestIdx >= 0 && bestIdx < channel.streams.size()) {
+                    chosen = channel.streams.get(bestIdx);
+                }
+            }
+        }
+        if (MobileWebLivePlayer.isWebLiveStream(channel, chosen)) {
+            if (preferred != null) {
+                return new PreviewTarget(chosen, "", false);
+            }
+            for (LiveCatalog.Stream candidate : channel.streams) {
+                if (candidate != null
+                        && !MobileWebLivePlayer.isWebLiveStream(channel, candidate)
+                        && isDirectExoLiveUrl(candidate.url)) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+            if (MobileWebLivePlayer.isWebLiveStream(channel, chosen)) {
+                return new PreviewTarget(chosen, "", false);
+            }
+        }
         if (!isDirectExoLiveUrl(chosen.url)) {
             for (LiveCatalog.Stream candidate : channel.streams) {
-                if (candidate != null && isDirectExoLiveUrl(candidate.url)) {
+                if (candidate != null
+                        && !MobileWebLivePlayer.isWebLiveStream(channel, candidate)
+                        && isDirectExoLiveUrl(candidate.url)) {
                     chosen = candidate;
                     break;
                 }
@@ -1095,10 +1111,34 @@ final class LiveController {
         a.body.addView(pages);
     }
 
+    static List<FastStreamRacer.Candidate> buildFastRaceCandidatesForChannel(
+            LiveCatalog.Channel channel, String udpxy) {
+        if (channel == null || channel.streams == null || channel.streams.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        List<FastStreamRacer.Candidate> out = new java.util.ArrayList<>();
+        for (int i = 0; i < channel.streams.size(); i++) {
+            LiveCatalog.Stream st = channel.streams.get(i);
+            if (st == null || st.url == null || st.url.trim().isEmpty()) continue;
+            if (MobileWebLivePlayer.isWebLiveStream(channel, st)) continue;
+            String rw = LiveQualityPolicy.rewriteMulticastUrl(st.url, udpxy);
+            if (rw.isEmpty()
+                    || LiveQualityPolicy.isMulticastUrl(rw)
+                    || LiveQualityPolicy.isEmbyLiveUrl(rw)) {
+                continue;
+            }
+            String clean = LocalProxy.rewrite(rw);
+            if (Cms.isHttp(clean)) {
+                out.add(new FastStreamRacer.Candidate(i, clean, st.headers));
+            }
+        }
+        return out;
+    }
+
     private static boolean isPlayableLiveUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
         String u = rawUrl.trim();
-        if (u.regionMatches(true, 0, "webview://", 0, 10)) return true;
+        if (MobileWebLivePlayer.isWebLiveStream(u, null, null)) return true;
         if (LiveQualityPolicy.isEmbyLiveUrl(u)) return true;
         return Cms.isMedia(LocalProxy.rewrite(u));
     }
@@ -1186,24 +1226,63 @@ final class LiveController {
             }
         }
         LiveCatalog.Stream chosen = stream;
-        if (channel != null
-                && !channel.streams.isEmpty()
-                && (chosen == null || !isDirectExoLiveUrl(chosen.url))) {
-            for (LiveCatalog.Stream candidate : channel.streams) {
-                if (isDirectExoLiveUrl(candidate.url)) {
-                    chosen = candidate;
-                    break;
+        boolean explicitWebLiveChoice =
+                chosen != null && MobileWebLivePlayer.isWebLiveStream(channel, chosen);
+        if (!explicitWebLiveChoice && channel != null && !channel.streams.isEmpty()) {
+            if (chosen == null) {
+                List<FastStreamRacer.Candidate> raceCands =
+                        buildFastRaceCandidatesForChannel(channel, udpxy);
+                int bestIdx =
+                        raceCands.isEmpty()
+                                ? -1
+                                : FastStreamRacer.selectInstantBestCandidateIndex(
+                                        raceCands, 0, android.os.SystemClock.elapsedRealtime());
+                if (bestIdx >= 0 && bestIdx < channel.streams.size()) {
+                    chosen = channel.streams.get(bestIdx);
                 }
             }
-            if (chosen == null || !isPlayableLiveUrl(chosen.url)) {
+            if (chosen == null
+                    || (!isDirectExoLiveUrl(chosen.url)
+                            && !MobileWebLivePlayer.isWebLiveStream(channel, chosen))) {
                 for (LiveCatalog.Stream candidate : channel.streams) {
-                    if (isPlayableLiveUrl(candidate.url)) {
+                    if (candidate != null
+                            && !MobileWebLivePlayer.isWebLiveStream(channel, candidate)
+                            && isDirectExoLiveUrl(candidate.url)) {
                         chosen = candidate;
                         break;
                     }
                 }
+                if (chosen == null || !isPlayableLiveUrl(chosen.url)) {
+                    for (LiveCatalog.Stream candidate : channel.streams) {
+                        if (candidate != null && isPlayableLiveUrl(candidate.url)) {
+                            chosen = candidate;
+                            break;
+                        }
+                    }
+                }
+                if (chosen == null) chosen = channel.streams.get(0);
             }
-            if (chosen == null) chosen = channel.streams.get(0);
+        }
+        if (chosen != null && MobileWebLivePlayer.isWebLiveStream(channel, chosen)) {
+            releaseUnusedPendingLiveHandoff(a);
+            if (a.liveSession != null && a.liveSession.source == source) {
+                a.liveSession.currentStreamUrl = chosen.url != null ? chosen.url : "";
+                a.liveSession.currentStreamIndex =
+                        channel != null ? Math.max(0, channel.streams.indexOf(chosen)) : 0;
+            }
+            LiveCatalog.Group webOwningGroup = null;
+            int webOwningGroupIdx = -1;
+            if (a.liveSession != null
+                    && a.liveSession.catalog != null
+                    && a.liveSession.currentGroupIndex >= 0
+                    && a.liveSession.currentGroupIndex < a.liveSession.catalog.groups.size()) {
+                webOwningGroupIdx = a.liveSession.currentGroupIndex;
+                webOwningGroup = a.liveSession.catalog.groups.get(webOwningGroupIdx);
+            }
+            MobileLivePage.saveLastChannel(
+                    a, source, webOwningGroup, webOwningGroupIdx, channel, chosen);
+            MobileWebLivePlayer.open(a, source, channel, chosen);
+            return;
         }
 
         String effectiveUrl = LiveQualityPolicy.rewriteMulticastUrl(chosen.url, udpxy);
@@ -1285,7 +1364,7 @@ final class LiveController {
                     String candUrl = LiveQualityPolicy.rewriteMulticastUrl(cand.url, udpxy);
                     if (candUrl.isEmpty()
                             || LiveQualityPolicy.isMulticastUrl(candUrl)
-                            || candUrl.regionMatches(true, 0, "webview://", 0, 10)) continue;
+                            || MobileWebLivePlayer.isWebLiveStream(channel, cand)) continue;
                     if (!isDirectExoLiveUrl(candUrl)) continue;
                     if (cand == chosen) activeQualityIdx = qualities.length();
                     org.json.JSONObject qObj = new org.json.JSONObject();

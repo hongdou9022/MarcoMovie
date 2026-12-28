@@ -2425,6 +2425,7 @@ class _DetailScreenState extends State<DetailScreen> {
         _loading = false;
         _curatedUnavailableMessage = null;
       });
+      unawaited(_hydrateAndDiscoverAggregatedSources(epoch));
     } catch (_) {
       if (!mounted || abort.isCompleted || epoch != _detailEpoch) return;
       setState(() {

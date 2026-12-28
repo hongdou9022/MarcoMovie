@@ -724,6 +724,77 @@ final class PadAdaptationLineSelectionAndUpdateTests: XCTestCase {
         XCTAssertNil(NetdiskCredentialSyncBridge.detectDriveProvider(forConfigItemTitle: "线路优先级排序"))
     }
 
+    func testBatchSourceConfigCenterAuditSkipsPreviewAndBoundsDeepJson() throws {
+        let suiteName = "com.pilipala.marcomovie.test.cfgbatch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("marco_cfg_batch_\(UUID().uuidString)", isDirectory: true)
+        let storageDir = tmpRoot.appendingPathComponent("storage", isDirectory: true)
+        let catpawDir = tmpRoot.appendingPathComponent("catpaw", isDirectory: true)
+        try FileManager.default.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: catpawDir, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tmpRoot)
+        }
+
+        let storage = IOSStorageManager(
+            storageDirectory: storageDir,
+            keychain: InMemoryKeychainStore(),
+            defaults: defaults
+        )
+        let quarkCookie = "__pus=batch_quark_secret_123456; __puus=batch_quark_puus_654321"
+        try storage.setPublicNetdiskCredential(quarkCookie, for: "quark")
+
+        // Write valid wexfnwconfig.json plus an oversized txt file (> 128KB) that must be safely skipped
+        let wexData = try JSONSerialization.data(withJSONObject: ["quark_cookie": quarkCookie], options: [.sortedKeys])
+        try wexData.write(to: catpawDir.appendingPathComponent("wexfnwconfig.json"), options: [.atomic])
+        let oversizedTxt = String(repeating: "a", count: 160 * 1024)
+        try Data(oversizedTxt.utf8).write(to: catpawDir.appendingPathComponent("uc_cookie.txt"), options: [.atomic])
+
+        // Build deeply nested JSON ext (10 levels deep) to verify depth <= 6 guard prevents stack/CPU blowup
+        var deepObj: [String: Any] = ["quark_cookie": ""]
+        for level in (0..<10).reversed() {
+            deepObj = ["nested_\(level)": deepObj]
+        }
+        deepObj["quark_cookie"] = ""
+        let deepExtData = try JSONSerialization.data(withJSONObject: deepObj, options: [])
+        let deepExtStr = String(data: deepExtData, encoding: .utf8) ?? "{}"
+
+        // JSON with leading/trailing comments must still inject credentials cleanly (B4 regression guard)
+        let commentedExtStr = """
+        // leading header comment
+        {
+          "quark_cookie": ""
+        }
+        /* trailing footer comment */
+        """
+
+        let sites: [CmsSite] = [
+            CmsSite(key: "cat_cfg_1", name: "CatPaw 配置中心", type: 3, api: "catpaw://bundle_a/api/baseset", ext: "", subscriptionId: "sub_a"),
+            CmsSite(key: "wex_cfg_deep", name: "WEX 配置中心", type: 3, api: "csp_Wexconfig", ext: deepExtStr, subscriptionId: "sub_a"),
+            CmsSite(key: "wex_cfg_commented", name: "注释配置中心", type: 3, api: "csp_Wexconfig", ext: commentedExtStr, subscriptionId: "sub_a"),
+        ]
+        let subs = [SubscriptionEntry(id: "sub_a", name: "极速聚合源", url: "https://example.invalid/sub.json")]
+
+        let fastBatch = NetdiskCredentialSyncBridge.inspectAllSourceConfigCenters(
+            in: sites,
+            subscriptions: subs,
+            storage: storage,
+            catpawRootOverride: catpawDir,
+            pythonStateDirOverride: tmpRoot.appendingPathComponent("missing_py", isDirectory: true),
+            includeMaskedExtPreview: false
+        )
+        XCTAssertEqual(fastBatch.count, 3)
+        XCTAssertEqual(fastBatch[0].subscriptionName, "极速聚合源")
+        XCTAssertEqual(fastBatch[0].syncedDriveCount, 1)
+        XCTAssertEqual(fastBatch[0].maskedExtPreview, "")
+        XCTAssertFalse(fastBatch[0].verifiedSandboxFiles.contains("uc_cookie.txt"))
+        XCTAssertEqual(fastBatch[1].syncedDriveCount, 1)
+        XCTAssertEqual(fastBatch[1].maskedExtPreview, "")
+        XCTAssertEqual(fastBatch[2].syncedDriveCount, 1)
+    }
+
     func testHeroTriRatingAndTaxonomyResolutionAndBingExtraction() throws {
         // 1. TMDB /3/search/multi fast metadata parsing -> score, area, mediaCategory, genres
         let tmdbTvJson = """

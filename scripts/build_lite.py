@@ -112,10 +112,10 @@ def build():
  key=resolve_signing_key(ROOT/'lite', fallback_dirs=(ROOT/'android-tv', ROOT/'android-mobile'))
  run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','sign','--min-sdk-version','14','--ks',key,'--ks-key-alias','marcomovie','--ks-pass','env:MARCOMOVIE_KEY_PASSWORD','--out',apk,BUILD/'aligned.apk')
  signature=run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','verify','--min-sdk-version','14','--verbose','--print-certs',apk,capture=True)
- cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)',signature)
+ cert=re.search(r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})',signature)
  signer=cert.group(1).lower() if cert else ''
  expected=os.environ.get('MARCOMOVIE_EXPECTED_SIGNER_SHA256',RELEASE_SIGNER_SHA256 if os.environ.get('MARCOMOVIE_RELEASE')=='1' else '').strip().lower()
- if expected and signer!=expected:raise RuntimeError('Lite APK signer certificate mismatch')
+ if expected and signer!=expected:raise RuntimeError(f'Lite APK signer certificate mismatch: got {signer!r}, expected {expected!r}')
  run(exe(SDK,'zipalign'),'-c','4',apk)
  sha=hashlib.sha256(apk.read_bytes()).hexdigest()
  apk.with_suffix('.apk.sha256').write_text(sha+'  '+apk.name+'\n')

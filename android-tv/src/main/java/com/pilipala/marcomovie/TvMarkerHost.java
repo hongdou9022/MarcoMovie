@@ -200,6 +200,7 @@ final class TvMarkerHost {
                                                                 head,
                                                                 seriesSec);
                                                     }
+                                                    PlaybackController.clearArmedSeamlessNext(a);
                                                     controls.refreshMarkerPlaybackMode();
                                                     controls.updateLabels();
                                                 });

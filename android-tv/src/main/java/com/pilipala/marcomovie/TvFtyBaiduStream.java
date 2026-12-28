@@ -30,7 +30,9 @@ final class TvFtyBaiduStream {
     static boolean matches(String flag, String address) {
         if (flag == null || address == null) return false;
         String lowerFlag = flag.toLowerCase(Locale.ROOT);
-        if (!lowerFlag.contains("嘟嘟") && !lowerFlag.contains("百度") && !lowerFlag.contains("baidu")) {
+        if (!lowerFlag.contains("嘟嘟")
+                && !lowerFlag.contains("百度")
+                && !lowerFlag.contains("baidu")) {
             return false;
         }
         try {
@@ -51,7 +53,6 @@ final class TvFtyBaiduStream {
         if (engine == null
                 || engine.site == null
                 || engine.site.api == null
-                || !engine.site.api.toLowerCase(Locale.ROOT).endsWith("guard")
                 || flag == null
                 || ProxyAddress.port <= 0) {
             return raw;
@@ -69,16 +70,41 @@ final class TvFtyBaiduStream {
                                     engine.site)
                             .get("baidu");
             if (cookie == null || cookie.isEmpty()) return raw;
-            if (TvCloudShareResolver.deliversLocalProxyBytes(
-                    Cms.normalizeHttp(selected), null)) {
+            if (TvCloudShareResolver.deliversLocalProxyBytes(Cms.normalizeHttp(selected), null)) {
                 return raw;
             }
+            Class<?> drive = null;
             Class<?> pan = TvFtyQuarkSession.findPanClass(engine.spider);
-            if (pan == null) return raw;
-            Class<?> drive =
-                    Class.forName(
-                            "com.github.catvod.spider.Cloud_baidu", false, pan.getClassLoader());
-            if (drive.getClassLoader() != pan.getClassLoader()) return raw;
+            if (pan != null && pan.getClassLoader() != null) {
+                try {
+                    Class<?> c =
+                            Class.forName(
+                                    "com.github.catvod.spider.Cloud_baidu",
+                                    false,
+                                    pan.getClassLoader());
+                    if (c.getClassLoader() == pan.getClassLoader()) {
+                        drive = c;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (drive == null && engine.spider != null) {
+                for (ClassLoader cl :
+                        CspEngine.collectPluginLoaders(
+                                engine.spider.getClass().getClassLoader(), engine.spider)) {
+                    if (cl == null) continue;
+                    try {
+                        Class<?> c =
+                                Class.forName("com.github.catvod.spider.Cloud_baidu", false, cl);
+                        if (c.getClassLoader() == cl) {
+                            drive = c;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (drive == null) return raw;
             Method read = drive.getMethod("proxys", Map.class, Map.class, String.class);
             if (!java.lang.reflect.Modifier.isStatic(read.getModifiers())
                     || read.getReturnType() != Object[].class) {
@@ -106,8 +132,7 @@ final class TvFtyBaiduStream {
                                 stream.owner.config,
                                 stream.owner.site)
                         .get("baidu");
-        if (cookie == null
-                || !stream.accountDigest.equals(TvFtyQuarkSession.sha256Hex(cookie))) {
+        if (cookie == null || !stream.accountDigest.equals(TvFtyQuarkSession.sha256Hex(cookie))) {
             return null;
         }
         Map<String, String> headers = new HashMap<>();

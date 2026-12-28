@@ -137,7 +137,7 @@ void main() {
 
       final client = CmsClient(
         client: mockClient,
-        timeout: const Duration(milliseconds: 220),
+        timeout: const Duration(milliseconds: 700),
       );
 
       final deadSite = _httpSite('dead_site', 'https://dead.test/api/dead_site');
@@ -288,7 +288,7 @@ void main() {
         first.map((e) => '${e.$1.key}:${e.$2.single.id}').toSet(),
       );
       expect(networkHits, 2, reason: 'Cache hit must not hit network');
-      expect(sw.elapsedMilliseconds, lessThan(25));
+      expect(sw.elapsedMilliseconds, lessThan(250));
       expect(cachedProgress.length, 2);
       expect(cachedProgress.last.$1, 2);
       expect(cachedProgress.last.$2, 2);

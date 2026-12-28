@@ -35,9 +35,18 @@ final class RequestScope {
         if (scope == null) return;
         scope.searchFastFail = fastFail;
         scope.deadlineNanos =
-                budgetMs > 0L
-                        ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs)
-                        : 0L;
+                budgetMs > 0L ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs) : 0L;
+    }
+
+    static void runAsyncCancel(Runnable action) {
+        if (action == null) return;
+        CLOSER.execute(
+                () -> {
+                    try {
+                        action.run();
+                    } catch (Throwable ignored) {
+                    }
+                });
     }
 
     static boolean isSearchFastFail() {

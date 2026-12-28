@@ -171,7 +171,10 @@ final class ConfigCenterBridge {
                     continue;
                 }
                 long loggedOutAt = NetdiskStore.loggedOutAt(store, drive);
-                long fileMtime = discoveredMtime.containsKey(e.getKey()) ? discoveredMtime.get(e.getKey()) : 0L;
+                long fileMtime =
+                        discoveredMtime.containsKey(e.getKey())
+                                ? discoveredMtime.get(e.getKey())
+                                : 0L;
                 if (loggedOutAt > 0L && !overwriteExisting && fileMtime <= loggedOutAt + 1000L) {
                     continue;
                 }

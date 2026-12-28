@@ -956,14 +956,18 @@ class SpecBadgePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveReduce = reduceTransparency ||
+    final win = isWindowsDesktopUi;
+    final effectiveReduce = win ||
+        reduceTransparency ||
         IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
         MediaQuery.highContrastOf(context);
     final colors = SpecBadgeStyleColors.forStyle(badge.style);
     final height = compact ? 18.0 : 23.0;
-    final radius = concentric ? 999.0 : (compact ? 4.5 : 6.0);
+    final radius = win
+        ? (compact ? 4.0 : 5.0)
+        : (concentric ? 999.0 : (compact ? 4.5 : 6.0));
     // Avoid `alignment:` on Container without an explicit width — inside a
     // `Wrap` that causes Container to expand to `constraints.maxWidth` and
     // stretch each badge into a full-width bar. Use tight `Row(mainAxisSize: min)`
@@ -1178,7 +1182,9 @@ class _StartSpecOverlayState extends State<StartSpecOverlay>
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final left = math.max(16.0, viewPadding.left + 12.0);
     final top = math.max(16.0, viewPadding.top + 12.0);
-    final effectiveReduce = widget.reduceTransparency ||
+    final win = isWindowsDesktopUi;
+    final effectiveReduce = win ||
+        widget.reduceTransparency ||
         IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
@@ -1197,16 +1203,21 @@ class _StartSpecOverlayState extends State<StartSpecOverlay>
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: effectiveReduce
-                    ? const Color(0xEB16161A)
-                    : const Color(0x99121318),
-                borderRadius:
-                    BorderRadius.circular(widget.concentric ? 18 : 12),
+                color: win
+                    ? const Color(0xF21A1B1F)
+                    : (effectiveReduce
+                        ? const Color(0xEB16161A)
+                        : const Color(0x99121318)),
+                borderRadius: BorderRadius.circular(
+                  win ? 8 : (widget.concentric ? 18 : 12),
+                ),
                 border: Border.all(
-                  color: Colors.white.withValues(
-                    alpha: effectiveReduce ? 0.45 : 0.18,
-                  ),
-                  width: 0.75,
+                  color: win
+                      ? const Color(0x28FFF7EB)
+                      : Colors.white.withValues(
+                          alpha: effectiveReduce ? 0.45 : 0.18,
+                        ),
+                  width: win ? 1.0 : 0.75,
                 ),
               ),
               child: Wrap(

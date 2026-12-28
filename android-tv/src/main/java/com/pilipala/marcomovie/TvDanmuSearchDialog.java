@@ -84,7 +84,7 @@ final class TvDanmuSearchDialog {
         if (!defaultQuery.isEmpty()) input.setSelection(defaultQuery.length());
         input.setTextColor(MainActivity.WHITE);
         input.setHintTextColor(0x88ffffff);
-        input.setHint("输入剧名（支持网盘加长文件名自动精简）");
+        input.setHint("输入剧名（支持 danmu_api 平台过滤，如 庆余年 @tencent）");
         input.setTextSize(13.5f);
         input.setMinHeight(a.dp(42));
         input.setMinimumHeight(a.dp(42));
@@ -111,6 +111,9 @@ final class TvDanmuSearchDialog {
                                 : "已自动清理网盘关键词，按「搜索」可修改片名并选择剧集",
                         12f,
                         MainActivity.MUTED);
+        statusLabel.setMinLines(2);
+        statusLabel.setMaxLines(2);
+        statusLabel.setEllipsize(TextUtils.TruncateAt.END);
         statusLabel.setPadding(0, a.dp(8), 0, a.dp(6));
 
         final TvScrollView animeScroll = new TvScrollView(a);
@@ -119,13 +122,13 @@ final class TvDanmuSearchDialog {
         stylePaneScroll(a, epScroll);
 
         final LinearLayout animeRows = a.vertical();
-        animeRows.setClipChildren(false);
-        animeRows.setClipToPadding(false);
+        animeRows.setClipChildren(true);
+        animeRows.setClipToPadding(true);
         animeScroll.addView(animeRows, new ScrollView.LayoutParams(-1, -2));
 
         final LinearLayout epRows = a.vertical();
-        epRows.setClipChildren(false);
-        epRows.setClipToPadding(false);
+        epRows.setClipChildren(true);
+        epRows.setClipToPadding(true);
         epScroll.addView(epRows, new ScrollView.LayoutParams(-1, -2));
 
         final Dialog[] dialogHolder = {null};
@@ -444,8 +447,8 @@ final class TvDanmuSearchDialog {
 
         int paneH = computePaneHeightPx(a);
         LinearLayout panes = a.row();
-        panes.setClipChildren(false);
-        panes.setClipToPadding(false);
+        panes.setClipChildren(true);
+        panes.setClipToPadding(true);
         LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, paneH, 1f);
         LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, paneH, 1.05f);
         rightLp.leftMargin = a.dp(10);
@@ -485,8 +488,9 @@ final class TvDanmuSearchDialog {
         sv.setBackground(
                 TvV17Surface.rounded(0x36141a24, a.dp(10), 0x28ffffff, Math.max(1, a.dp(1))));
         sv.setPadding(a.dp(6), a.dp(6), a.dp(6), a.dp(6));
-        sv.setClipChildren(false);
-        sv.setClipToPadding(false);
+        sv.setClipChildren(true);
+        sv.setClipToPadding(true);
+        sv.setClipToOutline(true);
         sv.setVerticalScrollBarEnabled(false);
     }
 

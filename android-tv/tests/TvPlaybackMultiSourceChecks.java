@@ -5264,30 +5264,48 @@ public final class TvPlaybackMultiSourceChecks {
         File syncDir = new File(tmpRoot, "synced-switches");
         ConfigLibrary library = new ConfigLibrary(syncDir);
         TvMultiSourceStore switches = new TvMultiSourceStore(syncDir);
-        String raw = "{\"sites\":[{\"key\":\"a\",\"type\":1,\"api\":\"https://fixture.invalid/api\"}]}";
-        ConfigLibrary.Entry first = library.remember(raw, "https://first.invalid/config", "A", "", 100L);
-        ConfigLibrary.Entry second = library.remember(raw, "https://second.invalid/config", "B", "", 200L);
+        String raw =
+                "{\"sites\":[{\"key\":\"a\",\"type\":1,\"api\":\"https://fixture.invalid/api\"}]}";
+        ConfigLibrary.Entry first =
+                library.remember(raw, "https://first.invalid/config", "A", "", 100L);
+        ConfigLibrary.Entry second =
+                library.remember(raw, "https://second.invalid/config", "B", "", 200L);
         switches.applySyncedSubscription(first, true, 100L);
         switches.applySyncedSubscription(second, false, 200L);
-        java.lang.reflect.Method export = CloudSyncDialog.class.getDeclaredMethod("subscriptionForSync",
-                TvMultiSourceStore.State.class, ConfigLibrary.Entry.class, String.class, String.class);
+        java.lang.reflect.Method export =
+                CloudSyncDialog.class.getDeclaredMethod(
+                        "subscriptionForSync",
+                        TvMultiSourceStore.State.class,
+                        ConfigLibrary.Entry.class,
+                        String.class,
+                        String.class);
         export.setAccessible(true);
         java.util.List<CloudSync.SubscriptionItem> payload = new java.util.ArrayList<>();
         for (ConfigLibrary.Entry entry : library.entries()) {
-            payload.add((CloudSync.SubscriptionItem) export.invoke(null, switches.readState(), entry, library.raw(entry), ""));
+            payload.add(
+                    (CloudSync.SubscriptionItem)
+                            export.invoke(
+                                    null, switches.readState(), entry, library.raw(entry), ""));
         }
         File peerDir = new File(tmpRoot, "synced-peer");
-        java.lang.reflect.Method receive = CloudSyncDialog.class.getDeclaredMethod("persistMergedSubscriptionsToLibrary",
-                File.class, java.util.List.class, String.class);
+        java.lang.reflect.Method receive =
+                CloudSyncDialog.class.getDeclaredMethod(
+                        "persistMergedSubscriptionsToLibrary",
+                        File.class,
+                        java.util.List.class,
+                        String.class);
         receive.setAccessible(true);
         receive.invoke(null, peerDir, payload, "{}");
         TvMultiSourceStore peer = new TvMultiSourceStore(peerDir);
         TvMultiSourceStore.State received = peer.readState();
-        check(received.findByLibraryEntryId(first.id).enabled && !received.findByLibraryEntryId(second.id).enabled,
+        check(
+                received.findByLibraryEntryId(first.id).enabled
+                        && !received.findByLibraryEntryId(second.id).enabled,
                 "Cloud sync round trip persists both enabled and explicitly disabled subscriptions on a fresh TV");
         peer.setSubscriptionEnabled(received.findByLibraryEntryId(first.id).id, false);
         receive.invoke(null, peerDir, payload, "{}");
-        check(!peer.readState().findByLibraryEntryId(first.id).enabled,
+        check(
+                !peer.readState().findByLibraryEntryId(first.id).enabled,
                 "Repeating an older sync preserves the local disable");
         testR7ReworkContracts();
         testNetdiskSharePages();

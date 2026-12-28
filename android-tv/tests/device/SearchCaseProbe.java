@@ -370,16 +370,18 @@ public final class SearchCaseProbe extends Instrumentation {
             final GlobalSearchScreen screen = a.searchScreen;
             if (speedOnly) {
                 long start = SystemClock.elapsedRealtime();
-                runOnMainSync(() -> {
-                    screen.keyboard.set("斗罗大陆");
-                    screen.changed();
-                });
+                runOnMainSync(
+                        () -> {
+                            screen.keyboard.set("斗罗大陆");
+                            screen.changed();
+                        });
                 await(() -> screen.displayed.size() >= 2);
                 report.put("first_results_ms", SystemClock.elapsedRealtime() - start);
                 check("first_batch_before_slow_source", ui(() -> screen.finished < 2));
                 runOnMainSync(() -> screen.submit());
                 await(() -> screen.finished == 2 && screen.displayed.size() >= 2);
-                check("explicit_search_keeps_running_same_query",
+                check(
+                        "explicit_search_keeps_running_same_query",
                         Collections.frequency(requests, "cn:斗罗大陆") == 1
                                 && Collections.frequency(requests, "literal:斗罗大陆") == 1);
                 report.put("passed", true);

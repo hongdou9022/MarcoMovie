@@ -698,7 +698,8 @@ public final class MobileUiRedesignChecks {
                         root,
                         "android-mobile/src/main/java/com/pilipala/marcomovie/MobilePlayerOverlay.java");
         check(
-                !chromeCode.contains("resolveActiveEpisodeTitle(\n                                                    a, site, video, episode, 0)")
+                !chromeCode.contains(
+                                "resolveActiveEpisodeTitle(\n                                                    a, site, video, episode, 0)")
                         && chromeCode.contains(
                                 "resolveEpisodeIndexInLine(a.activeLine, video, episode, a.activeEpisode)")
                         && chromeCode.contains(
@@ -1680,9 +1681,10 @@ public final class MobileUiRedesignChecks {
                 posterTransSrc.contains("DualMorphStageView")
                         && posterTransSrc.contains("measureVisibleDockBounds(")
                         && detailSrc.contains("lowerBody.setTag(\"detail-lower-sheet\")")
-                        && detailSrc.contains(
-                                "backBtn.setBackground(MobileTheme.ceramicControlBg("),
-                "Pillar 8 craft guard: DualMorphStageView & detail-lower-sheet wired cleanly with Ceramic backBtn contract");
+                        && (detailSrc.contains(
+                                        "backBtn.setBackground(MobileTheme.ceramicControlBg(")
+                                || detailSrc.contains("MobileTheme.ohosDetailTopGlassBg(")),
+                "Pillar 8 craft guard: DualMorphStageView & detail-lower-sheet wired cleanly with unified top backBtn contract");
 
         // Episode locator + per-video default-ascending sort + auto-locate remembered episode
         List<Cms.Episode> sampleEps = new java.util.ArrayList<>();

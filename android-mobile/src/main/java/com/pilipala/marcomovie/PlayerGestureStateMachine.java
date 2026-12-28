@@ -59,7 +59,7 @@ public final class PlayerGestureStateMachine {
     public static final float SIDE_ZONE_RATIO = 0.28f;
     public static final float HORIZONTAL_RATIO_BIAS = 1.15f;
     public static final float DEFAULT_BOOST_SPEED = 2.0f;
-    public static final float[] SPEED_DETENTS = {1.25f, 1.5f, 2.0f, 3.0f};
+    public static final float[] SPEED_DETENTS = {1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f};
 
     public static final class Config {
         public String doubleTapCenter = "play_pause";
@@ -789,8 +789,12 @@ public final class PlayerGestureStateMachine {
                                 lastEnv.userNormalSpeed > 0f ? lastEnv.userNormalSpeed : 1.0f;
                     }
                     currentBoostSpeed = config.holdSpeed;
-                    if (currentBoostSpeed == DEFAULT_BOOST_SPEED
-                            && Math.abs(savedUserNormalSpeed - 2f) < 0.05f) currentBoostSpeed = 3f;
+                    if (currentBoostSpeed == DEFAULT_BOOST_SPEED && savedUserNormalSpeed >= 1.95f) {
+                        currentBoostSpeed =
+                                Math.min(
+                                        PlayerSpeedSliderMath.MAX_SPEED,
+                                        Math.max(3f, savedUserNormalSpeed + 1f));
+                    }
                     baseDetentIndex = 0;
                     for (int i = 1; i < SPEED_DETENTS.length; i++)
                         if (Math.abs(SPEED_DETENTS[i] - currentBoostSpeed)

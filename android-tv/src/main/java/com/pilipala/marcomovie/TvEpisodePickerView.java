@@ -1,7 +1,9 @@
 package com.pilipala.marcomovie;
 
+import android.graphics.Canvas;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
@@ -21,11 +23,35 @@ final class TvEpisodePickerView extends LinearLayout {
         super(host);
         this.host = host;
         setOrientation(VERTICAL);
+        setClipChildren(true);
+        setClipToPadding(true);
+        final FrameLayout viewportClip =
+                new FrameLayout(host) {
+                    @Override
+                    protected void dispatchDraw(Canvas c) {
+                        int save = c.save();
+                        c.clipRect(0, 0, getWidth(), getHeight());
+                        super.dispatchDraw(c);
+                        c.restoreToCount(save);
+                    }
+                };
+        viewportClip.setTag("scroll-viewport-clip");
+        viewportClip.setClipChildren(true);
+        viewportClip.setClipToPadding(true);
         TvScrollView scroller = new TvScrollView(host);
         scroller.setVerticalScrollBarEnabled(false);
+        scroller.setOverScrollMode(OVER_SCROLL_NEVER);
+        scroller.setVerticalFadingEdgeEnabled(true);
+        scroller.setFadingEdgeLength(host.dp(16));
+        scroller.setClipChildren(true);
+        scroller.setClipToPadding(true);
         grid = new Grid(host);
+        grid.setClipChildren(false);
+        grid.setClipToPadding(false);
+        grid.setPadding(host.dp(4), host.dp(6), host.dp(4), host.dp(8));
         scroller.addView(grid, new ScrollView.LayoutParams(-1, -2));
-        addView(scroller, new LayoutParams(-1, 0, 1f));
+        viewportClip.addView(scroller, new FrameLayout.LayoutParams(-1, -1));
+        addView(viewportClip, new LayoutParams(-1, 0, 1f));
     }
 
     /** AppDialog applies its own window bounds and insets before this grid receives a width. */

@@ -433,89 +433,111 @@ private struct MarcoSubscriptionProbeBanner: View {
   @ObservedObject var probeStore: MarcoSiteProbeStore
   let onOpenAudit: () -> Void
 
+  private var shouldShowBanner: Bool {
+    probeStore.isProbing || probeStore.unreachableCount > 0 || !probeStore.lastCleanupMessage.isEmpty
+  }
+
+  private var bannerFillColor: Color {
+    if probeStore.unreachableCount > 0 { return Color.red.opacity(0.10) }
+    if probeStore.isProbing { return Color.cyan.opacity(0.10) }
+    return Color.green.opacity(0.10)
+  }
+
+  private var bannerStrokeColor: Color {
+    if probeStore.unreachableCount > 0 { return Color.red.opacity(0.30) }
+    if probeStore.isProbing { return Color.cyan.opacity(0.28) }
+    return Color.green.opacity(0.28)
+  }
+
+  @ViewBuilder
+  private var probingContent: some View {
+    ProgressView()
+      .controlSize(.small)
+    VStack(alignment: .leading, spacing: 2) {
+      Text("正在并发核验片源联通性（\(probeStore.completed)/\(max(probeStore.total, store.sites.count))）")
+        .font(.system(size: 12.5, weight: .semibold))
+      Text("联通 \(probeStore.reachableCount) · 失联 \(probeStore.unreachableCount)")
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+    }
+    Spacer()
+    Button("查看实时明细") {
+      onOpenAudit()
+    }
+    .buttonStyle(.bordered)
+    .controlSize(.small)
+  }
+
+  @ViewBuilder
+  private var unreachableContent: some View {
+    Image(systemName: "exclamationmark.triangle.fill")
+      .font(.system(size: 15, weight: .semibold))
+      .foregroundStyle(Color.red)
+    VStack(alignment: .leading, spacing: 2) {
+      Text("检测到 \(probeStore.unreachableCount) 个无法联通片源")
+        .font(.system(size: 13, weight: .semibold))
+      Text("联通正常 \(probeStore.reachableCount) 个 · 清理后会安全隐藏，可随时一键还原")
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+    }
+    Spacer()
+    Button("查看明细") {
+      onOpenAudit()
+    }
+    .buttonStyle(.bordered)
+    .controlSize(.small)
+
+    Button {
+      let keys = probeStore.unreachableResults.map(\.siteKey)
+      Task { await store.removeUnreachableSites(siteKeys: keys) }
+    } label: {
+      if probeStore.isCleaning {
+        ProgressView().controlSize(.small)
+      } else {
+        Label("一键清理 (\(probeStore.unreachableCount))", systemImage: "trash")
+      }
+    }
+    .buttonStyle(.borderedProminent)
+    .tint(.red)
+    .controlSize(.small)
+    .disabled(probeStore.isCleaning)
+  }
+
+  @ViewBuilder
+  private var cleanupDoneContent: some View {
+    Image(systemName: "checkmark.circle.fill")
+      .font(.system(size: 14, weight: .semibold))
+      .foregroundStyle(Color.green)
+    Text(probeStore.lastCleanupMessage)
+      .font(.system(size: 12.5, weight: .medium))
+    Spacer()
+    Button("查看核验结果") {
+      onOpenAudit()
+    }
+    .buttonStyle(.bordered)
+    .controlSize(.small)
+  }
+
   var body: some View {
-    if probeStore.isProbing || probeStore.unreachableCount > 0 || !probeStore.lastCleanupMessage.isEmpty {
+    if shouldShowBanner {
       HStack(spacing: 12) {
         if probeStore.isProbing {
-          ProgressView()
-            .controlSize(.small)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("正在并发核验片源联通性（\(probeStore.completed)/\(max(probeStore.total, store.sites.count))）")
-              .font(.system(size: 12.5, weight: .semibold))
-            Text("联通 \(probeStore.reachableCount) · 失联 \(probeStore.unreachableCount)")
-              .font(.system(size: 11.5))
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          Button("查看实时明细") {
-            onOpenAudit()
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
+          probingContent
         } else if probeStore.unreachableCount > 0 {
-          Image(systemName: "exclamationmark.triangle.fill")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Color.red)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("检测到 \(probeStore.unreachableCount) 个无法联通片源")
-              .font(.system(size: 13, weight: .semibold))
-            Text("联通正常 \(probeStore.reachableCount) 个 · 清理后会安全隐藏，可随时一键还原")
-              .font(.system(size: 11.5))
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          Button("查看明细") {
-            onOpenAudit()
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-
-          Button {
-            let keys = probeStore.unreachableResults.map(\.siteKey)
-            Task { await store.removeUnreachableSites(siteKeys: keys) }
-          } label: {
-            if probeStore.isCleaning {
-              ProgressView().controlSize(.small)
-            } else {
-              Label("一键清理 (\(probeStore.unreachableCount))", systemImage: "trash")
-            }
-          }
-          .buttonStyle(.borderedProminent)
-          .tint(.red)
-          .controlSize(.small)
-          .disabled(probeStore.isCleaning)
+          unreachableContent
         } else if !probeStore.lastCleanupMessage.isEmpty {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Color.green)
-          Text(probeStore.lastCleanupMessage)
-            .font(.system(size: 12.5, weight: .medium))
-          Spacer()
-          Button("查看核验结果") {
-            onOpenAudit()
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
+          cleanupDoneContent
         }
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
       .background(
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .fill(
-            probeStore.unreachableCount > 0
-              ? Color.red.opacity(0.10)
-              : (probeStore.isProbing ? Color.cyan.opacity(0.10) : Color.green.opacity(0.10))
-          )
+          .fill(bannerFillColor)
       )
       .overlay(
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .strokeBorder(
-            probeStore.unreachableCount > 0
-              ? Color.red.opacity(0.30)
-              : (probeStore.isProbing ? Color.cyan.opacity(0.28) : Color.green.opacity(0.28)),
-            lineWidth: 0.85
-          )
+          .strokeBorder(bannerStrokeColor, lineWidth: 0.85)
       )
     }
   }

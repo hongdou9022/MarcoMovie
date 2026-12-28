@@ -51,10 +51,22 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     private static final Pattern EXPLICIT_SIZE_TOKEN =
             Pattern.compile(
-                    "(?i)(?<![a-z0-9.])(\\d{1,4}(?:\\.\\d{1,2})?)\\s*(TB|TiB|GB|GiB|MB|MiB)(?![a-z0-9])");
+                    "(?i)(?<![a-z0-9.])(\\d+(?:\\.\\d+)?)\\s*(TB|TiB|GB|GiB|MB|MiB)(?![a-z0-9])");
+    private static final Pattern EXPLICIT_SPEED_AFTER = Pattern.compile("(?i)^\\s*(?:bps|/s)");
     private static final Pattern DECIMAL_G_SIZE_TOKEN =
             Pattern.compile(
-                    "(?i)(?:^|[\\s_\\-\\[\\]【】()（），,])(\\d{1,3}\\.\\d{1,2})\\s*G(?=$|[\\s_\\-\\[\\]【】()（），,.])");
+                    "(?i)(?:^|[\\s_.\\-\\[\\]【】()（），,·|/:：])(\\d+\\.\\d+)\\s*G(?=$|[\\s_.\\-\\[\\]【】()（），,·|/:：])");
+    // Require uppercase 'M' for bare short-unit megabytes so runtime tags like "90m" / "120m"
+    // never collide with file size parsing; allow case-insensitive T/G with strict context guards.
+    private static final Pattern SHORT_UNIT_SIZE_TOKEN =
+            Pattern.compile(
+                    "(^|[\\s_.\\-\\[\\]【】()（），,·|/:：])(\\d+(?:\\.\\d+)?)\\s*([TtGgM])(?=$|[\\s_.\\-\\[\\]【】()（），,·|/:：])");
+    private static final Pattern TELECOM_G_CONTEXT =
+            Pattern.compile("(极速|专线|网络|流畅|高速|兼容|线路|高清|超清|信号|流量|宽带|战区)");
+    private static final Pattern NON_SIZE_M_CONTEXT = Pattern.compile("(?i)(bps|/s|赛跑|米|宽带|宽频)");
+    private static final Pattern TEXT_RESOLUTION_TOKEN =
+            Pattern.compile(
+                    "(?i)(?<![a-z0-9])(?<!dts[._ -])(4K|2160P|UHD|2K|1440P|1080P|FHD|720P|HD|480P|蓝光原盘|蓝光|原盘|REMUX|超清|高清|标清)(?![a-z0-9])");
     private static final Pattern MINUTES_TOKEN =
             Pattern.compile("([1-9][0-9]{0,2})\\s*(?:分钟|分|min|m\\b)");
 
@@ -137,7 +149,7 @@ final class TvEpisodeFocusCard extends LinearLayout {
     private final FrameLayout media;
     private final ImageView art;
     private final TextView placeholder, thumbBadge, number, status, title, summary;
-    private final LinearLayout specRow;
+    private final MediaBadgeView.BadgeFlowLayout specRow;
     private final FrameLayout progressTrack;
     private final View progressFill;
     private final Object stillOwner = new Object();
@@ -216,8 +228,8 @@ final class TvEpisodeFocusCard extends LinearLayout {
         setMinimumHeight(host.dp(118));
 
         // Left: 16:9 edge-to-edge still thumbnail + bottom scrim + E01 pill + progress bar
-        final int thumbW = host.dp(172);
-        final int thumbH = Math.max(host.dp(96), Math.round(thumbW * 9f / 16f));
+        final int thumbW = host.dp(156);
+        final int thumbH = Math.max(host.dp(88), Math.round(thumbW * 9f / 16f));
         media = new FrameLayout(host);
         GradientDrawable matte =
                 new GradientDrawable(
@@ -312,11 +324,9 @@ final class TvEpisodeFocusCard extends LinearLayout {
         statusLp.leftMargin = host.dp(8);
         headerRow.addView(status, statusLp);
 
-        // Tier 2: Genuine cinema spec badges (TvMediaBadgePacks) + Real file size + Duration
-        specRow = new LinearLayout(host);
+        // Tier 2: Genuine resolution/clarity + real file size + cinema spec badges + duration
+        specRow = new MediaBadgeView.BadgeFlowLayout(host, host.dp(5), false);
         specRow.setTag("episode-card-specs");
-        specRow.setOrientation(HORIZONTAL);
-        specRow.setGravity(Gravity.CENTER_VERTICAL);
         specRow.setClipChildren(false);
         specRow.setClipToPadding(false);
         LayoutParams specLp = new LayoutParams(-1, -2);
@@ -399,7 +409,7 @@ final class TvEpisodeFocusCard extends LinearLayout {
         }
         progressTrack.setVisibility(VISIBLE);
         int trackW = media != null ? media.getWidth() : 0;
-        if (trackW <= 0) trackW = host.dp(172);
+        if (trackW <= 0) trackW = host.dp(156);
         int fillW = Math.max(host.dp(4), Math.round(trackW * watchProgressRatio));
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) progressFill.getLayoutParams();
         if (lp == null || lp.width != fillW) {
@@ -425,38 +435,53 @@ final class TvEpisodeFocusCard extends LinearLayout {
             specRow.setVisibility(GONE);
             return;
         }
-        List<String> specs = extractEpisodeSpecLabels(line, episode);
+        List<String> specs = extractEpisodeSpecLabels(line, episode, video, scraped);
+        String sizeLabel = extractFileSizeLabel(episode, scraped);
         float badgeUnit = Math.max(0.58f, PlayerChrome.modernUnit(host) * 0.64f);
         int added = 0;
-        for (String specLabel : specs) {
-            if (specLabel == null || specLabel.trim().isEmpty()) continue;
-            TvSpecBadgeView badge = new TvSpecBadgeView(host, specLabel.trim(), badgeUnit);
-            LayoutParams lp = new LayoutParams(-2, -2);
-            if (added > 0) lp.leftMargin = host.dp(6);
-            specRow.addView(badge, lp);
-            added++;
-            if (added >= 3) break;
+
+        // 1. Always show primary resolution/clarity badge first so it is never pushed off-card
+        int firstSpecShown = 0;
+        if (!specs.isEmpty()) {
+            String primary = specs.get(0);
+            if (primary != null && !primary.trim().isEmpty()) {
+                TvSpecBadgeView badge = new TvSpecBadgeView(host, primary.trim(), badgeUnit);
+                badge.setTag("episode-card-resolution");
+                specRow.addView(badge, new android.view.ViewGroup.LayoutParams(-2, -2));
+                added++;
+                firstSpecShown = 1;
+            }
         }
 
-        String sizeLabel = extractFileSizeLabel(episode);
+        // 2. Show real file size immediately next to resolution/clarity
         if (!sizeLabel.isEmpty()) {
-            TextView sizePill = host.text(sizeLabel, 10.5f, 0xffe2eaf8);
+            TextView sizePill = host.text(sizeLabel, 10.5f, 0xffdbeafe);
             sizePill.setTag("episode-card-size");
             sizePill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             sizePill.setSingleLine(true);
             sizePill.setIncludeFontPadding(false);
             sizePill.setPadding(host.dp(7), host.dp(2.5f), host.dp(7), host.dp(2.5f));
             GradientDrawable sizeBg = new GradientDrawable();
-            sizeBg.setColor(0x24ffffff);
+            sizeBg.setColor(0x2e1e3a5f);
             sizeBg.setCornerRadius(host.dp(6));
-            sizeBg.setStroke(Math.max(1, host.dp(0.8f)), 0x2effffff);
+            sizeBg.setStroke(Math.max(1, host.dp(0.8f)), 0x5260a5fa);
             sizePill.setBackground(sizeBg);
-            LayoutParams lp = new LayoutParams(-2, -2);
-            if (added > 0) lp.leftMargin = host.dp(7);
-            specRow.addView(sizePill, lp);
+            specRow.addView(sizePill, new android.view.ViewGroup.LayoutParams(-2, -2));
             added++;
         }
 
+        // 3. Remaining cinema spec badges (HDR / DV / Audio / FPS, up to 2 additional)
+        int extraSpecs = 0;
+        for (int i = firstSpecShown; i < specs.size() && extraSpecs < 2; i++) {
+            String specLabel = specs.get(i);
+            if (specLabel == null || specLabel.trim().isEmpty()) continue;
+            TvSpecBadgeView badge = new TvSpecBadgeView(host, specLabel.trim(), badgeUnit);
+            specRow.addView(badge, new android.view.ViewGroup.LayoutParams(-2, -2));
+            added++;
+            extraSpecs++;
+        }
+
+        // 4. Episode duration if available
         String duration = extractDurationLabel(episode, info);
         if (!duration.isEmpty()) {
             TextView durTv = host.text(duration, 11f, 0x9cd0daeb);
@@ -464,9 +489,8 @@ final class TvEpisodeFocusCard extends LinearLayout {
             durTv.setSingleLine(true);
             durTv.setIncludeFontPadding(false);
             durTv.setEllipsize(TextUtils.TruncateAt.END);
-            LayoutParams lp = new LayoutParams(-2, -2);
-            if (added > 0) lp.leftMargin = host.dp(8);
-            specRow.addView(durTv, lp);
+            durTv.setPadding(host.dp(2), host.dp(2), host.dp(2), host.dp(2));
+            specRow.addView(durTv, new android.view.ViewGroup.LayoutParams(-2, -2));
             added++;
         }
 
@@ -499,13 +523,28 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     /** Extracts genuine file size in bytes from structured metadata or explicit filename tokens. */
     static long extractFileSizeBytes(Cms.Episode ep) {
-        if (ep == null) return 0L;
-        if (ep.details != null) {
-            long fromDetails = extractBytesFromJson(ep.details);
-            if (fromDetails >= 1024L * 1024L) return fromDetails;
+        return extractFileSizeBytes(ep, null);
+    }
+
+    static long extractFileSizeBytes(Cms.Episode ep, TvSeriesScraper.ScrapedEpisode scraped) {
+        if (ep != null) {
+            if (ep.details != null) {
+                long fromDetails = extractBytesFromJson(ep.details);
+                if (fromDetails >= 1024L * 1024L) return fromDetails;
+            }
+            if (ep.media != null) {
+                long fromMedia = extractBytesFromJson(ep.media);
+                if (fromMedia >= 1024L * 1024L) return fromMedia;
+            }
+            long fromName = parseFileSizeTokenBytes(ep.name);
+            if (fromName >= 1024L * 1024L) return fromName;
         }
-        long fromName = parseFileSizeTokenBytes(ep.name);
-        if (fromName >= 1024L * 1024L) return fromName;
+        if (scraped != null) {
+            long fromRaw = parseFileSizeTokenBytes(scraped.rawName);
+            if (fromRaw >= 1024L * 1024L) return fromRaw;
+            long fromSpec = parseFileSizeTokenBytes(scraped.specSummary);
+            if (fromSpec >= 1024L * 1024L) return fromSpec;
+        }
         return 0L;
     }
 
@@ -545,8 +584,14 @@ final class TvEpisodeFocusCard extends LinearLayout {
     static long parseFileSizeTokenBytes(String text) {
         if (text == null || text.trim().isEmpty()) return 0L;
         Matcher m = EXPLICIT_SIZE_TOKEN.matcher(text);
-        if (m.find()) {
+        while (m.find()) {
             try {
+                int endIdx = m.end();
+                String after =
+                        endIdx < text.length()
+                                ? text.substring(endIdx, Math.min(text.length(), endIdx + 6))
+                                : "";
+                if (EXPLICIT_SPEED_AFTER.matcher(after).find()) continue;
                 double val = Double.parseDouble(m.group(1));
                 String unit = m.group(2).toUpperCase(Locale.ROOT);
                 if (unit.startsWith("TB") || unit.startsWith("TI")) {
@@ -566,11 +611,52 @@ final class TvEpisodeFocusCard extends LinearLayout {
             }
         }
         Matcher gm = DECIMAL_G_SIZE_TOKEN.matcher(text);
-        if (gm.find()) {
+        while (gm.find()) {
             try {
                 double val = Double.parseDouble(gm.group(1));
                 if (val >= 0.10 && val <= 500.0) {
                     return Math.round(val * 1024.0 * 1024.0 * 1024.0);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        Matcher sm = SHORT_UNIT_SIZE_TOKEN.matcher(text);
+        while (sm.find()) {
+            try {
+                String lead = sm.group(1);
+                String numStr = sm.group(2);
+                String rawUnit = sm.group(3);
+                String unit = rawUnit.toUpperCase(Locale.ROOT);
+                double val = Double.parseDouble(numStr);
+                boolean hasDecimal = numStr.indexOf('.') >= 0;
+                boolean bracketed =
+                        "[".equals(lead)
+                                || "【".equals(lead)
+                                || "(".equals(lead)
+                                || "（".equals(lead);
+                int ctxStart = Math.max(0, sm.start() - 4);
+                int ctxEnd = Math.min(text.length(), sm.end() + 8);
+                String around = text.substring(ctxStart, ctxEnd);
+                if ("T".equals(unit)) {
+                    if ((hasDecimal || bracketed) && val >= 0.05 && val <= 20.0) {
+                        return Math.round(val * 1024.0 * 1024.0 * 1024.0 * 1024.0);
+                    }
+                } else if ("G".equals(unit)) {
+                    // Reject bare 3G/4G/5G telecom labels AND bracketed telecom phrases like
+                    // "[5G]极速线路" / "【4G】高清".
+                    if (!hasDecimal && (val == 3.0 || val == 4.0 || val == 5.0)) {
+                        if (!bracketed || TELECOM_G_CONTEXT.matcher(around).find()) {
+                            continue;
+                        }
+                    }
+                    if (val >= 0.10 && val <= 500.0) {
+                        return Math.round(val * 1024.0 * 1024.0 * 1024.0);
+                    }
+                } else if ("M".equals(rawUnit)) {
+                    if (NON_SIZE_M_CONTEXT.matcher(around).find()) continue;
+                    if (val >= 50.0 && val <= 99999.0) {
+                        return Math.round(val * 1024.0 * 1024.0);
+                    }
                 }
             } catch (NumberFormatException ignored) {
             }
@@ -581,6 +667,7 @@ final class TvEpisodeFocusCard extends LinearLayout {
     static String formatFileSizeBytes(long bytes) {
         if (bytes < 1024L * 1024L) return "";
         double gb = bytes / (1024.0 * 1024.0 * 1024.0);
+        if (gb >= 1024.0) return String.format(Locale.US, "%.2f TB", gb / 1024.0);
         if (gb >= 100.0) return String.format(Locale.US, "%.1f GB", gb);
         if (gb >= 0.95) return String.format(Locale.US, "%.2f GB", gb);
         long mb = Math.round(bytes / (1024.0 * 1024.0));
@@ -589,7 +676,11 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     /** Returns formatted genuine file size (e.g. "4.82 GB"), or "" when absent (never fabricated). */
     static String extractFileSizeLabel(Cms.Episode ep) {
-        return formatFileSizeBytes(extractFileSizeBytes(ep));
+        return formatFileSizeBytes(extractFileSizeBytes(ep, null));
+    }
+
+    static String extractFileSizeLabel(Cms.Episode ep, TvSeriesScraper.ScrapedEpisode scraped) {
+        return formatFileSizeBytes(extractFileSizeBytes(ep, scraped));
     }
 
     /** Returns genuine average/sample file size for a line (e.g. "均 4.60 GB"), or "" if unknown. */
@@ -613,33 +704,161 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     /** Extracts up to 3 genuine video/HDR/codec/audio spec badge labels for a single episode. */
     static List<String> extractEpisodeSpecLabels(Cms.Line line, Cms.Episode ep) {
+        return extractEpisodeSpecLabels(line, ep, null, null);
+    }
+
+    /**
+     * Extracts up to 3 genuine episode spec badges with resolution / clarity strictly prioritized
+     * first so the horizontal card always surfaces resolution (e.g. {@code 4K}, {@code 2160P},
+     * {@code 1080P}, {@code 720P}, {@code 蓝光原盘}, {@code REMUX}, {@code 超清}) alongside file
+     * size.
+     */
+    static List<String> extractEpisodeSpecLabels(
+            Cms.Line line,
+            Cms.Episode ep,
+            Cms.Video video,
+            TvSeriesScraper.ScrapedEpisode scraped) {
         List<String> out = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
+
+        // Pass 1: Prioritize explicit resolution / clarity from structured fields or episode/line
+        // text
+        String resolution = extractResolutionLabelFromJson(ep != null ? ep.details : null);
+        if (resolution.isEmpty()) {
+            resolution = extractResolutionLabelFromJson(ep != null ? ep.media : null);
+        }
+        if (resolution.isEmpty() && ep != null) {
+            resolution = extractResolutionLabelFromText(ep.name, false);
+        }
+        if (resolution.isEmpty() && scraped != null) {
+            resolution = extractResolutionLabelFromText(scraped.specSummary, false);
+            if (resolution.isEmpty()) {
+                resolution = extractResolutionLabelFromText(scraped.rawName, false);
+            }
+        }
+        if (resolution.isEmpty() && line != null) {
+            resolution = extractResolutionLabelFromText(line.name, false);
+        }
+        if (resolution.isEmpty() && ep != null) {
+            resolution = extractResolutionLabelFromText(ep.url, true);
+        }
+        if (resolution.isEmpty() && video != null) {
+            resolution = extractResolutionLabelFromText(video.remarks, false);
+        }
+        if (!resolution.isEmpty()) {
+            addUniqueSpec(out, seen, resolution);
+        }
+        boolean hasResolution = !resolution.isEmpty();
+        boolean resIsBluray =
+                "蓝光原盘".equals(resolution) || "蓝光".equals(resolution) || "原盘".equals(resolution);
+        boolean resIsRemux = "REMUX".equalsIgnoreCase(resolution);
+
+        // Pass 2: Structured dynamic range & standard MediaBadges (HDR / DV / Audio / FPS / etc.)
         if (ep != null && ep.details != null) {
-            int w = Math.max(ep.details.optInt("width", 0), ep.details.optInt("Width", 0));
-            int h = Math.max(ep.details.optInt("height", 0), ep.details.optInt("Height", 0));
-            if (w >= 3600 || h >= 2000) addUniqueSpec(out, seen, "4K");
-            else if (w >= 2400 || h >= 1350) addUniqueSpec(out, seen, "2K");
-            else if (w >= 1800 || h >= 1000) addUniqueSpec(out, seen, "1080P");
-            else if (w >= 1200 || h >= 700) addUniqueSpec(out, seen, "720P");
             String range = ep.details.optString("dynamicRange", ep.details.optString("hdr", ""));
             if (!range.trim().isEmpty()) {
                 for (MediaBadges.Badge b : MediaBadges.extractBadges(range)) {
-                    if (b != null) addUniqueSpec(out, seen, b.label);
+                    if (b != null && (!hasResolution || !"resolution".equals(b.group))) {
+                        addUniqueSpec(out, seen, b.label);
+                    }
                 }
             }
         }
         String lineName = line != null ? line.name : null;
         String epName = ep != null ? ep.name : null;
         String epUrl = ep != null ? ep.url : null;
+        String scrapedSpec = scraped != null ? scraped.specSummary : null;
+        String videoRemarks = video != null ? video.remarks : null;
         List<MediaBadges.Badge> badges =
-                MediaBadges.extractBadgesFromSources(lineName, epName, epUrl);
+                MediaBadges.extractBadgesFromSources(epName, scrapedSpec, lineName, epUrl);
+        if (!hasResolution
+                && badges.isEmpty()
+                && videoRemarks != null
+                && !videoRemarks.trim().isEmpty()) {
+            badges = MediaBadges.extractBadgesFromSources(videoRemarks);
+        }
         for (MediaBadges.Badge b : badges) {
             if (b == null || b.label == null || b.label.trim().isEmpty()) continue;
+            if (hasResolution && "resolution".equals(b.group)) continue;
+            if (resIsBluray && "src_bluray".equals(b.id)) continue;
+            if (resIsRemux && "src_remux".equals(b.id)) continue;
             addUniqueSpec(out, seen, b.label.trim());
             if (out.size() >= 3) break;
         }
         return out;
+    }
+
+    private static String extractResolutionLabelFromJson(JSONObject obj) {
+        if (obj == null) return "";
+        int w = Math.max(obj.optInt("width", 0), obj.optInt("Width", 0));
+        int h = Math.max(obj.optInt("height", 0), obj.optInt("Height", 0));
+        if (w >= 3600 || h >= 2000) return "4K";
+        if (w >= 2400 || h >= 1350) return "2K";
+        if (w >= 1800 || h >= 1000) return "1080P";
+        if (w >= 1200 || h >= 700) return "720P";
+        String res = obj.optString("resolution", obj.optString("quality", "")).trim();
+        return res.isEmpty() ? "" : extractResolutionLabelFromText(res, false);
+    }
+
+    static String extractResolutionLabelFromText(String text) {
+        return extractResolutionLabelFromText(text, false);
+    }
+
+    static String extractResolutionLabelFromText(String text, boolean fromUrl) {
+        if (text == null || text.trim().isEmpty()) return "";
+        Matcher m = TEXT_RESOLUTION_TOKEN.matcher(text);
+        String bestLabel = "";
+        int bestRank = Integer.MAX_VALUE;
+        while (m.find()) {
+            String rawTok = m.group(1).trim();
+            String tok = rawTok.toUpperCase(Locale.ROOT);
+            if (fromUrl && "HD".equals(tok)) continue;
+            String normalized;
+            int rank;
+            if ("2160P".equals(tok) || "UHD".equals(tok) || "4K".equals(tok)) {
+                normalized = "4K";
+                rank = 1;
+            } else if ("1440P".equals(tok) || "2K".equals(tok)) {
+                normalized = "2K";
+                rank = 2;
+            } else if ("1080P".equals(tok) || "FHD".equals(tok)) {
+                normalized = "1080P";
+                rank = 3;
+            } else if ("720P".equals(tok)) {
+                normalized = "720P";
+                rank = 4;
+            } else if ("480P".equals(tok)) {
+                normalized = "480P";
+                rank = 5;
+            } else if ("蓝光原盘".equals(rawTok)) {
+                normalized = "蓝光原盘";
+                rank = 6;
+            } else if ("REMUX".equals(tok)) {
+                normalized = "REMUX";
+                rank = 7;
+            } else if ("原盘".equals(rawTok)) {
+                normalized = "原盘";
+                rank = 8;
+            } else if ("蓝光".equals(rawTok)) {
+                normalized = "蓝光";
+                rank = 9;
+            } else if ("超清".equals(rawTok)) {
+                normalized = "超清";
+                rank = 10;
+            } else if ("HD".equals(tok) || "高清".equals(rawTok)) {
+                normalized = "高清";
+                rank = 11;
+            } else {
+                normalized = rawTok;
+                rank = 12;
+            }
+            if (rank < bestRank) {
+                bestRank = rank;
+                bestLabel = normalized;
+                if (bestRank == 1) break;
+            }
+        }
+        return bestLabel;
     }
 
     private static void addUniqueSpec(List<String> out, Set<String> seen, String label) {
@@ -884,11 +1103,14 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
         String plot = synopsisText(info, !lookedUp, metadataAttempts);
         if (!TextUtils.equals(summary.getText(), plot)) summary.setText(plot);
-        setContentDescription(
-                episodeHeading(displayNumber, official)
-                        + (statusLabel.isEmpty() ? "" : "，" + statusLabel)
-                        + "，"
-                        + summary.getText());
+        List<String> specs = extractEpisodeSpecLabels(line, episode, video, scraped);
+        String sizeLabel = extractFileSizeLabel(episode, scraped);
+        StringBuilder desc = new StringBuilder(episodeHeading(displayNumber, official));
+        if (!specs.isEmpty()) desc.append("，").append(specs.get(0));
+        if (!sizeLabel.isEmpty()) desc.append("，").append(sizeLabel);
+        if (!statusLabel.isEmpty()) desc.append("，").append(statusLabel);
+        desc.append("，").append(summary.getText());
+        setContentDescription(desc.toString());
     }
 
     static String synopsisText(TvEpisodeMetadata info, boolean loading, int attempts) {
@@ -913,12 +1135,10 @@ final class TvEpisodeFocusCard extends LinearLayout {
                 && nextStillUrl(info, failedImages).isEmpty()
                 && TvEpisodeStillFrame.sourceFor(site, episode, info.clipUrl, host.privateMode)
                         == null) frameUnavailable = true;
-        String badge = compactEpisodeBadge(numberLabel(label, episode, scraped), episode, scraped);
         String text;
         if (!requestedImage.isEmpty() || frameJob != null || !lookedUp) text = "加载画面…";
-        else if (!badge.isEmpty()) text = badge;
         else if (frameReadFailed || !failedImages.isEmpty()) text = "画面不可用";
-        else text = "暂无画面";
+        else text = "暂无剧照";
         if (!TextUtils.equals(placeholder.getText(), text)) placeholder.setText(text);
     }
 

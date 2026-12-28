@@ -14,7 +14,7 @@ public final class LocalProxy implements Closeable {
     }
 
     final Application app;
-    final Cms.Config config;
+    volatile Cms.Config config;
     final ServerSocket server;
     final String token = UUID.randomUUID().toString().replace("-", "");
     final ThreadPoolExecutor requests = createRequestExecutor();
@@ -445,7 +445,8 @@ public final class LocalProxy implements Closeable {
                                 && !rootCanon.contains("/Android/data/");
                 File candidate = new File(root, rel);
                 if (!candidate.isFile() && rel.indexOf('/') < 0) {
-                    // Case-insensitive match inside sandboxed root (e.g. Altoken.txt vs altoken.txt)
+                    // Case-insensitive match inside sandboxed root (e.g. Altoken.txt vs
+                    // altoken.txt)
                     File[] kids = root.listFiles();
                     if (kids != null) {
                         for (File kid : kids) {
@@ -536,16 +537,6 @@ public final class LocalProxy implements Closeable {
                 roots.add(new File(app.getCacheDir(), "TV"));
                 roots.add(new File(app.getCacheDir(), "TVBox"));
             }
-            try {
-                File extRoot = android.os.Environment.getExternalStorageDirectory();
-                if (extRoot != null) {
-                    for (String sub : new String[] {"TV", "TVBox"}) {
-                        File extTv = new File(extRoot, sub);
-                        if (extTv.isDirectory() && extTv.canRead()) roots.add(extTv);
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
         }
         File target = resolveSandboxedTvFile(path, roots);
         if (target == null) {
@@ -604,7 +595,7 @@ public final class LocalProxy implements Closeable {
                 "/proxy".equals(path)
                         && (method.equals("GET") || method.equals("HEAD") || method.equals("POST"));
         boolean isHlsRoute =
-                ("/hls".equals(path) || "/seg".equals(path))
+                HlsStreamProxy.isHlsRoutePath(path)
                         && (method.equals("GET") || method.equals("HEAD"));
         boolean isDiskCacheRoute =
                 path.startsWith("/kcache/") && (method.equals("GET") || method.equals("HEAD"));
@@ -1018,7 +1009,8 @@ public final class LocalProxy implements Closeable {
                             || fixedBytes == null
                             || !contentRange.matches("bytes [0-9]+-[0-9]+/([0-9]+|\\*)")
                             || (!contentRange.endsWith("/*") && (cr[2] <= 0 || cr[1] >= cr[2]))
-                            || (!method.equals("HEAD") && cr[1] - cr[0] + 1 != fixedBytes.length))) {
+                            || (!method.equals("HEAD")
+                                    && cr[1] - cr[0] + 1 != fixedBytes.length))) {
                 simple(out, 502, "Invalid script byte range");
                 return false;
             }
@@ -1081,8 +1073,7 @@ public final class LocalProxy implements Closeable {
                     initialSkip = clientReqStart - cr[0];
                     desiredStart = clientReqStart;
                     if (clientReqEnd >= desiredStart) {
-                        desiredEnd =
-                                cr[2] > 0L ? Math.min(clientReqEnd, cr[2] - 1L) : clientReqEnd;
+                        desiredEnd = cr[2] > 0L ? Math.min(clientReqEnd, cr[2] - 1L) : clientReqEnd;
                     } else if (cr[2] > 0L) {
                         desiredEnd = cr[2] - 1L;
                     } else {
@@ -1120,8 +1111,7 @@ public final class LocalProxy implements Closeable {
                     if (cr[1] < desiredEnd) {
                         chainChunks = true;
                         extraHeaders.put(
-                                "Content-Range",
-                                "bytes " + cr[0] + "-" + desiredEnd + "/" + cr[2]);
+                                "Content-Range", "bytes " + cr[0] + "-" + desiredEnd + "/" + cr[2]);
                         contentLength = (desiredEnd - cr[0]) + 1L;
                     }
                 }
@@ -1146,7 +1136,8 @@ public final class LocalProxy implements Closeable {
                     prefetched = probe;
                     prefetchedLen = r;
                     if (contentLength == 0L) {
-                        contentLength = -1L; // Spider returned bogus Content-Length: 0 for live stream
+                        contentLength =
+                                -1L; // Spider returned bogus Content-Length: 0 for live stream
                     }
                 } else if (isDanmuRoute) {
                     // Spider's do=danmu proxy returned 0 bytes; if query url= is an external direct
@@ -1234,10 +1225,7 @@ public final class LocalProxy implements Closeable {
                                         payload.read(
                                                 buffer,
                                                 0,
-                                                (int)
-                                                        Math.min(
-                                                                buffer.length,
-                                                                firstRemaining));
+                                                (int) Math.min(buffer.length, firstRemaining));
                             } catch (IOException firstReadErr) {
                                 // Upstream read interrupted mid-chunk: recover via continuation
                                 // range if this is a ranged 206 stream.
@@ -1281,7 +1269,8 @@ public final class LocalProxy implements Closeable {
                             Object[] nextResp = null;
                             try {
                                 if (!isJs && FtyBaiduStream.ACTION.equals(params.get("do"))) {
-                                    nextResp = FtyBaiduStream.resolve(params.get("stream"), headers);
+                                    nextResp =
+                                            FtyBaiduStream.resolve(params.get("stream"), headers);
                                 } else {
                                     nextResp =
                                             isJs

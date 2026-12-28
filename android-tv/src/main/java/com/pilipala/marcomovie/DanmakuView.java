@@ -104,7 +104,11 @@ final class DanmakuView extends View implements AutoCloseable {
     int configuredMaxRows = 14;
     float subtitleBottomClearanceDp = MIN_BOTTOM_SAFE_INSET_DP;
 
+    private static final long ANIMATION_STALL_THRESHOLD_MS = 350L;
+
     private long lastDrawNanos = 0L;
+    private long lastDrawUptimeMs = 0L;
+    private boolean frameScheduled = false;
 
     DanmakuView(Context context, Clock clock) {
         super(context);
@@ -124,9 +128,46 @@ final class DanmakuView extends View implements AutoCloseable {
         setVisibility(value ? VISIBLE : GONE);
         if (!value) {
             lastDrawNanos = 0L;
+            lastDrawUptimeMs = 0L;
+            frameScheduled = false;
         } else {
+            frameScheduled = false;
             invalidate();
         }
+    }
+
+    private void scheduleNextFrame() {
+        if (!closed && enabled) {
+            frameScheduled = true;
+            postInvalidateOnAnimation();
+        }
+    }
+
+    boolean isFrameScheduled() {
+        return frameScheduled;
+    }
+
+    boolean needsAnimationKick(long nowUptimeMs) {
+        if (closed || !enabled) return false;
+        if (segmentCache == null && filteredLegacyItems.isEmpty()) return false;
+        if (!frameScheduled) return true;
+        return lastDrawUptimeMs > 0L
+                && (nowUptimeMs - lastDrawUptimeMs) >= ANIMATION_STALL_THRESHOLD_MS;
+    }
+
+    /**
+     * Restarts the vsync render loop if playback is active and the loop stopped (e.g. during
+     * Media3/ExoPlayer seek buffering where {@code player.isPlaying()} drops to {@code false} and
+     * later returns to {@code true} without user pause/resume).
+     */
+    boolean ensureAnimating() {
+        if (closed || !enabled) return false;
+        if (clock.playing() && needsAnimationKick(SystemClock.uptimeMillis())) {
+            frameScheduled = false;
+            invalidate();
+            return true;
+        }
+        return false;
     }
 
     void setTvMode(boolean isTv) {
@@ -344,17 +385,22 @@ final class DanmakuView extends View implements AutoCloseable {
     }
 
     void onSeekInitiated() {
+        smoothClock.reset();
         layoutEngine.reset();
         if (segmentCache != null) {
             segmentCache.onSeekInitiated();
         }
+        frameScheduled = false;
+        invalidate();
     }
 
     void onSeekSettled(long targetRawPositionMs) {
+        smoothClock.reset();
         layoutEngine.reset();
         if (segmentCache != null) {
             segmentCache.onSeekSettled(targetRawPositionMs);
         }
+        frameScheduled = false;
         invalidate();
     }
 
@@ -630,15 +676,18 @@ final class DanmakuView extends View implements AutoCloseable {
                     try {
                         String body = fetchDanmaku(url, headers);
                         List<Comment> values = DanmakuData.parse(body);
+                        body = null;
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
+                        final int loadedCount = converted.size();
+                        values = null;
                         List<DanmuItem> prefiltered =
                                 DanmuSegmentCache.filterItems(converted, filterSnap);
                         post(
                                 () -> {
                                     if (!closed && ticket == request) {
                                         detachSegmentCache();
-                                        comments = values;
+                                        comments = Collections.emptyList();
                                         legacyItems = converted;
                                         filteredLegacyItems =
                                                 blockFilter.sameRules(filterSnap)
@@ -646,11 +695,11 @@ final class DanmakuView extends View implements AutoCloseable {
                                                         : DanmuSegmentCache.filterItems(
                                                                 converted, blockFilter);
                                         layoutEngine.reset();
-                                        listener.loaded(values.size());
+                                        listener.loaded(loadedCount);
                                         invalidate();
                                     }
                                 });
-                    } catch (Exception error) {
+                    } catch (Throwable error) {
                         DanmuProvider.FailureInfo fi = DanmuProvider.FailureInfo.classify(error);
                         AppLog.w(
                                 "DanmakuView",
@@ -658,7 +707,11 @@ final class DanmakuView extends View implements AutoCloseable {
                                         "direct_load", fi.httpStatus, "t" + ticket, 0),
                                 null);
                         final String errMsg =
-                                fi.httpStatus > 0 ? fi.shortReason : "弹幕暂时不可用，可导入本地 XML / JSON 文件。";
+                                error instanceof OutOfMemoryError
+                                        ? "弹幕数据量过大，内存不足无法解析。"
+                                        : (fi.httpStatus > 0
+                                                ? fi.shortReason
+                                                : "弹幕暂时不可用，可导入本地 XML / JSON 文件。");
                         post(
                                 () -> {
                                     if (!closed && ticket == request) {
@@ -677,13 +730,15 @@ final class DanmakuView extends View implements AutoCloseable {
                         List<Comment> values = DanmakuData.parse(text);
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
+                        final int loadedCount = converted.size();
+                        values = null;
                         List<DanmuItem> prefiltered =
                                 DanmuSegmentCache.filterItems(converted, filterSnap);
                         post(
                                 () -> {
                                     if (!closed && ticket == request) {
                                         detachSegmentCache();
-                                        comments = values;
+                                        comments = Collections.emptyList();
                                         legacyItems = converted;
                                         filteredLegacyItems =
                                                 blockFilter.sameRules(filterSnap)
@@ -691,14 +746,18 @@ final class DanmakuView extends View implements AutoCloseable {
                                                         : DanmuSegmentCache.filterItems(
                                                                 converted, blockFilter);
                                         layoutEngine.reset();
-                                        listener.loaded(values.size());
+                                        listener.loaded(loadedCount);
                                         invalidate();
                                     }
                                 });
-                    } catch (Exception error) {
+                    } catch (Throwable error) {
+                        final String errMsg =
+                                error instanceof OutOfMemoryError
+                                        ? "弹幕文件过大，内存不足无法解析。"
+                                        : "无法识别弹幕文件。";
                         post(
                                 () -> {
-                                    if (!closed && ticket == request) listener.error("无法识别弹幕文件。");
+                                    if (!closed && ticket == request) listener.error(errMsg);
                                 });
                     }
                 });
@@ -730,6 +789,8 @@ final class DanmakuView extends View implements AutoCloseable {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        frameScheduled = false;
+        lastDrawUptimeMs = SystemClock.uptimeMillis();
         if (!enabled || closed) return;
 
         boolean playing = clock.playing();
@@ -759,7 +820,7 @@ final class DanmakuView extends View implements AutoCloseable {
                         ? DanmuSegmentCache.computeEffectiveMs(rawNow, cache.getTimeOffsetMs())
                         : DanmuSegmentCache.computeEffectiveMs(rawNow, timeOffsetMs);
         if (effectiveMs < 0L) {
-            if (playing) postInvalidateOnAnimation();
+            if (playing) scheduleNextFrame();
             return;
         }
 
@@ -810,12 +871,14 @@ final class DanmakuView extends View implements AutoCloseable {
             canvas.drawText(slot.text, slot.x, slot.y, paint);
         }
 
-        if (playing) postInvalidateOnAnimation();
+        if (playing) scheduleNextFrame();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         lastDrawNanos = 0L;
+        lastDrawUptimeMs = 0L;
+        frameScheduled = false;
         smoothClock.reset();
         super.onDetachedFromWindow();
     }
@@ -825,6 +888,8 @@ final class DanmakuView extends View implements AutoCloseable {
         closed = true;
         request++;
         lastDrawNanos = 0L;
+        lastDrawUptimeMs = 0L;
+        frameScheduled = false;
         smoothClock.reset();
         detachSegmentCache();
         loader.shutdownNow();

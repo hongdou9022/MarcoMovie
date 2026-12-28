@@ -495,6 +495,11 @@ final class TvMultiSourceStore {
 
     static boolean isStableScopedKey(String key) {
         if (key == null) return false;
+        if (PanSearchHub.isManagedSiteKey(key)
+                || key.startsWith("fnos::")
+                || key.startsWith("emby::")) {
+            return false;
+        }
         int idx = key.lastIndexOf(KEY_SEPARATOR);
         if (idx <= 0 || idx + KEY_SEPARATOR.length() + 8 != key.length()) return false;
         return eightLowerHex(key, idx + KEY_SEPARATOR.length());
@@ -1651,7 +1656,8 @@ final class TvMultiSourceStore {
             if (!appendToExisting) {
                 for (SubscriptionRecord r : st.subscriptions) {
                     boolean enabled = existing.id.equals(r.id);
-                    if (r.enabled != enabled) r.lastUpdated = Math.max(updatedAt, r.lastUpdated + 1);
+                    if (r.enabled != enabled)
+                        r.lastUpdated = Math.max(updatedAt, r.lastUpdated + 1);
                     r.enabled = enabled;
                 }
             }
@@ -1802,8 +1808,10 @@ final class TvMultiSourceStore {
                 st.subscriptions.add(record);
             } else {
                 if (record.lastUpdated > updatedAt) return;
-                if (record.enabled == enabled && record.lastUpdated == updatedAt
-                        && entry.id.equals(record.libraryEntryId) && entry.name.equals(record.name)) return;
+                if (record.enabled == enabled
+                        && record.lastUpdated == updatedAt
+                        && entry.id.equals(record.libraryEntryId)
+                        && entry.name.equals(record.name)) return;
                 record.libraryEntryId = entry.id;
                 record.name = entry.name;
                 record.enabled = enabled;
@@ -1870,6 +1878,145 @@ final class TvMultiSourceStore {
             st.revision++;
             saveState(st);
             return st.copy();
+        }
+    }
+
+    /** Moves a subscription to top/up/down/bottom without altering any site's stable key. */
+    State moveSubscriptionTo(String subscriptionId, String direction) throws IOException {
+        synchronized (LOCK) {
+            State st = readState();
+            int idx = -1;
+            for (int i = 0; i < st.subscriptions.size(); i++) {
+                if (st.subscriptions.get(i).id.equals(subscriptionId)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) return st;
+            int target = idx;
+            if ("top".equals(direction)) target = 0;
+            else if ("up".equals(direction)) target = Math.max(0, idx - 1);
+            else if ("down".equals(direction))
+                target = Math.min(st.subscriptions.size() - 1, idx + 1);
+            else if ("bottom".equals(direction)) target = st.subscriptions.size() - 1;
+            if (target == idx) return st.copy();
+            SubscriptionRecord item = st.subscriptions.remove(idx);
+            st.subscriptions.add(target, item);
+            st.revision++;
+            saveState(st);
+            return st.copy();
+        }
+    }
+
+    static List<SubscriptionRecord> applySubscriptionOrder(
+            List<SubscriptionRecord> current, List<String> orderedIds) {
+        if (current == null || current.isEmpty()) return new ArrayList<>();
+        Map<String, SubscriptionRecord> byId = new LinkedHashMap<>();
+        for (SubscriptionRecord r : current) {
+            if (r != null && r.id != null && !r.id.isEmpty()) {
+                byId.put(r.id, r);
+            }
+        }
+        List<SubscriptionRecord> out = new ArrayList<>(current.size());
+        if (orderedIds != null) {
+            for (String id : orderedIds) {
+                if (id == null) continue;
+                SubscriptionRecord hit = byId.remove(id.trim());
+                if (hit != null) out.add(hit);
+            }
+        }
+        out.addAll(byId.values());
+        return out;
+    }
+
+    /** Persists a full custom subscription priority order without changing any permanent IDs. */
+    State reorderSubscriptions(List<String> orderedIds) throws IOException {
+        synchronized (LOCK) {
+            State st = readState();
+            List<SubscriptionRecord> reordered =
+                    applySubscriptionOrder(st.subscriptions, orderedIds);
+            boolean changed = reordered.size() != st.subscriptions.size();
+            if (!changed) {
+                for (int i = 0; i < reordered.size(); i++) {
+                    if (!reordered.get(i).id.equals(st.subscriptions.get(i).id)) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (!changed) return st.copy();
+            st.subscriptions.clear();
+            st.subscriptions.addAll(reordered);
+            st.revision++;
+            saveState(st);
+            return st.copy();
+        }
+    }
+
+    /**
+     * Edits a subscription's display name and/or remote URL while preserving its permanent {@code
+     * id} so WatchHistory/Favorites keys remain stable. When the URL changes, fetches and validates
+     * the new payload before committing to disk.
+     */
+    State editSubscription(
+            ConfigLibrary library,
+            String subscriptionId,
+            String newName,
+            String newOrigin,
+            SubscriptionManager.Fetcher fetcher,
+            long nowMs)
+            throws Exception {
+        final State snap = readState();
+        final SubscriptionRecord target = snap.findById(subscriptionId);
+        if (target == null) throw new IOException("未找到该订阅源");
+        final String cleanName =
+                (newName == null || newName.trim().isEmpty()) ? target.name : newName.trim();
+        final String cleanOrigin = newOrigin == null ? "" : newOrigin.trim();
+        final boolean originChanged =
+                !cleanOrigin.isEmpty()
+                        && !cleanOrigin.equals(target.origin == null ? "" : target.origin);
+
+        if (!originChanged) {
+            return renameSubscription(library, subscriptionId, cleanName);
+        }
+        if (!Cms.isHttp(cleanOrigin)) {
+            throw new IOException("订阅地址需以有效网络地址开头");
+        }
+        if (fetcher == null) {
+            throw new IOException("缺少订阅拉取器");
+        }
+        String fetchedRaw = fetcher.fetch(cleanOrigin);
+        if (fetchedRaw == null || fetchedRaw.trim().isEmpty()) {
+            throw new IOException("新订阅地址返回空内容，已保留原配置");
+        }
+        if (Cms.utf8ByteLength(fetchedRaw) > ConfigLibrary.MAX_SUBSCRIPTION_BYTES) {
+            throw new IOException("新订阅正文超过 16 MB 限制，已保留原配置");
+        }
+        Cms.Config parsed = Cms.parseConfig(fetchedRaw, cleanOrigin);
+        boolean hasLiveBlock = fetchedRaw.contains("\"lives\"");
+        if (parsed.sites.isEmpty() && !hasLiveBlock) {
+            throw new IOException("新订阅地址未包含有效片源，已保留原配置");
+        }
+        synchronized (LOCK) {
+            State cur = readState();
+            SubscriptionRecord curTarget = cur.findById(subscriptionId);
+            if (curTarget == null) throw new IOException("订阅已被删除");
+            String toPersist =
+                    parsed.raw != null && !parsed.raw.trim().isEmpty() ? parsed.raw : fetchedRaw;
+            if (library != null) {
+                ConfigLibrary.Entry saved =
+                        library.remember(
+                                toPersist, cleanOrigin, cleanName, "", Math.max(1L, nowMs));
+                curTarget.libraryEntryId = saved.id;
+            }
+            curTarget.name = cleanName;
+            curTarget.origin = cleanOrigin;
+            curTarget.lastUpdated = Math.max(1L, nowMs);
+            curTarget.lastError = "";
+            curTarget.totalSiteCount = parsed.sites.size();
+            cur.revision++;
+            saveState(cur);
+            return cur.copy();
         }
     }
 
@@ -1951,6 +2098,93 @@ final class TvMultiSourceStore {
     }
 
     /**
+     * Fetches and parses a refreshed subscription URL while preserving any active child warehouse
+     * ({@code _marco_origin}) previously chosen inside a multi-warehouse ({@code urls} / {@code
+     * storeHouse}) subscription and updating {@code _marco_depots} from the fresh parent catalog.
+     */
+    static Cms.Config resolveRefreshedSubscriptionConfig(
+            String subscriptionOrigin, String existingRaw, SubscriptionManager.Fetcher fetcher)
+            throws Exception {
+        String fetchedRaw = fetcher.fetch(subscriptionOrigin);
+        if (fetchedRaw == null || fetchedRaw.trim().isEmpty()) {
+            throw new IOException("订阅返回空内容");
+        }
+        if (Cms.utf8ByteLength(fetchedRaw) > ConfigLibrary.MAX_SUBSCRIPTION_BYTES) {
+            throw new IOException("订阅正文超过 16 MB 限制，保留上次可用配置");
+        }
+        String prevLeafOrigin = "";
+        if (existingRaw != null && !existingRaw.trim().isEmpty()) {
+            try {
+                String cleanPrev = Cms.withoutComments(existingRaw).trim();
+                if (cleanPrev.startsWith("{")) {
+                    JSONObject prevObj = new JSONObject(cleanPrev);
+                    prevLeafOrigin =
+                            Cms.optSafeString(prevObj, com.pilipala.source.Warehouse.ORIGIN, "")
+                                    .trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (Cms.isHttp(prevLeafOrigin) && !prevLeafOrigin.equals(subscriptionOrigin)) {
+            try {
+                String cleanFetched = Cms.withoutComments(fetchedRaw).trim();
+                if (cleanFetched.startsWith("{")) {
+                    JSONObject rootObj = new JSONObject(cleanFetched);
+                    if (com.pilipala.source.Warehouse.isCatalog(rootObj)) {
+                        JSONArray freshDepots =
+                                com.pilipala.source.Warehouse.depots(rootObj, subscriptionOrigin);
+                        boolean stillListed = false;
+                        for (int i = 0; i < freshDepots.length(); i++) {
+                            JSONObject d = freshDepots.optJSONObject(i);
+                            if (d != null && prevLeafOrigin.equals(d.optString("url", "").trim())) {
+                                stillListed = true;
+                                break;
+                            }
+                        }
+                        if (stillListed) {
+                            String freshLeafRaw = fetcher.fetch(prevLeafOrigin);
+                            if (freshLeafRaw != null
+                                    && !freshLeafRaw.trim().isEmpty()
+                                    && Cms.utf8ByteLength(freshLeafRaw)
+                                            <= ConfigLibrary.MAX_SUBSCRIPTION_BYTES) {
+                                Cms.Config leafParsed =
+                                        Cms.parseConfigWithFetcher(
+                                                freshLeafRaw, prevLeafOrigin, fetcher::fetch);
+                                if (!leafParsed.sites.isEmpty()
+                                        || freshLeafRaw.contains("\"lives\"")) {
+                                    String parentCatalogJson =
+                                            new JSONObject()
+                                                    .put(
+                                                            com.pilipala.source.Warehouse.DEPOTS,
+                                                            freshDepots)
+                                                    .put(
+                                                            com.pilipala.source.Warehouse.ROOT,
+                                                            subscriptionOrigin)
+                                                    .toString();
+                                    String combined =
+                                            com.pilipala.source.Warehouse.retainDirectory(
+                                                    leafParsed.raw,
+                                                    prevLeafOrigin,
+                                                    parentCatalogJson,
+                                                    raw ->
+                                                            new JSONObject(
+                                                                    Cms.withoutComments(raw)));
+                                    return Cms.parseConfigWithFetcher(
+                                            combined, prevLeafOrigin, fetcher::fetch);
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Fall back to resolving the updated multi-warehouse catalog from its first
+                // healthy depot if the previous child depot is offline or invalid.
+            }
+        }
+        return Cms.parseConfigWithFetcher(fetchedRaw, subscriptionOrigin, fetcher::fetch);
+    }
+
+    /**
      * Refreshes one enabled subscription safely: preserves per-site disabled switches, keeps last
      * good snapshot on fetch/parse failure (recording {@code lastError} on the card), and aborts
      * commit if state revision changed while fetching.
@@ -1967,18 +2201,22 @@ final class TvMultiSourceStore {
         if (target == null || target.origin.isEmpty() || !Cms.isHttp(target.origin)) {
             return false;
         }
+        String existingRaw = "";
+        if (library != null) {
+            try {
+                ConfigLibrary.Entry existingEntry = findLibraryEntry(library.entries(), target);
+                if (existingEntry != null) {
+                    existingRaw = library.raw(existingEntry);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         String fetchedRaw;
         Cms.Config parsed;
         try {
-            fetchedRaw = fetcher.fetch(target.origin);
-            if (fetchedRaw == null || fetchedRaw.trim().isEmpty()) {
-                throw new IOException("订阅返回空内容");
-            }
-            if (Cms.utf8ByteLength(fetchedRaw) > ConfigLibrary.MAX_SUBSCRIPTION_BYTES) {
-                throw new IOException("订阅正文超过 16 MB 限制，保留上次可用配置");
-            }
-            parsed = Cms.parseConfig(fetchedRaw, target.origin);
-            boolean hasLiveBlock = fetchedRaw.contains("\"lives\"");
+            parsed = resolveRefreshedSubscriptionConfig(target.origin, existingRaw, fetcher);
+            fetchedRaw = parsed.raw;
+            boolean hasLiveBlock = fetchedRaw != null && fetchedRaw.contains("\"lives\"");
             if (parsed.sites.isEmpty() && !hasLiveBlock) {
                 throw new IOException("订阅未包含有效片源");
             }
@@ -2416,8 +2654,7 @@ final class TvMultiSourceStore {
                             continue;
                         }
                         JSONObject pObj = new JSONObject(Cms.withoutComments(pRaw));
-                        JSONArray pDepots =
-                                pObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
+                        JSONArray pDepots = pObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
                         if (pDepots == null || pDepots.length() == 0) continue;
                         boolean matchesChild = false;
                         for (int d = 0; d < pDepots.length(); d++) {
@@ -2430,8 +2667,7 @@ final class TvMultiSourceStore {
                         }
                         if (matchesChild) {
                             String parentRoot =
-                                    Cms.optSafeString(
-                                                    pObj, com.pilipala.source.Warehouse.ROOT, "")
+                                    Cms.optSafeString(pObj, com.pilipala.source.Warehouse.ROOT, "")
                                             .trim();
                             if (parentRoot.isEmpty()) parentRoot = sub.origin;
                             if (firstWarehouse.isEmpty() && !parentRoot.isEmpty()) {
@@ -2777,6 +3013,7 @@ final class TvMultiSourceStore {
      * colliding subscriptions or guessing on ambiguous legacy keys.
      */
     private volatile long siteLookupIndexRevision = -1L;
+
     private volatile Map<String, List<SiteResolution.Candidate>> siteLookupIndex;
     private static final java.util.concurrent.ExecutorService SITE_INDEX_POOL =
             java.util.concurrent.Executors.newSingleThreadExecutor(
@@ -2844,9 +3081,7 @@ final class TvMultiSourceStore {
                                         s.name,
                                         rec.disabledSiteKeys.contains(normalizedRaw));
                         String[] indexKeys = {
-                            normalizedRaw,
-                            s.key,
-                            normalizeCrossDeviceRawKey(s.key)
+                            normalizedRaw, s.key, normalizeCrossDeviceRawKey(s.key)
                         };
                         for (String ik : indexKeys) {
                             if (ik == null || ik.isEmpty()) continue;
@@ -2982,14 +3217,17 @@ final class TvMultiSourceStore {
             return new SiteResolution(
                     SiteResolution.STATUS_AMBIGUOUS, null, null, lookupRawKey, "", "", matches);
         }
-        // Fallback when library is absent or not yet indexed: check unique raw-key match in activeConfig.
+        // Fallback when library is absent or not yet indexed: check unique raw-key match in
+        // activeConfig.
         if (activeConfig != null) {
             List<Cms.Site> activeMatches = new ArrayList<>();
             for (Cms.Site s : activeConfig.sites) {
                 if (s == null || s.key == null) continue;
                 String sRaw = normalizeCrossDeviceRawKey(s.key);
                 if (lookupRawKey.equals(sRaw)
-                        || (s.originalKey != null && lookupRawKey.equals(normalizeCrossDeviceRawKey(s.originalKey)))) {
+                        || (s.originalKey != null
+                                && lookupRawKey.equals(
+                                        normalizeCrossDeviceRawKey(s.originalKey)))) {
                     activeMatches.add(s);
                 }
             }
@@ -3007,12 +3245,18 @@ final class TvMultiSourceStore {
                         null);
             }
         }
-        return new SiteResolution(SiteResolution.STATUS_MISSING, null, null, lookupRawKey, "", "", null);
+        return new SiteResolution(
+                SiteResolution.STATUS_MISSING, null, null, lookupRawKey, "", "", null);
     }
 
     /** Returns true if the given stable site key belongs to a currently enabled subscription & site. */
     boolean isSiteCurrentlyEnabled(String stableKey) {
         if (stableKey == null || stableKey.trim().isEmpty()) return false;
+        if (PanSearchHub.isManagedSiteKey(stableKey)
+                || stableKey.startsWith("fnos_")
+                || stableKey.startsWith("emby_")) {
+            return true;
+        }
         State st = readState();
         if (!st.initialized) return true;
         if (st.enabledCount() == 0) return false;
@@ -3206,6 +3450,71 @@ final class TvMultiSourceStore {
         return out;
     }
 
+    /**
+     * Non-blocking fast path for UI-thread callers (such as Detail entry) that resolves the active
+     * warehouse label purely from in-memory cached state and {@code activeConfig.depots} without
+     * touching {@link ConfigLibrary#LOCK}, flash disk I/O, SHA-256, or multi-MB JSON parsing.
+     */
+    String resolveActiveWarehouseLabelFast(Cms.Config activeConfig) {
+        State st = null;
+        synchronized (LOCK) {
+            if (cachedState != null) {
+                st = cachedState.copy();
+            }
+        }
+        if (st != null && st.initialized && !st.subscriptions.isEmpty()) {
+            SubscriptionRecord active = st.findById(st.currentSubscriptionId);
+            if (active == null || !active.enabled) {
+                for (SubscriptionRecord r : st.subscriptions) {
+                    if (r.enabled) {
+                        active = r;
+                        break;
+                    }
+                }
+            }
+            if (active != null) {
+                if (activeConfig != null
+                        && activeConfig.depots != null
+                        && activeConfig.origin != null) {
+                    String curOrigin = activeConfig.origin.trim();
+                    for (int i = 0; i < activeConfig.depots.length(); i++) {
+                        JSONObject dep = activeConfig.depots.optJSONObject(i);
+                        if (dep == null) continue;
+                        if (curOrigin.equals(dep.optString("url", "").trim())) {
+                            String dName = dep.optString("name", "").trim();
+                            if (!dName.isEmpty()) {
+                                return active.name.isEmpty() || active.name.equals(dName)
+                                        ? dName
+                                        : (active.name + " · " + dName);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (active.name != null && !active.name.trim().isEmpty()) {
+                    return active.name.trim();
+                }
+            }
+        }
+        if (activeConfig != null) {
+            if (activeConfig.depots != null && activeConfig.origin != null) {
+                String curOrigin = activeConfig.origin.trim();
+                for (int i = 0; i < activeConfig.depots.length(); i++) {
+                    JSONObject dep = activeConfig.depots.optJSONObject(i);
+                    if (dep != null && curOrigin.equals(dep.optString("url", "").trim())) {
+                        String dName = dep.optString("name", "").trim();
+                        if (!dName.isEmpty()) return dName;
+                    }
+                }
+            }
+            String derived =
+                    SubscriptionManager.deriveGroupName(
+                            "", activeConfig.origin, activeConfig, 1, null);
+            if (derived != null && !derived.trim().isEmpty()) return derived.trim();
+        }
+        return "默认片库";
+    }
+
     String resolveActiveWarehouseLabel(ConfigLibrary library, Cms.Config activeConfig) {
         State st = readState();
         if (st.initialized && !st.subscriptions.isEmpty()) {
@@ -3219,6 +3528,26 @@ final class TvMultiSourceStore {
                 }
             }
             if (active != null) {
+                if (activeConfig != null
+                        && activeConfig.depots != null
+                        && activeConfig.origin != null) {
+                    String curOrigin = activeConfig.origin.trim();
+                    if (!curOrigin.isEmpty()) {
+                        for (int i = 0; i < activeConfig.depots.length(); i++) {
+                            JSONObject dep = activeConfig.depots.optJSONObject(i);
+                            if (dep == null) continue;
+                            if (curOrigin.equals(dep.optString("url", "").trim())) {
+                                String dName = dep.optString("name", "").trim();
+                                if (!dName.isEmpty()) {
+                                    return active.name.isEmpty() || active.name.equals(dName)
+                                            ? dName
+                                            : (active.name + " · " + dName);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
                 if (library != null) {
                     try {
                         ConfigLibrary.Entry entry = findLibraryEntry(library.entries(), active);

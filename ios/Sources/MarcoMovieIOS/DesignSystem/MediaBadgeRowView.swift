@@ -152,7 +152,8 @@ public final class MediaBadgeRowView: UIView {
         video: CmsVideo,
         line: CmsLine? = nil,
         maxBadges: Int = 6,
-        compact: Bool = false
+        compact: Bool = false,
+        ratingOptions: HeroMetadataDisplayOptions = HeroMetadataDisplayOptions()
     ) {
         let extracted = MediaBadges.videoBadges(for: video, line: line, maxBadges: max(maxBadges, 0))
         let combinedMeta = "\(video.remarks) \(video.description)"
@@ -160,7 +161,16 @@ public final class MediaBadgeRowView: UIView {
         let tmdb = video.tmdbScore ?? MediaBadges.extractTmdbScore(from: combinedMeta)
         let rt = video.rtScore ?? MediaBadges.extractRtScore(from: combinedMeta)
 
-        var merged = buildScoreBadges(doubanScore: douban, tmdbScore: tmdb, rtScore: rt)
+        var merged = buildScoreBadges(
+            doubanScore: ratingOptions.showDoubanRating ? douban : nil,
+            tmdbScore: ratingOptions.showTmdbRating ? tmdb : nil,
+            rtScore: ratingOptions.showRottenTomatoesRating ? rt : nil,
+            rtAudienceScore: ratingOptions.showRtAudienceRating ? video.rtAudienceScore : nil,
+            imdbScore: ratingOptions.showImdbRating ? video.imdbScore : nil,
+            metacriticScore: ratingOptions.showMetacriticRating ? video.metacriticScore : nil,
+            traktScore: ratingOptions.showTraktRating ? video.traktScore : nil,
+            letterboxdScore: ratingOptions.showLetterboxdRating ? video.letterboxdScore : nil
+        )
         var seenIds = Set(merged.map(\.id))
 
         let remainingSlots = maxBadges > 0 ? max(0, maxBadges - merged.count) : Int.max
@@ -205,7 +215,16 @@ public final class MediaBadgeRowView: UIView {
         rebuildPills()
     }
 
-    private func buildScoreBadges(doubanScore: Double?, tmdbScore: Double?, rtScore: Int?) -> [MediaBadge] {
+    private func buildScoreBadges(
+        doubanScore: Double?,
+        tmdbScore: Double?,
+        rtScore: Int?,
+        rtAudienceScore: Int? = nil,
+        imdbScore: Double? = nil,
+        metacriticScore: Int? = nil,
+        traktScore: Double? = nil,
+        letterboxdScore: Double? = nil
+    ) -> [MediaBadge] {
         var out: [MediaBadge] = []
         if let score = doubanScore, score >= 2.0 && score <= 10.0 {
             out.append(
@@ -237,6 +256,61 @@ public final class MediaBadgeRowView: UIView {
                     label: "烂番茄 \(rt)%",
                     priority: 3,
                     style: .scoreRottenTomatoes
+                )
+            )
+        }
+        if let aud = rtAudienceScore, aud >= 1 && aud <= 100 {
+            out.append(
+                MediaBadge(
+                    id: "score_rt_aud",
+                    group: "score",
+                    label: "爆米花 \(aud)%",
+                    priority: 4,
+                    style: .scoreRottenTomatoes
+                )
+            )
+        }
+        if let imdb = imdbScore, imdb >= 1.0 && imdb <= 10.0 {
+            out.append(
+                MediaBadge(
+                    id: "score_imdb",
+                    group: "score",
+                    label: String(format: "IMDb %.1f", imdb),
+                    priority: 5,
+                    style: .editionGold
+                )
+            )
+        }
+        if let mc = metacriticScore, mc >= 1 && mc <= 100 {
+            out.append(
+                MediaBadge(
+                    id: "score_metacritic",
+                    group: "score",
+                    label: "MC \(mc)",
+                    priority: 6,
+                    style: .discEmerald
+                )
+            )
+        }
+        if let trakt = traktScore, trakt >= 1.0 && trakt <= 10.0 {
+            out.append(
+                MediaBadge(
+                    id: "score_trakt",
+                    group: "score",
+                    label: String(format: "Trakt %.1f", trakt),
+                    priority: 7,
+                    style: .visionPurple
+                )
+            )
+        }
+        if let lb = letterboxdScore, lb >= 0.5 && lb <= 5.0 {
+            out.append(
+                MediaBadge(
+                    id: "score_letterboxd",
+                    group: "score",
+                    label: String(format: "LB %.1f", lb),
+                    priority: 8,
+                    style: .streamTeal
                 )
             )
         }

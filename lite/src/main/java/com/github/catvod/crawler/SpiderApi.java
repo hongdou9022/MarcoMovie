@@ -61,7 +61,8 @@ public class SpiderApi {
     public void log(String message) {}
 
     public String getAddress(boolean local) {
-        return "http://127.0.0.1:" + LiteCspEngine.proxyPort() + "/";
+        String base = com.pilipala.marcomovie.lite.LiteLocalProxy.authorizedBase();
+        return base.isEmpty() ? "" : base + "/";
     }
 
     public String getPort() {

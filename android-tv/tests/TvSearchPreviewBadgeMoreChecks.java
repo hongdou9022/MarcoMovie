@@ -42,6 +42,8 @@ public final class TvSearchPreviewBadgeMoreChecks {
         checkBorderlineOverrideAndMultiRepoCookieSync(root);
         checkSideBranchMpvHistoryAndFastRetry(root);
         checkAdversarialRedTeamFixes(root);
+        checkSixItemTvUpgrades(root);
+        checkTvSoundbarAndHisenseEarcPassthrough(root);
         System.out.println("ALL PASS (" + checks + " TV checks)");
     }
 
@@ -147,6 +149,145 @@ public final class TvSearchPreviewBadgeMoreChecks {
                 TvOnlineSuggest.fetch("scj", true, cold, 8).isEmpty()
                         && TvOnlineSuggest.peekCached("scj", true).isEmpty(),
                 "TvOnlineSuggest strictly blocks network and cache in privateMode");
+
+        // Regression: gh -> 光环 & hgf -> 黑寡妇 (creator/SEO filter, media-tag catalog, detailed
+        // merge, Youku fallback, and GlobalSearchScreen suggestionSerial lifecycle)
+        String iqiyiGhJson =
+                "{\"code\":\"A00000\",\"data\":["
+                        + "{\"aid\":131468,\"name\":\"古惑仔3之只手遮天\",\"cname\":\"电影\","
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"电影\"}]}},"
+                        + "{\"aid\":0,\"name\":\"古惑仔\","
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"系列\"}]}},"
+                        + "{\"aid\":0,\"name\":\"古惑仔系列电影\","
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"系列\"}]}},"
+                        + "{\"aid\":0,\"name\":\"观鹤纪\",\"presentation_element\":{}},"
+                        + "{\"aid\":0,\"name\":\"过火\",\"presentation_element\":{}},"
+                        + "{\"aid\":0,\"name\":\"GHJOK\","
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"创作者\"}]}},"
+                        + "{\"aid\":0,\"name\":\"GHS动画\","
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"创作者\"}]}}"
+                        + "]}";
+        TvOnlineSuggest.Result ghOnline =
+                TvOnlineSuggest.parseIqiyiSuggestDetailed(iqiyiGhJson, "gh", cold, 8);
+        check(
+                !ghOnline.titles.contains("GHJOK")
+                        && !ghOnline.titles.contains("GHS动画")
+                        && !ghOnline.titles.contains("古惑仔系列电影")
+                        && ghOnline.isCatalog("古惑仔")
+                        && ghOnline.isCatalog("古惑仔3之只手遮天")
+                        && !ghOnline.isCatalog("过火"),
+                "parseIqiyiSuggestDetailed strips creator/SEO noise and distinguishes media-tagged catalog items (got "
+                        + ghOnline.titles
+                        + ")");
+
+        List<String> ghLocal = cold.suggestTitles("gh", 8, true);
+        List<String> ghMerged =
+                TvOnlineSuggest.mergeDetailedSuggestions(ghOnline, ghLocal, "gh", cold, 8);
+        check(
+                !ghMerged.isEmpty()
+                        && "光环".equals(ghMerged.get(0))
+                        && ghMerged.contains("古惑仔")
+                        && "光环"
+                                .equals(
+                                        TvOnlineSuggest.selectAutoPrediction(
+                                                ghMerged, "gh", cold, false, true)),
+                "detailed merge ranks curated exact '光环' #1 for 'gh' ahead of non-catalog '过火' and keeps '古惑仔' (got "
+                        + ghMerged
+                        + ")");
+
+        String iqiyiHgfJson =
+                "{\"code\":\"A00000\",\"data\":["
+                        + "{\"aid\":0,\"name\":\"黑寡妇\",\"is_known_query\":true,"
+                        + "\"presentation_element\":{\"tags\":[{\"name\":\"电影\"}]}},"
+                        + "{\"aid\":0,\"name\":\"汉宫飞燕电视剧\",\"presentation_element\":{}},"
+                        + "{\"aid\":0,\"name\":\"汉宫飞燕\",\"is_known_query\":true,\"presentation_element\":{}}"
+                        + "]}";
+        TvOnlineSuggest.Result hgfOnline =
+                TvOnlineSuggest.parseIqiyiSuggestDetailed(iqiyiHgfJson, "hgf", cold, 8);
+        check(
+                !hgfOnline.isEmpty()
+                        && "黑寡妇".equals(hgfOnline.titles.get(0))
+                        && hgfOnline.isCatalog("黑寡妇")
+                        && !hgfOnline.titles.contains("汉宫飞燕电视剧")
+                        && hgfOnline.titles.contains("汉宫飞燕"),
+                "parseIqiyiSuggestDetailed marks '黑寡妇' as movie catalog and strips trailing '电视剧' SEO noise (got "
+                        + hgfOnline.titles
+                        + ")");
+
+        List<String> hgfMerged =
+                TvOnlineSuggest.mergeDetailedSuggestions(
+                        hgfOnline, cold.suggestTitles("hgf", 8, true), "hgf", cold, 8);
+        check(
+                !hgfMerged.isEmpty()
+                        && "黑寡妇".equals(hgfMerged.get(0))
+                        && Collections.frequency(hgfMerged, "黑寡妇") == 1
+                        && "黑寡妇"
+                                .equals(
+                                        TvOnlineSuggest.selectAutoPrediction(
+                                                hgfMerged, "hgf", cold, false, true)),
+                "detailed merge ranks deduplicated '黑寡妇' #1 for 'hgf' (got " + hgfMerged + ")");
+
+        // Youku Soku fallback parser
+        String youkuHgfJson =
+                "{\"q\":\"hgf\",\"r\":["
+                        + "{\"kq\":3,\"w\":\"黑寡妇\",\"k\":1},"
+                        + "{\"kq\":3,\"w\":\"汉宫飞燕\",\"k\":1},"
+                        + "{\"kq\":6,\"w\":\"韩国犯罪电影全集\",\"k\":4}"
+                        + "]}";
+        TvOnlineSuggest.Result youkuHgf =
+                TvOnlineSuggest.parseYoukuSuggestDetailed(youkuHgfJson, "hgf", cold, 8);
+        check(
+                !youkuHgf.isEmpty()
+                        && "黑寡妇".equals(youkuHgf.titles.get(0))
+                        && youkuHgf.isCatalog("黑寡妇")
+                        && youkuHgf.titles.contains("汉宫飞燕")
+                        && !youkuHgf.titles.contains("韩国犯罪电影全集"),
+                "parseYoukuSuggestDetailed fallback parses catalog titles and filters SEO noise (got "
+                        + youkuHgf.titles
+                        + ")");
+
+        // GlobalSearchScreen explicit-submit online-resolve classifier & cancelWork lifecycle guard
+        check(
+                GlobalSearchScreen.isAsciiInitialsToken("gh")
+                        && GlobalSearchScreen.isAsciiInitialsToken("hgf")
+                        && GlobalSearchScreen.isAsciiInitialsToken("zl2")
+                        && !GlobalSearchScreen.isAsciiInitialsToken("g")
+                        && !GlobalSearchScreen.isAsciiInitialsToken("2026")
+                        && !GlobalSearchScreen.isAsciiInitialsToken("光环"),
+                "GlobalSearchScreen.isAsciiInitialsToken accepts 2+ char letter-leading initials and rejects 1-char/digit/CJK");
+        check(
+                GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, true, false, "hgf", "", false, false, false)
+                        && !GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, true, true, "hgf", "", false, false, false)
+                        && !GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, true, false, "hgf", "", false, true, false)
+                        && !GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, true, false, "he", "", true, false, false)
+                        && !GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, false, false, "hgf", "", false, false, false)
+                        && !GlobalSearchScreen.shouldResolveOnlineBeforeExplicitSubmit(
+                                true, true, false, "", "hgf", false, false, false),
+                "shouldResolveOnlineBeforeExplicitSubmit triggers only on TV explicit submit with unresolved public-mode initials composition");
+
+        String searchSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/GlobalSearchScreen.java");
+        int cancelWorkStart = searchSrc.indexOf("void cancelWork() {");
+        int cancelWorkEnd = searchSrc.indexOf("void clearCards() {", cancelWorkStart);
+        check(
+                cancelWorkStart > 0 && cancelWorkEnd > cancelWorkStart,
+                "located GlobalSearchScreen.cancelWork() body for lifecycle regression guard");
+        String cancelWorkBody = searchSrc.substring(cancelWorkStart, cancelWorkEnd);
+        check(
+                !cancelWorkBody.contains("suggestionSerial")
+                        && !cancelWorkBody.contains("onlineSuggestWork")
+                        && !cancelWorkBody.contains("pendingOnlineSuggest")
+                        && searchSrc.contains("cancelOnlineSuggestionWork()")
+                        && searchSrc.contains("acceptsOnlineTitleSuggestions(")
+                        && searchSrc.contains("TvOnlineSuggest.submit("),
+                "GlobalSearchScreen.cancelWork() never invalidates suggestionSerial or kills TvOnlineSuggest on scheduleSearch/auto-search");
     }
 
     private static void checkSeekPreviewFixes(Path root) throws Exception {
@@ -462,10 +603,10 @@ public final class TvSearchPreviewBadgeMoreChecks {
                         && !low1g.catpawNode.supported
                         && !low1g.nativePython.supported
                         && !low1g.episodeCards.supported
-                        && !low1g.detailArtwork.supported
+                        && low1g.detailArtwork.supported
                         && !low1g.cinemaGlass.supported
-                        && low1g.disabledFeatureCount() == 9,
-                "1GB low-RAM Android 6 TV automatically disables all 9 heavy hardware features");
+                        && low1g.disabledFeatureCount() == 8,
+                "1GB low-RAM Android 6 TV disables 8 heavy features by default while keeping detail HD artwork open");
 
         // Profile 2: 1.5GB Android 7.1 budget box (single VPU, GLES 3.0)
         TvHardwareCapability.Report mid15g =
@@ -839,15 +980,15 @@ public final class TvSearchPreviewBadgeMoreChecks {
                                 false));
         check(
                 miTv15g.hasMarginalFeatures()
-                        && miTv15g.marginalFeatureCount() == 3
+                        && miTv15g.marginalFeatureCount() == 4
                         && miTv15g.seekPreview.marginal
                         && miTv15g.hdrToneMapping.marginal
                         && miTv15g.catpawNode.marginal
-                        && !miTv15g.anime4k.marginal
+                        && miTv15g.anime4k.marginal
                         && !miTv15g.tunneledPlayback.marginal
                         && !miTv15g.hdmiPassthrough.marginal
                         && !miTv15g.cinemaGlass.marginal,
-                "1501 MiB Android 9 TV marks exactly seekPreview/hdrToneMapping/catpawNode as borderline marginal while keeping Anime4K/tunnel/HDMI/cinemaGlass hard-locked");
+                "1501 MiB Android 9 GLES 3.2 TV marks seekPreview/hdrToneMapping/catpawNode/anime4k as Advanced-Unlockable while keeping tunnel(no HW)/HDMI(no AVR)/cinemaGlass hard-locked");
 
         TvHardwareCapability.Report low1g =
                 TvHardwareCapability.evaluate(
@@ -868,16 +1009,27 @@ public final class TvSearchPreviewBadgeMoreChecks {
                                 false,
                                 false));
         check(
-                !low1g.hasMarginalFeatures() && low1g.marginalFeatureCount() == 0,
-                "1 GB low-RAM box never exposes borderline override");
+                low1g.hasMarginalFeatures()
+                        && low1g.marginalFeatureCount() == 3
+                        && low1g.seekPreview.marginal
+                        && low1g.nativePython.marginal
+                        && low1g.episodeCards.marginal
+                        && low1g.detailArtwork.supported
+                        && !low1g.catpawNode.marginal
+                        && !low1g.hdrToneMapping.marginal
+                        && !low1g.anime4k.marginal
+                        && !low1g.tunneledPlayback.marginal
+                        && !low1g.hdmiPassthrough.marginal,
+                "1 GB Android 6 GLES2 TV exposes Advanced Unlock only for non-hardware-bound gates (seekPreview/Python/episodeCards) while keeping detailArtwork open and API/GPU/HW gates hard-locked");
 
         String riskMsg = miTv15g.buildBorderlineRiskMessage();
         check(
-                riskMsg.contains("快进画面预览")
-                        && riskMsg.contains("HDR 自动峰值色调映射")
+                riskMsg.contains("进阶解锁")
+                        && riskMsg.contains("快进预览")
+                        && riskMsg.contains("HDR 色调映射")
                         && riskMsg.contains("CatPaw Node")
-                        && riskMsg.contains("Anime4K"),
-                "Borderline risk dialog message explains concrete anomalies for all 3 marginal switches and notes hard-locked items");
+                        && riskMsg.contains("Anime4K 超分"),
+                "Advanced Unlock dialog message explains concrete anomalies for all unlockable switches");
 
         final java.util.Map<String, Boolean> prefMap = new java.util.HashMap<>();
         prefMap.put(TvHardwareCapability.PREF_BORDERLINE_OVERRIDE, false);
@@ -917,10 +1069,10 @@ public final class TvSearchPreviewBadgeMoreChecks {
                 TvHardwareCapability.isGateUnlocked(miTv15g.seekPreview, fakePrefs)
                         && TvHardwareCapability.isGateUnlocked(miTv15g.hdrToneMapping, fakePrefs)
                         && TvHardwareCapability.isGateUnlocked(miTv15g.catpawNode, fakePrefs)
-                        && !TvHardwareCapability.isGateUnlocked(miTv15g.anime4k, fakePrefs)
+                        && TvHardwareCapability.isGateUnlocked(miTv15g.anime4k, fakePrefs)
                         && !TvHardwareCapability.isGateUnlocked(miTv15g.tunneledPlayback, fakePrefs)
                         && !TvHardwareCapability.isGateUnlocked(miTv15g.hdmiPassthrough, fakePrefs),
-                "Enabling PREF_BORDERLINE_OVERRIDE unlocks only the 3 marginal gates while keeping hard-locked hardware gates locked");
+                "Enabling PREF_BORDERLINE_OVERRIDE unlocks all 4 Advanced-Unlockable gates on GLES3.2 1.5GB TV while keeping hard-locked hardware gates locked");
         marginalPref.onSharedPreferenceChanged(
                 fakePrefs, TvHardwareCapability.PREF_BORDERLINE_OVERRIDE);
         marginalPref.close();
@@ -1859,6 +2011,443 @@ public final class TvSearchPreviewBadgeMoreChecks {
                         && mainSrc.contains("NetdiskQrBubble.dismissActive(false)")
                         && mainSrc.contains("TvMediaBadgePacks.clearCache()"),
                 "SubtitleOverlayView guards shadow radius, PrivacySpace clears suggest cache, and MainActivity cleans up QR bubble & badge cache");
+    }
+
+    private static void checkSixItemTvUpgrades(Path root) throws Exception {
+        // Item 1: Android 6 Canvas vector icon replacement
+        check(
+                "开始播放".equals(TvUiIcon.stripSymbolGlyphs("► 开始播放"))
+                        && "切源 / 线路".equals(TvUiIcon.stripSymbolGlyphs("⇄ 切源 / 线路 ▾"))
+                        && "视图：紧凑格".equals(TvUiIcon.stripSymbolGlyphs("⊞ 视图：紧凑格"))
+                        && "全源搜索".equals(TvUiIcon.stripSymbolGlyphs("🔍 全源搜索"))
+                        && "选季".equals(TvUiIcon.stripSymbolGlyphs("☰ 选季 ▾")),
+                "TvUiIcon.stripSymbolGlyphs cleanly removes tofu-prone Unicode symbols while preserving readable labels");
+
+        Cms.Site testSite = new Cms.Site();
+        testSite.key = "k1";
+        testSite.name = "夸克4K";
+        Cms.Video testVid = new Cms.Video();
+        testVid.id = "v1";
+        testVid.title = "光环";
+        Cms.Line testLine = new Cms.Line();
+        testLine.name = "原画";
+        testVid.lines.add(testLine);
+        String heroLbl = TvDetailSourceDrawer.formatHeroTriggerLabel(testSite, testVid, 0, 3);
+        check(
+                !heroLbl.startsWith("⇄") && !heroLbl.endsWith("▾") && heroLbl.contains("3源"),
+                "TvDetailSourceDrawer.formatHeroTriggerLabel omits Unicode arrows/chevrons (uses TvUiIcon)");
+
+        // Item 2 & 3: Prefs.KEYS invariant & hardware-capable tunneled playback under Advanced
+        // Unlock
+        check(Prefs.KEYS.length == 46, "Prefs.KEYS length stays strictly at 46");
+        TvHardwareCapability.Report low15gWithTunnel =
+                TvHardwareCapability.evaluate(
+                        new TvHardwareCapability.Snapshot(
+                                28,
+                                1500L * 1024L * 1024L,
+                                192,
+                                256L * 1024L * 1024L,
+                                false,
+                                4,
+                                3,
+                                1,
+                                true,
+                                1,
+                                true,
+                                false,
+                                "",
+                                true,
+                                false));
+        check(
+                low15gWithTunnel.tunneledPlayback.marginal
+                        && low15gWithTunnel.detailArtwork.supported,
+                "1.5GB TV with genuine HW tunneled codec exposes tunneledPlayback in Advanced Unlock and keeps detailArtwork open");
+
+        // Item 4: Standalone Netdisk Center, File Browser Client & Source Netdisk Enablement Compat
+        check(
+                TvNetdiskDriveClient.supportsDirectBrowse("quark")
+                        && TvNetdiskDriveClient.supportsDirectBrowse("uc")
+                        && TvNetdiskDriveClient.supportsDirectBrowse("ali")
+                        && TvNetdiskDriveClient.supportsDirectBrowse("baidu")
+                        && TvNetdiskDriveClient.supportsDirectBrowse("115")
+                        && !TvNetdiskDriveClient.supportsDirectBrowse("pikpak")
+                        && "0".equals(TvNetdiskDriveClient.defaultRootFolderId("quark"))
+                        && "/".equals(TvNetdiskDriveClient.defaultRootFolderId("baidu"))
+                        && "root".equals(TvNetdiskDriveClient.defaultRootFolderId("ali")),
+                "TvNetdiskDriveClient supports direct browse for quark/uc/ali/baidu/115 with proper root IDs");
+
+        TvNetdiskDriveClient.FolderPage qPage =
+                TvNetdiskDriveClient.parseQuarkListJson(
+                        "{\"status\":200,\"code\":0,\"data\":{\"list\":["
+                                + "{\"fid\":\"f10\",\"file_name\":\"光环.S01E10.mkv\",\"dir\":false,\"size\":2147483648},"
+                                + "{\"fid\":\"d1\",\"file_name\":\"剧集目录\",\"dir\":true,\"size\":0},"
+                                + "{\"fid\":\"f2\",\"file_name\":\"光环.S01E02.mkv\",\"dir\":false,\"size\":1073741824},"
+                                + "{\"fid\":\"s2\",\"file_name\":\"光环.S01E02.chs.srt\",\"dir\":false,\"size\":42000}"
+                                + "]},\"metadata\":{\"_total\":4}}",
+                        1);
+        check(
+                qPage.items.size() == 4
+                        && qPage.items.get(0).isDir
+                        && "光环.S01E02.mkv".equals(qPage.items.get(1).name)
+                        && "光环.S01E10.mkv".equals(qPage.items.get(2).name)
+                        && "光环.S01E02.chs.srt".equals(qPage.items.get(3).name),
+                "TvNetdiskDriveClient.parseQuarkListJson sorts folders first, then videos naturally (E02 before E10), then subtitles");
+
+        List<TvNetdiskDriveClient.DriveItem> matchedSubs =
+                TvNetdiskDriveClient.matchSiblingSubtitles(qPage.items.get(1), qPage.items);
+        check(
+                matchedSubs.size() == 1 && "s2".equals(matchedSubs.get(0).id),
+                "TvNetdiskDriveClient matches sibling subtitle by stem/episode number");
+
+        TvNetdiskDriveClient.FolderPlaybackBundle bundle =
+                TvNetdiskDriveClient.buildFolderEpisodeVideo(
+                        "quark", "夸克网盘", "光环第一季", qPage.items, qPage.items.get(2));
+        check(
+                bundle.site != null
+                        && "tvnetdisk://quark".equals(bundle.site.api)
+                        && bundle.line != null
+                        && bundle.line.episodes.size() == 2
+                        && bundle.episodeIndex == 1,
+                "TvNetdiskDriveClient builds whole-folder playlist on virtual tvnetdisk:// site targeting clicked episode");
+
+        List<TvNetdiskDriveClient.DriveItem> decodedSubs = new java.util.ArrayList<>();
+        TvNetdiskDriveClient.DriveItem decodedEp =
+                TvNetdiskDriveClient.decodeEpisodePayload(
+                        bundle.line.episodes.get(0).url, decodedSubs);
+        check(
+                decodedEp != null
+                        && "f2".equals(decodedEp.id)
+                        && "quark".equals(decodedEp.driveKey)
+                        && decodedSubs.size() == 1
+                        && "s2".equals(decodedSubs.get(0).id),
+                "TvNetdiskDriveClient episode payload roundtrips file metadata and sibling subtitles");
+
+        TvNetdiskDriveClient.FolderPage aliPage =
+                TvNetdiskDriveClient.parseAliListJson(
+                        "{\"items\":[{\"file_id\":\"a1\",\"name\":\"电影\",\"type\":\"folder\"},{\"file_id\":\"a2\",\"name\":\"Demo.4K.mp4\",\"type\":\"file\",\"size\":5000000}],\"next_marker\":\"m2\"}",
+                        "drv_res");
+        TvNetdiskDriveClient.FolderPage baiduPage =
+                TvNetdiskDriveClient.parseBaiduListJson(
+                        "{\"errno\":0,\"list\":[{\"fs_id\":101,\"server_filename\":\"剧集\",\"path\":\"/剧集\",\"isdir\":1},{\"fs_id\":102,\"server_filename\":\"ep1.mp4\",\"path\":\"/ep1.mp4\",\"isdir\":0,\"size\":999}]}",
+                        1);
+        TvNetdiskDriveClient.FolderPage p115Page =
+                TvNetdiskDriveClient.parse115ListJson(
+                        "{\"state\":true,\"count\":2,\"data\":[{\"cid\":\"c1\",\"n\":\"4K目录\"},{\"fid\":\"f1\",\"pc\":\"pc_abc\",\"n\":\"movie.mkv\",\"s\":8888}]}",
+                        1);
+        check(
+                aliPage.items.size() == 2
+                        && aliPage.hasMore
+                        && "m2".equals(aliPage.nextCursor)
+                        && baiduPage.items.size() == 2
+                        && p115Page.items.size() == 2
+                        && "pc_abc".equals(p115Page.items.get(1).pickCode),
+                "TvNetdiskDriveClient parses Aliyun, Baidu, and 115 folder listings accurately");
+
+        Cms.Video enableCard1 = new Cms.Video();
+        enableCard1.title = "启用网盘";
+        enableCard1.action = "pankaiguan";
+        Cms.Video enableCard2 = new Cms.Video();
+        enableCard2.title = "夸克网盘启用开关";
+        enableCard2.action = "quark_switch";
+        check(
+                AccountPanel.isSourceNetdiskEnableCard(enableCard1)
+                        && !AccountPanel.isRedundantEmbeddedNetdiskCard(enableCard1)
+                        && AccountPanel.isSourceNetdiskEnableCard(enableCard2)
+                        && !AccountPanel.isRedundantEmbeddedNetdiskCard(enableCard2)
+                        && TvNetdiskCenterScreen.findSourceNetdiskEnableCard(
+                                        Arrays.asList(testVid, enableCard1))
+                                == enableCard1,
+                "Source netdisk enablement cards (启用网盘 / pankaiguan / per-drive enable switches) are never filtered out and are directly invokable");
+
+        String accSrc =
+                readSrc(root, "android-tv/src/main/java/com/pilipala/marcomovie/AccountPanel.java");
+        String scSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/SourceController.java");
+        String mainSrc2 =
+                readSrc(root, "android-tv/src/main/java/com/pilipala/marcomovie/MainActivity.java");
+        String centerSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/TvNetdiskCenterScreen.java");
+        String browserSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/TvNetdiskFileBrowserScreen.java");
+        check(
+                accSrc.contains("TvNetdiskCenterScreen.open(a)")
+                        && scSrc.contains("TvNetdiskDriveClient.ENGINE_PREFIX")
+                        && mainSrc2.contains("TvNetdiskFileBrowserScreen.handleBackPressed(this)")
+                        && centerSrc.contains("account-open-file-browser")
+                        && centerSrc.contains("\"enableNetdiskToggle\"")
+                        && browserSrc.contains("TvNetdiskDriveClient.listFolder"),
+                "Standalone TV Netdisk Center, File Browser subpage, and tvnetdisk:// engine are wired across AccountPanel/SourceController/MainActivity");
+
+        // Item 5: Detail Episode View global persistence & single bottom source switcher
+        check(
+                TvV17DetailScreen.normalizeEpisodeViewMode(0) == 0
+                        && TvV17DetailScreen.normalizeEpisodeViewMode(1) == 1
+                        && TvV17DetailScreen.normalizeEpisodeViewMode(99) == -1
+                        && !TvV17DetailScreen.resolveUseCompactEpisodeGrid(true, 0, true)
+                        && TvV17DetailScreen.resolveUseCompactEpisodeGrid(true, 1, false)
+                        && TvV17DetailScreen.resolveUseCompactEpisodeGrid(false, 0, false)
+                        && !TvV17DetailScreen.resolveUseCompactEpisodeGrid(true, -1, false)
+                        && TvV17DetailScreen.resolveUseCompactEpisodeGrid(true, -1, true),
+                "TvV17DetailScreen resolves global persisted episode view modes (0=cards, 1=compact, -1=auto)");
+        String epDrawerLbl =
+                TvV17DetailScreen.formatEpisodesSourceDrawerLabel(testSite, testVid, 0, 3);
+        String detSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/TvV17DetailScreen.java");
+        check(
+                epDrawerLbl.contains("切源")
+                        && epDrawerLbl.contains("3源")
+                        && detSrc.contains("Prefs.TV_DETAIL_EPISODE_VIEW")
+                        && detSrc.contains("sourceDrawerBtn.setVisibility(View.GONE)")
+                        && detSrc.contains("TvUiIcon.attach("),
+                "Detail screen persists episode view globally, hides duplicate top source button, and formats bottom source switcher with TvUiIcon");
+
+        // Item 6: Home card title font size & weight settings
+        check(
+                TvV17PosterCard.clampHomeTitleSizeSp(8) == 11
+                        && TvV17PosterCard.clampHomeTitleSizeSp(13) == 13
+                        && TvV17PosterCard.clampHomeTitleSizeSp(24) == 17
+                        && TvV17PosterCard.clampHomeTitleWeight(-1) == 0
+                        && TvV17PosterCard.clampHomeTitleWeight(1) == 1
+                        && TvV17PosterCard.clampHomeTitleWeight(5) == 2
+                        && TvV17PosterCard.computeHomeCardTitleHeightDp(11) >= 26
+                        && TvV17PosterCard.computeHomeCardTitleHeightDp(17)
+                                > TvV17PosterCard.computeHomeCardTitleHeightDp(13)
+                        && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
+                                TvSettingsRegistry.categoryIdForRowTag(
+                                        "setting-" + Prefs.TV_HOME_CARD_TITLE_SIZE_SP))
+                        && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
+                                TvSettingsRegistry.categoryIdForRowTag(
+                                        "setting-" + Prefs.TV_HOME_CARD_TITLE_WEIGHT)),
+                "Home card title size/weight helpers clamp safely, scale row height, and register in TvSettingsRegistry");
+        String homeSrc =
+                readSrc(root, "android-tv/src/main/java/com/pilipala/marcomovie/HomeScreen.java");
+        check(
+                homeSrc.contains("Prefs.TV_HOME_CARD_TITLE_SIZE_SP")
+                        && homeSrc.contains("Prefs.TV_HOME_CARD_TITLE_WEIGHT")
+                        && homeSrc.contains("TvV17PosterCard.applyHomeCardTitleStyle("),
+                "HomeScreen applies configured title font size/weight across cards and invalidates retained cache");
+    }
+
+    private static void checkTvSoundbarAndHisenseEarcPassthrough(Path root) throws Exception {
+        // 1. Exact real-device Hisense VIDAA eARC case:
+        //    AudioManager.getDevices(OUTPUTS) returns only type=2 (TYPE_BUILTIN_SPEAKER)
+        //    name="VIDAA_TV" enc=[32(AV3A), 2(PCM), 18(EAC3_JOC), 5(AC3), 6(EAC3)]
+        TvHardwareCapability.OutputDeviceSnapshot hisenseVidaaSpeaker =
+                new TvHardwareCapability.OutputDeviceSnapshot(
+                        TvHardwareCapability.DEVICE_TYPE_BUILTIN_SPEAKER,
+                        "VIDAA_TV",
+                        new int[] {32, 2, 18, 5, 6});
+
+        // 1a. Works even when SELinux blocks untrusted_app from reading persist.tv.* properties
+        TvHardwareCapability.PassthroughProbe vidaaNoProps =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(hisenseVidaaSpeaker),
+                        null,
+                        null,
+                        null,
+                        "",
+                        false,
+                        false);
+        check(
+                vidaaNoProps.supported()
+                        && vidaaNoProps.viaTvSpeakerHal
+                        && !vidaaNoProps.viaOemArcProp
+                        && "AC3/E-AC3".equals(vidaaNoProps.summary)
+                        && "ac3,eac3".equals(vidaaNoProps.mpvSpdifFormats)
+                        && vidaaNoProps.verifiedAudioApiEncodings.length == 3,
+                "Hisense VIDAA speaker HAL (type=2 enc=[32,2,18,5,6]) unlocks AC3/E-AC3 passthrough even without persist.* properties");
+
+        // 1b. With Hisense persist.tv.sound_output="HDMI eARC" & persist.sys.arc_connect="earc_on"
+        String hisenseRoute =
+                TvHardwareCapability.parseOemExternalAudioRoute("HDMI eARC", "earc_on");
+        check("HDMI eARC".equals(hisenseRoute), "parseOemExternalAudioRoute detects HDMI eARC");
+        TvHardwareCapability.PassthroughProbe vidaaWithProps =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(hisenseVidaaSpeaker),
+                        null,
+                        null,
+                        null,
+                        hisenseRoute,
+                        false,
+                        false);
+        check(
+                vidaaWithProps.supported()
+                        && vidaaWithProps.viaOemArcProp
+                        && "HDMI eARC · AC3/E-AC3".equals(vidaaWithProps.summary)
+                        && "ac3,eac3".equals(vidaaWithProps.mpvSpdifFormats)
+                        && vidaaWithProps.verifiedAudioApiEncodings.length == 3,
+                "Hisense VIDAA with eARC system properties reports HDMI eARC · AC3/E-AC3 and ac3,eac3");
+
+        // 2. Stereo-only built-in TV speaker (enc=[2] or empty) MUST stay locked (zero false
+        // positives)
+        TvHardwareCapability.OutputDeviceSnapshot stereoSpeaker =
+                new TvHardwareCapability.OutputDeviceSnapshot(
+                        TvHardwareCapability.DEVICE_TYPE_BUILTIN_SPEAKER,
+                        "TV_SPEAKER",
+                        new int[] {2});
+        TvHardwareCapability.PassthroughProbe stereoOnly =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(stereoSpeaker),
+                        new int[] {2},
+                        null,
+                        null,
+                        TvHardwareCapability.parseOemExternalAudioRoute("TV Speaker", "off"),
+                        false,
+                        false);
+        check(
+                !stereoOnly.supported()
+                        && stereoOnly.summary.isEmpty()
+                        && stereoOnly.mpvSpdifFormats.isEmpty()
+                        && stereoOnly.verifiedAudioApiEncodings.length == 0,
+                "Stereo-only TV speaker stays locked as 未接功放 with zero false positives");
+
+        // 3. Optical / coaxial S/PDIF (TYPE_LINE_DIGITAL=6) with explicit encodings & IEC61937-only
+        TvHardwareCapability.OutputDeviceSnapshot opticalSpdif =
+                new TvHardwareCapability.OutputDeviceSnapshot(
+                        TvHardwareCapability.DEVICE_TYPE_LINE_DIGITAL,
+                        "OPTICAL",
+                        new int[] {2, 5, 7});
+        TvHardwareCapability.PassthroughProbe opticalProbe =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(opticalSpdif),
+                        null,
+                        null,
+                        null,
+                        "",
+                        false,
+                        false);
+        check(
+                opticalProbe.supported()
+                        && "光纤 · AC3/DTS".equals(opticalProbe.summary)
+                        && "ac3,dts".equals(opticalProbe.mpvSpdifFormats),
+                "Optical/coaxial TYPE_LINE_DIGITAL sink unlocks AC3/DTS passthrough");
+
+        TvHardwareCapability.OutputDeviceSnapshot opticalIecOnly =
+                new TvHardwareCapability.OutputDeviceSnapshot(
+                        TvHardwareCapability.DEVICE_TYPE_LINE_DIGITAL,
+                        "OPTICAL_IEC",
+                        new int[] {13});
+        TvHardwareCapability.PassthroughProbe opticalIecProbe =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(opticalIecOnly),
+                        null,
+                        null,
+                        null,
+                        "",
+                        false,
+                        false);
+        check(
+                opticalIecProbe.supported() && "ac3,dts".equals(opticalIecProbe.mpvSpdifFormats),
+                "Optical TYPE_LINE_DIGITAL with IEC61937-only falls back to AC3/DTS");
+
+        // 4. Direct playback probe (API 29-36) & legacy ACTION_HDMI_AUDIO_PLUG sticky broadcast
+        TvHardwareCapability.PassthroughProbe directOnly =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(stereoSpeaker),
+                        new int[] {5, 6, 7, 29, 14},
+                        null,
+                        null,
+                        "",
+                        false,
+                        false);
+        check(
+                directOnly.supported()
+                        && "AC3/E-AC3/DTS/DTS-HD/TrueHD".equals(directOnly.summary)
+                        && "ac3,eac3,dts,dts-hd,truehd".equals(directOnly.mpvSpdifFormats),
+                "Direct playback platform probe unlocks full canonical passthrough formats including DTS-HD MA (29)");
+
+        TvHardwareCapability.PassthroughProbe legacyPlug =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(stereoSpeaker),
+                        null,
+                        new int[] {2, 5, 6, 7},
+                        null,
+                        "",
+                        false,
+                        false);
+        check(
+                legacyPlug.supported()
+                        && "AC3/E-AC3/DTS".equals(legacyPlug.summary)
+                        && "ac3,eac3,dts".equals(legacyPlug.mpvSpdifFormats),
+                "Legacy ACTION_HDMI_AUDIO_PLUG sticky broadcast unlocks passthrough on older boxes");
+
+        // 5. OEM ARC/eARC property fallback when Audio HAL exposes zero compressed encodings:
+        //    unlocks gate & supplies MPV conservative codecs, while keeping
+        // verifiedAudioApiEncodings empty
+        //    so ExoPlayer never crashes with AudioTrack InitializationException.
+        TvHardwareCapability.PassthroughProbe oemPropOnly =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(stereoSpeaker),
+                        null,
+                        null,
+                        null,
+                        TvHardwareCapability.parseOemExternalAudioRoute("HDMI eARC", "earc_on"),
+                        false,
+                        false);
+        check(
+                oemPropOnly.supported()
+                        && oemPropOnly.viaOemArcProp
+                        && "HDMI eARC · AC3/E-AC3".equals(oemPropOnly.summary)
+                        && "ac3,eac3".equals(oemPropOnly.mpvSpdifFormats)
+                        && oemPropOnly.verifiedAudioApiEncodings.length == 0,
+                "OEM eARC prop fallback unlocks switch & MPV ac3,eac3 without injecting unverified ExoPlayer encodings");
+
+        // 6. Active Bluetooth-only route suppresses TV-speaker HAL passthrough during active
+        // playback
+        TvHardwareCapability.PassthroughProbe btActivePlayback =
+                TvHardwareCapability.evaluatePassthrough(
+                        Collections.singletonList(hisenseVidaaSpeaker),
+                        null,
+                        null,
+                        null,
+                        "",
+                        true,
+                        true);
+        check(
+                !btActivePlayback.supported() && btActivePlayback.mpvSpdifFormats.isEmpty(),
+                "Active Bluetooth-only playback route suppresses TV-speaker HAL bitstream passthrough");
+
+        // 7. Settings.Global manual surround format parser
+        int[] parsedManual =
+                TvHardwareCapability.parseEncodedSurroundFormats("5, 6, 18, 2, bad, 14");
+        check(
+                parsedManual.length == 4
+                        && parsedManual[0] == 5
+                        && parsedManual[1] == 6
+                        && parsedManual[2] == 18
+                        && parsedManual[3] == 14,
+                "parseEncodedSurroundFormats parses valid bitstream encodings and ignores PCM/malformed entries");
+
+        // 8. Source contract: MpvPlayer and DecoderRenderersFactory share
+        // TvHardwareCapability.probePassthrough
+        String mpvSrc =
+                readSrc(root, "android-tv/src/main/java/com/pilipala/marcomovie/MpvPlayer.java");
+        String decSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/DecoderRenderersFactory.java");
+        String hwSrc =
+                readSrc(
+                        root,
+                        "android-tv/src/main/java/com/pilipala/marcomovie/TvHardwareCapability.java");
+        check(
+                mpvSrc.contains("TvHardwareCapability.probePassthrough(context, true)")
+                        && !mpvSrc.contains("hdmiPassthroughFormats(audio)")
+                        && decSrc.contains(
+                                "TvHardwareCapability.probePassthrough(appContext, true)")
+                        && decSrc.contains("selectMergedPassthroughEncodings(")
+                        && hwSrc.contains("PassthroughProbeApi29")
+                        && hwSrc.contains("PassthroughProbeApi31")
+                        && hwSrc.contains("PassthroughProbeApi33"),
+                "MpvPlayer & DecoderRenderersFactory share unified TvHardwareCapability.probePassthrough with API-guarded inner helpers");
     }
 
     private static void deleteTree(java.io.File f) {

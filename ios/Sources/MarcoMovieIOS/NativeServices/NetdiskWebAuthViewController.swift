@@ -105,12 +105,37 @@ public enum NetdiskDriveKind: String, CaseIterable, Sendable {
         case .pan123:
             return "https://www.123pan.com/"
         case .pikpak:
-            return "https://mypikpak.com/"
+            return "https://mypikpak.com/drive/login"
+        }
+    }
+
+    /// Official desktop portal URL used when extracting the portal's built-in QR login widget.
+    public var desktopQrPortalURLString: String {
+        switch self {
+        case .xunlei:
+            return "https://pan.xunlei.com/"
+        case .tianyi:
+            return "https://cloud.189.cn/"
+        case .yidong:
+            return "https://yun.139.com/"
+        case .pan123:
+            return "https://www.123pan.com/"
+        case .guangya:
+            return "https://pan.guangyapan.com/"
+        case .pikpak:
+            return "https://mypikpak.com/drive/login"
+        default:
+            return defaultAuthURLString
         }
     }
 
     public var prefersMobileUserAgent: Bool {
-        self == .baidu || self == .ali
+        switch self {
+        case .baidu, .ali, .xunlei, .pikpak:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Drives whose web portals persist OAuth/JWT tokens in `localStorage` or XHR/fetch responses.
@@ -186,8 +211,7 @@ private final class AuthCompletionBox {
 // MARK: - Netdisk Web Authorization Modal Controller
 
 /// Pure UIKit/WebKit modal supporting full interactive cookie/token authorization for
-/// Quark, UC, Baidu (including App jump + STOKEN follow-up), Ali (postMessage/Storage/XHR/fetch hook),
-/// and 115 (UID + CID + SEID cookies on `*.115.com`).
+/// all 11 mainstream netdisk providers with mobile scroll/viewport adaptation.
 public final class NetdiskWebAuthViewController: UIViewController,
     WKNavigationDelegate,
     WKUIDelegate,
@@ -195,10 +219,73 @@ public final class NetdiskWebAuthViewController: UIViewController,
     WKHTTPCookieStoreObserver,
     UIAdaptivePresentationControllerDelegate {
 
-    private static let mobileSafariUA =
+    internal static let mobileSafariUA =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-    private static let desktopSafariUA =
+    internal static let desktopSafariUA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+    /// Unlocks fixed-width desktop netdisk portals (`overflow: hidden`, `user-scalable=no`) so iPhone/iPad sheets
+    /// can always pan/scroll/zoom smoothly and bring wide right-aligned login cards into view.
+    internal static let responsiveScrollUnlockScript = #"""
+    (function() {
+      function unlockLayout() {
+        try {
+          var vp = document.querySelector('meta[name="viewport"]');
+          var desired = 'width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=4.0, user-scalable=yes, viewport-fit=cover';
+          if (vp) {
+            if (vp.getAttribute('content') !== desired) {
+              vp.setAttribute('content', desired);
+            }
+          } else if (document.head) {
+            vp = document.createElement('meta');
+            vp.name = 'viewport';
+            vp.content = desired;
+            document.head.appendChild(vp);
+          }
+          var styleId = '__marco_netdisk_scroll_unlock';
+          if (!document.getElementById(styleId) && (document.head || document.documentElement)) {
+            var st = document.createElement('style');
+            st.id = styleId;
+            st.textContent = [
+              'html, body, #__nuxt, #__layout, #app, #root {',
+              '  overflow-x: auto !important;',
+              '  overflow-y: auto !important;',
+              '  -webkit-overflow-scrolling: touch !important;',
+              '  touch-action: pan-x pan-y pinch-zoom !important;',
+              '}'
+            ].join('\n');
+            (document.head || document.documentElement).appendChild(st);
+          }
+          var vw = window.innerWidth || document.documentElement.clientWidth || 375;
+          if (vw < 760 && !window.__marcoLoginCentered) {
+            var selectors = [
+              '.xl-login', '.login-box', '.login-wrap', '.login-card', '.login-dialog',
+              '#j-login-box', '[class*="login-container"]', '[class*="loginBox"]',
+              '.ant-modal-content', '.el-dialog'
+            ];
+            for (var i = 0; i < selectors.length; i++) {
+              var el = document.querySelector(selectors[i]);
+              if (!el) continue;
+              var r = el.getBoundingClientRect();
+              if (r.width >= 200 && r.height >= 160 && (r.right > vw + 12 || r.left < -12)) {
+                window.__marcoLoginCentered = true;
+                try {
+                  el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+                } catch (_) {
+                  window.scrollTo(Math.max(0, r.left + window.pageXOffset - Math.max(12, (vw - r.width) / 2)), Math.max(0, r.top + window.pageYOffset - 24));
+                }
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      unlockLayout();
+      setTimeout(unlockLayout, 350);
+      setTimeout(unlockLayout, 1100);
+      window.addEventListener('resize', unlockLayout, { passive: true });
+    })();
+    """#
 
     private static let baiduAppJumpScript = #"""
     (function() {
@@ -494,6 +581,7 @@ public final class NetdiskWebAuthViewController: UIViewController,
     private let progressView = UIProgressView(progressViewStyle: .bar)
     private var progressObservation: NSKeyValueObservation?
     private var notificationObservers: [NSObjectProtocol] = []
+    internal var forceDesktopUserAgentForQrExtraction = false
 
     public init(
         drive: NetdiskDriveKind,
@@ -592,6 +680,9 @@ public final class NetdiskWebAuthViewController: UIViewController,
 
         let contentController = WKUserContentController()
         contentController.add(WeakAuthScriptMessageHandler(self), name: "marcoAuth")
+        contentController.addUserScript(
+            WKUserScript(source: Self.responsiveScrollUnlockScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        )
         if drive == .ali {
             contentController.addUserScript(
                 WKUserScript(source: Self.aliHookScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
@@ -634,7 +725,11 @@ public final class NetdiskWebAuthViewController: UIViewController,
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.allowsBackForwardNavigationGestures = true
-        wv.customUserAgent = drive.prefersMobileUserAgent ? Self.mobileSafariUA : Self.desktopSafariUA
+        wv.scrollView.isScrollEnabled = true
+        wv.scrollView.bounces = true
+        wv.scrollView.alwaysBounceVertical = true
+        let useMobileUA = drive.prefersMobileUserAgent && !forceDesktopUserAgentForQrExtraction
+        wv.customUserAgent = useMobileUA ? Self.mobileSafariUA : Self.desktopSafariUA
         self.webView = wv
 
         progressObservation = wv.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
@@ -691,6 +786,26 @@ public final class NetdiskWebAuthViewController: UIViewController,
         }
     }
 
+    public var isScrollEnabledForTesting: Bool {
+        webView?.scrollView.isScrollEnabled ?? false
+    }
+
+    public var customUserAgentForTesting: String {
+        webView?.customUserAgent ?? ""
+    }
+
+    public var hasOpenAppBarButtonForTesting: Bool {
+        (navigationItem.rightBarButtonItems ?? []).contains {
+            $0.accessibilityIdentifier == "marco.netdisk_web_auth.open_app_button"
+        }
+    }
+
+    public var hasResponsiveScrollUnlockScriptForTesting: Bool {
+        (webView?.configuration.userContentController.userScripts ?? []).contains {
+            $0.source.contains("__marco_netdisk_scroll_unlock")
+        }
+    }
+
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || navigationController?.isBeingDismissed == true {
@@ -717,10 +832,6 @@ public final class NetdiskWebAuthViewController: UIViewController,
 
     @objc private func openScanAppTapped() {
         MarcoHaptics.selection()
-        if onComplete != nil {
-            finish(with: .openScanApp, dismissModal: true)
-            return
-        }
         let content = !qrUrlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? qrUrlString
             : initialUrlString
@@ -730,15 +841,41 @@ public final class NetdiskWebAuthViewController: UIViewController,
             qrContent: content,
             isTablet: isPad
         )
-        for raw in links {
-            if let url = URL(string: raw), UIApplication.shared.canOpenURL(url) {
-                UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                return
+        let installedUrl = links.lazy.compactMap(URL.init(string:)).first { UIApplication.shared.canOpenURL($0) }
+
+        if NetdiskService.hasDirectRestQrProtocol(driveKey: drive.providerKey),
+           installedUrl != nil,
+           onComplete != nil
+        {
+            finish(with: .openScanApp, dismissModal: true)
+            return
+        }
+
+        if drive == .xunlei {
+            webView?.evaluateJavaScript(
+                "try { var btn = document.querySelector('.openMobileXunlei, [class*=\"openMobileXunlei\"]'); if (btn) btn.click(); } catch (_) {}",
+                completionHandler: nil
+            )
+        }
+
+        if let targetUrl = installedUrl {
+            hintLabel.text = "正在唤起 \(drive.displayName) 客户端，授权或确认登录后返回即可自动检测凭证"
+            UIApplication.shared.open(targetUrl, options: [:], completionHandler: nil)
+            return
+        }
+
+        if let first = links.first, let fallbackUrl = URL(string: first) {
+            UIApplication.shared.open(fallbackUrl, options: [:]) { [weak self] opened in
+                guard let self = self else { return }
+                if opened {
+                    self.hintLabel.text = "已唤起 \(self.drive.displayName) 客户端，完成后返回将自动同步会话"
+                } else {
+                    self.hintLabel.text = "未检测到本机安装的 \(self.drive.displayName) 客户端，请直接在此页面登录或返回弹窗扫码授权"
+                }
             }
+            return
         }
-        if let first = links.first, let url = URL(string: first) {
-            UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        }
+        hintLabel.text = "未检测到本机安装的 \(drive.displayName) 客户端，请直接在此页面完成登录"
     }
 
     // MARK: - Provider Helpers
@@ -759,17 +896,17 @@ public final class NetdiskWebAuthViewController: UIViewController,
         case .quark, .uc:
             return "可点右上角「打开 App 授权」一键跳转客户端，或在此登录完成后自动同步"
         case .xunlei:
-            return "可点右上角「打开 App 授权」跳转迅雷客户端，或在此登录后自动捕获凭证"
+            return "已适配移动端触控滑动登录，也可点右上角「打开 App 授权」跳转迅雷客户端"
         case .guangya:
-            return "登录光鸭网盘账号后，将自动捕获会话 Cookie / Token 并同步返回"
+            return "可点右上角「打开 App 授权」或在此登录光鸭网盘账号，完成后自动捕获凭证"
         case .tianyi:
-            return "登录天翼云盘（189）账号或扫码后，将自动捕获会话 Cookie 并返回"
+            return "可点右上角「打开 App 授权」或在此登录天翼云盘（189），完成后自动捕获 Cookie"
         case .yidong:
-            return "登录移动云盘（139）账号或验证码登录后，将自动捕获凭证并返回"
+            return "可点右上角「打开 App 授权」或在此登录移动云盘（139），完成后自动捕获凭证"
         case .pan123:
-            return "登录 123 云盘账号后，将自动捕获 authorToken 与会话凭证并返回"
+            return "可点右上角「打开 App 授权」或在此登录 123 云盘，完成后自动捕获 authorToken"
         case .pikpak:
-            return "登录 PikPak 账号后，将自动捕获 OAuth Token 与会话凭证并返回"
+            return "可点右上角「打开 App 授权」或在此登录 PikPak，完成后自动捕获 OAuth Token"
         }
     }
 
@@ -859,6 +996,7 @@ public final class NetdiskWebAuthViewController: UIViewController,
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript(Self.responsiveScrollUnlockScript, completionHandler: nil)
         inspectCookies()
         inspectLocalStorageTokens()
     }
@@ -1367,4 +1505,240 @@ public final class NetdiskWebAuthViewController: UIViewController,
             box.fireOnce(result)
         }
     }
+
+    // MARK: - Embedded Live QR Extraction Support
+
+    private static let qrWidgetFindAndExtractScript = #"""
+    (function() {
+      function trySwitchToQrTab(doc) {
+        if (!doc) return;
+        try {
+          var qrSelectors = [
+            '#j-qr-login', '.qr-switch', '.qrcode-switch', '.login-qr-switch',
+            '[class*="qrcode-icon"]', '[class*="qr-icon"]', '[class*="scan-login"]',
+            '[data-tab*="qr"]', '[title*="扫码"]', '[aria-label*="扫码"]'
+          ];
+          for (var i = 0; i < qrSelectors.length; i++) {
+            var el = doc.querySelector(qrSelectors[i]);
+            if (el && el.offsetParent !== null && !el.__marcoQrClicked) {
+              el.__marcoQrClicked = true;
+              el.click();
+              return;
+            }
+          }
+          var candidates = doc.querySelectorAll('a, button, div, span, li');
+          for (var j = 0; j < candidates.length && j < 400; j++) {
+            var node = candidates[j];
+            if (!node || node.__marcoQrClicked || node.children.length > 2) continue;
+            var txt = String(node.innerText || node.textContent || '').trim();
+            if (txt === '扫码登录' || txt === '二维码登录' || txt === 'App扫码登录' || txt === '手机扫码登录') {
+              var r = node.getBoundingClientRect();
+              if (r.width > 20 && r.height > 14) {
+                node.__marcoQrClicked = true;
+                node.click();
+                return;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      function findQrInDocument(doc, offsetX, offsetY) {
+        if (!doc) return null;
+        trySwitchToQrTab(doc);
+        var canvases = doc.querySelectorAll('canvas');
+        for (var i = 0; i < canvases.length; i++) {
+          var cv = canvases[i];
+          var r = cv.getBoundingClientRect();
+          if (r.width >= 88 && r.width <= 380 && r.height >= 88 && r.height <= 380) {
+            var ratio = r.width / Math.max(r.height, 1);
+            if (ratio >= 0.8 && ratio <= 1.25) {
+              try {
+                var dataUrl = cv.toDataURL('image/png');
+                if (dataUrl && dataUrl.indexOf('data:image/') === 0 && dataUrl.length > 256) {
+                  return { dataUrl: dataUrl };
+                }
+              } catch (_) {}
+              return { x: r.left + offsetX, y: r.top + offsetY, w: r.width, h: r.height };
+            }
+          }
+        }
+        var imgs = doc.querySelectorAll('img');
+        for (var k = 0; k < imgs.length; k++) {
+          var im = imgs[k];
+          var r2 = im.getBoundingClientRect();
+          if (r2.width < 88 || r2.width > 380 || r2.height < 88 || r2.height > 380) continue;
+          var ratio2 = r2.width / Math.max(r2.height, 1);
+          if (ratio2 < 0.8 || ratio2 > 1.25) continue;
+          var src = String(im.currentSrc || im.src || '');
+          var meta = (src + ' ' + String(im.className || '') + ' ' + String(im.id || '') + ' ' + String(im.alt || '')).toLowerCase();
+          var looksLikeQr = src.indexOf('data:image/') === 0
+            || meta.indexOf('qr') !== -1
+            || meta.indexOf('code') !== -1
+            || meta.indexOf('scan') !== -1
+            || meta.indexOf('ewm') !== -1;
+          if (!looksLikeQr) continue;
+          if (src.indexOf('data:image/') === 0 && src.length > 256) {
+            return { dataUrl: src };
+          }
+          if (im.complete && im.naturalWidth >= 80) {
+            return { x: r2.left + offsetX, y: r2.top + offsetY, w: r2.width, h: r2.height };
+          }
+        }
+        var iframes = doc.querySelectorAll('iframe');
+        for (var m = 0; m < iframes.length; m++) {
+          var fr = iframes[m];
+          var frRect = fr.getBoundingClientRect();
+          if (frRect.width < 100 || frRect.height < 100) continue;
+          try {
+            var subDoc = fr.contentDocument || (fr.contentWindow && fr.contentWindow.document);
+            if (subDoc) {
+              var subHit = findQrInDocument(subDoc, offsetX + frRect.left, offsetY + frRect.top);
+              if (subHit) return subHit;
+            }
+          } catch (_) {}
+        }
+        return null;
+      }
+
+      return findQrInDocument(document, 0, 0);
+    })();
+    """#
+
+    internal func pollEmbeddedSessionNow() {
+        guard !completed else { return }
+        inspectCookies()
+        inspectLocalStorageTokens()
+    }
+
+    @MainActor
+    internal func extractLiveQrSnapshot() async -> UIImage? {
+        guard !completed, let wv = webView else { return nil }
+        let rawResult: Any? = await withCheckedContinuation { continuation in
+            wv.evaluateJavaScript(Self.qrWidgetFindAndExtractScript) { val, _ in
+                continuation.resume(returning: val)
+            }
+        }
+        guard let dict = rawResult as? [String: Any] else { return nil }
+        if let dataUrl = dict["dataUrl"] as? String,
+           dataUrl.lowercased().hasPrefix("data:image/"),
+           let commaRange = dataUrl.range(of: ",")
+        {
+            let b64 = String(dataUrl[commaRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+               let img = UIImage(data: data),
+               img.size.width >= 64, img.size.height >= 64
+            {
+                return img
+            }
+        }
+        guard let x = (dict["x"] as? NSNumber)?.doubleValue,
+              let y = (dict["y"] as? NSNumber)?.doubleValue,
+              let w = (dict["w"] as? NSNumber)?.doubleValue,
+              let h = (dict["h"] as? NSNumber)?.doubleValue,
+              w >= 80, h >= 80
+        else {
+            return nil
+        }
+        let config = WKSnapshotConfiguration()
+        config.rect = CGRect(x: max(0, x - 4), y: max(0, y - 4), width: w + 8, height: h + 8)
+        return await withCheckedContinuation { continuation in
+            wv.takeSnapshot(with: config) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+    }
 }
+
+/// Offscreen `WKWebView`-backed official QR login extractor & session poller for netdisk portals
+/// whose QR codes are rendered dynamically by their official web login widget (`xunlei`, `tianyi`,
+/// `yidong`, `pan123`, `guangya`, `pikpak`).
+@MainActor
+public final class NetdiskLiveWebQrSession {
+    public let drive: NetdiskDriveKind
+    private var authController: NetdiskWebAuthViewController?
+    private weak var hostContainer: UIView?
+    private var pollTask: Task<Void, Never>?
+    private var isStopped = false
+
+    public init(drive: NetdiskDriveKind) {
+        self.drive = drive
+    }
+
+    public func start(
+        attachedTo hostView: UIView?,
+        onQrImage: @escaping (UIImage, String) -> Void,
+        onCredentialCaptured: @escaping (String) -> Void
+    ) {
+        stop()
+        isStopped = false
+
+        let vc = NetdiskWebAuthViewController(
+            drive: drive,
+            urlString: drive.desktopQrPortalURLString
+        ) { [weak self] result in
+            guard let self = self, !self.isStopped, let result = result else { return }
+            switch result {
+            case .credential(let raw):
+                self.stop()
+                onCredentialCaptured(raw)
+            case .bizExt(let biz):
+                if let rt = NetdiskService.extractAliRefreshTokenFromBizExt(biz) {
+                    self.stop()
+                    onCredentialCaptured("ali_token=\(rt)")
+                }
+            case .openScanApp:
+                break
+            }
+        }
+        vc.forceDesktopUserAgentForQrExtraction = true
+
+        let container = UIView(frame: CGRect(x: -2400, y: -2400, width: 1080, height: 820))
+        container.alpha = 0.01
+        container.isUserInteractionEnabled = false
+        container.accessibilityElementsHidden = true
+        hostView?.addSubview(container)
+        vc.loadViewIfNeeded()
+        vc.view.frame = container.bounds
+        container.addSubview(vc.view)
+        vc.view.layoutIfNeeded()
+
+        self.authController = vc
+        self.hostContainer = container
+
+        pollTask = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            for tick in 0..<160 {
+                if Task.isCancelled || self.isStopped { return }
+                let delayNs: UInt64 = tick < 10 ? 600_000_000 : 1_500_000_000
+                try? await Task.sleep(nanoseconds: delayNs)
+                if Task.isCancelled || self.isStopped { return }
+                guard let activeVc = self.authController else { return }
+                activeVc.pollEmbeddedSessionNow()
+                if let qrImg = await activeVc.extractLiveQrSnapshot() {
+                    let hint = NetdiskDriveInfo.info(for: self.drive.providerKey)?.appHint
+                        ?? "请使用 \(self.drive.displayName) App 扫描二维码确认登录"
+                    onQrImage(qrImg, hint)
+                }
+            }
+        }
+    }
+
+    public func pollNow() {
+        authController?.pollEmbeddedSessionNow()
+    }
+
+    public func stop() {
+        isStopped = true
+        pollTask?.cancel()
+        pollTask = nil
+        if let vc = authController {
+            vc.onComplete = nil
+            vc.viewIfLoaded?.removeFromSuperview()
+        }
+        authController = nil
+        hostContainer?.removeFromSuperview()
+        hostContainer = nil
+    }
+}
+

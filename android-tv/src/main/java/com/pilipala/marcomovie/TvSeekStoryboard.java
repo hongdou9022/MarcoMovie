@@ -214,6 +214,8 @@ final class TvSeekStoryboard {
                         + (budget.playbackMode
                                 ? 6_000_000_000L
                                 : (budget.seekHls ? 3_750_000_000L : 3_000_000_000L));
+        URI initialUri = uri;
+        java.net.URL initialUrl = initialUri.toURL();
         URI currentUri = uri;
         int hops = 0;
         while (true) {
@@ -233,9 +235,10 @@ final class TvSeekStoryboard {
                                 ? "gzip, identity"
                                 : "identity");
                 if (budget.playbackMode && budget.playbackHeaders != null) {
+                    boolean sameOrigin = TvPreviewRangeFile.isSameOrigin(initialUrl, targetUrl);
                     java.util.Map<String, String> safeHeaders =
                             TvPreviewRangeFile.sanitizeHeadersForTarget(
-                                    targetUrl, budget.playbackHeaders, true);
+                                    targetUrl, budget.playbackHeaders, true, sameOrigin);
                     for (java.util.Map.Entry<String, String> entry : safeHeaders.entrySet()) {
                         connection.setRequestProperty(entry.getKey(), entry.getValue());
                     }
@@ -261,10 +264,8 @@ final class TvSeekStoryboard {
                         throw new HttpFailure(status);
                     }
                     URI nextUri = currentUri.resolve(location.trim());
-                    String scheme = nextUri.getScheme();
-                    if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                            || nextUri.getHost() == null
-                            || nextUri.getUserInfo() != null) {
+                    java.net.URL nextUrl = nextUri.toURL();
+                    if (!TvPreviewRangeFile.isSafeRedirectTarget(initialUrl, nextUrl)) {
                         throw new IOException("Unsafe preview redirect");
                     }
                     currentUri = nextUri;

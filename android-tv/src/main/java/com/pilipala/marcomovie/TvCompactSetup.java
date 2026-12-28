@@ -287,7 +287,9 @@ final class TvCompactSetup extends FrameLayout {
         wideDemo.setVisibility(GONE);
         pinnedExitHost.setVisibility(GONE);
         welcomeStage = new WelcomeStage();
-        addView(welcomeStage, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        addView(
+                welcomeStage,
+                new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
     }
 
     boolean interceptWelcomeKey(KeyEvent event) {
@@ -302,7 +304,8 @@ final class TvCompactSetup extends FrameLayout {
                         event.getDownTime());
         if (decision == TvSetupGuide.WelcomeKeys.Decision.OPEN_GUIDE) return enterFirstGuide();
         return decision == TvSetupGuide.WelcomeKeys.Decision.CONSUME
-                || (welcomeShowing && requestGuideAfterDraw
+                || (welcomeShowing
+                        && requestGuideAfterDraw
                         && TvSetupGuide.WelcomeKeys.isAppKey(event.getKeyCode()));
     }
 
@@ -440,7 +443,9 @@ final class TvCompactSetup extends FrameLayout {
                 light.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 light.setAlpha(.46f);
                 light.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-                addView(light, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                addView(
+                        light,
+                        new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
             }
             lockup = new ImageView(getContext());
             lockup.setImageResource(R.drawable.tv_setup_brand_lockup);
@@ -452,8 +457,12 @@ final class TvCompactSetup extends FrameLayout {
             prompt.setTag("tv-setup-welcome-prompt");
             prompt.setGravity(Gravity.CENTER);
             prompt.setText(zh ? "按任意键进入首次引导" : "Press any button to start the guide");
-            addView(prompt, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+            addView(
+                    prompt,
+                    new LayoutParams(
+                            LayoutParams.MATCH_PARENT,
+                            LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         }
 
         @Override
@@ -472,9 +481,15 @@ final class TvCompactSetup extends FrameLayout {
 
     private void updateWelcomeBreath() {
         boolean enabled =
-                welcomeStage != null && welcomeShowing && welcomePainted
-                        && UiCompat.isAttached(this) && isShown() && hasWindowFocus()
-                        && getWindowVisibility() == VISIBLE && !motionOff() && !accessibilityActive();
+                welcomeStage != null
+                        && welcomeShowing
+                        && welcomePainted
+                        && UiCompat.isAttached(this)
+                        && isShown()
+                        && hasWindowFocus()
+                        && getWindowVisibility() == VISIBLE
+                        && !motionOff()
+                        && !accessibilityActive();
         if (!enabled) {
             if (welcomeBreath != null) {
                 welcomeBreath.cancel();
@@ -489,9 +504,11 @@ final class TvCompactSetup extends FrameLayout {
         welcomeBreath.setRepeatCount(ValueAnimator.INFINITE);
         welcomeBreath.setRepeatMode(ValueAnimator.REVERSE);
         welcomeBreath.setInterpolator(new AccelerateDecelerateInterpolator());
-        welcomeBreath.addUpdateListener(animation -> {
-            if (welcomeStage != null) welcomeStage.prompt.setAlpha((float) animation.getAnimatedValue());
-        });
+        welcomeBreath.addUpdateListener(
+                animation -> {
+                    if (welcomeStage != null)
+                        welcomeStage.prompt.setAlpha((float) animation.getAnimatedValue());
+                });
         welcomeBreath.start();
     }
 
@@ -625,9 +642,7 @@ final class TvCompactSetup extends FrameLayout {
         navHint.setText(
                 landscape
                         ? (zh ? "左右换页 · 确认进入首页" : "Left or right to browse · OK to go Home")
-                        : (zh
-                                ? "左右换页 · 上下滚动"
-                                : "Left or right to browse · Up or down to scroll"));
+                        : (zh ? "左右换页 · 上下滚动" : "Left or right to browse · Up or down to scroll"));
         if (landscape) {
             // The artwork and the demonstration don't allocate left-column space.
             LayoutParams stage = (LayoutParams) wideDemo.getLayoutParams();

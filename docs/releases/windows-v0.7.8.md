@@ -6,9 +6,8 @@
 
 ## 核心更新
 
-- **全新双通道 OTA 升级 + 云端远程公告与强升门禁**：
+- **全新双通道 OTA 升级架构**：
   - 在线更新通道切换至 `windows-ota.json` 与 `/movie/ota/` 官网代理路线，兼容后续应用内与官网网盘同步发布。
-  - 新增统一远程通知门禁（`RemoteNoticeService` / `RemoteNoticeGate`），支持按版本范围下发一次性公告或无法关闭的强制升级提示（含离线缓存解锁、Windows 系统代理与死代理直连回退，以及无边框窗口下的模态安全拖动/最小化/关闭顶栏与 `HTMAXBUTTON` 锁定）。
 - **TMDB 代理 / DoH、脱敏与防黑边优化**：
   - 新增 Windows 系统代理自动解析（`WindowsSystemProxy`）与 Clash TUN Fake-IP 保护，修复无边框窗口下 `window_manager` 导致的左/右/下边缘黑边问题，并对日志/错误信息中的凭据与密钥做严格脱敏。
 - **播放器艺术片名水印与自定义目录**：

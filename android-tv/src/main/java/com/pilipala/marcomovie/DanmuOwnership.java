@@ -117,8 +117,7 @@ final class DanmuOwnership {
     static final class Coordinator {
         private static final long POST_EXIT_AMBIGUITY_WINDOW_MS = 4000L;
 
-        private final ThreadLocal<RequestContext> threadScope =
-                new ThreadLocal<RequestContext>();
+        private final ThreadLocal<RequestContext> threadScope = new ThreadLocal<RequestContext>();
         private final Object lock = new Object();
 
         private long nextRequestId = 1L;

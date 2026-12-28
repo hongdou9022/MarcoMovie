@@ -247,6 +247,7 @@ final class AccountPanel {
         int prevLogin = a.prefs.getInt(scopedLoginKey, -1);
         int prevEnabled = a.prefs.getInt(scopedEnabledKey, -1);
         if (prevLogin != nextLogin || prevEnabled != nextEnabled) {
+            invalidateDriveCountCache();
             SharedPreferences.Editor ed = a.prefs.edit();
             ed.putInt(scopedLoginKey, nextLogin);
             ed.putInt(scopedEnabledKey, nextEnabled);
@@ -275,7 +276,10 @@ final class AccountPanel {
                     dirty = true;
                 }
             }
-            if (dirty) ed.apply();
+            if (dirty) {
+                invalidateDriveCountCache();
+                ed.apply();
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -283,8 +287,7 @@ final class AccountPanel {
     static boolean isDriveLoggedIn(MainActivity a, String driveKey) {
         if (a == null || driveKey == null) return false;
         if (NetdiskStore.isLoggedIn(a, driveKey)) return true;
-        if (NetdiskStore.DRIVE_UC.equalsIgnoreCase(driveKey)
-                && NetdiskStore.hasUcTvCredential(a)) {
+        if (NetdiskStore.DRIVE_UC.equalsIgnoreCase(driveKey) && NetdiskStore.hasUcTvCredential(a)) {
             return true;
         }
         boolean bili = "bili".equals(driveKey);
@@ -307,10 +310,83 @@ final class AccountPanel {
         return a.prefs.getInt(PREF_ENABLED_PREFIX + configScopePrefix(a) + driveKey, 0) == 1;
     }
 
+    private static volatile int sCachedDriveCount = -1;
+    private static volatile String sCachedDriveScope = "";
+    private static volatile long sCachedDriveAtMs = 0L;
+    private static final java.util.concurrent.atomic.AtomicBoolean DRIVE_COUNT_PROBE_IN_FLIGHT =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    static void invalidateDriveCountCache() {
+        sCachedDriveCount = -1;
+        sCachedDriveAtMs = 0L;
+    }
+
+    /**
+     * Zero-disk-IO fast path for UI navigation chrome &amp; Settings Root overview: returns cached
+     * count immediately when warm (&lt; 60s), or returns an instant in-memory SharedPreferences
+     * estimate while probing external FUSE cookie files once on {@code a.worker}.
+     */
+    static int loggedDriveCountFast(final MainActivity a, final Runnable onAsyncChanged) {
+        if (a == null) return 0;
+        final String scope = configScopePrefix(a) + (a.privateMode ? "|priv" : "|pub");
+        long now = android.os.SystemClock.elapsedRealtime();
+        int cached = sCachedDriveCount;
+        if (cached >= 0 && scope.equals(sCachedDriveScope) && (now - sCachedDriveAtMs) < 60_000L) {
+            return cached;
+        }
+        int fastEstimate = 0;
+        for (DriveSpec d : DRIVES) {
+            if (isDriveLoggedInMemoryOnly(a, d.key)) {
+                fastEstimate++;
+            }
+        }
+        final int baseline = cached >= 0 && scope.equals(sCachedDriveScope) ? cached : fastEstimate;
+        if (a.worker != null && DRIVE_COUNT_PROBE_IN_FLIGHT.compareAndSet(false, true)) {
+            a.worker.execute(
+                    () -> {
+                        try {
+                            int exact = loggedDriveCount(a);
+                            sCachedDriveScope = scope;
+                            sCachedDriveCount = exact;
+                            sCachedDriveAtMs = android.os.SystemClock.elapsedRealtime();
+                            if (exact != baseline && onAsyncChanged != null && a.ui != null) {
+                                a.ui.post(
+                                        () -> {
+                                            if (!a.isFinishing()) {
+                                                onAsyncChanged.run();
+                                            }
+                                        });
+                            }
+                        } finally {
+                            DRIVE_COUNT_PROBE_IN_FLIGHT.set(false);
+                        }
+                    });
+        }
+        return baseline;
+    }
+
+    private static boolean isDriveLoggedInMemoryOnly(MainActivity a, String driveKey) {
+        if (a == null || driveKey == null) return false;
+        if (NetdiskStore.isLoggedIn(a, driveKey)) return true;
+        if (NetdiskStore.DRIVE_UC.equalsIgnoreCase(driveKey) && NetdiskStore.hasUcTvCredential(a)) {
+            return true;
+        }
+        if (a.prefs != null) {
+            int obs = a.prefs.getInt(PREF_LOGIN_PREFIX + configScopePrefix(a) + driveKey, -1);
+            if (obs >= 0) return obs == 1;
+        }
+        return false;
+    }
+
     static int loggedDriveCount(MainActivity a) {
         int count = 0;
         for (DriveSpec d : DRIVES) {
             if (isDriveLoggedIn(a, d.key)) count++;
+        }
+        if (a != null) {
+            sCachedDriveScope = configScopePrefix(a) + (a.privateMode ? "|priv" : "|pub");
+            sCachedDriveCount = count;
+            sCachedDriveAtMs = android.os.SystemClock.elapsedRealtime();
         }
         return count;
     }
@@ -322,7 +398,8 @@ final class AccountPanel {
                 || BiliPlayback.hasSessionMarker(NetdiskCookieSync.readTextFile(file, 16384));
     }
 
-    private static boolean hasNonEmptyCookieFile(MainActivity a, String driveKey, long loggedOutAt) {
+    private static boolean hasNonEmptyCookieFile(
+            MainActivity a, String driveKey, long loggedOutAt) {
         try {
             File[] roots = {
                 a.getCacheDir(),
@@ -656,6 +733,17 @@ final class AccountPanel {
         pageTitle.setTypeface(null, Typeface.BOLD);
         titleStack.addView(pageTitle);
         topNav.addView(titleStack, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView walletJumpBtn = a.text("3D 卡包", 12.5f, p.accent);
+        walletJumpBtn.setTag("netdisk-open-wallet");
+        walletJumpBtn.setTypeface(null, Typeface.BOLD);
+        walletJumpBtn.setSingleLine(true);
+        walletJumpBtn.setPadding(a.dp(12), a.dp(7), a.dp(12), a.dp(7));
+        walletJumpBtn.setBackground(MobileTheme.ohosDetailChipBg(a, true, 999f));
+        MobileMotion.bindTactilePress(walletJumpBtn, 0.96f);
+        walletJumpBtn.setOnClickListener(
+                v -> MobileWalletCardDeck.show(a, MobileWalletCardDeck.TAB_NETDISK));
+        topNav.addView(walletJumpBtn, new LinearLayout.LayoutParams(-2, -2));
         outerCol.addView(topNav, new LinearLayout.LayoutParams(-1, -2));
 
         // 2. Scrollable Body
@@ -757,9 +845,7 @@ final class AccountPanel {
                                 + readyCount
                                 + " 盘就绪"
                                 + (ucTvReady ? " + UC多端加速" : ""))
-                        : (ucTvReady
-                                ? "一键同步到所有订阅源（含多仓）· UC多端加速"
-                                : "一键同步到所有订阅源（含多仓）");
+                        : (ucTvReady ? "一键同步到所有订阅源（含多仓）· UC多端加速" : "一键同步到所有订阅源（含多仓）");
         final LinearLayout syncAllBtn = a.row();
         syncAllBtn.setTag("netdisk-sync-all-sources");
         syncAllBtn.setGravity(Gravity.CENTER);
@@ -1217,6 +1303,28 @@ final class AccountPanel {
 
     static void openBiliSourceAccount(MainActivity a, Cms.Site center, Runnable retry) {
         showMobileExtendedDriveSheet(a, BILI, center, retry);
+    }
+
+    static void openExtendedDriveFromWallet(MainActivity a, String driveKey, Runnable afterSave) {
+        if (a == null || driveKey == null) return;
+        String clean = driveKey.trim();
+        DriveSpec target = null;
+        for (DriveSpec d : EXTENDED_DRIVES) {
+            if (d.key.equalsIgnoreCase(clean)) {
+                target = d;
+                break;
+            }
+        }
+        if (target == null) {
+            for (DriveSpec d : DRIVES) {
+                if (d.key.equalsIgnoreCase(clean)) {
+                    PersonalNetdiskBrowser.showManualCredentialSheet(a, d.key, afterSave);
+                    return;
+                }
+            }
+            return;
+        }
+        showMobileExtendedDriveSheet(a, target, findConfigCenterSite(a), afterSave);
     }
 
     private static void loginWithSubscription(

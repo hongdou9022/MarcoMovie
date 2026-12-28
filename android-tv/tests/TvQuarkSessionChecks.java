@@ -150,16 +150,10 @@ public final class TvQuarkSessionChecks {
                         new File(a.getFilesDir(), "quark_cookie.txt").toPath(),
                         payload.getBytes(StandardCharsets.UTF_8));
             } else {
-                a.getSharedPreferences("ff_sp", 0)
-                        .edit()
-                        .putString("quark_cookie", webA)
-                        .apply();
+                a.getSharedPreferences("ff_sp", 0).edit().putString("quark_cookie", webA).apply();
             }
             if (!"fileOnly".equals(mode)) {
-                a.getSharedPreferences("spUtils", 0)
-                        .edit()
-                        .putString("quarkSt", otherB)
-                        .apply();
+                a.getSharedPreferences("spUtils", 0).edit().putString("quarkSt", otherB).apply();
             }
 
             TvFtyCredentialHarvester.HarvestResult got =
@@ -177,13 +171,15 @@ public final class TvQuarkSessionChecks {
 
             confirmedSync(a);
             boolean expectPaired = existing || paired;
-            String approved = NetdiskCookieSync.approvedCredentials(a, a.config, siteA).get("quark");
+            String approved =
+                    NetdiskCookieSync.approvedCredentials(a, a.config, siteA).get("quark");
             String storedTicket = TvFtyQuarkSession.readQuarkServiceTicket(a, webA);
             check(
                     webA.equals(approved)
                             && !otherB.equals(storedTicket)
                             && (expectPaired ? ownA.equals(storedTicket) : storedTicket.isEmpty()),
-                    mode + ": confirmed sync grants A, blocks B, and preserves/stores own A only when paired");
+                    mode
+                            + ": confirmed sync grants A, blocks B, and preserves/stores own A only when paired");
 
             FixtureAccount acc = FixtureAccount.get();
             Pan plugin = new Pan();
@@ -281,7 +277,8 @@ public final class TvQuarkSessionChecks {
                     mode + ": same-JSON-object extraction selects A cleanly and never pairs B");
 
             confirmedSync(a);
-            String approved = NetdiskCookieSync.approvedCredentials(a, a.config, siteA).get("quark");
+            String approved =
+                    NetdiskCookieSync.approvedCredentials(a, a.config, siteA).get("quark");
             String stored = TvFtyQuarkSession.readQuarkServiceTicket(a, webA);
             boolean expectPaired = existing || paired;
             check(
@@ -362,7 +359,8 @@ public final class TvQuarkSessionChecks {
             // Switch to an unauthorized site sharing the EXACT SAME plugin instance / ClassLoader
             Cms.Site unauthSite = mkSite("newAfterSync", "stable");
             a.config.sites.add(unauthSite);
-            boolean noGrant = NetdiskCookieSync.approvedCredentials(a, a.config, unauthSite).isEmpty();
+            boolean noGrant =
+                    NetdiskCookieSync.approvedCredentials(a, a.config, unauthSite).isEmpty();
             boolean independent =
                     TvFtyQuarkSession.hasIndependentLiveAccount(
                             a, sharedPlugin, null, java.util.Collections.<ClassLoader>emptySet());
@@ -400,7 +398,8 @@ public final class TvQuarkSessionChecks {
         String otherB = "edge-ticket-B-2222";
         String staleA = "edge-ticket-stale-0000";
 
-        // 1. Two separate keys in the SAME SharedPreferences (spUtils.quark_cookie + spUtils.quarkSt)
+        // 1. Two separate keys in the SAME SharedPreferences (spUtils.quark_cookie +
+        // spUtils.quarkSt)
         //    must NEVER be spliced together as a paired ticket.
         MainActivity aSepKey = newIsolatedActivity("same-pref-separate-keys");
         aSepKey.center = mkSite("center", "stable");
@@ -429,10 +428,7 @@ public final class TvQuarkSessionChecks {
                 .edit()
                 .putString(
                         "quark_info",
-                        new JSONObject()
-                                .put("cookie", webA)
-                                .put("serviceTicket", ownA)
-                                .toString())
+                        new JSONObject().put("cookie", webA).put("serviceTicket", ownA).toString())
                 .putString("quarkSt", otherB)
                 .apply();
         TvFtyCredentialHarvester.HarvestResult sameRecRes =
@@ -465,7 +461,8 @@ public final class TvQuarkSessionChecks {
                 ownA.equals(TvFtyQuarkSession.readQuarkServiceTicket(aDirectProt, webA)),
                 "passive file backup with older ticket never overwrites direct_qr verified ticket");
 
-        // 4. Orphan live singleton ticket (empty web) + file web cookie (no ticket) -> orphan cleared!
+        // 4. Orphan live singleton ticket (empty web) + file web cookie (no ticket) -> orphan
+        // cleared!
         MainActivity aOrphan = newIsolatedActivity("orphan-live-plus-file");
         aOrphan.center = mkSite("center", "stable");
         aOrphan.config.sites.add(aOrphan.center);
@@ -629,7 +626,8 @@ public final class TvQuarkSessionChecks {
             a.config.sites.add(siteA);
             a.config.sites.add(siteB);
 
-            // Real TvFtyCredentialHarvester reads live Cloud_quark singleton from centerEngine.spider
+            // Real TvFtyCredentialHarvester reads live Cloud_quark singleton from
+            // centerEngine.spider
             a.configEngine.spider = new Pan();
             FixtureAccount.get().web = fakeWeb;
             FixtureAccount.get().mobile = freshTicket;
@@ -787,7 +785,8 @@ public final class TvQuarkSessionChecks {
                 NetdiskCookieSync.saveDirectDriveCredential(aDiff, "quark", web, own),
                 "differentLive: verified direct_qr ticket saved in vault");
         confirmedSync(aDiff);
-        String grant = NetdiskCookieSync.approvedCredentials(aDiff, aDiff.config, siteA).get("quark");
+        String grant =
+                NetdiskCookieSync.approvedCredentials(aDiff, aDiff.config, siteA).get("quark");
         Pan plugin = new Pan();
         FixtureAccount acc = FixtureAccount.get();
         acc.web = web;
@@ -811,11 +810,11 @@ public final class TvQuarkSessionChecks {
                         && acc.mobile.isEmpty(),
                 "differentLive: login rejection preserves unrelated verified vault ticket and scrubs rejected plugin ticket");
 
-        // Even if the plugin reloads `pluginOld` from disk before the next playback, restore #2 MUST
+        // Even if the plugin reloads `pluginOld` from disk before the next playback, restore #2
+        // MUST
         // reject `pluginOld`, refuse to re-adopt it, and actively install vault's verified `own`!
         acc.mobile = pluginOld;
-        String[] liveReadAfterReject =
-                TvFtyQuarkSession.readLiveAccount(aDiff, plugin, null, null);
+        String[] liveReadAfterReject = TvFtyQuarkSession.readLiveAccount(aDiff, plugin, null, null);
         check(
                 liveReadAfterReject != null && liveReadAfterReject[1].isEmpty(),
                 "differentLive: readLiveAccount refuses to expose rejected plugin ticket");
@@ -861,7 +860,8 @@ public final class TvQuarkSessionChecks {
                                         .get("quark")),
                 "rejectionControl: clears rejected vault ticket while preserving web login and grant");
 
-        // Even if `own` reappears on plugin singleton, next restore stays WEB_ONLY and never re-adopts it
+        // Even if `own` reappears on plugin singleton, next restore stays WEB_ONLY and never
+        // re-adopts it
         accRej.web = web;
         accRej.mobile = own;
         TvFtyQuarkSession.RestoreOutcome c2 =
@@ -1064,13 +1064,13 @@ public final class TvQuarkSessionChecks {
                 check(
                         TvFtyQuarkSession.invalidateRejectedTicket(
                                 a, grantA, rA.effectiveMobileTicket),
-                        "overlap-" + mode + ": invalidateRejectedTicket targets exact siteA ticket");
+                        "overlap-"
+                                + mode
+                                + ": invalidateRejectedTicket targets exact siteA ticket");
             }
 
             String expectedBNow =
-                    "single".equals(mode)
-                            ? ""
-                            : ("overlapVault".equals(mode) ? own : validB);
+                    "single".equals(mode) ? "" : ("overlapVault".equals(mode) ? own : validB);
             check(
                     accA.mobile.isEmpty()
                             && expectedBNow.equals(accB.mobile)
@@ -1079,7 +1079,8 @@ public final class TvQuarkSessionChecks {
                             + mode
                             + ": siteA rejected ticket scrubbed while siteB and verified vault ticket remain intact");
 
-            // Even if siteA reloads expiredA on retry, next restore refuses expiredA and installs own
+            // Even if siteA reloads expiredA on retry, next restore refuses expiredA and installs
+            // own
             accA.web = web;
             accA.mobile = expiredA;
             FixtureAccount.instance = accA;
@@ -1091,11 +1092,14 @@ public final class TvQuarkSessionChecks {
                             && retryA.usedVaultTicket
                             && own.equals(accA.mobile)
                             && own.equals(TvFtyQuarkSession.readQuarkServiceTicket(a, web)),
-                    "overlap-" + mode + ": siteA retry rejects old expiredA and installs vault own");
+                    "overlap-"
+                            + mode
+                            + ": siteA retry rejects old expiredA and installs vault own");
         }
 
         // Stale vaultRevision protection: if vault was renewed after r1 started, late rejection of
-        // r1 MUST NOT delete or poison the freshly renewed ticket even if the ticket string matches.
+        // r1 MUST NOT delete or poison the freshly renewed ticket even if the ticket string
+        // matches.
         MainActivity aRev = newIsolatedActivity("overlap-stale-rev");
         aRev.center = mkSite("center", "stable");
         aRev.config.sites.add(aRev.center);
@@ -1149,7 +1153,8 @@ public final class TvQuarkSessionChecks {
         FixtureAccount acc1 = FixtureAccount.get();
         acc1.web = web;
         acc1.mobile = oldPlugin;
-        String grant1 = NetdiskCookieSync.approvedCredentials(boot1, boot1.config, siteA).get("quark");
+        String grant1 =
+                NetdiskCookieSync.approvedCredentials(boot1, boot1.config, siteA).get("quark");
         TvFtyQuarkSession.RestoreResult r1 =
                 TvFtyQuarkSession.restoreWithDetail(boot1, grant1, siteA, new Pan(), null, "");
         check(
@@ -1173,11 +1178,13 @@ public final class TvQuarkSessionChecks {
                         && !rejDigests.contains(web),
                 "cold: persisted rejected marker uses SHA-256 digests only (zero plaintext credential)");
 
-        // Cold restart #1 (cleanRestart): fresh Activity, copied vault prefs, cleared in-memory caches
+        // Cold restart #1 (cleanRestart): fresh Activity, copied vault prefs, cleared in-memory
+        // caches
         MainActivity boot2 = newIsolatedActivity("cold-boot2-clean");
         copyPrefs(vault1, boot2.getSharedPreferences(NetdiskCookieSync.VAULT_PREF_NAME, 0));
         boot2.config.sites.add(siteA);
-        String grant2 = NetdiskCookieSync.approvedCredentials(boot2, boot2.config, siteA).get("quark");
+        String grant2 =
+                NetdiskCookieSync.approvedCredentials(boot2, boot2.config, siteA).get("quark");
         TvFtyQuarkSession.RestoreResult r2 =
                 TvFtyQuarkSession.restoreWithDetail(boot2, grant2, siteA, new Pan(), null, "");
         check(
@@ -1197,7 +1204,8 @@ public final class TvQuarkSessionChecks {
         check(
                 liveBoot3 != null && liveBoot3[1].isEmpty(),
                 "cold: restartWithOldPluginCache readLiveAccount suppresses persisted rejected ticket");
-        String grant3 = NetdiskCookieSync.approvedCredentials(boot3, boot3.config, siteA).get("quark");
+        String grant3 =
+                NetdiskCookieSync.approvedCredentials(boot3, boot3.config, siteA).get("quark");
         TvFtyQuarkSession.RestoreResult r3 =
                 TvFtyQuarkSession.restoreWithDetail(boot3, grant3, siteA, new Pan(), null, "");
         check(
@@ -1252,12 +1260,15 @@ public final class TvQuarkSessionChecks {
         boot6.config.sites.add(siteA);
         SharedPreferences vault6 = boot6.getSharedPreferences(NetdiskCookieSync.VAULT_PREF_NAME, 0);
         String expiredEntry =
-                rejDigests.substring(0, rejDigests.indexOf('@')) + "@" + (System.currentTimeMillis() - 1000L);
+                rejDigests.substring(0, rejDigests.indexOf('@'))
+                        + "@"
+                        + (System.currentTimeMillis() - 1000L);
         vault6.edit().putString("quark_st_rej_digests", expiredEntry).apply();
         FixtureAccount acc6 = FixtureAccount.get();
         acc6.web = web;
         acc6.mobile = oldPlugin;
-        String grant6 = NetdiskCookieSync.approvedCredentials(boot6, boot6.config, siteA).get("quark");
+        String grant6 =
+                NetdiskCookieSync.approvedCredentials(boot6, boot6.config, siteA).get("quark");
         TvFtyQuarkSession.RestoreResult r6 =
                 TvFtyQuarkSession.restoreWithDetail(boot6, grant6, siteA, new Pan(), null, "");
         check(

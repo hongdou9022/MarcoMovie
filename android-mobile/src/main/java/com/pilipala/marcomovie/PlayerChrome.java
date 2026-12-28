@@ -96,6 +96,8 @@ final class PlayerChrome {
     boolean hdrSurfaceActive = false;
     boolean unlockPillShown = false;
     private boolean loadingPillShown = true;
+    static final long SEAMLESS_LOADING_DELAY_MS = 450L;
+    private Runnable delayedSeamlessLoadingTask;
     private int mobileHudAnimGen = 0;
     private boolean portraitRailShown = false;
     private boolean mobileTopSlotsInitialized = false;
@@ -539,6 +541,28 @@ final class PlayerChrome {
         return !isTvDevice;
     }
 
+    /** Builds a top-lit cinema frosted glass surface for mobile fullscreen HUD controls. */
+    static GradientDrawable createHudFrostedSurface(
+            MainActivity a, float radiusDp, boolean heavyBackdrop) {
+        boolean reduced = a.isReducedTransparency();
+        GradientDrawable bg;
+        if (reduced) {
+            bg = a.bg(heavyBackdrop ? 0xEE141822 : 0xDC141822, radiusDp);
+        } else {
+            int topColor = heavyBackdrop ? 0xAC1A202D : 0x42181E2B;
+            int botColor = heavyBackdrop ? 0xC811151E : 0x5E10141D;
+            bg =
+                    new GradientDrawable(
+                            GradientDrawable.Orientation.TOP_BOTTOM,
+                            new int[] {topColor, botColor});
+            bg.setCornerRadius(a.dp(radiusDp));
+        }
+        bg.setStroke(
+                Math.max(1, a.dp(0.75f)),
+                reduced ? 0x32FFFFFF : (heavyBackdrop ? 0x38FFFFFF : 0x2EFFFFFF));
+        return bg;
+    }
+
     private FrameLayout buildMobileTopIconButton(
             int icon, float iconSizeDp, String tag, String desc, Runnable action) {
         FrameLayout btn = new FrameLayout(a);
@@ -546,12 +570,12 @@ final class PlayerChrome {
         btn.setContentDescription(desc);
         btn.setClickable(true);
         btn.setFocusable(false);
-        btn.setBackground(a.bg(0x28000000, 999));
+        btn.setBackground(createHudFrostedSurface(a, 999f, false));
         MobileIcons.IconView iv = MobileIcons.create(a, icon, iconSizeDp, MainActivity.WHITE);
         iv.setStrokeWidthUnits(2.0f);
         int px = a.dp(iconSizeDp);
         btn.addView(iv, new FrameLayout.LayoutParams(px, px, Gravity.CENTER));
-        MobileMotion.bindPress(btn, 0.92f);
+        MobileMotion.bindTactilePress(btn, 0.92f);
         btn.setOnClickListener(
                 v -> {
                     cancelActiveTouchGesture();
@@ -893,10 +917,7 @@ final class PlayerChrome {
             mobilePipBtn.setOnLongClickListener(
                     v -> {
                         if (!PlaybackController.shrinkToFloatingMiniPlayer(a)) {
-                            a.toast(
-                                    a.prepared
-                                            ? "当前播放模式暂不支持应用内悬浮小窗"
-                                            : "视频正在加载，画面就绪后即可切换悬浮小窗");
+                            a.toast(a.prepared ? "当前播放模式暂不支持应用内悬浮小窗" : "视频正在加载，画面就绪后即可切换悬浮小窗");
                         }
                         return true;
                     });
@@ -937,11 +958,11 @@ final class PlayerChrome {
                 mobileLiveRotateBtn.setContentDescription("切换横竖屏");
                 mobileLiveRotateBtn.setClickable(true);
                 mobileLiveRotateBtn.setFocusable(false);
-                mobileLiveRotateBtn.setBackground(a.bg(0x28000000, 999));
+                mobileLiveRotateBtn.setBackground(createHudFrostedSurface(a, 999f, false));
                 mobileLiveRotateBtn.addView(
                         mobileLiveRotateIcon,
                         new FrameLayout.LayoutParams(a.dp(18), a.dp(18), Gravity.CENTER));
-                MobileMotion.bindPress(mobileLiveRotateBtn, 0.92f);
+                MobileMotion.bindTactilePress(mobileLiveRotateBtn, 0.92f);
                 mobileLiveRotateBtn.setOnClickListener(
                         v -> {
                             cancelActiveTouchGesture();
@@ -1407,16 +1428,13 @@ final class PlayerChrome {
             lockBtn.setContentDescription("锁定屏幕");
             lockBtn.setClickable(true);
             lockBtn.setFocusable(false);
-            GradientDrawable lockBg =
-                    a.bg(a.isReducedTransparency() ? 0xE0141720 : 0x99141720, 999);
-            lockBg.setStroke(MobileTheme.hairlinePx(a), 0x2EFFFFFF);
-            lockBtn.setBackground(lockBg);
+            lockBtn.setBackground(createHudFrostedSurface(a, 999f, true));
             MobileIcons.IconView lockIv =
                     MobileIcons.create(a, MobileIcons.IC_UNLOCK, 19f, MainActivity.WHITE);
             lockIv.setStrokeWidthUnits(2.0f);
             lockBtn.addView(
                     lockIv, new FrameLayout.LayoutParams(a.dp(19), a.dp(19), Gravity.CENTER));
-            MobileMotion.bindPress(lockBtn, 0.92f);
+            MobileMotion.bindTactilePress(lockBtn, 0.92f);
             lockBtn.setOnClickListener(
                     v -> {
                         cancelActiveTouchGesture();
@@ -1822,9 +1840,7 @@ final class PlayerChrome {
         btn.setContentDescription(label);
         btn.setClickable(true);
         btn.setFocusable(false);
-        GradientDrawable bg = a.bg(a.isReducedTransparency() ? 0xDC141720 : 0x8C141720, 14);
-        bg.setStroke(MobileTheme.hairlinePx(a), 0x2EFFFFFF);
-        btn.setBackground(bg);
+        btn.setBackground(createHudFrostedSurface(a, 14f, true));
         LinearLayout col = a.vertical();
         col.setGravity(Gravity.CENTER);
         MobileIcons.IconView iv = MobileIcons.create(a, icon, 16.5f, MainActivity.WHITE);
@@ -1838,7 +1854,7 @@ final class PlayerChrome {
         tvLp.topMargin = a.dp(2);
         col.addView(tv, tvLp);
         btn.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        MobileMotion.bindPress(btn, 0.92f);
+        MobileMotion.bindTactilePress(btn, 0.92f);
         btn.setOnClickListener(
                 v -> {
                     cancelActiveTouchGesture();
@@ -1917,13 +1933,11 @@ final class PlayerChrome {
         btn.setContentDescription(desc);
         btn.setClickable(true);
         btn.setFocusable(false);
-        GradientDrawable bg = a.bg(a.isReducedTransparency() ? 0xD8141720 : 0x8A141720, 999);
-        bg.setStroke(MobileTheme.hairlinePx(a), 0x2AFFFFFF);
-        btn.setBackground(bg);
+        btn.setBackground(createHudFrostedSurface(a, 999f, true));
         MobileIcons.IconView iv = MobileIcons.create(a, icon, 24f, MainActivity.WHITE);
         iv.setStrokeWidthUnits(1.9f);
         btn.addView(iv, new FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER));
-        MobileMotion.bindPress(btn, 0.92f);
+        MobileMotion.bindTactilePress(btn, 0.92f);
         btn.setOnClickListener(
                 v -> {
                     cancelActiveTouchGesture();
@@ -2864,7 +2878,15 @@ final class PlayerChrome {
         }
     }
 
+    private void cancelDelayedSeamlessLoading() {
+        if (delayedSeamlessLoadingTask != null && a != null && a.ui != null) {
+            a.ui.removeCallbacks(delayedSeamlessLoadingTask);
+        }
+        delayedSeamlessLoadingTask = null;
+    }
+
     void setLoading(boolean value) {
+        cancelDelayedSeamlessLoading();
         loading = value;
         update();
     }
@@ -2892,7 +2914,8 @@ final class PlayerChrome {
         return tvDevice && hdrSurfaceActive && !controlsVisible;
     }
 
-    void switchEpisode(Cms.Episode episode, Cms.Line line) {
+    private String applyEpisodeSwitchChrome(Cms.Episode episode, Cms.Line line) {
+        cancelDelayedSeamlessLoading();
         cancelEpisodeHoldSwitch();
         hdrSurfaceActive = false;
         PlaybackControls.markSleepTimerInPlaceSwitch();
@@ -2954,12 +2977,43 @@ final class PlayerChrome {
             cardTitleView.setText(formatCardTitle(chromeVideo, episode));
         }
         resolution.setText("分辨率读取中");
-        String loadingSub =
-                formatLoadingSubtitle(chromeVideo != null ? chromeVideo.title : "", epName);
+        return formatLoadingSubtitle(chromeVideo != null ? chromeVideo.title : "", epName);
+    }
+
+    void switchEpisode(Cms.Episode episode, Cms.Line line) {
+        String loadingSub = applyEpisodeSwitchChrome(episode, line);
         if (a.playStatus != null) a.playStatus.setText("正在加载播放…");
         setLoadingStatus("正在切换剧集…", loadingSub);
         loading = true;
         update();
+    }
+
+    /**
+     * Updates HUD header/title for an in-place seamless episode transition while suppressing the
+     * center loading card for {@link #SEAMLESS_LOADING_DELAY_MS} so pre-warmed streams transition
+     * frame-to-frame with zero loading spinner flicker.
+     */
+    void switchEpisodeSeamless(Cms.Episode episode, Cms.Line line) {
+        final String loadingSub = applyEpisodeSwitchChrome(episode, line);
+        if (a.playStatus != null) a.playStatus.setText("正在无感衔接下一集…");
+        loading = false;
+        update();
+        Runnable delayed =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (delayedSeamlessLoadingTask != this) return;
+                        delayedSeamlessLoadingTask = null;
+                        if (a.isFinishing() || a.playerChrome != PlayerChrome.this || a.prepared) {
+                            return;
+                        }
+                        setLoadingStatus("正在缓冲下一集…", loadingSub);
+                        loading = true;
+                        update();
+                    }
+                };
+        delayedSeamlessLoadingTask = delayed;
+        a.ui.postDelayed(delayed, SEAMLESS_LOADING_DELAY_MS);
     }
 
     /**

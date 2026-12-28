@@ -374,10 +374,8 @@ void main() {
 
         final backdropFilters =
             tester.widgetList<BackdropFilter>(find.byType(BackdropFilter));
-        expect(backdropFilters, isNotEmpty);
-        for (final bf in backdropFilters) {
-          expect(bf.enabled, isFalse);
-        }
+        // Windows eliminates per-surface BackdropFilter entirely (zero active blurs).
+        expect(backdropFilters.where((bf) => bf.enabled), isEmpty);
 
         await tester.tap(find.text('Push Detail'));
         await tester.pump();

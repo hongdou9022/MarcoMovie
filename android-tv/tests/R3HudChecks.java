@@ -356,7 +356,8 @@ public final class R3HudChecks {
         check(
                 chromeSrc.contains("persistentTitleLogo = new TvArtisticTitleView(a)")
                         && chromeSrc.contains("modernTitleSlot.addView(cardTitleView")
-                        && chromeFlat.contains("boolean eligible = !a.controlsVisible && a.prepared")
+                        && chromeFlat.contains(
+                                "boolean eligible = !a.controlsVisible && a.prepared")
                         && chromeSrc.contains(
                                 "actionHost.setGravity(Gravity.START | Gravity.CENTER_VERTICAL)")
                         && chromeSrc.contains("new TvSpecBadgeView(a, label, badgeUnit)"),

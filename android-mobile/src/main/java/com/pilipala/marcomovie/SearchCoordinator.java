@@ -245,7 +245,9 @@ public final class SearchCoordinator implements AutoCloseable {
     }
 
     private static boolean usesHttpPool(Cms.Site site) {
-        return site.supported()
+        return (site.api != null
+                        && (site.api.startsWith("pansou://") || site.api.startsWith("panapi://")))
+                || site.supported()
                 || HttpT4Engine.eligible(site)
                 || (site.api != null
                         && (site.api.startsWith("emby://account/")

@@ -41,13 +41,16 @@ abstract final class WindowsHeroOrientation {
     required double containerHeight,
     required Size viewportSize,
   }) {
-    if (containerWidth < 700.0) return true;
     final containerAspect =
         containerWidth / math.max(1.0, containerHeight);
+    // Never stretch a 2:3 vertical poster across an ultra-wide short banner
+    // (e.g. 660x302 = 2.19:1) even when narrow!
+    if (containerAspect >= 1.40) return false;
+    if (containerWidth < 680.0) return true;
+    if (containerAspect < 1.18) return true;
     final viewportAspect =
         viewportSize.width / math.max(1.0, viewportSize.height);
-    if (viewportAspect < 1.02) return true;
-    if (containerAspect < 1.15) return true;
+    if (viewportAspect < 0.96 && containerAspect < 1.32) return true;
     return false;
   }
 }
@@ -64,6 +67,7 @@ abstract final class WindowsHeroOrientation {
 ///   cinema lockup (no raw bloated system bold text, no cheesy yellow gradient).
 class WindowsCinemaTitleArt extends StatelessWidget {
   final String title;
+  final String siteName;
   final String semanticsKeySuffix;
   final Uint8List? clearLogoPngBytes;
   final bool clearLogoDarkInk;
@@ -90,6 +94,7 @@ class WindowsCinemaTitleArt extends StatelessWidget {
   const WindowsCinemaTitleArt({
     super.key,
     required this.title,
+    this.siteName = '',
     required this.semanticsKeySuffix,
     this.clearLogoPngBytes,
     this.clearLogoDarkInk = false,
@@ -104,7 +109,10 @@ class WindowsCinemaTitleArt extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasLogo =
         clearLogoPngBytes != null && clearLogoPngBytes!.isNotEmpty;
-    final editorial = CanonicalArtworkMatcher.splitEditorialTitle(title);
+    final editorial = CanonicalArtworkMatcher.splitEditorialTitle(
+      title,
+      siteName: siteName,
+    );
 
     if (hasLogo) {
       final showSubCaption = !clearLogoIsLocalized &&
@@ -114,6 +122,18 @@ class WindowsCinemaTitleArt extends StatelessWidget {
         editorial.mainTitle,
         if (editorial.badge.isNotEmpty) editorial.badge,
       ].where((s) => s.isNotEmpty).join(' · ');
+
+      final logoImg = Image.memory(
+        clearLogoPngBytes!,
+        key: ValueKey<String>(
+          'win-hero-clearlogo-$semanticsKeySuffix',
+        ),
+        fit: BoxFit.contain,
+        alignment: Alignment.centerLeft,
+        filterQuality: FilterQuality.high,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => _buildEditorialTitle(editorial),
+      );
 
       return Semantics(
         label: title,
@@ -133,27 +153,9 @@ class WindowsCinemaTitleArt extends StatelessWidget {
                         Color(0xF8FAF6F0),
                         BlendMode.srcIn,
                       ),
-                      child: Image.memory(
-                        clearLogoPngBytes!,
-                        key: ValueKey<String>(
-                          'win-hero-clearlogo-$semanticsKeySuffix',
-                        ),
-                        fit: BoxFit.contain,
-                        alignment: Alignment.centerLeft,
-                        filterQuality: FilterQuality.high,
-                        gaplessPlayback: true,
-                      ),
+                      child: logoImg,
                     )
-                  : Image.memory(
-                      clearLogoPngBytes!,
-                      key: ValueKey<String>(
-                        'win-hero-clearlogo-$semanticsKeySuffix',
-                      ),
-                      fit: BoxFit.contain,
-                      alignment: Alignment.centerLeft,
-                      filterQuality: FilterQuality.high,
-                      gaplessPlayback: true,
-                    ),
+                  : logoImg,
             ),
             if (showSubCaption && captionText.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -193,6 +195,13 @@ class WindowsCinemaTitleArt extends StatelessWidget {
         ),
       );
     }
+
+    return _buildEditorialTitle(editorial);
+  }
+
+  Widget _buildEditorialTitle(
+    ({String mainTitle, String eyebrow, String badge}) editorial,
+  ) {
 
     final isCjk = CanonicalArtworkMatcher.containsCjk(editorial.mainTitle);
     final displayTitle =
@@ -457,6 +466,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
         (oldWidget.entries.isNotEmpty &&
             oldWidget.entries.first.id != widget.entries.first.id) ||
         oldWidget.isPrivate != widget.isPrivate) {
+      _failedPrimaryUrls.clear();
       _resolveActiveAndNext();
       _restartAutoTimer();
     }
@@ -503,17 +513,26 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
 
   void _onArtworkRevision() {
     if (!mounted || widget.entries.isEmpty || widget.isPrivate) return;
-    final cur = _current;
-    final hit = HeroArtworkCoordinator.instance.peekCached(
-      title: cur.video.title,
-      year: cur.video.year,
-      preferTv: _inferPreferTv(cur.video),
-    );
-    if (hit != null && !identical(_resolvedById[cur.id], hit)) {
-      setState(() => _resolvedById[cur.id] = hit);
-      if (hit.backdropMemoryBytes != null) {
-        _extractPaletteForEntry(cur.id, hit.backdropMemoryBytes!);
+    bool changed = false;
+    for (final entry in widget.entries) {
+      final hit = HeroArtworkCoordinator.instance.peekCached(
+        title: entry.video.title,
+        year: entry.video.year,
+        siteName: entry.site.name,
+        preferTv: _inferPreferTv(entry.video),
+      );
+      if (hit != null && !identical(_resolvedById[entry.id], hit)) {
+        _resolvedById[entry.id] = hit;
+        changed = true;
+        final palBytes =
+            hit.backdropMemoryBytes ?? hit.portraitPosterMemoryBytes;
+        if (palBytes != null) {
+          _extractPaletteForEntry(entry.id, palBytes);
+        }
       }
+    }
+    if (changed && mounted) {
+      setState(() {});
     }
   }
 
@@ -529,18 +548,28 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
       final cached = HeroArtworkCoordinator.instance.peekCached(
         title: entry.video.title,
         year: entry.video.year,
+        siteName: entry.site.name,
         preferTv: preferTv,
       );
       if (cached != null) {
         if (!identical(_resolvedById[entry.id], cached)) {
           _resolvedById[entry.id] = cached;
+          if (mounted) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
         }
         if (cached.backdropMemoryBytes != null) {
           _extractPaletteForEntry(entry.id, cached.backdropMemoryBytes!);
         } else if (cached.portraitPosterMemoryBytes != null) {
           _extractPaletteForEntry(entry.id, cached.portraitPosterMemoryBytes!);
         }
-        return;
+        if (cached.hasVerifiedClearLogo &&
+            cached.hasVerifiedBackdrop &&
+            cached.hasVerifiedPortraitPoster) {
+          return;
+        }
       }
       if (Platform.environment.containsKey('FLUTTER_TEST')) return;
       unawaited(
@@ -548,6 +577,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
             .resolve(
               title: entry.video.title,
               year: entry.video.year,
+              siteName: entry.site.name,
               preferTv: preferTv,
               isPrivate: widget.isPrivate,
             )
@@ -576,6 +606,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
       final cached = HeroArtworkCoordinator.instance.peekCached(
         title: entry.video.title,
         year: entry.video.year,
+        siteName: entry.site.name,
         preferTv: _inferPreferTv(entry.video),
       );
       if (cached != null) {
@@ -648,7 +679,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
             border: widget.edgeToEdge
                 ? null
                 : Border.all(color: const Color(0x1CFFF7EB), width: 1),
-            boxShadow: widget.edgeToEdge
+            boxShadow: widget.edgeToEdge || !t.dark
                 ? null
                 : <BoxShadow>[
                     BoxShadow(
@@ -672,14 +703,16 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                   resolved != null && resolved.hasVerifiedPortraitPoster;
               final availableContentH =
                   math.max(120.0, box.maxHeight - widget.topOverlayClearance);
-              final compact = box.maxWidth < 760 || availableContentH < 300;
+              final compact = box.maxWidth < 760 || availableContentH < 310;
               final veryShort = availableContentH < 278;
-              final showVisualThumbStrip = widget.entries.length > 1 &&
-                  box.maxWidth >= 900 &&
-                  !veryShort;
               final hPad = widget.edgeToEdge
                   ? WinFluentTokens.stagePadding(box.maxWidth)
                   : (compact ? 24.0 : 38.0);
+              final effectiveContentW =
+                  box.maxWidth - widget.leftOverlayClearance - hPad * 2;
+              final showVisualThumbStrip = widget.entries.length > 1 &&
+                  effectiveContentW >= 820 &&
+                  !veryShort;
 
               final Uint8List? primaryMemBytes = usePortraitArt
                   ? (hasVerifiedPortrait
@@ -705,8 +738,8 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                       : (resolved?.backdropHeaders ?? const <String, String>{}))
                   : (resolved?.backdropHeaders ?? const <String, String>{});
               final Alignment primaryAlignment = usePortraitArt
-                  ? const Alignment(0.0, -0.35)
-                  : const Alignment(0.0, -0.20);
+                  ? const Alignment(0.0, -0.22)
+                  : const Alignment(0.0, -0.66);
               final hasDecodedPrimaryMem =
                   primaryMemBytes != null && primaryMemBytes.isNotEmpty;
 
@@ -751,7 +784,8 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                   // Layer 1C (only unmounted when decoded memory bytes already paint).
                   if (!hasDecodedPrimaryMem)
                     if (usePortraitArt)
-                      if (video.poster.trim().isNotEmpty)
+                      if (video.poster.trim().isNotEmpty ||
+                          (!widget.isPrivate && video.title.trim().isNotEmpty))
                         Positioned.fill(
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 360),
@@ -761,10 +795,15 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                               ),
                               child: PosterImage(
                                 url: video.poster,
-                                title: widget.isPrivate ? '' : video.title,
+                                title: widget.isPrivate
+                                    ? ''
+                                    : CanonicalArtworkMatcher.cleanTitle(
+                                        video.title,
+                                        siteName: entry.site.name,
+                                      ),
                                 year: widget.isPrivate ? '' : video.year,
                                 fit: BoxFit.cover,
-                                alignment: const Alignment(0.0, -0.35),
+                                alignment: const Alignment(0.0, -0.22),
                                 highRes: true,
                                 strictHighRes: false,
                                 isPrivate: widget.isPrivate,
@@ -787,7 +826,12 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                           verifiedUrl: fallbackPortraitUrl,
                           verifiedHeaders: fallbackPortraitHeaders,
                           cmsPosterUrl: video.poster,
-                          title: widget.isPrivate ? '' : video.title,
+                          title: widget.isPrivate
+                              ? ''
+                              : CanonicalArtworkMatcher.cleanTitle(
+                                  video.title,
+                                  siteName: entry.site.name,
+                                ),
                           year: widget.isPrivate ? '' : video.year,
                           isPrivate: widget.isPrivate,
                           onBytesLoaded: (bytes) =>
@@ -895,11 +939,15 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
               );
 
               return Stack(
-                key: ValueKey<String>(
-                  'win-hero-orientation-${usePortraitArt ? 'portrait' : 'landscape'}',
-                ),
                 fit: StackFit.expand,
                 children: [
+                  // Leaf orientation marker so tests can verify active mode
+                  // without unmounting & remounting the Hero Stack on resize.
+                  SizedBox.shrink(
+                    key: ValueKey<String>(
+                      'win-hero-orientation-${usePortraitArt ? 'portrait' : 'landscape'}',
+                    ),
+                  ),
                   // Seamless GPU alpha-dissolve mask (BlendMode.dstIn, zero blur)
                   // so the bottom edge of the immersive Hero melts effortlessly
                   // into ANY backdrop gradient (dark, tinted, light, or wallpaper)
@@ -924,11 +972,11 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                               ],
                               stops: <double>[
                                 0.0,
-                                0.50,
                                 0.65,
-                                0.78,
-                                0.89,
-                                0.96,
+                                0.76,
+                                0.84,
+                                0.91,
+                                0.97,
                                 1.0,
                               ],
                             ).createShader(bounds),
@@ -949,7 +997,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                       veryShort
                           ? 16
                           : (widget.edgeToEdge
-                              ? (compact ? 30 : 44)
+                              ? (compact ? 38 : 58)
                               : (compact ? 20 : 28)),
                     ),
                     child: Column(
@@ -962,7 +1010,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                             Expanded(
                               child: ConstrainedBox(
                                 constraints:
-                                    const BoxConstraints(maxWidth: 580),
+                                    const BoxConstraints(maxWidth: 526),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisSize: MainAxisSize.min,
@@ -1033,6 +1081,7 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                                     // Verified ClearLogo PNG OR refined editorial cinema lockup
                                     WindowsCinemaTitleArt(
                                       title: video.title,
+                                      siteName: entry.site.name,
                                       semanticsKeySuffix: entry.id,
                                       clearLogoPngBytes:
                                           resolved?.clearLogoPngBytes,
@@ -1041,73 +1090,44 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                                       clearLogoIsLocalized:
                                           resolved?.clearLogoIsLocalized ?? true,
                                       maxLogoHeight:
-                                          veryShort ? 52 : (compact ? 72 : 104),
+                                          veryShort ? 38 : (compact ? 68 : 104),
                                       maxLogoWidth:
                                           math.min(480, box.maxWidth * 0.54),
                                       fontSize: veryShort
-                                          ? 24
-                                          : (compact ? 30 : 44),
+                                          ? 22
+                                          : (compact ? 28 : 44),
                                       maxLines: veryShort ? 1 : 2,
                                     ),
 
                                     if (metaTokens.isNotEmpty) ...[
-                                      SizedBox(height: veryShort ? 5 : 10),
-                                      Wrap(
-                                        spacing: 8,
-                                        runSpacing: 4,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          for (var i = 0;
-                                              i < metaTokens.length;
-                                              i++) ...[
-                                            if (i > 0)
-                                              const Text(
-                                                '·',
-                                                style: TextStyle(
-                                                  color: Color(0x66FFF7EB),
-                                                  fontSize: 12.5,
-                                                ),
-                                              ),
-                                            Text(
-                                              metaTokens[i],
-                                              style: TextStyle(
-                                                color: i == 0
-                                                    ? const Color(0xFFE8C892)
-                                                    : const Color(0xDDF0E9DF),
-                                                fontSize: 13,
-                                                fontWeight: i == 0
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w500,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
+                                      SizedBox(height: veryShort ? 4 : 10),
+                                      WindowsCinemaMetadata(metaTokens, compact: veryShort),
                                     ],
 
-                                    SizedBox(height: veryShort ? 5 : 10),
-                                    ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 520),
-                                      child: Text(
-                                        _cleanSynopsis(video),
-                                        maxLines:
-                                            veryShort ? 1 : (compact ? 2 : 2),
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Color(0xCCE2DBD0),
-                                          fontSize: 13.5,
-                                          height: 1.56,
-                                          shadows: <Shadow>[
-                                            Shadow(
-                                              color: Color(0x88000000),
-                                              blurRadius: 8,
-                                            ),
-                                          ],
+                                    if (availableContentH >= 256) ...[
+                                      SizedBox(height: veryShort ? 4 : 10),
+                                      ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 520),
+                                        child: Text(
+                                          _cleanSynopsis(video),
+                                          maxLines:
+                                              veryShort ? 1 : (compact ? 2 : 2),
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Color(0xCCE2DBD0),
+                                            fontSize: 13.5,
+                                            height: 1.56,
+                                            shadows: <Shadow>[
+                                              Shadow(
+                                                color: Color(0x88000000),
+                                                blurRadius: 8,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                    ],
 
                                     SizedBox(
                                       height:
@@ -1121,18 +1141,17 @@ class _WindowsSplitCinemaHeroState extends State<WindowsSplitCinemaHero> {
                                       crossAxisAlignment:
                                           WrapCrossAlignment.center,
                                       children: [
-                                        WinFluentButton(
-                                          '立即播放',
+                                        WindowsCinemaAction(
+                                          label: '立即播放',
                                           key: const ValueKey(
                                             'win-hero-play-btn',
                                           ),
                                           icon: CupertinoIcons.play_fill,
-                                          cinemaCta: true,
-                                          cinemaCtaOnDark: true,
+                                          primary: true,
                                           onPressed: () =>
                                               widget.onPlay(entry),
                                         ),
-                                        _HeroTranslucentPillButton(
+                                        WindowsCinemaAction(
                                           key: const ValueKey(
                                             'win-hero-detail-btn',
                                           ),
@@ -1430,8 +1449,15 @@ class _HeroVisualThumbCardState extends State<_HeroVisualThumbCard> {
   @override
   Widget build(BuildContext context) {
     final active = widget.selected;
+    final cleanThumbTitle = CanonicalArtworkMatcher.cleanTitle(
+      widget.entry.video.title,
+      siteName: widget.entry.site.name,
+    );
+    final effectiveThumbTitle = cleanThumbTitle.isNotEmpty
+        ? cleanThumbTitle
+        : widget.entry.video.title;
     return Tooltip(
-      message: widget.entry.video.title,
+      message: effectiveThumbTitle,
       waitDuration: const Duration(milliseconds: 300),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -1456,7 +1482,7 @@ class _HeroVisualThumbCardState extends State<_HeroVisualThumbCard> {
                         : const Color(0x28FFF7EB)),
                 width: active ? 1.8 : 1.0,
               ),
-              boxShadow: active
+              boxShadow: active && WinFluentTokens.of(context).dark
                   ? const <BoxShadow>[
                       BoxShadow(
                         color: Color(0x70000000),
@@ -1474,7 +1500,7 @@ class _HeroVisualThumbCardState extends State<_HeroVisualThumbCard> {
                   opacity: active ? 1.0 : (_hovered ? 0.85 : 0.60),
                   child: PosterImage(
                     url: widget.entry.video.poster,
-                    title: widget.isPrivate ? '' : widget.entry.video.title,
+                    title: widget.isPrivate ? '' : effectiveThumbTitle,
                     year: widget.isPrivate ? '' : widget.entry.video.year,
                     fit: BoxFit.cover,
                     alignment: const Alignment(0.0, -0.25),
@@ -1506,7 +1532,7 @@ class _HeroVisualThumbCardState extends State<_HeroVisualThumbCard> {
                     right: 5,
                     bottom: 3,
                     child: Text(
-                      widget.entry.video.title,
+                      effectiveThumbTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1525,74 +1551,63 @@ class _HeroVisualThumbCardState extends State<_HeroVisualThumbCard> {
   }
 }
 
-class _HeroTranslucentPillButton extends StatefulWidget {
-  final String label;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  const _HeroTranslucentPillButton({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-  });
+/// Shared by the home spotlight and the detail header.
+class WindowsCinemaMetadata extends StatelessWidget {
+  final List<String> entries;
+  final bool compact;
+  const WindowsCinemaMetadata(this.entries, {super.key, this.compact = false});
 
   @override
-  State<_HeroTranslucentPillButton> createState() =>
-      _HeroTranslucentPillButtonState();
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(children: [
+      for (var i = 0; i < entries.length; i++) ...[
+        if (i > 0) const TextSpan(text: '   /   ', style: TextStyle(color: Color(0x80E8C892))),
+        TextSpan(
+          text: entries[i],
+          style: i == 0 ? const TextStyle(
+              color: Color(0xFFF4D4A0), fontWeight: FontWeight.w600) : null,
+        ),
+      ],
+    ]),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: TextStyle(color: const Color(0xFFF1ECE5), fontSize: compact ? 12 : 13,
+        fontWeight: FontWeight.w500, height: 1.4),
+  );
 }
 
-class _HeroTranslucentPillButtonState
-    extends State<_HeroTranslucentPillButton> {
-  bool _hovered = false;
+class WindowsCinemaAction extends StatelessWidget {
+  const WindowsCinemaAction({super.key, required this.label, required this.icon,
+    required this.onPressed, this.active = false, this.primary = false});
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool active, primary;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = WinFluentTokens.of(context).dark;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: WinFluentTokens.fastMotion,
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          decoration: BoxDecoration(
-            color: isDark
-                ? (_hovered
-                    ? const Color(0x33FFF7EB)
-                    : const Color(0x1EFFF7EB))
-                : (_hovered
-                    ? const Color(0xCC181512)
-                    : const Color(0xA6181512)),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: _hovered
-                  ? const Color(0x48FFF7EB)
-                  : const Color(0x2AFFF7EB),
-              width: 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(widget.icon, size: 15, color: const Color(0xFFF5F0E8)),
-              const SizedBox(width: 7),
-              Text(
-                widget.label,
-                style: const TextStyle(
-                  color: Color(0xFFF5F0E8),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
+    const ivory = Color(0xFFF7F2E9);
+    final foreground = primary ? const Color(0xFF181512) :
+        active ? const Color(0xFFF4D29D) : ivory;
+    return TextButton.icon(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: EdgeInsets.symmetric(horizontal: primary ? 21 : 15),
+        foregroundColor: foreground,
+        disabledForegroundColor: const Color(0xBBFFFFFF),
+        backgroundColor: primary ? ivory : active ? const Color(0xEB392D20) : const Color(0xDC1D1A18),
+        disabledBackgroundColor: const Color(0xCC282420),
+        overlayColor: foreground,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        side: BorderSide(color: primary ? const Color(0xFAFFFFFF) :
+            active ? const Color(0x99E2BD82) : const Color(0x38FFF7EB)),
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(fontSize: 13.5,fontWeight: primary ? FontWeight.w700 : FontWeight.w500),
       ),
+      icon: Icon(icon,size: 16),
+      label: Text(label, maxLines: 1,overflow: TextOverflow.ellipsis),
     );
   }
 }
@@ -1620,7 +1635,6 @@ class _HeroIconCircleButtonState extends State<_HeroIconCircleButton> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = WinFluentTokens.of(context).dark;
     return Tooltip(
       message: widget.tooltip,
       child: MouseRegion(
@@ -1637,21 +1651,17 @@ class _HeroIconCircleButtonState extends State<_HeroIconCircleButton> {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: widget.active
-                  ? const Color(0x3CE2BD82)
-                  : (isDark
-                      ? (_hovered
-                          ? const Color(0x33FFF7EB)
-                          : const Color(0x1EFFF7EB))
-                      : (_hovered
-                          ? const Color(0xCC181512)
-                          : const Color(0xA6181512))),
-              shape: BoxShape.circle,
+                  ? const Color(0xEB352B1E)
+                  : (_hovered
+                      ? const Color(0xF52C2926)
+                      : const Color(0xEB1F1D1B)),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: widget.active
-                    ? const Color(0x66E2BD82)
+                    ? const Color(0x88E2BD82)
                     : (_hovered
-                        ? const Color(0x48FFF7EB)
-                        : const Color(0x2AFFF7EB)),
+                        ? const Color(0x4DFFF7EB)
+                        : const Color(0x2EFFF7EB)),
                 width: 1,
               ),
             ),
@@ -1692,7 +1702,15 @@ class _HeroFilmstripSelector extends StatelessWidget {
             if (i > 0) const SizedBox(width: 8),
             _HeroFilmstripDot(
               key: ValueKey<String>('win-hero-dot-$i'),
-              title: entries[i].video.title,
+              title: CanonicalArtworkMatcher.cleanTitle(
+                entries[i].video.title,
+                siteName: entries[i].site.name,
+              ).isNotEmpty
+                  ? CanonicalArtworkMatcher.cleanTitle(
+                      entries[i].video.title,
+                      siteName: entries[i].site.name,
+                    )
+                  : entries[i].video.title,
               selected: i == selectedIndex,
               onTap: () => onSelect(i),
             ),
@@ -1835,8 +1853,8 @@ class WindowsLandscapePortraitFallback extends StatelessWidget {
       art = Image.memory(
         memBytes!,
         fit: BoxFit.cover,
-        alignment: const Alignment(0.0, -0.35),
-        filterQuality: FilterQuality.high,
+        alignment: const Alignment(0.0, -0.78),
+        filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
       );
     } else if (hasVerified) {
@@ -1857,8 +1875,8 @@ class WindowsLandscapePortraitFallback extends StatelessWidget {
         u,
         headers: headers.isEmpty ? null : headers,
         fit: BoxFit.cover,
-        alignment: const Alignment(0.0, -0.35),
-        filterQuality: FilterQuality.high,
+        alignment: const Alignment(0.0, -0.78),
+        filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => _cmsPoster(),
       );
@@ -1868,8 +1886,12 @@ class WindowsLandscapePortraitFallback extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, box) {
+        // Keep a portrait-faithful aspect (~0.78 of stage height, capped at 52%
+        // of wide stage width) on the right so vertical key art never zooms
+        // 2.5x or chops top titles/faces while a 16:9 backdrop is unavailable.
+        final double maxAllowedW = math.max(240.0, box.maxWidth * 0.52);
         final double artWidth =
-            (box.maxWidth * 0.66).clamp(box.maxHeight * 0.95, box.maxWidth);
+            (box.maxHeight * 0.78).clamp(math.min(240.0, maxAllowedW), maxAllowedW);
         return Align(
           alignment: Alignment.centerRight,
           child: SizedBox(
@@ -1882,11 +1904,11 @@ class WindowsLandscapePortraitFallback extends StatelessWidget {
                 end: Alignment.centerRight,
                 colors: <Color>[
                   Color(0x00FFFFFF),
-                  Color(0x52FFFFFF),
-                  Color(0xCCFFFFFF),
+                  Color(0x66FFFFFF),
+                  Color(0xD8FFFFFF),
                   Color(0xFFFFFFFF),
                 ],
-                stops: <double>[0.0, 0.22, 0.44, 0.64],
+                stops: <double>[0.0, 0.18, 0.36, 0.54],
               ).createShader(bounds),
               child: art,
             ),
@@ -1905,7 +1927,7 @@ class WindowsLandscapePortraitFallback extends StatelessWidget {
       title: isPrivate ? '' : title,
       year: isPrivate ? '' : year,
       fit: BoxFit.cover,
-      alignment: const Alignment(0.0, -0.35),
+      alignment: const Alignment(0.0, -0.78),
       highRes: true,
       strictHighRes: false,
       isPrivate: isPrivate,

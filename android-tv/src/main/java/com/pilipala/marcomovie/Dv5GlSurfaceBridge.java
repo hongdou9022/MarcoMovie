@@ -50,7 +50,11 @@ final class Dv5GlSurfaceBridge implements SurfaceTexture.OnFrameAvailableListene
 
     static final String FRAGMENT_SHADER =
             "#extension GL_OES_EGL_image_external : require\n"
+                    + "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+                    + "precision highp float;\n"
+                    + "#else\n"
                     + "precision mediump float;\n"
+                    + "#endif\n"
                     + "uniform samplerExternalOES uTexture;\n"
                     + "varying vec2 vTexCoord;\n"
                     + "void main() {\n"
@@ -78,10 +82,8 @@ final class Dv5GlSurfaceBridge implements SurfaceTexture.OnFrameAvailableListene
                     + "}\n";
 
     private static final float[] QUAD_POS = {
-        -1.0f, -1.0f,
-         1.0f, -1.0f,
-        -1.0f,  1.0f,
-         1.0f,  1.0f,
+        -1.0f, -1.0f, 1.0f, -1.0f,
+        -1.0f, 1.0f, 1.0f, 1.0f,
     };
 
     private static final float[] QUAD_TEX = {

@@ -25,9 +25,14 @@ final class SeriesScrapeStore {
         String matchedTitle = "";
         String metadataSource = "";
         String subjectId = "";
+        String tmdbId = "";
+        String mediaType = "";
         String posterUrl = "";
         String backdropUrl = "";
         String logoUrl = "";
+        boolean scrapeDisabled;
+        boolean logoDisabled;
+        boolean manualLogoSelected;
         // 0.7.6 checked the language, but did not check the public regional gallery.
         private String previousScreenedLogoUrl = "";
         private OverrideRecord loadedBinding;
@@ -53,9 +58,14 @@ final class SeriesScrapeStore {
 
         boolean isEmpty() {
             return matchedTitle.isEmpty()
+                    && tmdbId.isEmpty()
+                    && mediaType.isEmpty()
                     && posterUrl.isEmpty()
                     && backdropUrl.isEmpty()
                     && logoUrl.isEmpty()
+                    && !scrapeDisabled
+                    && !logoDisabled
+                    && !manualLogoSelected
                     && previousScreenedLogoUrl.isEmpty()
                     && legacyLogoUrl.isEmpty()
                     && synopsis.isEmpty()
@@ -76,9 +86,14 @@ final class SeriesScrapeStore {
             c.matchedTitle = matchedTitle;
             c.metadataSource = metadataSource;
             c.subjectId = subjectId;
+            c.tmdbId = tmdbId;
+            c.mediaType = mediaType;
             c.posterUrl = posterUrl;
             c.backdropUrl = backdropUrl;
             c.logoUrl = logoUrl;
+            c.scrapeDisabled = scrapeDisabled;
+            c.logoDisabled = logoDisabled;
+            c.manualLogoSelected = manualLogoSelected;
             c.previousScreenedLogoUrl = previousScreenedLogoUrl;
             c.loadedBinding = loadedBinding;
             c.legacyLogoUrl = legacyLogoUrl;
@@ -108,9 +123,14 @@ final class SeriesScrapeStore {
             if (!matchedTitle.isEmpty()) obj.put("matchedTitle", matchedTitle);
             if (!metadataSource.isEmpty()) obj.put("metadataSource", metadataSource);
             if (!subjectId.isEmpty()) obj.put("subjectId", subjectId);
+            if (!tmdbId.isEmpty()) obj.put("tmdbId", tmdbId);
+            if (!mediaType.isEmpty()) obj.put("mediaType", mediaType);
             if (!posterUrl.isEmpty()) obj.put("posterUrl", posterUrl);
             if (!backdropUrl.isEmpty()) obj.put("backdropUrl", backdropUrl);
             if (!logoUrl.isEmpty()) obj.put("catalogTitleLogoUrl", logoUrl);
+            if (scrapeDisabled) obj.put("scrapeDisabled", true);
+            if (logoDisabled) obj.put("logoDisabled", true);
+            if (manualLogoSelected) obj.put("manualLogoSelected", true);
             if (!previousScreenedLogoUrl.isEmpty())
                 obj.put("screenedTitleLogoUrl", previousScreenedLogoUrl);
             if (!legacyLogoUrl.isEmpty()) obj.put("logoUrl", legacyLogoUrl);
@@ -161,9 +181,14 @@ final class SeriesScrapeStore {
             r.matchedTitle = safeStr(obj, "matchedTitle", "");
             r.metadataSource = safeStr(obj, "metadataSource", "");
             r.subjectId = safeStr(obj, "subjectId", "");
+            r.tmdbId = safeStr(obj, "tmdbId", "");
+            r.mediaType = safeStr(obj, "mediaType", "");
             r.posterUrl = safeStr(obj, "posterUrl", "");
             r.backdropUrl = safeStr(obj, "backdropUrl", "");
             r.logoUrl = safeStr(obj, "catalogTitleLogoUrl", "");
+            r.scrapeDisabled = obj.optBoolean("scrapeDisabled", false);
+            r.logoDisabled = obj.optBoolean("logoDisabled", false);
+            r.manualLogoSelected = obj.optBoolean("manualLogoSelected", false);
             r.previousScreenedLogoUrl =
                     r.logoUrl.isEmpty() ? safeStr(obj, "screenedTitleLogoUrl", "") : "";
             r.legacyLogoUrl = safeStr(obj, "logoUrl", "");
@@ -233,10 +258,25 @@ final class SeriesScrapeStore {
 
     private SeriesScrapeStore() {}
 
+    static boolean isGenericPlaceholderVideoId(String rawId) {
+        if (rawId == null) return true;
+        String v = rawId.trim().toLowerCase(java.util.Locale.ROOT);
+        return v.isEmpty()
+                || "0".equals(v)
+                || "1".equals(v)
+                || "vod".equals(v)
+                || "detail".equals(v)
+                || "play".equals(v)
+                || "video".equals(v)
+                || "default".equals(v)
+                || "null".equals(v)
+                || "undefined".equals(v);
+    }
+
     static String primaryKey(String siteKey, String videoId) {
         String s = siteKey == null ? "" : siteKey.trim();
         String v = videoId == null ? "" : videoId.trim();
-        if (s.isEmpty() || v.isEmpty()) return "";
+        if (s.isEmpty() || isGenericPlaceholderVideoId(v)) return "";
         return "item:" + s + "::" + v;
     }
 
@@ -263,7 +303,7 @@ final class SeriesScrapeStore {
             }
             String cleanSite = siteKey == null ? "" : siteKey.trim();
             String cleanVid = videoId == null ? "" : videoId.trim();
-            if (cleanSite.isEmpty() && !cleanVid.isEmpty()) {
+            if (cleanSite.isEmpty() && !isGenericPlaceholderVideoId(cleanVid)) {
                 String suffix = "::" + cleanVid;
                 OverrideRecord byId = null;
                 boolean ambiguous = false;
@@ -372,6 +412,8 @@ final class SeriesScrapeStore {
         if (pk.isEmpty()) pk = tk;
         if (pk.isEmpty()) return;
         boolean backdropChanged = false;
+        boolean logoChanged = false;
+        boolean workChanged = false;
         String prevMatchedTitle = "";
         String prevYear = "";
         synchronized (LOCK) {
@@ -386,6 +428,12 @@ final class SeriesScrapeStore {
             }
             if (record.isEmpty()) {
                 backdropChanged = prev != null && !prev.backdropUrl.isEmpty();
+                logoChanged =
+                        prev != null
+                                && (!prev.logoUrl.isEmpty()
+                                        || prev.logoDisabled
+                                        || prev.scrapeDisabled);
+                workChanged = prev != null && !prev.matchedTitle.isEmpty();
                 cache.remove(pk);
                 if (!tk.isEmpty() && !tk.equals(pk)) cache.remove(tk);
                 String prevMtk = titleKey(prevMatchedTitle);
@@ -395,17 +443,19 @@ final class SeriesScrapeStore {
                 copy.loadedBinding = null;
                 boolean sameBinding = pk.equals(record.key) && sameWork(prev, copy);
                 if (!sameBinding
+                        && !copy.manualLogoSelected
                         && prev != null
                         && copy.logoUrl.equals(prev.logoUrl)
                         && pk.equals(record.key)) copy.logoUrl = "";
                 if (sameBinding
+                        && !copy.logoDisabled
                         && !prev.logoUrl.isEmpty()
                         && (!copy.previousScreenedLogoUrl.isEmpty()
                                 || copy.legacyLogoUrl.equals(prev.logoUrl))
                         && copy.logoUrl.isEmpty()) {
                     copy.logoUrl = prev.logoUrl;
                 }
-                if (!sameBinding || !copy.logoUrl.isEmpty()) {
+                if (!sameBinding || !copy.logoUrl.isEmpty() || copy.logoDisabled) {
                     copy.legacyLogoUrl = "";
                     copy.previousScreenedLogoUrl = "";
                 }
@@ -415,9 +465,20 @@ final class SeriesScrapeStore {
                         prev == null
                                 ? !copy.backdropUrl.isEmpty()
                                 : !prev.backdropUrl.equals(copy.backdropUrl);
+                logoChanged =
+                        prev == null
+                                ? (!copy.logoUrl.isEmpty()
+                                        || copy.logoDisabled
+                                        || copy.scrapeDisabled)
+                                : (!prev.logoUrl.equals(copy.logoUrl)
+                                        || prev.logoDisabled != copy.logoDisabled
+                                        || prev.scrapeDisabled != copy.scrapeDisabled);
+                workChanged = prev != null && !sameWork(prev, copy);
                 putLocked(pk, copy);
                 if (!pk.startsWith("title:")) {
-                    if (!copy.backdropUrl.isEmpty() || !copy.logoUrl.isEmpty()) {
+                    if (!copy.scrapeDisabled
+                            && !copy.logoDisabled
+                            && (!copy.backdropUrl.isEmpty() || !copy.logoUrl.isEmpty())) {
                         syncTitleArtworkLocked(tk, copy);
                         syncTitleArtworkLocked(titleKey(copy.matchedTitle), copy);
                     } else if (prev != null
@@ -430,7 +491,7 @@ final class SeriesScrapeStore {
             persistLocked(context);
         }
         ImmersivePoster.clearBundleCache();
-        if (backdropChanged) {
+        if (backdropChanged || logoChanged || workChanged) {
             String effectiveYear = record.year.isEmpty() ? prevYear : record.year;
             String effectiveMatched =
                     record.matchedTitle.isEmpty() ? prevMatchedTitle : record.matchedTitle;
@@ -442,6 +503,8 @@ final class SeriesScrapeStore {
         return left != null
                 && right != null
                 && left.subjectId.equals(right.subjectId)
+                && left.tmdbId.equals(right.tmdbId)
+                && left.mediaType.equals(right.mediaType)
                 && left.metadataSource.equals(right.metadataSource)
                 && left.matchedTitle.equals(right.matchedTitle)
                 && left.year.equals(right.year);
@@ -518,7 +581,7 @@ final class SeriesScrapeStore {
             if (!mtk.isEmpty() && cache.remove(mtk) != null) changed = true;
             String cleanSite = siteKey == null ? "" : siteKey.trim();
             String cleanVid = videoId == null ? "" : videoId.trim();
-            if (cleanSite.isEmpty() && !cleanVid.isEmpty()) {
+            if (cleanSite.isEmpty() && !isGenericPlaceholderVideoId(cleanVid)) {
                 String suffix = "::" + cleanVid;
                 Iterator<Map.Entry<String, OverrideRecord>> it = cache.entrySet().iterator();
                 while (it.hasNext()) {

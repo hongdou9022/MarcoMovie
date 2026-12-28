@@ -83,6 +83,18 @@ final class GuardEngine {
                 site.jar != null && !site.jar.trim().isEmpty() ? site.jar : config.spider;
         // All acquisition, declared digest and ZIP checks occur before any permissible fallback.
         File artifact = CspEngine.obtain(context, declaration);
+        boolean nodeEnabledByUser = true;
+        try {
+            android.content.SharedPreferences prefs =
+                    context.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
+            if (prefs != null) {
+                nodeEnabledByUser = prefs.getBoolean(Prefs.CATPAW_NODE_ENABLED, true);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!nodeEnabledByUser || artifact.length() > 16L * 1024L * 1024L) {
+            return fallback.open();
+        }
         byte[] data;
         try (InputStream input = new FileInputStream(artifact);
                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {

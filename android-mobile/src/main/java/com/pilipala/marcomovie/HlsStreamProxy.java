@@ -120,6 +120,40 @@ public final class HlsStreamProxy {
 
     private HlsStreamProxy() {}
 
+    public static boolean isHlsPlaylistPath(String path) {
+        return "/hls".equals(path) || "/hls.m3u8".equals(path);
+    }
+
+    public static boolean isHlsSegmentPath(String path) {
+        return "/seg".equals(path) || (path != null && path.startsWith("/seg."));
+    }
+
+    public static boolean isHlsRoutePath(String path) {
+        return isHlsPlaylistPath(path) || isHlsSegmentPath(path);
+    }
+
+    public static boolean isLocalHlsProxyUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        return lower.contains("/hls?") || lower.contains("/hls.m3u8?");
+    }
+
+    static String segmentRouteForUrl(String resolvedUrl, boolean raw) {
+        if (resolvedUrl != null && !resolvedUrl.isEmpty()) {
+            String clean = resolvedUrl.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+            if (clean.endsWith(".m4s")) return "/seg.m4s";
+            if (clean.endsWith(".mp4") || clean.endsWith(".cmfv") || clean.endsWith(".cmfa")) {
+                return "/seg.mp4";
+            }
+            if (clean.endsWith(".aac")) return "/seg.aac";
+            if (clean.endsWith(".mp3")) return "/seg.mp3";
+            if (clean.endsWith(".ac3") || clean.endsWith(".eac3")) return "/seg.ac3";
+            if (clean.endsWith(".vtt")) return "/seg.vtt";
+            if (clean.endsWith(".key")) return "/seg.key";
+        }
+        return raw ? "/seg.bin" : "/seg.ts";
+    }
+
     public static boolean looksLikeHls(String url, String declaredMime) {
         if (declaredMime != null && declaredMime.toLowerCase(Locale.ROOT).contains("mpegurl")) {
             return true;
@@ -127,7 +161,10 @@ public final class HlsStreamProxy {
         if (url == null || !Cms.isHttp(url)) return false;
         String lower = url.toLowerCase(Locale.ROOT);
         if (ProxyAddress.isLoopbackHost(safeHost(url))
-                && (lower.contains("/hls?") || lower.contains("/seg?"))) {
+                && (lower.contains("/hls?")
+                        || lower.contains("/hls.m3u8?")
+                        || lower.contains("/seg?")
+                        || lower.contains("/seg."))) {
             return false;
         }
         String path = lower.split("[?#]", 2)[0];
@@ -152,7 +189,7 @@ public final class HlsStreamProxy {
         Session session = new Session(sid, headers, stripAds);
         int rootId = session.registerUrl(playlistUrl);
         SESSIONS.put(sid, session);
-        return buildLocalUrl("/hls", sid, rootId, false);
+        return buildLocalUrl("/hls.m3u8", sid, rootId, false);
     }
 
     /**
@@ -437,7 +474,9 @@ public final class HlsStreamProxy {
     private static boolean isImplicitIvAes128(String keyLine) {
         if (keyLine == null || keyLine.isEmpty()) return false;
         String upper = keyLine.toUpperCase(Locale.ROOT);
-        return upper.contains("METHOD=AES-128") && !upper.contains(",IV=") && !upper.contains(" IV=");
+        return upper.contains("METHOD=AES-128")
+                && !upper.contains(",IV=")
+                && !upper.contains(" IV=");
     }
 
     private static String appendExplicitIv(String keyLine, long mediaSeq) {
@@ -591,7 +630,8 @@ public final class HlsStreamProxy {
             if (t.startsWith("#EXT-X-KEY:")) {
                 runningKeyLine = line;
                 if (current == null) {
-                    // Defer attaching KEY to block 0 so stripping a pre-roll ad never leaks its key.
+                    // Defer attaching KEY to block 0 so stripping a pre-roll ad never leaks its
+                    // key.
                     pendingPreBlockTags.add(line);
                     continue;
                 }
@@ -761,7 +801,8 @@ public final class HlsStreamProxy {
                             && !dominantStem.equals(b.stemSignature)
                             && dominantStem.equals(blocks.get(i - 1).stemSignature)
                             && dominantStem.equals(blocks.get(i + 1).stemSignature);
-            boolean preRollForeignAd = i == 0 && isLongVodFeature && compactAdWindow && foreignPrefix;
+            boolean preRollForeignAd =
+                    i == 0 && isLongVodFeature && compactAdWindow && foreignPrefix;
             boolean likelyAd =
                     shortBlock
                             && (b.adUrlHint
@@ -968,7 +1009,7 @@ public final class HlsStreamProxy {
             LocalProxy.simple(out, 404, "HLS target not found");
             return false;
         }
-        if ("/hls".equals(path)) {
+        if (isHlsPlaylistPath(path)) {
             return servePlaylist(session, targetUrl, method, out);
         }
         boolean raw = "1".equals(queryParams.get("raw"));
@@ -1033,7 +1074,10 @@ public final class HlsStreamProxy {
                         (resolved, isPlaylist, isRaw) -> {
                             int id = session.registerUrl(resolved);
                             return buildLocalUrl(
-                                    isPlaylist ? "/hls" : "/seg", session.id, id, isRaw);
+                                    isPlaylist ? "/hls.m3u8" : segmentRouteForUrl(resolved, isRaw),
+                                    session.id,
+                                    id,
+                                    isRaw);
                         },
                         statsOut);
         if (statsOut[0] != null && statsOut[0].hasStrippedAds()) {

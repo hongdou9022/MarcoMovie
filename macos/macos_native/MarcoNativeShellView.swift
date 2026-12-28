@@ -2063,6 +2063,10 @@ struct MarcoSpaceHubContainerView: View {
   private func badgeText(for section: MarcoSidebarSection) -> String? {
     switch section {
     case .favorites:
+      let unread = store.unreadFavoriteUpdates.count
+      if unread > 0 {
+        return "\(unread) 更新"
+      }
       return store.favorites.isEmpty ? nil : "\(store.favorites.count)"
     case .history:
       return store.history.isEmpty ? nil : "\(store.history.count)"
@@ -2166,6 +2170,7 @@ struct MarcoPosterImageView: View {
   var contentMode: ContentMode = .fill
   var alignment: Alignment = .center
   var smartHeroFraming: Bool = false
+  var transparentWhenLoading: Bool = false
   var placeholderSymbol: String? = nil
   var onDominantColor: ((Color) -> Void)? = nil
   var onImageAspectKnown: ((Bool) -> Void)? = nil
@@ -2190,6 +2195,7 @@ struct MarcoPosterImageView: View {
     contentMode: ContentMode = .fill,
     alignment: Alignment = .center,
     smartHeroFraming: Bool = false,
+    transparentWhenLoading: Bool = false,
     placeholderSymbol: String? = nil,
     onDominantColor: ((Color) -> Void)? = nil,
     onImageAspectKnown: ((Bool) -> Void)? = nil,
@@ -2207,6 +2213,7 @@ struct MarcoPosterImageView: View {
     self.contentMode = contentMode
     self.alignment = alignment
     self.smartHeroFraming = smartHeroFraming
+    self.transparentWhenLoading = transparentWhenLoading
     self.placeholderSymbol = placeholderSymbol
     self.onDominantColor = onDominantColor
     self.onImageAspectKnown = onImageAspectKnown
@@ -2285,7 +2292,9 @@ struct MarcoPosterImageView: View {
     let activeImage = resolvedActiveImage
 
     ZStack {
-      posterPlaceholder
+      if !transparentWhenLoading {
+        posterPlaceholder
+      }
 
       if let img = activeImage {
         if smartHeroFraming && isPortraitImage(img) {

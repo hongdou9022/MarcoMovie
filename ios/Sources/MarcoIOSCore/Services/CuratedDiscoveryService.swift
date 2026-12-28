@@ -947,6 +947,43 @@ public enum CuratedDiscoveryService {
         return video.poster
     }
 
+    /// Returns `true` when `rawUrl` matches well-known vertical portrait poster URL patterns
+    /// (such as Douban `/ratio_poster/`, Tencent `vcover_vt_pic`, or portrait aspect suffixes).
+    public static func isLikelyVerticalPosterUrl(_ rawUrl: String) -> Bool {
+        let lower = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let verticalMarkers = [
+            "ratio_poster",
+            "/view/subject/",
+            "vcover_vt_pic",
+            "/vertical/",
+            "_260_360",
+            "_2_3.",
+            "_2_3_",
+            "_3_4.",
+            "_3_4_",
+        ]
+        return verticalMarkers.contains { lower.contains($0) }
+    }
+
+    /// Returns an explicit, non-poster backdrop URL for `video` (`video.backdropUrl` or cached
+    /// curated `backdropById`), or `""` when no distinct landscape backdrop exists.
+    /// Unlike `backdropFor(_:)`, this never falls back to a vertical `video.poster` URL.
+    public static func explicitBackdropFor(_ video: CmsVideo) -> String {
+        let poster = video.poster.trimmingCharacters(in: .whitespacesAndNewlines)
+        let direct = video.backdropUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !direct.isEmpty && direct != poster && !isLikelyVerticalPosterUrl(direct) {
+            return direct
+        }
+        state.lock.lock()
+        let hit = state.backdropById[video.id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        state.lock.unlock()
+        if !hit.isEmpty && hit != poster && !isLikelyVerticalPosterUrl(hit) {
+            return hit
+        }
+        return ""
+    }
+
     public static func genreFor(_ video: CmsVideo) -> String {
         state.lock.lock()
         defer { state.lock.unlock() }
@@ -2237,14 +2274,53 @@ public enum CuratedDiscoveryService {
         return s
     }
 
+    private static let editionOrSeasonSuffixRegex = try! NSRegularExpression(
+        pattern: #"^(?:第[一二三四五六七八九十百0-9]+[季部篇辑期章卷集]|season[0-9]{1,2}|s[0-9]{1,2}(?:e[0-9]{1,3})?|part[0-9]{1,2}|上部|下部|上篇|下篇|全集|完结篇|完结版|最终季|最终章|(?:国语|粤语|沪语|台配|普语|原声|英语|日语|韩语|中字|双语|配音|电影|剧场|动画|真人|特别|番外|加长|导演剪辑|未删减|完整|重制|修复|高清|蓝光|超清|臻彩|杜比|4k|1080p|2160p|bd|hd)+(?:版|篇|本|全集)?)$"#,
+        options: [.caseInsensitive]
+    )
+
+    private static func isEditionOrSeasonSuffix(_ remainder: String) -> Bool {
+        let r = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !r.isEmpty else { return false }
+        return editionOrSeasonSuffixRegex.firstMatch(
+            in: r,
+            options: [],
+            range: NSRange(r.startIndex..., in: r)
+        ) != nil
+    }
+
     public static func titleMatchScore(targetTitle: String, candidateTitle: String) -> Int {
         let a = normalizeMatchKey(targetTitle)
         let b = normalizeMatchKey(candidateTitle)
         guard !a.isEmpty, !b.isEmpty else { return 0 }
         if a == b { return 100 }
         if areZhiDeEquivalentTitles(a, b) { return 95 }
-        if b.hasPrefix(a) || a.hasPrefix(b) { return 80 }
-        if b.contains(a) || a.contains(b) { return 60 }
+
+        if b.hasPrefix(a) {
+            let rem = String(b.dropFirst(a.count))
+            if isEditionOrSeasonSuffix(rem) {
+                return 85
+            }
+            if a.count >= 4 && Double(a.count) / Double(b.count) >= 0.72 {
+                return 80
+            }
+        } else if a.hasPrefix(b) {
+            let rem = String(a.dropFirst(b.count))
+            if b.count >= 2 && isEditionOrSeasonSuffix(rem) {
+                return 85
+            }
+            if b.count >= 5 && Double(b.count) / Double(a.count) >= 0.78 {
+                return 80
+            }
+        }
+
+        if b.contains(a) || a.contains(b) {
+            let shorter = min(a.count, b.count)
+            let longer = max(a.count, b.count)
+            if shorter >= 4 && Double(shorter) / Double(longer) >= 0.68 {
+                return 60
+            }
+        }
         return 0
     }
 

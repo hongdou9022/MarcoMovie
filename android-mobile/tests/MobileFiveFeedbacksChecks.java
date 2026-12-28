@@ -125,8 +125,7 @@ public final class MobileFiveFeedbacksChecks {
         check(chosenVid == 3, "Bilibili multi-track DASH selects 4K native SDR sibling vid=3");
 
         // When active track is NOT HDR/BT.2020 and lacks HDR descriptor, no switch occurs
-        JSONObject activeSdr =
-                new JSONObject(sdr4kTrack.toString()).put("selected", true);
+        JSONObject activeSdr = new JSONObject(sdr4kTrack.toString()).put("selected", true);
         int stayOnSdr =
                 MpvPlayer.choosePreferredSdrVideoTrackId(
                         Arrays.asList(activeSdr, sdr1080pTrack),
@@ -152,12 +151,16 @@ public final class MobileFiveFeedbacksChecks {
         int withCoverTrack =
                 MpvPlayer.choosePreferredSdrVideoTrackId(
                         Arrays.asList(dvTrack, coverTrack), true, Collections.<Integer>emptySet());
-        check(withCoverTrack == -1, "Embedded mjpeg cover track is never mistaken for an SDR video track");
+        check(
+                withCoverTrack == -1,
+                "Embedded mjpeg cover track is never mistaken for an SDR video track");
 
         // Adaptive multi-track gate accepts DASH/HLS and rejects Blu-ray M2TS & Matroska MKV
         check(
-                MpvPlayer.isAdaptiveMultiTrackFormat("dash", "", "https://upos.bilivideo.com/play.mpd")
-                        && MpvPlayer.isAdaptiveMultiTrackFormat("hls", "", "https://cdn.example/live.m3u8")
+                MpvPlayer.isAdaptiveMultiTrackFormat(
+                                "dash", "", "https://upos.bilivideo.com/play.mpd")
+                        && MpvPlayer.isAdaptiveMultiTrackFormat(
+                                "hls", "", "https://cdn.example/live.m3u8")
                         && !MpvPlayer.isAdaptiveMultiTrackFormat(
                                 "mpegts", "", "http://127.0.0.1:19800/bluray/00001.m2ts")
                         && !MpvPlayer.isAdaptiveMultiTrackFormat(
@@ -168,23 +171,58 @@ public final class MobileFiveFeedbacksChecks {
         // hardware MediaCodec decode for limited-range 4K Wide-Gamut SDR ("臻彩 4KSDR")
         check(
                 !MpvPlayer.requiresSoftwareDecodeForDolbyVision(
-                        -1, "bt.2020-ncl", "bt.2020", "bt.1886", "limited", "nv12", "mediacodec-copy", false),
+                        -1,
+                        "bt.2020-ncl",
+                        "bt.2020",
+                        "bt.1886",
+                        "limited",
+                        "nv12",
+                        "mediacodec-copy",
+                        false),
                 "Limited-range 4K Wide-Gamut SDR (臻彩 4KSDR, bt.2020 + bt.1886 + limited) stays on HW decode");
         check(
                 !MpvPlayer.requiresSoftwareDecodeForDolbyVision(
-                        -1, "bt.2020-ncl", "bt.2020", "bt.1886", "limited", "mediacodec", "mediacodec", false),
+                        -1,
+                        "bt.2020-ncl",
+                        "bt.2020",
+                        "bt.1886",
+                        "limited",
+                        "mediacodec",
+                        "mediacodec",
+                        false),
                 "Opaque mediacodec surface with limited-range 4K Wide-Gamut SDR stays on HW decode");
         check(
                 MpvPlayer.requiresSoftwareDecodeForDolbyVision(
-                        -1, "bt.2020-ncl", "bt.2020", "bt.1886", "full", "nv12", "mediacodec-copy", false),
+                        -1,
+                        "bt.2020-ncl",
+                        "bt.2020",
+                        "bt.1886",
+                        "full",
+                        "nv12",
+                        "mediacodec-copy",
+                        false),
                 "Full-range stripped DV5 (bt.2020 + bt.1886 + full + nv12) promotes to SW decode");
         check(
                 !MpvPlayer.requiresSoftwareDecodeForDolbyVision(
-                        -1, "bt.2020-ncl", "bt.2020", "", "limited", "nv12", "mediacodec-copy", false),
+                        -1,
+                        "bt.2020-ncl",
+                        "bt.2020",
+                        "",
+                        "limited",
+                        "nv12",
+                        "mediacodec-copy",
+                        false),
                 "Unobserved empty gamma does not prematurely force HDR10 stream to software decode");
         check(
                 !MpvPlayer.requiresSoftwareDecodeForDolbyVision(
-                        -1, "bt.2020-ncl", "bt.2020", "pq", "limited", "nv12", "mediacodec-copy", false),
+                        -1,
+                        "bt.2020-ncl",
+                        "bt.2020",
+                        "pq",
+                        "limited",
+                        "nv12",
+                        "mediacodec-copy",
+                        false),
                 "Properly tagged HDR10 PQ stream stays on hardware mediacodec-copy");
         check(
                 !MpvPlayer.requiresSoftwareDecodeForDolbyVision(
@@ -197,7 +235,8 @@ public final class MobileFiveFeedbacksChecks {
                         && mpvSrc.contains("MPVLib.setOptionString(\"target-peak\", \"203\")")
                         && mpvSrc.contains("MPVLib.setPropertyString(\"target-trc\", \"srgb\")")
                         && mpvSrc.contains("MPVLib.setPropertyString(\"target-peak\", \"203\")")
-                        && mpvSrc.contains("MPVLib.setPropertyString(\"tone-mapping\", \"bt.2390\")"),
+                        && mpvSrc.contains(
+                                "MPVLib.setPropertyString(\"tone-mapping\", \"bt.2390\")"),
                 "MpvPlayer configures sRGB target-trc + target-peak=203 + bt.2390 bright HDR10 tone-mapping");
         check(
                 !mpvSrc.contains("bt.2446a"),
@@ -227,17 +266,9 @@ public final class MobileFiveFeedbacksChecks {
                                 "quark",
                                 "测试片")
                         && MpvPlayer.isLikelyHdrPreflight(
-                                "https://cdn.example/demo.mp4",
-                                "正片 10bit HLG",
-                                "主线",
-                                "vod",
-                                "测试片")
+                                "https://cdn.example/demo.mp4", "正片 10bit HLG", "主线", "vod", "测试片")
                         && MpvPlayer.isLikelyHdrPreflight(
-                                "https://cdn.example/movie_4KHDR10.mkv",
-                                "正片",
-                                "主线",
-                                "vod",
-                                "测试片")
+                                "https://cdn.example/movie_4KHDR10.mkv", "正片", "主线", "vod", "测试片")
                         && MpvPlayer.isLikelyHdrPreflight(
                                 "http://127.0.0.1:19800/proxy?do=bili&id=1",
                                 "第1集",
@@ -273,7 +304,9 @@ public final class MobileFiveFeedbacksChecks {
                 "isLikelyHdrPreflight keeps plain SDR, 4KSDR, Dolby Atmos SDR, ?hdr=0, and Live TV on fast zero-copy mediacodec + vo=gpu");
         check(
                 Math.abs(MpvPlayer.resolveResyncTargetSec(0.0, 754.0, 1000L, 2500L) - 754.0) < 0.001
-                        && Math.abs(MpvPlayer.resolveResyncTargetSec(120.5, 754.0, 1000L, 9000L) - 120.5)
+                        && Math.abs(
+                                        MpvPlayer.resolveResyncTargetSec(120.5, 754.0, 1000L, 9000L)
+                                                - 120.5)
                                 < 0.001
                         && Math.abs(MpvPlayer.resolveResyncTargetSec(42.0, -1.0, 0L, 2500L) - 42.0)
                                 < 0.001,
@@ -303,8 +336,10 @@ public final class MobileFiveFeedbacksChecks {
         }
         check(foundMobileKey, "MOBILE_SEARCH_GROUPS_JSON registered in Prefs.MOBILE_KEYS");
         check(
-                "{\"s\":{}}".equals(
-                        Prefs.sanitizeMobileSetting(Prefs.MOBILE_SEARCH_GROUPS_JSON, "{\"s\":{}}")),
+                "{\"s\":{}}"
+                        .equals(
+                                Prefs.sanitizeMobileSetting(
+                                        Prefs.MOBILE_SEARCH_GROUPS_JSON, "{\"s\":{}}")),
                 "Prefs.sanitizeMobileSetting accepts valid search-group JSON object");
         check(
                 Prefs.sanitizeMobileSetting(Prefs.MOBILE_SEARCH_GROUPS_JSON, "[1,2,3]") == null,
@@ -312,7 +347,9 @@ public final class MobileFiveFeedbacksChecks {
 
         MobileSearchPage.ScopeSearchGroupState st =
                 MobileSearchPage.decodeSearchGroupsForScope("", "scope_a");
-        check(st.groups.isEmpty() && st.activeGroupId.isEmpty(), "Empty search groups decode cleanly");
+        check(
+                st.groups.isEmpty() && st.activeGroupId.isEmpty(),
+                "Empty search groups decode cleanly");
 
         st =
                 MobileSearchPage.upsertSearchGroup(
@@ -332,7 +369,9 @@ public final class MobileFiveFeedbacksChecks {
                         "scope_b",
                         Collections.singletonList(
                                 new MobileSearchPage.SearchSourceGroup(
-                                        "grp_other", "独立订阅组", Collections.singletonList("other_1"))),
+                                        "grp_other",
+                                        "独立订阅组",
+                                        Collections.singletonList("other_1"))),
                         "grp_other");
 
         MobileSearchPage.ScopeSearchGroupState reloadedA =
@@ -354,7 +393,9 @@ public final class MobileFiveFeedbacksChecks {
                         makeSite("general_cms", true));
         List<Cms.Site> groupTargets =
                 MobileSearchPage.resolveTargetSitesForSearch(
-                        allSites, reloadedA, new LinkedHashSet<>(Collections.singletonList("bili")));
+                        allSites,
+                        reloadedA,
+                        new LinkedHashSet<>(Collections.singletonList("bili")));
         check(
                 groupTargets.size() == 1 && "quark_4k".equals(groupTargets.get(0).key),
                 "Active search group overrides ad-hoc pins and filters strictly to group sites");
@@ -378,7 +419,11 @@ public final class MobileFiveFeedbacksChecks {
 
         MobileSearchPage.ScopeSearchGroupState offlineGroupState =
                 MobileSearchPage.upsertSearchGroup(
-                        null, "grp_missing", "失效源组", Collections.singletonList("offline_key"), true);
+                        null,
+                        "grp_missing",
+                        "失效源组",
+                        Collections.singletonList("offline_key"),
+                        true);
         List<Cms.Site> zeroMatched =
                 MobileSearchPage.resolveTargetSitesForSearch(
                         allSites, offlineGroupState, Collections.<String>emptySet());
@@ -425,7 +470,9 @@ public final class MobileFiveFeedbacksChecks {
 
         String snapJson = LiveCatalog.toSnapshotJson(cat, 4000);
         LiveCatalog.Catalog hydrated = LiveCatalog.fromSnapshotJson(snapJson);
-        check(hydrated != null && hydrated.channelCount() == 1, "LiveCatalog snapshot round-trips channel");
+        check(
+                hydrated != null && hydrated.channelCount() == 1,
+                "LiveCatalog snapshot round-trips channel");
         check(
                 hydrated.groups.get(0).channels.get(0).options.get("epg") == null
                         && hydrated.groups.get(0).channels.get(0).options.get("_epg_xmltv") == null,
@@ -436,7 +483,10 @@ public final class MobileFiveFeedbacksChecks {
         LiveCatalog.Stream hydratedSt = hydrated.groups.get(0).channels.get(0).streams.get(0);
         check(
                 "https://live.example/".equals(hydratedSt.headers.get("Referer"))
-                        && "hls".equals(hydratedSt.options.get("inputstream.adaptive.manifest_type")),
+                        && "hls"
+                                .equals(
+                                        hydratedSt.options.get(
+                                                "inputstream.adaptive.manifest_type")),
                 "LiveCatalog snapshot preserves stream headers and Kodi options");
 
         // 2. Fast O(channels) EPG canonicalization benchmark (< 400ms for 4,000 programs)
@@ -444,12 +494,17 @@ public final class MobileFiveFeedbacksChecks {
         StringBuilder xml = new StringBuilder(260_000);
         xml.append("<tv>");
         for (int c = 1; c <= 40; c++) {
-            xml.append("<channel id=\"CCTV-").append(c).append(" 高清 [IPV6]\">")
-                    .append("<display-name>CCTV-").append(c).append("</display-name></channel>");
+            xml.append("<channel id=\"CCTV-")
+                    .append(c)
+                    .append(" 高清 [IPV6]\">")
+                    .append("<display-name>CCTV-")
+                    .append(c)
+                    .append("</display-name></channel>");
         }
         for (int p = 0; p < 4000; p++) {
             int c = (p % 40) + 1;
-            xml.append("<programme start=\"20251009120000 +0800\" stop=\"20251009130000 +0800\" channel=\"CCTV-")
+            xml.append(
+                            "<programme start=\"20251009120000 +0800\" stop=\"20251009130000 +0800\" channel=\"CCTV-")
                     .append(c)
                     .append(" 高清 [IPV6]\"><title>节目")
                     .append(p)
@@ -526,8 +581,10 @@ public final class MobileFiveFeedbacksChecks {
                 MpvPlayer.resolveLocalDemuxerBufferBytes(false) == 8 * 1024 * 1024,
                 "32-bit MPV local demuxer stays bounded at 8 MB");
         check(
-                "fflags=+genpts+discardcorrupt".equals(
-                        MpvPlayer.resolveLavfDemuxerOptions("file:///storage/emulated/0/4k_movie.ts")),
+                "fflags=+genpts+discardcorrupt"
+                        .equals(
+                                MpvPlayer.resolveLavfDemuxerOptions(
+                                        "file:///storage/emulated/0/4k_movie.ts")),
                 "Local 4K TS keeps +genpts+discardcorrupt for valid PES PTS while hr-seek=no avoids GOP stalls");
 
         String moviePlayerSrc = readUtf8(srcDir.resolve("MoviePlayer.java"));
@@ -536,7 +593,8 @@ public final class MobileFiveFeedbacksChecks {
         check(
                 moviePlayerSrc.contains("void seekToFast(int ms)")
                         && moviePlayerSrc.contains("SeekParameters.CLOSEST_SYNC")
-                        && moviePlayerSrc.contains("(localTsFile ? 112800 : (ijkMode ? 3600 : 1500)) * 188"),
+                        && moviePlayerSrc.contains(
+                                "(localTsFile ? 112800 : (ijkMode ? 3600 : 1500)) * 188"),
                 "MoviePlayer implements CLOSEST_SYNC seekToFast + 21 MB local 4K TS PCR search window");
         check(
                 mpvPlayerSrc.contains("public void seekToFast(int ms)")
@@ -550,8 +608,8 @@ public final class MobileFiveFeedbacksChecks {
                 "TouchPlayerGesture coalesces double-tap seeks, detaches prior host, and calls seekToFast");
     }
 
-    private static void verifyItem5FloatingMiniPlayerAndDownloads(
-            Path srcDir, Path manifestPath) throws Exception {
+    private static void verifyItem5FloatingMiniPlayerAndDownloads(Path srcDir, Path manifestPath)
+            throws Exception {
         // 1. System PiP -> Launcher / Download Notification re-entry shrink policy
         check(
                 MainActivity.shouldShrinkFullscreenOnReentry(true, false, true, true, -1L),
@@ -584,10 +642,14 @@ public final class MobileFiveFeedbacksChecks {
                 manifestXml.contains("android.permission.POST_NOTIFICATIONS"),
                 "AndroidManifest.xml declares POST_NOTIFICATIONS for download status alerts");
         check(
-                "凡人修仙传 · 第12集".equals(
-                        MobileDownloadNotifier.formatTaskDisplayLabel("凡人修仙传", "第12集"))
-                        && "流浪地球2".equals(
-                                MobileDownloadNotifier.formatTaskDisplayLabel("流浪地球2", "正片")),
+                "凡人修仙传 · 第12集"
+                                .equals(
+                                        MobileDownloadNotifier.formatTaskDisplayLabel(
+                                                "凡人修仙传", "第12集"))
+                        && "流浪地球2"
+                                .equals(
+                                        MobileDownloadNotifier.formatTaskDisplayLabel(
+                                                "流浪地球2", "正片")),
                 "MobileDownloadNotifier formats movie & episode labels cleanly");
 
         // 2. End-to-end DownloadManager 3x auto-reconnect tests over real local HTTP server
@@ -729,7 +791,9 @@ public final class MobileFiveFeedbacksChecks {
                     transientHits.get() == 3 && range206Hits.get() == 1,
                     "ETag-less Range byte continuation resumed from byte 49152 without full refetch");
             byte[] savedBytes = Files.readAllBytes(Paths.get(transientTask.path));
-            check(Arrays.equals(payload, savedBytes), "Resumed downloaded file matches byte-for-byte");
+            check(
+                    Arrays.equals(payload, savedBytes),
+                    "Resumed downloaded file matches byte-for-byte");
 
             // Case B: 3 reconnects all fail -> stops after 1 + 3 = 4 hits and fires failed callback
             enqueueSingle(
@@ -802,9 +866,7 @@ public final class MobileFiveFeedbacksChecks {
         check(parsedMap.length() == 16, "Live last-channel map enforces 16-entry LRU cap");
         MobileLivePage.LiveRelayoutState latest =
                 MobileLivePage.parseLastChannelState(
-                        json,
-                        "https://live.example/src17.m3u",
-                        "https://live.example/src17.m3u");
+                        json, "https://live.example/src17.m3u", "https://live.example/src17.m3u");
         check(
                 latest != null
                         && "湖南卫视 17".equals(latest.channelName)
@@ -880,7 +942,8 @@ public final class MobileFiveFeedbacksChecks {
 
         check(
                 !chromeSrc.contains("!narrowPortrait")
-                        || !chromeSrc.contains("!narrowPortrait\n                                    && MobilePlayerHudButtons"),
+                        || !chromeSrc.contains(
+                                "!narrowPortrait\n                                    && MobilePlayerHudButtons"),
                 "Portrait fullscreen no longer hides mobilePipBtn");
         check(
                 chromeSrc.contains("if (!a.enterAppPip())")
@@ -904,10 +967,12 @@ public final class MobileFiveFeedbacksChecks {
                 "Detail & InlinePlayer support in-place System PiP without forcing landscape and preserve leases on adopt");
         check(
                 mainSrc.contains("isInPictureInPictureMode()")
-                        && !mainSrc.contains("boolean keepBgPlay =\n                isInPictureInPictureMode()")
+                        && !mainSrc.contains(
+                                "boolean keepBgPlay =\n                isInPictureInPictureMode()")
                         && !mainSrc.contains("keepBgPlay = isInPictureInPictureMode()")
                         && mainSrc.contains("MobileDetailScreen.setSystemPipMode(this, true)")
-                        && mainSrc.contains("MobileFloatingMiniPlayer.expandToOrigin(MainActivity.this)"),
+                        && mainSrc.contains(
+                                "MobileFloatingMiniPlayer.expandToOrigin(MainActivity.this)"),
                 "MainActivity guards relayout during PiP, avoids PiP-close audio leak in onStop, enters in-place detail PiP, and returns to playback page from desktop PiP");
     }
 
@@ -952,26 +1017,39 @@ public final class MobileFiveFeedbacksChecks {
                 "isIsoTarget checks EXPLICIT_NON_ISO_EXT_PATTERN only on final path segment");
 
         // 1b. resolveLocalFile + SSRF private/loopback host hardening + BDAV container magic
-        File spacedFile = BlurayIsoProxy.resolveLocalFile("file:///storage/emulated/0/Dune 2 [4K].iso");
+        File spacedFile =
+                BlurayIsoProxy.resolveLocalFile("file:///storage/emulated/0/Dune 2 [4K].iso");
         check(
-                spacedFile != null && spacedFile.getPath().replace('\\', '/').endsWith("/storage/emulated/0/Dune 2 [4K].iso"),
+                spacedFile != null
+                        && spacedFile
+                                .getPath()
+                                .replace('\\', '/')
+                                .endsWith("/storage/emulated/0/Dune 2 [4K].iso"),
                 "resolveLocalFile decodes unencoded spaces and brackets in file:// URI");
-        File singleSlashFile = BlurayIsoProxy.resolveLocalFile("file:/storage/emulated/0/disc.iso?x=1");
+        File singleSlashFile =
+                BlurayIsoProxy.resolveLocalFile("file:/storage/emulated/0/disc.iso?x=1");
         check(
-                singleSlashFile != null && singleSlashFile.getPath().replace('\\', '/').endsWith("/storage/emulated/0/disc.iso"),
+                singleSlashFile != null
+                        && singleSlashFile
+                                .getPath()
+                                .replace('\\', '/')
+                                .endsWith("/storage/emulated/0/disc.iso"),
                 "resolveLocalFile handles single-slash file:/ URI and strips query");
         check(
                 BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("0.0.0.0")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("[::1]")
-                        && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("[::ffff:127.0.0.1]")
+                        && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost(
+                                "[::ffff:127.0.0.1]")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("[fc00::1]")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("[fe80::1]")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("100.64.0.1")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("localhost.")
-                        && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("sub.localhost")
+                        && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost(
+                                "sub.localhost")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("127.1")
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("0x7f000001")
-                        && !BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("dl-pc.quark.cn")
+                        && !BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost(
+                                "dl-pc.quark.cn")
                         && !BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost("8.8.8.8"),
                 "isPrivateOrLoopbackHost blocks IPv6/CGNAT/0.0.0.0/octal/hex/localhost. while allowing public hosts");
         byte[] fakeSingle47 = new byte[256];
@@ -985,7 +1063,8 @@ public final class MobileFiveFeedbacksChecks {
         validBdavM2ts[4] = 0x47;
         validBdavM2ts[196] = 0x47;
         check(
-                PersonalNetdiskLibrary.isPlayableContainerMagic(validBdavM2ts, validBdavM2ts.length),
+                PersonalNetdiskLibrary.isPlayableContainerMagic(
+                        validBdavM2ts, validBdavM2ts.length),
                 "isPlayableContainerMagic accepts true BDAV M2TS with 0x47 at +4 and +196");
 
         // 1c. applyCandidateHeaders clears stale ISO flags on quality switch
@@ -1023,7 +1102,8 @@ public final class MobileFiveFeedbacksChecks {
                 BlurayIsoProxy.hasIsoMagicAtSector16(new byte[] {0, 'N', 'S', 'R', '0', '3', 1, 0}),
                 "hasIsoMagicAtSector16 recognizes NSR03");
         check(
-                !BlurayIsoProxy.hasIsoMagicAtSector16(new byte[] {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0, 0, 0, 0}),
+                !BlurayIsoProxy.hasIsoMagicAtSector16(
+                        new byte[] {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0, 0, 0, 0}),
                 "hasIsoMagicAtSector16 rejects MKV EBML bytes");
         check(
                 BlurayIsoProxy.isIsoContentDisposition(
@@ -1041,9 +1121,13 @@ public final class MobileFiveFeedbacksChecks {
             csum += (validAvdp[i] & 0xFF);
         }
         validAvdp[4] = (byte) (csum & 0xFF);
-        check(BlurayIsoProxy.hasValidUdfAvdp(validAvdp, 256L), "hasValidUdfAvdp validates checksum + sector");
+        check(
+                BlurayIsoProxy.hasValidUdfAvdp(validAvdp, 256L),
+                "hasValidUdfAvdp validates checksum + sector");
         validAvdp[4] ^= 0x01;
-        check(!BlurayIsoProxy.hasValidUdfAvdp(validAvdp, 256L), "hasValidUdfAvdp rejects corrupted checksum");
+        check(
+                !BlurayIsoProxy.hasValidUdfAvdp(validAvdp, 256L),
+                "hasValidUdfAvdp rejects corrupted checksum");
 
         // 3. PlanEngine & PlaybackError ISO probe policy
         JSONObject blurayWithIjkHint = new JSONObject();
@@ -1059,7 +1143,8 @@ public final class MobileFiveFeedbacksChecks {
         Cms.Episode probeEp = new Cms.Episode();
         probeEp.url = "http://127.0.0.1:6677/proxy?do=quark&id=opaque";
         check(
-                PlaybackController.shouldProbeIsoOnPlaybackError(false, false, 3002, false, probeEp),
+                PlaybackController.shouldProbeIsoOnPlaybackError(
+                        false, false, 3002, false, probeEp),
                 "Media3 3002 triggers one-shot ISO probe");
         check(
                 PlaybackController.shouldProbeIsoOnPlaybackError(false, true, -1, false, probeEp),
@@ -1068,14 +1153,17 @@ public final class MobileFiveFeedbacksChecks {
                 !PlaybackController.shouldProbeIsoOnPlaybackError(false, true, -1, true, probeEp),
                 "Already-prepared MPV -1 does not trigger ISO probe");
         check(
-                !PlaybackController.shouldProbeIsoOnPlaybackError(true, false, 3002, false, probeEp),
+                !PlaybackController.shouldProbeIsoOnPlaybackError(
+                        true, false, 3002, false, probeEp),
                 "Live stream never triggers ISO probe");
         probeEp.media.put(PlaybackController.MEDIA_KEY_ISO_PROBE_ATTEMPTED, true);
         check(
-                !PlaybackController.shouldProbeIsoOnPlaybackError(false, false, 3002, false, probeEp),
+                !PlaybackController.shouldProbeIsoOnPlaybackError(
+                        false, false, 3002, false, probeEp),
                 "ISO probe runs at most once per episode");
 
-        // 4. Live loopback HTTP tests: probeIsIsoStream + HttpRangeIsoReader (Origin sanitize, CJK 302, short 206 loop)
+        // 4. Live loopback HTTP tests: probeIsIsoStream + HttpRangeIsoReader (Origin sanitize, CJK
+        // 302, short 206 loop)
         final byte[] fakeDisc = new byte[600 * 1024];
         fakeDisc[32768 + 1] = 'N';
         fakeDisc[32768 + 2] = 'S';
@@ -1092,11 +1180,11 @@ public final class MobileFiveFeedbacksChecks {
         srv.createContext(
                 "/proxy/redirect",
                 ex -> {
-                    seenLoopbackOrigin.set(String.valueOf(ex.getRequestHeaders().getFirst("Origin")));
+                    seenLoopbackOrigin.set(
+                            String.valueOf(ex.getRequestHeaders().getFirst("Origin")));
                     seenMovieOrigin.set(
                             String.valueOf(ex.getRequestHeaders().getFirst("X-Movie-Origin")));
-                    ex.getResponseHeaders()
-                            .add("Location", "/proxy/Naruto [BD01] 1080p.bin");
+                    ex.getResponseHeaders().add("Location", "/proxy/Naruto [BD01] 1080p.bin");
                     ex.sendResponseHeaders(302, -1);
                     ex.close();
                 });
@@ -1129,7 +1217,10 @@ public final class MobileFiveFeedbacksChecks {
         srv.createContext(
                 "/mkv",
                 ex -> {
-                    byte[] mkv = new byte[] {0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02, 0x03, 0x04};
+                    byte[] mkv =
+                            new byte[] {
+                                0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02, 0x03, 0x04
+                            };
                     ex.getResponseHeaders().add("Content-Range", "bytes 32768-32775/1000000");
                     ex.sendResponseHeaders(206, mkv.length);
                     try (OutputStream os = ex.getResponseBody()) {
@@ -1221,9 +1312,7 @@ public final class MobileFiveFeedbacksChecks {
                             + "2\r\n00:00:05,000 --> 00:00:08,200\r\n第二句中文字幕。\r\n";
             OnlineSubtitleDanmakuService.StagedLocalSubtitle s1 =
                     OnlineSubtitleDanmakuService.stageLocalSubtitleBytes(
-                            tmpRoot,
-                            utf8Srt.getBytes(StandardCharsets.UTF_8),
-                            "凡人修仙传 第46话.srt");
+                            tmpRoot, utf8Srt.getBytes(StandardCharsets.UTF_8), "凡人修仙传 第46话.srt");
             check(
                     s1.file.isFile()
                             && "srt".equals(s1.formatExt)
@@ -1235,12 +1324,12 @@ public final class MobileFiveFeedbacksChecks {
             check(
                     !s1Text.startsWith("\uFEFF")
                             && !s1Text.contains("\r")
-                            && s1Text.contains("1\n00:00:01,000 --> 00:00:04,500\n你好，凡人修仙传！\n\n2\n00:00:05,000 --> 00:00:08,200\n"),
+                            && s1Text.contains(
+                                    "1\n00:00:01,000 --> 00:00:04,500\n你好，凡人修仙传！\n\n2\n00:00:05,000 --> 00:00:08,200\n"),
                     "Staged UTF-8 SRT strips BOM, normalizes CRLF, and preserves exact cue-number + timestamp newlines");
 
             // 2. GB18030 / GBK Chinese SRT -> transcoded to valid UTF-8
-            String gbkContent =
-                    "1\r\n00:00:10,000 --> 00:00:13,500\r\n这是GBK编码的简体中文字幕。\r\n";
+            String gbkContent = "1\r\n00:00:10,000 --> 00:00:13,500\r\n这是GBK编码的简体中文字幕。\r\n";
             byte[] gbkBytes = gbkContent.getBytes(Charset.forName("GB18030"));
             OnlineSubtitleDanmakuService.StagedLocalSubtitle s2 =
                     OnlineSubtitleDanmakuService.stageLocalSubtitleBytes(
@@ -1350,7 +1439,8 @@ public final class MobileFiveFeedbacksChecks {
                             tmpRoot, win1252Bytes, "english.srt");
             String s4WinText = readUtf8(s4Win.file.toPath());
             check(
-                    s4WinText.contains("1\n00:00:01,000 --> 00:00:04,000\nI don\u2019t think caf\u00e9 is open.\n"),
+                    s4WinText.contains(
+                            "1\n00:00:01,000 --> 00:00:04,000\nI don\u2019t think caf\u00e9 is open.\n"),
                     "Windows-1252 English/European SRT preserves smart quotes, accents, and cue newlines");
 
             byte[] win1252QuoteOnly =
@@ -1366,7 +1456,8 @@ public final class MobileFiveFeedbacksChecks {
             String s4WinQuoteText = readUtf8(s4WinQuote.file.toPath());
             check(
                     s4WinQuoteText.contains("I don\u2019t know what\u2019s happening.")
-                            && s4WinQuoteText.contains("It\u2019s fine, we\u2019re going to make it.")
+                            && s4WinQuoteText.contains(
+                                    "It\u2019s fine, we\u2019re going to make it.")
                             && s4WinQuoteText.contains("He\u2019s here and they\u2019ve arrived."),
                     "Multi-cue Windows-1252 SRT with 9 smart apostrophes decodes cleanly instead of GB18030 mojibake");
 
@@ -1380,7 +1471,9 @@ public final class MobileFiveFeedbacksChecks {
             } catch (IOException expected) {
                 rejectedDanmakuXml = true;
             }
-            check(rejectedDanmakuXml, "Danmaku .xml without <tt> root is rejected instead of accepted as TTML");
+            check(
+                    rejectedDanmakuXml,
+                    "Danmaku .xml without <tt> root is rejected instead of accepted as TTML");
 
             // 4c. MoviePlayer unsupported pending subtitle returns FAILED_GIVE_UP (never wedges)
             MoviePlayer.PendingSubtitleMount unsupportedPm =
@@ -1396,7 +1489,8 @@ public final class MobileFiveFeedbacksChecks {
                             && unsupportedPm.completed,
                     "reconcilePendingSubtitleMount returns FAILED_GIVE_UP for unsupported target instead of wedging");
 
-            // 5. ZIP archive containing zip-slip entry, __MACOSX junk, English SRT & GBK Chinese ASS
+            // 5. ZIP archive containing zip-slip entry, __MACOSX junk, English SRT & GBK Chinese
+            // ASS
             ByteArrayOutputStream zipBos = new ByteArrayOutputStream();
             try (ZipOutputStream zos = new ZipOutputStream(zipBos, Charset.forName("GB18030"))) {
                 zos.putNextEntry(new ZipEntry("../evil_traversal.ass"));
@@ -1444,7 +1538,8 @@ public final class MobileFiveFeedbacksChecks {
                 OnlineSubtitleDanmakuService.stageLocalSubtitleBytes(
                         tmpRoot, rarHeader, "subs.rar");
             } catch (IOException expected) {
-                rejectedRar = expected.getMessage() != null && expected.getMessage().contains("RAR");
+                rejectedRar =
+                        expected.getMessage() != null && expected.getMessage().contains("RAR");
             }
             check(rejectedRar, "RAR archive returns clear Chinese guidance message");
 
@@ -1452,7 +1547,8 @@ public final class MobileFiveFeedbacksChecks {
             try {
                 OnlineSubtitleDanmakuService.stageLocalSubtitleBytes(
                         tmpRoot,
-                        "Just some random notes with no timestamps.".getBytes(StandardCharsets.UTF_8),
+                        "Just some random notes with no timestamps."
+                                .getBytes(StandardCharsets.UTF_8),
                         "readme.txt");
             } catch (IOException expected) {
                 rejectedPlainText = true;
@@ -1508,7 +1604,8 @@ public final class MobileFiveFeedbacksChecks {
     }
 
     private static void verifyDualShellChromeStylesAndSwitchers(Path srcDir) throws Exception {
-        // 1. Prefs invariant: Prefs.KEYS stays strictly 46 keys; SHELL_CHROME_STYLE is mobile-only [0, 1]
+        // 1. Prefs invariant: Prefs.KEYS stays strictly 46 keys; SHELL_CHROME_STYLE is mobile-only
+        // [0, 1]
         check(Prefs.KEYS.length == 46, "Prefs.KEYS remains strictly 46 keys");
         boolean inMobileKeys = false;
         for (String k : Prefs.MOBILE_KEYS) {
@@ -1780,9 +1877,7 @@ public final class MobileFiveFeedbacksChecks {
         holder.setDaemon(true);
         holder.start();
         try {
-            check(
-                    insideWedgedCall.await(3, TimeUnit.SECONDS),
-                    "Wedged holder entered SourceGate");
+            check(insideWedgedCall.await(3, TimeUnit.SECONDS), "Wedged holder entered SourceGate");
             wedgedQ.gate.tripWedged(holder);
             check(wedgedQ.isWedged(), "QueuedSourceEngine reports wedged state");
             boolean interruptedAfterBatch = false;
@@ -1863,7 +1958,9 @@ public final class MobileFiveFeedbacksChecks {
                     (java.net.HttpURLConnection) new java.net.URL(base).openConnection();
             c1.setRequestProperty("Range", "bytes=0-3");
             try {
-                check(c1.getResponseCode() == 502, "LocalProxy rejects misaligned 206 Content-Range");
+                check(
+                        c1.getResponseCode() == 502,
+                        "LocalProxy rejects misaligned 206 Content-Range");
             } finally {
                 c1.disconnect();
             }
@@ -1949,14 +2046,18 @@ public final class MobileFiveFeedbacksChecks {
         // 4. Cms.SniOverrideSocketFactory implements equals/hashCode for TLS socket pool reuse
         javax.net.ssl.SSLSocketFactory defFactory =
                 javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
-        Cms.SniOverrideSocketFactory sfA = new Cms.SniOverrideSocketFactory(defFactory, "cdn.example");
-        Cms.SniOverrideSocketFactory sfB = new Cms.SniOverrideSocketFactory(defFactory, "cdn.example");
-        Cms.SniOverrideSocketFactory sfC = new Cms.SniOverrideSocketFactory(defFactory, "other.example");
+        Cms.SniOverrideSocketFactory sfA =
+                new Cms.SniOverrideSocketFactory(defFactory, "cdn.example");
+        Cms.SniOverrideSocketFactory sfB =
+                new Cms.SniOverrideSocketFactory(defFactory, "cdn.example");
+        Cms.SniOverrideSocketFactory sfC =
+                new Cms.SniOverrideSocketFactory(defFactory, "other.example");
         check(
                 sfA.equals(sfB) && sfA.hashCode() == sfB.hashCode() && !sfA.equals(sfC),
                 "Cms.SniOverrideSocketFactory provides value equality for HTTPS connection pooling");
 
-        // 5. MpvPlayer tightened 64-bit remote demuxer cap (while preserving 4K local & lavc threads)
+        // 5. MpvPlayer tightened 64-bit remote demuxer cap (while preserving 4K local & lavc
+        // threads)
         check(
                 MpvPlayer.mpvBufferBytes(256L * 1024L * 1024L, true) <= 48 * 1024 * 1024
                         && MpvPlayer.mpvBufferBytes(512L * 1024L * 1024L, true) <= 64 * 1024 * 1024
@@ -2001,7 +2102,8 @@ public final class MobileFiveFeedbacksChecks {
                 "MpvPlayer tracks JNI g_surface ref, prevents partial-init SIGABRT, trims memory, and avoids FutureTask purge");
         check(
                 liveSrc.contains("PREVIEW_RELEASE_EXECUTOR")
-                        && liveSrc.contains("Looper.myLooper() == android.os.Looper.getMainLooper()")
+                        && liveSrc.contains(
+                                "Looper.myLooper() == android.os.Looper.getMainLooper()")
                         && !liveSrc.contains("PREVIEW_EXECUTOR.execute(")
                         && liveSrc.contains("PlaybackController.setPendingLiveHandoff(")
                         && pbSrc.contains("static void setPendingLiveHandoff(")
@@ -2030,7 +2132,8 @@ public final class MobileFiveFeedbacksChecks {
         check(
                 srcCtrlSrc.contains("MAX_RETAINED_WEBVIEW_ENGINES = 3")
                         && srcCtrlSrc.contains("ENGINE_CLOSE_EXECUTOR")
-                        && srcCtrlSrc.contains("collectEvictableEnginesLocked(a, maxRetained, s.key)")
+                        && srcCtrlSrc.contains(
+                                "collectEvictableEnginesLocked(a, maxRetained, s.key)")
                         && cspSrc.contains("pluginLock.tryLock(200L")
                         && cspSrc.contains("runDeferredDestroyIfLocked()")
                         && spiderSrc.contains("raceFinished.get()")
@@ -2071,7 +2174,8 @@ public final class MobileFiveFeedbacksChecks {
     }
 
     private static void verifyCachedVideoBatchManagement(Path srcDir) throws Exception {
-        // 1. Pure-JVM MobileDownloads batch selection, series group toggle, state filters, pruning, and stats
+        // 1. Pure-JVM MobileDownloads batch selection, series group toggle, state filters, pruning,
+        // and stats
         DownloadManager.Task tDone1 = new DownloadManager.Task();
         tDone1.id = "t1";
         tDone1.state = DownloadManager.DONE;
@@ -2132,8 +2236,7 @@ public final class MobileFiveFeedbacksChecks {
         MobileDownloads.toggleSelectAllTasks(sel, allTasks);
         check(sel.isEmpty(), "Batch downloads: second select-all clears all selections");
 
-        int doneSelected =
-                MobileDownloads.selectTasksByState(sel, allTasks, DownloadManager.DONE);
+        int doneSelected = MobileDownloads.selectTasksByState(sel, allTasks, DownloadManager.DONE);
         check(
                 doneSelected == 2 && sel.size() == 2 && sel.contains("t1") && sel.contains("t2"),
                 "Batch downloads: select-done filter selects only completed cached videos");
@@ -2196,12 +2299,16 @@ public final class MobileFiveFeedbacksChecks {
 
             int pausedCount = dm.pauseBatch(Arrays.asList("b1", "b2", "missing"));
             check(
-                    pausedCount == 1 && d2.state == DownloadManager.PAUSED && d1.state == DownloadManager.DONE,
+                    pausedCount == 1
+                            && d2.state == DownloadManager.PAUSED
+                            && d1.state == DownloadManager.DONE,
                     "Batch downloads: pauseBatch pauses only active tasks and ignores DONE/missing");
 
             int deletedCount = dm.deleteBatch(Arrays.asList("b1", "b2"));
             check(
-                    deletedCount == 2 && dm.snapshot().size() == 1 && "b3".equals(dm.snapshot().get(0).id),
+                    deletedCount == 2
+                            && dm.snapshot().size() == 1
+                            && "b3".equals(dm.snapshot().get(0).id),
                     "Batch downloads: deleteBatch removes selected tasks atomically while keeping unselected ones");
 
             long deadline = System.currentTimeMillis() + 3000L;

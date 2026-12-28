@@ -99,18 +99,32 @@ public final class TvRound14Checks {
 
         // 3. Structural wiring verification on real production sources
         Path srcDir = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
-        String homeSrc = new String(Files.readAllBytes(srcDir.resolve("HomeScreen.java")), StandardCharsets.UTF_8);
-        String cardSrc = new String(Files.readAllBytes(srcDir.resolve("TvV17PosterCard.java")), StandardCharsets.UTF_8);
-        String titleSrc = new String(Files.readAllBytes(srcDir.resolve("TvArtisticTitleView.java")), StandardCharsets.UTF_8);
-        String ambientSrc = new String(Files.readAllBytes(srcDir.resolve("HomeAmbient.java")), StandardCharsets.UTF_8);
+        String homeSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("HomeScreen.java")),
+                        StandardCharsets.UTF_8);
+        String cardSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("TvV17PosterCard.java")),
+                        StandardCharsets.UTF_8);
+        String titleSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("TvArtisticTitleView.java")),
+                        StandardCharsets.UTF_8);
+        String ambientSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("HomeAmbient.java")),
+                        StandardCharsets.UTF_8);
 
         check(
                 homeSrc.contains("TvV17PosterCard.bindArtworkContainer(artWrap, art);")
-                        && cardSrc.contains("static void bindArtworkContainer(View wrap, ImageView art)"),
+                        && cardSrc.contains(
+                                "static void bindArtworkContainer(View wrap, ImageView art)"),
                 "Continue-Watching cards register TAG_POSTER_VIEW on artWrap so opaque posters clear placeholder overdraw");
         check(
                 homeSrc.contains("final int histOverscanPx = a.dp(48);")
-                        && homeSrc.contains("if (c.getRight() < visLeft || c.getLeft() > visRight) continue;")
+                        && homeSrc.contains(
+                                "if (c.getRight() < visLeft || c.getLeft() > visRight) continue;")
                         && homeSrc.contains("histRecordRef[0] = histRecord;"),
                 "Continue-Watching shelf uses viewport culling dispatchDraw and onScrollChanged navigation tracking");
         check(
@@ -184,16 +198,19 @@ public final class TvRound14Checks {
                             s, Collections.emptyList(), SearchCoordinator.Outcome.RESULT));
         }
         check(
-                GlobalSearchScreen.shouldCacheSearchSnapshot(true, false, "走马上任", 45, 214, 45, 12, 0),
+                GlobalSearchScreen.shouldCacheSearchSnapshot(
+                        true, false, "走马上任", 45, 214, 45, 12, 0),
                 "Scenario B: partial in-progress search with matches is cached");
         check(
                 GlobalSearchScreen.shouldCacheSearchSnapshot(true, false, "走马上任", 0, 214, 0, 0, 0),
                 "Scenario B: just-started in-progress search with 0 completed yet is still cached");
         check(
-                !GlobalSearchScreen.shouldCacheSearchSnapshot(true, false, "走马上任", 214, 214, 214, 0, 214),
+                !GlobalSearchScreen.shouldCacheSearchSnapshot(
+                        true, false, "走马上任", 214, 214, 214, 0, 214),
                 "Completed all-BUSY failure is not cached");
         check(
-                !GlobalSearchScreen.shouldCacheSearchSnapshot(true, true, "走马上任", 45, 214, 45, 12, 0),
+                !GlobalSearchScreen.shouldCacheSearchSnapshot(
+                        true, true, "走马上任", 45, 214, 45, 12, 0),
                 "Private mode never caches search snapshot");
         List<Cms.Site> remaining = GlobalSearchScreen.pendingSources(all214, partial45);
         check(
@@ -235,14 +252,21 @@ public final class TvRound14Checks {
 
         // 6. Structural verification of Snapshot + show(resuming) + MainActivity focus guard
         Path srcDir = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
-        String searchSrc = new String(Files.readAllBytes(srcDir.resolve("GlobalSearchScreen.java")), StandardCharsets.UTF_8);
-        String mainSrc = new String(Files.readAllBytes(srcDir.resolve("MainActivity.java")), StandardCharsets.UTF_8);
+        String searchSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("GlobalSearchScreen.java")),
+                        StandardCharsets.UTF_8);
+        String mainSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("MainActivity.java")),
+                        StandardCharsets.UTF_8);
         check(
                 searchSrc.contains("final boolean leftCollapsed, userMovedRightPaneFocus;")
                         && searchSrc.contains("applyTvPaneStateImmediate();")
                         && searchSrc.contains("syncInputForRestoredState(restoredCandidatePage);")
                         && searchSrc.contains("updateTitleSuggestions(true);")
-                        && searchSrc.contains("focusRestoredCard(idx, savedRecyclerPos, savedRecyclerOffset);"),
+                        && searchSrc.contains(
+                                "focusRestoredCard(idx, savedRecyclerPos, savedRecyclerOffset);"),
                 "GlobalSearchScreen preserves leftCollapsed, activeFilter, scroll, focus, and suppresses auto re-search on restore");
         check(
                 mainSrc.contains("s.retainedSearch.hasPendingRestoredResultFocus()"),
@@ -287,7 +311,8 @@ public final class TvRound14Checks {
                 media3.shouldRecordLiveSuccess(false),
                 "Media3 commits live success after confirmed first frame");
 
-        // 2. End-to-end in-player channel switch (018 CCTV-5+ -> 029 CCTV-17 via MPV) + cold restart
+        // 2. End-to-end in-player channel switch (018 CCTV-5+ -> 029 CCTV-17 via MPV) + cold
+        // restart
         Map<String, String> backing = new HashMap<>();
         LiveLineMemory.Store store =
                 new LiveLineMemory.Store() {
@@ -334,12 +359,22 @@ public final class TvRound14Checks {
         // Initial playback of 018 confirmed on Media3 (attemptId=1)
         check(
                 LiveAutoPlayPolicy.canCommitPlaybackSuccess(
-                        true, true, false, false, false, media3.shouldRecordLiveSuccess(false),
-                        10, 10, 100, 100, true, 1, 1),
+                        true,
+                        true,
+                        false,
+                        false,
+                        false,
+                        media3.shouldRecordLiveSuccess(false),
+                        10,
+                        10,
+                        100,
+                        100,
+                        true,
+                        1,
+                        1),
                 "Initial channel 018 commit gate passes");
         LiveLineMemory.LastSuccessRecord rec18 =
-                LiveLineMemory.buildRecord(
-                        src.selectionKey(), "央视", ch18, s18, "", false, 1_000L);
+                LiveLineMemory.buildRecord(src.selectionKey(), "央视", ch18, s18, "", false, 1_000L);
         memory.recordLastSuccess(rec18);
         memory.rememberChannel(src.selectionKey(), rec18.channelKey);
 
@@ -353,21 +388,31 @@ public final class TvRound14Checks {
 
         check(
                 !LiveAutoPlayPolicy.canCommitPlaybackSuccess(
-                        true, true, false, false, false, true,
-                        11, 11, 101, 101, true, 2, 1),
+                        true, true, false, false, false, true, 11, 11, 101, 101, true, 2, 1),
                 "Stale attemptId=1 callback is strictly rejected after in-player switch to attemptId=2");
         check(
                 LiveAutoPlayPolicy.canCommitPlaybackSuccess(
-                        true, true, false, false, false, mpv29.shouldRecordLiveSuccess(true),
-                        11, 11, 101, 101, true, 2, 2),
+                        true,
+                        true,
+                        false,
+                        false,
+                        false,
+                        mpv29.shouldRecordLiveSuccess(true),
+                        11,
+                        11,
+                        101,
+                        101,
+                        true,
+                        2,
+                        2),
                 "In-player switched channel 029 on MPV passes commit gate once vo-configured");
         LiveLineMemory.LastSuccessRecord rec29 =
-                LiveLineMemory.buildRecord(
-                        src.selectionKey(), "央视", ch29, s29, "", false, 2_000L);
+                LiveLineMemory.buildRecord(src.selectionKey(), "央视", ch29, s29, "", false, 2_000L);
         memory.recordLastSuccess(rec29);
         memory.rememberChannel(src.selectionKey(), rec29.channelKey);
 
-        // Simulated cold restart / upgrade reads persisted record -> MUST resolve 029 (CCTV-17), NOT 018
+        // Simulated cold restart / upgrade reads persisted record -> MUST resolve 029 (CCTV-17),
+        // NOT 018
         LiveLineMemory reopened = new LiveLineMemory(store);
         LiveSession session =
                 new LiveSession(
@@ -378,7 +423,13 @@ public final class TvRound14Checks {
                         Collections.emptyMap());
         LiveAutoPlayPolicy.ResolvedTarget target =
                 LiveAutoPlayPolicy.resolveTargetChannel(
-                        src, 0, session, Collections.emptySet(), reopened.lastSuccessRecord(), "", u -> u);
+                        src,
+                        0,
+                        session,
+                        Collections.emptySet(),
+                        reopened.lastSuccessRecord(),
+                        "",
+                        u -> u);
         check(
                 target != null && "CCTV-17".equals(target.channel.name),
                 "Cold restart after in-player MPV switch restores CCTV-17 (029), never stale CCTV-5+ (018)");
@@ -449,12 +500,20 @@ public final class TvRound14Checks {
 
         // Structural verification of PlaybackController & LiveController wiring
         Path srcDir = Paths.get("android-tv/src/main/java/com/pilipala/marcomovie");
-        String playSrc = new String(Files.readAllBytes(srcDir.resolve("PlaybackController.java")), StandardCharsets.UTF_8);
-        String liveCtrlSrc = new String(Files.readAllBytes(srcDir.resolve("LiveController.java")), StandardCharsets.UTF_8);
+        String playSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("PlaybackController.java")),
+                        StandardCharsets.UTF_8);
+        String liveCtrlSrc =
+                new String(
+                        Files.readAllBytes(srcDir.resolve("LiveController.java")),
+                        StandardCharsets.UTF_8);
         check(
                 playSrc.contains("outputState.shouldRecordLiveSuccess(mpvVoOk)")
-                        && playSrc.contains("boolean committed =\n                LiveController.commitConfirmedLiveSuccess(")
-                        && playSrc.contains("if (!committed) return;\n        recordedFlag[0] = true;"),
+                        && playSrc.contains(
+                                "boolean committed =\n                LiveController.commitConfirmedLiveSuccess(")
+                        && playSrc.contains(
+                                "if (!committed) return;\n        recordedFlag[0] = true;"),
                 "PlaybackController checks MPV vo-configured, calls maybeRecordLiveSuccess in onVideoOutputConfigured, and only latches recordedFlag after commit succeeds");
         check(
                 liveCtrlSrc.contains("Prefs.LIVE_LAST_SOURCE_URL, attempt.sourceScopeKey"),
@@ -553,12 +612,14 @@ public final class TvRound14Checks {
                     r1.isEmpty()
                             && "http_status".equals(Cms.lastDohFailureCategory(secretQueryHost))
                             && !d1.isEmpty()
-                            && d1.get(d1.size() - 1).contains("mode=doh_query cat=http_status status=503"),
+                            && d1.get(d1.size() - 1)
+                                    .contains("mode=doh_query cat=http_status status=503"),
                     "DoH HTTP 503 classified cleanly as http_status status=503");
 
             // Case 2: HTTP 200 empty answer (NXDOMAIN)
             Cms.clearDohDiagnosticsForTest();
-            Cms.setDohEndpointsForTest("http://127.0.0.1:" + emptyAnsSrv.getLocalPort() + "/resolve");
+            Cms.setDohEndpointsForTest(
+                    "http://127.0.0.1:" + emptyAnsSrv.getLocalPort() + "/resolve");
             List<InetAddress> r2 = Cms.resolveViaDoh(secretQueryHost);
             List<String> d2 = Cms.recentDohDiagnostics();
             check(
@@ -570,7 +631,8 @@ public final class TvRound14Checks {
 
             // Case 3: TLS handshake drop (simulating Cloudflare public DoH handshake drop)
             Cms.clearDohDiagnosticsForTest();
-            Cms.setDohEndpointsForTest("https://127.0.0.1:" + tlsDropSrv.getLocalPort() + "/dns-query");
+            Cms.setDohEndpointsForTest(
+                    "https://127.0.0.1:" + tlsDropSrv.getLocalPort() + "/dns-query");
             List<InetAddress> r3 = Cms.resolveViaDoh(secretQueryHost);
             List<String> d3 = Cms.recentDohDiagnostics();
             check(
@@ -592,7 +654,8 @@ public final class TvRound14Checks {
                             && d4.get(d4.size() - 1).contains("mode=doh_query cat=tcp_connect"),
                     "DoH connection refused classified cleanly as tcp_connect");
 
-            // Case 5: Stalling DoH endpoint inside fast-fail RequestScope -> doh_budget_timeout / tcp_timeout
+            // Case 5: Stalling DoH endpoint inside fast-fail RequestScope -> doh_budget_timeout /
+            // tcp_timeout
             Cms.clearDohDiagnosticsForTest();
             Cms.setDohEndpointsForTest("http://127.0.0.1:" + stallSrv.getLocalPort() + "/resolve");
             new RequestScope()
@@ -611,14 +674,23 @@ public final class TvRound14Checks {
                                 return null;
                             });
 
-            // Case 6: Sanitization check (no queried hostname, query params, path, or userinfo leaked!)
+            // Case 6: Sanitization check (no queried hostname, query params, path, or userinfo
+            // leaked!)
             String sanitizedDirect =
                     Cms.formatDohDiagnostic(
-                            new java.net.URI("https", "acct:tok999", "doh.review.test", 8443,
-                                    "/secret-path", "name=private-vod-secret.review.test&dns=AAAA", null).toASCIIString(),
+                            new java.net.URI(
+                                            "https",
+                                            "acct:tok999",
+                                            "doh.review.test",
+                                            8443,
+                                            "/secret-path",
+                                            "name=private-vod-secret.review.test&dns=AAAA",
+                                            null)
+                                    .toASCIIString(),
                             "",
                             0,
-                            new javax.net.ssl.SSLHandshakeException("peer closed with raw secret-token"),
+                            new javax.net.ssl.SSLHandshakeException(
+                                    "peer closed with raw secret-token"),
                             42L);
             List<String> allDiag = new ArrayList<>();
             allDiag.add(sanitizedDirect);
@@ -639,7 +711,8 @@ public final class TvRound14Checks {
                         "DoH diagnostic line is strictly sanitized: " + line);
             }
             check(
-                    sanitizedDirect.startsWith("endpoint=https://doh.review.test:8443 mode=doh_query cat=tls_handshake err=SSLHandshakeException ms=42"),
+                    sanitizedDirect.startsWith(
+                            "endpoint=https://doh.review.test:8443 mode=doh_query cat=tls_handshake err=SSLHandshakeException ms=42"),
                     "formatDohDiagnostic outputs compact structured resolver-only diagnostic");
 
             // Case 7: Subsequent DoH success clears lastDohFailureCategory

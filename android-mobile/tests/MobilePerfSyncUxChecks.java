@@ -67,8 +67,7 @@ public final class MobilePerfSyncUxChecks {
 
     private static void test1_CuratedAndDetailFastLoading(Path root) throws Exception {
         // Smart superhero/subtitle search query splitting
-        List<String> avengersQueries =
-                CuratedSourceRace.buildSearchQueries("复仇者联盟4：终局之战");
+        List<String> avengersQueries = CuratedSourceRace.buildSearchQueries("复仇者联盟4：终局之战");
         check(
                 avengersQueries.size() == 2
                         && "复仇者联盟4".equals(avengersQueries.get(0))
@@ -83,15 +82,15 @@ public final class MobilePerfSyncUxChecks {
                 "#1: CuratedSourceRace.buildSearchQueries prioritizes distinctive subtitle when prefix is short");
 
         // Franchise subtitle match score (e.g., 蜘蛛侠：英雄无归 vs 蜘蛛侠3：英雄无归)
-        int subScore =
-                MobileCuratedDiscovery.titleMatchScore("蜘蛛侠：英雄无归", "蜘蛛侠3：英雄无归");
+        int subScore = MobileCuratedDiscovery.titleMatchScore("蜘蛛侠：英雄无归", "蜘蛛侠3：英雄无归");
         check(
                 subScore >= 80,
                 "#1: MobileCuratedDiscovery.titleMatchScore matches franchise subtitle variant (score="
                         + subScore
                         + ")");
 
-        // Adaptive grace-window early exit on score=80 match (must finish far under slow 5000ms probe)
+        // Adaptive grace-window early exit on score=80 match (must finish far under slow 5000ms
+        // probe)
         CuratedSourceRace.clearCache();
         Cms.Site fastSite = new Cms.Site();
         fastSite.key = "fast_superhero";
@@ -129,9 +128,7 @@ public final class MobilePerfSyncUxChecks {
                             5000L);
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
             check(
-                    res != null
-                            && "fast_superhero".equals(res.site.key)
-                            && elapsedMs < 900L,
+                    res != null && "fast_superhero".equals(res.site.key) && elapsedMs < 900L,
                     "#1: CuratedSourceRace grace-window early exit on score=80 completes in "
                             + elapsedMs
                             + "ms (not 4500ms)");
@@ -145,14 +142,10 @@ public final class MobilePerfSyncUxChecks {
         cfg.sites.add(slowSite);
         CuratedSourceRace.putCached(
                 7, "复仇者联盟4：终局之战", new CuratedSourceRace.Match(fastSite, hitVid, 95));
-        CuratedSourceRace.Match cached =
-                CuratedSourceRace.getCached(7, "复仇者联盟4：终局之战", cfg);
-        CuratedSourceRace.Match wrongEpoch =
-                CuratedSourceRace.getCached(8, "复仇者联盟4：终局之战", cfg);
+        CuratedSourceRace.Match cached = CuratedSourceRace.getCached(7, "复仇者联盟4：终局之战", cfg);
+        CuratedSourceRace.Match wrongEpoch = CuratedSourceRace.getCached(8, "复仇者联盟4：终局之战", cfg);
         check(
-                cached != null
-                        && "fast_superhero".equals(cached.site.key)
-                        && wrongEpoch == null,
+                cached != null && "fast_superhero".equals(cached.site.key) && wrongEpoch == null,
                 "#1: CuratedSourceRace MatchCache serves 0ms hit and invalidates on epoch change");
 
         // Site health ranking puts fast healthy site ahead of slow failing site
@@ -205,8 +198,7 @@ public final class MobilePerfSyncUxChecks {
                 "#2 wiring: MobileRootShell quick source-switch sheet renders cards incrementally without UI freeze");
     }
 
-    private static void test3_PrivacySpaceEntryAndIosThreeButtonHeader(Path root)
-            throws Exception {
+    private static void test3_PrivacySpaceEntryAndIosThreeButtonHeader(Path root) throws Exception {
         List<MobileRootShell.DockQuickAction> settingsActions =
                 MobileRootShell.quickActionsForTab(MobileRootShell.TAB_SETTINGS);
         boolean hasPrivacyQuickAction = false;
@@ -279,8 +271,7 @@ public final class MobilePerfSyncUxChecks {
             hist.title = "沙丘2";
             hist.episode = "第01集";
             DownloadManager.Task found =
-                    MobileDownloads.findTaskForHistoryEntry(
-                            Collections.singletonList(task), hist);
+                    MobileDownloads.findTaskForHistoryEntry(Collections.singletonList(task), hist);
             check(
                     found == task && !bkId.isEmpty(),
                     "#5: MobileDownloads.findTaskForHistoryEntry resolves cached download from WatchHistory");
@@ -318,9 +309,12 @@ public final class MobilePerfSyncUxChecks {
         Path tmpDir = Files.createTempDirectory("mm-sub-batch-");
         try {
             ConfigLibrary lib = new ConfigLibrary(tmpDir.toFile());
-            String rawA = "{\"sites\":[{\"key\":\"a\",\"name\":\"A\",\"type\":1,\"api\":\"https://a.test/api\"}]}";
-            String rawB = "{\"sites\":[{\"key\":\"b\",\"name\":\"B\",\"type\":1,\"api\":\"https://b.test/api\"}]}";
-            String rawC = "{\"sites\":[{\"key\":\"c\",\"name\":\"C\",\"type\":1,\"api\":\"https://c.test/api\"}]}";
+            String rawA =
+                    "{\"sites\":[{\"key\":\"a\",\"name\":\"A\",\"type\":1,\"api\":\"https://a.test/api\"}]}";
+            String rawB =
+                    "{\"sites\":[{\"key\":\"b\",\"name\":\"B\",\"type\":1,\"api\":\"https://b.test/api\"}]}";
+            String rawC =
+                    "{\"sites\":[{\"key\":\"c\",\"name\":\"C\",\"type\":1,\"api\":\"https://c.test/api\"}]}";
             ConfigLibrary.Entry eA = lib.remember(rawA, "https://a.test/cfg.json", "源A", "a");
             ConfigLibrary.Entry eB = lib.remember(rawB, "https://b.test/cfg.json", "源B", "b");
             ConfigLibrary.Entry eC = lib.remember(rawC, "https://c.test/cfg.json", "源C", "c");
@@ -332,17 +326,13 @@ public final class MobilePerfSyncUxChecks {
                 if (e.id.equals(eB.id)) foundName = e.name;
             }
             check(
-                    renamed != null
-                            && "自定义订阅名".equals(foundName)
-                            && afterRename.size() == 3,
+                    renamed != null && "自定义订阅名".equals(foundName) && afterRename.size() == 3,
                     "#6: ConfigLibrary.rename updates custom subscription name while keeping all entries");
 
             int removed = lib.removeBatch(Arrays.asList(eA.id, eC.id));
             List<ConfigLibrary.Entry> afterBatch = lib.entries();
             check(
-                    removed == 2
-                            && afterBatch.size() == 1
-                            && afterBatch.get(0).id.equals(eB.id),
+                    removed == 2 && afterBatch.size() == 1 && afterBatch.get(0).id.equals(eB.id),
                     "#6: ConfigLibrary.removeBatch removes selected entries cleanly");
         } finally {
             File[] children = tmpDir.toFile().listFiles();
@@ -449,9 +439,7 @@ public final class MobilePerfSyncUxChecks {
                         .put("schema", CloudSync.SCHEMA)
                         .put("version", 2)
                         .put("updated", 1_760_000_010_000L)
-                        .put(
-                                "watch_history",
-                                new JSONArray().put(tvRemote).put(iosRemote));
+                        .put("watch_history", new JSONArray().put(tvRemote).put(iosRemote));
 
         CloudSync.MergeResult merged =
                 CloudSync.merge(
@@ -529,7 +517,8 @@ public final class MobilePerfSyncUxChecks {
 
     private static void test9_CrossDeviceHistoryCuratedGuardAndLiveMerge(Path root)
             throws Exception {
-        // 1. Rogue spider Activity.finish() suppression during parallel race / grace window / bg / search
+        // 1. Rogue spider Activity.finish() suppression during parallel race / grace window / bg /
+        // search
         check(
                 MainActivity.shouldSuppressPluginFinish(false, 1, false, false, -1L)
                         && MainActivity.shouldSuppressPluginFinish(false, 0, true, false, -1L)
@@ -539,7 +528,8 @@ public final class MobilePerfSyncUxChecks {
                         && !MainActivity.shouldSuppressPluginFinish(false, 0, false, false, -1L),
                 "#10: MainActivity.shouldSuppressPluginFinish suppresses rogue spider finish during races/grace/bg/search");
 
-        // 2. Cross-device watch-history site matching (exact, merged-depot namespace, api, emoji-normalized name)
+        // 2. Cross-device watch-history site matching (exact, merged-depot namespace, api,
+        // emoji-normalized name)
         String cfgJson =
                 "{\"sites\":["
                         + "{\"key\":\"depotA::csp_Wogg\",\"name\":\"👽┃玩偶哥哥┃4K 弹幕\",\"type\":3,\"api\":\"csp_Wogg\"},"
@@ -559,7 +549,8 @@ public final class MobilePerfSyncUxChecks {
                         && byMissing == null,
                 "#10: CatalogScreen.findSiteForHistory matches cross-device keys across depot namespaces, APIs, and normalized names");
 
-        // 3. Single-source live TV same-name channel merging (exact duplicates, CCTV variants, unspaced HD/高清, case/space)
+        // 3. Single-source live TV same-name channel merging (exact duplicates, CCTV variants,
+        // unspaced HD/高清, case/space)
         String m3u =
                 "#EXTM3U\n"
                         + "#EXTINF:-1 group-title=\"央视频道\",CCTV1\n"
@@ -579,10 +570,15 @@ public final class MobilePerfSyncUxChecks {
                         + "#EXTINF:-1 group-title=\"香港台\",tvb 翡翠台高清\n"
                         + "http://live.test/tvb_2.m3u8\n";
         LiveCatalog.Catalog parsed =
-                LiveCatalog.parse(m3u, "https://live.test/list.m3u", Collections.<String, String>emptyMap());
+                LiveCatalog.parse(
+                        m3u, "https://live.test/list.m3u", Collections.<String, String>emptyMap());
         LiveCatalog.Catalog merged =
                 LiveQualityPolicy.mergeChannelsInCatalog(
-                        parsed, "", true, Collections.<String, LiveQualityPolicy.Metrics>emptyMap(), true);
+                        parsed,
+                        "",
+                        true,
+                        Collections.<String, LiveQualityPolicy.Metrics>emptyMap(),
+                        true);
         check(
                 parsed.channelCount() == 8
                         && merged.channelCount() == 3
@@ -600,7 +596,8 @@ public final class MobilePerfSyncUxChecks {
                         && tvb.streams.size() == 2,
                 "#10: Single-source live merge keeps canonical channel names and preserves all unique stream lines");
 
-        // 4. Static wiring verification across CatalogScreen, MobileDetailScreen, LiveController, MobileSettingsScreen, MobileLivePage
+        // 4. Static wiring verification across CatalogScreen, MobileDetailScreen, LiveController,
+        // MobileSettingsScreen, MobileLivePage
         String javaBase = "android-mobile/src/main/java/com/pilipala/marcomovie/";
         String catSrc = readUtf8(root, javaBase + "CatalogScreen.java");
         String detSrc = readUtf8(root, javaBase + "MobileDetailScreen.java");

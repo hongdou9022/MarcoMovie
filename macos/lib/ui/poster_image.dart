@@ -235,6 +235,7 @@ class PosterLoader {
     cacheRevision.value++;
     metadataRevision.value++;
     for (final folder in const [
+      'marco_poster_cache_v7',
       'marco_poster_cache_v6',
       'marco_poster_cache_v5',
       'marco_poster_cache_v4',
@@ -351,11 +352,53 @@ class PosterLoader {
 
   static String cleanTitleForQuery(String rawTitle) => _cleanTitle(rawTitle);
 
-  static String _cleanTitle(String rawTitle) {
-    final cached = _cleanTitleMemo[rawTitle];
-    if (cached != null) return cached;
-    final cleaned = rawTitle
-        .replaceAll(RegExp(r'[\(（\[【].*?[\)）\]】]'), '')
+  static String _stripBalancedBrackets(String input) {
+    var s = input;
+    final innermostRe = RegExp(r'[\(（\[【][^\(\)（）\[\]【】]*[\)）\]】]');
+    for (int i = 0; i < 4; i++) {
+      final next = s.replaceAll(innermostRe, ' ');
+      if (next == s) break;
+      s = next;
+    }
+    return s.replaceAll(RegExp(r'[\(\)（）\[\]【】]'), ' ');
+  }
+
+  static String _collapseCjkNoiseAndDuplicates(String input) {
+    // Collapse anti-censorship spaces inserted between CJK characters
+    // (e.g. `斗 罗 大 陆 2` -> `斗罗大陆 2`).
+    var s = input.replaceAll(
+      RegExp(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])'),
+      '',
+    );
+    s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // Deduplicate immediately repeated title prefix often emitted by netdisk
+    // search adapters (e.g. `斗罗大陆 2 斗罗大陆 2 绝世唐门` -> `斗罗大陆 2 绝世唐门`).
+    s = s.replaceFirstMapped(
+      RegExp(r'^(.{2,18}?)\s+\1(?=\s|$)', caseSensitive: false),
+      (m) => m.group(1)!,
+    );
+    final seqDup = RegExp(
+      r'^([\u4e00-\u9fffA-Za-z]{2,16}?)\s*(\d{1,2})\s+(.+)$',
+    ).firstMatch(s);
+    if (seqDup != null) {
+      final base = seqDup.group(1)!;
+      final num = seqDup.group(2)!;
+      final rest = seqDup.group(3)!.trim();
+      if (rest == base) {
+        s = '$base $num';
+      } else if (rest.startsWith(base) && rest.length > base.length) {
+        final tail = rest.substring(base.length).replaceFirst(RegExp(r'^\s*' + RegExp.escape(num) + r'(?=\s|$|[\u4e00-\u9fff])'), '').trim();
+        s = tail.isEmpty ? '$base $num' : '$base $num $tail';
+      }
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String _cleanTitlePass(String rawTitle, {required bool stripBrackets}) {
+    final bracketCleaned = stripBrackets
+        ? _stripBalancedBrackets(rawTitle)
+        : rawTitle.replaceAll(RegExp(r'[\(\)（）\[\]【】]'), ' ');
+    var s = bracketCleaned
         .replaceAll(
           RegExp(
             r'[\s·\-—:：]*(?:更新至|更至|更新到|连载至|全\s*\d+\s*[集期话篇章]|共\s*\d+\s*[集期话篇章]|已完结|完结).*$',
@@ -379,6 +422,17 @@ class PosterLoader {
         .replaceAll(RegExp(r'(?:19|20)\d{2}\s*$'), '')
         .replaceAll(RegExp(r'[\s·\-—:：]+$'), '')
         .trim();
+    s = _collapseCjkNoiseAndDuplicates(s);
+    return s.replaceAll(RegExp(r'[\s·\-—:：]+$'), '').trim();
+  }
+
+  static String _cleanTitle(String rawTitle) {
+    final cached = _cleanTitleMemo[rawTitle];
+    if (cached != null) return cached;
+    var cleaned = _cleanTitlePass(rawTitle, stripBrackets: true);
+    if (cleaned.isEmpty && rawTitle.trim().isNotEmpty) {
+      cleaned = _cleanTitlePass(rawTitle, stripBrackets: false);
+    }
     if (_cleanTitleMemo.length > 1024) {
       _cleanTitleMemo.clear();
     }
@@ -462,9 +516,8 @@ class PosterLoader {
   }
 
   /// Strict work-title matcher so external encyclopedias (360 Baike, Baidu Baike,
-  /// Bilibili PGC, Bangumi, Douban) never attach an unrelated drama/anime or mix
+  /// Bilibili PGC, Bangumi, Douban, TMDB) never attach an unrelated drama/anime or mix
   /// dynamic comics (`动态漫画`) with regular anime (`动漫` / `3D年番`).
-  @visibleForTesting
   static bool isSameWorkTitle(
     String candidateRaw,
     String targetRaw, {
@@ -477,6 +530,20 @@ class PosterLoader {
         wantMotionComic: wantMotionComic,
         candidateContext: candidateContext,
       );
+
+  static ({String base, int sequel})? _extractSequelInfo(String norm) {
+    final m = RegExp(
+      r'^([\u4e00-\u9fffA-Za-z]{2,}?)([0-9]{1,2})(?:$|(?=[\u4e00-\u9fffA-Za-z]))',
+    ).firstMatch(norm);
+    if (m == null) return null;
+    final seq = int.tryParse(m.group(2)!);
+    if (seq == null || seq <= 0 || seq > 20) return null;
+    return (base: m.group(1)!, sequel: seq);
+  }
+
+  static final RegExp _derivativeWorkRe = RegExp(
+    r'外传|番外|前传|后传|前篇|后篇|完结篇|剧场版|特别篇|总集篇|电影版|真人版|合集篇|速览版|速看版',
+  );
 
   static bool _isSameWorkTitle(
     String candidateRaw,
@@ -512,7 +579,31 @@ class PosterLoader {
     if (cNorm.isEmpty || tNorm.isEmpty) return false;
     if (cNorm == tNorm) return true;
 
-    if (tNorm.length >= 4 && (cNorm.startsWith(tNorm) || tNorm.startsWith(cNorm))) {
+    final cSeq = _extractSequelInfo(cNorm);
+    final tSeq = _extractSequelInfo(tNorm);
+    final candHasDerivative = _derivativeWorkRe.hasMatch(candNoHtml);
+    final targetHasDerivative = _derivativeWorkRe.hasMatch(targetRaw);
+    final derivativeMismatch = candHasDerivative && !targetHasDerivative;
+
+    // Allow matching a distinct sequel with its official subtitle
+    // (e.g. `斗罗大陆 2` -> `斗罗大陆Ⅱ绝世唐门 年番1`), while strictly blocking
+    // bare franchise roots (`斗罗大陆`) or mismatched sequel numbers (`斗罗大陆3`).
+    if (tSeq != null &&
+        cSeq != null &&
+        tSeq.base == cSeq.base &&
+        tSeq.sequel == cSeq.sequel &&
+        !derivativeMismatch &&
+        (cNorm.startsWith(tNorm) || tNorm.startsWith(cNorm))) {
+      return true;
+    }
+
+    final sequelCompatible =
+        (tSeq == null && cSeq == null) ||
+        (tSeq != null && cSeq != null && tSeq.sequel == cSeq.sequel);
+    if (sequelCompatible &&
+        !derivativeMismatch &&
+        tNorm.length >= 4 &&
+        (cNorm.startsWith(tNorm) || tNorm.startsWith(cNorm))) {
       final shorter = cNorm.length < tNorm.length ? cNorm.length : tNorm.length;
       final longer = cNorm.length > tNorm.length ? cNorm.length : tNorm.length;
       if (shorter / longer >= 0.72) return true;
@@ -1247,6 +1338,35 @@ class PosterLoader {
     return future;
   }
 
+  /// Resolves a vertical poster strictly from verified official databases
+  /// (Bangumi, Baidu Baike, Bilibili PGC, Douban) without unverified search
+  /// engine fallback.
+  static Future<Uint8List> loadVerifiedByTitle(
+    String rawTitle, {
+    String year = '',
+    bool? wantMotionComic,
+  }) {
+    final clean = _cleanTitle(rawTitle);
+    if (clean.isEmpty) {
+      return Future<Uint8List>.error(const FormatException('空片名'));
+    }
+    final targetYear = _extractTargetYear(rawTitle, year);
+    final wantMc = wantMotionComic ?? _isMotionComicTitle(rawTitle);
+    final scoped = _scopedTitleToken(clean, targetYear, isMotionComic: wantMc);
+    final cacheKey = scoped.isEmpty ? '' : 'title:$scoped';
+    if (cacheKey.isNotEmpty) {
+      final hit = _memory[cacheKey];
+      if (hit != null) return SynchronousFuture<Uint8List>(hit);
+    }
+    return _resolveTitleCoverBytes(
+      rawTitle,
+      year: year,
+      cacheKey: cacheKey,
+      verifiedOnly: true,
+      wantMotionComic: wantMc,
+    );
+  }
+
   /// Explicitly resolves an official 1080p/2K high-definition domestic poster by
   /// [rawTitle] (via Douban official poster gallery `photos?type=R` &
   /// `l_ratio_poster`, Bangumi `images.large`, film-verified Baidu Baike raw
@@ -1401,14 +1521,15 @@ class PosterLoader {
 
       // Stage 2: When official DBs didn't yield a crisp HD poster (or when the
       // CMS poster itself was dead/low-res on a full-bleed hero), query
-      // strictly-verified Bing high-res vertical `murl` posters and accept
-      // ONLY images passing strict caption + true portrait HD verification.
+      // strictly-verified Bing high-res vertical `murl` posters and ALWAYS
+      // require strict caption verification so unrelated hot movie posters
+      // never pollute empty-URL netdisk results.
       if (!hasValidCmsUrl || strictHero) {
         final bingUrls = await _resolveVerifiedBingVerticalPosterUrls(
           clean,
           targetYear: targetYear,
           wantMotionComic: wantMc,
-          strictCaptionOnly: hasValidCmsUrl,
+          strictCaptionOnly: true,
         );
         if (bingUrls.isNotEmpty) {
           await probeBatch(
@@ -3336,52 +3457,65 @@ class PosterLoader {
     void Function(int, {String? title, String? summary, String? coverUrl})
         upsert,
   ) async {
-    HttpClientRequest? req;
-    try {
-      final uri = Uri.parse(
-        'https://api.bgm.tv/v0/episodes?subject_id=$subjectId&limit=100&offset=0',
-      );
-      req = await _client
-          .getUrl(uri)
-          .timeout(const Duration(milliseconds: 2600));
-      req.headers.set('User-Agent', _desktopChromeUa);
-      req.headers.set('Accept', 'application/json');
-      final resp =
-          await req.close().timeout(const Duration(milliseconds: 2600));
-      if (resp.statusCode >= 200 && resp.statusCode < 300) {
-        final body = await utf8.decoder
-            .bind(resp)
-            .join()
-            .timeout(const Duration(milliseconds: 2600));
-        final decoded = jsonDecode(body);
-        if (decoded is Map && decoded['data'] is List) {
-          final eps = decoded['data'] as List;
-          for (int i = 0; i < eps.length; i++) {
-            final ep = eps[i];
-            if (ep is Map) {
-              final epNum = (ep['ep'] is int && (ep['ep'] as int) > 0)
-                  ? ep['ep'] as int
-                  : ((ep['sort'] is num && (ep['sort'] as num) > 0)
-                      ? (ep['sort'] as num).toInt()
-                      : (i + 1));
-              final nameCn = (ep['name_cn'] ?? '').toString().trim();
-              final name = (ep['name'] ?? '').toString().trim();
-              final desc = (ep['desc'] ?? '').toString().trim();
-              upsert(
-                epNum,
-                title: nameCn.isNotEmpty ? nameCn : name,
-                summary: desc.length >= 8 ? desc : null,
-              );
-            }
-          }
-        }
-      } else {
-        await resp.drain<void>();
-      }
-    } catch (_) {
+    int offset = 0;
+    int pages = 0;
+    while (offset < 400 && pages < 4) {
+      pages++;
+      HttpClientRequest? req;
       try {
-        req?.abort();
-      } catch (_) {}
+        final uri = Uri.parse(
+          'https://api.bgm.tv/v0/episodes?subject_id=$subjectId&type=0&limit=100&offset=$offset',
+        );
+        req = await _client
+            .getUrl(uri)
+            .timeout(const Duration(milliseconds: 7500));
+        req.headers.set('User-Agent', 'MarcoMovie/1.0 (https://github.com)');
+        req.headers.set('Accept', 'application/json');
+        final resp =
+            await req.close().timeout(const Duration(milliseconds: 7500));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final body = await utf8.decoder
+              .bind(resp)
+              .join()
+              .timeout(const Duration(milliseconds: 7500));
+          final decoded = jsonDecode(body);
+          if (decoded is Map && decoded['data'] is List) {
+            final eps = decoded['data'] as List;
+            if (eps.isEmpty) break;
+            final total = (decoded['total'] as num?)?.toInt() ?? 0;
+            for (int i = 0; i < eps.length; i++) {
+              final ep = eps[i];
+              if (ep is Map) {
+                final epNum = (ep['ep'] is int && (ep['ep'] as int) > 0)
+                    ? ep['ep'] as int
+                    : ((ep['sort'] is num && (ep['sort'] as num) > 0)
+                        ? (ep['sort'] as num).toInt()
+                        : (offset + i + 1));
+                final nameCn = (ep['name_cn'] ?? '').toString().trim();
+                final name = (ep['name'] ?? '').toString().trim();
+                final desc = (ep['desc'] ?? '').toString().trim();
+                upsert(
+                  epNum,
+                  title: nameCn.isNotEmpty ? nameCn : name,
+                  summary: desc.length >= 8 ? desc : null,
+                );
+              }
+            }
+            offset += eps.length;
+            if (eps.length < 100 || (total > 0 && offset >= total)) break;
+          } else {
+            break;
+          }
+        } else {
+          await resp.drain<void>();
+          break;
+        }
+      } catch (_) {
+        try {
+          req?.abort();
+        } catch (_) {}
+        break;
+      }
     }
   }
 
@@ -4418,7 +4552,15 @@ class PosterLoader {
     final normTitle = SeriesScraper.normalizeSequelNumerals(title)
         .toLowerCase()
         .replaceAll(stripRe, '');
-    if (normTitle.isEmpty || !normCap.contains(normTitle)) return false;
+    if (normTitle.isEmpty) return false;
+    final escapedNorm = RegExp.escape(normTitle);
+    final endsWithDigit = RegExp(r'\d$').hasMatch(normTitle);
+    final titleBoundaryRe = endsWithDigit
+        // Prevent `斗罗大陆2` from matching `斗罗大陆2021`.
+        ? RegExp('$escapedNorm(?![0-9])')
+        // Prevent bare `斗罗大陆` from matching `斗罗大陆2` (while still allowing `斗罗大陆2021`).
+        : RegExp('$escapedNorm(?!(?:[1-9](?![0-9]{2,3})))');
+    if (!titleBoundaryRe.hasMatch(normCap)) return false;
     if (targetYear != null) {
       final years = RegExp(r'(?<!\d)(19\d{2}|20\d{2})(?!\d)')
           .allMatches(cap)
@@ -4828,13 +4970,45 @@ class PosterLoader {
     }
   }
 
+  /// Validates that [bytes] is a real poster image rather than a tiny 1x1 GIF
+  /// or PNG placeholder (e.g. `gimg0.baidu.com` 52-byte HTTP 200 error GIFs).
+  static bool looksLikeValidPosterBytes(Uint8List? bytes) {
+    if (bytes == null || bytes.length < 256) return false;
+    if (!_looksLikeImage(bytes)) return false;
+    // Reject tiny PNG placeholders (< 32x32 IHDR) even if padded > 256 bytes.
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes.length >= 24 &&
+        bytes[12] == 0x49 &&
+        bytes[13] == 0x48 &&
+        bytes[14] == 0x44 &&
+        bytes[15] == 0x52) {
+      final w =
+          (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+      final h =
+          (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+      if (w < 32 || h < 32) return false;
+    }
+    return true;
+  }
+
   static bool _looksLikeImage(Uint8List b) {
     if (b.length < 12) return false;
     if (b[0] == 0xFF && b[1] == 0xD8) return true; // JPEG
     if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
       return true; // PNG
     }
-    if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return true; // GIF
+    if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) {
+      // Reject 52-byte 1x1 transparent GIF error placeholders (e.g. dead
+      // gimg0.baidu.com image proxy responses) and any < 32x32 GIF stub.
+      if (b.length < 256) return false;
+      final w = b[6] | (b[7] << 8);
+      final h = b[8] | (b[9] << 8);
+      if (w < 32 || h < 32) return false;
+      return true; // GIF
+    }
     if (b[0] == 0x52 &&
         b[1] == 0x49 &&
         b[2] == 0x46 &&
@@ -4857,7 +5031,7 @@ class PosterLoader {
       _diskReady = true;
       try {
         final dir = Directory(
-          '${Directory.systemTemp.path}${Platform.pathSeparator}marco_poster_cache_v6',
+          '${Directory.systemTemp.path}${Platform.pathSeparator}marco_poster_cache_v7',
         );
         if (!await dir.exists()) await dir.create(recursive: true);
         _diskDir = dir;
@@ -4868,6 +5042,7 @@ class PosterLoader {
         _legacyDiskCleaned = true;
         unawaited(() async {
           for (final legacy in const [
+            'marco_poster_cache_v6',
             'marco_poster_cache_v5',
             'marco_poster_cache_v4',
           ]) {

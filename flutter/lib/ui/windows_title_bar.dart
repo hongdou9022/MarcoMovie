@@ -1,13 +1,17 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../core/windows_chrome_bridge.dart';
 import 'apple_theme.dart';
+import 'ios_glass_popover.dart';
+import 'windows/windows_floating_search.dart';
 import 'windows_appearance.dart';
 
 /// Declarative per-route slot configuration for the unified 38px Windows
@@ -57,11 +61,13 @@ class WindowsTitleBarConfig {
 /// title bar across the entire app lifecycle (hidden cleanly in fullscreen and
 /// restored reliably when exiting fullscreen from maximized state — #86).
 ///
-/// Zero `BackdropFilter`: uses crisp Fluent 2 elevation fills + native Win32
-/// DWM (`syncAppearance`) and reports exact Maximize button bounds for native
-/// Windows 11 Snap Layouts (`HTMAXBUTTON`).
+/// Uses transparent chrome at scroll top transitioning into matte frosted
+/// ceramic (`WinFrostedCeramic`) on scroll, paired with native Win32 DWM
+/// (`syncAppearance`) and exact Maximize button bounds for Windows 11 Snap
+/// Layouts (`HTMAXBUTTON`).
 class WindowsImmersiveFrame extends StatefulWidget {
-  static const double titleBarHeight = 38.0;
+  static const double titleBarHeight = 46.0;
+  static final pictureInPicture = ValueNotifier<bool>(false);
 
   /// True while [PlayerScreen] has screen-lock active so window caption buttons
   /// and drag-to-move regions cannot be triggered accidentally.
@@ -76,13 +82,30 @@ class WindowsImmersiveFrame extends StatefulWidget {
     false,
   );
 
-  /// Reference count of mounted dark immersive pages (e.g. Player) so caption
-  /// icons stay high-contrast light even when a light desktop theme is active.
+  /// Reference count of mounted dark immersive pages (Detail + Player) so
+  /// caption icons stay high-contrast light even when a light desktop theme is active.
   static final ValueNotifier<int> darkSurfaceDepth = ValueNotifier<int>(0);
+
+  /// Reference count of active non-embedded [PlayerScreen] instances (strictly
+  /// separate from [darkSurfaceDepth] so `Ctrl+F` works on Detail pages while
+  /// remaining disabled during active video playback).
+  static final ValueNotifier<int> playerSurfaceDepth = ValueNotifier<int>(0);
+
+  /// Reference count of active modal [PopupRoute]s tracked by
+  /// [WindowsModalRouteObserver] so `Ctrl+F` never intercepts input over dialogs.
+  static final ValueNotifier<int> activeModalRouteCount = ValueNotifier<int>(0);
 
   /// Active title-bar slot configuration pushed by the Windows Fluent shell.
   static final ValueNotifier<WindowsTitleBarConfig> titleBarConfig =
       ValueNotifier<WindowsTitleBarConfig>(WindowsTitleBarConfig.standard);
+
+  /// Active standalone floating search bar request triggered globally by `Ctrl+F`.
+  static final ValueNotifier<WindowsFloatingSearchRequest?> activeFloatingSearch =
+      ValueNotifier<WindowsFloatingSearchRequest?>(null);
+
+  /// Global callback wired by the Windows shell so `Ctrl+F` opens the floating
+  /// search bar from ANY page (including pushed Detail routes).
+  static VoidCallback? onInvokeGlobalSearch;
 
   /// Normalized vertical scroll progress (`0.0` at top -> `1.0` scrolled past
   /// top Hero band) driving the seamless fade-in of the floating top chrome.
@@ -249,16 +272,43 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
     _isMaximized = WindowsImmersiveFrame.maximized.value;
     _isFocused = WindowsImmersiveFrame.focused.value;
     WindowsImmersiveFrame.fullScreen.addListener(_onFullScreenNotifierChanged);
+    WindowsImmersiveFrame.pictureInPicture.addListener(_onPipChanged);
     WindowsImmersiveFrame._fullScreenSyncRevision
         .addListener(_onFullScreenNotifierChanged);
     WindowsImmersiveFrame.darkSurfaceDepth.addListener(_pushDwmState);
     WindowsImmersiveFrame.maximized.addListener(_onMaximizedNotifierChanged);
     WindowsImmersiveFrame.interactionLocked.addListener(_onLockChanged);
-    GlassworkBackdrop.reduceTransparency.addListener(_pushDwmState);
+    HardwareKeyboard.instance.addHandler(_handleGlobalKeyboardEvent);
     if (widget.attachWindowListener) {
       windowManager.addListener(this);
       unawaited(_syncWindowState());
     }
+  }
+
+  bool _handleGlobalKeyboardEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    final ctrlPressed = HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        !HardwareKeyboard.instance.isMetaPressed;
+    if (ctrlPressed &&
+        (key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.keyK)) {
+      if (WindowsImmersiveFrame.playerSurfaceDepth.value > 0 ||
+          WindowsImmersiveFrame.fullScreen.value ||
+          WindowsImmersiveFrame.interactionLocked.value ||
+          WindowsImmersiveFrame.modalOverlayActive.value ||
+          WindowsImmersiveFrame.activeModalRouteCount.value > 0 ||
+          activeAppleModalSheetCount.value > 0 ||
+          activeIosGlassPopoverCount.value > 0) {
+        return false;
+      }
+      final handler = WindowsImmersiveFrame.onInvokeGlobalSearch;
+      if (handler != null) {
+        handler();
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -277,6 +327,15 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
     final next = WindowsImmersiveFrame.maximized.value;
     if (mounted && _isMaximized != next) {
       setState(() => _isMaximized = next);
+    }
+  }
+
+  void _onPipChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (WindowsImmersiveFrame.pictureInPicture.value) {
+      unawaited(WindowsChromeBridge.setTitleBarHitZones(
+          titleBarHeight: 0, maximizeButtonRect: null, locked: true));
     }
   }
 
@@ -360,12 +419,13 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
     _appearance?.removeListener(_pushDwmState);
     WindowsImmersiveFrame.fullScreen
         .removeListener(_onFullScreenNotifierChanged);
+    WindowsImmersiveFrame.pictureInPicture.removeListener(_onPipChanged);
     WindowsImmersiveFrame._fullScreenSyncRevision
         .removeListener(_onFullScreenNotifierChanged);
     WindowsImmersiveFrame.darkSurfaceDepth.removeListener(_pushDwmState);
     WindowsImmersiveFrame.maximized.removeListener(_onMaximizedNotifierChanged);
     WindowsImmersiveFrame.interactionLocked.removeListener(_onLockChanged);
-    GlassworkBackdrop.reduceTransparency.removeListener(_pushDwmState);
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyboardEvent);
     if (widget.attachWindowListener) {
       windowManager.removeListener(this);
     }
@@ -432,10 +492,11 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
-    final topInset = _isFullScreen
+    final hideCaption = _isFullScreen || WindowsImmersiveFrame.pictureInPicture.value;
+    final topInset = hideCaption
         ? mq.padding.top
         : math.max(mq.padding.top, WindowsImmersiveFrame.titleBarHeight);
-    final topViewPadding = _isFullScreen
+    final topViewPadding = hideCaption
         ? mq.viewPadding.top
         : math.max(mq.viewPadding.top, WindowsImmersiveFrame.titleBarHeight);
 
@@ -449,7 +510,7 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
           ),
           child: widget.child,
         ),
-        if (!_isFullScreen)
+        if (!hideCaption)
           Positioned(
             top: 0,
             left: 0,
@@ -493,6 +554,33 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
               ),
             ),
           ),
+        // Global Ctrl+F standalone floating search bar overlay. Hosted inside a
+        // local Overlay when mounted above MaterialApp's Navigator so TextField
+        // selection menus and Tooltip never throw `No Overlay widget found`.
+        Positioned.fill(
+          child: ValueListenableBuilder<WindowsFloatingSearchRequest?>(
+            valueListenable: WindowsImmersiveFrame.activeFloatingSearch,
+            builder: (context, req, _) {
+              if (req == null) return const SizedBox.shrink();
+              final searchWidget = WindowsFloatingSearchOverlay(
+                key: const ValueKey('windows-root-floating-search'),
+                request: req,
+              );
+              if (Overlay.maybeOf(context) != null) return searchWidget;
+              return _WindowsSearchLocalOverlayHost(
+                listenable: WindowsImmersiveFrame.activeFloatingSearch,
+                builder: (ctx) {
+                  final active = WindowsImmersiveFrame.activeFloatingSearch.value;
+                  if (active == null) return const SizedBox.shrink();
+                  return WindowsFloatingSearchOverlay(
+                    key: const ValueKey('windows-root-floating-search'),
+                    request: active,
+                  );
+                },
+              );
+            },
+          ),
+        ),
       ],
     );
   }
@@ -588,7 +676,7 @@ class _WindowsTitleBarState extends State<WindowsTitleBar> {
             final baseDark = darkDepth > 0 || (winAppearance?.dark ?? true);
             final clampedScroll = scrollT.clamp(0.0, 1.0);
             final floatingOverHero = widget.config.transparentOnTop &&
-                clampedScroll < 0.45;
+                clampedScroll < 0.68;
             final effectiveDark =
                 baseDark || (floatingOverHero && widget.config.lightInkOnTop);
             _scheduleHitZoneSync();
@@ -617,31 +705,29 @@ class _WindowsTitleBarState extends State<WindowsTitleBar> {
     required bool floatingOverHero,
   }) {
     final cfg = widget.config;
-    final ink = isDark ? const Color(0xFFFAF6F0) : const Color(0xFF1E1A17);
-    final muted = isDark ? const Color(0xC8EDE5DA) : const Color(0xFF635A50);
     final Color solidBg = darkDepth > 0
-        ? const Color(0xE80C0B0A)
-        : (themeDark ? const Color(0xEB0E0D0C) : const Color(0xEFF3EFE8));
+        ? const Color(0xD8151311)
+        : (themeDark ? const Color(0xDC181614) : const Color(0xE6F7F3EC));
     final Color barBg = !cfg.transparentOnTop
         ? solidBg
         : solidBg.withValues(alpha: solidBg.a * scrollT);
+    final double barBlur = (!cfg.transparentOnTop ? 12.0 : 12.0 * scrollT);
     final Color bottomHairline = !cfg.transparentOnTop
-        ? Colors.transparent
+        ? (themeDark ? const Color(0x22FFF5E6) : const Color(0x1C1E1A17))
         : (themeDark
-            ? const Color(0x1CFFF7EB).withValues(alpha: 0.12 * scrollT)
-            : const Color(0x1A1E1A17).withValues(alpha: 0.12 * scrollT));
+            ? const Color(0x22FFF5E6).withValues(alpha: 0.16 * scrollT)
+            : const Color(0x1C1E1A17).withValues(alpha: 0.14 * scrollT));
 
     return Material(
       type: MaterialType.transparency,
       child: LayoutBuilder(
         builder: (context, box) {
-          final showCenterSearch = cfg.showSearchBox &&
-              cfg.onOpenSearch != null &&
-              darkDepth == 0 &&
-              box.maxWidth >= 680;
-          final searchWidth = (box.maxWidth * 0.34).clamp(220.0, 410.0);
-
-          return DecoratedBox(
+          final hasExtraLeftChrome =
+              (cfg.showBack && cfg.onBack != null) ||
+                  (cfg.privacyUnlocked && cfg.onLockPrivacy != null);
+          final showFullWordmark =
+              box.maxWidth >= (hasExtraLeftChrome ? 640 : 560);
+          final Widget barInner = DecoratedBox(
             key: const ValueKey('windows-immersive-title-bar'),
             decoration: BoxDecoration(
               color: barBg,
@@ -656,102 +742,80 @@ class _WindowsTitleBarState extends State<WindowsTitleBar> {
                 const Positioned.fill(
                   child: DragToMoveArea(child: SizedBox.expand()),
                 ),
-                // Left + Right clusters
+                // Left + Right clusters (permanent center search bar removed;
+                // global search is summoned anywhere via Ctrl+F floating bar)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Left: optional Back + Brand mark
-                    Padding(
-                      padding: const EdgeInsets.only(left: 12),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (cfg.showBack && cfg.onBack != null) ...[
-                            _TitleBarInlineButton(
-                              key: const ValueKey('win-titlebar-back'),
-                              tooltip: '返回',
-                              icon: CupertinoIcons.chevron_left,
-                              darkSurface: isDark,
-                              onTap: cfg.onBack!,
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          if (cfg.showBrand)
-                            MouseRegion(
-                              cursor: cfg.onBrandTap != null
-                                  ? SystemMouseCursors.click
-                                  : SystemMouseCursors.basic,
-                              child: GestureDetector(
-                                key: const ValueKey('home-brand-logo'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: cfg.onBrandTap,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
-                                  ),
-                                  child: Opacity(
-                                    opacity: widget.isFocused ? 0.96 : 0.65,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const MarcoBrandLogo(
-                                          iconSize: 18,
-                                          showWordmark: false,
+                    // Left: optional Back + Brand visual asset (Flexible prevents
+                    // horizontal overflow on narrow windows under DPI scaling)
+                    Flexible(
+                      flex: 0,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(120.0, box.maxWidth - 196.0),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (cfg.showBack && cfg.onBack != null) ...[
+                                _TitleBarInlineButton(
+                                  key: const ValueKey('win-titlebar-back'),
+                                  tooltip: '返回',
+                                  icon: CupertinoIcons.chevron_left,
+                                  darkSurface: isDark,
+                                  onTap: cfg.onBack!,
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              if (cfg.showBrand)
+                                Flexible(
+                                  child: MouseRegion(
+                                    cursor: cfg.onBrandTap != null
+                                        ? SystemMouseCursors.click
+                                        : SystemMouseCursors.basic,
+                                    child: GestureDetector(
+                                      key: const ValueKey('home-brand-logo'),
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: cfg.onBrandTap,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
                                         ),
-                                        if (box.maxWidth >= 560) ...[
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            'Marco Movie',
-                                            style: TextStyle(
-                                              color: ink,
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                              letterSpacing: 0.15,
-                                              shadows: floatingOverHero
-                                                  ? const <Shadow>[
-                                                      Shadow(
-                                                        color: Color(0x99000000),
-                                                        blurRadius: 8,
-                                                        offset: Offset(0, 1),
-                                                      ),
-                                                    ]
-                                                  : null,
-                                            ),
+                                        child: Opacity(
+                                          opacity:
+                                              widget.isFocused ? 0.98 : 0.68,
+                                          child: MarcoBrandLogo(
+                                            iconSize:
+                                                showFullWordmark ? 36 : 26,
+                                            showWordmark: showFullWordmark,
+                                            forceLightInk: isDark,
+                                            darkSurfaceOverride: isDark,
                                           ),
-                                        ],
-                                      ],
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          if (cfg.privacyUnlocked &&
-                              cfg.onLockPrivacy != null) ...[
-                            const SizedBox(width: 8),
-                            _PrivacyBadgePill(
-                              darkSurface: isDark,
-                              onTap: cfg.onLockPrivacy!,
-                            ),
-                          ],
-                        ],
+                              if (cfg.privacyUnlocked &&
+                                  cfg.onLockPrivacy != null) ...[
+                                const SizedBox(width: 8),
+                                _PrivacyBadgePill(
+                                  darkSurface: isDark,
+                                  onTap: cfg.onLockPrivacy!,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     const Expanded(
                       child: DragToMoveArea(child: SizedBox.expand()),
                     ),
-                    // Compact search icon fallback on narrow windows
-                    if (cfg.showSearchBox &&
-                        cfg.onOpenSearch != null &&
-                        darkDepth == 0 &&
-                        !showCenterSearch)
-                      _TitleBarInlineButton(
-                        key: const ValueKey('win-titlebar-search-compact'),
-                        tooltip: '搜索影片 (Ctrl+K)',
-                        icon: CupertinoIcons.search,
-                        darkSurface: isDark,
-                        onTap: cfg.onOpenSearch!,
-                      ),
                     // Right: Standard Windows 11 caption controls
                     _WindowsCaptionButton(
                       key: const ValueKey('win-titlebar-fullscreen'),
@@ -800,130 +864,19 @@ class _WindowsTitleBarState extends State<WindowsTitleBar> {
                     ),
                   ],
                 ),
-                // Center: Translucent floating smoked-glass search capsule
-                if (showCenterSearch)
-                  Center(
-                    child: SizedBox(
-                      width: searchWidth,
-                      height: 27,
-                      child: _TitleBarSearchPill(
-                        key: const ValueKey('win-titlebar-search'),
-                        query: cfg.searchQuery,
-                        placeholder: cfg.searchPlaceholder,
-                        darkSurface: isDark,
-                        floatingOverHero: floatingOverHero,
-                        ink: ink,
-                        muted: muted,
-                        onTap: cfg.onOpenSearch!,
-                      ),
-                    ),
-                  ),
               ],
             ),
           );
+          if (barBlur > 0.8) {
+            return ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: barBlur, sigmaY: barBlur),
+                child: barInner,
+              ),
+            );
+          }
+          return barInner;
         },
-      ),
-    );
-  }
-}
-
-class _TitleBarSearchPill extends StatefulWidget {
-  final String query;
-  final String placeholder;
-  final bool darkSurface;
-  final bool floatingOverHero;
-  final Color ink;
-  final Color muted;
-  final VoidCallback onTap;
-
-  const _TitleBarSearchPill({
-    super.key,
-    required this.query,
-    required this.placeholder,
-    required this.darkSurface,
-    this.floatingOverHero = false,
-    required this.ink,
-    required this.muted,
-    required this.onTap,
-  });
-
-  @override
-  State<_TitleBarSearchPill> createState() => _TitleBarSearchPillState();
-}
-
-class _TitleBarSearchPillState extends State<_TitleBarSearchPill> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = widget.floatingOverHero
-        ? (widget.darkSurface
-            ? (_hovered ? const Color(0x96141210) : const Color(0x6E141210))
-            : (_hovered ? const Color(0xD8F8F4ED) : const Color(0xB8F8F4ED)))
-        : (widget.darkSurface
-            ? (_hovered ? const Color(0xFF211E1B) : const Color(0xFF181614))
-            : (_hovered ? const Color(0xFFE4DDD3) : const Color(0xFFEBE5DC)));
-    final border = widget.floatingOverHero
-        ? (widget.darkSurface
-            ? (_hovered ? const Color(0x45FFF7EB) : const Color(0x28FFF7EB))
-            : (_hovered ? const Color(0x301F1914) : const Color(0x1C1F1914)))
-        : (widget.darkSurface
-            ? (_hovered ? const Color(0x22FFF7EB) : const Color(0x10FFF7EB))
-            : (_hovered ? const Color(0x221F1914) : const Color(0x121F1914)));
-    final hasQuery = widget.query.trim().isNotEmpty;
-
-    return MouseRegion(
-      cursor: SystemMouseCursors.text,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: border, width: 1),
-          ),
-          child: Row(
-            children: [
-              Icon(CupertinoIcons.search, size: 13, color: widget.muted),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  hasQuery ? widget.query.trim() : widget.placeholder,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: hasQuery ? widget.ink : widget.muted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: widget.darkSurface
-                      ? const Color(0x14FFF7EB)
-                      : const Color(0x121F1914),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  'Ctrl K',
-                  style: TextStyle(
-                    color: widget.muted,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1142,5 +1095,93 @@ class _WindowsCaptionButtonState extends State<_WindowsCaptionButton> {
             : buttonBox,
       ),
     );
+  }
+}
+
+/// Navigator observer tracking active modal [PopupRoute]s so global `Ctrl+F`
+/// never opens floating search over an open dialog, menu, or bottom sheet.
+class WindowsModalRouteObserver extends NavigatorObserver {
+  final Set<Route<dynamic>> _activePopups = <Route<dynamic>>{};
+
+  void _sync() {
+    WindowsImmersiveFrame.activeModalRouteCount.value = _activePopups.length;
+  }
+
+  void reset() {
+    if (_activePopups.isEmpty) return;
+    _activePopups.clear();
+    _sync();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PopupRoute) {
+      _activePopups.add(route);
+      _sync();
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_activePopups.remove(route)) _sync();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (_activePopups.remove(route)) _sync();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    var changed = false;
+    if (oldRoute != null && _activePopups.remove(oldRoute)) changed = true;
+    if (newRoute is PopupRoute && _activePopups.add(newRoute)) changed = true;
+    if (changed) _sync();
+  }
+}
+
+/// Hosts a local [Overlay] ancestor above [MaterialApp]'s [Navigator] so
+/// [WindowsFloatingSearchOverlay] (TextField selection, Tooltip) never throws
+/// `No Overlay widget found` when hosted in [WindowsImmersiveFrame].
+class _WindowsSearchLocalOverlayHost extends StatefulWidget {
+  final Listenable listenable;
+  final WidgetBuilder builder;
+
+  const _WindowsSearchLocalOverlayHost({
+    required this.listenable,
+    required this.builder,
+  });
+
+  @override
+  State<_WindowsSearchLocalOverlayHost> createState() =>
+      _WindowsSearchLocalOverlayHostState();
+}
+
+class _WindowsSearchLocalOverlayHostState
+    extends State<_WindowsSearchLocalOverlayHost> {
+  late final OverlayEntry _entry;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = OverlayEntry(
+      builder: (overlayContext) => ListenableBuilder(
+        listenable: widget.listenable,
+        builder: (ctx, _) => widget.builder(ctx),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _entry
+      ..remove()
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Overlay(initialEntries: <OverlayEntry>[_entry]);
   }
 }

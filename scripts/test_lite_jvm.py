@@ -1,6 +1,7 @@
 ﻿"""Compile LiteProbe against API14 and run JVM verification checks for TV Lite."""
 import hashlib
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -180,6 +181,7 @@ public final class Xml {
 
 
 def main():
+    subprocess.run([sys.executable, str(ROOT / "lite/tests/test_local_proxy_security.py")], check=True)
     classes_jar = BUILD / 'classes.jar'
     latest_src_mtime = max(
         (p.stat().st_mtime for p in (ROOT / 'lite/src').rglob('*.java')),

@@ -2735,10 +2735,14 @@ final class MobileShell {
                     siteFilterRow.removeAllViews();
                     siteFilterScroll.setVisibility(View.GONE);
 
-                    List<Cms.Site> searchableSites = new ArrayList<>();
+                    List<Cms.Site> candidateSearchSites = new ArrayList<>();
                     for (Cms.Site s : SourcePreferences.prioritized(a, a.config.sites)) {
-                        if (a.available(s) && s.searchable) searchableSites.add(s);
+                        if (a.available(s) && s.searchable) candidateSearchSites.add(s);
                     }
+                    final List<Cms.Site> searchableSites =
+                            new ArrayList<>(
+                                    TvSearchGroupStore.isolateSitesForActiveScope(
+                                            a, candidateSearchSites));
                     final String selectedKey =
                             currentSite != null
                                     ? currentSite.key

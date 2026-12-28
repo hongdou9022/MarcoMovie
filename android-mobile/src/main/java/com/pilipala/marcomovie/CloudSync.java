@@ -934,11 +934,14 @@ final class CloudSync {
                         tombs.merge(Tombstones.read(subOnlyTombs.toString()));
                     }
                 }
-                JSONArray hArr = optFlexibleJsonArray(root, "watch_history", "history", "watchHistory");
+                JSONArray hArr =
+                        optFlexibleJsonArray(root, "watch_history", "history", "watchHistory");
                 JSONObject prefsBag = root.optJSONObject("prefs");
                 if (prefsBag == null) prefsBag = root.optJSONObject("settings");
                 if (hArr == null && prefsBag != null) {
-                    hArr = optFlexibleJsonArray(prefsBag, "watch_history", "history", "watchHistory");
+                    hArr =
+                            optFlexibleJsonArray(
+                                    prefsBag, "watch_history", "history", "watchHistory");
                 }
                 rawRemoteHistArray = hArr;
                 if (syncHistory && hArr != null) {
@@ -1025,8 +1028,10 @@ final class CloudSync {
                         if (a == null) return 1;
                         if (b == null) return -1;
                         if (a.updated != b.updated) return Long.compare(b.updated, a.updated);
-                        if (a.position != b.position) return Integer.compare(b.position, a.position);
-                        if (a.duration != b.duration) return Integer.compare(b.duration, a.duration);
+                        if (a.position != b.position)
+                            return Integer.compare(b.position, a.position);
+                        if (a.duration != b.duration)
+                            return Integer.compare(b.duration, a.duration);
                         return a.key().compareTo(b.key());
                     });
             Map<String, List<WatchHistory.Entry>> dedupedBuckets = new LinkedHashMap<>();
@@ -2541,8 +2546,7 @@ final class CloudSync {
                         ? "MarcoMovie-mobile-backup.json"
                         : fileName.trim().replace('/', '_').replace('\\', '_');
         if (!safeName.toLowerCase(Locale.ROOT).endsWith(".json")) safeName += ".json";
-        String encodedName =
-                java.net.URLEncoder.encode(safeName, "UTF-8").replace("+", "%20");
+        String encodedName = java.net.URLEncoder.encode(safeName, "UTF-8").replace("+", "%20");
         String targetUrl = backupDir + encodedName;
         String auth = basicAuthHeader(user, pass);
 
@@ -2709,8 +2713,8 @@ final class CloudSync {
         StringBuilder sb = new StringBuilder(raw.length() + 16);
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            if (c <= 0x20 || c >= 0x7f || c == '"' || c == '<' || c == '>' || c == '^'
-                    || c == '`' || c == '{' || c == '|' || c == '}' || c == '\\') {
+            if (c <= 0x20 || c >= 0x7f || c == '"' || c == '<' || c == '>' || c == '^' || c == '`'
+                    || c == '{' || c == '|' || c == '}' || c == '\\') {
                 byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
                 for (byte b : utf8) {
                     sb.append('%')
@@ -2745,8 +2749,7 @@ final class CloudSync {
             throws IOException {
         if (fileUrl == null || fileUrl.trim().isEmpty()) throw new IOException("备份地址为空");
         String auth = basicAuthHeader(user, pass);
-        WebdavHttpResult res =
-                executeWebdavRequest("GET", fileUrl, auth, null, null, null, true);
+        WebdavHttpResult res = executeWebdavRequest("GET", fileUrl, auth, null, null, null, true);
         if (res.code == 401) throw new IOException("WebDAV 认证失败（401），请检查账号或应用密码");
         if (res.code < 200 || res.code >= 300) {
             throw new IOException("下载 WebDAV 备份失败（HTTP " + res.code + "）");

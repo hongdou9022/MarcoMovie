@@ -415,7 +415,8 @@ public final class TvSearchAcceptanceChecks {
         check.recordSearchTiming(fast, SearchCoordinator.Outcome.RESULT, 25L, 101L);
         if (!check.prioritizeSearch(config, false, 0, declared, "", 102L)
                 .equals(Arrays.asList(fast, unknown, slow)))
-            throw new AssertionError("recent responsive source dispatches first without deleting slow ones");
+            throw new AssertionError(
+                    "recent responsive source dispatches first without deleting slow ones");
         if (!check.prioritizeSearch(config, false, 0, declared, "unknown", 103L)
                 .equals(Arrays.asList(unknown, fast, slow)))
             throw new AssertionError("explicit focus takes precedence over recent latency");

@@ -216,8 +216,8 @@ def _make_synthetic_macho(
 def _make_mock_ios_app(
     app_dir: Path,
     *,
-    version: str = "0.8.19",
-    build: str = "126",
+    version: str = "0.9.4",
+    build: str = "132",
     min_ios: str = "15.0",
     macho_bytes: bytes | None = None,
     include_dsym: bool = True,
@@ -578,13 +578,13 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             original_macho = _make_synthetic_macho(minos_packed=0x000F0000, sdk_packed=0x001B0200)
             app_dir = _make_mock_ios_app(
                 tmp_path / "MarcoMovieIOS.app",
-                version="0.8.19",
-                build="126",
+                version="0.9.4",
+                build="132",
                 min_ios="15.0",
                 macho_bytes=original_macho,
                 include_dsym=True,
             )
-            ipa_out = tmp_path / "MarcoMovie-0.8.19-ios-unsigned.ipa"
+            ipa_out = tmp_path / "MarcoMovie-0.9.4-ios-unsigned.ipa"
             patch_ios_ipa.main(
                 [
                     str(app_dir),
@@ -593,9 +593,9 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
                     "--min-sdk",
                     "27.2",
                     "--expected-version",
-                    "0.8.19",
+                    "0.9.4",
                     "--expected-build",
-                    "126",
+                    "132",
                     "--skip-codesign",
                     "--ipa",
                     str(ipa_out),
@@ -619,16 +619,16 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             tmp_path = Path(tmp)
             app14 = _make_mock_ios_app(
                 tmp_path / "MarcoMovieIOS.app",
-                version="0.8.19",
-                build="126",
+                version="0.9.4",
+                build="132",
                 min_ios="14.0",
                 macho_bytes=_make_synthetic_macho(minos_packed=0x000E0000, use_version_min_cmd=True),
             )
             report14 = patch_ios_ipa.validate_app(
                 app14,
                 max_min_ios="14.0",
-                expected_version="0.8.19",
-                expected_build="126",
+                expected_version="0.9.4",
+                expected_build="132",
             )
             self.assertEqual(report14["min_ios"], "14.0")
             self.assertEqual(report14["verified_binaries"], ["MarcoMovieIOS"])
@@ -665,15 +665,15 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # Negative case 4: reject wrong expected version
         with tempfile.TemporaryDirectory() as tmp:
-            app_dir = _make_mock_ios_app(Path(tmp) / "MarcoMovieIOS.app", version="0.8.9", build="126")
+            app_dir = _make_mock_ios_app(Path(tmp) / "MarcoMovieIOS.app", version="0.8.9", build="132")
             with self.assertRaisesRegex(ValueError, "CFBundleShortVersionString"):
-                patch_ios_ipa.validate_app(app_dir, max_min_ios="15.0", expected_version="0.8.19")
+                patch_ios_ipa.validate_app(app_dir, max_min_ios="15.0", expected_version="0.9.4")
 
         # Negative case 5: reject wrong expected build
         with tempfile.TemporaryDirectory() as tmp:
-            app_dir = _make_mock_ios_app(Path(tmp) / "MarcoMovieIOS.app", version="0.8.19", build="116")
+            app_dir = _make_mock_ios_app(Path(tmp) / "MarcoMovieIOS.app", version="0.9.4", build="116")
             with self.assertRaisesRegex(ValueError, "CFBundleVersion"):
-                patch_ios_ipa.validate_app(app_dir, max_min_ios="15.0", expected_build="126")
+                patch_ios_ipa.validate_app(app_dir, max_min_ios="15.0", expected_build="132")
 
     def test_duo_sdk_floor_uses_main_macho_and_allows_older_framework_sdk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1475,7 +1475,6 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoFormFactorPostureCoordinator.swift",
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoVerticalSideDockView.swift",
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoPadTopTabBarView.swift",
-            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SourceResourceTitleBarView.swift",
             IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "CanonicalTitleCleanerTests.swift",
             IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "DuoPostureAndVerticalDockTests.swift",
             IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "FranchiseAttributionAndTmdbClearLogoTests.swift",
@@ -1722,8 +1721,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         """V16 regression guardrails for CatPaw/Guard, Hero UHD & ClearLogo race, Kuaiying mini-player recovery, HUD zero-flicker, and Dolby Vision."""
         # Version & Bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         # Task 1: CatPaw sandbox migration, installer, self-heal, HTTP T4 GET, Guard aliases & probe timeout
         catpaw_src = (
@@ -1861,7 +1860,19 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         shared_session_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoSharedPlaybackSession.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn("mpvMetalView.requestRender()", shared_session_src)
+        attach_stage = shared_session_src.split("func attachStage(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("mpvMetalView.restoreInlinePresentation()", attach_stage)
+        metal_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoMpvMetalView.swift"
+        ).read_text(encoding="utf-8")
+        restore = metal_src.split("func restoreInlinePresentation()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("setRenderingPaused(false)", restore)
+        self.assertIn("requestRender()", restore)
+        resign = metal_src.split("forName: UIApplication.willResignActiveNotification", 1)[1].split(
+            "forName: UIApplication.didEnterBackgroundNotification", 1
+        )[0]
+        self.assertNotIn("canAutoEnterBackgroundPiP", resign)
+        self.assertIn("suspendPresentation()", resign)
 
         range_proxy_src = (
             IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "NetdiskRangeProxyServer.swift"
@@ -2178,8 +2189,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         """V18 regression guardrails for UC Dual QR, subtitle pipeline, mounted libraries toggle, and Quark/Baidu 0.7.12 parity."""
         # Version & Bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         pbx_path = IOS_DIR / "RunnerProject" / "MarcoMovieIOS.xcodeproj" / "project.pbxproj"
         pbx = plistlib.loads(pbx_path.read_bytes())
@@ -2366,8 +2377,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         """V19 regression guardrails covering all 5 real-device fixes across Dolby Vision, toolbar/AI button, subtitles, and Home Hero/ClearLogo."""
         # Version & Bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         pbx_path = IOS_DIR / "RunnerProject" / "MarcoMovieIOS.xcodeproj" / "project.pbxproj"
         pbx = plistlib.loads(pbx_path.read_bytes())
@@ -2541,16 +2552,16 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         )
 
     def test_v20_version_monotonic_bump_hdr10_ai_lab_player_menu_and_anime_artwork_guardrails(self) -> None:
-        """V20-V26 (0.8.19 / 126) regression guardrails across version monotonic bump, HDR10 composite math, strict AI Lab + OAuth, player AI menu + modal chaining, and anime artwork."""
+        """V20-V26 (0.9.4 / 132) regression guardrails across version monotonic bump, HDR10 composite math, strict AI Lab + OAuth, player AI menu + modal chaining, and anime artwork."""
         # 1. Version monotonic bump & bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
         cur_version = str(ed["ios"]["versionName"])
         cur_build = int(ed["ios"]["buildNumber"])
         cur_ver_tuple = tuple(int(part) for part in cur_version.split("."))
-        self.assertGreater(cur_ver_tuple, (0, 8, 14), f"iOS version must bump strictly above 0.8.14 (got {cur_version})")
-        self.assertEqual(cur_ver_tuple, (0, 8, 19))
-        self.assertGreater(cur_build, 121, f"iOS buildNumber must bump strictly above 121 (got {cur_build})")
-        self.assertEqual(cur_build, 126)
+        self.assertGreater(cur_ver_tuple, (0, 9, 3), f"iOS version must bump strictly above 0.9.3 (got {cur_version})")
+        self.assertEqual(cur_ver_tuple, (0, 9, 4))
+        self.assertGreater(cur_build, 131, f"iOS buildNumber must bump strictly above 131 (got {cur_build})")
+        self.assertEqual(cur_build, 132)
 
         git_prev = subprocess.run(
             ["git", "show", "ios-v0.8.0:ios/edition-versions.json"],
@@ -2571,37 +2582,37 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             )
 
         prep_src = (IOS_DIR / "prepare_ios.py").read_text(encoding="utf-8")
-        self.assertIn('version = "0.8.19"', prep_src, "prepare_ios.py fallback version must match 0.8.19")
-        self.assertIn('build = "126"', prep_src, "prepare_ios.py fallback build must match 126")
+        self.assertIn('version = "0.9.4"', prep_src, "prepare_ios.py fallback version must match 0.9.4")
+        self.assertIn('build = "132"', prep_src, "prepare_ios.py fallback build must match 132")
         self.assertIn('BUNDLE_IDENTIFIER = "com.pilipala.marcoMovie"', prep_src)
 
         settings_detail_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn('?? "0.8.19"', settings_detail_src, "SettingsDetailViewControllers.swift version fallback must be 0.8.19")
-        self.assertIn("return 126", settings_detail_src, "SettingsDetailViewControllers.swift build fallback must be 126")
+        self.assertIn('?? "0.9.4"', settings_detail_src, "SettingsDetailViewControllers.swift version fallback must be 0.9.4")
+        self.assertIn("return 132", settings_detail_src, "SettingsDetailViewControllers.swift build fallback must be 132")
 
         settings_split_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsSplitViewController.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn(': "0.8.19"', settings_split_src, "SettingsSplitViewController.swift version fallback must be 0.8.19")
-        self.assertIn(': "126"', settings_split_src, "SettingsSplitViewController.swift build fallback must be 126")
+        self.assertIn(': "0.9.4"', settings_split_src, "SettingsSplitViewController.swift version fallback must be 0.9.4")
+        self.assertIn(': "132"', settings_split_src, "SettingsSplitViewController.swift build fallback must be 132")
 
         connectors_src = (
             IOS_DIR / "Sources" / "MarcoIOSCore" / "MediaLibrary" / "MediaLibraryConnectors.swift"
         ).read_text(encoding="utf-8")
         self.assertIn("public static var clientAppVersion: String", connectors_src)
-        self.assertIn('return bundled.isEmpty ? "0.8.19" : bundled', connectors_src)
+        self.assertIn('return bundled.isEmpty ? "0.9.4" : bundled', connectors_src)
         self.assertNotIn('"0.8.0"', connectors_src, "MediaLibraryConnectors.swift must not keep stale 0.8.0 literal")
 
         readme_src = (IOS_DIR / "README.md").read_text(encoding="utf-8")
         for token in (
-            "--expected-version 0.8.19",
-            "--expected-build 126",
-            "MarcoMovie-0.8.19-ios-unsigned.ipa",
-            "MarcoMovie-0.8.19-ios14-unsigned.ipa",
+            "--expected-version 0.9.4",
+            "--expected-build 132",
+            "MarcoMovie-0.9.4-ios-unsigned.ipa",
+            "MarcoMovie-0.9.4-ios14-unsigned.ipa",
         ):
-            self.assertIn(token, readme_src, f"ios/README.md missing updated 0.8.19 example {token}")
+            self.assertIn(token, readme_src, f"ios/README.md missing updated 0.9.4 example {token}")
         for stale_ver in ("0.8.0", "0.8.1", "0.8.2", "0.8.3", "0.8.4", "0.8.5", "0.8.6", "0.8.7", "0.8.8", "0.8.9"):
             self.assertIsNone(
                 re.search(rf"(?<![0-9.]){re.escape(stale_ver)}(?![0-9.])", readme_src),
@@ -3049,8 +3060,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 1. Version bump (0.8.6 / 113) & bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         # 2. Pure-Core 6-posture geometry & dual-edge 48pt axis math (V22/V23/V24 calibrated)
         duo_math_src = (
@@ -3241,15 +3252,15 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 1. Version bump (0.8.6 / 113), bundle ID invariance & Copilot OAuth editor header sync
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
         self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
         ai_oauth_src = (
             IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiOAuthCoordinator.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn('"Editor-Version": "MarcoMovie/0.8.19"', ai_oauth_src)
-        self.assertIn('"Editor-Plugin-Version": "MarcoMovie/0.8.19"', ai_oauth_src)
+        self.assertIn('"Editor-Version": "MarcoMovie/0.9.4"', ai_oauth_src)
+        self.assertIn('"Editor-Plugin-Version": "MarcoMovie/0.9.4"', ai_oauth_src)
 
         # 2. Outer cover rotation unlock: AppDelegate delegates cleanly to RootNavigationCoordinator
         app_delegate_src = (
@@ -3453,8 +3464,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 1. Version bump (0.8.6 / 113) & bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
         self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
 
@@ -3598,8 +3609,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 1. Version 0.8.6 (113) & bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
         self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
 
@@ -3915,8 +3926,8 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
 
         # 0. Version 0.8.7 (114) & bundle ID invariance
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
         info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
         self.assertEqual(info_plist.get("CFBundleIdentifier"), "com.pilipala.marcoMovie")
 
@@ -4626,10 +4637,10 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             if isinstance(obj, dict) and obj.get("isa") == "PBXFileReference"
         }
 
-        # 1. libmpv CJK subtitle stall elimination + triple-buffered render ring + C++ event throttling
+        # 1. libmpv CJK subtitle stall elimination + 4-slot lease-tracked render ring + C++ event throttling
         mpv_mm_src = (IOS_DIR / "Sources" / "MarcoNativeBridges" / "MMMpvNativeBridge.mm").read_text(encoding="utf-8")
         for token in (
-            "static const int kMpvRingSlots = 3;",
+            "static const int kMpvRingSlots = 4;",
             "QOS_CLASS_USER_INTERACTIVE",
             '"sub-font-provider", "none"',
             '"embeddedfonts", "no"',
@@ -4998,10 +5009,10 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         )
 
     def test_v31_config_center_contrast_frameless_hero_emblems_and_rating_settings_guardrails(self) -> None:
-        """V31 (0.8.19 / 126): Config Center opaque high-contrast top cards, frameless Hero vector brand emblems, customizable toggles + MDBList/TMDB API guides, keyless TMDB web fallback, and stale-mirror updater fallback."""
+        """V31 (0.8.20 / 127): Config Center opaque high-contrast top cards, frameless Hero vector brand emblems, customizable toggles + MDBList/TMDB API guides, keyless TMDB web fallback, and stale-mirror updater fallback."""
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         # 1. ConfigCenterViewController & SourceConfigCenterDetailViewController must NOT use dark smoky glass top cards
         cfg_src = (
@@ -5018,11 +5029,14 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             "SourceConfigCenterDetailViewController must not render header card on smoky MarcoGlassSurfaceView",
         )
         for token in (
-            "marco.config_center.summary_card",
+            "marco.wallet.header",
+            "UIButton.Configuration.glass()",
+            "config.image = image",
             "marco.source_config_center.header_card",
-            "summaryCard.backgroundColor = MarcoColors.cardSurface",
+            "button.backgroundColor = MarcoColors.cardSurface",
             "headerCard.backgroundColor = MarcoColors.cardSurface",
-            "priorityStripView",
+            "self?.openDrivePriorityTapped()",
+            "marco.wallet.layout.",
             "highContrastBodyInk",
             "secondaryPillFillColor",
         ):
@@ -5136,10 +5150,10 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             self.assertIn(token, core_test_src, f"PadAdaptationLineSelectionAndUpdateTests.swift missing {token}")
 
     def test_v32_background_recovery_mdblist_v2_and_offline_autonext_guardrails(self) -> None:
-        """V32 (0.8.19 / 126): Guardrails for background-to-foreground playback recovery, MDBList API v2, and offline cached auto-next."""
+        """V32 (0.8.20 / 127): Guardrails for background-to-foreground playback recovery, MDBList API v2, and offline cached auto-next."""
         ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
-        self.assertEqual(ed["ios"]["versionName"], "0.8.19")
-        self.assertEqual(ed["ios"]["buildNumber"], 126)
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
 
         # 1. LoopbackTcpListener & proxy servers must verify socket liveness and recover after background suspension.
         listener_src = (
@@ -5805,7 +5819,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         self.assertIn("testAppUpdateServiceUsesDedicatedOtaChannelAndTrustsOtaProxyPath", update_tests_src)
 
     def test_v27_dynamic_pill_3d_floating_search_and_online_subtitles(self):
-        """Regression guard for iOS 0.8.19 four requested UX & feature upgrades:
+        """Regression guard for iOS 0.8.20 four requested UX & feature upgrades:
         1. Dynamic Pill 3D continuous velocity-preserving orbital tuck (zero release hitch) + interruptible pan
         2. Narrower expanded card fan spacing + wider curved fan arc angle
         3. Single-tap floating search overlay with upward pull handle -> full SearchViewController + fixed source groups & one-time single/multi source selection
@@ -6073,6 +6087,1740 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             "func detach(windowScene: UIWindowScene?)",
         ):
             self.assertIn(token, remote_presenter, f"RemoteNoticePresenter.swift missing {token}")
+
+    def test_horizontal_landscape_card_artwork_guardrails(self) -> None:
+        curated_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "CuratedDiscoveryService.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public static func isLikelyVerticalPosterUrl(",
+            "public static func explicitBackdropFor(",
+            "public static func backdropFor(",
+            "ratio_poster",
+            "vcover_vt_pic",
+        ):
+            self.assertIn(token, curated_src, f"CuratedDiscoveryService.swift missing {token}")
+
+        loader_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "PosterImageLoader.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private static let minLandscapeCardPixelWidth: Int = 640",
+            "public static func isLandscapeCardImage(",
+            "public static func isAcceptableLandscapeCardDimensions(",
+            "public static func isAcceptableLandscapeCardImage(",
+            "public static func isLikelyDirectLandscapeOrLocalUrl(",
+            "private enum KeyArtQualityTier: Sendable",
+            "case landscapeCard",
+            "public func mirrorScrapedLandscapeArtwork(",
+            "private func mirrorLandscapeArtworkToBackfillCache(",
+            "public func cachedLandscapeCardArtwork(",
+            "public func loadLandscapeCardArtwork(",
+            "public func prefetchLandscapeCardArtwork(",
+            "public func cancelLandscapeCardPrefetch(",
+            "private static func isAcceptableKeyArtForTierAsync(",
+            '!parts.contains("tmdb")',
+            '!parts.contains("bili")',
+        ):
+            self.assertIn(token, loader_src, f"PosterImageLoader.swift missing {token}")
+
+        card_cell_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "PosterCardCell.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public let backdropURL: String?",
+            "public let videoId: String?",
+            "public let lookupTitle: String?",
+            "public let tmdbApiKey: String",
+            "public var hasLoadedLandscapeArtworkForTesting: Bool",
+            "PosterImageLoader.shared.cachedLandscapeCardArtwork(",
+            "PosterImageLoader.shared.loadLandscapeCardArtwork(",
+            "PosterImageLoader.applyUpperThirdCinematicCrop(",
+            "startBackgroundLandscapeUpgrade(",
+        ):
+            self.assertIn(token, card_cell_src, f"PosterCardCell.swift missing {token}")
+
+        home_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Home" / "HomeViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private func makeHistoryLandscapeCardModel(for hist: WatchHistoryItem) -> PosterCardModel",
+            "CuratedDiscoveryService.explicitBackdropFor(video)",
+            "PosterImageLoader.shared.prefetchLandscapeCardArtwork(",
+            "PosterImageLoader.shared.cancelLandscapeCardPrefetch(",
+            "bentoCell.reloadArtworkIfNeeded(force: forceRestartInFlight)",
+            "landscapeCell.reloadArtworkIfNeeded(force: forceRestartInFlight)",
+        ):
+            self.assertIn(token, home_src, f"HomeViewController.swift missing {token}")
+
+        library_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Library" / "LibraryViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "PosterImageLoader.shared.cachedLandscapeCardArtwork(",
+            "PosterImageLoader.shared.loadLandscapeCardArtwork(",
+            "PosterImageLoader.applyUpperThirdCinematicCrop(",
+            "private struct RecentLandscapeQuery",
+        ):
+            self.assertIn(token, library_src, f"LibraryViewController.swift missing {token}")
+
+        scrape_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SeriesScrapeSheetViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "PosterImageLoader.shared.mirrorScrapedLandscapeArtwork(",
+            scrape_src,
+            "SeriesScrapeSheetViewController.swift must mirror scraped landscape backdrops",
+        )
+
+        core_tests_src = (
+            IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "V26DuoHeaderCuratedPosterClearLogoAndAiWorkshopTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testCuratedExplicitBackdropRejectsVerticalPosterFallbackAndAcceptsAuthenticLandscape(",
+            core_tests_src,
+        )
+
+        sim_tests_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim23_LandscapeCardPrefersAuthenticHorizontalArtworkOverPortraitPoster(",
+            sim_tests_src,
+        )
+
+    def test_v38_player_always_clock_zero_relayout_and_config_center_async_guardrails(self) -> None:
+        """Regression guardrails preventing intermittent playback stutter with top-right clock enabled and main-thread hangs when opening Config Center from Netdisk settings."""
+        player_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "alwaysClockStack",
+            player_src,
+            "alwaysClockSurface must not wrap labels inside UIStackView/AutoLayout, which triggers root viewDidLayoutSubviews() every second",
+        )
+        for token in (
+            "alwaysClockSurface.translatesAutoresizingMaskIntoConstraints = true",
+            "private func rebuildAlwaysClockFontCache()",
+            "private func positionAlwaysClockSurfaceFrame()",
+            "private func updateAlwaysClockLayoutIfNeeded(forceMeasure: Bool = false)",
+            "lastAlwaysClockWallTimeText",
+            "cachedAlwaysClockTotalSuffixAttr",
+            "let geometryChanged = (boundsSize != lastLayoutBoundsSize || safeInsets != lastLayoutSafeAreaInsets)",
+            "viewDidLayoutCountForTesting",
+        ):
+            self.assertIn(token, player_src, f"CinemaPlayerViewController.swift missing {token}")
+
+        bridge_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "NetdiskCredentialSyncBridge.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private static func parseJsonDictionaryFast(",
+            "private final class SourceConfigBatchAuditContext",
+            "includeMaskedExtPreview: Bool = true",
+            "guard depth <= 6 else { return (dict, false) }",
+            "maxSandboxJsonBytes",
+            "maxSandboxTextBytes",
+        ):
+            self.assertIn(token, bridge_src, f"NetdiskCredentialSyncBridge.swift missing {token}")
+
+        store_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "App" / "AppStateStore.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "public func loadVisibleSourceConfigCenterStatuses(",
+            store_src,
+            "AppStateStore.swift must expose off-main-thread loadVisibleSourceConfigCenterStatuses",
+        )
+
+        cfg_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "actionRowPrimary.distribution = .fillProportionally",
+            cfg_src,
+            "ExpandableNetdiskCardView must not use .fillProportionally on multi-button scaled rows",
+        )
+        self.assertNotIn(
+            "store.visibleSourceConfigCenterStatuses()",
+            cfg_src,
+            "ConfigCenterViewController must not run synchronous source config center disk/JSON inspection on the main thread",
+        )
+        for token in (
+            "private lazy var manualTextView = UITextView()",
+            "private func ensureDetailBodyBuiltIfNeeded()",
+            "public var builtDetailCardCountForTesting: Int",
+            "private func scheduleSourceConfigCentersRefresh()",
+            "private func renderSourceConfigCenterRows()",
+            "loadVisibleSourceConfigCenterStatuses(includeMaskedExtPreview: false)",
+            "private func refreshAuditUIAndWait() async",
+        ):
+            self.assertIn(token, cfg_src, f"ConfigCenterViewController.swift missing {token}")
+
+        settings_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private func openConfigCenter(initialDriveFilter: NetdiskProvider?)",
+            "guard nav.topViewController === self, nav.transitionCoordinator == nil else",
+        ):
+            self.assertIn(token, settings_src, f"SettingsDetailViewControllers.swift missing {token}")
+
+        core_tests_src = (
+            IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "PadAdaptationLineSelectionAndUpdateTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testBatchSourceConfigCenterAuditSkipsPreviewAndBoundsDeepJson()",
+            core_tests_src,
+        )
+
+        sim_tests_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim24_AlwaysClockZeroRootRelayoutAndConfigCenterLazyPush()",
+            sim_tests_src,
+        )
+
+    def test_ios_wallet_redesign_multi_ratings_and_fluid_search_guardrails(self):
+        # 1. Tactile Physical Card Deck (Pinch-to-Zoom + 3-Way Floating Pills + Top-Docked Shared-Element Detail)
+        physics_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Utils" / "MarcoPhysicalDeckPhysics.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public enum MarcoDeckSpacingMode",
+            "public struct MarcoPhysicalDeckCardPose",
+            "public enum MarcoPhysicalDeckPhysics",
+            "public static func transition(",
+            "public static func pinchTarget(",
+            "public static func interpolate(",
+            "visibleOnly: Bool",
+            "public static func visualPitch(",
+            "rotationYRadians",
+            "rotationZRadians",
+            "public static func adjustedScrollOffsetForPinch(",
+        ):
+            self.assertIn(token, physics_src, f"MarcoPhysicalDeckPhysics.swift missing {token}")
+
+        wallet_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoWalletCardStackView.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public enum MarcoWalletHubTab",
+            "public struct MarcoWalletCardSpec",
+            "public final class MarcoWalletCardView",
+            "public final class MarcoFloatingDeckTabBarView",
+            "public final class MarcoWalletCardStackView",
+            "UIPinchGestureRecognizer",
+            "public func setSpacingMode(",
+            "public func setFanned(",
+            "marco.wallet.detail.back_button",
+            "marco.wallet.popup.panel",
+            "marco.wallet.popup.scroll",
+            "WalletCardPopupView",
+            "WalletCardFinish.finish(brand: spec.brandIcon",
+            "MarcoResourceBrandIcons.glyphImage(",
+            "visibleOnly: true",
+            "func isBlankSpace(",
+            "addGestureRecognizer(tapBlank)",
+            "marco.wallet.floating_tab_bar",
+        ):
+            self.assertIn(token, wallet_src, f"MarcoWalletCardStackView.swift missing {token}")
+
+        cfg_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private let walletDeck = MarcoWalletCardStackView()",
+            "private let floatingTabBar = MarcoFloatingDeckTabBarView()",
+            "marco.settings.sources.add_resource_library",
+            "marco.wallet.more_management_button",
+            "marco.wallet.spacing_mode_pill",
+            "layoutPicker.menu = UIMenu(",
+            'action(.spacedGallery, "舒展")',
+            '"添加源"',
+            '"管理源"',
+            "marco.settings.sources.batch_site_manager",
+            "marco.settings.sources.spider_gateway_entry",
+            "marco.settings.sources.subscriptions_wallet",
+            "marco.settings.sources.live_wallet",
+            "private final class NetdiskDriveActionSheetViewController",
+            "private func presentDriveActionPopup(for provider: NetdiskProvider)",
+            "private func executeSourceConfigOption(",
+            "private func presentInteractiveActionDialog(",
+        ):
+            self.assertIn(token, cfg_src, f"ConfigCenterViewController.swift missing {token}")
+
+        # 2. Home Hero startup flicker guard & per-site disk Hero cache
+        home_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Home" / "HomeViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "marco_home_site_hero_cache_v1.json",
+            "private var enrichedHeroVideoById: [String: CmsVideo]",
+            "static func rtPopcornEmblem(",
+            "static func imdbEmblem(",
+            "static func metacriticEmblem(",
+            "static func traktEmblem(",
+            "static func letterboxdEmblem(",
+        ):
+            self.assertIn(token, home_src, f"HomeViewController.swift missing {token}")
+
+        # 3. Fluid full-screen morph expansion for floating search
+        floating_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "MarcoFloatingSearchOverlayController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public var onPrepareFullSearchForMorph",
+            "public var onCompleteFullSearchMorph",
+            "if shouldUseFullScreenMorph, let prepareMorph = onPrepareFullSearchForMorph",
+        ):
+            self.assertIn(token, floating_src, f"MarcoFloatingSearchOverlayController.swift missing {token}")
+
+        search_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "SearchViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public func resolvedSearchBarFrameInWindow() -> CGRect?",
+            "public func prepareForFloatingMorphReveal()",
+            "public func completeFloatingMorphReveal(animated: Bool)",
+        ):
+            self.assertIn(token, search_src, f"SearchViewController.swift missing {token}")
+
+        # 4. Unified SourcesSettingsViewController entry (embedding 3-tab wallet hub on .subscriptions + Runtime Sheet + Spider Gateway Subpage)
+        sources_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SourcesSettingsViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public final class SourcesSettingsViewController:",
+            "public final class SpiderGatewaySettingsViewController:",
+            "internal final class SourcesRuntimeStatusSheetController:",
+            "private final class SourcesRuntimeMiniCardView",
+            "ConfigCenterViewController(store: store, initialTab: initialTab)",
+        ):
+            self.assertIn(token, sources_src, f"SourcesSettingsViewController.swift missing {token}")
+
+        # 5. Expanded Multi-Rating APIs & Settings Layout + Redone Software Update Page
+        split_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsSplitViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "case .netdisk: return ConfigCenterViewController(store: store)",
+            "case ratings = 10",
+            "case .ratings: return HeroRatingsSettingsViewController(store: store)",
+            "marco.settings.dashboard.sources",
+            '("内容与资源", [.sources, .mediaLibrary])',
+            'case .sources: return "源与网盘"',
+            "marco.settings.dashboard.ratings",
+        ):
+            self.assertIn(token, split_src, f"SettingsSplitViewController.swift missing {token}")
+
+        detail_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "marco.settings.hero.toggle.rt_audience",
+            "marco.settings.hero.toggle.imdb",
+            "marco.settings.hero.toggle.metacritic",
+            "marco.settings.hero.toggle.trakt",
+            "marco.settings.hero.toggle.letterboxd",
+            "marco.settings.hero.route_priority",
+            "marco.settings.hero.omdb_key",
+            "marco.settings.hero.trakt_key",
+            "private final class SoftwareUpdateMiniActionTile",
+            "private final class AboutUtilityTilesCell",
+            "marco.settings.software_update.check_or_cancel",
+        ):
+            self.assertIn(token, detail_src, f"SettingsDetailViewControllers.swift missing {token}")
+
+        logo_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "StylizedTitleLogoService.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public struct OmdbRatingResult",
+            "public static func parseOmdbJson(",
+            "public static func testOmdbConnectivity(",
+            "public struct TraktRatingResult",
+            "public static func parseTraktSearchJson(",
+            "public static func testTraktConnectivity(",
+            "public static func normalizeRatingMirrorBaseUrl(",
+        ):
+            self.assertIn(token, logo_src, f"StylizedTitleLogoService.swift missing {token}")
+
+    def test_brand_hub_instant_menu_fast_site_picker_two_pass_text_and_catpaw_9280_guardrails(self) -> None:
+        pbx_path = IOS_DIR / "RunnerProject" / "MarcoMovieIOS.xcodeproj" / "project.pbxproj"
+        pbx = plistlib.loads(pbx_path.read_bytes())
+        referenced_paths = {
+            obj.get("path")
+            for obj in pbx["objects"].values()
+            if isinstance(obj, dict) and obj.get("isa") == "PBXFileReference"
+        }
+
+        # 1. O(1) SitePickerFastLookupIndex + Core tests registered in Xcode project
+        for rel in (
+            "Sources/MarcoIOSCore/Storage/SitePickerFastLookupIndex.swift",
+            "Tests/MarcoIOSCoreTests/SitePickerFastIndexAndCatpawReliabilityTests.swift",
+        ):
+            self.assertTrue((IOS_DIR / rel).is_file(), f"Missing {rel}")
+            self.assertIn(f"../{rel}", referenced_paths, f"{rel} must be registered in project.pbxproj")
+
+        # 2. Zero negative .strokeWidth in subtitle & danmaku renderers (two-pass outer-only compositing)
+        cinema_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public final class MarcoOutlinedSubtitleLabel: UILabel", cinema_src)
+        self.assertIn("private let subtitleLabel = MarcoOutlinedSubtitleLabel()", cinema_src)
+        self.assertNotIn(".strokeWidth: -", cinema_src, "CinemaPlayerViewController must NEVER use negative .strokeWidth")
+
+        danmaku_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "DanmakuMetalLayerView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public static func renderOutlinedCommentImage(", danmaku_src)
+        self.assertIn("public static func renderOutlinedDanmakuImageForTesting(", danmaku_src)
+        self.assertNotIn(".strokeWidth: -", danmaku_src, "DanmakuMetalLayerView must NEVER use negative .strokeWidth")
+
+        # 3. Dynamic Pill Brand Hub instant non-blocking popover (zero blocking UIAlertController)
+        top_bar_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoEditorialTopBarView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public final class MarcoEditorialBrandHubMenuOverlayView: UIView", top_bar_src)
+        coord_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "App" / "RootNavigationCoordinator.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("MarcoEditorialBrandHubMenuOverlayView(", coord_src)
+        self.assertIn("private func ensureHomeRootForBrandHubAction()", coord_src)
+        self.assertNotIn('UIAlertController(\n            title: "Marco Movie"', coord_src)
+
+        # 4. SitePicker O(1) index, pool cache & IME composition guard + MultiDepot IME guard
+        picker_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Home" / "SitePickerViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "SitePickerRemovedIndex",
+            "SitePickerHiddenIndex",
+            "SitePickerSearchMatcher",
+            "markedTextRange",
+            "ensureCachedPoolSnapshot",
+            "rebuildData(filterOnly:",
+            "poolResolutionCountForTesting",
+        ):
+            self.assertIn(token, picker_src, f"SitePickerViewController.swift missing {token}")
+
+        depot_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "MultiDepotPickerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("markedTextRange", depot_src)
+        self.assertIn("UIView.performWithoutAnimation", depot_src)
+
+        # 5. CatPaw 9280 HTTP 503 reliability: 65s install timeout, 60s worker budget, ES2023 shims & allowlisted 503 reasons
+        cms_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "CmsClient.swift").read_text(encoding="utf-8")
+        self.assertIn("catpawInstallTimeoutSeconds: TimeInterval = 65.0", cms_src)
+        catpaw_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Runtimes" / "CatpawSourceHost.swift").read_text(encoding="utf-8")
+        self.assertIn("companionConfigProbeTimeoutSeconds: TimeInterval = 6.0", catpaw_src)
+        self.assertIn("public static func formatHttpStatusError(", catpaw_src)
+        prep_src = (IOS_DIR / "prepare_ios.py").read_text(encoding="utf-8")
+        for token in ("Array.prototype.toSorted", "Array.prototype.toReversed", "kind === 'catpaw' ? 60000 : 25000", "reason"):
+            self.assertIn(token, prep_src, f"prepare_ios.py missing {token}")
+
+        # 6. Simulator testSim25 coverage
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim25_BrandHubInstantMenuSitePickerZeroLagAndTwoPassSubtitleDanmakuPixels()",
+            sim_src,
+        )
+
+        # 7. Detail copyable source-name bar removed from Stage 1 & Stage 2
+        self.assertFalse(
+            (IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SourceResourceTitleBarView.swift").exists(),
+            "Removed SourceResourceTitleBarView.swift must not remain in Detail features",
+        )
+        for detail_rel in (
+            "Sources/MarcoMovieIOS/Features/Detail/VideoDetailViewController.swift",
+            "Sources/MarcoMovieIOS/Features/Detail/SplitMiniPlayerViewController.swift",
+        ):
+            detail_src = (IOS_DIR / detail_rel).read_text(encoding="utf-8")
+            self.assertNotIn("SourceResourceTitleBarView", detail_src, f"{detail_rel} must not mount SourceResourceTitleBarView")
+            self.assertNotIn("source_resource_title_bar", detail_src, f"{detail_rel} must not mount source_resource_title_bar")
+
+    def test_search_ai_pill_contrast_and_catpaw_playback_hardening(self) -> None:
+        """Guardrails for Search AI pill Light/Dark contrast and CatPaw/HLS playback hardening."""
+        search_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "SearchViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn('aiGlassPill.accessibilityIdentifier = "marco.search.ai_find_pill"', search_src)
+        self.assertIn("private func applyAiPillTheme()", search_src)
+        self.assertNotIn(
+            "private let aiGlassPill = MarcoGlassSurfaceView(",
+            search_src,
+            "SearchViewController AI pill must NOT use dark smoked MarcoGlassSurfaceView",
+        )
+
+        parser_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Parser" / "CmsParser.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("isStrictlyEncodedUriTail(", parser_src)
+
+        proxy_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "LocalHeaderProxyServer.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "decodeManifestDataIfGzipped(",
+            "hasQueryHlsMarker(",
+            "isTlsHandshakeOrCertificateError(",
+            "resolveRedirectUrl(",
+            "lastUpstreamFailureReason(",
+            "describeUpstreamHttpFailure(",
+        ):
+            self.assertIn(token, proxy_src, f"LocalHeaderProxyServer.swift missing {token}")
+
+        cms_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "CmsClient.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("canBypassHeaderProxyForTier4DirectMpv(", cms_src)
+        self.assertIn('lowerQuery.contains("response-content-disposition=")', cms_src)
+
+        profiles_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Playback" / "PlayerProfiles.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("defaultStreamLavfOptions", profiles_src)
+        self.assertIn('props["stream-lavf-o"]', profiles_src)
+
+        mpv_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoMpvMetalView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn('target.setPropertyString("stream-lavf-o", value: Self.defaultStreamLavfOptions)', mpv_src)
+
+        mini_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SplitMiniPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("canBypassHeaderProxyForTier4DirectMpv(", mini_src)
+        self.assertIn("lastUpstreamFailureReason(", mini_src)
+
+        cinema_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("canBypassHeaderProxyForTier4DirectMpv(", cinema_src)
+        self.assertIn("lastUpstreamFailureReason(", cinema_src)
+
+        # Direct netdisk CDN pass-through, non-netdisk line protection, DASH routing, & non-ASCII catpaw://
+        netdisk_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "NetdiskShareResolver.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("func shouldInterceptForNativeNetdisk(", netdisk_src)
+        self.assertIn("func isSelfSignedDirectDownloadUrl(", netdisk_src)
+        self.assertIn("spiderSuppliedAuth", netdisk_src)
+        self.assertIn("shouldInterceptForNativeNetdisk(", cms_src)
+        self.assertIn('urlPathLower.contains("/mpd/")', profiles_src)
+        self.assertIn('return "manifest.mpd"', proxy_src)
+        self.assertIn('scheme == "catpaw"', parser_src)
+
+        with tempfile.TemporaryDirectory(prefix="marco_catpaw_dash_src_") as tmp_catpaw:
+            prepare_ios.sync_catpaw_assets(dst_dir=Path(tmp_catpaw))
+            host_cjs_src = (Path(tmp_catpaw) / "host.cjs").read_text(encoding="utf-8")
+            self.assertIn("dash\\+xml", host_cjs_src)
+            self.assertIn("normalizedText[end + 1] === ']' && normalizedText[end + 2] === '>'", host_cjs_src)
+
+    def test_drama_scoped_playback_speed_and_host_dash_rewrite(self) -> None:
+        """Playback speed must be strictly drama-scoped (never leaking across shows), and host.cjs must rewrite DASH MPD BaseURL."""
+        speed_math_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Playback" / "PlayerSpeedGestureMath.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public struct DramaPlaybackSpeedState", speed_math_src)
+
+        session_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoSharedPlaybackSession.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public var dramaSpeedState: DramaPlaybackSpeedState", session_src)
+        self.assertIn("func setDramaPlaybackRate(", session_src)
+        self.assertIn("func resetPlaybackRateForNewDrama(", session_src)
+
+        cinema_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("currentRate = playbackSession.currentPlaybackRate", cinema_src)
+        self.assertIn("playbackSession.setDramaPlaybackRate(clamped)", cinema_src)
+        self.assertNotIn("prefs.playSpeed", cinema_src, "CinemaPlayerViewController must NOT read global prefs.playSpeed")
+        self.assertNotIn("$0.playSpeed", cinema_src, "CinemaPlayerViewController must NOT persist global playSpeed")
+
+        mini_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SplitMiniPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("let rate = session.currentPlaybackRate", mini_src)
+        self.assertIn("sharedPlaybackSession.resetPlaybackRateForNewDrama(", mini_src)
+        self.assertNotIn("prefs.playSpeed", mini_src, "SplitMiniPlayerViewController must NOT read global prefs.playSpeed")
+
+        settings_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("marco.settings.playback.speed_scope", settings_src)
+        self.assertNotIn("$0.playSpeed", settings_src, "Settings must NOT expose global cross-drama playSpeed mutation")
+
+        # Live Node.js regression: verify host.cjs rewrites application/dash+xml CDATA <BaseURL> and grants /proxy/seg/...
+        import shutil
+        node_bin = shutil.which("node")
+        if node_bin:
+            import hashlib
+            import http.client
+            import time
+
+            with tempfile.TemporaryDirectory(prefix="marco_dash_host_") as tmp:
+                tmp_path = Path(tmp)
+                catpaw_dir = tmp_path / "catpaw"
+                prepare_ios.sync_catpaw_assets(dst_dir=catpaw_dir)
+                bundle_code = (
+                    "let srv;\n"
+                    "async function start() {\n"
+                    "  srv = global.catServerFactory((req, res) => {\n"
+                    "    const port = srv.address().port;\n"
+                    "    const rawUrl = req.url || '/';\n"
+                    "    const urlPath = rawUrl.split('?')[0];\n"
+                    "    const chunks = [];\n"
+                    "    req.on('data', c => chunks.push(c));\n"
+                    "    req.on('end', () => {\n"
+                    "      if (urlPath === '/t4') {\n"
+                    "        res.writeHead(200, {'Content-Type': 'application/json'});\n"
+                    "        res.end(JSON.stringify({sites: []}));\n"
+                    "      } else if (urlPath === '/spider/bili/3/init') {\n"
+                    "        res.writeHead(200, {'Content-Type': 'application/json'}); res.end('{}');\n"
+                    "      } else if (urlPath === '/spider/bili/3/play') {\n"
+                    "        res.writeHead(200, {'Content-Type': 'application/json'});\n"
+                    "        res.end(JSON.stringify({parse: 0, url: `http://127.0.0.1:${port}/spider/bili/3/proxy/mpd/0?id=1`}));\n"
+                    "      } else if (urlPath === '/spider/bili/3/proxy/mpd/0') {\n"
+                    "        res.writeHead(200, {'Content-Type': 'application/dash+xml; charset=utf-8'});\n"
+                    "        res.end(`<MPD><BaseURL><![CDATA[http://127.0.0.1:${port}/spider/bili/3/proxy/seg/abc123]]></BaseURL></MPD>`);\n"
+                    "      } else if (urlPath === '/spider/bili/3/proxy/seg/abc123') {\n"
+                    "        res.writeHead(200, {'Content-Type': 'video/iso.segment'});\n"
+                    "        res.end('SEG_OK');\n"
+                    "      } else {\n"
+                    "        res.writeHead(404); res.end('nope');\n"
+                    "      }\n"
+                    "    });\n"
+                    "  });\n"
+                    "  await new Promise((r, j) => { srv.once('error', j); srv.listen(3000, '0.0.0.0', r); });\n"
+                    "}\n"
+                    "async function stop() { if (srv) await new Promise(r => srv.close(r)); }\n"
+                    "module.exports = { start, stop };\n"
+                ).encode("utf-8")
+                h = hashlib.sha256(bundle_code).hexdigest()
+                (tmp_path / h).mkdir(parents=True, exist_ok=True)
+                (tmp_path / h / "index.cjs").write_bytes(bundle_code)
+                ready_file = tmp_path / "ready.json"
+                host_script = catpaw_dir / "host.cjs"
+                proc = subprocess.Popen(
+                    [node_bin, str(host_script), str(tmp_path), str(ready_file)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    for _ in range(160):
+                        if ready_file.is_file():
+                            break
+                        if proc.poll() is not None:
+                            break
+                        time.sleep(0.05)
+                    if not ready_file.is_file():
+                        err_out = ""
+                        try:
+                            if proc.poll() is not None and proc.stderr:
+                                err_out = proc.stderr.read().decode("utf-8", errors="replace")
+                        except Exception:
+                            pass
+                        self.fail(f"host.cjs failed to emit ready.json (rc={proc.poll()}): {err_out}")
+                    ready = json.loads(ready_file.read_text(encoding="utf-8"))
+                    port, secret = int(ready["port"]), str(ready["secret"])
+
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                    conn.request("GET", f"/{secret}/{h}/api/spider/bili/3?play=1&flag=B")
+                    r1 = conn.getresponse()
+                    play_json = json.loads(r1.read().decode("utf-8"))
+                    mpd_url = play_json["url"]
+                    self.assertIn(f"127.0.0.1:{port}/{secret}/{h}/spider/bili/3/proxy/mpd/0", mpd_url)
+
+                    mpd_path = mpd_url.split(f"127.0.0.1:{port}", 1)[1]
+                    conn.request("GET", mpd_path)
+                    r2 = conn.getresponse()
+                    self.assertEqual(r2.status, 200)
+                    mpd_body = r2.read().decode("utf-8")
+                    expected_seg = f"http://127.0.0.1:{port}/{secret}/{h}/spider/bili/3/proxy/seg/abc123"
+                    self.assertIn(f"<![CDATA[{expected_seg}]]>", mpd_body, f"DASH BaseURL must be rewritten to publicBase, got: {mpd_body}")
+
+                    seg_path = f"/{secret}/{h}/spider/bili/3/proxy/seg/abc123"
+                    conn.request("GET", seg_path)
+                    r3 = conn.getresponse()
+                    seg_body = r3.read().decode("utf-8")
+                    self.assertEqual(r3.status, 200, f"DASH segment must NOT be 403 route_not_exposed, got HTTP {r3.status}: {seg_body}")
+                    self.assertEqual(seg_body, "SEG_OK")
+                    conn.close()
+                finally:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except Exception:
+                        proc.kill()
+                    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                        if pipe:
+                            try:
+                                pipe.close()
+                            except Exception:
+                                pass
+
+    def test_s3_hls_range_strip_and_netdisk_search_folder_support(self) -> None:
+        """Guardrails for S3/Wasabi HLS Range stripping and TVBox/CatPaw netdisk-search folder browsing."""
+        proxy_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "LocalHeaderProxyServer.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public static func shouldStripUpstreamRange(", proxy_src)
+        self.assertIn("if opened.statusCode == 206 && requestedRange != nil", proxy_src)
+        self.assertIn('suffix = "asset.bin"', proxy_src)
+
+        models_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Models" / "MarcoModels.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public var isBrowsableFolderItem: Bool", models_src)
+        self.assertIn('lower == "media-folder" || lower == "folder"', models_src)
+
+        agg_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "WorkAggregationService.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn('let folderKey = "folder|\\(entry.ref.siteIdentityKey)|\\(entry.ref.video.id)"', agg_src)
+        self.assertIn('? "folder|\\(primary.siteIdentityKey)|\\(primary.video.id)"', agg_src)
+
+        cms_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "CmsClient.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public enum FolderListingResult",
+            "public func fetchFolderListing(",
+            "public static func extractDirectCloudShareFromVideoId(",
+            "synthesizeDirectCloudShareLine(",
+        ):
+            self.assertIn(token, cms_src, f"CmsClient.swift missing {token}")
+
+        browser_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Library" / "NetdiskAndMediaBrowserViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("store.cmsClient.fetchFolderListing(", browser_src)
+        self.assertIn("vid.isBrowsableFolderItem", browser_src)
+
+        search_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "SearchViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("private func openFolderBrowser(", search_src)
+        self.assertIn("primaryVideo.isBrowsableFolderItem", search_src)
+        self.assertIn("preferredSource.video.isBrowsableFolderItem", search_src)
+        self.assertIn("hit.video.isBrowsableFolderItem", search_src)
+
+        home_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Home" / "HomeViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if video.isBrowsableFolderItem {", home_src)
+        self.assertIn("let heroCandidates = videos.filter { !$0.isBrowsableFolderItem }", home_src)
+
+    def test_full_bleed_wallet_zero_clipping_and_dedicated_pan_search_guardrails(self):
+        physics_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Utils" / "MarcoPhysicalDeckPhysics.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("perspectiveCascade", physics_src)
+        self.assertNotIn("立体翻转", physics_src)
+        self.assertIn("public static let zLayerStep = 64.0", physics_src)
+        self.assertIn("public static func continuousLinearPinchProgress(", physics_src)
+
+        wallet_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoWalletCardStackView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("perspectiveCascade", wallet_src)
+        self.assertIn("UIGlassEffect(style: .regular)", wallet_src)
+        self.assertIn("UISegmentedControl(items:", wallet_src)
+        self.assertIn("sourceCard.isHidden = true", wallet_src)
+        self.assertIn("self.activeLiftedSourceCard?.isHidden = false", wallet_src)
+
+        cfg_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("perspectiveCascade", cfg_src)
+        self.assertNotIn("立体翻转", cfg_src)
+        self.assertIn("nav.setNavigationBarHidden(true, animated: animated)", cfg_src)
+        self.assertIn("walletDeck.topAnchor.constraint(equalTo: view.topAnchor)", cfg_src)
+        self.assertNotIn("button.insertSubview(summaryCard", cfg_src)
+        nav_src = (IOS_DIR / "Sources/MarcoMovieIOS/App/RootNavigationCoordinator.swift").read_text(encoding="utf-8")
+        nav_policy = nav_src.split("let shouldHideNavBar =", 1)[1].split("setNavigationBarHidden", 1)[0]
+        for entry in ("ConfigCenterViewController", "SourcesSettingsViewController"):
+            self.assertIn(f"viewController is {entry}", nav_policy)
+
+        models_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Models" / "MarcoModels.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public var isPanSearchSite: Bool", models_src)
+        self.assertIn("public enum PanSearchDriveClassifier", models_src)
+
+        pan_vc_path = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "PanSearchViewController.swift"
+        )
+        self.assertTrue(pan_vc_path.is_file(), "PanSearchViewController.swift must exist")
+        pan_src = pan_vc_path.read_text(encoding="utf-8")
+        for token in (
+            "public final class PanSearchViewController",
+            "public static func eligiblePanSearchSites(",
+            "marco.pan_search.root",
+            "marco.pan_search.line_strip",
+            "marco.pan_search.drive_strip",
+            "store.cmsClient.fetchFolderListing(",
+        ):
+            self.assertIn(token, pan_src, f"PanSearchViewController.swift missing {token}")
+
+        search_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Search" / "SearchViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("let nonPanCandidates = candidates.filter { !$0.isPanSearchSite }", search_src)
+        self.assertIn("marco.search.pan_search_button", search_src)
+
+    def test_resource_minicards_wallet_star_live_toggle_and_visual_settings_guardrails(self):
+        # 1 & 2. AddResourceLibraryViewController: ONLY 媒体服务器 + 网络存储 in ResourceProtocolMiniCardCell mini-cards
+        add_res_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Library" / "AddResourceLibraryViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ResourceProtocolMiniCardCell", add_res_src)
+        self.assertIn("marco.add_resource.card.", add_res_src)
+        self.assertIn('title: "媒体服务器"', add_res_src)
+        self.assertIn('title: "网络存储"', add_res_src)
+        wizard_block = add_res_src.split("static let allSections: [ResourceWizardSectionSpec] =", 1)[1].split(
+            "private final class ResourceProtocolMiniCardCell", 1
+        )[0]
+        for forbidden in ("个人网盘", "11 大网盘", "订阅与本地", "本地文件夹"):
+            self.assertNotIn(forbidden, wizard_block, f"AddResourceLibrary wizard must not include {forbidden}")
+
+        # 3 & 4c. MarcoWalletCardStackView: performWithoutAnimation body build before liftedCardId + Z-slot return + star badge
+        wallet_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoWalletCardStackView.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public let isStarred: Bool",
+            "marco.wallet.card.star_badge",
+            "builtBody = bodyBuilder()",
+            "hasCompletedInitialLayout",
+            "fadeHeroForDeckSettle()",
+            "lastPopupInitialHeroCenterForTesting",
+        ):
+            self.assertIn(token, wallet_src, f"MarcoWalletCardStackView.swift missing {token}")
+
+        # 4a & 4b. Active subscription dedupe/top-star + universal bundled live source enable/disable
+        storage_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Storage" / "IOSStorageManager.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public func isBundledLiveSourceEnabled(", storage_src)
+        self.assertIn("public func setBundledLiveSourceEnabled(", storage_src)
+
+        store_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "App" / "AppStateStore.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("storage.isBundledLiveSourceEnabled($0, isPrivate: isPrivacySpaceUnlocked)", store_src)
+        self.assertIn("public func activateSubscription(", store_src)
+
+        cfg_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "orderedAndDeduplicatedSubscriptions(",
+            "isStarred: isActive",
+            "marco.settings.sources.sub_floating.set_active",
+            "marco.settings.sources.live_floating.toggle_bundled_enabled",
+            "marco.settings.sources.bundled_live.enable_switch",
+        ):
+            self.assertIn(token, cfg_src, f"ConfigCenterViewController.swift missing {token}")
+
+        # 5. Visual Card & Graphic Illustration Dashboards across Settings pages
+        dash_path = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsVisualDashboardViews.swift"
+        )
+        self.assertTrue(dash_path.is_file(), "SettingsVisualDashboardViews.swift must exist")
+        dash_src = dash_path.read_text(encoding="utf-8")
+        for cls in (
+            "MediaLibraryVisualDashboardView",
+            "PlaybackVisualDashboardView",
+            "DanmuVisualDashboardView",
+            "AppearanceVisualDashboardView",
+            "HeroRatingsVisualDashboardView",
+            "CloudSyncVisualDashboardView",
+            "PrivacySpaceVisualDashboardView",
+        ):
+            self.assertIn(f"final class {cls}", dash_src, f"SettingsVisualDashboardViews.swift missing {cls}")
+
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("func testSim27_ResourceMiniCardsWalletStarLiveToggleNetdiskOriginAndVisualSettings()", sim_src)
+
+    def test_netdisk_grouping_danmu_api_actor_profile_and_ai_fixes_guardrails(self):
+        # 1. Netdisk browser: file-type grouping/sorting, no customView spinner in rightBarButtonItems, root breadcrumb hidden
+        netdisk_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Library" / "NetdiskAndMediaBrowserViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public enum NetdiskFileCategory",
+            "public enum NetdiskSortMode",
+            "public enum NetdiskFileBadgeExtractor",
+            "hasCustomSpinnerBarButtonForTesting",
+            "isBreadcrumbBarHiddenForTesting",
+            "guard chain.count > 1 else",
+        ):
+            self.assertIn(token, netdisk_src, f"NetdiskAndMediaBrowserViewController.swift missing {token}")
+        self.assertNotIn(
+            "UIBarButtonItem(customView: spinner)",
+            netdisk_src,
+            "Idle customView spinner in rightBarButtonItems causes an empty 44pt gap in iOS 26 Liquid Glass capsule",
+        )
+
+        # 2. huangxd-/danmu_api integration: Keychain token isolation, no hardcoded server URL, FongMi & segmentcomment support
+        models_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Models" / "MarcoModels.swift").read_text(encoding="utf-8")
+        for token in ("public var danmuApiEnabled: Bool", "public var danmuApiBaseUrl: String", "public var danmuApiToken: String"):
+            self.assertIn(token, models_src, f"MarcoModels.swift missing {token}")
+
+        storage_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Storage" / "IOSStorageManager.swift").read_text(encoding="utf-8")
+        for token in ("accountDanmuApiToken", "accountPrivateDanmuApiToken", 'sanitized.danmuApiToken = ""'):
+            self.assertIn(token, storage_src, f"IOSStorageManager.swift missing {token}")
+
+        danmu_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "DanmuService.swift").read_text(encoding="utf-8")
+        for token in (
+            "public static func resolvedDanmuApiOrigin(",
+            "public static func effectiveConfiguredOrigins(",
+            "public func fetchCommentsByVideoUrl(",
+            "public func fetchFongmiDanmakuCandidates(",
+            "public func probeDanmuApiConnectivity(",
+            "/api/v2/segmentcomment?format=json",
+        ):
+            self.assertTrue(token in danmu_src, f"DanmuService.swift missing {token}")
+
+        settings_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public final class DanmuApiGatewayConfigViewController", settings_src)
+        self.assertIn("marco.settings.danmu.danmu_api_row", settings_src)
+
+        # 3. ActorProfileService (UIKit-free in MarcoIOSCore) + CastAvatarService + Cross-Site Guard + ActorProfileViewController
+        actor_svc_path = IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "ActorProfileService.swift"
+        self.assertTrue(actor_svc_path.is_file(), "ActorProfileService.swift must exist in MarcoIOSCore")
+        actor_svc_src = actor_svc_path.read_text(encoding="utf-8")
+        self.assertNotIn("import UIKit", actor_svc_src, "ActorProfileService in MarcoIOSCore must remain strictly UIKit-free")
+        for token in (
+            "public enum ActorWorksSortOrder",
+            "public enum ActorWorkCategory",
+            "public nonisolated static func chineseNameToStandardPinyin(",
+            "public nonisolated static func sanitizeChineseWorkRole(",
+            "internal nonisolated static func stripRoleDescriptorPrefixes(",
+            "public nonisolated static func extractActorRoleFromWorkSynopsis(",
+            "internal nonisolated static func parseSoBaikeFilmographyTables(",
+            "internal nonisolated static func applyTmdbTraditionalChineseCreditFallback(",
+            "internal nonisolated static func inheritFranchiseRoles(",
+            "internal nonisolated static func backfillMissingWorkRolesFromWorkSynopses(",
+            "public nonisolated static func formatWorkCardSubtitle(",
+            "public nonisolated static func shouldExcludeSpuriousActorWork(",
+            "public nonisolated static func selectAdaptiveHeroPhoto(",
+            "public func pickNextAdaptiveHeroPhoto(",
+            "public nonisolated static func sortWorks(",
+            "public func fetchActorProfile(",
+        ):
+            self.assertIn(token, actor_svc_src, f"ActorProfileService.swift missing {token}")
+
+        poster_cell_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "PosterCardCell.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public static func recommendedFooterHeight(",
+            "public var titleFrameForTesting: CGRect",
+            "public var subtitleFrameForTesting: CGRect",
+        ):
+            self.assertIn(token, poster_cell_src, f"PosterCardCell.swift missing {token}")
+
+        cast_svc_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "CastAvatarService.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public nonisolated static func isVerifiedEntertainmentBaikePayload(",
+            "rawDirector: String = \"\"",
+            "lookupDoubanCelebrityPortrait(",
+            "lookupTmdbPersonPortrait(",
+        ):
+            self.assertIn(token, cast_svc_src, f"CastAvatarService.swift missing {token}")
+
+        cast_view_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "CastAvatarSectionView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("rawDirector: rawDirector", cast_view_src)
+
+        cms_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "CmsClient.swift").read_text(encoding="utf-8")
+        self.assertIn("public static func isCompatibleCrossSiteCandidate(", cms_src)
+
+        curated_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "CuratedDiscoveryService.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("isEditionOrSeasonSuffix(", curated_src)
+
+        actor_vc_path = IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "ActorProfileViewController.swift"
+        self.assertTrue(actor_vc_path.is_file(), "ActorProfileViewController.swift must exist")
+        actor_vc_src = actor_vc_path.read_text(encoding="utf-8")
+        for token in (
+            "marco.actor_profile.hero_container",
+            "marco.actor_profile.bio_card",
+            "marco.actor_profile.metrics_grid",
+            "marco.actor_profile.floating_actor_badge",
+            "marco.actor_profile.floating_actor_avatar",
+            "marco.actor_profile.sort_control",
+            "subitem: item, count: 3",
+            "PosterCardCell.recommendedFooterHeight(",
+            "applyAdaptiveHeroFraming()",
+            "navigationItem.hidesBackButton = true",
+            "work.formattedCardSubtitle",
+            "public func workPosterCellForTesting(",
+        ):
+            self.assertIn(token, actor_vc_src, f"ActorProfileViewController.swift missing {token}")
+        self.assertNotIn("cardW * 1.50 + 46", actor_vc_src, "Cramped +46pt footer height must be removed from ActorProfileViewController.swift")
+        self.assertNotIn("全网搜TA", actor_vc_src, "全网搜TA button must be removed from ActorProfileViewController.swift")
+        self.assertNotIn("marco.actor_profile.search_all_button", actor_vc_src)
+
+        root_nav_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "App" / "RootNavigationCoordinator.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("|| (viewController is ActorProfileViewController)", root_nav_src)
+
+        for detail_file in ("VideoDetailViewController.swift", "SplitMiniPlayerViewController.swift"):
+            d_src = (IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / detail_file).read_text(encoding="utf-8")
+            self.assertIn("castSectionView.onSelectCastMember", d_src, f"{detail_file} must wire castSectionView.onSelectCastMember")
+            self.assertIn("ActorProfileViewController(", d_src, f"{detail_file} must push ActorProfileViewController")
+
+        # 4. Real-device AI subtitle hunt, AI danmu hunt, and thinking-model subtitle refinement fixes
+        ai_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiService.swift").read_text(encoding="utf-8")
+        self.assertIn("public static func stripReasoningAndCodeFences(", ai_src)
+        self.assertIn("public static func parseBatchRefinementJson(", ai_src)
+
+        online_sub_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "OnlineSubtitleSearchService.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("public static func selectBestAssrtDownloadEntry(", online_sub_src)
+
+        ai_sub_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiSmartSubtitleHunterService.swift"
+        ).read_text(encoding="utf-8")
+        for token in ("opensubtitles-file://", "convertBilibiliJsonSubtitleToSrtIfApplicable", "selectBestAssrtDownloadEntry"):
+            self.assertIn(token, ai_sub_src, f"AiSmartSubtitleHunterService.swift missing {token}")
+
+        ai_danmu_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiSmartDanmuHunterService.swift"
+        ).read_text(encoding="utf-8")
+        for token in ('forHTTPHeaderField: "Accept-Encoding"', "buvid3=", "searchBilibiliUgcVideos", "DanmuService.effectiveConfiguredOrigins"):
+            self.assertIn(token, ai_danmu_src, f"AiSmartDanmuHunterService.swift missing {token}")
+
+        cinema_src = (IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift").read_text(encoding="utf-8")
+        for token in (
+            "cachedSubtitleRenderedText == cleaned",
+            "enableBilingualRefinement: false",
+            "selectFongmiDanmuCandidate",
+            "presentDanmuApiGatewayConfigInPlayer",
+            "handleAppWillResignActive()",
+            "interceptBackgroundTransientDisconnectIfNeeded(",
+            "marco.player.error_retry_button",
+            "marco.player.error_switch_line_button",
+        ):
+            self.assertTrue(token in cinema_src, f"CinemaPlayerViewController.swift missing {token}")
+
+        tokens_src = (IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoDesignTokens.swift").read_text(encoding="utf-8")
+        self.assertTrue("invalidateIntrinsicContentSize()" in tokens_src, "MarcoDesignTokens.swift buttons must invalidate intrinsicContentSize")
+        self.assertFalse("cfg.titleLineBreakMode = .byClipping" in tokens_src, "MarcoDesignTokens.swift must not clip CJK button titles")
+
+        sim_src_latest = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertTrue("func testSim28_NetdiskTypeGroupingDanmuApiGatewayAndActorProfileLibrary()" in sim_src_latest)
+        self.assertTrue("simulateBackgroundAutoPauseAndForegroundSocketDropForTesting" in sim_src_latest)
+
+    def test_all_11_netdisk_popup_qr_app_auth_xunlei_scroll_and_catpaw_baidu_mkv_guardrails(self) -> None:
+        # 1. Info.plist & prepare_ios.py LSApplicationQueriesSchemes cover all 11 netdisks within Apple's 50-scheme cap
+        self.assertLessEqual(
+            len(prepare_ios.LS_APPLICATION_QUERIES_SCHEMES),
+            50,
+            "iOS LSApplicationQueriesSchemes must stay <= 50 entries",
+        )
+        info_plist = plistlib.loads((IOS_DIR / "RunnerProject" / "Info.plist").read_bytes())
+        plist_schemes = info_plist.get("LSApplicationQueriesSchemes", [])
+        self.assertEqual(plist_schemes, list(prepare_ios.LS_APPLICATION_QUERIES_SCHEMES))
+        for required_scheme in (
+            "quark",
+            "ucbrowser",
+            "smartdrive",
+            "alipan",
+            "aliyundrive",
+            "bdnetdisk",
+            "oof",
+            "115",
+            "u115",
+            "xunlei",
+            "xunleipan",
+            "cloud189",
+            "e189",
+            "hecaiyun",
+            "mcloud",
+            "pan123",
+            "123pan",
+            "pikpak",
+            "mypikpak",
+            "guangyapan",
+        ):
+            self.assertIn(required_scheme, plist_schemes, f"Missing required netdisk URL scheme: {required_scheme}")
+
+        # 2. ConfigCenterViewController: all 11 netdisks enable QR + inline popup auto-start + native App auth button
+        cfg_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "supportsNativeQr: false",
+            cfg_src,
+            "All 11 netdisks must support QR login inside ConfigCenterViewController",
+        )
+        for token in (
+            "autoStartPopupQrIfNeeded(for: provider)",
+            "NetdiskLiveWebQrSession(drive: driveKind)",
+            "isDriveOpenAppButtonVisibleForTesting",
+            "isDriveQrContainerVisibleForTesting",
+        ):
+            self.assertIn(token, cfg_src, f"ConfigCenterViewController.swift missing {token}")
+
+        # 3. NetdiskWebAuthViewController: Xunlei mobile UA + universal scroll unlock + live DOM QR extraction
+        web_auth_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "NativeServices" / "NetdiskWebAuthViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "case .baidu, .ali, .xunlei, .pikpak:",
+            "responsiveScrollUnlockScript",
+            "__marco_netdisk_scroll_unlock",
+            "public final class NetdiskLiveWebQrSession",
+            "extractLiveQrSnapshot()",
+        ):
+            self.assertIn(token, web_auth_src, f"NetdiskWebAuthViewController.swift missing {token}")
+
+        # 4. CmsClient + SplitMiniPlayerViewController + CatPaw host.cjs Baidu 4K MKV loopback stream fixes
+        cms_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "CmsClient.swift").read_text(encoding="utf-8")
+        for token in ("isDirectLoopbackStreamProxy", "public static func extractCatPawPstHeaders("):
+            self.assertIn(token, cms_src, f"CmsClient.swift missing {token}")
+
+        mini_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SplitMiniPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "isExplicitMpvOnlyContainer",
+            "primaryMpvFailureReasonForCurrentLoad",
+            "hasRetriedNativeNetdiskFallbackForCurrentLoad",
+        ):
+            self.assertIn(token, mini_src, f"SplitMiniPlayerViewController.swift missing {token}")
+
+        catpaw_host_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "catpaw" / "host.cjs"
+        ).read_text(encoding="utf-8")
+        for token in ("function isPlaceholderCred(", "/spider/pan115/", "/spider/new139/", "/spider/thunder/", "/spider/pan123/"):
+            self.assertIn(token, catpaw_host_src, f"catpaw/host.cjs missing {token}")
+
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("func testSim29_All11NetdiskPopupInlineQrAppAuthAndXunleiMobileScroll()", sim_src)
+
+    def test_v28_2_liquid_glass_brand_hub_webdav_netdisk_sync_and_ai_wallet_deck_guardrails(self) -> None:
+        # 1. Home top-right Brand Hub Liquid Glass capsule bubble
+        top_bar_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "MarcoEditorialTopBarView.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public static let bubbleCornerRadius: CGFloat = 26.0",
+            "backdropButton.backgroundColor = .clear",
+            "rimGradientLayer",
+            "statusCapsuleView",
+            "hasChevronAccessoriesForTesting",
+        ):
+            self.assertIn(token, top_bar_src, f"MarcoEditorialTopBarView.swift missing {token}")
+
+        # 2. WebDAV encrypted `.netdisk.json` sidecar sync & Privacy Space isolation
+        storage_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Storage" / "IOSStorageManager.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public var syncNetdiskCookies: Bool",
+            "public struct NetdiskCredentialSyncMeta:",
+            "public func capturePublicNetdiskSyncState()",
+            "public func applyMergedPublicNetdiskSyncState(",
+        ):
+            self.assertIn(token, storage_src, f"IOSStorageManager.swift missing {token}")
+
+        webdav_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Storage" / "WebDavSyncService.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public static func resolveNetdiskSidecarUrl(",
+            "public static func sealNetdiskSyncEnvelope(",
+            "public static func openNetdiskSyncEnvelope(",
+            "public static func mergeNetdiskSyncStates(",
+            "public func syncNetdiskSidecar(",
+        ):
+            self.assertIn(token, webdav_src, f"WebDavSyncService.swift missing {token}")
+
+        # 3. AI multi-account Wallet Card Deck + Drag-and-Drop Custom Ordering + Priority Failover
+        models_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Models" / "MarcoModels.swift").read_text(encoding="utf-8")
+        self.assertIn("public var isEnabled: Bool", models_src)
+
+        ai_service_src = (IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AiService.swift").read_text(encoding="utf-8")
+        self.assertIn("public func orderedCandidateInstances() -> [AiProviderInstance]", ai_service_src)
+
+        settings_detail_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "marco.settings.cloud.sync_netdisk_cookies",
+            "private final class AiInstanceReorderSheetViewController:",
+            "private final class AiInstanceExpandedBentoView:",
+            "marco.ai.wallet.deck",
+            "marco.ai.wallet.reorder_button",
+            "marco.ai.wallet.add_button",
+            "public func reorderInstancesForTesting(",
+        ):
+            self.assertIn(token, settings_detail_src, f"SettingsDetailViewControllers.swift missing {token}")
+
+        core_test_src = (
+            IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "NetdiskDanmuApiActorProfileAndAiFixesTests.swift"
+        ).read_text(encoding="utf-8")
+        for fn in (
+            "func testWebDavEncryptedNetdiskSidecarThreeWayMergeUcDualComplementAndPrivacyIsolation()",
+            "func testMultiAccountAiCustomOrderingEnablementAndAutomaticFailover()",
+        ):
+            self.assertIn(fn, core_test_src, f"Missing Core unit test {fn}")
+
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim30_LiquidGlassBrandHubBubbleWebDavNetdiskSyncToggleAndAiWalletDeckReorder()",
+            sim_src,
+        )
+
+    def test_v28_3_pure_textless_hd_poster_and_zero_title_overlap_guardrails(self) -> None:
+        """Guardrails for pure-textless HD poster pipeline, Vision OCR title/billing rejection, keyless TMDB ?image_language=xx, v5 cache migration, and zero titled-poster pre-paint behind ClearLogo."""
+        # 1. Core Vision OCR pure-textless verifier (UIKit-free in MarcoIOSCore)
+        filter_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "BookCoverArtworkFilter.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"(?m)^\s*import\s+UIKit\b", filter_src))
+        for token in (
+            "public enum TextlessPosterOcrVerifier",
+            "public static let promoAndBillingMarkers: [String]",
+            "public static func evaluateObservations(",
+            "public static func isTextlessKeyArt(",
+            "public static func isTextlessKeyArtAsync(",
+            "clearlogo_zone_cjk_typography",
+            "burned_in_title_match",
+        ):
+            self.assertIn(token, filter_src, f"BookCoverArtworkFilter.swift missing {token}")
+
+        # 2. TMDB keyless ?image_language=xx web channel + strict requirePureTextless candidate selector
+        tmdb_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "TmdbNetworkCoordinator.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            'URLQueryItem(name: "image_language", value: "xx")',
+            "forceTextlessLanguage: true",
+            'defaultIso639WhenUntagged: "zh"',
+            "public static func selectTopTextlessKeyArtPaths(",
+            "requirePureTextless: Bool = false",
+        ):
+            self.assertIn(token, tmdb_src, f"TmdbNetworkCoordinator.swift missing {token}")
+
+        # 3. PosterImageLoader v5 cache migration, Vision pure-textless gates, and multi-candidate Douban wallpapers/posters/stills
+        loader_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "PosterImageLoader.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            'public static let keyArtCacheSchemaV5UserDefaultsKey = "marco.poster.keyart_cache_schema_v5"',
+            "public static func isTextlessKeyArtVerifiedForTesting(",
+            "allowCleanBackdropRescue: Bool = false",
+            "requireVisionTextless: true",
+            "case portraitWallpaperW",
+            "case portraitStillS",
+            "allowMultiplePortraitCandidates: Bool = false",
+            "TextlessPosterOcrVerifier.isTextlessKeyArtAsync(",
+        ):
+            self.assertIn(token, loader_src, f"PosterImageLoader.swift missing {token}")
+
+        # 4. UI views behind CinemaDepthTitleView (`艺术字`) must await pure-textless key-art first instead of pre-painting titled shelf thumbnails
+        for rel_path, expected_tokens in (
+            (
+                "Features/Home/HomeViewController.swift",
+                ("shouldAwaitPureTextlessFirst", "allowCleanBackdropRescue: true"),
+            ),
+            (
+                "Features/Detail/VideoDetailViewController.swift",
+                ("shouldAwaitPureTextlessFirst", "allowCleanBackdropRescue: true"),
+            ),
+            (
+                "Features/Home/StudioRibbonHelixViewController.swift",
+                ("textlessTokens", "loadTextlessKeyArt("),
+            ),
+            (
+                "Features/Detail/SplitMiniPlayerViewController.swift",
+                ("shouldAwaitPureTextlessFirst", "allowCleanBackdropRescue: true"),
+            ),
+        ):
+            vc_src = (IOS_DIR / "Sources" / "MarcoMovieIOS" / rel_path).read_text(encoding="utf-8")
+            for tok in expected_tokens:
+                self.assertIn(tok, vc_src, f"{rel_path} missing {tok}")
+
+        # 5. Core unit test & Simulator test coverage
+        core_test_src = (
+            IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "NetdiskDanmuApiActorProfileAndAiFixesTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"(?m)^\s*import\s+UIKit\b", core_test_src))
+        self.assertIn(
+            "func testPureTextlessPosterVisionOcrEvaluatorTmdbPureTextlessAndReadOnlyXxWebChannel()",
+            core_test_src,
+        )
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim31_PureTextlessHdPosterOcrGateCacheSchemaV5AndDoubanMultiCandidates()",
+            sim_src,
+        )
+
+    def test_v28_4_stage2_mini_player_download_right_of_sort_order_guardrails(self) -> None:
+        """Guardrails ensuring SplitMiniPlayerViewController places downloadButton immediately to the right of sortOrderButton ('正序')."""
+        mini_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Detail" / "SplitMiniPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "lowerActionsRow",
+            mini_src,
+            "SplitMiniPlayerViewController must remove standalone lowerActionsRow download button row from compactHeaderSection",
+        )
+        for token in (
+            'sortOrderButton.accessibilityIdentifier = "marco.stage2.sort_order_button"',
+            'downloadButton.accessibilityIdentifier = "marco.stage2.download_button"',
+            "public var episodeDownloadButtonForTesting: UIButton",
+            "public var sortOrderButtonForTesting: UIButton",
+            "scrapeTriggerButton,\n            sortOrderButton,\n            downloadButton,",
+        ):
+            self.assertIn(token, mini_src, f"SplitMiniPlayerViewController.swift missing {token}")
+
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim32_Stage2MiniPlayerDownloadButtonPlacedRightOfSortOrderButton()",
+            sim_src,
+        )
+
+    def test_high_fps_speedup_pacing_and_player_touch_dismissal_guardrails(self) -> None:
+        """Guardrails for 60FPS speed-up frame pacing / GLES->Metal sync and player HUD touch / Back rotation dismissal safety."""
+        # 1. Core frame pacing planner & skip-cadence math (UIKit-free)
+        profiles_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Playback" / "PlayerProfiles.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "public struct FramePacingPlan: Equatable, Sendable",
+            "public static func resolveFramePacingPlan(",
+            "public static func shouldSkipIntermediateRenderFrame(",
+            "shouldThrottleExcessRenders: effectiveFps > (capHz * 1.08)",
+        ):
+            self.assertIn(token, profiles_src, f"PlayerProfiles.swift missing {token}")
+
+        core_test_src = (
+            IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "PlayerHudSubtitlesAndSecondaryCategoryTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"(?m)^\s*import\s+UIKit\b", core_test_src))
+        for token in (
+            "func testFramePacingPlanRampsProMotionTo120HzFor60FpsSpeedUp()",
+            "func testShouldSkipIntermediateRenderFrameProducesUniformVsyncCadence()",
+            "func testFramePacingAndSkipDecisionsHandleAdversarialInputs()",
+        ):
+            self.assertIn(token, core_test_src, f"PlayerHudSubtitlesAndSecondaryCategoryTests.swift missing {token}")
+
+        # 2. Native libmpv ObjC++ bridge: 25ms timing headroom, 4-slot Metal lease tracking, weak-linked GL fence sync, skip rendering + stub parity
+        mpv_h_src = (
+            IOS_DIR / "Sources" / "MarcoNativeBridges" / "include" / "MMMpvNativeBridge.h"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "updateFramePacingDisplayHz:(double)displayRefreshHz",
+            "NS_SWIFT_NAME(updateFramePacing(displayHz:effectiveVideoFps:nextVsyncTargetTime:))",
+            "setPixelBuffer:(CVPixelBufferRef)pixelBuffer",
+            "metalInUse:(BOOL)inUse",
+            "NS_SWIFT_NAME(setPixelBuffer(_:metalInUse:))",
+        ):
+            self.assertIn(token, mpv_h_src, f"MMMpvNativeBridge.h missing {token}")
+
+        mpv_mm_src = (
+            IOS_DIR / "Sources" / "MarcoNativeBridges" / "MMMpvNativeBridge.mm"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            'mpv_set_option_string(_mpv, "video-timing-offset", "0");',
+            mpv_mm_src,
+            "MMMpvNativeBridge.mm must not zero out video-timing-offset (breaks 60FPS speed-up timing headroom)",
+        )
+        self.assertNotIn(
+            "glClientWaitSync(",
+            mpv_mm_src,
+            "MMMpvNativeBridge.mm must never stall _renderQueue with synchronous glClientWaitSync after PTS",
+        )
+        for token in (
+            'mpv_set_option_string(_mpv, "video-timing-offset", "0.025");',
+            "static const int kMpvRingSlots = 4;",
+            "glFlush();",
+            "MPV_RENDER_PARAM_NEXT_FRAME_INFO",
+            "mpv_render_context_get_info(",
+            "MMResolveTargetPtsPacing(",
+            "MPV_RENDER_PARAM_SKIP_RENDERING",
+            "MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME",
+            "MMShouldSkipIntermediateRenderFrame(",
+            "static_cast<double>(consecutiveSkippedCount + 1) * frameInterval",
+            "skipCurrentMpvFrameOnRenderQueue",
+        ):
+            self.assertIn(token, mpv_mm_src, f"MMMpvNativeBridge.mm missing {token}")
+        self.assertEqual(
+            mpv_mm_src.count("mpv_render_context_update(_renderContext)"),
+            1,
+            "mpv_render_context_update(_renderContext) is destructive and must be called strictly once",
+        )
+        # Verify both MARCO_HAS_MPV implementation and light-simulator #else stub declare the new methods.
+        self.assertGreaterEqual(
+            mpv_mm_src.count("- (void)updateFramePacingDisplayHz:(double)displayRefreshHz"),
+            2,
+            "MMMpvNativeBridge.mm must implement updateFramePacingDisplayHz in both real and stub branches",
+        )
+        self.assertGreaterEqual(
+            mpv_mm_src.count("- (void)setPixelBuffer:(CVPixelBufferRef)pixelBuffer metalInUse:(BOOL)inUse"),
+            2,
+            "MMMpvNativeBridge.mm must implement setPixelBuffer:metalInUse: in both real and stub branches",
+        )
+
+        # 3. MarcoMpvMetalView: ProMotion 120Hz unlock, decoupled Metal queue, dynamic speed tuning & buffering debounce
+        metal_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoMpvMetalView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            'setPropertyString("cache-secs"',
+            metal_src,
+            "MarcoMpvMetalView.swift must not set deprecated cache-secs overriding readahead tuning",
+        )
+        for token in (
+            "private final class DisplayLinkProxy: NSObject",
+            "lockedDisplayLinkActive = plan.gatesMetalPresentationOnVsync",
+            "preferredFrameRateRange",
+            "IosMpvProfile.resolveFramePacingPlan(",
+            "IosMpvProfile.resolveHighFpsSpeedTuning(",
+            "IosMpvProfile.resolveDirectStreamTuning(",
+            "IosMpvProfile.bufferingOverlayDebounceSeconds(",
+            "syncHighFpsSpeedTuning(",
+            "updateEffectiveBufferingState(",
+            "syncPresentationDisplayLink()",
+            "invalidatePresentationDisplayLink()",
+            "handleDisplayLinkTick(_ link: CADisplayLink)",
+            "setPixelBuffer(pixelBuffer, metalInUse: true)",
+            "setPixelBuffer(pixelBuffer, metalInUse: false)",
+            "enqueueRender(pixelBuffer: buffer, leaseBridge: bridge)",
+            "updateFramePacing(",
+        ):
+            self.assertIn(token, metal_src, f"MarcoMpvMetalView.swift missing {token}")
+
+        # 4. AVPlayer speed-up smoothness (dynamic timeDomain/spectral pitch algorithm + iOS 16 defaultRate sync)
+        av_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoAvPlayerEngine.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "? .timeDomain : .spectral",
+            "player.defaultRate = clamped",
+            "player.defaultRate = self.isLiveStream ? 1.0 : self.requestedRate",
+            "player.timeControlStatus != .paused || player.rate > 0",
+        ):
+            self.assertIn(token, av_src, f"MarcoAvPlayerEngine.swift missing {token}")
+
+        # 5. Player HUD touch reliability, button-cancellable scroll views & safe rotation/dismissal without 90-degree half-black corruption
+        cinema_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "private final class CinemaHudActionScrollView: UIScrollView",
+            "override func touchesShouldCancel(in view: UIView) -> Bool",
+            "private var inlineAdjustPanelGeneration: Int = 0",
+            "private static func interfaceOrientation(",
+            "private func resetTransientInteractionState(",
+            "private func hideAllChromeImmediatelyForPortraitReturn()",
+            "private func dismissPlayerSafely(",
+            "hostPresenter.dismiss(animated: animated)",
+            "bottomActionsScroll.delaysContentTouches = false",
+            "specBadgeScrollView.delaysContentTouches = false",
+            "tabletopDeckScrollView.delaysContentTouches = false",
+            "if isReturningToMiniPortrait || isDismissing {",
+            "guard !isDismissing, !isReturningToMiniPortrait else { return }",
+        ):
+            self.assertIn(token, cinema_src, f"CinemaPlayerViewController.swift missing {token}")
+
+        modal_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "DesignSystem" / "AdaptiveModalPresentation.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "let usesRegularCanvasPresentation = isRegularWidth && !isCompactHeight",
+            modal_src,
+            "AdaptiveModalPresentation.swift must avoid oversized popovers on compact-height landscape phones",
+        )
+
+        # 6. DanmuService & DohResolver: hedged DoH + direct-IP SNI anti-poisoning for *.workers.dev / Serverless gateways
+        danmu_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "DanmuService.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("session.marcoData(for:", danmu_src)
+        self.assertNotIn("directSession.marcoData(for:", danmu_src)
+        for token in (
+            "cloudflareWorkersAnycastFallbackIps",
+            "isDnsPoisonProneServerlessHost(",
+            "normalizeDecodedDirectHttpResponse(",
+            "executeSingleHopDanmuRequest(",
+            "performDanmuRequest(",
+        ):
+            self.assertIn(token, danmu_src, f"DanmuService.swift missing {token}")
+
+        doh_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "DohResolver.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "perIpTimeoutCapSeconds: TimeInterval? = nil",
+            "isCloudflareEdgeCrossZoneRejection(",
+            "connectTimeoutSeconds: TimeInterval",
+        ):
+            self.assertIn(token, doh_src, f"DohResolver.swift missing {token}")
+
+        sim_src = (
+            IOS_DIR / "Tests" / "MarcoMovieIOSSimulatorTests" / "IOSSimulatorVerificationTests.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "func testSim33_AdversarialPlayerTouchResponsivenessAdjustPanelsAndSafeBackDismissal()",
+            sim_src,
+        )
+
+        # 7. Self-hosted server danmaku anti-stutter pipeline (CoreText CTLineDraw, LRU cache, lookahead pre-raster, lane-first fast reject, rate-aware PLL)
+        self.assertIn("public static func prepareCommentsForPlayback(", danmu_src)
+        danmaku_layer_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "DanmakuMetalLayerView.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "setShadow(",
+            danmaku_layer_src,
+            "DanmakuMetalLayerView.swift must not run CPU Gaussian blur setShadow during danmaku glyph rasterization",
+        )
+        for token in (
+            "private final class DanmakuBitmapCache",
+            "CTLineDraw(",
+            "kCTForegroundColorFromContextAttributeName",
+            "hasPotentiallyOpenScrollLane(",
+            "scheduleLookaheadPreRasterizationIfNeeded(",
+            "public func setPlaybackRate(",
+            "public func loadPrepared(comments ",
+        ):
+            self.assertIn(token, danmaku_layer_src, f"DanmakuMetalLayerView.swift missing {token}")
+        self.assertIn("prepareDanmuCommentsOffMain(", cinema_src)
+        self.assertIn("danmakuView.setPlaybackRate(clamped)", cinema_src)
+
+        # 8. Source / Live / Server cards visible 编辑 buttons + SourceCardOverwriteEditorViewController overwrite-save
+        sources_vc_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SourcesSettingsViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn(
+            "UIButton.Configuration",
+            sources_vc_src,
+            "SourcesSettingsViewController.swift must remain iOS 14.0+ compatible without unguarded UIButton.Configuration",
+        )
+        for token in (
+            "final class SourceCardOverwriteEditorViewController",
+            "marco.source_editor.save_button",
+            "覆盖保存",
+            "store.overwriteSubscription(",
+            "upsertBundledLiveOverride(",
+            "removeBundledLiveOverride(",
+        ):
+            self.assertIn(token, sources_vc_src, f"SourcesSettingsViewController.swift missing {token}")
+
+        cfg_center_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ConfigCenterViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "marco.settings.sources.sub_floating.edit",
+            "marco.settings.sources.sub_detail.edit",
+            "marco.settings.sources.live_floating.edit_standalone",
+            "marco.settings.sources.standalone_live.edit",
+            "marco.settings.sources.live_floating.edit_bundled",
+            "marco.settings.sources.bundled_live.edit",
+            "presentSubscriptionOverwriteEditor(",
+            "presentBundledLiveOverwriteEditor(",
+        ):
+            self.assertIn(token, cfg_center_src, f"ConfigCenterViewController.swift missing {token}")
+
+        live_tv_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Live" / "LiveTvViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("SourceCardOverwriteEditorViewController.presentSheet(", live_tv_src)
+        self.assertIn("marco.live.manager.edit_row.", live_tv_src)
+
+        settings_detail_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("marco.settings.media.edit_emby.", settings_detail_src)
+        self.assertIn("marco.settings.media.edit_account.", settings_detail_src)
+
+    def test_v28_universal_pip_speed_home_refresh_ipad_light_and_floating_ai(self) -> None:
+        """0.9.4 (132) guardrails: 4-tier PiP SW renderer, fast foreground resume, HLS parallel lookahead, seamless Home Hero refresh, iPad Light Mode contrast, and non-cancelling RealtimeAiSubtitleTranslator + CinemaFloatingAiWindowView."""
+        ed = json.loads((IOS_DIR / "edition-versions.json").read_text(encoding="utf-8"))
+        self.assertEqual(ed["ios"]["versionName"], "0.9.4")
+        self.assertEqual(ed["ios"]["buildNumber"], 132)
+
+        # 1. Pure-CPU libmpv SW background PiP renderer + SampleBuffer PiP coordinator (zero background OpenGL)
+        bridge_h = (IOS_DIR / "Sources" / "MarcoNativeBridges" / "include" / "MMMpvNativeBridge.h").read_text(encoding="utf-8")
+        bridge_mm = (IOS_DIR / "Sources" / "MarcoNativeBridges" / "MMMpvNativeBridge.mm").read_text(encoding="utf-8")
+        pip_engine_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "MarcoSampleBufferPiPEngine.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("setBackgroundSoftwarePiPMode:(BOOL)enabled", bridge_h)
+        for token in (
+            "MPV_RENDER_API_TYPE_SW",
+            "videotoolbox-copy",
+            '@"vd-lavc-threads"',
+        ):
+            self.assertIn(token, bridge_mm, f"MMMpvNativeBridge.mm missing {token}")
+        for token in (
+            "public final class MarcoSampleBufferDisplayView",
+            "public final class MarcoMpvPiPCoordinator",
+            "AVPictureInPictureController.ContentSource",
+            "@available(iOS 15.0, *)",
+        ):
+            self.assertIn(token, pip_engine_src, f"MarcoSampleBufferPiPEngine.swift missing {token}")
+
+        # 2. Startup/buffering/decoding overhaul & fast foreground reopen
+        profiles_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Playback" / "PlayerProfiles.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "reconnect_on_http_error=[429,500,502,503,504]",
+            "effectiveBridgeHwdec(",
+            "asyncDecodeQueueProperties(",
+            "VTIsHardwareDecodeSupported",
+        ):
+            self.assertIn(token, profiles_src, f"PlayerProfiles.swift missing {token}")
+
+        header_proxy_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Network" / "LocalHeaderProxyServer.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("scheduleHlsLookaheadPrefetch(", header_proxy_src)
+        self.assertIn("cancelActiveRequests: true", header_proxy_src)
+
+        # 3. Seamless Home refresh (stale-while-revalidate Hero ClearLogo & key-art) + iPad Light Mode contrast
+        home_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Home" / "HomeViewController.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("padHeroFavoriteButton = UIButton(type: .custom)", home_src)
+        self.assertIn("automaticallyUpdatesConfiguration = false", home_src)
+        self.assertIn("clearTransientFailureCachesForRefresh()", home_src)
+
+        # 4. Pure-Foundation RealtimeAiSubtitleTranslator (zero UIKit) + non-modal CinemaFloatingAiWindowView
+        realtime_ai_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "RealtimeAiSubtitleTranslator.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("import UIKit", realtime_ai_src, "MarcoIOSCore RealtimeAiSubtitleTranslator must NEVER import UIKit")
+        for token in (
+            "public final class RealtimeAiSubtitleTranslator",
+            "public func enqueueLiveCue(",
+            "public func startDocumentSlidingWindowTranslation(",
+            "public func updatePlayheadPosition(",
+            "public func explainDialogueCue(",
+            "public func analyzeCurrentScene(",
+        ):
+            self.assertIn(token, realtime_ai_src, f"RealtimeAiSubtitleTranslator.swift missing {token}")
+
+        floating_ai_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaFloatingAiWindowView.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "final class CinemaFloatingAiWindowView",
+            "case collapsedPill",
+            "case compactWindow",
+            "case expandedWindow",
+            "override func point(inside point: CGPoint, with event: UIEvent?) -> Bool",
+            "curateMoodWatchlist(",
+            "diagnosePlaybackIssue(",
+        ):
+            self.assertIn(token, floating_ai_src, f"CinemaFloatingAiWindowView.swift missing {token}")
+
+        cinema_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Player" / "CinemaPlayerViewController.swift"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "realtimeSubtitleTranslator",
+            "floatingAiWindowView",
+            "fastReopenCurrentResolvedStream(",
+            "MarcoMpvPiPCoordinatorDelegate",
+            "marco.player.error_open_modules_button",
+        ):
+            self.assertIn(token, cinema_src, f"CinemaPlayerViewController.swift missing {token}")
+
+        # 5. Pure-Foundation MarcoModuleManager (zero UIKit) + ModuleManagerViewController & live hooks
+        module_mgr_path = IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "MarcoModuleManager.swift"
+        self.assertTrue(module_mgr_path.is_file(), "MarcoModuleManager.swift must exist in MarcoIOSCore")
+        module_mgr_src = module_mgr_path.read_text(encoding="utf-8")
+        self.assertNotIn("import UIKit", module_mgr_src, "MarcoModuleManager.swift in MarcoIOSCore must NEVER import UIKit")
+        for token in (
+            "public final class MarcoModuleManager",
+            "mpv.protocol.universal-sources",
+            "mpv.shader.cinema-upscale-pack",
+            "mpv.audio.cinema-dsp-pack",
+            "py.spider.compat-stdlib-pack",
+            "js.spider.drpy-catvod-polyfill",
+            "spider.adapter.csp-bridge-pack",
+            "stream.hls.adblock-discontinuity-plus",
+            "sub.cjk.opencc-ass-pack",
+            "installRecommendedBundle()",
+        ):
+            self.assertIn(token, module_mgr_src, f"MarcoModuleManager.swift missing {token}")
+
+        module_vc_path = IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ModuleManagerViewController.swift"
+        self.assertTrue(module_vc_path.is_file(), "ModuleManagerViewController.swift must exist in MarcoMovieIOS")
+        module_vc_src = module_vc_path.read_text(encoding="utf-8")
+        for token in (
+            "public final class ModuleManagerViewController",
+            "marco.settings.modules.root",
+            "marco.modules.install_recommended_button",
+            "presentModalSheet(",
+        ):
+            self.assertIn(token, module_vc_src, f"ModuleManagerViewController.swift missing {token}")
+
+        # 6. Software Update Full Changelog Subpage (zero raw UIAlertController popup)
+        app_update_src = (
+            IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AppUpdateService.swift"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("import UIKit", app_update_src, "AppUpdateService.swift must never import UIKit")
+        self.assertIn("public struct ReleaseChangelogDocument", app_update_src)
+        self.assertIn("public static func parseChangelogDocument(", app_update_src)
+
+        changelog_vc_path = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "ReleaseChangelogViewController.swift"
+        )
+        self.assertTrue(changelog_vc_path.is_file(), "ReleaseChangelogViewController.swift must exist")
+        changelog_vc_src = changelog_vc_path.read_text(encoding="utf-8")
+        for token in (
+            "public final class ReleaseChangelogViewController",
+            "marco.settings.changelog.page",
+            "marco.settings.changelog.copy_all",
+            "makeHangingBulletRow(",
+            "makeTableAssetCard(",
+        ):
+            self.assertIn(token, changelog_vc_src, f"ReleaseChangelogViewController.swift missing {token}")
+
+        settings_detail_src = (
+            IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
+        ).read_text(encoding="utf-8")
+        self.assertIn("openFullChangelogSubpage(for: release)", settings_detail_src)
+        self.assertIn("marco.settings.software_update.view_full_notes", settings_detail_src)
 
 
 if __name__ == "__main__":

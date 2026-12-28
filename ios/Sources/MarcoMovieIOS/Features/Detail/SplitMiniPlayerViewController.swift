@@ -85,11 +85,14 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let store: AppStateStore
     private var activeSite: CmsSite
     private var video: CmsVideo
+    private var workMetadata: DetailWorkMetadata
     private var aggregatedSources: [WorkSourceRef]
     private var activeSourceId: String
     private let onActorSearch: ((String) -> Void)?
 
     private var sharedPlaybackSession: MarcoSharedPlaybackSession
+    private var lastMiniHistoryWrite: TimeInterval = 0
+    private var miniSubtitleTask: Task<Void, Never>?
     private var hasExistingLiveSessionOnInit: Bool
     private var isSessionHandedOffToFullscreen: Bool = false
 
@@ -99,7 +102,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var hasUserExplicitlySelectedLine: Bool = false
     private var userSelectedLineSnapshot: SelectedLineSnapshot?
     private var detailFetchGeneration: Int = 0
-    private var attemptedLineIndicesForCurrentEpisode: Set<Int> = []
     private var initialRequestedEpisodeIndex: Int
     private var initialStartPositionMs: Int64
     private var isDescending: Bool = false
@@ -116,7 +118,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var fallbackStillUrls: [String]
     private var initialPosterImage: UIImage?
     private var currentPosterImage: UIImage?
-    private var activeSeriesOverride: SeriesScrapeOverride?
+    private var activeSeriesOverride: SeriesScrapeOverride? {
+        get { workMetadata.seriesOverride }
+        set { workMetadata.seriesOverride = newValue }
+    }
     private var activeEpisodeOverride: EpisodeScrapeOverride?
     private var isSynopsisExpanded: Bool = false
     private var lastHeaderLayoutWidth: CGFloat = 0
@@ -138,7 +143,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var hasTriedAvPlayerForCurrentLoad: Bool = false
     private var hasTriedMpvForCurrentLoad: Bool = false
     private var hasRetriedNetdiskTranscodeForCurrentLoad: Bool = false
+    private var hasRetriedNativeNetdiskFallbackForCurrentLoad: Bool = false
     private var hasSeenUnknownFormatForCurrentLoad: Bool = false
+    private var lastProxyUpstreamFailureForCurrentLoad: String?
+    private var primaryMpvFailureReasonForCurrentLoad: String?
     private var hasPlaybackErroredForCurrentLoad: Bool = false
     private var isShowingPlaybackErrorOverlay: Bool = false
     private var lastPlaybackErrorMessage: String = ""
@@ -173,12 +181,16 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var depotSwitchTask: Task<Void, Never>?
     private var depotSearchTask: Task<Void, Never>?
     private var posterToken: PosterImageLoadToken?
+    private var textlessKeyArtToken: UUID?
     private var artworkLoadGeneration: UInt64 = 0
     private var stateObserver: NSObjectProtocol?
     private var postureObserver: NSObjectProtocol?
     private var networkObserver: NSObjectProtocol?
     private var backgroundObserver: NSObjectProtocol?
+    private var resignActiveObserver: NSObjectProtocol?
+    private var becomeActiveObserver: NSObjectProtocol?
     private var foregroundRecoveryObserver: NSObjectProtocol?
+    private var preResignMiniPlayingSnapshot: Bool?
     private var wasMiniPlayingBeforeBackground: Bool = false
     private var miniBackgroundPositionMs: Int64 = 0
     private var networkRecoveryDebounceTask: Task<Void, Never>?
@@ -237,6 +249,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
     // MARK: - Upper 16:9 Mini-Player Subviews
 
     private let miniStageMediaArea = UIView()
+    private let miniSubtitleLabel = UILabel()
+    private var pendingEmbeddedRestore = false
     private var miniStageHeightConstraint: NSLayoutConstraint?
     private let miniPlayerVideoHostView = UIView()
     private let miniStagePosterView = UIImageView()
@@ -264,6 +278,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let miniPlaybackErrorOverlayView = UIView()
     private let miniPlaybackErrorGlassCard = MarcoGlassSurfaceView(style: .chrome, cornerRadius: 18, isInteractive: false)
     private let miniPlaybackErrorTitleLabel = UILabel()
+    private let miniReportButton = UIButton(type: .system)
     private let miniPlaybackErrorReasonLabel = UILabel()
     private let miniPlaybackErrorRetryButton = Stage2CapsuleButton(type: .system)
     private let miniPlaybackErrorSwitchLineButton = Stage2CapsuleButton(type: .system)
@@ -285,7 +300,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let matchedFileNameLabel = UILabel()
     private let synopsisLabel = UILabel()
     private let synopsisToggleHintLabel = UILabel()
-    private let downloadButton = DetailCompactActionButton(title: "下载", symbolName: "arrow.down.circle")
     private let favoriteButton = DetailCompactActionButton(title: "收藏", symbolName: "heart")
 
     // Optional Netdisk Notice Banner
@@ -298,10 +312,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let routeControlCard = PlaybackRouteControlCardView()
     private var routeCardWrapper: UIView?
 
-    // 2.5 Original Untrimmed Source Resource Title Bar (片源名称 / 原始资源信息条)
-    private let sourceResourceTitleBar = SourceResourceTitleBarView()
-    private var sourceResourceTitleBarWrapper: UIView?
-
     // 3. First-Screen Direct Episodes Section
     private let episodesSection = UIView()
     private let seasonSection = UIView()
@@ -309,8 +319,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let seasonStack = UIStackView()
     private let episodesHeaderLabel = UILabel()
     private let episodesCountLabel = UILabel()
-    private let sortOrderButton = UIButton(type: .system)
-    private let scrapeTriggerButton = UIButton(type: .system)
+    private let scrapeTriggerButton = DetailCapsulePillButton(type: .system)
+    private let sortOrderButton = DetailCapsulePillButton(type: .system)
+    private let downloadButton = DetailCapsulePillButton(type: .system)
     private let paginationScroll = UIScrollView()
     private let paginationStack = UIStackView()
     private var pillsFlowLayout: UICollectionViewFlowLayout!
@@ -343,6 +354,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         self.store = store
         self.activeSite = site
         self.video = video
+        self.workMetadata = DetailWorkMetadata(video: video, site: site)
         let safeRequestedLine = max(0, selectedLineIndex)
         self.selectedLineIndex = safeRequestedLine
         self.initialRequestedLineIndex = safeRequestedLine
@@ -403,6 +415,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         if let existing = existingSharedSession {
             self.sharedPlaybackSession = existing
+            self.hasUserExplicitlySelectedLine = userExplicitlySelectedLine || existing.routeMonitor.recovery.manual
             self.hasExistingLiveSessionOnInit = existing.isStreamLoaded
             if video.lines.indices.contains(existing.currentLineIndex) {
                 self.selectedLineIndex = existing.currentLineIndex
@@ -454,6 +467,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
         depotSearchTask?.cancel()
         networkRecoveryDebounceTask?.cancel()
         posterToken?.cancel()
+        if let token = textlessKeyArtToken {
+            PosterImageLoader.shared.cancelTextlessKeyArtLoad(token)
+        }
         failoverToastHideWorkItem?.cancel()
         if let observer = stateObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -467,6 +483,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if let observer = backgroundObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = becomeActiveObserver { NotificationCenter.default.removeObserver(observer) }
+        if let observer = resignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let observer = foregroundRecoveryObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -475,6 +495,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
             Task { @MainActor in
                 sessionToClose.teardown()
             }
+        }
+    }
+
+    func shareWorkMetadata(_ metadata: DetailWorkMetadata) {
+        workMetadata = metadata
+        metadata.onEnriched = { [weak self, weak metadata] in
+            guard let self, self.isViewLoaded, self.workMetadata === metadata else { return }
+            self.renderCompactHeader()
+            self.renderCastSection()
         }
     }
 
@@ -503,7 +532,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func injectSynopsisForTesting(_ text: String, expanded: Bool = false) {
         loadViewIfNeeded()
-        video.description = text
+        workMetadata.video.description = text
         if var ov = activeSeriesOverride {
             ov.synopsis = text
             activeSeriesOverride = ov
@@ -520,10 +549,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public var routeControlCardForTesting: PlaybackRouteControlCardView {
         routeControlCard
-    }
-
-    public var sourceResourceTitleBarForTesting: SourceResourceTitleBarView {
-        sourceResourceTitleBar
     }
 
     public var selectedDepotOptionIdForTesting: String {
@@ -601,6 +626,14 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public var headerDownloadButtonForTesting: UIView {
         downloadButton
+    }
+
+    public var episodeDownloadButtonForTesting: UIButton {
+        downloadButton
+    }
+
+    public var sortOrderButtonForTesting: UIButton {
+        sortOrderButton
     }
 
     public var headerFavoriteButtonForTesting: UIView {
@@ -757,7 +790,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
         forEpisodeIndex: Int
     ) -> Int? {
         loadViewIfNeeded()
-        return findNextPlayableFailoverLineIndex(excluding: excluding, forEpisodeIndex: forEpisodeIndex)
+        return PlaybackLineSelectionResolver.recoveryTarget(
+            in: video.lines, from: selectedLineIndex, episode: forEpisodeIndex, title: effectiveDisplayTitle,
+            recovery: sharedPlaybackSession.routeMonitor.recovery,
+            loggedInDrives: Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() }),
+            costs: [:], excluding: excluding
+        )?.line
     }
 
     public func simulateMiniPlaybackExhaustedFailureForTesting(reason: String) {
@@ -855,18 +893,57 @@ public final class SplitMiniPlayerViewController: UIViewController,
             }
         }
 
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self = self,
+                      !self.isSessionHandedOffToFullscreen,
+                      !self.sharedPlaybackSession.isAnyPipActiveOrStarting
+                else { return }
+                self.sharedPlaybackSession.routeMonitor.interrupt()
+                if self.preResignMiniPlayingSnapshot == nil {
+                    self.preResignMiniPlayingSnapshot = self.isMiniPlaying
+                        || self.sharedPlaybackSession.isPlaying
+                        || self.sharedPlaybackSession.avEngine.state.isPlaying
+                }
+            }
+        }
+
+        becomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            // A transient overlay has no didEnterBackground or proxy recovery.
+            // Do not reuse its play intent on a later trip to the background.
+            MainActor.assumeIsolated { self?.preResignMiniPlayingSnapshot = nil }
+        }
+
         backgroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self = self,
                       !self.isSessionHandedOffToFullscreen,
-                      !self.sharedPlaybackSession.avEngine.state.isPipActive
+                      !self.sharedPlaybackSession.isAnyPipActiveOrStarting
                 else { return }
-                self.wasMiniPlayingBeforeBackground = self.isMiniPlaying || self.sharedPlaybackSession.isPlaying
+                if self.sharedPlaybackSession.activeEngineMode == .mpv
+                    && self.sharedPlaybackSession.mpvPipCoordinator.canAutoStartInlinePiP
+                    && self.sharedPlaybackSession.mpvPipCoordinator.isPipPossible
+                {
+                    return
+                }
+                self.wasMiniPlayingBeforeBackground = (self.preResignMiniPlayingSnapshot ?? false)
+                    || self.isMiniPlaying
+                    || self.sharedPlaybackSession.isPlaying
+                self.preResignMiniPlayingSnapshot = nil
                 self.miniBackgroundPositionMs = max(0, self.sharedPlaybackSession.currentPositionMs)
+                if self.sharedPlaybackSession.activeEngineMode == .avplayer {
+                    self.sharedPlaybackSession.avEngine.pause()
+                }
             }
         }
 
@@ -886,6 +963,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
             }
         }
 
+        if !store.isSimulatorDemoMode {
+            DispatchQueue.main.async { [weak self] in
+                self?.sharedPlaybackSession.prewarmMpvEngineIfNeeded()
+            }
+        }
+
         loadScrapeOverrides()
         applyInitialLineAndEpisodeSelection()
         renderAllSections()
@@ -896,25 +979,25 @@ public final class SplitMiniPlayerViewController: UIViewController,
         backgroundDuration: TimeInterval,
         anyProxyRebound: Bool
     ) {
+        preResignMiniPlayingSnapshot = nil
         guard !isSessionHandedOffToFullscreen,
               isViewLoaded,
               view.window != nil,
-              !sharedPlaybackSession.avEngine.state.isPipActive
+              !sharedPlaybackSession.isAnyPipActiveOrStarting
         else {
             return
         }
         let offlineDead = (sharedPlaybackSession.activeOfflineHlsLease != nil)
             && !(sharedPlaybackSession.activeOfflineHlsLease?.verifyHealthy() ?? false)
+        let staleThreshold: TimeInterval = (sharedPlaybackSession.activeEngineMode == .mpv) ? 45.0 : 15.0
         let needsReload = anyProxyRebound
             || offlineDead
             || hasPlaybackErroredForCurrentLoad
             || !miniPlaybackErrorGlassCard.isHidden
-            || (backgroundDuration >= 15.0 && wasMiniPlayingBeforeBackground)
+            || (backgroundDuration >= staleThreshold && wasMiniPlayingBeforeBackground)
 
         if needsReload {
-            if sharedPlaybackSession.activeEngineMode == .mpv {
-                sharedPlaybackSession.mpvMetalView.resetEngineForRecovery()
-            }
+            hideMiniPlaybackErrorOverlay()
             sharedPlaybackSession.currentPositionMs = max(
                 sharedPlaybackSession.currentPositionMs,
                 miniBackgroundPositionMs
@@ -1457,12 +1540,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
             mainStack.removeArrangedSubview(routeWrapper)
             routeWrapper.removeFromSuperview()
             duoRightStack.addArrangedSubview(routeWrapper)
-            duoRightStack.setCustomSpacing(10, after: routeWrapper)
-        }
-        if let titleBarWrapper = sourceResourceTitleBarWrapper {
-            mainStack.removeArrangedSubview(titleBarWrapper)
-            titleBarWrapper.removeFromSuperview()
-            duoRightStack.addArrangedSubview(titleBarWrapper)
         }
         mainStack.removeArrangedSubview(episodesSection)
         episodesSection.removeFromSuperview()
@@ -1475,33 +1552,20 @@ public final class SplitMiniPlayerViewController: UIViewController,
             duoRightStack.removeArrangedSubview(routeWrapper)
             routeWrapper.removeFromSuperview()
         }
-        if let titleBarWrapper = sourceResourceTitleBarWrapper {
-            duoRightStack.removeArrangedSubview(titleBarWrapper)
-            titleBarWrapper.removeFromSuperview()
-        }
         duoRightStack.removeArrangedSubview(episodesSection)
         episodesSection.removeFromSuperview()
 
-        // Restore exact Stage 2 order: [header, notice, route, resourceTitleBar, episodes, cast]
+        // Restore exact Stage 2 order: [header, notice, route, episodes, cast]
         if let castIdx = mainStack.arrangedSubviews.firstIndex(of: castSectionView) {
             var cursor = castIdx
             if let routeWrapper = routeCardWrapper {
                 mainStack.insertArrangedSubview(routeWrapper, at: cursor)
-                mainStack.setCustomSpacing(10, after: routeWrapper)
-                cursor += 1
-            }
-            if let titleBarWrapper = sourceResourceTitleBarWrapper {
-                mainStack.insertArrangedSubview(titleBarWrapper, at: cursor)
                 cursor += 1
             }
             mainStack.insertArrangedSubview(episodesSection, at: cursor)
         } else {
             if let routeWrapper = routeCardWrapper {
                 mainStack.addArrangedSubview(routeWrapper)
-                mainStack.setCustomSpacing(10, after: routeWrapper)
-            }
-            if let titleBarWrapper = sourceResourceTitleBarWrapper {
-                mainStack.addArrangedSubview(titleBarWrapper)
             }
             mainStack.addArrangedSubview(episodesSection)
         }
@@ -1574,7 +1638,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             // Native iPadOS Landscape (60/40), Duo Inner Landscape (58/42) & Duo Outer Landscape (52/48) Dual-Column Split:
             // Left: pinned 16:9 mini-player stage (flush x=0, y=0 — zero camera avoidance on outer landscape top-left camera)
             //       + scrollable title / synopsis / cast
-            // Right: independent scrollable drawer (routeControlCard -> sourceResourceTitleBar -> episodes)
+            // Right: independent scrollable drawer (routeControlCard -> episodes)
             let leftW: CGFloat
             if outerMiniSpec.usesDualColumnSplit {
                 leftW = CGFloat(outerMiniSpec.leftColumnWidth)
@@ -1959,6 +2023,20 @@ public final class SplitMiniPlayerViewController: UIViewController,
         miniStagePosterView.backgroundColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0)
         miniStageMediaArea.addSubview(miniStagePosterView)
 
+        miniSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        miniSubtitleLabel.numberOfLines = 3
+        miniSubtitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        miniSubtitleLabel.textAlignment = .center
+        miniSubtitleLabel.textColor = .white
+        miniSubtitleLabel.shadowColor = .black
+        miniSubtitleLabel.shadowOffset = CGSize(width: 0, height: 1)
+        miniStageMediaArea.addSubview(miniSubtitleLabel)
+        NSLayoutConstraint.activate([
+            miniSubtitleLabel.leadingAnchor.constraint(equalTo: miniStageMediaArea.leadingAnchor, constant: 14),
+            miniSubtitleLabel.trailingAnchor.constraint(equalTo: miniStageMediaArea.trailingAnchor, constant: -14),
+            miniSubtitleLabel.bottomAnchor.constraint(equalTo: miniStageMediaArea.bottomAnchor, constant: -48)
+        ])
+
         // 3. Interactive overlay controls
         miniPlayerOverlayControlsView.translatesAutoresizingMaskIntoConstraints = false
         miniPlayerOverlayControlsView.backgroundColor = .clear
@@ -2137,7 +2215,16 @@ public final class SplitMiniPlayerViewController: UIViewController,
         miniPlaybackErrorTitleLabel.numberOfLines = 1
         miniPlaybackErrorTitleLabel.text = "当前线路播放失败"
 
-        let errTitleRow = UIStackView(arrangedSubviews: [errIcon, miniPlaybackErrorTitleLabel])
+        let report = miniReportButton
+        report.accessibilityIdentifier = "marco.stage2.playback_report"
+        report.setTitle("报告", for: .normal)
+        report.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        report.tintColor = .white
+        report.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.sharedPlaybackSession.presentRouteReport(from: self)
+        }, for: .touchUpInside)
+        let errTitleRow = UIStackView(arrangedSubviews: [errIcon, miniPlaybackErrorTitleLabel, report])
         errTitleRow.translatesAutoresizingMaskIntoConstraints = false
         errTitleRow.axis = .horizontal
         errTitleRow.alignment = .center
@@ -2551,9 +2638,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         leftHeaderStack.addArrangedSubview(depthTitleView)
         leftHeaderStack.addArrangedSubview(matchedFileNameLabel)
 
-        downloadButton.accessibilityIdentifier = "marco.stage2.download_button"
-        downloadButton.addTarget(self, action: #selector(handleOpenDownloadPicker), for: .touchUpInside)
-
         favoriteButton.accessibilityIdentifier = "marco.stage2.favorite_button"
         favoriteButton.addTarget(self, action: #selector(handleToggleFavorite), for: .touchUpInside)
 
@@ -2593,23 +2677,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let hintTap = UITapGestureRecognizer(target: self, action: #selector(toggleSynopsisExpansion))
         synopsisToggleHintLabel.addGestureRecognizer(hintTap)
 
-        let lowerActionsSpacer = UIView()
-        lowerActionsSpacer.translatesAutoresizingMaskIntoConstraints = false
-        lowerActionsSpacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        let lowerActionsRow = UIStackView(arrangedSubviews: [downloadButton, lowerActionsSpacer])
-        lowerActionsRow.translatesAutoresizingMaskIntoConstraints = false
-        lowerActionsRow.axis = .horizontal
-        lowerActionsRow.alignment = .center
-        lowerActionsRow.spacing = 8
-
-        let headerOuterStack = UIStackView(arrangedSubviews: [headerRow, synopsisLabel, synopsisToggleHintLabel, lowerActionsRow])
+        let headerOuterStack = UIStackView(arrangedSubviews: [headerRow, synopsisLabel, synopsisToggleHintLabel])
         headerOuterStack.translatesAutoresizingMaskIntoConstraints = false
         headerOuterStack.axis = .vertical
         headerOuterStack.alignment = .fill
         headerOuterStack.spacing = 4
         headerOuterStack.setCustomSpacing(8, after: headerRow)
         headerOuterStack.setCustomSpacing(2, after: synopsisLabel)
-        headerOuterStack.setCustomSpacing(8, after: synopsisToggleHintLabel)
         compactHeaderSection.addSubview(headerOuterStack)
 
         let headerLeading = headerOuterStack.leadingAnchor.constraint(
@@ -2709,13 +2783,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         wrapper.accessibilityIdentifier = "marco.stage2.section.route"
         routeCardWrapper = wrapper
         mainStack.addArrangedSubview(wrapper)
-        mainStack.setCustomSpacing(10, after: wrapper)
-
-        sourceResourceTitleBar.accessibilityIdentifier = "marco.stage2.source_resource_title_bar"
-        sourceResourceTitleBar.applyOverCinemaBackdrop(false)
-        let titleBarWrapper = wrapWithMargins(sourceResourceTitleBar)
-        sourceResourceTitleBarWrapper = titleBarWrapper
-        mainStack.addArrangedSubview(titleBarWrapper)
     }
 
     private func setupDirectEpisodesSection() {
@@ -2726,11 +2793,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         episodesHeaderLabel.font = MarcoTypography.sectionHeader
         episodesHeaderLabel.textColor = MarcoColors.primaryText
         episodesHeaderLabel.text = "选集"
+        episodesHeaderLabel.setContentHuggingPriority(.required, for: .horizontal)
+        episodesHeaderLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         episodesCountLabel.font = MarcoTypography.caption
         episodesCountLabel.textColor = MarcoColors.tertiaryText
+        episodesCountLabel.lineBreakMode = .byTruncatingTail
+        episodesCountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        sortOrderButton.accessibilityIdentifier = "marco.stage2.sort_order_button"
         sortOrderButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        sortOrderButton.titleLabel?.lineBreakMode = .byClipping
         sortOrderButton.setTitleColor(MarcoColors.primaryText, for: .normal)
         sortOrderButton.setImage(
             MarcoSymbols.image("arrow.up.arrow.down", pointSize: 10.5, weight: .semibold)?
@@ -2744,14 +2817,42 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sortOrderButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 12)
         sortOrderButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
         sortOrderButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: -2)
+        sortOrderButton.setContentHuggingPriority(.required, for: .horizontal)
+        sortOrderButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sortOrderButton.addInteraction(UIPointerInteraction())
         sortOrderButton.addTarget(self, action: #selector(handleToggleEpisodeSort), for: .touchUpInside)
 
+        downloadButton.accessibilityIdentifier = "marco.stage2.download_button"
+        downloadButton.accessibilityLabel = "下载"
+        downloadButton.setTitle("下载", for: .normal)
+        downloadButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        downloadButton.titleLabel?.lineBreakMode = .byClipping
+        downloadButton.setTitleColor(MarcoColors.primaryText, for: .normal)
+        downloadButton.setImage(
+            MarcoSymbols.image("arrow.down.circle", pointSize: 11.0, weight: .semibold)?
+                .withRenderingMode(.alwaysTemplate),
+            for: .normal
+        )
+        downloadButton.tintColor = MarcoColors.secondaryText
+        downloadButton.backgroundColor = MarcoColors.subtleFill
+        downloadButton.applyHairlineBorder()
+        downloadButton.applyContinuousCorners(14, clipsToBounds: true)
+        downloadButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 12)
+        downloadButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
+        downloadButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: -2)
+        downloadButton.setContentHuggingPriority(.required, for: .horizontal)
+        downloadButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        downloadButton.addInteraction(UIPointerInteraction())
+        downloadButton.addTarget(self, action: #selector(handleOpenDownloadPicker), for: .touchUpInside)
+
+        scrapeTriggerButton.accessibilityIdentifier = "marco.stage2.scrape_button"
         scrapeTriggerButton.setTitle("手动刮削", for: .normal)
         scrapeTriggerButton.setImage(
             MarcoSymbols.image("sparkles", pointSize: 11, weight: .semibold)?.withRenderingMode(.alwaysTemplate),
             for: .normal
         )
         scrapeTriggerButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        scrapeTriggerButton.titleLabel?.lineBreakMode = .byClipping
         scrapeTriggerButton.tintColor = MarcoColors.accentTint
         scrapeTriggerButton.setTitleColor(MarcoColors.accentTint, for: .normal)
         scrapeTriggerButton.backgroundColor = MarcoColors.accentTint.withAlphaComponent(0.14)
@@ -2760,6 +2861,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
         scrapeTriggerButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 12)
         scrapeTriggerButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
         scrapeTriggerButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: -2)
+        scrapeTriggerButton.setContentHuggingPriority(.required, for: .horizontal)
+        scrapeTriggerButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        scrapeTriggerButton.addInteraction(UIPointerInteraction())
         scrapeTriggerButton.addTarget(self, action: #selector(handleOpenScrapeSheet), for: .touchUpInside)
 
         let titleGroup = UIStackView(arrangedSubviews: [episodesHeaderLabel, episodesCountLabel])
@@ -2771,9 +2875,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
         controlsSpacer.translatesAutoresizingMaskIntoConstraints = false
         controlsSpacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
 
-        let controlsRow = UIStackView(arrangedSubviews: [titleGroup, controlsSpacer, scrapeTriggerButton, sortOrderButton])
+        let controlsRow = UIStackView(arrangedSubviews: [
+            titleGroup,
+            controlsSpacer,
+            scrapeTriggerButton,
+            sortOrderButton,
+            downloadButton,
+        ])
         controlsRow.axis = .horizontal
-        controlsRow.spacing = 8
+        controlsRow.spacing = 6
         controlsRow.alignment = .center
 
         // Multi-season pills bar
@@ -2928,6 +3038,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
         sharedPlaybackSession.attachStage(to: miniPlayerVideoHostView)
         sharedPlaybackSession.avEngine.delegate = self
         sharedPlaybackSession.mpvMetalView.delegate = self
+        miniSubtitleLabel.text = nil
+        updateMiniExternalSubtitle(at: sharedPlaybackSession.currentPositionMs)
         isMiniPlaying = sharedPlaybackSession.isPlaying
         isMiniMuted = sharedPlaybackSession.isMuted
 
@@ -2996,6 +3108,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     @objc private func handleTabletopSliderTouchDown() {
+        sharedPlaybackSession.viewing.interrupt()
         isScrubbingTabletopSlider = true
     }
 
@@ -3010,6 +3123,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let durMs = max(0, sharedPlaybackSession.currentDurationMs)
         guard durMs > 0 else { return }
         let targetMs = Int64(Double(tabletopProgressSlider.value) * Double(durMs))
+        if sharedPlaybackSession.isStreamLoaded {
+            sharedPlaybackSession.seriesAssistant.observe(position: sharedPlaybackSession.currentPositionMs,
+                                                          duration: durMs, seek: targetMs)
+        }
         sharedPlaybackSession.currentPositionMs = targetMs
         tabletopCurrentTimeLabel.text = formatTimecode(targetMs)
         switch sharedPlaybackSession.activeEngineMode {
@@ -3038,7 +3155,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard orderedEpisodeIndices.indices.contains(nextPos) else { return }
         let nextOrig = orderedEpisodeIndices[nextPos]
         MarcoHaptics.selection()
-        attemptedLineIndicesForCurrentEpisode.removeAll()
+        learnMiniAdvance(to: nextOrig)
         focusEpisodeIndex(nextOrig)
         renderEpisodesSection()
         renderCompactHeader()
@@ -3101,6 +3218,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
         isShowingPlaybackErrorOverlay = true
         lastPlaybackErrorMessage = message
         miniPlaybackErrorTitleLabel.text = title
+        miniReportButton.isHidden = activeSite.isEffectivelyPrivate
+            || store.isPrivacySpaceUnlocked || isLiveRoomDetail || store.isSimulatorDemoMode
         miniPlaybackErrorReasonLabel.text = message
         miniPlaybackErrorSwitchLineButton.isHidden = video.lines.count <= 1
         miniPlaybackErrorLoginNetdiskButton.isHidden = !showNetdiskLogin
@@ -3138,18 +3257,19 @@ public final class SplitMiniPlayerViewController: UIViewController,
         hideMiniPlaybackErrorOverlay()
         hideNetdiskAuthOverlay()
         hasPlaybackErroredForCurrentLoad = false
-        attemptedLineIndicesForCurrentEpisode.removeAll()
         sharedPlaybackSession.isStreamLoaded = false
-        sharedPlaybackSession.loadedStreamKey = ""
+        sharedPlaybackSession.loadedStreamKey = nil
         if sharedPlaybackSession.activeEngineMode == .mpv {
             sharedPlaybackSession.mpvMetalView.resetEngineForRecovery()
         }
         PlaybackStreamPrewarmer.shared.invalidateAll()
         let selectedLineIdx = selectedLineIndex
+        let retryID = sharedPlaybackSession.routeMonitor.trial.id
         let carryPosMs = max(0, sharedPlaybackSession.currentPositionMs)
         Task { @MainActor [weak self] in
             await AppStateStore.shared.ensurePlaybackProxiesHealthyForReload(rotatePools: true)
             guard let self = self, !self.isSessionHandedOffToFullscreen else { return }
+            guard self.selectedLineIndex == selectedLineIdx, self.sharedPlaybackSession.routeMonitor.trial.id == retryID else { return }
             if let line = self.currentActiveLine, !line.episodes.isEmpty {
                 let epIdx = self.targetPlaybackEpisodeIndex()
                 if line.episodes.indices.contains(epIdx) {
@@ -3205,128 +3325,43 @@ public final class SplitMiniPlayerViewController: UIViewController,
         present(sheet, animated: true)
     }
 
-    private func normalizedEpisodeToken(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: "_", with: "")
-            .replacingOccurrences(of: "-", with: "")
-    }
-
-    private func extractEpisodeNumber(from rawName: String) -> Int? {
-        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let patterns = [
-            #"(?i)(?:ep|e|第)\s*0*(\d{1,4})\s*(?:集|话|期|回)?"#,
-            #"^0*(\d{1,4})$"#,
-        ]
-        let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern),
-               let match = regex.firstMatch(in: trimmed, range: nsRange),
-               match.numberOfRanges >= 2,
-               let numRange = Range(match.range(at: 1), in: trimmed),
-               let value = Int(trimmed[numRange]),
-               value > 0
-            {
-                return value
-            }
-        }
-        return nil
-    }
-
-    private func matchingEpisodeIndex(
-        in targetLine: CmsLine,
-        forSourceEpisodeIndex sourceIndex: Int,
-        fromSourceLine sourceLine: CmsLine?
-    ) -> Int? {
-        guard !targetLine.episodes.isEmpty else { return nil }
-        if let sourceLine = sourceLine, sourceLine.episodes.indices.contains(sourceIndex) {
-            let srcEp = sourceLine.episodes[sourceIndex]
-            let srcNumber = scrapedLineResult.infoForOriginalIndex(sourceIndex)?.resolvedEpisodeNumber
-                ?? extractEpisodeNumber(from: srcEp.name)
-            let srcToken = normalizedEpisodeToken(srcEp.name)
-
-            if let srcNum = srcNumber {
-                if let matchedByNum = targetLine.episodes.firstIndex(where: { extractEpisodeNumber(from: $0.name) == srcNum }) {
-                    return matchedByNum
-                }
-            }
-            if !srcToken.isEmpty {
-                if let matchedByName = targetLine.episodes.firstIndex(where: { normalizedEpisodeToken($0.name) == srcToken }) {
-                    return matchedByName
-                }
-            }
-        }
-        if targetLine.episodes.indices.contains(sourceIndex) {
-            return sourceIndex
-        }
-        let isSingleEpisodeMovie = targetLine.episodes.count == 1
-            && ((sourceLine?.episodes.count ?? 1) <= 1 || sourceIndex == 0)
-        if isSingleEpisodeMovie {
-            return 0
-        }
-        return nil
-    }
-
     private func findNextPlayableFailoverLineIndex(
-        excluding: Set<Int>,
-        excludingDriveKey: String? = nil,
-        forEpisodeIndex: Int
-    ) -> Int? {
-        guard !video.lines.isEmpty else { return nil }
-        let blockedDrive = excludingDriveKey?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased() ?? ""
-        let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
-        let sourceLine = currentActiveLine
-        var candidates: [(index: Int, tier: Int)] = []
-        for (idx, line) in video.lines.enumerated() {
-            guard !excluding.contains(idx), !line.episodes.isEmpty else { continue }
-            if !blockedDrive.isEmpty {
-                let candDrive = (line.netdiskDriveKey
-                    ?? line.episodes.first.flatMap { NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: line.name) })?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased() ?? ""
-                if candDrive == blockedDrive {
-                    continue
-                }
-            }
-            let tier = CmsClient.netdiskLinePlayabilityTier(line, loggedInDrives: loggedIn)
-            guard tier < 3 else { continue }
-            guard matchingEpisodeIndex(
-                in: line,
-                forSourceEpisodeIndex: forEpisodeIndex,
-                fromSourceLine: sourceLine
-            ) != nil else {
-                continue
-            }
-            candidates.append((index: idx, tier: tier))
+        excludingDriveKey: String? = nil, forEpisodeIndex episode: Int, positionMs: Int64,
+        exhausted: @escaping @MainActor () -> Void
+    ) {
+        guard !isLiveRoomDetail, !sharedPlaybackSession.isAnyPipActiveOrStarting,
+              PlaybackLineSelectionResolver.shouldAutoFailoverOnPlaybackError(
+                  userExplicitlySelectedLine: hasUserExplicitlySelectedLine
+              ) else {
+            exhausted()
+            return
         }
-        candidates.sort { lhs, rhs in
-            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
-            return lhs.index < rhs.index
+        let source = activeSourceId
+        let originalLine = selectedLineIndex
+        let lines = video.lines
+        sharedPlaybackSession.routeMonitor.match(
+            site: activeSite, depot: selectedDepotOptionId, lines: lines,
+            from: originalLine, episode: episode, title: effectiveDisplayTitle,
+            loggedIn: Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() }),
+            blockedDrive: excludingDriveKey
+        ) { [weak self] target in
+            guard let self, !self.isSessionHandedOffToFullscreen,
+                  self.activeSourceId == source, self.selectedLineIndex == originalLine,
+                  self.sharedPlaybackSession.currentEpisodeIndex == episode else { return }
+            guard let target, !self.hasUserExplicitlySelectedLine, self.video.lines == lines,
+                  !self.sharedPlaybackSession.isAnyPipActiveOrStarting else {
+                exhausted()
+                return
+            }
+            self.performSeamlessLineFailover(to: target, carryPositionMs: positionMs)
         }
-        return candidates.first?.index
     }
 
     private func performSeamlessLineFailover(
-        to nextLineIndex: Int,
-        fromLine: CmsLine?,
-        fromEpisodeIndex: Int,
-        carryPositionMs: Int64
+        to target: (line: Int, episode: Int), carryPositionMs: Int64
     ) {
-        guard video.lines.indices.contains(nextLineIndex) else { return }
+        let (nextLineIndex, targetEpIdx) = target
         let nextLine = video.lines[nextLineIndex]
-        guard !nextLine.episodes.isEmpty else { return }
-        let targetEpIdx = matchingEpisodeIndex(
-            in: nextLine,
-            forSourceEpisodeIndex: fromEpisodeIndex,
-            fromSourceLine: fromLine
-        ) ?? min(max(0, fromEpisodeIndex), nextLine.episodes.count - 1)
-        guard nextLine.episodes.indices.contains(targetEpIdx) else { return }
-
-        attemptedLineIndicesForCurrentEpisode.insert(nextLineIndex)
         selectedLineIndex = nextLineIndex
         selectedPage = 0
         focusedVisibleIndex = 0
@@ -3348,7 +3383,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
             lineIndex: nextLineIndex,
             episode: nextLine.episodes[targetEpIdx],
             episodeIndex: targetEpIdx,
-            startPositionMs: max(0, carryPositionMs)
+            startPositionMs: max(0, carryPositionMs),
+            bypassPrewarmer: true, preservingAttempts: true
         )
     }
 
@@ -3358,7 +3394,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         session.mpvMetalView.stop()
         hasPlaybackErroredForCurrentLoad = true
         session.isStreamLoaded = false
-        session.loadedStreamKey = ""
+        session.loadedStreamKey = nil
         session.isPlaying = false
         session.isBuffering = false
         isMiniPlaying = false
@@ -3410,13 +3446,34 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 pendingNetdiskAuthWasExpired = false
                 pendingNetdiskAuthInitialCredential = store.storage.netdiskCredential(for: dk)
             }
+            let activeProxyUpstreamFailure: String? = {
+                if let sid = session.activeHeaderProxySessionId,
+                   let reason = session.headerProxy.lastUpstreamFailureReason(forSessionId: sid),
+                   !reason.isEmpty
+                {
+                    return reason
+                }
+                if let cached = lastProxyUpstreamFailureForCurrentLoad, !cached.isEmpty {
+                    return cached
+                }
+                return nil
+            }()
+            let effectiveDiagnosticInput: String = {
+                let lower = trimmedReason.lowercased()
+                if (trimmedReason.isEmpty || lower == "loading failed" || lower.contains("loading failed")),
+                   let upstreamReason = activeProxyUpstreamFailure
+                {
+                    return upstreamReason
+                }
+                return trimmedReason
+            }()
             let friendlyReason = MarcoError.friendlyPlaybackDiagnostic(
-                trimmedReason,
+                effectiveDiagnosticInput,
                 site: activeSite,
                 lineName: currentActiveLine?.name ?? ""
             )
             let displayMsg: String
-            if trimmedReason.isEmpty {
+            if effectiveDiagnosticInput.isEmpty {
                 displayMsg = "所有解码器与可用线路均播放失败，请重试或切换线路"
             } else if friendlyReason.count > 72 {
                 displayMsg = String(friendlyReason.prefix(72)) + "…"
@@ -3435,13 +3492,52 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     private func handleExhaustedMiniPlaybackFailure(positionMs: Int64, failureReason: String) {
         let currentEpIdx = sharedPlaybackSession.currentEpisodeIndex
-        let lowerReason = failureReason.lowercased()
+        let effectiveReason: String = {
+            if let proxyErr = lastProxyUpstreamFailureForCurrentLoad?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !proxyErr.isEmpty
+            {
+                return proxyErr
+            }
+            if let mpvErr = primaryMpvFailureReasonForCurrentLoad?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !mpvErr.isEmpty,
+               (failureReason.contains("-1008") || failureReason.contains("-16848") || failureReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            {
+                return mpvErr
+            }
+            return failureReason
+        }()
+        let lowerReason = effectiveReason.lowercased()
         let isUnknownFormat = hasSeenUnknownFormatForCurrentLoad
             || lowerReason.contains("unrecognized file format")
             || lowerReason.contains("unknown format")
         let isNetdiskContext = sharedPlaybackSession.activeRangeProxyResourceId != nil
             || currentActiveLine?.isNetdiskLine == true
             || (focusedEpisode().flatMap { NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: currentActiveLine?.name ?? "") } != nil)
+        if !hasRetriedNativeNetdiskFallbackForCurrentLoad,
+           let line = currentActiveLine,
+           line.episodes.indices.contains(currentEpIdx)
+        {
+            let ep = line.episodes[currentEpIdx]
+            let resolvedHost = (sharedPlaybackSession.currentResolvedURL?.host ?? "").lowercased()
+            let wasLocalCatpawStream = resolvedHost == "127.0.0.1" || resolvedHost == "localhost" || resolvedHost == "::1"
+            if wasLocalCatpawStream,
+               !CmsClient.isMarcoNativeNetdiskUri(ep.url),
+               let nativeNetdiskUri = CmsClient.decodeCatPawBase64NetdiskShareUrl(ep.url)
+            {
+                var nativeEpisode = ep
+                nativeEpisode.url = nativeNetdiskUri
+                startMiniPlaybackForEpisode(
+                    line: line,
+                    lineIndex: selectedLineIndex,
+                    episode: nativeEpisode,
+                    episodeIndex: currentEpIdx,
+                    startPositionMs: max(sharedPlaybackSession.currentPositionMs, positionMs),
+                    bypassPrewarmer: true,
+                    isNativeNetdiskFallbackRetry: true
+                )
+                return
+            }
+        }
         if isUnknownFormat,
            isNetdiskContext,
            !hasRetriedNetdiskTranscodeForCurrentLoad,
@@ -3461,30 +3557,19 @@ public final class SplitMiniPlayerViewController: UIViewController,
             )
             return
         }
-        let inferredAuthDrive: String? = MarcoError.inferNetdiskAuthIssue(from: failureReason).map { issue in
+        let inferredAuthDrive: String? = MarcoError.inferNetdiskAuthIssue(from: effectiveReason).map { issue in
             if !issue.driveKey.isEmpty { return issue.driveKey }
             return currentActiveLine?.netdiskDriveKey
                 ?? focusedEpisode().flatMap { NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: currentActiveLine?.name ?? "") }
                 ?? ""
         }
-        if PlaybackLineSelectionResolver.shouldAutoFailoverOnPlaybackError(
-            userExplicitlySelectedLine: hasUserExplicitlySelectedLine
-        ),
-           let nextLineIdx = findNextPlayableFailoverLineIndex(
-               excluding: attemptedLineIndicesForCurrentEpisode,
-               excludingDriveKey: inferredAuthDrive,
-               forEpisodeIndex: currentEpIdx
-           )
-        {
-            performSeamlessLineFailover(
-                to: nextLineIdx,
-                fromLine: currentActiveLine,
-                fromEpisodeIndex: currentEpIdx,
-                carryPositionMs: max(sharedPlaybackSession.currentPositionMs, positionMs)
-            )
-            return
+        sharedPlaybackSession.routeMonitor.fail(resolving: false, authentication: inferredAuthDrive != nil)
+        findNextPlayableFailoverLineIndex(
+            excludingDriveKey: inferredAuthDrive, forEpisodeIndex: currentEpIdx,
+            positionMs: max(sharedPlaybackSession.currentPositionMs, positionMs)
+        ) { [weak self] in
+            self?.presentTerminalMiniPlaybackError(failureReason: effectiveReason)
         }
-        presentTerminalMiniPlaybackError(failureReason: failureReason)
     }
 
     @objc private func handleMiniNetdiskAuthTapped() {
@@ -3653,10 +3738,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
         hideNetdiskAuthOverlay()
         hideMiniPlaybackErrorOverlay()
         hasPlaybackErroredForCurrentLoad = false
-        attemptedLineIndicesForCurrentEpisode.removeAll()
         updateNoticeBanner()
         refreshRouteControlCard()
-        sharedPlaybackSession.loadedStreamKey = ""
+        sharedPlaybackSession.loadedStreamKey = nil
         sharedPlaybackSession.isStreamLoaded = false
         autoStartMiniPlayerIfReady(forceEpisodeIndex: targetEpIdx, startPositionMs: 0)
     }
@@ -3676,7 +3760,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
         } else {
             resTag = tierLabel
         }
-        miniStatusText = isMiniPlaying ? "小窗播放中 · \(resTag)" : "小窗已暂停 · \(resTag)"
+        if sharedPlaybackSession.isBuffering {
+            miniStatusText = "正在缓冲 · \(resTag)"
+        } else {
+            miniStatusText = isMiniPlaying ? "小窗播放中 · \(resTag)" : "小窗已暂停 · \(resTag)"
+        }
         miniStatusLabel.text = miniStatusText
     }
 
@@ -3768,7 +3856,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         // Already playing/loaded this exact episode inside sharedPlaybackSession -> zero reload!
         if !isPlaceholderShareEpisode(ep),
            sharedPlaybackSession.matchesLoadedStream(
-               siteKey: activeSite.key,
+               site: activeSite,
                lineIndex: selectedLineIndex,
                episodeIndex: targetEpIdx,
                episodeUrl: ep.url
@@ -3809,25 +3897,62 @@ public final class SplitMiniPlayerViewController: UIViewController,
         episodeIndex: Int,
         startPositionMs: Int64,
         bypassPrewarmer: Bool = false,
-        qualityPreferenceOverride: String? = nil
+        qualityPreferenceOverride: String? = nil,
+        isNativeNetdiskFallbackRetry: Bool = false,
+        preservingAttempts: Bool = false,
+        continuing: Bool = false
     ) {
         miniResolveTask?.cancel()
         isEscalatingSilently = false
         hasTriedAvPlayerForCurrentLoad = false
         hasTriedMpvForCurrentLoad = false
-        hasRetriedNetdiskTranscodeForCurrentLoad = (qualityPreferenceOverride?.lowercased() == "transcode")
+        let transcoding = qualityPreferenceOverride?.lowercased() == "transcode"
+        let retryingRoute = isNativeNetdiskFallbackRetry || transcoding
+        if retryingRoute {
+            sharedPlaybackSession.routeMonitor.recover()
+        } else {
+            sharedPlaybackSession.routeMonitor.recovery.manual = hasUserExplicitlySelectedLine
+            sharedPlaybackSession.routeMonitor.begin(
+                site: activeSite, depot: selectedDepotOptionId, line: line, index: lineIndex,
+                enabled: !isLiveRoomDetail && !store.isSimulatorDemoMode && !store.isPrivacySpaceUnlocked,
+                preservingAttempts: preservingAttempts
+            )
+        }
+        let trialID = sharedPlaybackSession.routeMonitor.trial.id
+        hasRetriedNetdiskTranscodeForCurrentLoad = transcoding || (isNativeNetdiskFallbackRetry && hasRetriedNetdiskTranscodeForCurrentLoad)
+        hasRetriedNativeNetdiskFallbackForCurrentLoad = isNativeNetdiskFallbackRetry || (transcoding && hasRetriedNativeNetdiskFallbackForCurrentLoad)
         hasSeenUnknownFormatForCurrentLoad = false
+        lastProxyUpstreamFailureForCurrentLoad = nil
+        primaryMpvFailureReasonForCurrentLoad = nil
         hasPlaybackErroredForCurrentLoad = false
-        attemptedLineIndicesForCurrentEpisode.insert(lineIndex)
         hideNetdiskAuthOverlay()
         hideMiniPlaybackErrorOverlay()
+        miniSubtitleTask?.cancel()
+        lastMiniHistoryWrite = CACurrentMediaTime()
+        sharedPlaybackSession.beginEpisode(continuing: continuing)
+        if continuing {
+            if sharedPlaybackSession.activeEngineMode == .avplayer {
+                sharedPlaybackSession.avEngine.pause()
+            } else {
+                sharedPlaybackSession.mpvMetalView.pause()
+            }
+        } else {
+            sharedPlaybackSession.avEngine.stop()
+            sharedPlaybackSession.mpvMetalView.stop()
+        }
+        sharedPlaybackSession.currentLineIndex = lineIndex
+        sharedPlaybackSession.currentEpisodeIndex = episodeIndex
+        sharedPlaybackSession.currentPositionMs = max(0, startPositionMs)
+        sharedPlaybackSession.audioTracks = []
+        sharedPlaybackSession.subtitleTracks = []
+        sharedPlaybackSession.activeTrackSpec = MediaTrackSpec()
         sharedPlaybackSession.isStreamLoaded = false
-        sharedPlaybackSession.loadedStreamKey = ""
+        sharedPlaybackSession.loadedStreamKey = nil
         sharedPlaybackSession.isPlaying = false
         sharedPlaybackSession.isBuffering = true
         isMiniPlaying = false
-        miniStagePosterView.alpha = 1.0
-        miniLoadingSpinner.startAnimating()
+        if !continuing { miniStagePosterView.alpha = 1.0 }
+        showMiniBufferingIfNeeded()
 
         let isPlaceholderEp = isPlaceholderShareEpisode(episode)
         isWaitingForPlaceholderExpansion = isPlaceholderEp
@@ -3848,11 +3973,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let previousRangeRid = sharedPlaybackSession.activeRangeProxyResourceId
         let previousOfflineLease = sharedPlaybackSession.activeOfflineHlsLease
         let streamKey = MarcoSharedPlaybackSession.makeStreamKey(
-            siteKey: targetSite.key,
+            site: targetSite,
             lineIndex: lineIndex,
             episodeIndex: episodeIndex,
             episodeUrl: episode.url
         )
+        sharedPlaybackSession.seriesAssistant.configure(
+            site: targetSite, video: targetVideo, line: line, index: episodeIndex,
+            excluded: liveMode || isPlaceholderEp || store.isPrivacySpaceUnlocked || store.isSimulatorDemoMode
+        )
+        sharedPlaybackSession.prepareSubtitles(for: streamKey, matchedEpisode: preservingAttempts && !isPlaceholderEp)
+        miniSubtitleLabel.text = nil
 
         miniResolveTask = Task { [weak self] in
             guard let self = self else { return }
@@ -3885,6 +4016,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     await MainActor.run { [weak self] in
                         guard let self = self,
                               !self.isSessionHandedOffToFullscreen,
+                              !Task.isCancelled, self.sharedPlaybackSession.routeMonitor.trial.id == trialID,
                               self.video.lines.indices.contains(lineIndex)
                         else { return }
                         self.isWaitingForPlaceholderExpansion = false
@@ -3918,7 +4050,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                             lineIndex: lineIndex,
                             episode: expandedEpisodes[nextEpIdx],
                             episodeIndex: nextEpIdx,
-                            startPositionMs: resumeMs
+                            startPositionMs: resumeMs, preservingAttempts: true
                         )
                     }
                     return
@@ -3930,9 +4062,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     prewarmed = nil
                 } else {
                     prewarmed = await PlaybackStreamPrewarmer.shared.takeOrAwaitPrewarmed(
-                        siteKey: targetSite.key,
-                        lineId: line.id,
-                        episodeUrl: episode.url,
+                        site: targetSite, line: line, episode: episode, parses: self.store.config.parses,
                         timeoutSeconds: 3.0,
                         headerProxy: prewarmHeaderProxy,
                         rangeProxy: prewarmRangeProxy
@@ -3941,6 +4071,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 if let prewarmed = prewarmed {
                     resolved = prewarmed
                 } else {
+                    try Task.checkCancellation()
                     let parses = self.store.config.parses
                     resolved = try await cmsClient.resolvePlayableStream(
                         site: targetSite,
@@ -3967,10 +4098,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 let originalUrlStr = resolved.originalUrl.isEmpty ? resolved.playableUrl.absoluteString : resolved.originalUrl
                 let resolvedHeaders = resolved.headers
                 let isNetdiskSource = resolved.rangeProxyResourceId != nil
-                    || NetdiskShareResolver.detectDriveKey(for: episode.url, lineName: line.name) != nil
-                    || NetdiskShareResolver.detectDriveKey(for: originalUrlStr, lineName: line.name) != nil
+                    || NetdiskShareResolver.shouldInterceptForNativeNetdisk(rawUrl: episode.url, lineName: line.name)
+                    || NetdiskShareResolver.shouldInterceptForNativeNetdisk(rawUrl: originalUrlStr, lineName: line.name)
 
-                // Skip bare HEAD probe on ALL netdisk, proxied, range-proxy, local file, or loopback streams (avoids 403/timeout stall)
+                let prefs = storage.preferences()
+                let effectiveHintPreProbe = resolved.containerHint.isEmpty ? episode.containerHint : resolved.containerHint
+                let prefersMpvPreProbe = (prefs.preferredDecoderTier?.engineMode == .mpv) || (prefs.iosEngineMode == .mpv)
+                // Skip bare HEAD probe on ALL netdisk, proxied, range-proxy, local file, loopback, or explicit known containers
                 let probeUrlCandidate = URL(string: originalUrlStr)
                 let probeHost = probeUrlCandidate?.host?.lowercased() ?? ""
                 let isLoopback = probeHost == "127.0.0.1" || probeHost == "localhost" || probeHost == "::1"
@@ -3980,6 +4114,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
                    resolved.rangeProxyResourceId == nil,
                    !finalPlayableUrl.isFileURL,
                    !isLoopback,
+                   CinemaPlayerViewController.shouldRunPreFlightFirstPacketProbe(
+                       originalUrlString: originalUrlStr,
+                       containerHint: effectiveHintPreProbe,
+                       prefersMpvEngine: prefersMpvPreProbe
+                   ),
                    let probeUrl = probeUrlCandidate,
                    let scheme = probeUrl.scheme?.lowercased(),
                    (scheme == "http" || scheme == "https")
@@ -3995,7 +4134,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 }
                 try Task.checkCancellation()
 
-                let prefs = storage.preferences()
                 let hardware = DeviceHardwareProfile.current(
                     maxPotentialEdrHeadroom: MarcoAvPlayerEngine.potentialEdrHeadroom()
                 )
@@ -4017,7 +4155,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     subtitleUrls: mergedSubUrls,
                     isLive: liveMode,
                     allowInvalidCert: mergedAllowInvalidCert,
-                    containerHint: resolved.containerHint.isEmpty ? episode.containerHint : resolved.containerHint,
+                    containerHint: effectiveHintPreProbe,
                     audioCodecHint: resolved.audioCodecHint.isEmpty ? episode.audioCodecHint : resolved.audioCodecHint
                 )
                 let decision = StreamQualityAutoRouter.route(
@@ -4059,24 +4197,34 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         headerProxySid = wrapped.sessionId
                         newlyOwnedHeaderSid = wrapped.sessionId
                         finalPlayableUrl = wrapped.proxyUrl
+                        let sidToPrewarm = wrapped.sessionId
+                        Task.detached(priority: .userInitiated) {
+                            await headerProxy.prewarmSession(sidToPrewarm)
+                        }
                     }
                 } else if (decision.effectiveExecutionTier == .mpvMetalHardware || decision.effectiveExecutionTier == .mpvMultiCoreSoftware),
                           resolved.rangeProxyResourceId == nil,
                           newlyOwnedOfflineLease == nil,
                           !(isNetdiskSource && headerProxySid != nil),
-                          !(headerProxySid != nil && CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
+                          (CmsClient.canUnwrapDirectFileForMpv(
+                              originalUrlString: originalUrlStr,
+                              containerHint: streamProfile.containerHint,
+                              isNetdisk: isNetdiskSource,
+                              isOffline: false,
+                              hasUnknownFormat: false
+                          ) || !(headerProxySid != nil && CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
                               originalUrlString: originalUrlStr,
                               containerHint: streamProfile.containerHint,
                               allowInvalidCert: mergedAllowInvalidCert,
                               headers: resolvedHeaders
-                          )),
+                          ))),
                           !originalUrlStr.isEmpty,
                           let directOrigUrl = URL(string: originalUrlStr),
                           let directScheme = directOrigUrl.scheme?.lowercased(),
                           (directScheme == "http" || directScheme == "https")
                 {
-                    // Direct libmpv start ONLY for explicit direct byte-range containers (.mp4/.mkv/.mov/etc.)
-                    // that do not require LocalHeaderProxyServer HLS disguised-segment washing or cert bypass.
+                    // Direct libmpv start for explicit direct byte-range containers (.mp4/.mkv/.mov/etc.)
+                    // that libmpv streams natively via http-header-fields + tls-verify=no + stream-lavf-o reconnect.
                     if let sid = headerProxySid {
                         if sid != previousHeaderSid {
                             headerProxy.revokeSession(sid)
@@ -4085,6 +4233,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
                         newlyOwnedHeaderSid = nil
                     }
                     finalPlayableUrl = directOrigUrl
+                } else if let sid = headerProxySid, !sid.isEmpty {
+                    Task.detached(priority: .userInitiated) {
+                        await headerProxy.prewarmSession(sid)
+                    }
                 }
                 try Task.checkCancellation()
 
@@ -4097,7 +4249,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 }
 
                 let adopted: Bool = await MainActor.run { [weak self] in
-                    guard let self = self, !self.isSessionHandedOffToFullscreen else { return false }
+                    guard let self = self, !self.isSessionHandedOffToFullscreen, !Task.isCancelled,
+                          self.sharedPlaybackSession.routeMonitor.trial.id == trialID else { return false }
                     let session = self.sharedPlaybackSession
                     let activePrevHeaderSid = session.activeHeaderProxySessionId ?? previousHeaderSid
                     let activePrevRangeRid = session.activeRangeProxyResourceId ?? previousRangeRid
@@ -4211,7 +4364,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     }
                 }
                 await MainActor.run { [weak self] in
-                    guard let self = self, !self.isSessionHandedOffToFullscreen else { return }
+                    guard let self = self, !self.isSessionHandedOffToFullscreen, !Task.isCancelled,
+                          self.sharedPlaybackSession.routeMonitor.trial.id == trialID else { return }
                     self.isWaitingForPlaceholderExpansion = false
                     self.sharedPlaybackSession.isBuffering = false
                     self.miniLoadingSpinner.stopAnimating()
@@ -4224,60 +4378,48 @@ public final class SplitMiniPlayerViewController: UIViewController,
                             ?? ""
                     }
 
-                    if PlaybackLineSelectionResolver.shouldAutoFailoverOnPlaybackError(
-                        userExplicitlySelectedLine: self.hasUserExplicitlySelectedLine
-                    ),
-                       let nextLineIdx = self.findNextPlayableFailoverLineIndex(
-                           excluding: self.attemptedLineIndicesForCurrentEpisode,
-                           excludingDriveKey: failedAuthDriveKey,
-                           forEpisodeIndex: episodeIndex
-                       )
-                    {
-                        self.performSeamlessLineFailover(
-                            to: nextLineIdx,
-                            fromLine: line,
-                            fromEpisodeIndex: episodeIndex,
-                            carryPositionMs: startPositionMs
-                        )
-                        return
-                    }
+                    self.sharedPlaybackSession.routeMonitor.fail(resolving: true, authentication: authIssue != nil)
+                    self.findNextPlayableFailoverLineIndex(
+                        excludingDriveKey: failedAuthDriveKey, forEpisodeIndex: episodeIndex, positionMs: startPositionMs
+                    ) { [weak self] in
+                        guard let self else { return }
+                        self.hasPlaybackErroredForCurrentLoad = true
+                        self.sharedPlaybackSession.isStreamLoaded = false
+                        self.sharedPlaybackSession.loadedStreamKey = nil
+                        self.sharedPlaybackSession.isPlaying = false
+                        self.isMiniPlaying = false
 
-                    self.hasPlaybackErroredForCurrentLoad = true
-                    self.sharedPlaybackSession.isStreamLoaded = false
-                    self.sharedPlaybackSession.loadedStreamKey = ""
-                    self.sharedPlaybackSession.isPlaying = false
-                    self.isMiniPlaying = false
-
-                    if let authIssue = authIssue {
-                        let resolvedDriveKey: String = {
-                            if !authIssue.driveKey.isEmpty { return authIssue.driveKey }
-                            return NetdiskShareResolver.detectDriveKey(for: episode.url, lineName: line.name)
-                                ?? line.netdiskDriveKey
-                                ?? ""
-                        }()
-                        self.pendingNetdiskAuthDriveKey = resolvedDriveKey.isEmpty ? nil : resolvedDriveKey
-                        self.pendingNetdiskAuthEpisodeIndex = episodeIndex
-                        self.pendingNetdiskAuthWasExpired = authIssue.isExpired
-                        self.pendingNetdiskAuthInitialCredential = resolvedDriveKey.isEmpty
-                            ? ""
-                            : self.store.storage.netdiskCredential(for: resolvedDriveKey)
-                        UIView.animate(withDuration: 0.22) {
-                            self.miniStagePosterView.alpha = 0.45
+                        if let authIssue = authIssue {
+                            let resolvedDriveKey: String = {
+                                if !authIssue.driveKey.isEmpty { return authIssue.driveKey }
+                                return NetdiskShareResolver.detectDriveKey(for: episode.url, lineName: line.name)
+                                    ?? line.netdiskDriveKey
+                                    ?? ""
+                            }()
+                            self.pendingNetdiskAuthDriveKey = resolvedDriveKey.isEmpty ? nil : resolvedDriveKey
+                            self.pendingNetdiskAuthEpisodeIndex = episodeIndex
+                            self.pendingNetdiskAuthWasExpired = authIssue.isExpired
+                            self.pendingNetdiskAuthInitialCredential = resolvedDriveKey.isEmpty
+                                ? ""
+                                : self.store.storage.netdiskCredential(for: resolvedDriveKey)
+                            UIView.animate(withDuration: 0.22) {
+                                self.miniStagePosterView.alpha = 0.45
+                            }
+                            self.showNetdiskAuthOverlay(
+                                driveKey: resolvedDriveKey,
+                                isExpired: authIssue.isExpired,
+                                message: authIssue.message
+                            )
+                            let driveName = NetdiskDriveInfo.info(for: resolvedDriveKey)?.providerName
+                                ?? NetdiskProvider.fromKey(resolvedDriveKey)?.displayName
+                                ?? "网盘"
+                            self.miniStatusText = authIssue.isExpired ? "\(driveName)授权已过期" : "\(driveName)未登录"
+                            self.refreshMiniPlayerOverlayUI()
+                        } else {
+                            self.presentTerminalMiniPlaybackError(
+                                failureReason: Self.formatPlaybackFailureStatus(for: error)
+                            )
                         }
-                        self.showNetdiskAuthOverlay(
-                            driveKey: resolvedDriveKey,
-                            isExpired: authIssue.isExpired,
-                            message: authIssue.message
-                        )
-                        let driveName = NetdiskDriveInfo.info(for: resolvedDriveKey)?.providerName
-                            ?? NetdiskProvider.fromKey(resolvedDriveKey)?.displayName
-                            ?? "网盘"
-                        self.miniStatusText = authIssue.isExpired ? "\(driveName)授权已过期" : "\(driveName)未登录"
-                        self.refreshMiniPlayerOverlayUI()
-                    } else {
-                        self.presentTerminalMiniPlaybackError(
-                            failureReason: Self.formatPlaybackFailureStatus(for: error)
-                        )
                     }
                 }
             }
@@ -4304,14 +4446,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         session.isPlaying = false
         session.isBuffering = true
         isMiniPlaying = false
-        miniLoadingSpinner.startAnimating()
+        showMiniBufferingIfNeeded()
         session.configureActiveEngineVisibility(tier.engineMode)
         session.attachStage(to: miniPlayerVideoHostView)
         session.avEngine.delegate = self
         session.mpvMetalView.delegate = self
+        miniSubtitleLabel.text = nil
+        if case .embedded = session.subtitleChoice { pendingEmbeddedRestore = true }
+        else { pendingEmbeddedRestore = false }
 
         let prefs = store.storage.preferences()
-        let rate = Float(prefs.playSpeed)
+        let rate = session.currentPlaybackRate
         let aspect = MarcoVideoAspectMode.fromPreference(prefs.defaultAspectMode)
 
         switch tier.engineMode {
@@ -4333,6 +4478,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 autoPlay: true,
                 preferredForwardBufferDuration: plan.avPreferredForwardBufferSeconds
             )
+            if !isLive { loadPreferredMiniSubtitle() }
         case .mpv:
             hasTriedMpvForCurrentLoad = true
             session.avEngine.stop()
@@ -4352,13 +4498,21 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     || lower.hasPrefix("file://")
                     || trimmed.hasPrefix("/")
             }
+            // Only fetch the preferred text track on startup. The full list
+            // remains on currentResolvedPlayback for the subtitle picker.
+            let preferred = extSubs.first(where: { session.seriesAssistant.prefers($0) })
+                ?? extSubs.first(where: { $0.isDefault }) ?? extSubs.first
             session.mpvMetalView.open(
                 url: url,
                 headers: headers,
                 startPositionMs: startPositionMs,
                 isLive: isLive,
                 adaptivePlan: plan,
-                externalSubtitles: extSubs
+                externalSubtitles: shouldMountMiniDefaults ? (preferred.map { [$0] } ?? []) : [],
+                title: title,
+                originalUrl: URL(string: session.currentOriginalStreamURL),
+                videoRemarks: [video.remarks, subtitle, focusedEpisode()?.originalFileName,
+                               currentActiveLine?.name].compactMap { $0 }.joined(separator: " ")
             )
         }
 
@@ -4374,12 +4528,19 @@ public final class SplitMiniPlayerViewController: UIViewController,
     /// Automatically tries AVPlayer once if playback started on libmpv, then fails over to the next
     /// playable line, or surfaces the stage error recovery overlay if all routes are exhausted.
     private func escalateMiniPlayerSilently(positionMs: Int64, failureReason: String = "") {
-        guard !isSessionHandedOffToFullscreen, !isEscalatingSilently else { return }
+        guard !isSessionHandedOffToFullscreen, !isEscalatingSilently,
+              sharedPlaybackSession.loadedStreamKey != nil, !hasPlaybackErroredForCurrentLoad else { return }
         let lowerEscReason = failureReason.lowercased()
         if lowerEscReason.contains("unrecognized file format") || lowerEscReason.contains("unknown format") {
             hasSeenUnknownFormatForCurrentLoad = true
         }
         let session = sharedPlaybackSession
+        if session.activeEngineMode == .mpv {
+            let trimmedReason = failureReason.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedReason.isEmpty && (primaryMpvFailureReasonForCurrentLoad ?? "").isEmpty {
+                primaryMpvFailureReasonForCurrentLoad = trimmedReason
+            }
+        }
         let rawUrlStr = session.currentOriginalStreamURL.isEmpty
             ? (session.currentResolvedURL?.absoluteString ?? "")
             : session.currentOriginalStreamURL
@@ -4402,6 +4563,33 @@ public final class SplitMiniPlayerViewController: UIViewController,
             || session.activeOfflineHlsLease != nil
         let allowWash = !alreadyProxied && (scheme == "http" || scheme == "https") && !baseUrl.isFileURL && !isLoopback
 
+        let activeEpisode: CmsEpisode? = {
+            if let line = currentActiveLine, line.episodes.indices.contains(session.currentEpisodeIndex) {
+                return line.episodes[session.currentEpisodeIndex]
+            }
+            return focusedEpisode()
+        }()
+        let resolvedPlayback = session.currentResolvedPlayback
+        let isExplicitMpvOnlyContainer: Bool = {
+            let mpvOnlyExts: Set<String> = ["mkv", "avi", "flv", "wmv", "iso", "rmvb", "webm"]
+            let hint = (resolvedPlayback?.containerHint.isEmpty == false ? resolvedPlayback?.containerHint : activeEpisode?.containerHint)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased() ?? ""
+            if mpvOnlyExts.contains(hint) || hint.contains("matroska") || hint.contains("x-iso") {
+                return true
+            }
+            let urlExt = baseUrl.pathExtension.lowercased()
+            if mpvOnlyExts.contains(urlExt) {
+                return true
+            }
+            let origNameExt = ((activeEpisode?.originalFileName ?? "") as NSString).pathExtension.lowercased()
+            if mpvOnlyExts.contains(origNameExt) {
+                return true
+            }
+            let epNameExt = ((activeEpisode?.name ?? "") as NSString).pathExtension.lowercased()
+            return mpvOnlyExts.contains(epNameExt)
+        }()
+
         let targetTier: IosDecoderTier
         if let step = escalator.escalateAfterFailure(
             mpvAvailable: MarcoMpvMetalView.isRuntimeAvailable,
@@ -4409,7 +4597,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         ) {
             session.fallbackEscalator = escalator
             targetTier = step.nextTier
-        } else if session.activeEngineMode == .mpv && !hasTriedAvPlayerForCurrentLoad {
+        } else if session.activeEngineMode == .mpv && !hasTriedAvPlayerForCurrentLoad && !isExplicitMpvOnlyContainer {
             let needsWash = allowWash
                 && !session.currentResolvedHeaders.isEmpty
                 && session.activeRangeProxyResourceId == nil
@@ -4423,17 +4611,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
             return
         }
 
+        session.routeMonitor.recover()
         let prefs = store.storage.preferences()
         let hardware = DeviceHardwareProfile.current(
             maxPotentialEdrHeadroom: MarcoAvPlayerEngine.potentialEdrHeadroom()
         )
-        let activeEpisode: CmsEpisode? = {
-            if let line = currentActiveLine, line.episodes.indices.contains(session.currentEpisodeIndex) {
-                return line.episodes[session.currentEpisodeIndex]
-            }
-            return focusedEpisode()
-        }()
-        let resolvedPlayback = session.currentResolvedPlayback
         let epDescriptor: String = {
             guard let ep = activeEpisode else { return "" }
             return ep.originalFileName.isEmpty ? ep.name : "\(ep.name) \(ep.originalFileName)"
@@ -4490,8 +4672,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if targetTier == .avPlayerProxyWash && allowWash && session.activeRangeProxyResourceId == nil && session.activeOfflineHlsLease == nil {
             isEscalatingSilently = true
             let adHosts = store.config.ads
+            let trialID = session.routeMonitor.trial.id
             Task { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, session.routeMonitor.trial.id == trialID else { return }
                 if let oldSid = session.activeHeaderProxySessionId {
                     session.headerProxy.revokeSession(oldSid)
                     session.activeHeaderProxySessionId = nil
@@ -4505,9 +4688,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     allowInvalidCert: allowInvalidCert
                 )
                 await MainActor.run { [weak self] in
-                    guard let self = self else { return }
+                    guard let self = self, session.routeMonitor.trial.id == trialID,
+                          !self.isSessionHandedOffToFullscreen else {
+                        if let wrapped = registered { session.headerProxy.revokeSession(wrapped.sessionId) }
+                        return
+                    }
                     self.isEscalatingSilently = false
-                    guard !self.isSessionHandedOffToFullscreen else { return }
                     if let wrapped = registered {
                         session.activeHeaderProxySessionId = wrapped.sessionId
                         session.currentResolvedURL = wrapped.proxyUrl
@@ -4568,22 +4754,36 @@ public final class SplitMiniPlayerViewController: UIViewController,
         }
 
         // Proxy Unwrap for Tiers 3 & 4 (libmpv Metal Hardware / Multi-Core Software):
-        // Preserve LocalHeaderProxyServer wrapper for netdisk sessions, HLS/disguised-TS sessions,
-        // and cert-bypass sessions; only unwrap explicit direct byte-range container files.
+        // Preserve LocalHeaderProxyServer wrapper for netdisk sessions, HLS/disguised-TS sessions (Tier 3),
+        // and cert-bypass sessions; on Tier 4 fallback after proxied Tier 3 fails to load, allow direct
+        // FFmpeg/libmpv transport (HTTP/1.1 + tls-verify=no + stream-lavf-o reconnect) for public streams.
         let playUrl: URL
         if targetTier == .mpvMetalHardware || targetTier == .mpvMultiCoreSoftware {
             let activeLine = self.currentActiveLine
             let activeIsNetdiskHeaderProxy = session.activeHeaderProxySessionId != nil && (
                 activeLine?.isNetdiskLine == true
-                    || NetdiskShareResolver.detectDriveKey(
-                        for: session.currentOriginalStreamURL,
+                    || NetdiskShareResolver.shouldInterceptForNativeNetdisk(
+                        rawUrl: session.currentOriginalStreamURL,
                         lineName: activeLine?.name ?? ""
-                    ) != nil
+                    )
                     || (self.focusedEpisode().map {
-                        NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: activeLine?.name ?? "") != nil
+                        NetdiskShareResolver.shouldInterceptForNativeNetdisk(rawUrl: $0.url, lineName: activeLine?.name ?? "")
                     } ?? false)
             )
-            let activeShouldRetainHlsOrProxy = session.activeHeaderProxySessionId != nil
+            let allowTier4DirectBypass = targetTier == .mpvMultiCoreSoftware
+                && session.activeHeaderProxySessionId != nil
+                && session.activeRangeProxyResourceId == nil
+                && session.activeOfflineHlsLease == nil
+                && CmsClient.canBypassHeaderProxyForTier4DirectMpv(
+                    originalUrlString: session.currentOriginalStreamURL,
+                    allowInvalidCert: session.currentResolvedPlayback?.allowInvalidCert ?? false,
+                    headers: headers,
+                    isNetdisk: activeIsNetdiskHeaderProxy,
+                    isOffline: session.activeOfflineHlsLease != nil,
+                    hasUnknownFormat: hasSeenUnknownFormatForCurrentLoad
+                )
+            let activeShouldRetainHlsOrProxy = !allowTier4DirectBypass
+                && session.activeHeaderProxySessionId != nil
                 && CmsClient.shouldRetainHeaderProxyForDirectOrMpv(
                     originalUrlString: session.currentOriginalStreamURL,
                     containerHint: session.currentResolvedPlayback?.containerHint ?? "",
@@ -4597,11 +4797,14 @@ public final class SplitMiniPlayerViewController: UIViewController,
             {
                 playUrl = session.currentResolvedURL ?? baseUrl
             } else if !session.currentOriginalStreamURL.isEmpty,
-                      let unwrapped = URL(string: session.currentOriginalStreamURL),
+                      let unwrapped = URL(string: CmsParser.normalizeUrl(session.currentOriginalStreamURL)),
                       let unwrappedScheme = unwrapped.scheme?.lowercased(),
                       (unwrappedScheme == "http" || unwrappedScheme == "https")
             {
                 if let sid = session.activeHeaderProxySessionId {
+                    if let cachedErr = session.headerProxy.lastUpstreamFailureReason(forSessionId: sid), !cachedErr.isEmpty {
+                        lastProxyUpstreamFailureForCurrentLoad = cachedErr
+                    }
                     session.headerProxy.revokeSession(sid)
                     session.activeHeaderProxySessionId = nil
                 }
@@ -4684,6 +4887,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let displayVideo = effectiveVideoForDisplay
         let liveMode = isLiveRoomDetail
         miniResolveTask?.cancel()
+        miniSubtitleTask?.cancel()
         isSessionHandedOffToFullscreen = true
 
         sharedPlaybackSession.syncedSite = activeSite
@@ -4732,10 +4936,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let siteChanged = returnedSite.map { $0.key != activeSite.key || $0.subscriptionId != activeSite.subscriptionId } ?? false
         let videoChanged = returnedVideo.id != video.id || returnedVideo.lines.count != video.lines.count
 
-        if let nextSite = returnedSite, siteChanged || videoChanged {
-            if returnedVideo.poster != video.poster {
-                initialPosterImage = nil
-                currentPosterImage = nil
+        let selectedWork = returnedSession.pendingCatalogueSelection
+        returnedSession.pendingCatalogueSelection = nil
+        if let nextSite = returnedSite, siteChanged || videoChanged || selectedWork != nil {
+            if let selectedWork {
+                workMetadata = selectedWork
+                episodeMetaByNumber.removeAll()
+                metadataScrapeTask?.cancel()
             }
             activeSite = nextSite
             video = returnedVideo
@@ -4758,11 +4965,14 @@ public final class SplitMiniPlayerViewController: UIViewController,
         } else if !video.lines.isEmpty {
             selectedLineIndex = 0
         }
+        hasUserExplicitlySelectedLine = returnedSession.routeMonitor.recovery.manual
+        userSelectedLineSnapshot = hasUserExplicitlySelectedLine
+            ? SelectedLineSnapshot.capture(from: video.lines, index: selectedLineIndex) : nil
         rebuildEpisodeOrderingForCurrentLine()
         focusEpisodeIndex(returnedSession.currentEpisodeIndex)
 
         attachSharedSessionToMiniPlayer()
-        if siteChanged || videoChanged {
+        if siteChanged || videoChanged || selectedWork != nil {
             renderMiniStagePosterArtwork()
             renderCastSection()
             rebuildMultiSeasonBar()
@@ -4797,7 +5007,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     private var isLiveRoomDetail: Bool {
         if activeSite.isLiveRoomSource { return true }
-        let displayVideo = effectiveVideoForDisplay
+        let displayVideo = workMetadata.catalogueVideo
         if displayVideo.remarks.contains("直播") { return true }
         let lines = video.lines
         guard !lines.isEmpty else { return false }
@@ -4862,11 +5072,18 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 startPositionMs: initialStartPositionMs
             )
             if !isLiveRoomDetail {
-                if !hasEnrichedMetadata {
-                    triggerAsyncEpisodeMetadataEnrichment()
-                }
-                if aggregatedSources.count <= 1 {
-                    discoverAdditionalCrossSiteSourcesInBackground()
+                let needsMeta = !hasEnrichedMetadata
+                let needsCrossSite = aggregatedSources.count <= 1
+                if needsMeta || needsCrossSite {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+                        guard let self = self, self.isViewLoaded else { return }
+                        if needsMeta {
+                            self.triggerAsyncEpisodeMetadataEnrichment()
+                        }
+                        if needsCrossSite && self.aggregatedSources.count <= 1 {
+                            self.discoverAdditionalCrossSiteSourcesInBackground()
+                        }
+                    }
                 }
             }
             return
@@ -4874,7 +5091,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
         fetchDetailForCurrentSite()
         if aggregatedSources.count <= 1 && !isLiveRoomDetail {
-            discoverAdditionalCrossSiteSourcesInBackground()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self = self, self.isViewLoaded, self.aggregatedSources.count <= 1 else { return }
+                self.discoverAdditionalCrossSiteSourcesInBackground()
+            }
         }
     }
 
@@ -4898,7 +5118,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
             renderAllSections()
             autoStartMiniPlayerIfReady()
             if !isLiveRoomDetail {
-                triggerAsyncEpisodeMetadataEnrichment()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.triggerAsyncEpisodeMetadataEnrichment()
+                }
             }
             return
         }
@@ -4987,7 +5209,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         video = merged
         isLoadingSelectedSourceLines = false
         loadingSourceName = nil
-        attemptedLineIndicesForCurrentEpisode.removeAll()
 
         let prefs = store.storage.preferences()
         let loggedIn = Set(store.storage.loggedInNetdiskDrives().map { $0.lowercased() })
@@ -5010,7 +5231,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
             historyLineId: hist?.lineId,
             historyLineName: hist?.line,
             preferredLineKeyword: prefs.preferredLine,
-            loggedInDrives: loggedIn
+            loggedInDrives: loggedIn,
+            routeCosts: PlaybackRouteMonitor.costs(site: activeSite, depot: selectedDepotOptionId, lines: video.lines)
         )
         let didChangeLineId: Bool = {
             guard video.lines.indices.contains(resolvedIdx), let old = prevSnap else { return true }
@@ -5183,11 +5405,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isPriv else { return }
         guard let line = currentActiveLine, !line.episodes.isEmpty else { return }
 
+        let work = workMetadata.catalogueVideo
         let lookupTitle = effectiveDisplayTitle
-        let lookupYear = activeSeriesOverride?.matchedYear.isEmpty == false ? activeSeriesOverride!.matchedYear : video.year
-        let wantMotionComic = SeriesScraperService.isMotionComic(video: video, override: activeSeriesOverride)
-        let lookupArea = video.area
-        let lookupTag = video.tag
+        let lookupYear = work.year
+        let wantMotionComic = SeriesScraperService.isMotionComic(video: work, override: activeSeriesOverride)
+        let lookupArea = work.area
+        let lookupTag = work.tag
         let seasonNum = selectedInLineSeasonNumber ?? 1
         let epCount = min(line.episodes.count, 30)
         let tmdbApiKey = store.storage.tmdbApiKey()
@@ -5236,6 +5459,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     }
                 }
                 self.episodeMetaByNumber = map
+                SeriesCalendar.shared.record(store: self.store, site: self.activeSite, video: self.effectiveVideoForDisplay,
+                                             season: seasonNum, episodes: map, series: epCount > 1)
                 if !stills.isEmpty {
                     self.fallbackStillUrls = stills
                 }
@@ -5256,12 +5481,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     // MARK: - Line Sorting & Episode Ordering
 
-    private func loadScrapeOverrides() {
-        activeSeriesOverride = SeriesScrapeSheetViewController.loadSeriesOverride(
-            storage: store.storage,
-            site: activeSite,
-            video: video
-        )
+    private func loadScrapeOverrides(reloadSeries: Bool = false) {
+        if !workMetadata.loadedSeriesOverride || reloadSeries {
+            activeSeriesOverride = SeriesScrapeSheetViewController.loadSeriesOverride(
+                storage: store.storage, site: activeSite, video: video
+            )
+            workMetadata.loadedSeriesOverride = true
+        }
         activeEpisodeOverride = SeriesScrapeSheetViewController.loadEpisodeOverride(
             storage: store.storage,
             site: activeSite,
@@ -5315,7 +5541,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
             historyLineId: hist?.lineId,
             historyLineName: hist?.line,
             preferredLineKeyword: prefLine,
-            loggedInDrives: loggedIn
+            loggedInDrives: loggedIn,
+            routeCosts: PlaybackRouteMonitor.costs(site: activeSite, depot: selectedDepotOptionId, lines: video.lines)
         )
         if hasUserExplicitlySelectedLine {
             userSelectedLineSnapshot = SelectedLineSnapshot.capture(from: video.lines, index: selectedLineIndex)
@@ -5353,16 +5580,18 @@ public final class SplitMiniPlayerViewController: UIViewController,
                    activeLine.episodes.indices.contains(sharedPlaybackSession.currentEpisodeIndex)
                 {
                     sharedPlaybackSession.loadedStreamKey = MarcoSharedPlaybackSession.makeStreamKey(
-                        siteKey: activeSite.key,
+                        site: activeSite,
                         lineIndex: selectedLineIndex,
                         episodeIndex: sharedPlaybackSession.currentEpisodeIndex,
                         episodeUrl: activeLine.episodes[sharedPlaybackSession.currentEpisodeIndex].url
                     )
                 }
             } else {
+                let preserve = hasUserExplicitlySelectedLine || initialRequestedLineIndex > 0
+                    || initialRequestedEpisodeIndex > 0 || initialStartPositionMs > 0
                 selectPreferredLineIndex(
-                    preferredInitialLineId: (hasUserExplicitlySelectedLine || initialRequestedLineIndex > 0) ? initialLineId : nil,
-                    preferredInitialLineName: (hasUserExplicitlySelectedLine || initialRequestedLineIndex > 0) ? initialLineName : nil
+                    preferredInitialLineId: preserve ? initialLineId : nil,
+                    preferredInitialLineName: preserve ? initialLineName : nil
                 )
             }
         } else {
@@ -5466,25 +5695,15 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if let matched = activeSeriesOverride?.matchedTitle, !matched.isEmpty {
             return matched
         }
-        return video.title
+        return workMetadata.video.title
     }
 
-    private var effectiveVideoForDisplay: CmsVideo {
-        var v = video
-        if let ov = activeSeriesOverride {
-            if !ov.matchedTitle.isEmpty { v.title = ov.matchedTitle }
-            if !ov.matchedYear.isEmpty { v.year = ov.matchedYear }
-            if !ov.posterUrl.isEmpty { v.poster = ov.posterUrl }
-            if !ov.backdropUrl.isEmpty { v.backdropUrl = ov.backdropUrl }
-            if !ov.logoUrl.isEmpty { v.logoUrl = ov.logoUrl }
-            if !ov.synopsis.isEmpty { v.description = ov.synopsis }
-            if let ds = ov.doubanScore, ds > 0 { v.doubanScore = ds }
-        }
-        return v
+    var effectiveVideoForDisplay: CmsVideo {
+        workMetadata.displayVideo(for: video)
     }
 
     private var resolvedSeriesBackdropFallbackUrl: String {
-        let displayVideo = effectiveVideoForDisplay
+        let displayVideo = workMetadata.catalogueVideo
         let candidates: [String?] = [
             displayVideo.backdropUrl,
             activeSeriesOverride?.backdropUrl,
@@ -5556,12 +5775,16 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     private func renderMiniStagePosterArtwork() {
-        let displayVideo = effectiveVideoForDisplay
+        let displayVideo = workMetadata.catalogueVideo
         let isPrivate = activeSite.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
-        let siteHeaders = activeSite.headers
+        let siteHeaders = workMetadata.artworkHeaders
 
         posterToken?.cancel()
         posterToken = nil
+        if let token = textlessKeyArtToken {
+            PosterImageLoader.shared.cancelTextlessKeyArtLoad(token)
+            textlessKeyArtToken = nil
+        }
         artworkLoadGeneration &+= 1
         let expectedGen = artworkLoadGeneration
 
@@ -5574,6 +5797,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let animeDecision = AnimeContextResolver.resolve(video: displayVideo, override: activeSeriesOverride)
         let wantMotionComic = animeDecision.isMotionComic
         let isAnime = animeDecision.isAnime
+        let shouldAwaitPureTextlessFirst = !isPrivate && !lookupTitle.isEmpty && !store.isSimulatorDemoMode
 
         // Priority 1: 0ms handoff image passed directly from Stage 1 (zero placeholder flash)
         var hasImmediateArtwork = false
@@ -5587,36 +5811,40 @@ public final class SplitMiniPlayerViewController: UIViewController,
                       year: lookupYear,
                       preferPortrait: false,
                       wantMotionComic: wantMotionComic,
-                      isAnime: isAnime
+                      isAnime: isAnime,
+                      allowCleanBackdropRescue: true
                   ) ?? PosterImageLoader.shared.cachedTextlessKeyArt(
                       title: lookupTitle,
                       year: lookupYear,
                       preferPortrait: true,
                       wantMotionComic: wantMotionComic,
-                      isAnime: isAnime
+                      isAnime: isAnime,
+                      allowCleanBackdropRescue: true
                   )
         {
             // Priority 2: 0ms shared textless key-art cache (landscape preferred, portrait fallback)
             miniStagePosterView.image = cachedKeyArt
             currentPosterImage = cachedKeyArt
             hasImmediateArtwork = true
-        } else if let cached = PosterImageLoader.shared.cachedImage(
-            urlString: primaryUrl,
-            headers: siteHeaders,
-            isPrivate: isPrivate,
-            title: displayVideo.title,
-            year: displayVideo.year,
-            preferHighRes: true,
-            maxPixelDimension: 1440,
-            wantMotionComic: wantMotionComic,
-            isAnime: isAnime
-        ) {
-            // Priority 3: 0ms high-res memory cache hit
+        } else if !shouldAwaitPureTextlessFirst,
+                  let cached = PosterImageLoader.shared.cachedImage(
+                      urlString: primaryUrl,
+                      headers: siteHeaders,
+                      isPrivate: isPrivate,
+                      title: displayVideo.title,
+                      year: displayVideo.year,
+                      preferHighRes: true,
+                      maxPixelDimension: 1440,
+                      wantMotionComic: wantMotionComic,
+                      isAnime: isAnime
+                  )
+        {
+            // Priority 3: 0ms high-res memory cache hit (Simulator Demo Mode / Privacy Space)
             miniStagePosterView.image = cached
             currentPosterImage = cached
             hasImmediateArtwork = true
         } else {
-            // Priority 4: Studio placeholder only if all 3 zero-latency paths miss
+            // Priority 4: Clean textless studio placeholder
             let placeholder = PosterImageLoader.makeStudioPlaceholder(
                 title: displayVideo.title,
                 subtitle: displayVideo.remarks,
@@ -5630,27 +5858,76 @@ public final class SplitMiniPlayerViewController: UIViewController,
             }
         }
 
-        guard !hasImmediateArtwork, !primaryUrl.isEmpty else { return }
-        posterToken = PosterImageLoader.shared.loadImage(
-            urlString: primaryUrl,
-            headers: siteHeaders,
-            isPrivate: isPrivate,
-            title: displayVideo.title,
-            year: displayVideo.year,
-            preferHighRes: true,
-            maxPixelDimension: 1440,
-            priority: .heroImmediate,
-            wantMotionComic: wantMotionComic,
-            isAnime: isAnime
-        ) { [weak self] img in
-            guard let self = self, self.artworkLoadGeneration == expectedGen, let img = img else { return }
-            self.currentPosterImage = img
-            self.miniStagePosterView.image = img
+        guard !hasImmediateArtwork else { return }
+
+        let startRegularPosterFallback: () -> Void = { [weak self] in
+            guard let self = self, self.artworkLoadGeneration == expectedGen else { return }
+            if let cached = PosterImageLoader.shared.cachedImage(
+                urlString: primaryUrl,
+                headers: siteHeaders,
+                isPrivate: isPrivate,
+                title: displayVideo.title,
+                year: displayVideo.year,
+                preferHighRes: true,
+                maxPixelDimension: 1440,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime
+            ) {
+                self.currentPosterImage = cached
+                self.miniStagePosterView.image = cached
+                return
+            }
+            guard !primaryUrl.isEmpty else { return }
+            self.posterToken?.cancel()
+            self.posterToken = PosterImageLoader.shared.loadImage(
+                urlString: primaryUrl,
+                headers: siteHeaders,
+                isPrivate: isPrivate,
+                title: displayVideo.title,
+                year: displayVideo.year,
+                preferHighRes: true,
+                maxPixelDimension: 1440,
+                priority: .heroImmediate,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime
+            ) { [weak self] img in
+                guard let self = self, self.artworkLoadGeneration == expectedGen, let img = img else { return }
+                self.currentPosterImage = img
+                self.miniStagePosterView.image = img
+            }
+        }
+
+        if shouldAwaitPureTextlessFirst {
+            let tmdbApiKey = store.storage.tmdbApiKey()
+            textlessKeyArtToken = PosterImageLoader.shared.loadTextlessKeyArt(
+                title: lookupTitle,
+                year: lookupYear,
+                preferPortrait: false,
+                tmdbApiKey: tmdbApiKey,
+                maxPixelDimension: 1440,
+                videoId: displayVideo.id,
+                videoBackdropUrl: backdropUrl.isEmpty ? nil : backdropUrl,
+                hasOriginalPoster: !posterUrl.isEmpty,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime,
+                allowCleanBackdropRescue: true
+            ) { @MainActor [weak self] cleanImage in
+                guard let self = self, self.artworkLoadGeneration == expectedGen else { return }
+                self.textlessKeyArtToken = nil
+                if let cleanImage = cleanImage {
+                    self.currentPosterImage = cleanImage
+                    self.miniStagePosterView.image = cleanImage
+                } else {
+                    startRegularPosterFallback()
+                }
+            }
+        } else {
+            startRegularPosterFallback()
         }
     }
 
     private func configureStage2DepthTitle(availableSafeWidth: CGFloat? = nil) {
-        let displayVideo = effectiveVideoForDisplay
+        let displayVideo = workMetadata.catalogueVideo
         let safeW: CGFloat = {
             if let explicit = availableSafeWidth, explicit > 1 { return explicit }
             if lowerDetailContainer.bounds.width > 1 { return lowerDetailContainer.bounds.width }
@@ -5666,7 +5943,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         depthTitleView.configure(
             video: displayVideo,
             override: activeSeriesOverride,
-            headers: activeSite.headers,
+            headers: workMetadata.artworkHeaders,
             tmdbApiKey: store.storage.tmdbApiKey(),
             isPrivate: activeSite.isEffectivelyPrivate || store.isPrivacySpaceUnlocked,
             maxWidth: max(180, availableLeftWidth),
@@ -5677,7 +5954,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     private func renderCompactHeader() {
-        let displayVideo = effectiveVideoForDisplay
+        let displayVideo = workMetadata.catalogueVideo
         configureStage2DepthTitle()
         matchedFileNameLabel.text = resolvedMatchedFileName()
 
@@ -5747,31 +6024,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         }
     }
 
-    private func refreshSourceResourceTitleBar() {
-        // Strictly preserve the original UNTRIMMED raw resource title from the selected source/video (NEVER strip via CanonicalTitleCleaner).
-        let activeRef = aggregatedSources.first(where: { $0.id == activeSourceId })
-        let refTitle = activeRef?.video.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let detailTitle = video.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawTitle = detailTitle.count >= refTitle.count
-            ? (detailTitle.isEmpty ? refTitle : detailTitle)
-            : refTitle
-        guard !rawTitle.isEmpty else {
-            sourceResourceTitleBarWrapper?.isHidden = true
-            return
-        }
-        let rawRemarks = video.remarks.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackRemarks = activeRef?.video.remarks.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let specNote = rawRemarks.isEmpty ? (fallbackRemarks.isEmpty ? nil : fallbackRemarks) : rawRemarks
-        sourceResourceTitleBarWrapper?.isHidden = false
-        sourceResourceTitleBar.configure(
-            rawTitle: rawTitle,
-            lineName: currentActiveLine?.name,
-            sourceName: activeSite.name,
-            specNote: specNote
-        )
-        sourceResourceTitleBar.applyOverCinemaBackdrop(false)
-    }
-
     private func trySilentFallbackToNextCandidateSourceIfNeeded() {
         guard !store.isSimulatorDemoMode,
               !isLiveRoomDetail,
@@ -5835,17 +6087,21 @@ public final class SplitMiniPlayerViewController: UIViewController,
             loadingSourceName: loadingSourceName ?? activeSite.name,
             isLoadingSelectedSourceLines: isLoadingSelectedSourceLines
         )
-        refreshSourceResourceTitleBar()
     }
 
     private func renderCastSection() {
-        let displayVideo = effectiveVideoForDisplay
+        sharedPlaybackSession.viewing.castView = castSectionView
+        let displayVideo = workMetadata.catalogueVideo
+        let isPrivate = store.isPrivacySpaceUnlocked || activeSite.isEffectivelyPrivate
         castSectionView.isSitePrivate = activeSite.isEffectivelyPrivate
+        castSectionView.onSelectCastMember = { [weak self] member in
+            self?.openActorProfile(member)
+        }
         castSectionView.configure(
             video: displayVideo,
-            isPrivacySpaceUnlocked: store.isPrivacySpaceUnlocked || activeSite.isEffectivelyPrivate
+            isPrivacySpaceUnlocked: isPrivate
         ) { [weak self] actorName in
-            self?.handleActorSelected(actorName)
+            self?.openActorProfile(CastMember(name: actorName))
         }
     }
 
@@ -5862,7 +6118,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 let btn = makeSeasonChip(title: "\(season.label)（\(season.episodeIndices.count)）", isSelected: isSelected) { [weak self] in
                     guard let self = self else { return }
                     MarcoHaptics.selection()
-                    self.attemptedLineIndicesForCurrentEpisode.removeAll()
                     self.selectedInLineSeasonNumber = season.seasonNumber
                     self.selectedPage = 0
                     self.focusedVisibleIndex = 0
@@ -5937,6 +6192,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         episodesSection.isHidden = (currentActiveLine == nil || totalCount == 0)
         episodesCountLabel.text = "共 \(totalCount) 集"
         sortOrderButton.setTitle(isDescending ? "倒序" : "正序", for: .normal)
+        downloadButton.isHidden = isLiveRoomDetail
 
         for sub in paginationStack.arrangedSubviews {
             paginationStack.removeArrangedSubview(sub)
@@ -6013,13 +6269,16 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     @objc private func handleMiniPlayToggleTapped() {
         MarcoHaptics.light()
+        // Repeated taps while opening must not cancel resolution or reset the stall deadline.
+        if sharedPlaybackSession.isBuffering && !sharedPlaybackSession.isStreamLoaded && !isShowingPlaybackErrorOverlay {
+            return
+        }
         if !sharedPlaybackSession.isStreamLoaded || isShowingPlaybackErrorOverlay {
             hideMiniPlaybackErrorOverlay()
             hideNetdiskAuthOverlay()
             hasPlaybackErroredForCurrentLoad = false
-            attemptedLineIndicesForCurrentEpisode.removeAll()
             sharedPlaybackSession.isStreamLoaded = false
-            sharedPlaybackSession.loadedStreamKey = ""
+            sharedPlaybackSession.loadedStreamKey = nil
             #if DEBUG || targetEnvironment(simulator)
             if store.isSimulatorDemoMode {
                 autoStartMiniPlayerIfReady()
@@ -6474,7 +6733,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         }
     }
 
-    private func switchToSource(_ ref: WorkSourceRef, silent: Bool = false) {
+    func switchToSource(_ ref: WorkSourceRef, silent: Bool = false) {
         if !silent {
             MarcoHaptics.selection()
         }
@@ -6496,10 +6755,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
             return
         }
 
-        if nextVideo.poster != video.poster {
-            initialPosterImage = nil
-            currentPosterImage = nil
-        }
         activeSourceId = ref.id
         activeSite = ref.site
         video = nextVideo
@@ -6509,7 +6764,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         hasUserExplicitlySelectedLine = false
         userSelectedLineSnapshot = nil
         detailFetchGeneration += 1
-        attemptedLineIndicesForCurrentEpisode.removeAll()
         selectedPage = 0
         focusedVisibleIndex = 0
         initialStartPositionMs = 0
@@ -6522,12 +6776,20 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private func switchToSiblingSeason(_ item: DetailSiblingSeasonItem) {
         guard !(item.video.id == video.id && item.site.key == activeSite.key) else { return }
         MarcoHaptics.selection()
+        sharedPlaybackSession.resetPlaybackRateForNewDrama(
+            scopeKey: DramaPlaybackSpeedState.makeScopeKey(
+                videoTitle: item.video.title,
+                videoId: item.video.id,
+                siteKey: item.site.key
+            )
+        )
         if item.video.poster != video.poster {
             initialPosterImage = nil
             currentPosterImage = nil
         }
         activeSite = item.site
         video = item.video
+        workMetadata = DetailWorkMetadata(video: item.video, site: item.site)
         let ref = WorkSourceRef(site: item.site, video: item.video, identity: WorkAggregationService.extractIdentity(from: item.video))
         activeSourceId = ref.id
         _ = recordSourceIntoDepotPools(ref, insertAtFront: true)
@@ -6537,7 +6799,6 @@ public final class SplitMiniPlayerViewController: UIViewController,
         hasUserExplicitlySelectedLine = false
         userSelectedLineSnapshot = nil
         detailFetchGeneration += 1
-        attemptedLineIndicesForCurrentEpisode.removeAll()
         selectedPage = 0
         focusedVisibleIndex = 0
         initialStartPositionMs = 0
@@ -6552,7 +6813,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard index >= 0 && index < video.lines.count else { return }
         MarcoHaptics.selection()
         hasUserExplicitlySelectedLine = true
-        attemptedLineIndicesForCurrentEpisode.removeAll()
+        sharedPlaybackSession.routeMonitor.recovery.manual = true
         selectedLineIndex = index
         userSelectedLineSnapshot = SelectedLineSnapshot.capture(from: video.lines, index: index)
         selectedPage = 0
@@ -6587,6 +6848,11 @@ public final class SplitMiniPlayerViewController: UIViewController,
             video: effectiveVideoForDisplay,
             isPrivateSpace: activeSite.isEffectivelyPrivate
         )
+        if nowFav {
+            SeriesCalendar.shared.record(store: store, site: activeSite, video: effectiveVideoForDisplay,
+                                         season: selectedInLineSeasonNumber ?? 1, episodes: episodeMetaByNumber,
+                                         series: (currentActiveLine?.episodes.count ?? 0) > 1)
+        }
         if activeSite.isEffectivelyPrivate {
             NotificationCenter.default.post(name: .marcoStateDidChange, object: store)
         } else {
@@ -6625,7 +6891,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
             episodes: activeLine?.episodes ?? []
         ) { [weak self] in
             guard let self = self else { return }
-            self.loadScrapeOverrides()
+            self.loadScrapeOverrides(reloadSeries: true)
             self.episodeMetaByNumber.removeAll()
             self.rebuildEpisodeOrderingForCurrentLine()
             self.renderAllSections()
@@ -6706,6 +6972,30 @@ public final class SplitMiniPlayerViewController: UIViewController,
     @objc private func handleOpenConfigCenter() {
         MarcoHaptics.selection()
         ConfigCenterViewController.presentSheet(from: self, store: store)
+    }
+
+    private func openActorProfile(_ member: CastMember) {
+        let trimmed = member.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var catalogPool: [CmsVideo] = [effectiveVideoForDisplay]
+        catalogPool.append(contentsOf: store.activeSiteHomeVideos)
+        let profileVC = ActorProfileViewController(
+            store: store,
+            member: member,
+            originSite: activeSite,
+            localCatalogVideos: catalogPool,
+            isPrivate: store.isPrivacySpaceUnlocked || activeSite.isEffectivelyPrivate,
+            onSearchQuery: { [weak self] keyword in
+                self?.handleActorSelected(keyword)
+            }
+        )
+        if let nav = navigationController {
+            nav.pushViewController(profileVC, animated: true)
+        } else {
+            let nav = UINavigationController(rootViewController: profileVC)
+            nav.modalPresentationStyle = .fullScreen
+            present(nav, animated: true)
+        }
     }
 
     private func handleActorSelected(_ query: String) {
@@ -6876,9 +7166,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
             return
         }
 
-        attemptedLineIndicesForCurrentEpisode.removeAll()
         let hist = matchingWatchHistory()
         let resumeMs: Int64 = (hist?.index == origIdx) ? Int64(max(0, hist?.resumePosition ?? 0)) : 0
+        learnMiniAdvance(to: origIdx)
         autoStartMiniPlayerIfReady(forceEpisodeIndex: origIdx, startPositionMs: resumeMs)
     }
 
@@ -6914,34 +7204,204 @@ public final class SplitMiniPlayerViewController: UIViewController,
         prewarmFocusedEpisode()
     }
 
+    private func showMiniBufferingIfNeeded() {
+        let start = sharedPlaybackSession.transitionStartedAt
+        let delay = 0.35 - (CACurrentMediaTime() - start)
+        if sharedPlaybackSession.continuingEpisode, !sharedPlaybackSession.isStreamLoaded, delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !self.isSessionHandedOffToFullscreen, self.sharedPlaybackSession.isBuffering,
+                      self.sharedPlaybackSession.transitionStartedAt == start else { return }
+                self.miniLoadingSpinner.startAnimating()
+            }
+        } else {
+            miniLoadingSpinner.startAnimating()
+        }
+    }
+
+    private func learnMiniAdvance(to index: Int) {
+        let session = sharedPlaybackSession
+        guard session.isStreamLoaded, session.currentLineIndex == selectedLineIndex,
+              index == session.currentEpisodeIndex + 1 else { return }
+        session.seriesAssistant.observe(position: session.currentPositionMs, duration: session.currentDurationMs)
+    }
+
+    private func saveMiniProgress(line: CmsLine) {
+        let session = sharedPlaybackSession
+        let now = CACurrentMediaTime()
+        guard now - lastMiniHistoryWrite >= 10, !store.isPrivacySpaceUnlocked,
+              !activeSite.isEffectivelyPrivate, !session.currentContext.isPrivate,
+              session.currentDurationMs >= 30_000, session.currentPositionMs > 0,
+              let stream = session.loadedStreamKey, stream.site == activeSite,
+              line.episodes.indices.contains(stream.episodeIndex) else { return }
+        let episode = line.episodes[stream.episodeIndex]
+        guard episode.url.trimmingCharacters(in: .whitespacesAndNewlines) == stream.episodeUrl else { return }
+        lastMiniHistoryWrite = now
+        let item = MarcoSharedPlaybackSession.historyItem(site: activeSite, video: session.currentContext.video,
+                                                         line: line, ep: episode, currentEpisodeIndex: stream.episodeIndex,
+                                                         currentPositionMs: session.currentPositionMs,
+                                                         currentDurationMs: session.currentDurationMs)
+        store.storage.upsertWatchHistory(item)
+    }
+
+    private func evaluateMiniContinuity() {
+        let session = sharedPlaybackSession
+        guard !store.isSimulatorDemoMode, !isLiveRoomDetail, !isScrubbingTabletopSlider,
+              isMiniPlaying, !session.isBuffering, session.isStreamLoaded, session.currentDurationMs > 0,
+              session.currentLineIndex == selectedLineIndex, let line = currentActiveLine else { return }
+        saveMiniProgress(line: line)
+        session.showSkipUndo(in: miniStageMediaArea) { [weak self] undo in
+            guard let self, !self.isSessionHandedOffToFullscreen, let line = self.currentActiveLine,
+                  line.episodes.indices.contains(undo.episode) else { return }
+            let session = self.sharedPlaybackSession
+            if undo.previous {
+                session.stopEmbyReporter(positionMs: session.currentPositionMs)
+                self.focusEpisodeIndex(undo.episode)
+                self.startMiniPlaybackForEpisode(line: line, lineIndex: self.selectedLineIndex,
+                                                 episode: line.episodes[undo.episode], episodeIndex: undo.episode,
+                                                 startPositionMs: undo.position)
+                session.outroHandled = true
+                self.renderEpisodesSection()
+                self.renderCompactHeader()
+            } else {
+                session.introHandled = true
+                if session.activeEngineMode == .avplayer { session.avEngine.seek(toMs: undo.position) }
+                else { session.mpvMetalView.seek(toMs: undo.position) }
+            }
+        }
+        let timeline = session.updateEpisodeTimeline(
+            site: activeSite, videoId: session.currentContext.video.id, isPrivate: activeSite.isEffectivelyPrivate,
+            line: line, index: session.currentEpisodeIndex, rate: session.currentPlaybackRate,
+            storage: store.storage, cmsClient: store.cmsClient, parses: store.config.parses
+        )
+        if !session.introHandled, let target = timeline.plan.introTarget(at: session.currentPositionMs) {
+            session.introHandled = true
+            session.registerSkip(previous: false, position: session.currentPositionMs)
+            if session.activeEngineMode == .avplayer { session.avEngine.seek(toMs: target) }
+            else { session.mpvMetalView.seek(toMs: target) }
+        } else if !session.outroHandled, timeline.next != nil, let boundary = timeline.plan.outroStartMs,
+                  session.currentPositionMs >= boundary {
+            session.outroHandled = true
+            session.registerSkip(previous: true, position: session.currentPositionMs)
+            finishMiniEpisode()
+        }
+    }
+
+    private func finishMiniEpisode() {
+        let session = sharedPlaybackSession
+        guard session.claimEpisodeCompletion() else { return }
+        if !store.isSimulatorDemoMode, !isLiveRoomDetail,
+           session.currentLineIndex == selectedLineIndex, let line = currentActiveLine {
+            switch session.destination(for: line, index: session.currentEpisodeIndex, storage: store.storage) {
+            case .episode(let next):
+                session.stopEmbyReporter(positionMs: session.currentPositionMs)
+                focusEpisodeIndex(next)
+                startMiniPlaybackForEpisode(line: line, lineIndex: selectedLineIndex, episode: line.episodes[next],
+                                            episodeIndex: next, startPositionMs: 0, continuing: true)
+                renderEpisodesSection()
+                renderCompactHeader()
+                return
+            case .replay:
+                session.invalidateEpisodeTimeline()
+                if session.activeEngineMode == .avplayer {
+                    session.avEngine.seek(toMs: 0)
+                    session.avEngine.play()
+                } else {
+                    session.mpvMetalView.seek(toMs: 0)
+                    session.mpvMetalView.play()
+                }
+                return
+            case .stop:
+                session.sleepAtEpisodeEnd = false
+            }
+        }
+        isMiniPlaying = false
+        session.isPlaying = false
+        session.isBuffering = false
+        session.stopEmbyReporter(positionMs: session.currentPositionMs)
+        updateMiniStatusForActiveTier()
+        refreshMiniPlayerOverlayUI()
+    }
+
     private func markMiniStreamLoadedAndRevealVideo() {
+        guard sharedPlaybackSession.loadedStreamKey != nil else { return }
         hasPlaybackErroredForCurrentLoad = false
         sharedPlaybackSession.isStreamLoaded = true
-        sharedPlaybackSession.isBuffering = false
+        sharedPlaybackSession.isBuffering = sharedPlaybackSession.activeEngineMode == .mpv
+            ? sharedPlaybackSession.mpvMetalView.isBuffering : sharedPlaybackSession.avEngine.state.isBuffering
         hideNetdiskAuthOverlay()
         hideMiniPlaybackErrorOverlay()
-        miniLoadingSpinner.stopAnimating()
+        if !sharedPlaybackSession.isBuffering { miniLoadingSpinner.stopAnimating() }
         if miniStagePosterView.alpha > 0.01 {
             UIView.animate(withDuration: 0.22) {
                 self.miniStagePosterView.alpha = 0.0
             }
         }
-        if isMiniPlaying || sharedPlaybackSession.isPlaying {
-            updateMiniStatusForActiveTier()
-        }
+        updateMiniStatusForActiveTier()
         refreshMiniPlayerOverlayUI()
+    }
+
+    private func loadPreferredMiniSubtitle() {
+        let session = sharedPlaybackSession
+        guard shouldMountMiniDefaults, let stream = session.loadedStreamKey,
+              let track = session.currentResolvedPlayback?.externalSubtitles.first(where: { session.seriesAssistant.prefers($0) })
+        else { return }
+        let client = store.cmsClient
+        let storage = store.storage
+        miniSubtitleTask?.cancel()
+        miniSubtitleTask = Task { [weak self, weak session] in
+            guard let (text, cues) = await CinemaPlayerViewController.readExternalSubtitle(
+                track: track, fallbackHeaders: [:], cmsClient: client, storage: storage
+            ), !Task.isCancelled, let self, let session, !self.isSessionHandedOffToFullscreen,
+               session === self.sharedPlaybackSession, session.loadedStreamKey == stream,
+               session.activeEngineMode == .avplayer, self.shouldMountMiniDefaults else { return }
+            session.subtitleChoice = .external(track, text, cues)
+            session.avEngine.selectSubtitleTrack(nil)
+            self.updateMiniExternalSubtitle(at: session.currentPositionMs)
+        }
+    }
+
+    private var shouldMountMiniDefaults: Bool {
+        if case .automatic = sharedPlaybackSession.subtitleChoice { return true }
+        return false
+    }
+
+    private func updateMiniExternalSubtitle(at position: Int64) {
+        guard case .external(_, _, let cues) = sharedPlaybackSession.subtitleChoice else { return }
+        let adjusted = sharedPlaybackSession.subtitleTiming.cueTime(at: position)
+        let text = SubtitleDocumentCodec.activeCue(in: cues, at: adjusted).map { SubtitleDocumentCodec.stripMarkup($0.text) }
+        if miniSubtitleLabel.text != text { miniSubtitleLabel.text = text }
+    }
+
+    private func restoreMiniEmbeddedTrackIfReady() {
+        let session = sharedPlaybackSession
+        if let preferred = session.preferredEmbedded(in: session.subtitleTracks) {
+            session.subtitleChoice = .embedded(preferred, session.activeEngineMode)
+            pendingEmbeddedRestore = true
+        }
+        guard pendingEmbeddedRestore, let track = session.matchingSubtitle(in: session.subtitleTracks) else { return }
+        pendingEmbeddedRestore = false
+        guard !track.isSelected else { return }
+        if session.activeEngineMode == .mpv { session.mpvMetalView.selectSubtitleTrack(id: track.id) }
+        else { session.avEngine.selectSubtitleTrack(track.id) }
     }
 
     // MARK: - MarcoAvPlayerEngineDelegate
 
     public func avPlayerEngineDidBecomeReady(_ engine: MarcoAvPlayerEngine) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
-        markMiniStreamLoadedAndRevealVideo()
+        sharedPlaybackSession.skipOpeningOnLoad(context: sharedPlaybackSession.currentContext, storage: store.storage)
+        switch sharedPlaybackSession.subtitleChoice {
+        case .external, .off: engine.selectSubtitleTrack(nil)
+        case .automatic, .embedded: break
+        }
     }
 
     public func avPlayerEngineDidRenderFirstFrame(_ engine: MarcoAvPlayerEngine) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        guard sharedPlaybackSession.loadedStreamKey != nil else { return }
+        sharedPlaybackSession.routeMonitor.firstFrame()
         markMiniStreamLoadedAndRevealVideo()
+        avPlayerEngine(engine, onPlaybackStateChanged: engine.state)
     }
 
     public func avPlayerEngine(
@@ -6951,51 +7411,45 @@ public final class SplitMiniPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        guard sharedPlaybackSession.loadedStreamKey != nil else { return }
+        // An opening decoder can publish zero before applying its resume seek.
+        if !sharedPlaybackSession.isStreamLoaded && positionMs < sharedPlaybackSession.currentPositionMs { return }
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
+        updateMiniExternalSubtitle(at: positionMs)
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
+        evaluateMiniContinuity()
+        sharedPlaybackSession.viewing.sample(sharedPlaybackSession, storage: store.storage, isSeeking: isScrubbingTabletopSlider)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()
-        }
-        if positionMs > 0 && sharedPlaybackSession.isStreamLoaded && !hasPlaybackErroredForCurrentLoad {
-            hideNetdiskAuthOverlay()
-            hideMiniPlaybackErrorOverlay()
-            if miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
         }
     }
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onBufferingChanged isBuffering: Bool) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        if sharedPlaybackSession.loadedStreamKey != nil { sharedPlaybackSession.routeMonitor.buffering(isBuffering) }
         sharedPlaybackSession.isBuffering = isBuffering
         if isBuffering {
-            miniLoadingSpinner.startAnimating()
+            showMiniBufferingIfNeeded()
         } else {
             miniLoadingSpinner.stopAnimating()
-            if sharedPlaybackSession.isStreamLoaded && !hasPlaybackErroredForCurrentLoad && miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
         }
+        updateMiniStatusForActiveTier()
     }
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onPlaybackStateChanged state: MarcoAvPlayerState) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
         guard !hasPlaybackErroredForCurrentLoad && !isShowingPlaybackErrorOverlay else { return }
         let wasPlaying = isMiniPlaying
-        isMiniPlaying = state.isPlaying
-        sharedPlaybackSession.isPlaying = state.isPlaying
+        isMiniPlaying = engine.hasRenderedFirstFrameForDisplay && state.isPlaying && !state.isBuffering
+        sharedPlaybackSession.isPlaying = isMiniPlaying
         sharedPlaybackSession.isBuffering = state.isBuffering
-        if wasPlaying != state.isPlaying {
+        if wasPlaying != isMiniPlaying {
             sharedPlaybackSession.reportEmbyProgress(
                 positionMs: sharedPlaybackSession.currentPositionMs,
-                isPaused: !state.isPlaying,
-                eventName: state.isPlaying ? "Unpause" : "Pause",
+                isPaused: !isMiniPlaying,
+                eventName: isMiniPlaying ? "Unpause" : "Pause",
                 force: true
             )
         }
@@ -7005,18 +7459,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         if state.trackSpec.width > 0 || state.trackSpec.height > 0 {
             sharedPlaybackSession.activeTrackSpec = state.trackSpec
         }
-        if state.isPlaying && sharedPlaybackSession.isStreamLoaded {
-            hideNetdiskAuthOverlay()
-            hideMiniPlaybackErrorOverlay()
-            if miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
-        }
-        if sharedPlaybackSession.isStreamLoaded || state.isPlaying {
-            updateMiniStatusForActiveTier()
-        }
+        updateMiniStatusForActiveTier()
         refreshMiniPlayerOverlayUI()
     }
 
@@ -7037,9 +7480,13 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
         sharedPlaybackSession.audioTracks = audioTracks
         sharedPlaybackSession.subtitleTracks = subtitleTracks
+        restoreMiniEmbeddedTrackIfReady()
     }
 
-    public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onSubtitleCue lines: [String], hasNativeSamples: Bool) {}
+    public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onSubtitleCue lines: [String], hasNativeSamples: Bool) {
+        guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
+        sharedPlaybackSession.noteEmbeddedText(lines.joined(separator: " "))
+    }
 
     public func avPlayerEngine(
         _ engine: MarcoAvPlayerEngine,
@@ -7053,12 +7500,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func avPlayerEngineDidComplete(_ engine: MarcoAvPlayerEngine) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .avplayer else { return }
-        isMiniPlaying = false
-        sharedPlaybackSession.isPlaying = false
-        sharedPlaybackSession.isBuffering = false
-        sharedPlaybackSession.stopEmbyReporter(positionMs: sharedPlaybackSession.currentDurationMs > 0 ? sharedPlaybackSession.currentDurationMs : sharedPlaybackSession.currentPositionMs)
-        updateMiniStatusForActiveTier()
-        refreshMiniPlayerOverlayUI()
+        finishMiniEpisode()
     }
 
     public func avPlayerEngine(_ engine: MarcoAvPlayerEngine, onFallbackToMpv positionMs: Int64, reason: String) {
@@ -7068,13 +7510,47 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     // MARK: - MarcoMpvMetalViewDelegate
 
+    public func mpvMetalViewNeedsVideoRecovery(_ view: MarcoMpvMetalView) {
+        let session = sharedPlaybackSession
+        guard !isSessionHandedOffToFullscreen, !isShowingPlaybackErrorOverlay,
+              session.activeEngineMode == .mpv, session.mpvMetalView === view, session.loadedStreamKey != nil,
+              let url = session.currentResolvedURL, let plan = session.activeAdaptivePlan else { return }
+        let position = isLiveRoomDetail ? 0 : max(session.currentPositionMs, view.currentPositionMs)
+        if !isLiveRoomDetail && !session.routeMonitor.recover(reopeningVideo: true) {
+            escalateMiniPlayerSilently(positionMs: position, failureReason: "画面恢复后再次停滞")
+            return
+        }
+        view.resetEngineForRecovery()
+        startMiniEnginePlayback(tier: session.activeDecoderTier, plan: plan, url: url,
+                                headers: session.currentResolvedHeaders, startPositionMs: position,
+                                isLive: isLiveRoomDetail, title: effectiveDisplayTitle,
+                                subtitle: focusedEpisode()?.name ?? "")
+    }
+
     public func mpvMetalViewDidLoadFile(_ view: MarcoMpvMetalView) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
-        markMiniStreamLoadedAndRevealVideo()
+        sharedPlaybackSession.skipOpeningOnLoad(context: sharedPlaybackSession.currentContext, storage: store.storage)
+        switch sharedPlaybackSession.subtitleChoice {
+        case .external, .off: view.selectSubtitleTrack(id: nil)
+        case .automatic, .embedded: break
+        }
+    }
+
+    public func mpvMetalView(_ view: MarcoMpvMetalView, onSubtitleTextChanged text: String) {
+        guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        switch sharedPlaybackSession.subtitleChoice {
+        case .external, .off: return
+        case .automatic, .embedded:
+            let cleaned = SubtitleDocumentCodec.stripMarkup(text)
+            sharedPlaybackSession.noteEmbeddedText(cleaned)
+            miniSubtitleLabel.text = cleaned
+        }
     }
 
     public func mpvMetalViewDidRenderFirstFrame(_ view: MarcoMpvMetalView) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        guard sharedPlaybackSession.loadedStreamKey != nil else { return }
+        sharedPlaybackSession.routeMonitor.firstFrame()
         markMiniStreamLoadedAndRevealVideo()
     }
 
@@ -7085,37 +7561,31 @@ public final class SplitMiniPlayerViewController: UIViewController,
         bufferedMs: Int64
     ) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        guard sharedPlaybackSession.loadedStreamKey != nil else { return }
+        // An opening decoder can publish zero before applying its resume seek.
+        if !sharedPlaybackSession.isStreamLoaded && positionMs < sharedPlaybackSession.currentPositionMs { return }
         sharedPlaybackSession.currentPositionMs = positionMs
         if durationMs > 0 { sharedPlaybackSession.currentDurationMs = durationMs }
         sharedPlaybackSession.currentBufferedMs = bufferedMs
+        updateMiniExternalSubtitle(at: positionMs)
         sharedPlaybackSession.reportEmbyProgress(positionMs: positionMs, isPaused: !isMiniPlaying)
+        evaluateMiniContinuity()
+        sharedPlaybackSession.viewing.sample(sharedPlaybackSession, storage: store.storage, isSeeking: isScrubbingTabletopSlider)
         if isDuoTabletopLayoutActive {
             refreshTabletopControlDeckUI()
-        }
-        if positionMs > 0 && sharedPlaybackSession.isStreamLoaded && !hasPlaybackErroredForCurrentLoad {
-            hideNetdiskAuthOverlay()
-            hideMiniPlaybackErrorOverlay()
-            if miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
         }
     }
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onBufferingChanged isBuffering: Bool) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
+        if sharedPlaybackSession.loadedStreamKey != nil { sharedPlaybackSession.routeMonitor.buffering(isBuffering) }
         sharedPlaybackSession.isBuffering = isBuffering
         if isBuffering {
-            miniLoadingSpinner.startAnimating()
+            showMiniBufferingIfNeeded()
         } else {
             miniLoadingSpinner.stopAnimating()
-            if sharedPlaybackSession.isStreamLoaded && !hasPlaybackErroredForCurrentLoad && miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
         }
+        updateMiniStatusForActiveTier()
     }
 
     public func mpvMetalView(
@@ -7127,6 +7597,10 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
         guard !hasPlaybackErroredForCurrentLoad && !isShowingPlaybackErrorOverlay else { return }
         let wasPlaying = isMiniPlaying
+        if isPlaying && !sharedPlaybackSession.isStreamLoaded {
+            // Audio-only streams have no Metal frame callback.
+            markMiniStreamLoadedAndRevealVideo()
+        }
         isMiniPlaying = isPlaying
         sharedPlaybackSession.isPlaying = isPlaying
         sharedPlaybackSession.isBuffering = isBuffering
@@ -7138,18 +7612,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
                 force: true
             )
         }
-        if isPlaying && sharedPlaybackSession.isStreamLoaded {
-            hideNetdiskAuthOverlay()
-            hideMiniPlaybackErrorOverlay()
-            if miniStagePosterView.alpha > 0.01 {
-                UIView.animate(withDuration: 0.22) {
-                    self.miniStagePosterView.alpha = 0.0
-                }
-            }
-        }
-        if sharedPlaybackSession.isStreamLoaded || isPlaying {
-            updateMiniStatusForActiveTier()
-        }
+        updateMiniStatusForActiveTier()
         refreshMiniPlayerOverlayUI()
     }
 
@@ -7157,6 +7620,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
         sharedPlaybackSession.audioTracks = snapshot.audioTracks
         sharedPlaybackSession.subtitleTracks = snapshot.subtitleTracks
+        restoreMiniEmbeddedTrackIfReady()
     }
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onVideoSizeChanged size: CGSize) {
@@ -7177,11 +7641,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     public func mpvMetalViewDidComplete(_ view: MarcoMpvMetalView) {
         guard !isSessionHandedOffToFullscreen, sharedPlaybackSession.activeEngineMode == .mpv else { return }
-        isMiniPlaying = false
-        sharedPlaybackSession.isPlaying = false
-        sharedPlaybackSession.isBuffering = false
-        updateMiniStatusForActiveTier()
-        refreshMiniPlayerOverlayUI()
+        finishMiniEpisode()
     }
 
     public func mpvMetalView(_ view: MarcoMpvMetalView, onError message: String) {

@@ -31,7 +31,7 @@ assert src.count("openSystemIme();") == 1 and "openSystemIme();" in method("void
 assert "lastInputClickMs = 0L;" in src[src.index("field.setOnFocusChangeListener"):]
 assert not any(x in src for x in ("SHOW_FORCED", "SOFT_INPUT_STATE_VISIBLE", "setShowSoftInputOnFocus(true)"))
 activation = "\n".join(map(method, [
-    "void openSystemIme()", "private void fallBackToSearchKeyboard()", "void hideSystemIme()",
+    "void openSystemIme()", "private void scheduleImeShowRetry(", "private void fallBackToSearchKeyboard()", "void hideSystemIme()",
 ]))
 activation = re.sub(r"android\.view\.inputmethod\.", "", activation)
 activation = activation.replace("android.text.Editable", "String")
@@ -74,8 +74,9 @@ class SearchImeHarness {
     }
     static class Ui {
         final ArrayList<Runnable> queued = new ArrayList<>();
-        void postDelayed(Runnable r, int ms) { ok(ms == 120); queued.add(r); }
+        void postDelayed(Runnable r, int ms) { ok(ms >= 120 && ms <= 700); queued.add(r); }
         void runOldest() { queued.remove(0).run(); }
+        void drainAll() { while (!queued.isEmpty()) runOldest(); }
     }
     class Host {
         final Ui ui = new Ui();
@@ -95,11 +96,12 @@ class SearchImeHarness {
     final Object keyboard = new Object();
     final Draft imeDraft = new Draft();
     EditText composition = null;
-    boolean imeActive, syncingInput, current = true;
-    int imeShowGeneration;
+    private static final int[] IME_RETRY_DELAYS_MS = {120, 200, 320, 480, 680};
+    boolean imeActive, imeSoftInputConfirmed, imeNudgePosted, syncingInput, current = true;
+    int imeShowGeneration, imeNudgeCount;
     int safeSelectionIndex(int x, int n) { return Math.min(n, x); }
     boolean current() { return current; }
-    void finishSystemIme(boolean commit) { imeActive = false; }
+    void finishSystemIme(boolean commit) { imeActive = false; imeSoftInputConfirmed = false; }
     void syncTvPinyinBarVisibility() {}
     ACTIVATE
     public static void main(String[] args) {
@@ -117,11 +119,14 @@ class SearchImeHarness {
         h.finishSystemIme(false); h.hideSystemIme(); h.openSystemIme();
         int n = h.a.im.shows; h.a.ui.runOldest();
         ok(h.a.im.shows == n);                                                    // Old attempt after reopen
+        // Simulate cold TV IME service taking ~400ms (2 failed retries before binding on 3rd retry)
+        h.a.ui.runOldest(); h.a.ui.runOldest();
+        ok(h.imeActive && h.a.root.moves == 0);                                   // Must NOT prematurely abort at 120ms!
         h.a.im.accepts = true; h.a.ui.runOldest();
-        ok(h.imeActive && h.a.im.shows == n + 1);                                 // Bounded retry succeeds
+        ok(h.imeActive && h.imeSoftInputConfirmed && h.a.root.moves == 0);        // Bounded multi-step retry succeeds
         h.finishSystemIme(false); h.hideSystemIme();
-        h.a.im.accepts = false; h.openSystemIme(); h.a.ui.runOldest();
-        ok(!h.imeActive && h.a.root.moves == 1 && !h.input.cursor);                // App keyboard fallback
+        h.a.im.accepts = false; h.openSystemIme(); h.a.ui.drainAll();
+        ok(!h.imeActive && h.a.root.moves == 1 && !h.input.cursor);                // App keyboard fallback after full budget
         h.a.im = null; h.openSystemIme();
         ok(!h.imeActive && h.a.root.moves == 2);                                   // Missing service
         h.current = false; h.openSystemIme();

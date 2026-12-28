@@ -59,9 +59,18 @@ public final class MobileSourceAndNetdiskSyncChecks {
         repoA.origin = "https://warehouse.example/sub_a.json";
         repoA.depots =
                 new JSONArray()
-                        .put(new JSONObject().put("name", "主线子仓A").put("url", "https://warehouse.example/sub_a.json"))
-                        .put(new JSONObject().put("name", "备用子仓B").put("url", "https://warehouse.example/sub_b.json"))
-                        .put(new JSONObject().put("name", "失效子仓C").put("url", "https://warehouse.example/sub_c.json"));
+                        .put(
+                                new JSONObject()
+                                        .put("name", "主线子仓A")
+                                        .put("url", "https://warehouse.example/sub_a.json"))
+                        .put(
+                                new JSONObject()
+                                        .put("name", "备用子仓B")
+                                        .put("url", "https://warehouse.example/sub_b.json"))
+                        .put(
+                                new JSONObject()
+                                        .put("name", "失效子仓C")
+                                        .put("url", "https://warehouse.example/sub_c.json"));
 
         Cms.Config repoB = new Cms.Config();
         repoB.warehouse = "https://warehouse.example/multi.json";
@@ -82,7 +91,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                                 repoA.depots.getJSONObject(1),
                                 repoA.depots.getJSONObject(2),
                                 repoA.depots.getJSONObject(2)));
-        check(added == 2 && SourcePicker.listRemovedDepots(savedDepots).size() == 2,
+        check(
+                added == 2 && SourcePicker.listRemovedDepots(savedDepots).size() == 2,
                 "recordRemovedDepots records batch deletions and deduplicates entries");
 
         SourcePicker.applyDepotEditsToConfig(repoA, savedDepots);
@@ -95,7 +105,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
                 "applyDepotEditsToConfig strips deleted sub-depots consistently across sub-depot switches");
 
         boolean restoredOne =
-                SourcePicker.restoreRemovedDepot(savedDepots, "https://warehouse.example/sub_b.json");
+                SourcePicker.restoreRemovedDepot(
+                        savedDepots, "https://warehouse.example/sub_b.json");
         check(
                 restoredOne && SourcePicker.listRemovedDepots(savedDepots).size() == 1,
                 "restoreRemovedDepot restores a single sub-depot while keeping remaining deletions hidden");
@@ -125,8 +136,14 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && "s3".equals(srcCfg.sites.get(1).key),
                 "SourcePicker.applyEditsToConfig removes deleted source routes deterministically");
 
-        String settingsSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
-        String pickerSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/SourcePicker.java");
+        String settingsSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/pilipala/marcomovie/MobileSettingsScreen.java");
+        String pickerSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/pilipala/marcomovie/SourcePicker.java");
         boolean indexedManageSources = false;
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.all()) {
             if ("ms-manage-sources".equals(e.key)) {
@@ -148,7 +165,8 @@ public final class MobileSourceAndNetdiskSyncChecks {
         // -----------------------------------------------------------------
         check(
                 !NetdiskCookieSync.isExcludedAppPrefName("com.pilipala.marcomovie_preferences.xml")
-                        && !NetdiskCookieSync.isExcludedAppPrefName("com.pilipala.marcomovie_preferences")
+                        && !NetdiskCookieSync.isExcludedAppPrefName(
+                                "com.pilipala.marcomovie_preferences")
                         && !NetdiskCookieSync.isExcludedAppPrefName("NewWexFnw_preferences.xml")
                         && !NetdiskCookieSync.isExcludedAppPrefName("AiWex_preferences.xml")
                         && NetdiskCookieSync.isExcludedAppPrefName("movie.xml")
@@ -189,7 +207,9 @@ public final class MobileSourceAndNetdiskSyncChecks {
             vault.put("quark", "__pus=qk_test_123456; __puus=qk_puus_999999");
             vault.put("uc", "__pus=uc_test_123456; __puus=uc_puus_888888");
             vault.put("uc_tv", "uctv_ref_token_1234567890abcdef");
-            vault.put("baidu", "BDUSS=baidu_bduss_1234567890; STOKEN=baidu_stoken_987654; BAIDUID=bid_111");
+            vault.put(
+                    "baidu",
+                    "BDUSS=baidu_bduss_1234567890; STOKEN=baidu_stoken_987654; BAIDUID=bid_111");
             vault.put("ali", "0123456789abcdef0123456789abcdef");
             vault.put("115", "UID=115_uid_12345; CID=115_cid_67890; SEID=115_seid_abcde");
             vault.put("139", "Basic MTNfMTM5X2F1dGhfdG9rZW4xMjM0NTY=");
@@ -203,18 +223,23 @@ public final class MobileSourceAndNetdiskSyncChecks {
                             Collections.<File>emptyList(),
                             "quark,uc,baidu,ali");
             int panWritten =
-                    NetdiskCookieSync.mirrorVaultToPanDirs(vault, Collections.singletonList(panDir));
+                    NetdiskCookieSync.mirrorVaultToPanDirs(
+                            vault, Collections.singletonList(panDir));
 
-            // Verify cloud-drive.json, Cloud-drive.txt, config_center.json, AiWex JSON, PG cache files
+            // Verify cloud-drive.json, Cloud-drive.txt, config_center.json, AiWex JSON, PG cache
+            // files
             JSONObject cdJson =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(tvDir, "cloud-drive.json"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(tvDir, "cloud-drive.json"), 65536));
             JSONObject aiWexCfg =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(aiWexDir, "wexfnwconfig.json"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(aiWexDir, "wexfnwconfig.json"), 65536));
             JSONObject bdPg =
                     new JSONObject(
-                            NetdiskCookieSync.readTextFile(new File(tvDir, ".baidu_user.pg"), 65536));
+                            NetdiskCookieSync.readTextFile(
+                                    new File(tvDir, ".baidu_user.pg"), 65536));
             JSONObject aliPg =
                     new JSONObject(
                             NetdiskCookieSync.readTextFile(new File(tvDir, ".ali.pg"), 65536));
@@ -255,9 +280,12 @@ public final class MobileSourceAndNetdiskSyncChecks {
             JSONObject panAuth = NetdiskCookieSync.panAuthorizedExt("scope_demo", vault, 9982);
             check(
                     panAuth != null
-                            && panAuth.optString("quark").contains("/file/account/scope_demo/quark?grant=")
-                            && panAuth.optString("baidu").contains("/file/account/scope_demo/baidu?grant=")
-                            && panAuth.optString("ali").contains("/file/account/scope_demo/ali?grant="),
+                            && panAuth.optString("quark")
+                                    .contains("/file/account/scope_demo/quark?grant=")
+                            && panAuth.optString("baidu")
+                                    .contains("/file/account/scope_demo/baidu?grant=")
+                            && panAuth.optString("ali")
+                                    .contains("/file/account/scope_demo/ali?grant="),
                     "panAuthorizedExt builds scoped loopback credential endpoints for Pan static priming");
 
             // Verify purge removes all new PG variants cleanly
@@ -274,8 +302,14 @@ public final class MobileSourceAndNetdiskSyncChecks {
         }
 
         // Verify CspEngine, SourceController & AndroidManifest wiring
-        String cspSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/CspEngine.java");
-        String scSrc = readUtf8(root, "android-mobile/src/main/java/com/pilipala/marcomovie/SourceController.java");
+        String cspSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/pilipala/marcomovie/CspEngine.java");
+        String scSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/pilipala/marcomovie/SourceController.java");
         String manifestSrc = readUtf8(root, "android-mobile/src/main/AndroidManifest.xml");
         check(
                 cspSrc.contains("ObservingSharedPreferences")
@@ -287,6 +321,7 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && manifestSrc.contains("requestLegacyExternalStorage=\"true\""),
                 "CspEngine ObservingSharedPreferences, pure-DEX loader eviction, spUtils self-heal, and manifest storage support wired");
 
-        System.out.println("ALL MOBILE SOURCE & NETDISK SYNC CHECKS PASSED (" + passed + " checks)");
+        System.out.println(
+                "ALL MOBILE SOURCE & NETDISK SYNC CHECKS PASSED (" + passed + " checks)");
     }
 }

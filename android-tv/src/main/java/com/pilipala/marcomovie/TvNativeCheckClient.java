@@ -181,19 +181,16 @@ final class TvNativeCheckClient implements AutoCloseable {
         if (target == null) throw new IOException("来源搜索进程未能连接");
         if (!scope.valid() || Thread.currentThread().isInterrupted())
             throw new InterruptedException();
-        // Per-request reply token ensures concurrent pages on the shared connection cancel independently.
-        Messenger requestToken =
-                new Messenger(new Handler(Looper.getMainLooper(), msg -> true));
+        // Per-request reply token ensures concurrent pages on the shared connection cancel
+        // independently.
+        Messenger requestToken = new Messenger(new Handler(Looper.getMainLooper(), msg -> true));
         Message query = Message.obtain(null, TvNativeCheckService.SEARCH_PAGE);
         query.replyTo = requestToken;
         Bundle data = TvNativeCheckService.request(config, site);
         data.putString("term", term);
         data.putInt("page", page);
         long budgetMs = RequestScope.remainingBudgetMs();
-        long waitMs =
-                budgetMs > 0L && budgetMs < 30_000L
-                        ? Math.max(2500L, budgetMs)
-                        : 30_000L;
+        long waitMs = budgetMs > 0L && budgetMs < 30_000L ? Math.max(2500L, budgetMs) : 30_000L;
         long until = SystemClock.elapsedRealtime() + waitMs;
         data.putLong("until", until);
         ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();

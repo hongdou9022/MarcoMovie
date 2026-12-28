@@ -277,6 +277,14 @@ public final class MediaBadges: @unchecked Sendable {
         pattern: #"(?:烂番茄(?:新鲜度|指数|好评率|评分)?|新鲜度|Tomatometer|Rotten\s*Tomatoes)\s*[:：为是达]?\s*(\d{1,3})\s*%|(\d{1,3})\s*%\s*(?:的)?(?:烂番茄|新鲜度)"#,
         options: [.caseInsensitive]
     )
+    private static let imdbScoreRegex = try! NSRegularExpression(
+        pattern: #"IMDb(?:评分)?\s*[:：★]?\s*([1-9]\.\d|10\.0)(?![0-9])"#,
+        options: [.caseInsensitive]
+    )
+    private static let metacriticScoreRegex = try! NSRegularExpression(
+        pattern: #"(?:Metacritic|Metascore|MTC)(?:评分)?\s*[:：]?\s*(\d{1,3})(?![0-9%])"#,
+        options: [.caseInsensitive]
+    )
 
     private init(rules: [CompiledBadgeRule], comboRules: [CompiledComboRule]) {
         self.rules = rules
@@ -753,6 +761,34 @@ public final class MediaBadges: @unchecked Sendable {
             return nil
         }
         return pct
+    }
+
+    public static func extractImdbScore(from text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        guard let m = imdbScoreRegex.firstMatch(in: trimmed, range: range),
+              let r = Range(m.range(at: 1), in: trimmed),
+              let v = Double(trimmed[r]),
+              v >= 1.0 && v <= 10.0
+        else {
+            return nil
+        }
+        return v
+    }
+
+    public static func extractMetacriticScore(from text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        guard let m = metacriticScoreRegex.firstMatch(in: trimmed, range: range),
+              let r = Range(m.range(at: 1), in: trimmed),
+              let score = Int(trimmed[r]),
+              (1...100).contains(score)
+        else {
+            return nil
+        }
+        return score
     }
 
     /// Combines title, remarks, line name, sample episode names/originalFileNames,
@@ -1402,19 +1438,67 @@ public final class MediaBadges: @unchecked Sendable {
 
 // MARK: - Home Hero Tri-Rating & Taxonomy Editorial Resolver
 
+/// Optional aggregated external ratings from MDBList / OMDb / Trakt API routes.
+public struct HeroExtraRatings: Equatable, Hashable, Sendable {
+    public let rtScore: Int?
+    public let rtAudienceScore: Int?
+    public let imdbScore: Double?
+    public let metacriticScore: Int?
+    public let traktScore: Double?
+    public let letterboxdScore: Double?
+
+    public var hasAnyScore: Bool {
+        rtScore != nil
+            || rtAudienceScore != nil
+            || imdbScore != nil
+            || metacriticScore != nil
+            || traktScore != nil
+            || letterboxdScore != nil
+    }
+
+    public init(
+        rtScore: Int? = nil,
+        rtAudienceScore: Int? = nil,
+        imdbScore: Double? = nil,
+        metacriticScore: Int? = nil,
+        traktScore: Double? = nil,
+        letterboxdScore: Double? = nil
+    ) {
+        self.rtScore = rtScore
+        self.rtAudienceScore = rtAudienceScore
+        self.imdbScore = imdbScore
+        self.metacriticScore = metacriticScore
+        self.traktScore = traktScore
+        self.letterboxdScore = letterboxdScore
+    }
+}
+
 /// Structured rating and taxonomy metadata displayed on Home immersive Hero slides:
-/// Douban / TMDB / Rotten Tomatoes scores + Year + Country/Region + Media Category + Genres.
+/// Douban / TMDB / Rotten Tomatoes (Critic & Popcornmeter) / IMDb / Metacritic / Trakt / Letterboxd
+/// + Year + Country/Region + Media Category + Genres.
 public struct HeroEditorialMetadata: Equatable, Hashable, Sendable {
     public let doubanScore: Double?
     public let tmdbScore: Double?
     public let rtScore: Int?
+    public let rtAudienceScore: Int?
+    public let imdbScore: Double?
+    public let metacriticScore: Int?
+    public let traktScore: Double?
+    public let letterboxdScore: Double?
     public let year: String
     public let countryArea: String
     public let mediaCategory: String
     public let genres: [String]
 
     public var hasAnyRating: Bool {
-        doubanScore != nil || tmdbScore != nil || rtScore != nil
+        doubanScore != nil
+            || tmdbScore != nil
+            || rtScore != nil
+            || rtAudienceScore != nil
+            || imdbScore != nil
+            || metacriticScore != nil
+            || traktScore != nil
+            || letterboxdScore != nil
     }
 
     public var formattedGenres: String {
@@ -1437,15 +1521,37 @@ public struct HeroEditorialMetadata: Equatable, Hashable, Sendable {
         year: String = "",
         countryArea: String = "",
         mediaCategory: String = "",
-        genres: [String] = []
+        genres: [String] = [],
+        rtAudienceScore: Int? = nil,
+        imdbScore: Double? = nil,
+        metacriticScore: Int? = nil,
+        traktScore: Double? = nil,
+        letterboxdScore: Double? = nil
     ) {
         self.doubanScore = doubanScore
         self.tmdbScore = tmdbScore
         self.rtScore = rtScore
+        self.rtAudienceScore = rtAudienceScore
+        self.imdbScore = imdbScore
+        self.metacriticScore = metacriticScore
+        self.traktScore = traktScore
+        self.letterboxdScore = letterboxdScore
         self.year = year
         self.countryArea = countryArea
         self.mediaCategory = mediaCategory
         self.genres = genres
+    }
+}
+
+public extension CmsVideo {
+    /// The catalogue owns the presentation. Only the selected resource's
+    /// identity and playable data travel back to history, downloads and playback.
+    func withPlaybackResources(from source: CmsVideo) -> CmsVideo {
+        var result = self
+        result.id = source.id
+        result.lines = source.lines
+        result.sourceWarnings = source.sourceWarnings
+        return result
     }
 }
 
@@ -1507,12 +1613,12 @@ public enum HeroEditorialMetadataResolver {
         "folder", "dir", "directory",
     ]
 
-    /// True when `remarks` is solely a rating badge string (e.g. `豆瓣 8.8`, `TMDB 8.2`, `新鲜度 92%`)
+    /// True when `remarks` is solely a rating badge string (e.g. `豆瓣 8.8`, `TMDB 8.2`, `新鲜度 92%`, `IMDb 8.5`)
     /// so the Hero top remarks pill avoids duplicating dedicated rating nameplates.
     public static func isPureRatingRemarks(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let pattern = #"^(?:(?:豆瓣(?:评分)?|TMDB(?:评分)?|IMDb|烂番茄(?:新鲜度)?|新鲜度|评分)\s*[:：★]?\s*\d+(?:\.\d+)?%?(?:\s*[·•|/]\s*)?)+$"#
+        let pattern = #"^(?:(?:豆瓣(?:评分)?|TMDB(?:评分)?|IMDb|Metacritic|MTC|Trakt|Letterboxd|烂番茄(?:新鲜度)?|爆米花|新鲜度|评分)\s*[:：★]?\s*\d+(?:\.\d+)?%?(?:\s*[·•|/]\s*)?)+$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
             return false
         }
@@ -1525,12 +1631,13 @@ public enum HeroEditorialMetadataResolver {
         doubanMeta: StylizedTitleLogoService.DoubanFastMetadataResult? = nil,
         tmdbMeta: TmdbNetworkCoordinator.TmdbFastMetadataResult? = nil,
         rtScoreOverride: Int? = nil,
-        curatedGenreFallback: String = ""
+        curatedGenreFallback: String = "",
+        extraRatings: HeroExtraRatings? = nil
     ) -> HeroEditorialMetadata {
         let combinedMeta = "\(video.remarks) \(video.description)"
         let cardSub = CuratedDiscoveryService.parseDoubanCardSubtitle(video.description)
 
-        // 1. Tri-Rating Indices (Douban / TMDB / Rotten Tomatoes)
+        // 1. Multi-Rating Indices (Douban / TMDB / RT Critic / RT Audience / IMDb / Metacritic / Trakt / Letterboxd)
         let rawDouban = validDouban(video.doubanScore)
             ?? validDouban(doubanMeta?.rating)
             ?? MediaBadges.extractDoubanScore(from: combinedMeta)
@@ -1538,9 +1645,22 @@ public enum HeroEditorialMetadataResolver {
             ?? validTmdb(tmdbMeta?.tmdbScore)
             ?? MediaBadges.extractTmdbScore(from: combinedMeta)
         let rawRt = validRt(rtScoreOverride)
+            ?? validRt(extraRatings?.rtScore)
             ?? validRt(video.rtScore)
             ?? MediaBadges.extractRtScore(from: combinedMeta)
             ?? CuratedDiscoveryService.lookupKnownRtScore(forTitle: video.title)
+        let rawRtAudience = validRt(extraRatings?.rtAudienceScore)
+            ?? validRt(video.rtAudienceScore)
+        let rawImdb = validTmdb(extraRatings?.imdbScore)
+            ?? validTmdb(video.imdbScore)
+            ?? MediaBadges.extractImdbScore(from: combinedMeta)
+        let rawMetacritic = validRt(extraRatings?.metacriticScore)
+            ?? validRt(video.metacriticScore)
+            ?? MediaBadges.extractMetacriticScore(from: combinedMeta)
+        let rawTrakt = validTmdb(extraRatings?.traktScore)
+            ?? validTmdb(video.traktScore)
+        let rawLetterboxd = validFivePoint(extraRatings?.letterboxdScore)
+            ?? validFivePoint(video.letterboxdScore)
 
         // 2. Year
         let year = firstNonEmpty(
@@ -1590,7 +1710,12 @@ public enum HeroEditorialMetadataResolver {
             year: year,
             countryArea: countryArea,
             mediaCategory: mediaCategory,
-            genres: genres
+            genres: genres,
+            rtAudienceScore: rawRtAudience,
+            imdbScore: rawImdb,
+            metacriticScore: rawMetacritic,
+            traktScore: rawTrakt,
+            letterboxdScore: rawLetterboxd
         )
     }
 
@@ -1604,14 +1729,28 @@ public enum HeroEditorialMetadataResolver {
         return round(v * 10.0) / 10.0
     }
 
+    private static func validFivePoint(_ value: Double?) -> Double? {
+        guard let v = value, v.isFinite, v >= 0.5 && v <= 5.0 else { return nil }
+        return round(v * 10.0) / 10.0
+    }
+
     private static func validRt(_ value: Int?) -> Int? {
         guard let v = value, (1...100).contains(v) else { return nil }
         return v
     }
 
+    public static func meaningfulText(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.lowercased() {
+        case "未知", "未知地区", "暂无", "暂无简介", "暂无剧情简介", "暂无剧情", "暂无介绍",
+             "无", "null", "undefined", "unknown", "n/a", "-": return ""
+        default: return trimmed
+        }
+    }
+
     private static func firstNonEmpty(_ values: String...) -> String {
         for v in values {
-            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = meaningfulText(v)
             if !t.isEmpty { return t }
         }
         return ""
@@ -1712,7 +1851,7 @@ public enum HeroEditorialMetadataResolver {
         let lowerCat = mediaCategory.lowercased()
 
         for src in sources {
-            let trimmed = src.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = meaningfulText(src)
             guard !trimmed.isEmpty else { continue }
             for rawPiece in trimmed.components(separatedBy: seps) {
                 let token = rawPiece.trimmingCharacters(in: .whitespacesAndNewlines)

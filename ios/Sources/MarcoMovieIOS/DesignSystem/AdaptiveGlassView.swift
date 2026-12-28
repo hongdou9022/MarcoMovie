@@ -15,12 +15,14 @@ public enum MarcoGlassStyle: Equatable, Sendable {
 /// Reusable translucent surface that renders genuine hardware-refractive `UIGlassEffect` on iOS 26+
 /// and crisp system materials with a single subtle hairline edge on iOS 14–25.
 public final class MarcoGlassSurfaceView: UIView {
-    /// Deep obsidian smoked Liquid Glass tint (`rgba(0.05, 0.06, 0.09, 0.44)`) for iOS 26 `UIGlassEffect(style: .clear)`.
-    public static let smokedTintColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.44)
-    /// Low-opacity obsidian backing fill paired with `.systemUltraThinMaterialDark` on iOS 14–25.
-    public static let fallbackSmokedFillColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.34)
-    /// Subtle 0.11 white hairline border for iOS 14–25 smoked glass overlays.
-    public static let fallbackHairlineBorderColor = UIColor.white.withAlphaComponent(0.11)
+    /// Deep obsidian smoked Liquid Glass tint (`rgba(0.05, 0.06, 0.09, 0.72)`) for iOS 26 `UIGlassEffect(style: .clear)`.
+    public static let smokedTintColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.72)
+    /// Smoked obsidian veil inside `contentView` on iOS 26 so white glyphs stay crisp even over `#F2F2F7` Light Mode canvas.
+    public static let nativeGlassContentVeilColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.38)
+    /// High-contrast obsidian backing fill paired with `.systemUltraThinMaterialDark` on iOS 14–25.
+    public static let fallbackSmokedFillColor = UIColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 0.68)
+    /// Subtle 0.20 white hairline border for iOS 14–25 smoked glass overlays.
+    public static let fallbackHairlineBorderColor = UIColor.white.withAlphaComponent(0.20)
 
     public private(set) var style: MarcoGlassStyle
     public let isInteractive: Bool
@@ -188,17 +190,21 @@ public final class MarcoGlassSurfaceView: UIView {
     }
 
     private func applyBorder() {
-        // Native iOS 26 UIGlassEffect renders its own optical specular edge; avoid double borders.
+        // Native iOS 26 UIGlassEffect renders its own optical specular edge; pair with smoked veil so Light Mode never washes out.
         if Self.usesNativeGlass26() {
             effectView.backgroundColor = .clear
-            effectView.contentView.backgroundColor = .clear
+            if effectView.contentView.backgroundColor == nil || effectView.contentView.backgroundColor == .clear {
+                effectView.contentView.backgroundColor = Self.nativeGlassContentVeilColor
+            }
             effectView.layer.borderWidth = 0
             effectView.layer.borderColor = nil
             return
         }
         let scale = window?.screen.scale ?? UIScreen.main.scale
         effectView.backgroundColor = Self.fallbackSmokedFillColor
-        effectView.contentView.backgroundColor = .clear
+        if effectView.contentView.backgroundColor == Self.nativeGlassContentVeilColor {
+            effectView.contentView.backgroundColor = .clear
+        }
         effectView.layer.borderWidth = 1.0 / max(scale, 1.0)
         effectView.layer.borderColor = Self.fallbackHairlineBorderColor.cgColor
     }

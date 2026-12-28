@@ -49,6 +49,7 @@ public final class NodeRuntime { public static void start(android.content.Contex
                     '-cp', PARSER, '-d', classes, *sources,
                     ROOT / 'shared/java/com/pilipala/source/Json.java',
                     ROOT / 'shared/java/com/pilipala/source/Warehouse.java',
+                    ROOT / 'shared/java/com/pilipala/emby/CheckedScript.java',
                     ROOT / 'shared/java/com/pilipala/catpaw/CatPawHost.java',
                     *(SRC / name for name in ('Cms.java', 'RequestScope.java', 'SourceEngine.java',
                                                'DrpyEngine.java', 'MediaOptions.java', 'ProxyAddress.java')),

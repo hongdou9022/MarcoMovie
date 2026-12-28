@@ -415,20 +415,23 @@ public final class MobileIssueWaveChecks {
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/pilipala/marcomovie/MobileHomePage.java");
+        String mainSrc =
+                readUtf8(
+                        root,
+                        "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java");
         check(
                 homeSrc.contains("heroHolder.setClipChildren(true);")
                         && homeSrc.contains("billboard.setClipChildren(true);")
-                        && homeSrc.contains("WatchHistory.collapseCrossDeviceDuplicates("),
+                        && (homeSrc.contains("WatchHistory.collapseCrossDeviceDuplicates(")
+                                || (homeSrc.contains("a.collapsedWatchHistory(")
+                                        && mainSrc.contains(
+                                                "WatchHistory.collapseCrossDeviceDuplicates("))),
                 "Issues #250 & #274: MobileHomePage clips hero slides cleanly and collapses duplicate continue-watching rows");
 
         String sysPlayerSrc =
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/pilipala/marcomovie/SystemPlayer.java");
-        String mainSrc =
-                readUtf8(
-                        root,
-                        "android-mobile/src/main/java/com/pilipala/marcomovie/MainActivity.java");
         check(
                 sysPlayerSrc.contains("sys-player-release")
                         && mainSrc.contains("SourceController.trimIdleSearchEngines(this);"),

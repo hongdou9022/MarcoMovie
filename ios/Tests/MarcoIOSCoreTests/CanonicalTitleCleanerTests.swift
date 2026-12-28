@@ -422,4 +422,59 @@ final class CanonicalTitleCleanerTests: XCTestCase {
             "rotateNetworkSessions() must reset Wikimedia circuit breaker"
         )
     }
+
+    // MARK: - 7. Glued Trailing Release Year Cleaning & Historical/Landmark Title Safety
+
+    func testGluedTrailingReleaseYearCleaningAndHistoricalTitleSafety() {
+        // Positive glued release years (from real device spider feeds: `戴帽子的猫2026`, `爱的部2026`)
+        let catHat = CanonicalTitleCleaner.parse("戴帽子的猫2026")
+        XCTAssertEqual(catHat.cleanedTitle, "戴帽子的猫")
+        XCTAssertEqual(catHat.extractedYear, "2026")
+
+        let loveDept = CanonicalTitleCleaner.parse("爱的部2026")
+        XCTAssertEqual(loveDept.cleanedTitle, "爱的部")
+        XCTAssertEqual(loveDept.extractedYear, "2026")
+
+        let catHatQuality = CanonicalTitleCleaner.parse("戴帽子的猫2026 4K 杜比视界")
+        XCTAssertEqual(catHatQuality.cleanedTitle, "戴帽子的猫")
+        XCTAssertEqual(catHatQuality.extractedYear, "2026")
+
+        let qynGluedSeason = CanonicalTitleCleaner.parse("庆余年2024 第2季 4K")
+        XCTAssertEqual(qynGluedSeason.cleanedTitle, "庆余年 第2季")
+        XCTAssertEqual(qynGluedSeason.extractedYear, "2024")
+        XCTAssertEqual(qynGluedSeason.explicitSeasonOrPart, "第2季")
+
+        let duneGlued = CanonicalTitleCleaner.parse("Dune2024")
+        XCTAssertEqual(duneGlued.cleanedTitle, "Dune")
+        XCTAssertEqual(duneGlued.extractedYear, "2024")
+
+        // Protected temporal/historical/landmark/sci-fi titles MUST NEVER lose their year
+        let protectedCases: [String] = [
+            "请回答1988",
+            "回到2026",
+            "回到2026年",
+            "重返1988",
+            "穿越2025",
+            "2012",
+            "1917",
+            "2001太空漫游",
+            "海上钢琴师1900",
+            "银翼杀手2049",
+            "赛博朋克2077",
+            "1984",
+            "2026春晚",
+        ]
+        for title in protectedCases {
+            let parsed = CanonicalTitleCleaner.parse(title)
+            XCTAssertEqual(
+                parsed.cleanedTitle,
+                title,
+                "Protected historical/landmark title '\(title)' must NOT have its year stripped (got '\(parsed.cleanedTitle)')"
+            )
+            XCTAssertNil(
+                parsed.extractedYear,
+                "Protected title '\(title)' must NOT extract its intrinsic year (got '\(parsed.extractedYear ?? "")')"
+            )
+        }
+    }
 }

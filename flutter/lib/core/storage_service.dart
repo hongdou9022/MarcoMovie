@@ -32,6 +32,8 @@ import 'storage_file_store.dart';
 import 'webdav_bind_crypto.dart';
 import 'artwork/hero_artwork_coordinator.dart';
 import 'windows_window_bounds.dart';
+import 'windows_video_quality.dart';
+import 'windows_gpu_profile.dart';
 
 export 'storage_file_store.dart';
 
@@ -318,6 +320,14 @@ class StorageService {
   static const String keyHlsAdRemovalEnabled = 'hls_ad_removal_enabled';
   static const String keyMediaDiskCacheLimitMb = 'media_disk_cache_limit_mb';
   static const String keyCmsSniffRules = 'cms_sniff_rules_v1';
+  static const String keyPanSearchMode = 'pan_search_mode_v1';
+  static const String keyPanSearchAutoExtract = 'pan_search_auto_extract_v1';
+  static const String keyPanSearchIncludeNetdiskVod =
+      'pan_search_include_netdisk_vod_v1';
+  static const String keyPanSouInstances = 'pan_sou_instances_v1';
+  static const String keyCustomPanApis = 'pan_custom_apis_v1';
+  static const String keyDisabledExtractedPanKeys =
+      'pan_disabled_extracted_keys_v1';
   static const String keyCmsAds = 'cms_ads_v1';
   static const String keyCachedSniffRules = 'cached_sniff_rules_v1';
   static const String keyCachedAdHosts = 'cached_ad_hosts_v1';
@@ -1006,6 +1016,12 @@ class StorageService {
   bool get episodesDescending => _prefs.getBool(keyEpisodesDescending) ?? false;
   double get playSpeed =>
       (_prefs.getDouble(keyPlaySpeed) ?? 1.0).clamp(minPlaySpeed, maxPlaySpeed);
+  bool get windowsSeamlessEpisodes =>
+      _prefs.getBool('windows_seamless_episodes') ?? true;
+  Future<void> setWindowsSeamlessEpisodes(bool value) async {
+    await _prefs.setBool('windows_seamless_episodes', value);
+  }
+
   bool get autoNext => _prefs.getBool(keyAutoNext) ?? true;
   int get skipIntroSec => (_prefs.getInt(keySkipIntroSec) ?? 0).clamp(0, 600);
   int get skipOutroSec => (_prefs.getInt(keySkipOutroSec) ?? 0).clamp(0, 600);
@@ -1107,6 +1123,24 @@ class StorageService {
       WindowsPlaybackEngine.fromId(
         _prefs.getString(WindowsPlaybackEngine.prefKey),
       ).id;
+  bool get windowsAutomaticEngine =>
+      !_prefs.containsKey(WindowsPlaybackEngine.prefKey);
+  WindowsPlaybackEngine get windowsVodEngine {
+    if (!windowsAutomaticEngine) {
+      return WindowsPlaybackEngine.fromId(windowsPlaybackEngine);
+    }
+    // Preserve explicit MPV picture and sound choices across upgrades.
+    final quality = _prefs.getString(WindowsVideoQualityController.prefKeyQualityPreset);
+    final anime = Anime4kPreset.fromId(_prefs.getString(Anime4kController.prefKeyPreset));
+    final gpu = WindowsGpuProfile.current.value;
+    if ((quality != null && !WindowsVideoQualityController.locked(WindowsQualityPreset.fromId(quality))) ||
+        AudioLoudnessPreset.fromId(_prefs.getString(
+            WindowsVideoQualityController.prefKeyLoudnessPreset)) != AudioLoudnessPreset.off ||
+        (anime != Anime4kPreset.off && gpu?.lock(anime.index, 0, 0) == null)) {
+      return WindowsPlaybackEngine.mpv;
+    }
+    return WindowsPlaybackEngine.mdk;
+  }
   String get iosPlaybackEngineMode =>
       IosPlaybackEngineMode.fromId(
         _prefs.getString(IosMpvProfile.prefKeyEngineMode),
@@ -3389,6 +3423,10 @@ class StorageService {
     await _prefs.setString(keyPlayerKernel, kernel.trim());
   }
   Future<void> setWindowsPlaybackEngine(String engine) async {
+    if (engine == 'auto') {
+      await _prefs.remove(WindowsPlaybackEngine.prefKey);
+      return;
+    }
     final normalized = WindowsPlaybackEngine.fromId(engine).id;
     await _prefs.setString(WindowsPlaybackEngine.prefKey, normalized);
   }
@@ -8914,5 +8952,63 @@ class StorageService {
 
   Future<void> resetIosPlayerToolbarItems() async {
     await _prefs.remove(keyIosPlayerToolbarItems);
+  }
+
+  String get panSearchMode =>
+      (_prefs.getString(keyPanSearchMode) ?? 'subscription').trim();
+
+  Future<void> setPanSearchMode(String mode) async {
+    final normalized =
+        mode.trim().toLowerCase() == 'pan' ? 'pan' : 'subscription';
+    await _prefs.setString(keyPanSearchMode, normalized);
+  }
+
+  bool get panSearchAutoExtract =>
+      _prefs.getBool(keyPanSearchAutoExtract) ?? true;
+
+  Future<void> setPanSearchAutoExtract(bool enabled) async {
+    await _prefs.setBool(keyPanSearchAutoExtract, enabled);
+  }
+
+  bool get panSearchIncludeNetdiskVod =>
+      _prefs.getBool(keyPanSearchIncludeNetdiskVod) ?? false;
+
+  Future<void> setPanSearchIncludeNetdiskVod(bool enabled) async {
+    await _prefs.setBool(keyPanSearchIncludeNetdiskVod, enabled);
+  }
+
+  String get panSouInstancesRaw =>
+      _prefs.getString(keyPanSouInstances) ?? '';
+
+  Future<void> setPanSouInstancesRaw(String json) async {
+    await _prefs.setString(keyPanSouInstances, json);
+  }
+
+  String get customPanApisRaw =>
+      _prefs.getString(keyCustomPanApis) ?? '';
+
+  Future<void> setCustomPanApisRaw(String json) async {
+    await _prefs.setString(keyCustomPanApis, json);
+  }
+
+  Set<String> get disabledExtractedPanKeys {
+    final list = _prefs.getStringList(keyDisabledExtractedPanKeys);
+    if (list == null || list.isEmpty) return const <String>{};
+    return list.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+  }
+
+  Future<void> setExtractedPanSiteEnabled(String siteKey, bool enabled) async {
+    final trimmed = siteKey.trim();
+    if (trimmed.isEmpty) return;
+    final next = Set<String>.from(disabledExtractedPanKeys);
+    if (enabled) {
+      next.remove(trimmed);
+    } else {
+      next.add(trimmed);
+    }
+    await _prefs.setStringList(
+      keyDisabledExtractedPanKeys,
+      next.toList(growable: false),
+    );
   }
 }

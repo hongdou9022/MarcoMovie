@@ -18,6 +18,11 @@ import java.util.Set;
 final class TvHomeSections {
     private static final String PREF_FILE = "tv_home_sections_v1";
     private static final String KEY_HIDDEN = "hidden_section_ids";
+    private static final String KEY_ORDER = "section_order_v1";
+    private static final String KEY_POSTER_SOURCE = "home_poster_source_v1";
+
+    static final int POSTER_SOURCE_AUTO = 0;
+    static final int POSTER_SOURCE_SUBSCRIPTION = 1;
 
     static final String ID_HERO = "hero";
     static final String ID_CONTINUE_WATCHING = "continue_watching";
@@ -41,9 +46,46 @@ final class TvHomeSections {
         if (ctx == null) return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
-            sp.edit().remove(KEY_HIDDEN).apply();
+            sp.edit().remove(KEY_HIDDEN).remove(KEY_ORDER).remove(KEY_POSTER_SOURCE).apply();
         } catch (Throwable ignored) {
         }
+    }
+
+    static int normalizePosterSource(int raw) {
+        return raw == POSTER_SOURCE_SUBSCRIPTION ? POSTER_SOURCE_SUBSCRIPTION : POSTER_SOURCE_AUTO;
+    }
+
+    static int posterSource(Context ctx) {
+        if (ctx == null) return POSTER_SOURCE_AUTO;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+            return normalizePosterSource(sp.getInt(KEY_POSTER_SOURCE, POSTER_SOURCE_AUTO));
+        } catch (Throwable ignored) {
+            return POSTER_SOURCE_AUTO;
+        }
+    }
+
+    static boolean isSubscriptionPosterSource(Context ctx) {
+        return posterSource(ctx) == POSTER_SOURCE_SUBSCRIPTION;
+    }
+
+    static void setPosterSource(Context ctx, int source) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+            sp.edit().putInt(KEY_POSTER_SOURCE, normalizePosterSource(source)).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static String posterSourceLabel(int source) {
+        return normalizePosterSource(source) == POSTER_SOURCE_SUBSCRIPTION ? "从订阅源中拉取" : "自动拉取（默认）";
+    }
+
+    static String posterSourceDescription(int source) {
+        return normalizePosterSource(source) == POSTER_SOURCE_SUBSCRIPTION
+                ? "直接使用当前订阅源首页片单作为顶部大海报轮播"
+                : "自动拉取近期热门影视高清海报与官方简介";
     }
 
     static final class SectionSpec {
@@ -156,8 +198,118 @@ final class TvHomeSections {
         return true;
     }
 
+    static List<String> defaultOrderIds() {
+        List<String> out = new ArrayList<>(ALL_SPECS.size());
+        for (int i = 0; i < ALL_SPECS.size(); i++) {
+            out.add(ALL_SPECS.get(i).id);
+        }
+        return out;
+    }
+
+    static List<String> parseOrderIds(String raw) {
+        Set<String> ordered = new LinkedHashSet<>();
+        if (raw != null && !raw.trim().isEmpty()) {
+            for (String p : raw.split(",")) {
+                String trimmed = p == null ? "" : p.trim();
+                if (isKnownId(trimmed)) ordered.add(trimmed);
+            }
+        }
+        for (int i = 0; i < ALL_SPECS.size(); i++) {
+            ordered.add(ALL_SPECS.get(i).id);
+        }
+        return new ArrayList<>(ordered);
+    }
+
+    static String encodeOrderIds(List<String> order) {
+        List<String> normalized = normalizeOrderIds(order);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < normalized.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(normalized.get(i));
+        }
+        return sb.toString();
+    }
+
+    static List<String> normalizeOrderIds(List<String> requested) {
+        Set<String> ordered = new LinkedHashSet<>();
+        if (requested != null) {
+            for (String id : requested) {
+                String trimmed = id == null ? "" : id.trim();
+                if (isKnownId(trimmed)) ordered.add(trimmed);
+            }
+        }
+        for (int i = 0; i < ALL_SPECS.size(); i++) {
+            ordered.add(ALL_SPECS.get(i).id);
+        }
+        return new ArrayList<>(ordered);
+    }
+
+    static List<String> loadOrder(Context ctx) {
+        if (ctx == null) return defaultOrderIds();
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+            return parseOrderIds(sp.getString(KEY_ORDER, ""));
+        } catch (Throwable ignored) {
+            return defaultOrderIds();
+        }
+    }
+
+    static SectionSpec specById(String id) {
+        if (id == null) return null;
+        for (int i = 0; i < ALL_SPECS.size(); i++) {
+            if (ALL_SPECS.get(i).id.equals(id)) return ALL_SPECS.get(i);
+        }
+        return null;
+    }
+
+    static List<SectionSpec> orderedSpecs(Context ctx) {
+        List<String> order = loadOrder(ctx);
+        List<SectionSpec> out = new ArrayList<>(order.size());
+        for (String id : order) {
+            SectionSpec spec = specById(id);
+            if (spec != null) out.add(spec);
+        }
+        return out;
+    }
+
+    static void saveOrder(Context ctx, List<String> order) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+            sp.edit().putString(KEY_ORDER, encodeOrderIds(order)).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static boolean saveState(Context ctx, List<String> order, Set<String> hiddenRequested) {
+        if (ctx == null) return false;
+        Set<String> cleanHidden = new LinkedHashSet<>();
+        if (hiddenRequested != null) {
+            for (String id : hiddenRequested) {
+                if (isKnownId(id)) cleanHidden.add(id);
+            }
+        }
+        if (cleanHidden.size() >= ALL_SPECS.size()) {
+            return false;
+        }
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE);
+            sp.edit()
+                    .putString(KEY_HIDDEN, encodeHiddenIds(cleanHidden))
+                    .putString(KEY_ORDER, encodeOrderIds(order))
+                    .apply();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static String signature(Context ctx) {
-        return encodeHiddenIds(hiddenIds(ctx));
+        return encodeHiddenIds(hiddenIds(ctx))
+                + "|"
+                + encodeOrderIds(loadOrder(ctx))
+                + "|ps="
+                + posterSource(ctx);
     }
 
     static int visibleCount(Context ctx) {

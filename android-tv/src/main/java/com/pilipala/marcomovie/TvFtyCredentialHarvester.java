@@ -205,8 +205,7 @@ final class TvFtyCredentialHarvester {
     }
 
     static boolean hasVerifiedQuarkTicketPairing(String webSource, String ticketSource) {
-        if (!isTrustedQuarkPairingSource(webSource)
-                || !isTrustedQuarkPairingSource(ticketSource)) {
+        if (!isTrustedQuarkPairingSource(webSource) || !isTrustedQuarkPairingSource(ticketSource)) {
             return false;
         }
         return webSource.trim().equals(ticketSource.trim());
@@ -492,7 +491,8 @@ final class TvFtyCredentialHarvester {
                     String entrySource = "pref:" + prefName + ":" + key;
                     if (isQuarkTicketKey(key)) {
                         if (!out.credentials.containsKey("quark")) {
-                            ExtractedQuarkRecord qRec = extractQuarkRecordCandidate(raw, dexDecrypt);
+                            ExtractedQuarkRecord qRec =
+                                    extractQuarkRecordCandidate(raw, dexDecrypt);
                             if (!qRec.webCookie.isEmpty()) {
                                 recordQuarkWebAndOptionalSameRecordTicket(
                                         out,
@@ -523,7 +523,8 @@ final class TvFtyCredentialHarvester {
                     if (drive == null) drive = detectPrefDrive(prefName);
                     if (drive != null && !out.credentials.containsKey(drive)) {
                         if ("quark".equals(drive)) {
-                            ExtractedQuarkRecord qRec = extractQuarkRecordCandidate(raw, dexDecrypt);
+                            ExtractedQuarkRecord qRec =
+                                    extractQuarkRecordCandidate(raw, dexDecrypt);
                             if (!qRec.webCookie.isEmpty()) {
                                 recordQuarkWebAndOptionalSameRecordTicket(
                                         out,
@@ -693,13 +694,7 @@ final class TvFtyCredentialHarvester {
         if (obj == null) return "";
         String ck =
                 firstNonEmpty(
-                        obj,
-                        "cookie",
-                        "cookies",
-                        "ck",
-                        drive + "_cookie",
-                        "web",
-                        "webCookie");
+                        obj, "cookie", "cookies", "ck", drive + "_cookie", "web", "webCookie");
         String clean = sanitizeCookieCandidate(drive, ck);
         if (!clean.isEmpty()) return clean;
         String pus = firstNonEmpty(obj, "__pus", "pus");
@@ -718,8 +713,7 @@ final class TvFtyCredentialHarvester {
 
     private static String extractQuarkTicketFromJsonObject(JSONObject obj) {
         if (obj == null) return "";
-        String tk =
-                firstNonEmpty(obj, "serviceTicket", "service_ticket", "ticket", "mobile", "st");
+        String tk = firstNonEmpty(obj, "serviceTicket", "service_ticket", "ticket", "mobile", "st");
         return TvFtyQuarkSession.validQuarkServiceTicket(tk) ? tk.trim() : "";
     }
 

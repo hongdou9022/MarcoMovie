@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+import 'windows_gpu_profile.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ohos_runtime.dart';
+import 'windows_video_output.dart';
 
 /// Windows x64 `libmpv` (`vo=libmpv` offscreen texture pipeline) video quality
 /// and HDR tone-mapping presets.
@@ -24,7 +26,7 @@ enum WindowsQualityPreset {
     labelZh: '高画质 HDR 映射',
     shortLabelZh: '高画质',
     descriptionZh:
-        '默认推荐：spline36 + mitchell 缩放，开启 HDR 动态色调映射与感知色域映射',
+        '默认推荐：4K 自动使用轻量缩放，保留 HDR 动态色调映射与感知色域映射',
     baseScale: 'spline36',
     baseCscale: 'spline36',
     dscale: 'mitchell',
@@ -221,6 +223,26 @@ class WindowsVideoQualityController extends ChangeNotifier {
   Player? _attachedPlayer;
   VoidCallback? _onLoudnessFallbackToOff;
   StreamSubscription<Track>? _trackSub;
+  StreamSubscription<VideoParams>? _videoSub;
+  bool _uhd = false;
+  bool _animeActive = false;
+  int _scaleGeneration = 0;
+
+  // Change only scaling at resolution boundaries. Never reinitialize the
+  // decoder, tone mapper, audio graph or user-selected shaders mid-stream.
+  Future<void> _balancedScaling(WindowsMpvPropertySetter setProp) async {
+    final generation = ++_scaleGeneration;
+    final properties = {
+      if (!_animeActive) 'cscale': _uhd ? 'bilinear' : 'spline36',
+      'dscale': _uhd ? 'bilinear' : 'mitchell',
+      'correct-downscaling': _uhd ? 'no' : 'yes',
+      'linear-downscaling': _uhd ? 'no' : 'yes',
+    };
+    for (final entry in properties.entries) {
+      if (_disposed || generation != _scaleGeneration) return;
+      await _trySet(setProp, entry.key, entry.value);
+    }
+  }
   StreamSubscription<PlayerLog>? _logSub;
   Timer? _pendingAudioRecoveryTimer;
   String? _lastActiveAudioTrackId;
@@ -255,6 +277,9 @@ class WindowsVideoQualityController extends ChangeNotifier {
   ({String scale, String cscale}) get activeBaseScalers {
     if (!isPlatformSupported) {
       return (scale: 'bilinear', cscale: 'bilinear');
+    }
+    if (_qualityPreset == WindowsQualityPreset.balancedHq && _uhd) {
+      return (scale: _qualityPreset.baseScale, cscale: 'bilinear');
     }
     if (_qualityPreset == WindowsQualityPreset.cinemaUltra) {
       return (
@@ -313,11 +338,12 @@ class WindowsVideoQualityController extends ChangeNotifier {
     if (anime4kActive || softFilterActive || playerKernel == 'ijk') {
       return 'd3d11va-copy';
     }
-    if (qualityPreset == WindowsQualityPreset.ecoCompat) {
-      return 'd3d11va';
-    }
-    return preferZeroCopyD3d11 ? 'd3d11va' : 'auto-safe';
+    // ANGLE/libmpv may lack direct D3D11 interop. Forcing d3d11va alone
+    // silently fell back to CPU for HEVC Main 10, even in the eco preset.
+    return preferZeroCopyD3d11 ? 'd3d11va,d3d11va-copy' : 'auto-safe';
   }
+
+  static bool locked(WindowsQualityPreset preset) => preset == WindowsQualityPreset.cinemaUltra && WindowsGpuProfile.current.value?.allowCinema == false;
 
   /// Convenience static loader for settings UI when no controller instance is
   /// mounted.
@@ -326,7 +352,9 @@ class WindowsVideoQualityController extends ChangeNotifier {
   ]) async {
     try {
       final sp = prefs ?? await SharedPreferences.getInstance();
-      return WindowsQualityPreset.fromId(sp.getString(prefKeyQualityPreset));
+      await WindowsGpuProfile.ready;
+      final saved = WindowsQualityPreset.fromId(sp.getString(prefKeyQualityPreset));
+      return locked(saved) ? WindowsQualityPreset.balancedHq : saved;
     } catch (_) {
       return WindowsQualityPreset.balancedHq;
     }
@@ -349,9 +377,8 @@ class WindowsVideoQualityController extends ChangeNotifier {
     try {
       final sp = _prefs ??= await SharedPreferences.getInstance();
       if (_disposed) return;
-      final nextQuality = WindowsQualityPreset.fromId(
-        sp.getString(prefKeyQualityPreset),
-      );
+      final nextQuality = await readSavedQualityPreset(sp);
+      if (_disposed) return;
       final nextLoudness = AudioLoudnessPreset.fromId(
         sp.getString(prefKeyLoudnessPreset),
       );
@@ -386,6 +413,7 @@ class WindowsVideoQualityController extends ChangeNotifier {
   /// [Player] (e.g., from desktop Settings).
   Future<void> saveQualityPreset(WindowsQualityPreset next) async {
     if (_disposed) return;
+    if (locked(next)) return;
     final changed = _qualityPreset != next;
     _qualityPreset = next;
     _effectiveScale = next.baseScale;
@@ -444,6 +472,7 @@ class WindowsVideoQualityController extends ChangeNotifier {
     if (_disposed || !isAvailableForPlayer(player)) return null;
     final setProp = _resolveSetter(player);
     if (setProp == null) return null;
+    _animeActive = anime4kActive;
     final target = resolveHardwareDecoder(
       qualityPreset: _qualityPreset,
       anime4kActive: anime4kActive,
@@ -470,7 +499,10 @@ class WindowsVideoQualityController extends ChangeNotifier {
     if (_disposed || !isAvailableForPlayer(player)) return false;
     final setProp = _resolveSetter(player);
     if (setProp == null) return false;
+    if (locked(next)) return false;
     final gen = ++_qualityOpGen;
+    _scaleGeneration++;
+    _animeActive = anime4kActive;
     _lastWarning = null;
 
     final hwdec = resolveHardwareDecoder(
@@ -483,6 +515,7 @@ class WindowsVideoQualityController extends ChangeNotifier {
     await _trySet(setProp, 'hwdec', hwdec);
     if (_disposed || gen != _qualityOpGen) return false;
     _effectiveHwdec = hwdec;
+    _qualityPreset = next;
 
     switch (next) {
       case WindowsQualityPreset.ecoCompat:
@@ -512,13 +545,9 @@ class WindowsVideoQualityController extends ChangeNotifier {
         if (!anime4kActive) {
           await _trySet(setProp, 'scale', 'spline36');
           if (_disposed || gen != _qualityOpGen) return false;
-          await _trySet(setProp, 'cscale', 'spline36');
-          if (_disposed || gen != _qualityOpGen) return false;
         }
-        await _trySet(setProp, 'dscale', 'mitchell');
+        await _balancedScaling(setProp);
         if (_disposed || gen != _qualityOpGen) return false;
-        await _trySet(setProp, 'correct-downscaling', 'yes');
-        await _trySet(setProp, 'linear-downscaling', 'yes');
         await _trySet(setProp, 'sigmoid-upscaling', 'yes');
         await _trySet(setProp, 'dither-depth', 'auto');
         await _trySet(setProp, 'hdr-compute-peak', 'yes');
@@ -562,7 +591,6 @@ class WindowsVideoQualityController extends ChangeNotifier {
     }
 
     if (_disposed || gen != _qualityOpGen) return false;
-    _qualityPreset = next;
     if (persist) {
       await _saveQualityPreset(next);
       if (_disposed || gen != _qualityOpGen) return false;
@@ -701,6 +729,20 @@ class WindowsVideoQualityController extends ChangeNotifier {
     if (!isAvailableForPlayer(player)) return;
     _wasAttached = true;
     _attachedPlayer = player;
+    final setProp = _resolveSetter(player);
+    if (setProp != null && player.platform is NativePlayer) {
+      _videoSub = player.stream.videoParams.listen((params) {
+        if (_disposed || !identical(player, _attachedPlayer)) return;
+        final w = params.dw ?? 0, h = params.dh ?? 0;
+        if (w <= 0 || h <= 0) return;
+        final next = isWindowsUhd(w, h);
+        if (_uhd == next) return;
+        _uhd = next;
+        if (_qualityPreset == WindowsQualityPreset.balancedHq) {
+          unawaited(_balancedScaling(setProp));
+        }
+      });
+    }
     _audioFilterRecoverySuspended = false;
     _onLoudnessFallbackToOff = onLoudnessFallbackToOff;
     try {
@@ -725,6 +767,10 @@ class WindowsVideoQualityController extends ChangeNotifier {
     _pendingAudioRecoveryTimer = null;
     _cancelTrackSubscription();
     _cancelLogSubscription();
+    _scaleGeneration++;
+    unawaited(_videoSub?.cancel());
+    _videoSub = null;
+    _uhd = false;
     _attachedPlayer = null;
     _onLoudnessFallbackToOff = null;
   }

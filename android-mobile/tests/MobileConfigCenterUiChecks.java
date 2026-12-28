@@ -64,7 +64,8 @@ public final class MobileConfigCenterUiChecks {
 
         // 2. PluginDialogStyler: Never stretch dots, leading icon boxes, chevrons, or toggles
         check(
-                PluginDialogStyler.shouldPreserveFixedRowChildWidth(false, false, false, false, 10, 68)
+                PluginDialogStyler.shouldPreserveFixedRowChildWidth(
+                                false, false, false, false, 10, 68)
                         && PluginDialogStyler.shouldPreserveFixedRowChildWidth(
                                 true, false, false, false, 48, 68)
                         && PluginDialogStyler.shouldPreserveFixedRowChildWidth(
@@ -94,7 +95,8 @@ public final class MobileConfigCenterUiChecks {
 
         check(
                 PluginDialogStyler.isLabelWithTrailingHintRow(3, true, true, true, false)
-                        && PluginDialogStyler.isLabelWithTrailingHintRow(2, false, true, true, false)
+                        && PluginDialogStyler.isLabelWithTrailingHintRow(
+                                2, false, true, true, false)
                         && !PluginDialogStyler.isLabelWithTrailingHintRow(
                                 3, true, true, true, true),
                 "PluginDialogStyler classifies option label-hint rows cleanly");
@@ -126,33 +128,58 @@ public final class MobileConfigCenterUiChecks {
 
         check(
                 PluginDialogStyler.resolveAdaptiveTextColor(
-                                0xFFF3F5F9, false, false, false, lightPrimary, lightSecondary,
+                                0xFFF3F5F9,
+                                false,
+                                false,
+                                false,
+                                lightPrimary,
+                                lightSecondary,
                                 lightTertiary)
                         == lightPrimary,
                 "Day mode converts inherited MarcoAlertDialogTheme white text to dark primary ink");
 
         check(
                 PluginDialogStyler.resolveAdaptiveTextColor(
-                                0xFF222222, false, true, false, darkPrimary, darkSecondary,
+                                0xFF222222,
+                                false,
+                                true,
+                                false,
+                                darkPrimary,
+                                darkSecondary,
                                 darkTertiary)
                         == darkPrimary,
                 "Night mode converts hardcoded dark text to light primary ink");
 
         check(
                 PluginDialogStyler.resolveAdaptiveTextColor(
-                                0xFFF3F5F9, false, false, true, lightPrimary, lightSecondary,
+                                0xFFF3F5F9,
+                                false,
+                                false,
+                                true,
+                                lightPrimary,
+                                lightSecondary,
                                 lightTertiary)
                         == lightTertiary,
                 "Chevron '>' renders in visible tertiary ink instead of white-on-white");
 
         check(
                 PluginDialogStyler.resolveAdaptiveTextColor(
-                                0xFF10B981, false, false, false, lightPrimary, lightSecondary,
-                                lightTertiary)
-                        == 0xFF10B981
+                                        0xFF10B981,
+                                        false,
+                                        false,
+                                        false,
+                                        lightPrimary,
+                                        lightSecondary,
+                                        lightTertiary)
+                                == 0xFF10B981
                         && PluginDialogStyler.resolveAdaptiveTextColor(
-                                0xFFFFFFFF, true, false, false, lightPrimary, lightSecondary,
-                                lightTertiary)
+                                        0xFFFFFFFF,
+                                        true,
+                                        false,
+                                        false,
+                                        lightPrimary,
+                                        lightSecondary,
+                                        lightTertiary)
                                 == 0xFFFFFFFF,
                 "Adaptive contrast preserves vivid semantic colors and text on opaque colored badges");
 

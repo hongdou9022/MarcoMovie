@@ -28,24 +28,28 @@ class CanonicalMediaQuery {
   factory CanonicalMediaQuery.parse({
     required String title,
     String yearHint = '',
+    String siteName = '',
     bool? preferTv,
     bool? isMotionComic,
   }) {
-    final cleaned = CanonicalArtworkMatcher.cleanTitle(title);
+    final cleaned =
+        CanonicalArtworkMatcher.cleanTitle(title, siteName: siteName);
     final effective = cleaned.isNotEmpty ? cleaned : title.trim();
     final season = CanonicalArtworkMatcher.extractSeasonNumber(title) ??
         CanonicalArtworkMatcher.extractSeasonNumber(effective);
     final core = CanonicalArtworkMatcher.normalizeCoreTitle(
       effective,
       stripSeason: season != null,
+      siteName: siteName,
     );
     final extractedYear =
         CanonicalArtworkMatcher.extractYear(yearHint) ??
-            CanonicalArtworkMatcher.extractYear(title);
+            CanonicalArtworkMatcher.extractYearFromTitle(title);
     final inferredTv = preferTv ??
         season != null ||
-            RegExp(r'(?:第[0-9一二三四五六七八九十百]+[季部集期]|更新至|全\d+集|电视剧|连续剧|番剧|动漫|综艺)')
-                .hasMatch(title);
+            RegExp(
+              r'(?:第\s*[0-9一二三四五六七八九十百]+\s*[季部集期话]|更新至\s*(?:第\s*)?\d+|更至\s*(?:第\s*)?\d+|全\s*\d+\s*[集期话]|(?:电视|连续|网|短|韩|日|美|英|泰|港|台|国|国产)剧|剧集|番剧|动漫|综艺)',
+            ).hasMatch(title);
     final motionComic =
         isMotionComic ?? CanonicalArtworkMatcher.isMotionComic(title);
     final hasCjk = CanonicalArtworkMatcher.containsCjk(effective);
@@ -95,21 +99,51 @@ abstract final class CanonicalArtworkMatcher {
   );
   static final RegExp _yearRe = RegExp(r'(?<!\d)(19\d{2}|20\d{2})(?!\d)');
   static final RegExp _bracketNoiseRe = RegExp(
-    r'[\[\(（【][^\]\)）】]{0,36}[\]\)）】]',
+    r'[\[\(（【]([^\]\)）】]{0,40})[\]\)）】]',
   );
-  static final RegExp _qualityNoiseRe = RegExp(
-    r'\b(?:4k|8k|2160p|1080p|720p|480p|uhd|fhd|hd|bd|ts|tc|cam|web-?dl|webrip|bluray|remux|hdr10\+?|dolby|dv|hevc|h\.?265|h\.?264|x265|x264|aac|dts|atmos)\b',
+  static final RegExp _metadataBracketInnerRe = RegExp(
+    r'^(?:(?:19\d{2}|20\d{2}|4k|8k|2160p|1080p|720p|480p|uhd|fhd|hd|bd|ts|tc|cam|web-?dl|webrip|blu-?ray|remux|hdr\s*vivid|hdr10\+?|hdr|sdr|hlg|dolby(?:\s*(?:vision|atmos))?|dv|imax|hevc|avc|av1|h\.?265|h\.?264|x265|x264|10bit|8bit|aac|dts|atmos|(?:24|25|30|48|50|60|120)\s*(?:帧|fps)|臻彩(?:视界|max|超高清|版)?|杜比(?:视界|全景声|音效|版)?|菁彩(?:视界)?|帧绮映画|帧享(?:影音)?|极光|蓝光版?|原盘|原画|超高码率|高码(?:率|版)?|超高帧率|高帧率|秒播|备用线路|线路\s*\d+|国粤双语|国英双语|国台双语|国语版?|粤语版?|英语版?|日语版?|韩语版?|原声|双语|中英双字|中英字幕|简繁中字|简繁双字|简繁|中字版?|中文字幕|双字|未删减|无删减|完整版|加长版|导演剪辑版|修复版|超清版?|高清版?|抢先版|已完结|完结|连载中?|更新中|更新至(?:\s*(?:第\s*)?\d+\s*[集期话])?|更至(?:\s*(?:第\s*)?\d+\s*[集期话])?|全\s*\d+\s*[集期话]|全集|第\s*\d+\s*[集话]|玩偶|木偶|蜡笔|二小|夸克|阿里|迅雷|天翼|雷鲸|至臻|虎斑|欧歌|网盘|官源|独播|首发|无广告|弹幕版?)[\s/\\\-—–·•|+、]*)+$',
     caseSensitive: false,
   );
-  static final RegExp _invisibleMarksRe = RegExp(r'[\u200B-\u200F\uFEFF]');
-  static final RegExp _gluedTrailingYearRe = RegExp(
-    r'(?<=[\u4E00-\u9FFF\u3400-\u4DBFa-zA-Z])\s*(19[5-9]\d|20[0-3]\d)$',
+  static final RegExp _qualityNoiseRe = RegExp(
+    r'(?<![a-zA-Z0-9\u4E00-\u9FFF])(?:4k\s*hdr|8k\s*hdr|4k\s*臻彩|4k版|8k版|4k|8k|2160p|1080p|720p|480p|uhd|fhd|hd|bd|ts|tc|cam|web-?dl|webrip|blu-?ray|remux|hdr\s*vivid|hdr10\+|hdr10|hdr|sdr|hlg|dolby(?:\s*(?:vision|atmos))?|dv|imax|hevc|avc|av1|h\.?265|h\.?264|x265|x264|10bit|8bit|aac|dts|atmos)(?![a-zA-Z0-9\u4E00-\u9FFF])',
+    caseSensitive: false,
+  );
+  static final RegExp _frameRateNoiseRe = RegExp(
+    r'(?<!\d)(?:24|25|30|48|50|60|120)\s*(?:帧率?|fps)(?:\s*臻彩)?(?![a-zA-Z0-9])',
+    caseSensitive: false,
+  );
+  static final RegExp _invisibleMarksRe = RegExp(
+    r'[\u200B-\u200F\uFE0E\uFE0F\uFEFF]',
+  );
+  static final RegExp _decorEmojiRe = RegExp(
+    r'[❤♥♡🔥★☆⭐💎🎬📺⚡✨✅🎉👍🔴🟠🟡🟢🔵🟣🧸🦊🐇☁🌊🌸🍀🎯🏆👑]',
+  );
+  // Strip delimited trailing release years (1950–2035, e.g. "沙丘 2021") AND
+  // glued modern CMS release years (2020–2035, e.g. "斗罗大陆2：绝世唐门2023"),
+  // while preserving historical embedded-year titles like "请回答1988",
+  // "神奇女侠1984", "我的1997", "2001太空漫游", "2046", "2012", and "1917".
+  static final RegExp _delimitedTrailingYearRe = RegExp(
+    r'(?:(?<=\S)[\s\-—–_·•|｜/]+(19[5-9]\d|20[0-3]\d)|(?<=[\u4E00-\u9FFF\u3400-\u4DBFa-zA-Z])(202\d|203[0-5]))$',
+  );
+  static final RegExp _titleBracketOrTrailingYearRe = RegExp(
+    r'(?:[\[\(（【]\s*(19[2-9]\d|20[0-3]\d)\s*[\]\)）】]|(?<=\S)[\s\-—–_·•|｜/]+(19[5-9]\d|20[0-3]\d)(?:$|\s)|(?<=[\u4E00-\u9FFF\u3400-\u4DBFa-zA-Z])(202\d|203[0-5])$)',
   );
   static final RegExp _donghuaAnnualSuffixRe = RegExp(
     r'(?:年番\s*[0-9一二三四五六七八九十]*|动画版|动漫版)',
   );
+  // Known pan/source/channel/quality leading prefixes separated from the real
+  // show name by whitespace or delimiters (e.g. "玩偶剧集 不为人知的故事",
+  // "臻彩视界 欢迎来龙餐馆", "4K 玩偶剧集_不为人知的故事").
+  // Ambiguous words like "极速/极光/闪电/移动/南风/阿里/小米/多多/115/UC" REQUIRE
+  // an explicit source/quality suffix so real titles like "极速 追杀" stay safe.
+  static final RegExp _leadingSourcePrefixRe = RegExp(
+    r'^(?:(?:玩偶|木偶|蜡笔|二小|欧歌|天翼|雷鲸|至臻|虎斑|夸克|迅雷|网盘|官源|精品|独家|热播|新剧|新片|帧享|帧绮)(?:哥哥|姐姐|剧集|电影|动漫|综艺|短剧|纪录片|4K|8K|资源|频道|专线|线路|影视|影院|合集|视界|映画|影音|率)?|(?:小米|闪电|多多|南风|阿里|百度|115|UC|移动|联通|电信|极光|极速|蓝光|原盘|高码)(?:哥哥|姐姐|剧集|电影|动漫|综艺|短剧|纪录片|4K|8K|资源|频道|专线|线路|影视|影院|合集|视界|映画|影音|率|网盘)|(?:臻彩视界|臻彩MAX|臻彩超高清|臻彩版?|杜比视界|杜比全景声|菁彩HDR|菁彩视界|菁彩|帧绮映画|帧享影音|蓝光原盘|蓝光4K|超清4K|4K原盘|4K剧集|4K电影|4K资源|4K臻彩|4KHDR|4K|8K|2160P|1080P|HDR10\+|HDR|高码率|高帧率|(?:24|25|30|48|50|60|120)\s*(?:帧|fps)|剧集|电影|动漫|综艺|短剧|纪录片))(?:\s+|[\s\-—–_·•|｜:/\\：、.]+)',
+    caseSensitive: false,
+  );
   static final RegExp _cnNoiseRe = RegExp(
-    r'(?:国语|粤语|英语|日语|韩语|原声|双语|中字|中文字幕|简繁|双字|未删减|完整版|加长版|导演剪辑版|蓝光|超清|高清|臻彩|杜比|抢先版|完结|更新至\d+[集期话]?|全\d+[集期话]?|第\d+集)',
+    r'(?:(?<![\u4E00-\u9FFF])(?:臻彩视界|臻彩MAX|臻彩超高清|臻彩版?|杜比视界|杜比全景声|杜比音效|杜比版?|菁彩HDR|菁彩视界|菁彩|帧绮映画|帧享影音|帧享|极光4K|蓝光原盘|蓝光4K|超清4K|4K原盘|原盘|原画|超高码率|高码率|高码版?|高帧率|超高帧率|秒播|备用线路|线路\s*\d+|国粤双语|国英双语|国台双语|国语版?|粤语版?|英语版?|日语版?|韩语版?|原声版?|双语版?|中英双字|中英字幕|简繁中字|简繁双字|中文字幕|中字版?|简繁|双字|未删减|无删减|完整版|加长版|导演剪辑版|修复版|蓝光版?|超清版?|高清版?|抢先版|已完结|完结(?!篇)|连载中?|更新中|更新至\s*(?:第\s*)?\d+\s*[集期话]?|更至\s*(?:第\s*)?\d+\s*[集期话]?|更新至\s*(?:高清|超清|蓝光|4K|1080P|HD|TC|中字)?|更至|全\s*\d+\s*[集期话]?|全集|第\s*\d+\s*[集话])(?![\u4E00-\u9FFF]))',
+    caseSensitive: false,
   );
   static final RegExp _seasonCnRe = RegExp(
     r'第\s*([0-9]{1,2}|[一二三四五六七八九十]+)\s*[季部期]',
@@ -118,7 +152,15 @@ abstract final class CanonicalArtworkMatcher {
     r'(?:\bseason\s*|\bs)0?([1-9][0-9]?)\b',
     caseSensitive: false,
   );
-  static final RegExp _trailingNumRe = RegExp(r'(?:^|\s)([2-9]|1[0-9])$');
+  // Match both whitespace-delimited and Chinese-adjacent sequel digits
+  // ("流浪地球2", "庆余年2", "速度与激情10") while ignoring non-sequel words.
+  static final RegExp _trailingNumRe = RegExp(
+    r'(?:^|\s|(?<=[\u4E00-\u9FFF\u3400-\u4DBF]))([2-9]|1[0-9])$',
+  );
+  static final RegExp _genericSiteWordsRe = RegExp(
+    r'^(?:电影|剧集|影视|影院|资源|天堂|天空|星空|阳光|樱花|高分|豆瓣|合集|精选|热播|推荐|免费|高清|超清|蓝光|4K|8K|弹幕|动漫|综艺|短剧|在线|视频|直播|网盘)$',
+    caseSensitive: false,
+  );
   static final RegExp _nonCoreRe = RegExp(
     r'[^a-z0-9\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]+',
   );
@@ -126,6 +168,22 @@ abstract final class CanonicalArtworkMatcher {
   static bool containsCjk(String text) => _cjkRe.hasMatch(text);
 
   static bool isMotionComic(String text) => _motionComicRe.hasMatch(text);
+
+  /// Extracts a release year ONLY when bracketed `(2024)` / `【2024】` or
+  /// cleanly delimited at the end of a title (`沙丘 2021`). Avoids misreading
+  /// embedded-year titles like `"请回答1988"`, `"2001太空漫游"`, or `"2012"`.
+  static int? extractYearFromTitle(String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return null;
+    final matches =
+        _titleBracketOrTrailingYearRe.allMatches(trimmed).toList(growable: false);
+    for (var i = matches.length - 1; i >= 0; i--) {
+      final raw = matches[i].group(1) ?? matches[i].group(2) ?? matches[i].group(3);
+      final y = raw == null ? null : int.tryParse(raw);
+      if (y != null && y >= 1920 && y <= 2035) return y;
+    }
+    return null;
+  }
 
   static int? extractYear(String text) {
     final trimmed = text.trim();
@@ -165,29 +223,179 @@ abstract final class CanonicalArtworkMatcher {
   }
 
   static int? extractSeasonNumber(String text) {
-    final cn = _seasonCnRe.firstMatch(text);
+    // Strip "更新至第08期" / "更至第08话" before checking season so episode
+    // counters are never mistaken for a Season number (e.g. Season 8).
+    final sanitized = text.replaceAll(
+      RegExp(r'(?:更新至|更至)\s*第?\s*\d+\s*[集期话]'),
+      ' ',
+    );
+    final cn = _seasonCnRe.firstMatch(sanitized);
     if (cn != null) {
       return _parseChineseNumeral(cn.group(1)!);
     }
-    final en = _seasonEnRe.firstMatch(text);
+    final en = _seasonEnRe.firstMatch(sanitized);
     if (en != null) {
       return int.tryParse(en.group(1)!);
     }
     return null;
   }
 
-  /// Strips source noise, codec/language tags, glued trailing release years
-  /// (e.g. "斗罗大陆2：绝世唐门2023" -> "斗罗大陆2：绝世唐门", while preserving
-  /// standalone numeric titles like "2012" or "1917"), and bracketed remarks.
-  static String cleanTitle(String raw) {
-    var s = raw.replaceAll(_invisibleMarksRe, '').trim();
+  static String _stripLeadingSitePrefix(String input, String siteName) {
+    final cleanedSite = siteName
+        .replaceAll(_invisibleMarksRe, '')
+        .replaceAll(_decorEmojiRe, ' ')
+        .trim();
+    if (cleanedSite.isEmpty) return input;
+    final splitTokens = cleanedSite
+        .split(RegExp(r'[\s|｜/\\·•\-—–_:：()（）\[\]【】]+'))
+        .map((e) => e.trim())
+        .where((e) => e.length >= 2 && !_genericSiteWordsRe.hasMatch(e))
+        .toList();
+    final tokens = <String>[
+      if (cleanedSite.length >= 2) cleanedSite,
+      ...splitTokens,
+    ].toSet().toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    var current = input;
+    for (final token in tokens) {
+      final escaped = RegExp.escape(token);
+      final re = RegExp(
+        '^$escaped(?:哥哥|姐姐|剧集|电影|动漫|综艺|短剧|纪录片|4K|8K|资源|频道|专线|线路|影视|影院)?(?:\\s+|[\\s\\-—–_·•|｜:/\\\\：、.]+)',
+        caseSensitive: false,
+      );
+      final match = re.firstMatch(current);
+      if (match != null) {
+        final rest = current.substring(match.end).trim();
+        if (rest.length >= 2) {
+          current = rest;
+          break;
+        }
+      }
+    }
+    return current;
+  }
+
+  static String _processBracketsSafely(String input) {
+    if (!_bracketNoiseRe.hasMatch(input)) return input;
+    // Pass 1: strip brackets whose contents are clearly CMS metadata tags
+    // (quality, codec, year, language, update count, source name), unless
+    // stripping them would wipe out the entire meaningful title (e.g. "【1917】"
+    // or "【1917】 4K").
+    final pass1 = input.replaceAllMapped(_bracketNoiseRe, (m) {
+      final inner = (m.group(1) ?? '').trim();
+      if (inner.isEmpty) return ' ';
+      if (_metadataBracketInnerRe.hasMatch(inner)) return ' ';
+      return m.group(0)!;
+    });
+    final pass1Meaningful = pass1
+        .replaceAll(_qualityNoiseRe, ' ')
+        .replaceAll(_frameRateNoiseRe, ' ')
+        .replaceAll(_cnNoiseRe, ' ')
+        .replaceAll(RegExp(r'[\s\-—–_·•|｜:/\\：、.]+'), '')
+        .trim();
+    var s = pass1Meaningful.isNotEmpty
+        ? pass1.replaceAll(RegExp(r'\s+'), ' ').trim()
+        : input
+            .replaceAllMapped(
+              _bracketNoiseRe,
+              (m) => ' ${(m.group(1) ?? '').trim()} ',
+            )
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+    // Pass 2: if non-metadata brackets remain (e.g. "【我推的孩子】 第二季",
+    // "[REC]", or trailing remarks like "片名 (美版)"), unwrap brackets when
+    // stripping would erase the real title, otherwise keep genuine subtitles
+    // like "[Heaven's Feel]" or "(500) Days of Summer".
+    if (_bracketNoiseRe.hasMatch(s)) {
+      final strippedAll = s
+          .replaceAll(_bracketNoiseRe, ' ')
+          .replaceAll(_seasonCnRe, ' ')
+          .replaceAll(_seasonEnRe, ' ')
+          .replaceAll(RegExp(r'[\s\-—–_·•|｜:/\\：、.]+'), '')
+          .trim();
+      if (strippedAll.length < 2) {
+        // The bracketed segment IS the title itself (e.g. "【我推的孩子】", "[REC]").
+        s = s.replaceAllMapped(
+          _bracketNoiseRe,
+          (m) => ' ${(m.group(1) ?? '').trim()} ',
+        );
+      }
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String _replaceNoiseGuarded(String input, RegExp pattern) {
+    if (!pattern.hasMatch(input)) return input;
+    final candidate = input
+        .replaceAll(pattern, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'^[\-—–_·•|｜:/\\：、.+]+|[\-—–_·•|｜:/\\：、.+]+$'), '')
+        .trim();
+    if (candidate.length >= 2) return candidate;
+    // Allow 1-char CJK title only if original already had 1 CJK char outside noise
+    if (candidate.length == 1 && containsCjk(candidate) && input.trim().length > 2) {
+      return candidate;
+    }
+    return input;
+  }
+
+  /// Strips source/line prefixes (e.g. "玩偶剧集 不为人知的故事 更新至",
+  /// "臻彩视界 欢迎来龙餐馆（臻彩） 4K HDR 60帧", "4K 玩偶剧集_不为人知的故事"),
+  /// codec/language/framerate tags, delimited trailing release years, and
+  /// metadata brackets while preserving real titles like "【我推的孩子】",
+  /// "请回答1988", "4K人生", "犬夜叉 完结篇", and "2012".
+  static String cleanTitle(String raw, {String siteName = ''}) {
+    var s = raw
+        .replaceAll(_invisibleMarksRe, '')
+        .replaceAll(_decorEmojiRe, ' ')
+        .trim();
     if (s.isEmpty) return '';
-    s = s.replaceAll(_bracketNoiseRe, ' ');
-    s = s.replaceAll(_qualityNoiseRe, ' ');
-    s = s.replaceAll(_cnNoiseRe, ' ');
+    s = _processBracketsSafely(s);
     s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-    s = s.replaceAll(_gluedTrailingYearRe, '').trim();
-    s = s.replaceAll(RegExp(r'^[\-·•|:/\\]+|[\-·•|:/\\]+$'), '').trim();
+    // Iteratively peel stacked leading site / source / quality prefixes (up to 4)
+    // such as "4K 玩偶剧集 臻彩视界 剧名" or "玩偶剧集_不为人知的故事".
+    for (var i = 0; i < 4; i++) {
+      final before = s;
+      if (siteName.trim().isNotEmpty) {
+        s = _stripLeadingSitePrefix(s, siteName);
+      }
+      final m = _leadingSourcePrefixRe.firstMatch(s);
+      if (m != null) {
+        final rest = s.substring(m.end).trim();
+        if (rest.length >= 2) {
+          s = rest;
+        }
+      }
+      if (s == before) break;
+    }
+    // Convert dot-delimited release tags (e.g. "流浪地球.4K.HDR.60fps") into
+    // space-delimited tokens only when a dot precedes known release/quality tags.
+    s = s.replaceAllMapped(
+      RegExp(
+        r'\.(?=(?:4k|8k|2160p|1080p|720p|480p|uhd|fhd|hd|bd|hdr|sdr|hlg|dv|dolby|hevc|av1|x26[45]|h\.?26[45]|10bit|web|blu|remux|aac|dts|atmos|(?:24|25|30|48|50|60|120)\s*(?:fps|帧)|臻彩|杜比|蓝光|国语|中字))',
+        caseSensitive: false,
+      ),
+      (_) => ' ',
+    );
+    s = _replaceNoiseGuarded(s, _frameRateNoiseRe);
+    s = _replaceNoiseGuarded(s, _qualityNoiseRe);
+    s = _replaceNoiseGuarded(s, _cnNoiseRe);
+    // Re-check site/source prefix once more in case a leading quality tag was
+    // just stripped (e.g. "HDR 玩偶剧集 不为人知的故事").
+    if (siteName.trim().isNotEmpty) {
+      s = _stripLeadingSitePrefix(s, siteName);
+    }
+    final latePrefix = _leadingSourcePrefixRe.firstMatch(s);
+    if (latePrefix != null) {
+      final rest = s.substring(latePrefix.end).trim();
+      if (rest.length >= 2) s = rest;
+    }
+    s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final yearTrimmed = s.replaceAll(_delimitedTrailingYearRe, '').trim();
+    if (yearTrimmed.length >= 2) {
+      s = yearTrimmed;
+    }
+    s = s.replaceAll(RegExp(r'^[\-—–_·•|｜:/\\：、.]+|[\-—–_·•|｜:/\\：、.]+$'), '').trim();
     return s;
   }
 
@@ -216,8 +424,16 @@ abstract final class CanonicalArtworkMatcher {
     return s;
   }
 
-  static String normalizeCoreTitle(String raw, {bool stripSeason = false}) {
-    var s = normalizeRomanNumerals(cleanTitle(raw));
+  static String normalizeCoreTitle(
+    String raw, {
+    bool stripSeason = false,
+    String siteName = '',
+  }) {
+    var cleaned = cleanTitle(raw, siteName: siteName);
+    if (cleaned.isEmpty) {
+      cleaned = raw.replaceAll(RegExp(r'[\[\]\(\)（）【】]'), ' ').trim();
+    }
+    var s = normalizeRomanNumerals(cleaned);
     if (stripSeason) {
       s = s.replaceAll(_seasonCnRe, ' ');
       s = s.replaceAll(_seasonEnRe, ' ');
@@ -230,15 +446,16 @@ abstract final class CanonicalArtworkMatcher {
   /// Splits a raw CMS title into refined editorial display components for
   /// cinematic typography fallback when no PNG ClearLogo is available.
   static ({String mainTitle, String eyebrow, String badge}) splitEditorialTitle(
-    String raw,
-  ) {
-    final cleaned = cleanTitle(raw);
+    String raw, {
+    String siteName = '',
+  }) {
+    final cleaned = cleanTitle(raw, siteName: siteName);
     if (cleaned.isEmpty) {
       return (mainTitle: raw.trim(), eyebrow: '', badge: '');
     }
     var working = cleaned;
     String badge = '';
-    final seasonMatch = _seasonCnRe.firstMatch(working);
+    final seasonMatch = _seasonCnRe.firstMatch(working) ?? _seasonEnRe.firstMatch(working);
     if (seasonMatch != null) {
       final token = seasonMatch.group(0)!.trim();
       final rest = working.replaceFirst(token, '').replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -514,7 +731,16 @@ abstract final class StrictClearLogoVerifier {
   }
 
   /// Validates and trims [rawBytes]. Returns `null` on ANY quality violation.
-  static StrictClearLogoResult? verifyAndTrim(Uint8List rawBytes) {
+  ///
+  /// When [allowCompactTitleLogo] is `true` (used strictly for authoritative
+  /// official ClearLogo endpoints such as TMDB / Bilibili / Metahub), stacked
+  /// 2-line CJK calligraphy titles (`aspect >= 0.78`) and tightly cropped
+  /// transparent PNGs with transparent corners are accepted while still
+  /// rejecting 100% of opaque banners and fake checkerboards.
+  static StrictClearLogoResult? verifyAndTrim(
+    Uint8List rawBytes, {
+    bool allowCompactTitleLogo = false,
+  }) {
     final decoded = _decodePngToRgba(rawBytes);
     if (decoded == null) return null;
     final w = decoded.width;
@@ -522,7 +748,9 @@ abstract final class StrictClearLogoVerifier {
     final rgba = decoded.rgba;
     if (w < 48 || h < 20 || w > 4096 || h > 2048) return null;
 
-    // 1. Perimeter transparency gate (outer 2px ring >= 85% transparent).
+    // 1. Perimeter transparency gate (outer 2px ring >= 85% transparent, or
+    //    tight-cropped official ClearLogo with transparent corners & >=22%
+    //    overall transparency).
     int borderTotal = 0;
     int borderTransparent = 0;
     for (int y = 0; y < h; y++) {
@@ -536,7 +764,27 @@ abstract final class StrictClearLogoVerifier {
     }
     final borderRatio =
         borderTotal > 0 ? (borderTransparent / borderTotal) : 0.0;
-    if (borderRatio < minBorderTransparentRatio) return null;
+    if (borderRatio < minBorderTransparentRatio) {
+      if (!allowCompactTitleLogo || borderRatio < 0.45) return null;
+      int transparentCorners = 0;
+      for (final pt in <(int, int)>[
+        (0, 0),
+        (w - 1, 0),
+        (0, h - 1),
+        (w - 1, h - 1),
+      ]) {
+        if (rgba[(pt.$2 * w + pt.$1) * 4 + 3] <= 16) {
+          transparentCorners++;
+        }
+      }
+      if (transparentCorners < 3) return null;
+      int totalTransparent = 0;
+      final totalPixels = w * h;
+      for (int i = 3; i < rgba.length; i += 4) {
+        if (rgba[i] <= 16) totalTransparent++;
+      }
+      if (totalTransparent / totalPixels < 0.22) return null;
+    }
 
     // 2. Fake checkerboard transparency rejection on opaque corners/edges.
     if (_looksLikeFakeCheckerboard(rgba, w, h)) return null;
@@ -587,15 +835,18 @@ abstract final class StrictClearLogoVerifier {
     final trimmedW = trimMaxX - trimMinX + 1;
     final trimmedH = trimMaxY - trimMinY + 1;
 
-    if (trimmedW < minTrimmedWidth || trimmedH < minTrimmedHeight) return null;
+    final minW = allowCompactTitleLogo ? 84 : minTrimmedWidth;
+    if (trimmedW < minW || trimmedH < minTrimmedHeight) return null;
 
     final aspect = trimmedW / trimmedH;
-    if (aspect < minTrimmedAspectRatio || aspect > maxTrimmedAspectRatio) {
+    final minAspect = allowCompactTitleLogo ? 0.78 : minTrimmedAspectRatio;
+    if (aspect < minAspect || aspect > maxTrimmedAspectRatio) {
       return null;
     }
 
     final strokeRatio = visibleInImage / (trimmedW * trimmedH);
-    if (strokeRatio < minStrokeRatio || strokeRatio > maxStrokeRatio) {
+    final maxStroke = allowCompactTitleLogo ? 0.84 : maxStrokeRatio;
+    if (strokeRatio < minStrokeRatio || strokeRatio > maxStroke) {
       return null;
     }
 
@@ -873,6 +1124,11 @@ abstract final class StrictClearLogoVerifier {
             height <= 0 ||
             width > 4096 ||
             height > 2048 ||
+            (bitDepth != 1 &&
+                bitDepth != 2 &&
+                bitDepth != 4 &&
+                bitDepth != 8 &&
+                bitDepth != 16) ||
             compression != 0 ||
             filter != 0 ||
             (interlace != 0 && interlace != 1)) {

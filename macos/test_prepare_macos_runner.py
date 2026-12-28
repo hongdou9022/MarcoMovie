@@ -554,7 +554,7 @@ class PrepareMacosRunnerTests(unittest.TestCase):
         self.assertIn("/view/photo/sqxs/", bridge_swift)
         self.assertIn("/t/p/original/", bridge_swift)
         self.assertIn("CGImageSourceCreateImageAtIndex", bridge_swift)
-        self.assertIn("backdrop_hd3|", bridge_swift)
+        self.assertIn("backdrop_hd4|", bridge_swift)
         video_card_section = shell_swift.split("struct MarcoVideoCardView: View", 1)[1].split(
             "struct MarcoEmptyStateCard: View", 1
         )[0]

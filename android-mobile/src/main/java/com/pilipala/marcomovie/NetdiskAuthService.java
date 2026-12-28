@@ -592,8 +592,7 @@ final class NetdiskAuthService {
                         || errInfo.contains("未确认")
                         || errInfo.contains("未扫")
                         || errInfo.toLowerCase(Locale.ROOT).contains("wait")) {
-                    return new PollResult(
-                            STATE_WAITING, "", "", "等待 UC App 扫码确认（TV 多端加速）");
+                    return new PollResult(STATE_WAITING, "", "", "等待 UC App 扫码确认（TV 多端加速）");
                 }
                 if (errno == 11002
                         || errno == 11004
@@ -603,10 +602,7 @@ final class NetdiskAuthService {
                     return new PollResult(STATE_EXPIRED, "", "", "UC TV 二维码已过期，请刷新");
                 }
                 return new PollResult(
-                        STATE_WAITING,
-                        "",
-                        "",
-                        errInfo.isEmpty() ? "等待 UC App 扫码确认" : errInfo);
+                        STATE_WAITING, "", "", errInfo.isEmpty() ? "等待 UC App 扫码确认" : errInfo);
             }
             authCode = json.optString("code", "").trim();
             if (authCode.isEmpty()) {
@@ -620,8 +616,7 @@ final class NetdiskAuthService {
             if (cred == null || !cred.isValid()) {
                 throw new IOException("UC TV 授权令牌换取失败");
             }
-            return new PollResult(
-                    STATE_CONFIRMED, cred.toJsonString(), "", "UC TV 多端加速已开启");
+            return new PollResult(STATE_CONFIRMED, cred.toJsonString(), "", "UC TV 多端加速已开启");
         } finally {
             session.exchangingTicket.set(false);
         }

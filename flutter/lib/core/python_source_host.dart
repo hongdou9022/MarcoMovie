@@ -234,6 +234,16 @@ class PythonSourceHost {
       enabled ? _ensureSessions().pinForPlayback(key) : () {};
   bool ownsProxyUrl(String key, Uri uri) =>
       enabled && _ensureSessions().ownsProxyUrl(key, uri);
+  Future<void> resetWindowsRuntime() async {
+    if (!Platform.isWindows) return;
+    final generation = _sessions.generation + 1;
+    await close();
+    _ready = null;
+    _channel = null;
+    _capabilitiesMaxSessions = null;
+    _sessions = _buildSessions(_targetMaxSessions(), initialGeneration: generation);
+  }
+
   Future<void> close() async {
     await _sessions.close();
     final channel = _channel;

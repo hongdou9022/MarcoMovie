@@ -20,6 +20,9 @@ final class TvSearchMatcher {
             Pattern.compile(
                     "^(?:韩剧|美剧|日剧|英剧|泰剧|港剧|台剧|国剧|国产剧|大陆剧|陆剧|电影|电视剧|动漫|动画|番剧|综艺|纪录片|短剧|剧集)[\\s:：·\\-—–/|]+");
     private static final Pattern EXPLICIT_ALIAS_SPLIT = Pattern.compile("\\s*[/|｜]\\s*");
+    private static final Pattern PLACEHOLDER_JUNK_TITLE =
+            Pattern.compile(
+                    "(?:的搜索有\\s*\\d+\\s*条|共\\s*\\d+\\s*条结果|暂无.*(?:资源|片源|数据|内容)|没有找到|未找到相关|请更换关键词|点击查看更多|搜索不到)");
     private static final Pattern VALID_VARIANT_TAIL =
             Pattern.compile(
                     "^(?:"
@@ -246,8 +249,8 @@ final class TvSearchMatcher {
     }
 
     private static boolean isSubtitleDelimiter(char c) {
-        return c == ':' || c == '：' || c == '-' || c == '—' || c == '–'
-                || c == '/' || c == '|' || c == '｜' || c == '·';
+        return c == ':' || c == '：' || c == '-' || c == '—' || c == '–' || c == '/' || c == '|'
+                || c == '｜' || c == '·';
     }
 
     private static String stripTitleEdgeNoise(String normalized) {
@@ -304,7 +307,8 @@ final class TvSearchMatcher {
                     return true;
                 }
             } else if (keyCanon.length() >= 3) {
-                // Multi-word ASCII continuation on a clean word boundary (e.g. "Star Wars The Force Awakens").
+                // Multi-word ASCII continuation on a clean word boundary (e.g. "Star Wars The Force
+                // Awakens").
                 return true;
             }
         }
@@ -332,7 +336,8 @@ final class TvSearchMatcher {
                 return true;
             }
         }
-        // Accept trailing CJK title after a foreign-language prefix (e.g. "펜트하우스 顶楼" / "The Penthouse 顶楼").
+        // Accept trailing CJK title after a foreign-language prefix (e.g. "펜트하우스 顶楼" / "The
+        // Penthouse 顶楼").
         if (keyStrict != null
                 && !keyStrict.isEmpty()
                 && containsCjk(keyStrict)
@@ -401,6 +406,299 @@ final class TvSearchMatcher {
         return new QueryRelevantMatcher(query);
     }
 
+    static boolean isPlaceholderJunkTitle(String title) {
+        if (title == null) return true;
+        String trimmed = title.trim();
+        if (trimmed.isEmpty()) return true;
+        return PLACEHOLDER_JUNK_TITLE.matcher(trimmed).find();
+    }
+
+    /**
+     * Traditional TVBox / 影视仓 / OK影视 search matcher with optional exact-contains mode:
+     * <ul>
+     *   <li>{@code exactMatch == false} (default): wide recall matching TVBox/OK影视 — retains all
+     *       valid spider-returned videos (including partial titles like {@code 庆余 -> 庆余年},
+     *       substrings like {@code 地球 -> 流浪地球}, and actor/director searches like {@code 周星驰}),
+     *       while filtering out spider error placeholders and ranking exact/prefix/contains hits
+     *       strictly ahead of secondary matches.</li>
+     *   <li>{@code exactMatch == true} ("精准匹配"): requires normalized title/alias containment of
+     *       the query, one of its sequel/season variants, or all multi-word query tokens (with
+     *       whole-word guard for 1-2 char ASCII queries).</li>
+     * </ul>
+     */
+    static SearchVariants.VideoMatch tvBoxSearchMatcher(String query, boolean exactMatch) {
+        return new TvBoxSearchMatcher(query, exactMatch);
+    }
+
+    static boolean matchesTvBoxExact(String query, Cms.Video video) {
+        if (!isSourceVideo(video) || isBlankQuery(query)) return false;
+        return tvBoxSearchMatcher(query, true).test(video);
+    }
+
+    /**
+     * Stably prioritizes stronger title relevance buckets in the aggregated "全部" tab so exact
+     * and title-containing hits always surface ahead of spiders that ignore keywords and dump
+     * homepage items, while preserving source arrival order within the same bucket.
+     */
+    static List<Hit> rankHitsForAllTab(String query, List<Hit> hits, boolean exactMatch) {
+        if (hits == null || hits.size() <= 1 || isBlankQuery(query)) return hits;
+        TvBoxSearchMatcher matcher = new TvBoxSearchMatcher(query, exactMatch);
+        final int n = hits.size();
+        final int[] buckets = new int[n];
+        final Integer[] indices = new Integer[n];
+        boolean anyDiff = false;
+        int firstBucket = 0;
+        for (int i = 0; i < n; i++) {
+            Hit h = hits.get(i);
+            String siteName = h != null && h.site != null ? h.site.name : "";
+            int score = h == null ? Integer.MIN_VALUE / 2 : matcher.scoreVideo(h.video, siteName);
+            int b;
+            if (score >= 460) b = 4; // exact or sequel-variant exact
+            else if (score >= 340) b = 3; // prefix match
+            else if (score >= 220) b = 2; // contains or multi-token match
+            else if (score >= 100) b = 1; // spider-returned (actor/director/foreign alias)
+            else b = 0; // comic/short-drama demoted when not requested
+            buckets[i] = b;
+            indices[i] = Integer.valueOf(i);
+            if (i == 0) firstBucket = b;
+            else if (b != firstBucket) anyDiff = true;
+        }
+        if (!anyDiff) return hits;
+        Arrays.sort(
+                indices,
+                (ia, ib) -> {
+                    int cmp = Integer.compare(buckets[ib.intValue()], buckets[ia.intValue()]);
+                    return cmp != 0 ? cmp : Integer.compare(ia.intValue(), ib.intValue());
+                });
+        List<Hit> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            out.add(hits.get(indices[i].intValue()));
+        }
+        return out;
+    }
+
+    private static final class TvBoxSearchMatcher
+            implements SearchVariants.VideoMatch, SearchVariants.VideoRanker {
+        private final String qStrict;
+        private final String qCanon;
+        private final String qCleanCanon;
+        private final List<VariantPair> variants;
+        private final List<String> tokens;
+        private final int nonYearTokenCount;
+        private final boolean allowComic;
+        private final boolean exactMatch;
+
+        TvBoxSearchMatcher(String query, boolean exactMatch) {
+            this.exactMatch = exactMatch;
+            this.qStrict = normalizeStrict(query);
+            String qBare = stripTitleEdgeNoise(qStrict);
+            this.qCanon = SearchVariants.canonicalSearchKey(qStrict);
+            String cleanedQuery =
+                    normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(qStrict));
+            String cleanedBare = stripTitleEdgeNoise(cleanedQuery);
+            String cleanKey = SearchVariants.canonicalSearchKey(cleanedBare);
+            boolean safeCleanedKey =
+                    !cleanKey.isEmpty() && (cleanKey.length() >= 2 || containsCjk(cleanKey));
+            this.qCleanCanon = safeCleanedKey ? cleanKey : this.qCanon;
+            this.allowComic = SearchVariants.wantsComicOrShortDrama(qStrict);
+
+            Map<String, VariantPair> map = new LinkedHashMap<>();
+            addVariant(map, qBare, qCanon);
+            if (safeCleanedKey && !qCleanCanon.equals(qCanon)) {
+                addVariant(map, cleanedBare, qCleanCanon);
+            }
+            for (String variant : SearchVariants.sequelVariants(qBare)) {
+                String vStrict = stripTitleEdgeNoise(normalizeStrict(variant));
+                String vk = SearchVariants.canonicalSearchKey(vStrict);
+                addVariant(map, vStrict, vk);
+            }
+            if (safeCleanedKey && !cleanedBare.isEmpty() && !cleanedBare.equals(qBare)) {
+                for (String variant : SearchVariants.sequelVariants(cleanedBare)) {
+                    String vStrict = stripTitleEdgeNoise(normalizeStrict(variant));
+                    String vk = SearchVariants.canonicalSearchKey(vStrict);
+                    addVariant(map, vStrict, vk);
+                }
+            }
+            this.variants = new ArrayList<>(map.values());
+
+            List<String> tokList = new ArrayList<>();
+            int nonYear = 0;
+            if (!qBare.isEmpty()) {
+                for (String rawTok : QUERY_TOKEN_SPLIT.split(qBare)) {
+                    String tk = SearchVariants.canonicalSearchKey(rawTok);
+                    if (!tk.isEmpty()) {
+                        tokList.add(tk);
+                        if (!FOUR_DIGIT_YEAR.matcher(tk).matches()) nonYear++;
+                    }
+                }
+            }
+            this.tokens = tokList;
+            this.nonYearTokenCount = nonYear;
+        }
+
+        private static void addVariant(Map<String, VariantPair> map, String strict, String canon) {
+            if (canon == null || canon.isEmpty()) return;
+            if (!map.containsKey(canon)) {
+                map.put(canon, new VariantPair(strict == null ? "" : strict, canon));
+            }
+        }
+
+        @Override
+        public boolean test(Cms.Video video) {
+            if (!isSourceVideo(video) || qStrict.isEmpty()) return false;
+            if (isPlaceholderJunkTitle(video.title)) return false;
+            if (!exactMatch) return true;
+            if (matchesExactContainsText(video.title, video.year)) return true;
+            if (video.aliases != null && !video.aliases.isEmpty()) {
+                for (int i = 0, n = video.aliases.size(); i < n; i++) {
+                    if (matchesExactContainsText(video.aliases.get(i), video.year)) return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean matchesExactContainsText(String candidate, String explicitYear) {
+            if (candidate == null || candidate.trim().isEmpty()) return false;
+            String tStrict = normalizeStrict(candidate);
+            if (tStrict.isEmpty()) return false;
+            String tCanon = SearchVariants.canonicalSearchKey(tStrict);
+            String tClean = normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(tStrict));
+            String tBare = stripTitleEdgeNoise(tClean);
+            if (tBare.isEmpty()) tBare = stripTitleEdgeNoise(tStrict);
+            String tCleanCanon = SearchVariants.canonicalSearchKey(tBare);
+            if (tCleanCanon.isEmpty()) tCleanCanon = tCanon;
+
+            for (int i = 0, n = variants.size(); i < n; i++) {
+                VariantPair vp = variants.get(i);
+                if (isShortAsciiOnly(vp.canon)) {
+                    if (tCanon.equals(vp.canon)
+                            || tCleanCanon.equals(vp.canon)
+                            || containsAsciiWholeToken(tStrict, vp.canon)
+                            || containsAsciiWholeToken(tBare, vp.canon)) {
+                        return true;
+                    }
+                } else if (tCanon.contains(vp.canon)
+                        || tCleanCanon.contains(vp.canon)
+                        || (!vp.strict.isEmpty() && tBare.contains(vp.strict))) {
+                    return true;
+                }
+            }
+            if (tokens.size() >= 2 && nonYearTokenCount >= 2) {
+                String year = TvTitleNormalizer.extractYearFallback(explicitYear, candidate);
+                boolean matchedNonYear = false;
+                for (int i = 0, n = tokens.size(); i < n; i++) {
+                    String tk = tokens.get(i);
+                    boolean isYearTok = FOUR_DIGIT_YEAR.matcher(tk).matches();
+                    if (candidateMatchesToken(tStrict, tBare, tCanon, tCleanCanon, tk)) {
+                        if (!isYearTok) matchedNonYear = true;
+                        continue;
+                    }
+                    if (isYearTok && tk.equals(year)) {
+                        continue;
+                    }
+                    return false;
+                }
+                return matchedNonYear;
+            }
+            return false;
+        }
+
+        private int scoreCandidateText(String candidate, String explicitYear) {
+            if (candidate == null || candidate.trim().isEmpty()) return 0;
+            String tStrict = normalizeStrict(candidate);
+            if (tStrict.isEmpty()) return 0;
+            String tCanon = SearchVariants.canonicalSearchKey(tStrict);
+            String tClean = normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(tStrict));
+            String tBare = stripTitleEdgeNoise(tClean);
+            if (tBare.isEmpty()) tBare = stripTitleEdgeNoise(tStrict);
+            String tCleanCanon = SearchVariants.canonicalSearchKey(tBare);
+            if (tCleanCanon.isEmpty()) tCleanCanon = tCanon;
+
+            if ((!qCanon.isEmpty() && tCanon.equals(qCanon))
+                    || (!qCleanCanon.isEmpty() && tCleanCanon.equals(qCleanCanon))) {
+                return 500;
+            }
+            for (int i = 0, n = variants.size(); i < n; i++) {
+                String vk = variants.get(i).canon;
+                if (tCanon.equals(vk) || tCleanCanon.equals(vk)) return 460;
+            }
+            if (!qCanon.isEmpty()
+                    && (tCleanCanon.startsWith(qCanon) || tCanon.startsWith(qCanon))) {
+                return 360;
+            }
+            if (!qCleanCanon.isEmpty()
+                    && (tCleanCanon.startsWith(qCleanCanon) || tCanon.startsWith(qCleanCanon))) {
+                return 350;
+            }
+            for (int i = 0, n = variants.size(); i < n; i++) {
+                VariantPair vp = variants.get(i);
+                if (isShortAsciiOnly(vp.canon)) {
+                    if (containsAsciiWholeToken(tStrict, vp.canon)
+                            || containsAsciiWholeToken(tBare, vp.canon)) {
+                        return 280;
+                    }
+                } else if (tCanon.contains(vp.canon)
+                        || tCleanCanon.contains(vp.canon)
+                        || (!vp.strict.isEmpty() && tBare.contains(vp.strict))) {
+                    return 280;
+                }
+            }
+            if (tokens.size() >= 2 && nonYearTokenCount >= 2) {
+                String year = TvTitleNormalizer.extractYearFallback(explicitYear, candidate);
+                boolean allOk = true;
+                boolean matchedNonYear = false;
+                for (int i = 0, n = tokens.size(); i < n; i++) {
+                    String tk = tokens.get(i);
+                    boolean isYearTok = FOUR_DIGIT_YEAR.matcher(tk).matches();
+                    if (candidateMatchesToken(tStrict, tBare, tCanon, tCleanCanon, tk)) {
+                        if (!isYearTok) matchedNonYear = true;
+                    } else if (!(isYearTok && tk.equals(year))) {
+                        allOk = false;
+                        break;
+                    }
+                }
+                if (allOk && matchedNonYear) return 220;
+            }
+            return 100;
+        }
+
+        int scoreVideo(Cms.Video v, String siteName) {
+            if (v == null) return Integer.MIN_VALUE / 2;
+            int score = scoreCandidateText(v.title, v.year);
+            if (v.aliases != null && !v.aliases.isEmpty()) {
+                for (int i = 0, n = v.aliases.size(); i < n; i++) {
+                    score = Math.max(score, scoreCandidateText(v.aliases.get(i), v.year));
+                }
+            }
+            if (!allowComic && SearchVariants.isComicOrShortDrama(v, siteName)) {
+                score -= 600;
+            }
+            return score;
+        }
+
+        @Override
+        public void rank(List<Cms.Video> videos, String siteName) {
+            if (videos == null || videos.size() <= 1) return;
+            final int n = videos.size();
+            final List<Cms.Video> copy = new ArrayList<>(videos);
+            final int[] scores = new int[n];
+            final Integer[] indices = new Integer[n];
+            for (int i = 0; i < n; i++) {
+                scores[i] = scoreVideo(copy.get(i), siteName);
+                indices[i] = Integer.valueOf(i);
+            }
+            Arrays.sort(
+                    indices,
+                    (ia, ib) -> {
+                        int cmp = Integer.compare(scores[ib.intValue()], scores[ia.intValue()]);
+                        return cmp != 0 ? cmp : Integer.compare(ia.intValue(), ib.intValue());
+                    });
+            for (int i = 0; i < n; i++) {
+                videos.set(i, copy.get(indices[i].intValue()));
+            }
+        }
+    }
+
     private static final class VariantPair {
         final String strict;
         final String canon;
@@ -425,7 +723,8 @@ final class TvSearchMatcher {
             this.qStrict = normalizeStrict(query);
             String qBare = stripTitleEdgeNoise(qStrict);
             this.qCanon = SearchVariants.canonicalSearchKey(qStrict);
-            String cleanedQuery = normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(qStrict));
+            String cleanedQuery =
+                    normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(qStrict));
             String cleanedBare = stripTitleEdgeNoise(cleanedQuery);
             String cleanKey = SearchVariants.canonicalSearchKey(cleanedBare);
             this.qCleanCanon = cleanKey.isEmpty() ? this.qCanon : cleanKey;
@@ -465,8 +764,7 @@ final class TvSearchMatcher {
             this.nonYearTokenCount = nonYear;
         }
 
-        private static void addVariant(
-                Map<String, VariantPair> map, String strict, String canon) {
+        private static void addVariant(Map<String, VariantPair> map, String strict, String canon) {
             if (canon == null || canon.isEmpty()) return;
             if (!map.containsKey(canon)) {
                 map.put(canon, new VariantPair(strict == null ? "" : strict, canon));

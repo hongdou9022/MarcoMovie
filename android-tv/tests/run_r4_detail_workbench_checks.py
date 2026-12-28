@@ -128,7 +128,8 @@ def verify_source_contracts() -> None:
     assert "mountDetail(a, ui, paintStart, initiallyPlayable);" in detail_host
     assert detail_host.count("TvEpisodeFirstPaint.attach(") == 1
     home = (TV_SRC / "HomeScreen.java").read_text(encoding="utf-8")
-    assert "openCuratedCard(heroList.get(idx));" in home[home.index("playBtn.setOnClickListener("):]
+    assert "openHeroCard(heroList.get(idx));" in home[home.index("playBtn.setOnClickListener("):]
+    assert "openCuratedCard(item);" in home[home.index("private void openHeroCard("):]
     assert "card.setOnClickListener(v -> openCuratedCard(item))" in home
     assert ".openSearch(" not in detail_host, "TvDetailHost must never call .openSearch("
     assert "CURATED_MAX_SOURCES = 4;" in detail_host

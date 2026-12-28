@@ -590,6 +590,7 @@ public final class CompatChecks {
                                         + "import android.os.Handler;\n"
                                         + "public class MainActivity extends Activity {\n"
                                         + "    public static volatile MainActivity activeActivity;\n"
+                                        + "    public Cms.Config config;\n"
                                         + "    public Handler ui;\n"
                                         + "    public PlaybackControlsStub playbackControls;\n"
                                         + "    public static class PlaybackControlsStub {\n"
@@ -615,6 +616,9 @@ public final class CompatChecks {
                                         + "    public static boolean isConfigOrNetdiskSite(Cms.Site s) {\n"
                                         + "        return s != null && s.isNetdiskSite();\n"
                                         + "    }\n"
+                                        + "    public static boolean available(MainActivity a, Cms.Config cfg, Cms.Site s) {\n"
+                                        + "        return s != null;\n"
+                                        + "    }\n"
                                         + "}\n")
                                 .getBytes(StandardCharsets.UTF_8));
                 Path stubNetdiskCookieSync = stubPkg.resolve("NetdiskCookieSync.java");
@@ -635,6 +639,23 @@ public final class CompatChecks {
                                         + "    static boolean recordObservedPluginPrefKey(String name, String key) { return false; }\n"
                                         + "    static boolean isExcludedAppPrefName(String name) { return true; }\n"
                                         + "    static long credentialMutationEpoch() { return 0L; }\n"
+                                        + "    static String driveForJsonOrPrefKey(String key) { return null; }\n"
+                                        + "    static boolean isCredentialLikeKey(String key) { return false; }\n"
+                                        + "    static boolean rotateExistingCredentialInPlace(Context c, String d, String p, String n) { return false; }\n"
+                                        + "    static Map<String, String> readVaultMap(Context c) { return Collections.emptyMap(); }\n"
+                                        + "}\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                Path stubMoviePlayer = stubPkg.resolve("MoviePlayer.java");
+                Files.write(
+                        stubMoviePlayer,
+                        ("package com.pilipala.marcomovie;\n"
+                                        + "import java.util.*;\n"
+                                        + "final class MoviePlayer {\n"
+                                        + "    static okhttp3.OkHttpClient mediaHttpClient() { return new okhttp3.OkHttpClient(); }\n"
+                                        + "    static final class ChunkedProxyDataSource {\n"
+                                        + "        static final String HEADER_CHUNKED_CLIENT = \"X-Movie-Chunked-Client\";\n"
+                                        + "        static long[] parseResponseContentRange(Map<String, List<String>> h) { return null; }\n"
+                                        + "    }\n"
                                         + "}\n")
                                 .getBytes(StandardCharsets.UTF_8));
                 List<Path> cpEntries = new ArrayList<>();
@@ -677,6 +698,8 @@ public final class CompatChecks {
                                 stubAccountPanel.toString(),
                                 stubSourceController.toString(),
                                 stubNetdiskCookieSync.toString(),
+                                stubMoviePlayer.toString(),
+                                pkg.resolve("PhoneticSearchIndex.java").toString(),
                                 pkg.resolve("TvLayoutPolicy.java").toString(),
                                 pkg.resolve("Prefs.java").toString(),
                                 pkg.resolve("AppLog.java").toString(),
@@ -689,6 +712,9 @@ public final class CompatChecks {
                                 pkg.resolve("QuickJsDeadline.java").toString(),
                                 pkg.resolve("LocalSourcePackage.java").toString(),
                                 pkg.resolve("DrpyEngine.java").toString(),
+                                pkg.resolve("QuarkRangeReadAhead.java").toString(),
+                                pkg.resolve("HlsStreamProxy.java").toString(),
+                                pkg.resolve("MediaDiskCache.java").toString(),
                                 pkg.resolve("LocalProxy.java").toString(),
                                 pkg.resolve("MagnetStream.java").toString(),
                                 root.resolve(
@@ -701,11 +727,16 @@ public final class CompatChecks {
                                 pkg.resolve("MediaOptions.java").toString(),
                                 pkg.resolve("DanmuProvider.java").toString(),
                                 pkg.resolve("DanmuOwnership.java").toString(),
+                                pkg.resolve("TvSpiderHttpGate.java").toString(),
+                                pkg.resolve("TvSpiderBootGuard.java").toString(),
+                                pkg.resolve("TvSpiderReaper.java").toString(),
                                 pkg.resolve("JsEngine.java").toString(),
                                 pkg.resolve("TvFtyQuarkSession.java").toString(),
                                 pkg.resolve("TvFtyBaiduStream.java").toString(),
                                 pkg.resolve("TvCloudShareResolver.java").toString(),
                                 pkg.resolve("TvUcTvOpenApi.java").toString(),
+                                pkg.resolve("TvTitleNormalizer.java").toString(),
+                                pkg.resolve("PanSearchSupport.java").toString(),
                                 pkg.resolve("CspEngine.java").toString());
                 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
                 ByteArrayOutputStream compilerErr = new ByteArrayOutputStream();

@@ -114,6 +114,10 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
     private static let publicDandanOrigin = "https://api.dandanplay.net"
     private static let bilibiliApiOrigin = "https://api.bilibili.com"
     private static let bilibiliReferer = "https://www.bilibili.com/"
+    private static let bilibiliDesktopUa =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private static let buvidLock = NSLock()
+    private static var cachedBilibiliBuvid3: String = ""
 
     private static let sxeRegex = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9])S0?(\d{1,2})\s*[.\-_ ]*E(?:P)?0?(\d{1,4})(?![A-Za-z0-9])"#,
@@ -388,9 +392,14 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
             guard let url = URL(string: "\(Self.bilibiliApiOrigin)/x/v1/dm/list.so?oid=\(encodedCid)") else {
                 return []
             }
+            await ensureBilibiliBuvidCookieIfNeeded()
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
             req.httpMethod = "GET"
-            req.setValue(Self.bilibiliReferer, forHTTPHeaderField: "Referer")
+            prepareBilibiliRequest(&req, acceptJson: false)
+            // Bilibili `/x/v1/dm/list.so` serves raw RFC 1951 deflate without zlib headers;
+            // setting `Accept-Encoding: identity` prevents URLSession `-1015` decode crashes while
+            // `AiDanmuMatcher.decodeBilibiliDanmuXml` handles both plain XML and raw deflate bytes!
+            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             let (data, http) = try await performRequest(req)
             guard (200...299).contains(http.statusCode) else {
                 throw MarcoError.networkFailure("哔哩哔哩弹幕拉取失败（HTTP \(http.statusCode)）")
@@ -400,6 +409,28 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
             return Self.applyBlockFilter(parsed, settings: settings)
 
         case .configuredDandan:
+            if candidate.episodeId == "__fongmi_direct__", !candidate.cid.isEmpty {
+                let fongmiCand = DanmuFongmiCandidate(
+                    name: candidate.episodeTitle,
+                    platformTag: candidate.animeTitle,
+                    commentUrl: candidate.cid
+                )
+                if httpFetcher == nil {
+                    let fetched = try await danmuService.fetchCommentsFromFongmiCandidate(fongmiCand, settings: settings)
+                    return Self.applyBlockFilter(fetched, settings: settings)
+                }
+                guard let directUrl = URL(string: candidate.cid) else { return [] }
+                var req = URLRequest(url: directUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                req.httpMethod = "GET"
+                req.setValue("application/json, application/xml, text/xml", forHTTPHeaderField: "Accept")
+                let (data, http) = try await performRequest(req)
+                guard (200...299).contains(http.statusCode) else {
+                    throw MarcoError.networkFailure("聚合弹幕拉取返回 HTTP \(http.statusCode)")
+                }
+                let parsed = try DanmuService.parseCommentsPayload(data, settings: settings)
+                return Self.applyBlockFilter(parsed, settings: settings)
+            }
+
             guard !candidate.episodeId.isEmpty else { return [] }
             if httpFetcher == nil {
                 let fetched = try await danmuService.fetchComments(
@@ -478,7 +509,7 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
         var selected: AiDanmuHuntCandidate?
         var mountedComments: [DanmuComment] = []
 
-        for candidate in candidates.prefix(3) {
+        for candidate in candidates.prefix(4) {
             try Task.checkCancellation()
             if let fetched = try? await fetchComments(
                 for: candidate,
@@ -517,12 +548,46 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
         keywords: [String],
         settings: DanmuSettings
     ) async -> [AiDanmuHuntCandidate] {
-        let origins = DanmuService.parseConfiguredOrigins(settings.serverUrls)
+        let origins = DanmuService.effectiveConfiguredOrigins(from: settings)
         guard !origins.isEmpty else { return [] }
 
         var results: [AiDanmuHuntCandidate] = []
+        let seasonNum = max(1, plan.seasonNumber ?? 1)
         if httpFetcher == nil {
             for keyword in keywords.prefix(2) {
+                let matchQuery = String(format: "%@ S%02dE%02d", keyword, seasonNum, plan.episodeIndex)
+                if let directMatches = try? await danmuService.matchEpisode(
+                    fileName: matchQuery,
+                    settings: settings
+                ), !directMatches.isEmpty {
+                    for (idx, match) in directMatches.enumerated() {
+                        let score = max(
+                            0.88,
+                            scoreCandidate(
+                                animeTitle: match.animeTitle,
+                                episodeTitle: match.episodeTitle,
+                                episodePosition: plan.episodeIndex,
+                                plan: plan,
+                                sourceKind: .configuredDandan
+                            ) - Double(idx) * 0.02
+                        )
+                        results.append(
+                            AiDanmuHuntCandidate(
+                                id: "configured|\(match.sourceOrigin)|\(match.episodeId)",
+                                sourceKind: .configuredDandan,
+                                origin: match.sourceOrigin,
+                                episodeId: match.episodeId,
+                                cid: "",
+                                animeTitle: match.animeTitle,
+                                episodeTitle: match.episodeTitle,
+                                score: score,
+                                estimatedCount: 0
+                            )
+                        )
+                    }
+                    break
+                }
+
                 if let matches = try? await danmuService.searchEpisodes(
                     title: keyword,
                     episodeIndex: plan.episodeIndex,
@@ -553,14 +618,85 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
                     break
                 }
             }
+
+            // Fallback to `danmu_api` FongMi multi-platform search (`/danmaku?name=...&episode=...`)
+            if results.isEmpty, let primaryOrigin = origins.first, let kw = keywords.first {
+                if let fongmiList = try? await danmuService.fetchFongmiDanmakuCandidates(
+                    origin: primaryOrigin,
+                    title: kw,
+                    episodeIndex: plan.episodeIndex,
+                    settings: settings
+                ), !fongmiList.isEmpty {
+                    for (idx, item) in fongmiList.prefix(6).enumerated() {
+                        results.append(
+                            AiDanmuHuntCandidate(
+                                id: "configured_fongmi|\(item.commentUrl)",
+                                sourceKind: .configuredDandan,
+                                origin: primaryOrigin,
+                                episodeId: "__fongmi_direct__",
+                                cid: item.commentUrl,
+                                animeTitle: item.platformTag,
+                                episodeTitle: item.name,
+                                score: max(0.75, 0.94 - Double(idx) * 0.03),
+                                estimatedCount: 0
+                            )
+                        )
+                    }
+                }
+            }
             return results
         }
 
         for origin in origins {
             for keyword in keywords.prefix(2) {
+                // 1. Try `POST /api/v2/match` (`huangxd-/danmu_api` & DandanPlay v2)
+                let matchPath = "/api/v2/match"
+                let matchFileName = String(format: "%@ S%02dE%02d", keyword, seasonNum, plan.episodeIndex)
+                if let matchUrl = URL(string: "\(origin)\(matchPath)"),
+                   let matchBody = try? JSONSerialization.data(withJSONObject: [
+                       "fileName": matchFileName,
+                       "matchMode": "fileNameOnly",
+                   ])
+                {
+                    var mReq = URLRequest(url: matchUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                    mReq.httpMethod = "POST"
+                    mReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                    mReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                    mReq.httpBody = matchBody
+                    applySignatureIfAuthorized(request: &mReq, origin: origin, apiPath: matchPath, settings: settings)
+                    if let (mData, mHttp) = try? await performRequest(mReq),
+                       (200...299).contains(mHttp.statusCode),
+                       let mObj = (try? JSONSerialization.jsonObject(with: mData)) as? [String: Any],
+                       let matches = mObj["matches"] as? [[String: Any]],
+                       !matches.isEmpty
+                    {
+                        for (idx, m) in matches.prefix(6).enumerated() {
+                            let epId = Self.cleanText(m["episodeId"])
+                            guard !epId.isEmpty else { continue }
+                            let animeTitle = Self.cleanText(m["animeTitle"])
+                            let epTitle = Self.cleanText(m["episodeTitle"])
+                            results.append(
+                                AiDanmuHuntCandidate(
+                                    id: "configured|\(origin)|\(epId)",
+                                    sourceKind: .configuredDandan,
+                                    origin: origin,
+                                    episodeId: epId,
+                                    cid: "",
+                                    animeTitle: animeTitle.isEmpty ? keyword : animeTitle,
+                                    episodeTitle: epTitle,
+                                    score: max(0.85, 0.96 - Double(idx) * 0.02),
+                                    estimatedCount: 0
+                                )
+                            )
+                        }
+                        if !results.isEmpty { break }
+                    }
+                }
+
+                // 2. Try `GET /api/v2/search/episodes`
                 let apiPath = "/api/v2/search/episodes"
                 let encoded = Self.encodeQueryValue(keyword)
-                guard let url = URL(string: "\(origin)\(apiPath)?anime=\(encoded)") else { continue }
+                guard let url = URL(string: "\(origin)\(apiPath)?anime=\(encoded)&episode=\(plan.episodeIndex)") else { continue }
                 var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
                 req.httpMethod = "GET"
                 req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -577,6 +713,36 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
                 if !parsed.isEmpty {
                     results.append(contentsOf: parsed)
                     break
+                }
+            }
+
+            // 3. Fallback: FongMi `/danmaku?name=...&episode=...`
+            if results.isEmpty, let kw = keywords.first {
+                let encName = Self.encodeQueryValue(kw)
+                if let fmUrl = URL(string: "\(origin)/danmaku?name=\(encName)&episode=\(plan.episodeIndex)") {
+                    var fmReq = URLRequest(url: fmUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                    fmReq.httpMethod = "GET"
+                    fmReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                    if let (fmData, fmHttp) = try? await performRequest(fmReq),
+                       (200...299).contains(fmHttp.statusCode)
+                    {
+                        let parsedFm = DanmuService.parseFongmiCandidatesPayload(fmData, baseOrigin: origin)
+                        for (idx, item) in parsedFm.prefix(6).enumerated() {
+                            results.append(
+                                AiDanmuHuntCandidate(
+                                    id: "configured_fongmi|\(item.commentUrl)",
+                                    sourceKind: .configuredDandan,
+                                    origin: origin,
+                                    episodeId: "__fongmi_direct__",
+                                    cid: item.commentUrl,
+                                    animeTitle: item.platformTag,
+                                    episodeTitle: item.name,
+                                    score: max(0.75, 0.94 - Double(idx) * 0.03),
+                                    estimatedCount: 0
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -658,10 +824,59 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
         return out
     }
 
+    private func ensureBilibiliBuvidCookieIfNeeded() async {
+        guard httpFetcher == nil else { return }
+        Self.buvidLock.lock()
+        let existing = Self.cachedBilibiliBuvid3
+        Self.buvidLock.unlock()
+        guard existing.isEmpty else { return }
+
+        var resolvedBuvid = "\(UUID().uuidString.uppercased())infoc"
+        if let spiUrl = URL(string: "\(Self.bilibiliApiOrigin)/x/frontend/finger/spi") {
+            var req = URLRequest(url: spiUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+            req.httpMethod = "GET"
+            req.setValue(Self.bilibiliDesktopUa, forHTTPHeaderField: "User-Agent")
+            req.setValue(Self.bilibiliReferer, forHTTPHeaderField: "Referer")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let (data, resp) = try? await session.marcoData(for: req),
+               let http = resp as? HTTPURLResponse,
+               (200...299).contains(http.statusCode),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               let dataMap = obj["data"] as? [String: Any]
+            {
+                let b3 = Self.cleanText(dataMap["b_3"])
+                if !b3.isEmpty {
+                    resolvedBuvid = b3
+                }
+            }
+        }
+        Self.buvidLock.lock()
+        if Self.cachedBilibiliBuvid3.isEmpty {
+            Self.cachedBilibiliBuvid3 = resolvedBuvid
+        }
+        Self.buvidLock.unlock()
+    }
+
+    private func prepareBilibiliRequest(_ req: inout URLRequest, acceptJson: Bool) {
+        req.setValue(Self.bilibiliDesktopUa, forHTTPHeaderField: "User-Agent")
+        req.setValue(Self.bilibiliReferer, forHTTPHeaderField: "Referer")
+        if acceptJson {
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+        } else {
+            req.setValue("text/xml, application/xml, */*", forHTTPHeaderField: "Accept")
+        }
+        Self.buvidLock.lock()
+        let buvid = Self.cachedBilibiliBuvid3
+        Self.buvidLock.unlock()
+        let effectiveBuvid = buvid.isEmpty ? "MARCO000-0000-4000-8000-000000000000infoc" : buvid
+        req.setValue("buvid3=\(effectiveBuvid); b_nut=1700000000", forHTTPHeaderField: "Cookie")
+    }
+
     private func searchBilibiliPgc(
         plan: AiDanmuHuntQueryPlan,
         keywords: [String]
     ) async -> [AiDanmuHuntCandidate] {
+        await ensureBilibiliBuvidCookieIfNeeded()
         var results: [AiDanmuHuntCandidate] = []
         var fetchedSeasons = Set<String>()
 
@@ -673,8 +888,7 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
                 ) else { continue }
                 var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
                 req.httpMethod = "GET"
-                req.setValue("application/json", forHTTPHeaderField: "Accept")
-                req.setValue(Self.bilibiliReferer, forHTTPHeaderField: "Referer")
+                prepareBilibiliRequest(&req, acceptJson: true)
 
                 guard let (data, http) = try? await performRequest(req),
                       (200...299).contains(http.statusCode),
@@ -737,7 +951,110 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
             }
             if !results.isEmpty { break }
         }
+
+        // Fallback to Bilibili UGC video search (`search_type=video` -> `/x/web-interface/view?bvid=...`)
+        // when PGC bangumi/film search yields 0 candidates!
+        if results.isEmpty {
+            let ugcResults = await searchBilibiliUgcVideos(plan: plan, keywords: keywords)
+            results.append(contentsOf: ugcResults)
+        }
         return results
+    }
+
+    private func searchBilibiliUgcVideos(
+        plan: AiDanmuHuntQueryPlan,
+        keywords: [String]
+    ) async -> [AiDanmuHuntCandidate] {
+        var out: [AiDanmuHuntCandidate] = []
+        guard let primaryKw = keywords.first else { return [] }
+        let searchQuery = plan.episodeIndex > 1 ? "\(primaryKw) 第\(plan.episodeIndex)集" : primaryKw
+        let encoded = Self.encodeQueryValue(searchQuery)
+        guard let searchUrl = URL(
+            string: "\(Self.bilibiliApiOrigin)/x/web-interface/search/type?search_type=video&keyword=\(encoded)"
+        ) else { return [] }
+
+        var req = URLRequest(url: searchUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        req.httpMethod = "GET"
+        prepareBilibiliRequest(&req, acceptJson: true)
+
+        guard let (data, http) = try? await performRequest(req),
+              (200...299).contains(http.statusCode),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let dataMap = root["data"] as? [String: Any],
+              let list = dataMap["result"] as? [[String: Any]]
+        else { return [] }
+
+        for item in list.prefix(3) {
+            let bvid = Self.cleanText(item["bvid"])
+            guard !bvid.isEmpty else { continue }
+            let videoTitle = Self.stripHtmlTags(Self.cleanText(item["title"]))
+            let dmCount = Self.parseIntValue(item["danmaku"] ?? item["video_review"]) ?? 0
+
+            guard let viewUrl = URL(string: "\(Self.bilibiliApiOrigin)/x/web-interface/view?bvid=\(Self.encodeQueryValue(bvid))") else {
+                continue
+            }
+            var vReq = URLRequest(url: viewUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            vReq.httpMethod = "GET"
+            prepareBilibiliRequest(&vReq, acceptJson: true)
+            guard let (vData, vHttp) = try? await performRequest(vReq),
+                  (200...299).contains(vHttp.statusCode),
+                  let vRoot = (try? JSONSerialization.jsonObject(with: vData)) as? [String: Any],
+                  let vMap = vRoot["data"] as? [String: Any]
+            else { continue }
+
+            let pages = (vMap["pages"] as? [[String: Any]]) ?? []
+            if pages.count > 1 {
+                for (idx, page) in pages.enumerated() {
+                    let cid = Self.cleanText(page["cid"])
+                    guard !cid.isEmpty else { continue }
+                    let partTitle = Self.firstNonEmpty(Self.cleanText(page["part"]), "P\(idx + 1)")
+                    let score = scoreCandidate(
+                        animeTitle: videoTitle,
+                        episodeTitle: partTitle,
+                        episodePosition: idx + 1,
+                        plan: plan,
+                        sourceKind: .bilibiliPgc
+                    )
+                    out.append(
+                        AiDanmuHuntCandidate(
+                            id: "bilibili_pgc|\(cid)",
+                            sourceKind: .bilibiliPgc,
+                            origin: Self.bilibiliApiOrigin,
+                            episodeId: bvid,
+                            cid: cid,
+                            animeTitle: videoTitle,
+                            episodeTitle: partTitle,
+                            score: score,
+                            estimatedCount: dmCount / max(1, pages.count)
+                        )
+                    )
+                }
+            } else {
+                let cid = Self.firstNonEmpty(Self.cleanText(vMap["cid"]), Self.cleanText(pages.first?["cid"]))
+                guard !cid.isEmpty else { continue }
+                let score = scoreCandidate(
+                    animeTitle: videoTitle,
+                    episodeTitle: videoTitle,
+                    episodePosition: plan.episodeIndex,
+                    plan: plan,
+                    sourceKind: .bilibiliPgc
+                )
+                out.append(
+                    AiDanmuHuntCandidate(
+                        id: "bilibili_pgc|\(cid)",
+                        sourceKind: .bilibiliPgc,
+                        origin: Self.bilibiliApiOrigin,
+                        episodeId: bvid,
+                        cid: cid,
+                        animeTitle: videoTitle,
+                        episodeTitle: "正片",
+                        score: score,
+                        estimatedCount: dmCount
+                    )
+                )
+            }
+        }
+        return out
     }
 
     private func fetchBilibiliSeasonEpisodes(
@@ -751,8 +1068,7 @@ public final class AiSmartDanmuHunterService: @unchecked Sendable {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
         req.httpMethod = "GET"
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue(Self.bilibiliReferer, forHTTPHeaderField: "Referer")
+        prepareBilibiliRequest(&req, acceptJson: true)
 
         guard let (data, http) = try? await performRequest(req),
               (200...299).contains(http.statusCode),

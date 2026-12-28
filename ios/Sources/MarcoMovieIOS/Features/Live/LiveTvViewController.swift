@@ -776,69 +776,17 @@ private final class StandaloneLiveManagerViewController: UITableViewController, 
     }
 
     private func promptEditor(existingIndex: Int?) {
-        let existing = existingIndex.map { entries[$0] }
-        let baseMsg = "支持填写 M3U / M3U8 / TXT 直播频道列表地址，或从本地文件导入。"
-        let alertMsg = store.isPrivacySpaceUnlocked
-            ? "当前处于隐私空间 · 新增直播源仅保存在隐私空间内，退出后自动隐藏且绝不云同步。\n\n\(baseMsg)"
-            : baseMsg
-        let alert = UIAlertController(
-            title: existing == nil ? "添加独立直播源" : "编辑独立直播源",
-            message: alertMsg,
-            preferredStyle: .alert
-        )
-        alert.addTextField {
-            $0.placeholder = "直播源名称（例如：客厅电视源）"
-            $0.text = existing?.name
-        }
-        alert.addTextField {
-            $0.placeholder = "https://iptv.example/playlist.m3u"
-            $0.text = existing?.url
-            $0.keyboardType = .URL
-            $0.autocapitalizationType = .none
-            $0.autocorrectionType = .no
-        }
-        alert.addTextField {
-            $0.placeholder = "自定义台标模板（选填，如 https://logo.example/{name}.png）"
-            $0.text = existing?.logoTemplate
-            $0.keyboardType = .URL
-            $0.autocapitalizationType = .none
-            $0.autocorrectionType = .no
-        }
-        if existing == nil {
-            alert.addAction(UIAlertAction(title: "从本地文件导入 (M3U / TXT)", style: .default) { [weak self] _ in
+        let existing = existingIndex.flatMap { entries.indices.contains($0) ? entries[$0] : nil }
+        SourceCardOverwriteEditorViewController.presentSheet(
+            from: self,
+            store: store,
+            target: .standaloneLive(existing),
+            onImportLocalFileRequested: { [weak self] in
                 self?.presentLocalLiveFilePicker()
-            })
-        }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self, weak alert] _ in
-            guard let self = self, let fields = alert?.textFields, fields.count >= 2 else { return }
-            let name = fields[0].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let url = fields[1].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let logoTpl = fields.count >= 3 ? (fields[2].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") : ""
-            guard !url.isEmpty || !(existing?.inlineContent.isEmpty ?? true) else { return }
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            if let idx = existingIndex, idx < self.entries.count {
-                var updated = self.entries[idx]
-                updated.name = name.isEmpty ? "自建直播源" : name
-                updated.url = url
-                updated.logoTemplate = logoTpl
-                updated.updatedAt = nowMs
-                self.store.storage.upsertStandaloneLiveSource(updated)
-            } else {
-                let created = StandaloneLiveSource(
-                    id: UUID().uuidString,
-                    name: name.isEmpty ? "自建直播源" : name,
-                    url: url,
-                    logoTemplate: logoTpl,
-                    enabled: true,
-                    updatedAt: nowMs,
-                    isPrivate: self.store.isPrivacySpaceUnlocked
-                )
-                self.store.storage.upsertStandaloneLiveSource(created)
             }
-            self.finishMutation()
-        })
-        present(alert, animated: true)
+        ) { [weak self] _ in
+            self?.finishMutation()
+        }
     }
 
     private func presentLocalLiveFilePicker() {
@@ -949,7 +897,7 @@ private final class StandaloneLiveManagerViewController: UITableViewController, 
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         let spaceTag = store.isPrivacySpaceUnlocked ? "隐私独立直播源" : "独立直播源"
-        return "\(spaceTag)（\(entries.count)）· 轻点编辑名称/地址/台标模板，左滑删除"
+        return "\(spaceTag)（\(entries.count)）· 点击「编辑」可修改地址或内容并覆盖保存，左滑删除"
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -977,10 +925,26 @@ private final class StandaloneLiveManagerViewController: UITableViewController, 
         cell.detailTextLabel?.textColor = MarcoColors.secondaryText
         cell.detailTextLabel?.lineBreakMode = .byTruncatingMiddle
 
+        let targetId = item.id
+        let editBtn = UIButton(type: .system)
+        editBtn.setTitle("编辑", for: .normal)
+        editBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        editBtn.setTitleColor(MarcoColors.accentTint, for: .normal)
+        editBtn.backgroundColor = MarcoColors.accentTint.withAlphaComponent(0.12)
+        editBtn.applyContinuousCorners(14)
+        editBtn.accessibilityIdentifier = "marco.live.manager.edit_row.\(indexPath.row)"
+        editBtn.addAction(UIAction { [weak self] _ in
+            guard let self = self,
+                  let idx = self.entries.firstIndex(where: { $0.id == targetId })
+            else { return }
+            MarcoHaptics.selection()
+            self.promptEditor(existingIndex: idx)
+        }, for: .touchUpInside)
+
         let toggle = UISwitch()
         toggle.isOn = item.enabled
         toggle.onTintColor = MarcoColors.accentTint
-        let targetId = item.id
+        toggle.sizeToFit()
         toggle.addAction(UIAction { [weak self, weak toggle] _ in
             guard let self = self, let toggle = toggle else { return }
             MarcoHaptics.selection()
@@ -992,7 +956,15 @@ private final class StandaloneLiveManagerViewController: UITableViewController, 
                 self.finishMutation()
             }
         }, for: .valueChanged)
-        cell.accessoryView = toggle
+
+        let containerHeight = max(32.0, toggle.bounds.height)
+        let containerWidth = 54.0 + 10.0 + toggle.bounds.width
+        let accessoryContainer = UIView(frame: CGRect(x: 0, y: 0, width: containerWidth, height: containerHeight))
+        editBtn.frame = CGRect(x: 0, y: (containerHeight - 28.0) * 0.5, width: 54.0, height: 28.0)
+        toggle.frame.origin = CGPoint(x: 64.0, y: (containerHeight - toggle.bounds.height) * 0.5)
+        accessoryContainer.addSubview(editBtn)
+        accessoryContainer.addSubview(toggle)
+        cell.accessoryView = accessoryContainer
         return cell
     }
 
@@ -1276,6 +1248,12 @@ public final class LiveTvViewController: UIViewController,
             name: .marcoPrivacyDidChange,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLiveAppDidRecoverFromBackground(_:)),
+            name: .marcoAppDidRecoverFromBackground,
+            object: nil
+        )
         postureObserver = NotificationCenter.default.addObserver(
             forName: .marcoDevicePostureDidChange,
             object: nil,
@@ -1293,6 +1271,27 @@ public final class LiveTvViewController: UIViewController,
             }
         }
         needsStateRefreshWhenVisible = true
+    }
+
+    @objc private func handleLiveAppDidRecoverFromBackground(_ note: Notification) {
+        guard !isLiveSessionHandedOff,
+              isViewLoaded,
+              view.window != nil,
+              isLiveMiniStageExpanded,
+              let ch = activePreviewChannel,
+              let session = liveSharedSession,
+              !session.isAnyPipActiveOrStarting
+        else {
+            return
+        }
+        let info = note.userInfo ?? [:]
+        let bgDuration = (info["backgroundDuration"] as? TimeInterval) ?? 0
+        let anyProxyRebound = (info["anyProxyRebound"] as? Bool) ?? false
+        if anyProxyRebound || bgDuration >= 8.0 || !session.isStreamLoaded {
+            startLiveMiniStagePlayback(for: ch, lineIndex: activeLineIndex)
+        } else if !session.isPlaying {
+            session.play()
+        }
     }
 
     public override func viewWillAppear(_ animated: Bool) {
@@ -1363,7 +1362,7 @@ public final class LiveTvViewController: UIViewController,
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if !isLiveSessionHandedOff, let session = liveSharedSession, !session.avEngine.state.isPipActive {
+        if !isLiveSessionHandedOff, let session = liveSharedSession, !session.isAnyPipActiveOrStarting {
             session.pause()
         }
     }
@@ -2337,6 +2336,10 @@ public final class LiveTvViewController: UIViewController,
     }
 
     private func activeStandaloneLogoTemplate(for source: LiveSource) -> String {
+        let directTpl = source.logoTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !directTpl.isEmpty {
+            return directTpl
+        }
         guard source.subscriptionId.hasPrefix("standalone_live:") else { return "" }
         let id = String(source.subscriptionId.dropFirst("standalone_live:".count))
         let isPriv = source.isEffectivelyPrivate || store.isPrivacySpaceUnlocked
@@ -2961,7 +2964,7 @@ public final class LiveTvViewController: UIViewController,
         )
 
         let streamKey = MarcoSharedPlaybackSession.makeStreamKey(
-            siteKey: built.site.key,
+            site: built.site,
             lineIndex: 0,
             episodeIndex: safeLineIdx,
             episodeUrl: rawUrlStr
@@ -3074,7 +3077,6 @@ public final class LiveTvViewController: UIViewController,
             )
         }
 
-        session.isPlaying = true
         updateLiveMiniStageUI()
     }
 
@@ -3511,6 +3513,16 @@ public final class LiveTvViewController: UIViewController,
         guard !isLiveSessionHandedOff, let session = liveSharedSession, session.activeEngineMode == .mpv else { return }
         session.activeTrackSpec = spec
         _ = session.refreshNaturalVideoSize()
+    }
+
+    public func mpvMetalViewNeedsVideoRecovery(_ view: MarcoMpvMetalView) {
+        guard !isLiveSessionHandedOff, let session = liveSharedSession, session.activeEngineMode == .mpv,
+              session.mpvMetalView === view, let url = session.currentResolvedURL,
+              let plan = session.activeAdaptivePlan, let channel = activePreviewChannel else { return }
+        view.resetEngineForRecovery()
+        startLiveEnginePlayback(session: session, tier: session.activeDecoderTier, plan: plan,
+                                url: url, headers: session.currentResolvedHeaders,
+                                title: channel.name, subtitle: session.currentContext.video.title)
     }
 
     public func mpvMetalViewDidComplete(_ view: MarcoMpvMetalView) {

@@ -169,11 +169,7 @@ final class TvV17WelcomeHomeScreen {
         }
         addPill(
                 primaryRow,
-                buildActionPill(
-                        "电视直播",
-                        "welcome-live",
-                        false,
-                        a::openLiveFromEntryClick),
+                buildActionPill("电视直播", "welcome-live", false, a::openLiveFromEntryClick),
                 true);
         heroCard.addView(primaryRow, new LinearLayout.LayoutParams(-1, -2));
         a.gap(heroCard, 12);

@@ -95,6 +95,8 @@ public final class LiteJvmChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        verifyProtectedCspMediaRoutes();
+
         testResolveWebdavFileUrlMatrix();
         testWebdavErrorDiagnostics();
         testConfigDecodingAndSites();
@@ -5680,6 +5682,44 @@ public final class LiteJvmChecks {
             }
         } finally {
             srv.stop(0);
+        }
+    }
+
+    private static void verifyProtectedCspMediaRoutes() throws Exception {
+        LiteLocalProxy proxy = LiteLocalProxy.ensureStarted(null);
+        if (proxy == null) throw new AssertionError("CSP session failed to start");
+        try {
+            String base = LiteLocalProxy.authorizedBase();
+            String legacy = "http://127.0.0.1:" + proxy.getPort() + "/proxy?do=fixture";
+            String protectedUrl = base + "/proxy?do=fixture";
+            String playerUrl = LiteMediaProxy.wrapIfNeeded(legacy, null, LiteMediaProxy.MODE_AUTO, false);
+            if (!playerUrl.contains("?p=") || playerUrl.contains(base)
+                    || !LiteMediaProxy.authorizeOwnChild(protectedUrl, legacy).equals(protectedUrl)
+                    || !LiteMediaProxy.authorizeOwnChild("https://example.invalid/master.m3u8", legacy).equals(legacy)
+                    || !LiteMediaProxy.authorizeOwnChild(protectedUrl, "https://example.invalid/seg.ts").equals("https://example.invalid/seg.ts")) {
+                throw new AssertionError("CSP media route isolation");
+            }
+            System.out.println("PASS 4 protected CSP media route checks");
+            StringBuilder playlist = new StringBuilder("#EXTM3U\n#EXT-X-TARGETDURATION:4\n");
+            for (int i=0;i<1025;i++) playlist.append("#EXTINF:4,\n").append(legacy).append("&segment=").append(i).append("\n");
+            playlist.append("#EXT-X-ENDLIST\n");
+            String rewritten = LiteMediaProxy.get().rewriteM3u8(playlist.toString(), protectedUrl, null);
+            String first = null;
+            for(String line: rewritten.split("\n")) if(line.startsWith("http://")) {first=line;break;}
+            if(first==null) throw new AssertionError("playlist missing route");
+            String response = readHttp(first, null);
+            System.out.println("1025-segment CSP playlist first route response="+response);
+            if (response.contains("Route Expired") || !response.contains("Upstream Error"))
+                throw new AssertionError("first entry should reach the protected upstream");
+            String tampered = first.substring(0, first.indexOf("?p=") + 3)
+                    + (first.charAt(first.indexOf("?p=") + 3) == 'A' ? 'B' : 'A')
+                    + first.substring(first.indexOf("?p=") + 4);
+            if (!readHttp(tampered, null).startsWith("403:")) throw new AssertionError("capsule tamper");
+            System.out.println("PASS long protected HLS and invalid capsule");
+
+        } finally {
+            proxy.close();
+            LiteMediaProxy.get().close();
         }
     }
 

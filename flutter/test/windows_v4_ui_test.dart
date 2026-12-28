@@ -248,7 +248,7 @@ void main() {
         throwsFormatException);
   });
 
-  testWidgets('reduced transparency changes panels immediately',
+  testWidgets('WinPanel renders solid opaque Fluent 2 surface with zero BackdropFilter',
       (tester) async {
     final a = WindowsAppearance(Directory.systemTemp);
     final old = GlassworkBackdrop.reduceTransparency.value;
@@ -263,12 +263,12 @@ void main() {
               .firstWhere((w) => w.decoration is BoxDecoration)
               .decoration as BoxDecoration)
           .color!;
-      expect(panelColor().a, lessThan(1));
+      expect(panelColor().a, 1.0);
+      expect(find.byType(BackdropFilter), findsNothing);
       GlassworkBackdrop.reduceTransparency.value = true;
       await tester.pump();
-      expect(panelColor().a, 1);
-      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
-          isFalse);
+      expect(panelColor().a, 1.0);
+      expect(find.byType(BackdropFilter), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     } finally {
       GlassworkBackdrop.reduceTransparency.value = old;
@@ -384,7 +384,7 @@ void main() {
           scrollable: find.byType(Scrollable).last);
       expect(find.text('山间来信'), findsOneWidget,
           reason: 'Discover must not replace home recommendations');
-      await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+      await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
       await tester.pumpAndSettle();
       expect(
           find.byKey(const ValueKey('windows-search-input')), findsOneWidget);

@@ -87,6 +87,7 @@ final class UpdateManager {
                     .remove("pending_code")
                     .apply();
             apk().delete();
+            cleanupStagedInstallApks();
         } else if (prefs.contains("pending_code"))
             prefs.edit()
                     .putString("result", "上次安装未完成，当前版本仍可使用。可重新选择安装。")
@@ -215,6 +216,7 @@ final class UpdateManager {
                 .apply();
         available = null;
         apk().delete();
+        cleanupStagedInstallApks();
         new File(folder(), "release.part").delete();
         prefs.edit().remove("partial_sha").apply();
         noticedCode = 0;
@@ -314,6 +316,26 @@ final class UpdateManager {
         available = null;
         prefs.edit().remove("metadata").remove("download_sha").apply();
         apk().delete();
+        cleanupStagedInstallApks();
+    }
+
+    void cleanupStagedInstallApks() {
+        try {
+            File extCache = context.getExternalCacheDir();
+            if (extCache != null) {
+                new File(new File(extCache, "updates"), "release.apk").delete();
+                new File(new File(extCache, "updates"), "release.apk.tmp").delete();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            File extDl = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (extDl != null) {
+                new File(extDl, "MarcoMovie-update.apk").delete();
+                new File(extDl, "MarcoMovie-update.apk.tmp").delete();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     void cancel() {
@@ -357,7 +379,17 @@ final class UpdateManager {
                     } catch (IOException e) {
                         failure = e;
                         if (cancel) throw new InterruptedIOException();
-                        if (e.getMessage() != null && e.getMessage().contains("404")) break;
+                        String errMsg = e.getMessage() == null ? "" : e.getMessage();
+                        if (beforeLen > 0
+                                && (errMsg.contains("range")
+                                        || errMsg.contains("size")
+                                        || errMsg.contains("limit")
+                                        || errMsg.contains("HTTP 416"))) {
+                            part.delete();
+                            percent = 0;
+                            continue;
+                        }
+                        if (errMsg.contains("404")) break;
                         if (sources.length > 1
                                 && source == 0
                                 && attempt == 0
@@ -406,7 +438,10 @@ final class UpdateManager {
                             conn.getResponseCode(),
                             conn.getHeaderField("Content-Range"),
                             r.size);
-            long declared = conn.getContentLength();
+            long declared =
+                    Build.VERSION.SDK_INT >= 24
+                            ? conn.getContentLengthLong()
+                            : conn.getContentLength();
             if (declared > 0 && declared != r.size - start) throw new IOException("size");
             try (InputStream in = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
                     OutputStream out =
@@ -506,22 +541,29 @@ final class UpdateManager {
     }
 
     private static HttpURLConnection open(String address, long offset) throws Exception {
+        Cms.ensureApi23RootTrust();
+        boolean forceDoh = false;
         for (int hops = 0; hops < 6; hops++) {
             if (!UpdatePolicy.transferUrl(address)) throw new IOException("untrusted host");
-            HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(20000);
-            if (offset > 0) c.setRequestProperty("Range", "bytes=" + offset + "-");
-            c.setRequestProperty("User-Agent", "MarcoMovie-Updater");
-            c.setRequestProperty("Accept-Encoding", "identity");
-            c.setUseCaches(false);
+            URL targetUrl = new URL(address);
+            HttpURLConnection c = openTransferConnection(targetUrl, offset, forceDoh);
             int status;
             try {
                 status = c.getResponseCode();
             } catch (Exception e) {
                 c.disconnect();
-                throw e;
+                if (!forceDoh && isRetryableDnsOrTlsError(e)) {
+                    forceDoh = true;
+                    c = openTransferConnection(targetUrl, offset, true);
+                    try {
+                        status = c.getResponseCode();
+                    } catch (Exception retryErr) {
+                        c.disconnect();
+                        throw retryErr;
+                    }
+                } else {
+                    throw e;
+                }
             }
             if (status == 200 || (offset > 0 && status == 206)) return c;
             if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
@@ -529,12 +571,40 @@ final class UpdateManager {
                 c.disconnect();
                 if (next == null) throw new IOException("redirect");
                 address = new URI(address).resolve(next).toString();
+                forceDoh = false;
             } else {
                 c.disconnect();
                 throw new IOException("HTTP " + status);
             }
         }
         throw new IOException("redirect limit");
+    }
+
+    private static HttpURLConnection openTransferConnection(URL url, long offset, boolean preferDoh)
+            throws IOException {
+        List<java.net.InetAddress> doh = Collections.emptyList();
+        if (preferDoh && url.getHost() != null && !url.getHost().isEmpty()) {
+            List<java.net.InetAddress> resolved = Cms.resolveViaDoh(url.getHost());
+            if (resolved != null && !resolved.isEmpty()) {
+                doh = Cms.orderDualStackAddresses(resolved);
+            }
+        }
+        HttpURLConnection c = TvDualStackHttp.openConnection(url, doh, !doh.isEmpty(), false);
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(25000);
+        if (offset > 0) c.setRequestProperty("Range", "bytes=" + offset + "-");
+        c.setRequestProperty("User-Agent", "MarcoMovie-Updater");
+        c.setRequestProperty("Accept-Encoding", "identity");
+        c.setUseCaches(false);
+        return c;
+    }
+
+    private static boolean isRetryableDnsOrTlsError(Throwable err) {
+        return err instanceof java.net.UnknownHostException
+                || err instanceof java.net.ConnectException
+                || err instanceof java.net.SocketTimeoutException
+                || err instanceof javax.net.ssl.SSLException;
     }
 
     private JSONObject readRelease(String channel) throws Exception {

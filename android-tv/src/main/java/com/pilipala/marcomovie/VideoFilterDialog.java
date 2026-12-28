@@ -464,12 +464,14 @@ final class VideoFilterDialog {
                     TvV17Surface.rounded(0x18ffffff, a.dp(999), 0x28ffffff, Math.max(1, a.dp(1))));
             tv.setTextColor(0xffb8c2d0);
         }
+        if (focused) FocusMotion.unclipAncestors(tv);
         tv.setScaleX(focused && !a.reduced ? 1.03f : 1f);
         tv.setScaleY(focused && !a.reduced ? 1.03f : 1f);
     }
 
     private static void styleOptionPill(
             MainActivity a, TextView pill, boolean focused, boolean selected) {
+        if (focused) FocusMotion.unclipAncestors(pill);
         if (focused) {
             pill.setBackground(
                     TvV17Surface.rounded(

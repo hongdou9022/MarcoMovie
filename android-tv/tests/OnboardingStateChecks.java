@@ -33,49 +33,106 @@ public final class OnboardingStateChecks {
         };
         for (int key : appKeys) {
             WelcomeKeys gate = new WelcomeKeys();
-            check(gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click - 1)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click - 1)
+                            == Decision.CONSUME,
                     "A stray release does not start the guide: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 1, remote, click - 1)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 1, remote, click - 1)
+                            == Decision.CONSUME,
                     "A key already held coming into the app does not start the guide: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
-                          == Decision.OPEN_GUIDE,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
+                            == Decision.OPEN_GUIDE,
                     "Fresh app-delivered key starts at page one: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 1, remote, click)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 1, remote, click)
+                            == Decision.CONSUME,
                     "Held welcome key does not pause, page, back out or skip: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_UP, 0, remote, click)
-                          == Decision.CONSUME,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_UP, 0, remote, click)
+                            == Decision.CONSUME,
                     "Welcome-key release does not reach guide or quick exit: " + key);
-            check(gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 0, remote, click + 1)
-                          == Decision.PASS,
+            check(
+                    gate.dispatch(false, key, KeyEvent.ACTION_DOWN, 0, remote, click + 1)
+                            == Decision.PASS,
                     "Fresh press works normally in guide: " + key);
         }
         int[] osKeys = {
-            KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_TV_POWER,
-            KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_UP,
-            KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_WAKEUP, KeyEvent.KEYCODE_MUTE,
-            KeyEvent.KEYCODE_ASSIST, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_APP_SWITCH,
-            KeyEvent.KEYCODE_TV_INPUT, KeyEvent.KEYCODE_TV_INPUT_HDMI_1
+            KeyEvent.KEYCODE_HOME,
+            KeyEvent.KEYCODE_POWER,
+            KeyEvent.KEYCODE_TV_POWER,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_WAKEUP,
+            KeyEvent.KEYCODE_MUTE,
+            KeyEvent.KEYCODE_ASSIST,
+            KeyEvent.KEYCODE_VOICE_ASSIST,
+            KeyEvent.KEYCODE_APP_SWITCH,
+            KeyEvent.KEYCODE_TV_INPUT,
+            KeyEvent.KEYCODE_TV_INPUT_HDMI_1
         };
         WelcomeKeys gate = new WelcomeKeys();
         for (int key : osKeys) {
-            check(gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click) == Decision.PASS,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_DOWN, 0, remote, click)
+                            == Decision.PASS,
                     "System controls pass, including during welcome: " + key);
-            check(gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click) == Decision.PASS,
+            check(
+                    gate.dispatch(true, key, KeyEvent.ACTION_UP, 0, remote, click) == Decision.PASS,
                     "Release of a system control passes: " + key);
         }
-        check(gate.dispatch(true, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0,
-                            remote, click) == Decision.OPEN_GUIDE, "OK opens the first slide");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote + 1, click) == Decision.PASS, "Another remote is not swallowed");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, 0,
-                            remote, click + 1) == Decision.PASS, "A new press has a different downTime");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote, click) == Decision.CONSUME, "Original release remains isolated");
-        check(gate.dispatch(false, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, 0,
-                            remote, click) == Decision.PASS, "Released press no longer armed");
+        check(
+                gate.dispatch(
+                                true,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_DOWN,
+                                0,
+                                remote,
+                                click)
+                        == Decision.OPEN_GUIDE,
+                "OK opens the first slide");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote + 1,
+                                click)
+                        == Decision.PASS,
+                "Another remote is not swallowed");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_DOWN,
+                                0,
+                                remote,
+                                click + 1)
+                        == Decision.PASS,
+                "A new press has a different downTime");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote,
+                                click)
+                        == Decision.CONSUME,
+                "Original release remains isolated");
+        check(
+                gate.dispatch(
+                                false,
+                                KeyEvent.KEYCODE_DPAD_CENTER,
+                                KeyEvent.ACTION_UP,
+                                0,
+                                remote,
+                                click)
+                        == Decision.PASS,
+                "Released press no longer armed");
     }
 
     public static void main(String[] args) throws Exception {

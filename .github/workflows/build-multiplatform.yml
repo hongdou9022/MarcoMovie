@@ -344,10 +344,16 @@ jobs:
           flutter test test/native_cloud_playback_test.dart test/challenger_empirical_m2_test.dart test/player_stream_cleanup_test.dart
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Remove-Item Env:MARCOMOVIE_TEST_MPV
-          python ../scripts/prepare_catpaw_runtime.py --platform windows --destination "$releaseDir/data/node"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python ../scripts/prepare_windows_python_runtime.py --destination "$releaseDir/data/python" --verify
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Windows installs optional runtimes from Module Manager. Keep the
+          # trusted host scripts in the app, including for existing installs.
+          foreach ($hostScript in @("catpaw/host.cjs", "python-host/desktop_runner.py")) {
+            if (-not (Test-Path "$releaseDir/data/flutter_assets/assets/$hostScript")) {
+              throw "Missing runtime host script: $hostScript"
+            }
+          }
+          if ((Test-Path "$releaseDir/data/node/node.exe") -or (Test-Path "$releaseDir/data/python/python.exe")) {
+            throw "Unexpected bundled Windows runtime in the on-demand package"
+          }
           foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll")) {
             $sysDll = Join-Path $env:SystemRoot "System32\$dll"
             if (Test-Path $sysDll) {
@@ -399,7 +405,7 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings
           cmake -S packages/quickjs_engine/native -B packages/quickjs_engine/native/build -DCMAKE_BUILD_TYPE=Release
           cmake --build packages/quickjs_engine/native/build --parallel 4
-          flutter test -j 2
+          flutter test -j 1
           VERSION=$(python3 -c "import json; print(json.load(open('edition-versions.json'))['macos']['versionName'])")
           BUILD_NUM=$(python3 -c "import json; print(json.load(open('edition-versions.json'))['macos']['buildNumber'])")
           flutter build macos --release --build-name="$VERSION" --build-number="$BUILD_NUM"

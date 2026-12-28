@@ -1556,16 +1556,16 @@ final class V26DuoHeaderCuratedPosterClearLogoAndAiWorkshopTests: XCTestCase {
         XCTAssertFalse(merged.lives.isEmpty, "Imported M3U live channels must be present in mergedConfig().lives")
     }
 
-    // MARK: - 7. Version Propagation 0.8.19 (126)
+    // MARK: - 7. Version Propagation 0.9.4 (132)
 
     func testVersion087PropagationInClientUserAgentsAndCopilotHeaders() {
         let bundled = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let expectedClientVersion = bundled.isEmpty ? "0.8.19" : bundled
+        let expectedClientVersion = bundled.isEmpty ? "0.9.4" : bundled
         XCTAssertEqual(ExternalMediaLibraryDispatcher.clientAppVersion, expectedClientVersion)
         let copilot = AiOAuthCoordinator.copilotHeaders()
-        XCTAssertEqual(copilot["Editor-Version"], "MarcoMovie/0.8.19")
-        XCTAssertEqual(copilot["Editor-Plugin-Version"], "MarcoMovie/0.8.19")
+        XCTAssertEqual(copilot["Editor-Version"], "MarcoMovie/0.9.4")
+        XCTAssertEqual(copilot["Editor-Plugin-Version"], "MarcoMovie/0.9.4")
     }
 
     // MARK: - 8. V26.2 Real-Device Idiom/Pinyin ClearLogo Rejection, Schema v5 Migration & Targeted Cache Invalidation
@@ -2250,6 +2250,87 @@ final class V26DuoHeaderCuratedPosterClearLogoAndAiWorkshopTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Horizontal Card Explicit Backdrop & Vertical Poster Detection
+
+    func testCuratedExplicitBackdropRejectsVerticalPosterFallbackAndAcceptsAuthenticLandscape() {
+        let verticalUrls = [
+            "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p2912345678.jpg",
+            "https://img3.doubanio.com/view/subject/l/public/s12345678.jpg",
+            "https://vcover.marco.test/vcover_vt_pic/0/abc123.jpg",
+            "https://cdn.marco.test/posters/vertical/film_260_360.jpg",
+            "https://cdn.marco.test/posters/cover_2_3.webp",
+            "https://cdn.marco.test/posters/cover_3_4.png",
+        ]
+        for url in verticalUrls {
+            XCTAssertTrue(
+                CuratedDiscoveryService.isLikelyVerticalPosterUrl(url),
+                "Expected vertical poster URL to be rejected: \(url)"
+            )
+        }
+
+        let horizontalUrls = [
+            "https://img1.doubanio.com/view/photo/l/public/p2912345678.jpg",
+            "https://image.tmdb.org/t/p/w1280/abc123backdrop.jpg",
+            "https://vcover.marco.test/vcover_hz_pic/0/abc123.jpg",
+            "https://bili.marco.test/bfs/bangumi/horizontal_cover_16_9.jpg",
+        ]
+        for url in horizontalUrls {
+            XCTAssertFalse(
+                CuratedDiscoveryService.isLikelyVerticalPosterUrl(url),
+                "Expected horizontal backdrop URL to be accepted: \(url)"
+            )
+        }
+
+        let posterOnlyRadar = CmsVideo(
+            id: "curated:weekly_trending:36123456",
+            title: "以他人之名",
+            poster: "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p2910000001.jpg",
+            year: "2024",
+            backdropUrl: ""
+        )
+        XCTAssertEqual(
+            CuratedDiscoveryService.explicitBackdropFor(posterOnlyRadar),
+            "",
+            "explicitBackdropFor must NOT fall back to vertical video.poster"
+        )
+        XCTAssertEqual(
+            CuratedDiscoveryService.backdropFor(posterOnlyRadar),
+            posterOnlyRadar.poster,
+            "Legacy backdropFor must preserve fallback compatibility"
+        )
+
+        let duplicatePosterBackdrop = CmsVideo(
+            id: "curated:weekly_trending:36123457",
+            title: "泥面人",
+            poster: "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p2910000002.jpg",
+            year: "2025",
+            backdropUrl: "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p2910000002.jpg"
+        )
+        XCTAssertEqual(CuratedDiscoveryService.explicitBackdropFor(duplicatePosterBackdrop), "")
+
+        let verticalBackdropVideo = CmsVideo(
+            id: "curated:weekly_trending:36123458",
+            title: "竖版伪装横图",
+            poster: "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p2910000003.jpg",
+            year: "2025",
+            backdropUrl: "https://img3.doubanio.com/view/photo/l_ratio_poster/public/p2910000004.jpg"
+        )
+        XCTAssertEqual(CuratedDiscoveryService.explicitBackdropFor(verticalBackdropVideo), "")
+
+        let authenticBackdropVideo = CmsVideo(
+            id: "curated:tmdb:550",
+            title: "搏击俱乐部",
+            poster: "https://image.tmdb.org/t/p/w500/poster550.jpg",
+            year: "1999",
+            backdropUrl: "https://image.tmdb.org/t/p/w1280/backdrop550.jpg"
+        )
+        XCTAssertEqual(
+            CuratedDiscoveryService.explicitBackdropFor(authenticBackdropVideo),
+            "https://image.tmdb.org/t/p/w1280/backdrop550.jpg"
+        )
+    }
 }
+
 
 

@@ -75,15 +75,12 @@ final class SourceGate {
             }
         }
         ACTIVE_GATES.put(current, this);
-        Runnable onScopeCancel = null;
-        if (onScopeCancel != null) RequestScope.onCancel(onScopeCancel);
         long entered = System.nanoTime();
         long[] timing = TIMING.get();
         if (timing != null) timing[0] += entered - queued;
         try {
             return task.call();
         } finally {
-            if (onScopeCancel != null) RequestScope.offCancel(onScopeCancel);
             ACTIVE_GATES.remove(current, this);
             if (timing != null) timing[1] += System.nanoTime() - entered;
             synchronized (this) {

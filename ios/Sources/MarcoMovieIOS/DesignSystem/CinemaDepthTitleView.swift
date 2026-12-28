@@ -989,20 +989,10 @@ public final class CinemaDepthTitleView: UIView {
             return
         }
 
-        // Immediate single-layer display title fallback (adapts ink in Light Mode when `adaptsToInterfaceStyle == true`)
-        logoImageView.layer.removeAllAnimations()
-        titleLabel.layer.removeAllAnimations()
-        isShowingClearLogo = false
-        originalLogoImage = nil
-        darkBackdropLogoImage = nil
-        currentLogoMetrics = nil
-        currentLogoTreatment = .standard
-        logoImageView.image = nil
-        logoImageView.isHidden = true
-        logoImageView.alpha = 0.0
-        titleLabel.isHidden = false
-        titleLabel.alpha = 1.0
-        updateFallbackTitleLayout(title: displayTitle, availableWidth: renderWidth)
+        let preservingSameTitleLogo = isShowingClearLogo
+            && logoImageView.image != nil
+            && keys.normalizedTitle == activeNormalizedTitleKey
+            && isPrivate == activeIsPrivate
 
         let displayScale = max(window?.screen.scale ?? UIScreen.main.scale, 1.0)
         let extractedYear = CanonicalTitleCleaner.extractYear(from: video.title, fallbackYear: video.year)
@@ -1021,6 +1011,29 @@ public final class CinemaDepthTitleView: UIView {
                 )
                 : nil)
         )
+
+        if !preservingSameTitleLogo {
+            logoImageView.layer.removeAllAnimations()
+            titleLabel.layer.removeAllAnimations()
+            isShowingClearLogo = false
+            originalLogoImage = nil
+            darkBackdropLogoImage = nil
+            currentLogoMetrics = nil
+            currentLogoTreatment = .standard
+            logoImageView.image = nil
+            logoImageView.isHidden = true
+            logoImageView.alpha = 0.0
+            updateFallbackTitleLayout(title: displayTitle, availableWidth: renderWidth)
+            // When raw ClearLogo bytes are ALREADY in local cache, suppress the 1-2 frame plain-title flash
+            // while off-main PNG decode finishes (< 2ms), revealing plain title only if decode fails.
+            if rawCached != nil {
+                titleLabel.isHidden = true
+                titleLabel.alpha = 0.0
+            } else {
+                titleLabel.isHidden = false
+                titleLabel.alpha = 1.0
+            }
+        }
 
         // Asynchronous resolution + off-main-thread PNG decode, color sampling & dark-field processing
         resolveTask = Task.detached(priority: .userInitiated) { [weak self] in
@@ -1045,6 +1058,10 @@ public final class CinemaDepthTitleView: UIView {
                 await MainActor.run { [weak self] in
                     guard let self = self, self.activeRequestToken == expectedToken else { return }
                     self.resolveTask = nil
+                    if !self.isShowingClearLogo {
+                        self.titleLabel.isHidden = false
+                        self.titleLabel.alpha = 1.0
+                    }
                 }
                 return
             }
@@ -1054,6 +1071,10 @@ public final class CinemaDepthTitleView: UIView {
                 await MainActor.run { [weak self] in
                     guard let self = self, self.activeRequestToken == expectedToken else { return }
                     self.resolveTask = nil
+                    if !self.isShowingClearLogo {
+                        self.titleLabel.isHidden = false
+                        self.titleLabel.alpha = 1.0
+                    }
                 }
                 return
             }
@@ -1070,13 +1091,13 @@ public final class CinemaDepthTitleView: UIView {
                 self.resolveTask = nil
                 self.applyClearLogoPayload(
                     decodedPayload,
-                    animated: !wasAlreadyInRawCache
+                    animated: !wasAlreadyInRawCache && !preservingSameTitleLogo
                 )
             }
         }
     }
 
-    // MARK: - Plane 2 Pure-GPU Motion (Horizontal Lead-Glide, Vertical Detach-Float & Gyroscope Micro-Parallax)
+    // MARK: - Plane 2 Pure-GPU Motion (Horizontal Lead-Glide, Vertical Detach-Float & Gravity Sway)
 
     public var currentPlane2TransformForTesting: CATransform3D {
         foregroundContainer.layer.transform
@@ -1131,6 +1152,17 @@ public final class CinemaDepthTitleView: UIView {
     public func applyClearLogoForTesting(_ image: UIImage) {
         let payload = CinemaDecodedLogoCacheStore.shared.makePayloadSync(from: image)
         applyClearLogoPayload(payload, animated: false)
+    }
+
+    /// Preserve the current swipe, pull and fade when only gravity changes.
+    func applyTitleTilt(_ tilt: DeviceTiltParallaxDriver.TiltOffset) {
+        applyPlane2Motion(
+            horizontalRelativeOffset: lastHorizontalRelativeOffset,
+            containerWidth: lastContainerWidth,
+            verticalScrollOffset: lastVerticalScrollOffset,
+            tiltOffset: tilt.titleOffset,
+            tiltShadowOffset: tilt.shadowOffset
+        )
     }
 
     public func applyPlane2Motion(
@@ -1202,7 +1234,7 @@ public final class CinemaDepthTitleView: UIView {
             shadowOpacity = baseline.opacity
         }
 
-        // 3. Gyroscope micro-parallax composition on single GPU CATransform3D
+        // 3. Rotate only the title around its center. Limit edge travel on wide iPad logos.
         let totalTx: CGFloat = horizTx + tiltOffset.x
         let totalTy: CGFloat = horizTy + vertTy + tiltOffset.y
         let totalScale: CGFloat = horizScale * vertScale
@@ -1211,6 +1243,11 @@ public final class CinemaDepthTitleView: UIView {
         transform.m34 = isSettledCenter ? 0.0 : (-1.0 / 1200.0)
         transform = CATransform3DTranslate(transform, totalTx, totalTy, 0)
         transform = CATransform3DScale(transform, totalScale, totalScale, 1.0)
+        if tiltOffset.x != 0 {
+            let fraction = max(-1, min(1, tiltOffset.x / CGFloat(TitleGravityMotion.maximumTravel)))
+            let angle = min(CGFloat.pi / 240, 6 / max(1, foregroundContainer.bounds.width))
+            transform = CATransform3DRotate(transform, angle * fraction, 0, 0, 1)
+        }
         foregroundContainer.layer.transform = transform
         foregroundContainer.alpha = targetAlpha
         foregroundContainer.layer.shadowColor = baseline.color

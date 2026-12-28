@@ -41,6 +41,9 @@ final class TvPageSurface {
 
     static Drawable panel(MainActivity a) {
         boolean opaque = a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
+        if (!opaque && HomeAmbient.isTvWallpaperActive(a)) {
+            return gradient(a, 22, 0xc4222836, 0xbc141923, 0x3bffffff);
+        }
         return gradient(
                 a,
                 22,

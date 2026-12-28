@@ -42,6 +42,9 @@ import java.util.List;
   private final String codecName;
   @Nullable private final byte[] extraData;
   private final @C.PcmEncoding int encoding;
+  private final boolean outputFloat;
+  private final int rawSampleRate;
+  private final int rawChannelCount;
   private int outputBufferSize;
 
   private long nativeContext; // May be reassigned on resetting the codec.
@@ -63,6 +66,9 @@ import java.util.List;
     checkNotNull(format.sampleMimeType);
     codecName = checkNotNull(FfmpegLibrary.getCodecName(format.sampleMimeType));
     extraData = getExtraData(format.sampleMimeType, format.initializationData);
+    this.outputFloat = outputFloat;
+    this.rawSampleRate = format.sampleRate;
+    this.rawChannelCount = format.channelCount;
     encoding = outputFloat ? C.ENCODING_PCM_FLOAT : C.ENCODING_PCM_16BIT;
     outputBufferSize =
         outputFloat ? INITIAL_OUTPUT_BUFFER_SIZE_32BIT : INITIAL_OUTPUT_BUFFER_SIZE_16BIT;
@@ -96,12 +102,25 @@ import java.util.List;
     return new FfmpegDecoderException("Unexpected decode error", error);
   }
 
+  static boolean shouldReinitializeOnReset(@Nullable String codecName) {
+    return "truehd".equals(codecName);
+  }
+
   @Override
   @Nullable
   protected FfmpegDecoderException decode(
       DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
     if (reset) {
-      nativeContext = ffmpegReset(nativeContext, extraData);
+      if (shouldReinitializeOnReset(codecName)) {
+        // Work around Media3 1.5.1 ffmpeg_jni.cc UAF where ffmpegReset() frees AVCodecContext
+        // before reading context->request_sample_fmt for AV_CODEC_ID_TRUEHD.
+        ffmpegRelease(nativeContext);
+        nativeContext =
+            ffmpegInitialize(
+                codecName, extraData, outputFloat, rawSampleRate, rawChannelCount);
+      } else {
+        nativeContext = ffmpegReset(nativeContext, extraData);
+      }
       if (nativeContext == 0) {
         return new FfmpegDecoderException("Error resetting (see logcat).");
       }
@@ -188,6 +207,7 @@ import java.util.List;
     switch (mimeType) {
       case MimeTypes.AUDIO_AAC:
       case MimeTypes.AUDIO_OPUS:
+      case MimeTypes.AUDIO_FLAC:
         return initializationData.get(0);
       case MimeTypes.AUDIO_ALAC:
         return getAlacExtraData(initializationData);

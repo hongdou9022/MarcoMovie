@@ -38,6 +38,10 @@ public final class Looper {
         return MAIN;
     }
 
+    public static Looper myLooper() {
+        return MAIN;
+    }
+
     public Thread getThread() {
         return Thread.currentThread();
     }
@@ -156,6 +160,14 @@ public class Context {
     public static final String UI_MODE_SERVICE = "uimode";
     public static final String WINDOW_SERVICE = "window";
     public static final int MODE_PRIVATE = 0;
+
+    public Context getApplicationContext() {
+        return this;
+    }
+
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        return null;
+    }
 
     public File getFilesDir() {
         return new File(".");

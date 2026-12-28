@@ -12,13 +12,26 @@ class TvRemoteDialog extends Dialog {
         this.host = host;
     }
 
+    protected boolean shouldFrostWindow() {
+        return true;
+    }
+
+    protected float frostedWindowCornerRadiusPx() {
+        return host != null ? host.dp(24) : 0f;
+    }
+
     @Override
     protected void onStart() {
         super.onStart();
         if (getWindow() != null) {
             getWindow().getDecorView().setTag(R.id.marco_owned_tv_window, Boolean.TRUE);
         }
-        TvGlassTier.frostWindow(host, getWindow());
+        if (shouldFrostWindow()) {
+            if (TvDialogFocusCoordinator.peekTopShowingDialog(host, this) == null) {
+                TvIosFrostedGlassDrawable.invalidateSnapshot();
+            }
+            TvGlassTier.frostWindow(host, getWindow(), frostedWindowCornerRadiusPx(), true);
+        }
     }
 
     @Override

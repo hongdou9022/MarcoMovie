@@ -219,7 +219,19 @@ final class TvSoftwareFrameExtractor {
         MediaCodec codec = MediaCodec.createByCodecName(codecName);
         boolean started = false;
         try {
-            codec.configure(videoFormat, null, null, 0);
+            try {
+                codec.configure(videoFormat, null, null, 0);
+            } catch (RuntimeException flexRejected) {
+                // Legacy OMX.google.* decoders on Android 6–9 may reject COLOR_FormatYUV420Flexible
+                // when configured explicitly. Retry once letting the codec choose its default YUV.
+                try {
+                    codec.release();
+                } catch (Throwable ignored) {
+                }
+                videoFormat = extractor.getTrackFormat(trackIndex);
+                codec = MediaCodec.createByCodecName(codecName);
+                codec.configure(videoFormat, null, null, 0);
+            }
             codec.start();
             started = true;
 

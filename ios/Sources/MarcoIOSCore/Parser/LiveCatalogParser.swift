@@ -16,13 +16,19 @@ public struct ParsedLivePlaylist: Hashable, Sendable {
 public enum LiveCatalogParser {
     public static let maxBytes = 6 * 1024 * 1024
 
+    // CRLF is one extended grapheme in Swift. HTTP framing uses octets,
+    // so reject control bytes even inside a single composed Character.
+    static func isSingleHeaderLine(_ text: String) -> Bool {
+        !text.utf8.contains { ($0 < 32 && $0 != 9) || $0 == 127 }
+    }
+
     public static func mergeHeaders(_ layers: [[String: String]]) -> [String: String] {
         var result: [String: String] = [:]
         for layer in layers {
             for (k, v) in layer {
                 guard !k.isEmpty,
-                      !k.contains("\r"), !k.contains("\n"),
-                      !v.contains("\r"), !v.contains("\n")
+                      isSingleHeaderLine(k),
+                      isSingleHeaderLine(v)
                 else { continue }
                 let existingKeys = result.keys.filter { $0.lowercased() == k.lowercased() }
                 for ek in existingKeys { result.removeValue(forKey: ek) }
@@ -58,6 +64,7 @@ public enum LiveCatalogParser {
             readMap(item["header"]),
         ]
         let shortcuts: [(String, String)] = [
+            ("user-agent", "User-Agent"),
             ("ua", "User-Agent"),
             ("referer", "Referer"),
             ("origin", "Origin"),
@@ -606,7 +613,7 @@ public enum LiveCatalogParser {
                     for (attrKey, headerName) in attrHeaderMap {
                         if let rawVal = attrs[attrKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
                            !rawVal.isEmpty,
-                           !rawVal.contains("\r"), !rawVal.contains("\n"),
+                           isSingleHeaderLine(rawVal),
                            pendingHeaders[headerName] == nil
                         {
                             pendingHeaders[headerName] = rawVal
@@ -628,7 +635,7 @@ public enum LiveCatalogParser {
                         case "http-cookie": mappedKey = "Cookie"
                         default: mappedKey = nil
                         }
-                        if let mk = mappedKey, !optVal.isEmpty, !optVal.contains("\r"), !optVal.contains("\n") {
+                        if let mk = mappedKey, !optVal.isEmpty, isSingleHeaderLine(optVal) {
                             pendingHeaders[mk] = optVal
                         }
                     }

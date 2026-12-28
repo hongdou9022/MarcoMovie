@@ -195,6 +195,52 @@ SAMPLE_CMAKE = """target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 
 
 class PrepareWindowsRunnerTests(unittest.TestCase):
+    def test_video_patch_follows_plugin_registration_exactly_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cmake = Path(tmp) / "CMakeLists.txt"
+            runner = Path(tmp) / "runner"
+            cmake.write_text("include(flutter/generated_plugins.cmake)\n", encoding="utf-8")
+            for _ in range(2):
+                prepare_platform._prepare_windows_video(runner)
+            text = cmake.read_text(encoding="utf-8")
+            self.assertEqual(text.count("windows_native/mpv.cmake"), 1)
+            self.assertLess(text.index("generated_plugins"), text.index("mpv.cmake"))
+            cmake.write_text("# template changed\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                prepare_platform._prepare_windows_video(runner)
+
+    def test_windows_renderer_build_copy_is_isolated_and_repeatable(self):
+        from windows_native import prepare_mpv
+        plugins = Path(__file__).parent / "windows/flutter/ephemeral/.plugin_symlinks"
+        mpv, mdk = (plugins / name / "windows" for name in ("media_kit_video", "fvp"))
+        if not (mpv / "video_output.cc").is_file() or not (mdk / "fvp_plugin.cpp").is_file():
+            self.skipTest("Requires a configured Windows plugin tree")
+        originals = {p: p.read_bytes() for p in [mpv / "video_output.cc", mdk / "fvp_plugin.cpp"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp)
+            for _ in range(2):
+                prepare_mpv.prepare(mpv, dst)
+                prepare_mpv.prepare_mdk(mdk, dst)
+            output = (dst / "video_output.cc").read_text(encoding="utf-8")
+            self.assertNotIn("textures_.at(texture_id_)", output)
+            angle = (dst / "angle_surface_manager.cc").read_text(encoding="utf-8")
+            self.assertIn("if (!direct_) Read();", angle)
+            self.assertIn("frames_->Publish(slot);", angle)
+            self.assertLess(angle.index("if (rendered) SwapBuffers();"), angle.index("frames_->Publish(slot);"))
+            self.assertNotIn("eglBindTexImage", angle)
+            self.assertIn('marco_frames::Rendered(surface_manager_->Direct());', output)
+            self.assertIn('"video-timing-offset", "0.008"', output)
+            self.assertEqual(output.count('#include "mpv_output.inc"'), 1)
+            commands = (dst / "video_output_manager.cc").read_text(encoding="utf-8")
+            self.assertNotIn(".detach()", commands)
+            self.assertIn("commands_.Post([]() {}).wait()", commands)
+            fvp = (dst / "fvp_plugin.cpp").read_text(encoding="utf-8")
+            self.assertIn("if (fresh)", fvp)
+            self.assertIn("GetDeviceRemovedReason", fvp)
+            self.assertEqual(originals, {p: p.read_bytes() for p in originals})
+            with self.assertRaises(ValueError):
+                prepare_mpv.prepare(mpv, mpv)
+
     def test_windows_runner_centering_placement_and_safe_shutdown_patch_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_root = Path(tmp) / "flutter"
@@ -233,6 +279,11 @@ class PrepareWindowsRunnerTests(unittest.TestCase):
                 self.assertIn("FlutterDesktopGetDpiForMonitor", first_main)
                 self.assertIn("ApplyInitialWindowPlacement()", first_h)
                 self.assertIn("window_bounds_channel_", first_h)
+                self.assertIn("MarcoPictureInPicture pip_;", first_h)
+                self.assertIn('"enterPictureInPicture"', first_cpp)
+                self.assertIn('"leavePictureInPicture"', first_cpp)
+                self.assertIn("if (pip_.active()) return;", first_cpp)
+                self.assertIn("initial_placement_applied_ && !pip_.active()", first_cpp)
                 self.assertIn("ApplyInitialWindowPlacement();", first_cpp)
                 self.assertIn("ShowInitialWindow();", first_cpp)
                 self.assertIn("marco_movie/windows_window_bounds", first_cpp)

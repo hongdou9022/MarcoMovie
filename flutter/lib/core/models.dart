@@ -342,6 +342,8 @@ class CmsSite {
   /// Supports standard JSON/XML CMS (`type` 0 or 1), remote HTTP spider endpoints (`type` 4),
   /// M3U/TXT VOD playlists (`m3u_vod://`), and TVBox `csp_*` / `.js` spider sites via `CspBridge`.
   bool get isEmby => api.startsWith('emby://account/');
+  bool get isPanSearchHub =>
+      api.startsWith('pansou://') || api.startsWith('panapi://');
   bool get isExternalMediaLibrary =>
       api.startsWith('jellyfin://account/') ||
       api.startsWith('plex://account/') ||
@@ -376,7 +378,8 @@ class CmsSite {
 
   bool get canBrowse =>
       key != 'mydrive' &&
-      (isEmby ||
+      (isPanSearchHub ||
+          isEmby ||
           isExternalMediaLibrary ||
           (isCatPaw && (!needsAndroidCatPaw || usesAdapterPack || usesSpiderGateway)) ||
           (type == 4 && isHttpApi) ||
@@ -410,7 +413,8 @@ class CmsSite {
             SpiderPluginRegistry.instance.hasPluginOrGatewaySupport(this))) {
       return statusOk;
     }
-    if (isEmby ||
+    if (isPanSearchHub ||
+        isEmby ||
         isExternalMediaLibrary ||
         isCatPaw ||
         isM3uVodApi ||
@@ -1011,6 +1015,10 @@ class CmsEpisode {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.userInfo.isNotEmpty || uri.hasPort) return null;
     if (uri.scheme == 'mmcloud' && const {'uc', 'baidu', 'ali'}.contains(uri.host)) return uri.host;
+    if (uri.scheme == 'mmcloudlib' && uri.host == 'play') {
+      final p = (uri.queryParameters['provider'] ?? '').trim().toLowerCase();
+      if (const {'uc', 'baidu', 'ali', 'quark'}.contains(p)) return p;
+    }
     if ((uri.scheme == 'mmwogg' && uri.host == 'quark') ||
         (uri.scheme == 'mmquark' && uri.host == 'owned')) return 'quark';
     return null;

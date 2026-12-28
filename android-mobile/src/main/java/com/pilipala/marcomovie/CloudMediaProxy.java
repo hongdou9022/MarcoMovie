@@ -39,8 +39,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Direct Java counterpart to iOS 0.7.7 {@code CloudMediaLease} and {@code NetdiskRangeProxy}:
  *
  * <ul>
- *   <li>Multi-worker concurrent chunk prefetch ({@code 6 workers × 1 MiB}) capped at {@code 24 MiB}
- *       buffered bytes.
+ *   <li>Multi-worker concurrent chunk prefetch ({@code 8 workers × 2 MiB}, with a {@code 384 KiB}
+ *       fast-start slice 0) capped at {@code 48 MiB} buffered bytes.
  *   <li>Generation-based instant seek preemption: every new Range GET increments the lease
  *       generation and immediately aborts in-flight upstream connections from the previous window,
  *       preventing head-probe downloads from starving 40 GiB MKV tail Cues seeks.
@@ -52,9 +52,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * </ul>
  */
 final class CloudMediaProxy implements Closeable {
-    static final int DEFAULT_CHUNK_WORKERS = 6;
-    static final int DEFAULT_CHUNK_SIZE = 1024 * 1024; // 1 MiB
-    static final long DEFAULT_MAX_BUFFERED_BYTES = 24L * 1024 * 1024; // 24 MiB
+    static final int DEFAULT_CHUNK_WORKERS = 8;
+    static final int DEFAULT_CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB
+    static final int FAST_START_FIRST_SLICE_BYTES = 384 * 1024; // 384 KiB instant TTFB slice
+    static final long DEFAULT_MAX_BUFFERED_BYTES = 48L * 1024 * 1024; // 48 MiB
 
     interface AccessGuard {
         boolean isCurrent();
@@ -606,12 +607,18 @@ final class CloudMediaProxy implements Closeable {
         int chunksStreamed = 0;
         try {
             while (nextOffset <= finalEnd && lease.isWindowCurrent(window) && !closed) {
-                int targetWorkers = Math.min(lease.chunkWorkers, 1 + chunksStreamed);
+                int targetWorkers = Math.min(lease.chunkWorkers, 2 + chunksStreamed * 2);
                 while (scheduleOffset <= finalEnd
                         && inflight.size() < targetWorkers
                         && lease.isWindowCurrent(window)) {
                     final long cStart = scheduleOffset;
-                    final long cEnd = Math.min(finalEnd, cStart + lease.chunkSize - 1L);
+                    final int sliceCap =
+                            (chunksStreamed == 0
+                                            && scheduleOffset == nextOffset
+                                            && lease.chunkSize >= 1024 * 1024)
+                                    ? Math.min(lease.chunkSize, FAST_START_FIRST_SLICE_BYTES)
+                                    : lease.chunkSize;
+                    final long cEnd = Math.min(finalEnd, cStart + sliceCap - 1L);
                     final long cLen = (cEnd - cStart) + 1L;
                     if (!reserveBuffer(lease, window, cLen)) break;
                     scheduleOffset = cEnd + 1L;

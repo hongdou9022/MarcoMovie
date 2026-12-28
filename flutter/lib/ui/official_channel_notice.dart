@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'apple_theme.dart';
+import 'windows_appearance.dart' show usesWindowsAppearance;
+import 'windows/windows_fluent_tokens.dart';
 
 /// Official author social handles, website, community link, and anti-tamper
 /// notice shown on first launch after install and in Settings.
@@ -411,22 +413,29 @@ class _OfficialChannelNoticeDialogState
     final p = ApplePalette.of(context);
     final media = MediaQuery.of(context);
     final isCompact = media.size.width < 360;
-    final cardSurface = p.isDark
+    final win = usesWindowsAppearance(context) ? WinFluentTokens.of(context) : null;
+    final dark = win?.dark ?? p.isDark;
+    final primary = win?.inkPrimary ?? p.labelPrimary;
+    final secondary = win?.inkSecondary ?? p.labelSecondary;
+    final accent = win?.accent ?? p.systemBlue;
+    final actionFill = win?.ctaFill ?? AppleColors.systemBlue;
+    final actionInk = win?.ctaForeground ?? Colors.white;
+    final cardSurface = win?.elevatedSurface ?? (dark
         ? const Color(0xFF1C1C1E)
-        : const Color(0xFFFFFFFF);
-    final groupSurface = p.isDark
+        : const Color(0xFFFFFFFF));
+    final groupSurface = win?.cardSurface ?? (dark
         ? const Color(0xFF2C2C2E)
-        : const Color(0xFFF2F2F7);
-    final pillSurface = p.isDark
+        : const Color(0xFFF2F2F7));
+    final pillSurface = win?.controlHover ?? (dark
         ? const Color(0xFF3A3A3C)
-        : const Color(0xFFE5E5EA);
-    final warningBg = p.isDark
+        : const Color(0xFFE5E5EA));
+    final warningBg = dark
         ? const Color(0x2EFF9F0A)
         : const Color(0x1AFF9500);
-    final warningBorder = p.isDark
+    final warningBorder = dark
         ? const Color(0x66FF9F0A)
         : const Color(0x55FF9500);
-    final warningText = p.isDark
+    final warningText = dark
         ? const Color(0xFFFFD60A)
         : const Color(0xFF9A4E00);
 
@@ -445,7 +454,7 @@ class _OfficialChannelNoticeDialogState
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: 420,
+              maxWidth: win == null ? 420 : 464,
               maxHeight: media.size.height * 0.86,
             ),
             child: Material(
@@ -455,9 +464,9 @@ class _OfficialChannelNoticeDialogState
                 decoration: ShapeDecoration(
                   color: cardSurface,
                   shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(26),
+                    borderRadius: BorderRadius.circular(win == null ? 26 : 20),
                     side: BorderSide(
-                      color: p.isDark
+                      color: dark
                           ? const Color(0x28FFFFFF)
                           : const Color(0x18000000),
                       width: 0.75,
@@ -466,14 +475,14 @@ class _OfficialChannelNoticeDialogState
                   shadows: [
                     BoxShadow(
                       color:
-                          Colors.black.withValues(alpha: p.isDark ? 0.55 : 0.2),
+                          Colors.black.withValues(alpha: dark ? 0.55 : 0.2),
                       blurRadius: 30,
                       offset: const Offset(0, 14),
                     ),
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(win == null ? 26 : 20),
                   child: SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(
                       isCompact ? 16 : 22,
@@ -489,17 +498,17 @@ class _OfficialChannelNoticeDialogState
                           children: [
                             DecoratedBox(
                               decoration: ShapeDecoration(
-                                color: AppleColors.systemBlue,
+                                color: actionFill,
                                 shape: RoundedSuperellipseBorder(
                                   borderRadius: BorderRadius.circular(11),
                                 ),
                               ),
-                              child: const SizedBox(
+                              child: SizedBox(
                                 width: 38,
                                 height: 38,
                                 child: Icon(
                                   CupertinoIcons.shield_lefthalf_fill,
-                                  color: Colors.white,
+                                  color: actionInk,
                                   size: 21,
                                 ),
                               ),
@@ -512,7 +521,7 @@ class _OfficialChannelNoticeDialogState
                                   Text(
                                     '官方渠道与作者声明',
                                     style: TextStyle(
-                                      color: p.labelPrimary,
+                                      color: primary,
                                       fontSize: 19,
                                       fontWeight: FontWeight.w700,
                                       letterSpacing: -0.3,
@@ -522,7 +531,7 @@ class _OfficialChannelNoticeDialogState
                                   Text(
                                     'Marco Movie 首次启动安全提醒',
                                     style: TextStyle(
-                                      color: p.labelSecondary,
+                                      color: secondary,
                                       fontSize: 13,
                                     ),
                                   ),
@@ -555,7 +564,7 @@ class _OfficialChannelNoticeDialogState
                                           Text(
                                             '作者各社媒账号名',
                                             style: TextStyle(
-                                              color: p.labelSecondary,
+                                              color: secondary,
                                               fontSize: 12.5,
                                               fontWeight: FontWeight.w500,
                                             ),
@@ -565,7 +574,7 @@ class _OfficialChannelNoticeDialogState
                                             OfficialChannelInfo
                                                 .authorSocialName,
                                             style: TextStyle(
-                                              color: p.labelPrimary,
+                                              color: primary,
                                               fontSize: 17.5,
                                               fontWeight: FontWeight.w700,
                                             ),
@@ -584,13 +593,13 @@ class _OfficialChannelNoticeDialogState
                                       ),
                                       minimumSize: const Size(44, 34),
                                       color:
-                                          p.systemBlue.withValues(alpha: 0.14),
+                                          accent.withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(18),
                                       onPressed: _copySocialName,
                                       child: Text(
                                         '复制',
                                         style: TextStyle(
-                                          color: p.systemBlue,
+                                          color: accent,
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -619,7 +628,7 @@ class _OfficialChannelNoticeDialogState
                                           child: Text(
                                             platform,
                                             style: TextStyle(
-                                              color: p.labelPrimary,
+                                              color: primary,
                                               fontSize: 12.5,
                                               fontWeight: FontWeight.w500,
                                             ),
@@ -653,7 +662,7 @@ class _OfficialChannelNoticeDialogState
                                       Text(
                                         'Marco 官网',
                                         style: TextStyle(
-                                          color: p.labelSecondary,
+                                          color: secondary,
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w500,
                                         ),
@@ -663,7 +672,7 @@ class _OfficialChannelNoticeDialogState
                                         OfficialChannelInfo
                                             .officialWebsiteDisplay,
                                         style: TextStyle(
-                                          color: p.systemBlue,
+                                          color: accent,
                                           fontSize: 16,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -681,13 +690,13 @@ class _OfficialChannelNoticeDialogState
                                     vertical: 6,
                                   ),
                                   minimumSize: const Size(44, 34),
-                                  color: p.systemBlue.withValues(alpha: 0.14),
+                                  color: accent.withValues(alpha: 0.14),
                                   borderRadius: BorderRadius.circular(18),
                                   onPressed: _openOfficialWebsite,
                                   child: Text(
                                     '打开官网',
                                     style: TextStyle(
-                                      color: p.systemBlue,
+                                      color: accent,
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
                                     ),
@@ -745,7 +754,7 @@ class _OfficialChannelNoticeDialogState
                             key: const ValueKey('official-channel-feedback'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              color: p.labelSecondary,
+                              color: secondary,
                               fontSize: 12.5,
                               height: 1.35,
                             ),
@@ -770,7 +779,7 @@ class _OfficialChannelNoticeDialogState
                                 ),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  color: p.labelPrimary,
+                                  color: primary,
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -786,13 +795,13 @@ class _OfficialChannelNoticeDialogState
                               'official-channel-notice-confirm',
                             ),
                             padding: const EdgeInsets.symmetric(horizontal: 20),
-                            color: AppleColors.systemBlue,
+                            color: actionFill,
                             borderRadius: BorderRadius.circular(14),
                             onPressed: _confirming ? null : _handleConfirm,
-                            child: const Text(
+                            child: Text(
                               '我知道了',
                               style: TextStyle(
-                                color: Colors.white,
+                                color: actionInk,
                                 fontSize: 16.5,
                                 fontWeight: FontWeight.w600,
                               ),

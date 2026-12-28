@@ -254,8 +254,8 @@ public final class TvDualStackTlsChecks {
         return req;
     }
 
-    private static void writeHttpResponse(
-            Socket s, int status, String extraHeaders, String body) throws IOException {
+    private static void writeHttpResponse(Socket s, int status, String extraHeaders, String body)
+            throws IOException {
         byte[] payload = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
         StringBuilder sb = new StringBuilder();
         sb.append("HTTP/1.1 ").append(status).append(" OK\r\n");
@@ -295,10 +295,7 @@ public final class TvDualStackTlsChecks {
                                                     + ip
                                                     + "\"}]}";
                                     writeHttpResponse(
-                                            s,
-                                            200,
-                                            "Content-Type: application/dns-json\r\n",
-                                            json);
+                                            s, 200, "Content-Type: application/dns-json\r\n", json);
                                 } catch (Exception ignored) {
                                     if (mock.isClosed()) break;
                                 }
@@ -1024,10 +1021,7 @@ public final class TvDualStackTlsChecks {
                                                 "#EXTM3U\n#EXTINF:-1,CCTV-1\nhttps://stream.example.test/1.m3u8\n");
                                     } else {
                                         writeHttpResponse(
-                                                s,
-                                                200,
-                                                "Content-Type: image/jpeg\r\n",
-                                                "JPEGDATA");
+                                                s, 200, "Content-Type: image/jpeg\r\n", "JPEGDATA");
                                     }
                                 } catch (Exception ignored) {
                                 }
@@ -1178,10 +1172,17 @@ public final class TvDualStackTlsChecks {
                                 + "sub.review.test:8443/private/sub.json?token=SECRET123&pwd=abc");
         String diagUserInfo =
                 Cms.formatNetworkDiagnostic(
-                        sensitiveWithUserInfo, "system", new UnknownHostException("raw secretpass"));
-        String diagDns = Cms.formatNetworkDiagnostic(sensitive, "system", new UnknownHostException("raw secretpass"));
-        String diagTcp = Cms.formatNetworkDiagnostic(sensitive, "system", new ConnectException("refused"));
-        String diagTimeout = Cms.formatNetworkDiagnostic(sensitive, "doh", new SocketTimeoutException("timed out"));
+                        sensitiveWithUserInfo,
+                        "system",
+                        new UnknownHostException("raw secretpass"));
+        String diagDns =
+                Cms.formatNetworkDiagnostic(
+                        sensitive, "system", new UnknownHostException("raw secretpass"));
+        String diagTcp =
+                Cms.formatNetworkDiagnostic(sensitive, "system", new ConnectException("refused"));
+        String diagTimeout =
+                Cms.formatNetworkDiagnostic(
+                        sensitive, "doh", new SocketTimeoutException("timed out"));
         String diagHost =
                 Cms.formatNetworkDiagnostic(
                         sensitive, "doh", new SSLPeerUnverifiedException("hostname mismatch"));
@@ -1199,7 +1200,9 @@ public final class TvDualStackTlsChecks {
                                 .initCause(new CertPathValidatorException("anchor missing")));
         String diagTls =
                 Cms.formatNetworkDiagnostic(
-                        sensitive, "system", new SSLHandshakeException("Connection closed by peer"));
+                        sensitive,
+                        "system",
+                        new SSLHandshakeException("Connection closed by peer"));
         String diagHttp =
                 Cms.formatNetworkDiagnostic(sensitive, "doh", new Cms.HttpStatusException(403));
 
@@ -1260,15 +1263,9 @@ public final class TvDualStackTlsChecks {
 
     private static void testStaticSecurityWiring() throws Exception {
         Path srcDir =
-                Paths.get(
-                        "android-tv",
-                        "src",
-                        "main",
-                        "java",
-                        "com",
-                        "pilipala",
-                        "marcomovie");
-        String cmsSrc = new String(Files.readAllBytes(srcDir.resolve("Cms.java")), StandardCharsets.UTF_8);
+                Paths.get("android-tv", "src", "main", "java", "com", "pilipala", "marcomovie");
+        String cmsSrc =
+                new String(Files.readAllBytes(srcDir.resolve("Cms.java")), StandardCharsets.UTF_8);
         String tmdbSrc =
                 new String(
                         Files.readAllBytes(srcDir.resolve("TvTmdbArtworkClient.java")),

@@ -206,7 +206,10 @@ class _RecordingPlayer extends Fake implements Player {
   }
 }
 
-class _ControllableMdkBackend implements MdkNativeBackend {
+class _ControllableMdkBackend implements MdkNativeBackend, MdkEndStatus {
+  @override
+  bool atEnd = false;
+  final surfaces = <Size?>[];
   final ValueNotifier<int?> _textureId = ValueNotifier<int?>(null);
   final _statusCtrl =
       StreamController<({int oldStatus, int newStatus})>.broadcast();
@@ -296,6 +299,9 @@ class _ControllableMdkBackend implements MdkNativeBackend {
 
   @override
   Future<int> updateTexture({int? width, int? height}) async {
+    surfaces.add(width == null || height == null
+        ? null
+        : Size(width.toDouble(), height.toDouble()));
     _textureId.value = 42;
     return 42;
   }
@@ -762,6 +768,29 @@ void main() {
         expect(mdkPlayer.activeVideoDecoderName, 'MFT:d3d=11');
       },
     );
+
+    test('MDK coalesces resizes and detects EOF without a second event', () async {
+      final backend = _ControllableMdkBackend()
+        ..snapshot = const MdkMediaSnapshot(
+          videoWidth: 3840, videoHeight: 2160, durationMs: 9017,
+        );
+      final player = MdkPlatformPlayer(debugBackend: backend);
+      addTearDown(player.dispose);
+      player.setWindowsViewport(const Size(1280, 720), BoxFit.contain);
+      await player.open(Media('file:///mdk/first.mp4'));
+      expect(backend.surfaces, [const Size(1280, 720)]);
+      player.setWindowsViewport(const Size(800, 500), BoxFit.contain);
+      player.setWindowsViewport(const Size(432, 243), BoxFit.contain);
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      expect(backend.surfaces, [const Size(1280, 720), const Size(432, 243)]);
+      await player.open(Media('file:///mdk/second.mp4'));
+      backend._positionMs = 9000;
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(player.state.completed, isFalse);
+      backend.atEnd = true;
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(player.state.completed, isTrue);
+    });
 
     test(
       'MdkPlatformPlayer ignores demuxer read-ahead EOF during mid-video seek and completes at actual end',

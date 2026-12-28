@@ -12,6 +12,9 @@ import android.widget.*;
 import com.pilipala.marcomovie.hud.PlayerHudPrefs;
 
 import java.io.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /** Remote-friendly settings. Each row changes a setting consumed by the app. */
 final class SettingsScreen {
@@ -25,11 +28,8 @@ final class SettingsScreen {
         if (a.isTvDevice()) {
             // Fast TV split-pane host: avoids creating & immediately discarding an outer
             // TvScrollView and skips full-screen HomeAmbient shader overdraw on Settings.
+            // renderDirectTvPage() -> presentRoot() already manages the shared TV wallpaper layer.
             a.renderDirectTvPage();
-            if (HomeAmbient.effectiveBgMode(a) == Prefs.BG_MODE_WALLPAPER && a.root != null) {
-                a.root.addView(
-                        ImageLoader.createAtmosphere(a), 0, new FrameLayout.LayoutParams(-1, -1));
-            }
             tvPage(title, note);
             return;
         }
@@ -991,10 +991,20 @@ final class SettingsScreen {
         boolean configured = hasConfiguredSites();
         if (configured) {
             link("管理订阅", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
+            link(
+                    "搜索分组管理",
+                    TvSearchGroupStore.summaryText(a),
+                    "settings-search-groups",
+                    () -> TvSearchGroupDialog.show(a, a::refresh));
             link("导入订阅", "手机扫码、遥控输入或本地包（支持多行地址自动分组）", "settings-import", a::importDialog);
         } else {
             link("导入订阅", "手机扫码、遥控输入或本地包（首次使用请先导入配置源）", "settings-import", a::importDialog);
             link("管理订阅", "切换订阅、多源合并自动分组或管理线路", "settings-source-manager", a::chooseOrImport);
+            link(
+                    "搜索分组管理",
+                    TvSearchGroupStore.summaryText(a),
+                    "settings-search-groups",
+                    () -> TvSearchGroupDialog.show(a, a::refresh));
         }
         if (!a.privateMode) {
             link(
@@ -1009,10 +1019,21 @@ final class SettingsScreen {
                 "settings-source-check",
                 () -> TvSourceCheckDialog.show(a));
         link(
-                "手机扫码全能配置（导航 / 多仓 / 源管理 / 核验清理 / 全部设置）",
-                "同一 Wi-Fi 下手机扫码打开控制台，一站配置电视端全部板块与设置",
+                "模块管理",
+                TvModuleManagerDialog.statusSummary(a),
+                "settings-module-manager",
+                () -> TvModuleManagerDialog.show(a, a::refresh));
+        String qrConsoleSub =
+                TvRemoteConfigDialog.isPersistentRunning()
+                        ? ("● 后台运行中："
+                                + TvRemoteConfigDialog.runningAddress()
+                                + "（关码不断联 · 手机可继续直接配置，点击查看码或停止）")
+                        : "同一 Wi-Fi 下微信扫码，一站配置网盘排序、盘搜、弹幕、导航与首页、直播、壁纸备份、云同步与 Emby（关码不断联）";
+        link(
+                "手机微信扫码配置中心（持久在线 · 关码不断联）",
+                qrConsoleSub,
                 "settings-qr-remote-console",
-                () -> TvRemoteConfigDialog.show(a, a::refresh));
+                () -> TvRemoteConfigDialog.show(a, "nav", a::refresh));
         link(
                 "立即刷新全部订阅源",
                 SourceController.subscriptionAutoUpdateSummary(a) + "（刷新片源列表，非软件升级）",
@@ -1081,18 +1102,31 @@ final class SettingsScreen {
                             new String[] {"10 秒", "20 秒", "30 秒"},
                             new int[] {10, 20, 30},
                             20);
+                    toggle("允许外部语音 / Intent 搜索", Prefs.TV_EXTERNAL_SEARCH_ENABLED, true, null);
                     toggle(
                             "内置 CPython 3.11 爬虫引擎",
                             Prefs.NATIVE_PYTHON_ENABLED,
                             true,
                             a::closeEngines);
+                    TvWebViewCompat.ProbeResult wvCompatProbe = TvWebViewCompat.probe(a);
+                    String wvToggleLabel =
+                            wvCompatProbe.crashGuardTripped
+                                    ? "异步 JS 源 WebView 兜底引擎（上次闪退已自动保护）"
+                                    : (wvCompatProbe.isLegacyLowChromium()
+                                            ? "异步 JS 源 WebView 兜底引擎（旧版系统已自动保护）"
+                                            : "异步 JS 源 WebView 兜底引擎");
                     toggle(
-                            "异步 JS 源 WebView 兜底引擎",
+                            wvToggleLabel,
                             Prefs.WEBVIEW_JS_FALLBACK,
                             true,
-                            a::closeEngines);
+                            () -> {
+                                if (a.prefs.getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true)) {
+                                    TvWebViewCompat.resetCrashGuard(a);
+                                }
+                                a.closeEngines();
+                            });
                     TvHardwareCapability.Report srcHwReport = TvHardwareCapability.probe(a);
-                    if (srcHwReport.catpawNode.marginal) {
+                    if (srcHwReport.catpawNode.marginal || srcHwReport.nativePython.marginal) {
                         addBorderlineOverrideRowIfNeeded(
                                 srcHwReport, "setting-tv-borderline-sources");
                     }
@@ -1184,15 +1218,19 @@ final class SettingsScreen {
         TvHardwareCapability.syncDisabledPrefsIfNeeded(a, a.prefs);
         TvHardwareCapability.Report hwReport = TvHardwareCapability.probe(a);
         a.paragraph("本机硬件探测：" + hwReport.snapshot.summaryLabel() + "。不满足从容使用条件的高负载项已自动关闭并置灰。");
-        if (hwReport.hdrToneMapping.marginal) {
+        if (hwReport.hdrToneMapping.marginal
+                || hwReport.anime4k.marginal
+                || hwReport.tunneledPlayback.marginal) {
             addBorderlineOverrideRowIfNeeded(hwReport, "setting-tv-borderline-playback");
         }
-        toggle(
-                "MPV · HDMI 音频直通",
-                "仅透传 HDMI 设备声明支持的音轨；关闭后由电视解码",
-                Prefs.TV_MPV_PASSTHROUGH,
-                false,
-                null);
+        String passthroughSub =
+                (hwReport.snapshot.hasHdmiPassthrough
+                                && !hwReport.snapshot.hdmiFormatsSummary.isEmpty())
+                        ? ("已探测 "
+                                + hwReport.snapshot.hdmiFormatsSummary
+                                + " · 仅外接功放或回音壁时开启；关闭后统一由内置 FFmpeg 解码输出 PCM")
+                        : "仅外接功放或回音壁时开启；关闭后统一由内置 FFmpeg 解码输出 PCM，兼容性更佳";
+        toggle("HDMI 音频源码直通（Exo / MPV）", passthroughSub, Prefs.TV_MPV_PASSTHROUGH, false, null);
         // Row 1: 默认倍速（电视端按剧集连播会话保持，返回主页或切换其他剧集自动重置 1.0×）
         if (a.prefs != null && Math.abs(a.prefs.getFloat(Prefs.PLAY_SPEED, 1f) - 1f) > 0.001f) {
             a.prefs.edit().putFloat(Prefs.PLAY_SPEED, 1f).apply();
@@ -1215,6 +1253,19 @@ final class SettingsScreen {
                             .show();
                 });
         toggle("自动播放下一集", Prefs.AUTO_NEXT, true, null);
+        toggle(
+                "无感换集",
+                "预缓存下一集并复用播放通道，减少换集黑屏；开启后换集不唤起控制栏直接继续播放",
+                Prefs.TV_SEAMLESS_EPISODE_SWITCH,
+                true,
+                () -> {
+                    if (!a.prefs.getBoolean(Prefs.TV_SEAMLESS_EPISODE_SWITCH, true)) {
+                        PlaybackController.clearArmedSeamlessNext(a);
+                        if (a.nextEpisodePreloader != null) {
+                            a.nextEpisodePreloader.cancelAll();
+                        }
+                    }
+                });
         toggle("常显片名艺术字", "点播时在画面角落显示本片已有的艺术字", Prefs.TV_PLAYBACK_TITLE_LOGO_ENABLED, false, null);
         ints(
                 "艺术字位置",
@@ -1357,6 +1408,12 @@ final class SettingsScreen {
         DanmuSettingsPanel.DanmuConfig dmCfg = DanmuSettingsPanel.loadConfig(a, a.isTvDevice());
         String dmSummary = DanmuSettingsPanel.formatConfigSummary(dmCfg);
         link("弹幕服务与偏好", dmSummary, "setting-danmu-panel", this::openDanmuPanelFromSettings);
+        TvOnlineSubtitleService.Config subApiCfg = TvOnlineSubtitleService.loadConfig(a);
+        link(
+                "在线字幕 API（射手网 / OpenSubtitles / 自定义）",
+                subApiCfg.summaryLabel(),
+                "setting-online-subtitle-api",
+                () -> TvOnlineSubtitleDialog.showConfigDialog(a, a::refresh));
         int subSize = Prefs.clampSubtitleSize(a.prefs.getInt(Prefs.SUBTITLE_SIZE, 45));
         int subBottom = Prefs.clampSubtitleBottom(a.prefs.getInt(Prefs.SUBTITLE_BOTTOM, 24));
         int subStyle = Prefs.clampSubtitleStyle(a.prefs.getInt(Prefs.SUBTITLE_STYLE, 0));
@@ -1484,6 +1541,35 @@ final class SettingsScreen {
                     "settings-marco-remote",
                     () -> a.marcoRemote.show());
         }
+        int curPosterSource = TvHomeSections.posterSource(a);
+        link(
+                "首页海报来源",
+                TvHomeSections.posterSourceLabel(curPosterSource),
+                "setting-tv-home-poster-source",
+                () -> {
+                    int activeSource = TvHomeSections.posterSource(a);
+                    String[] labels =
+                            new String[] {
+                                "自动拉取（默认） · 自动拉取热门影视海报与官方简介", "从订阅源中拉取 · 使用当前订阅源首页片单作为顶部海报"
+                            };
+                    new AppDialog.Builder(a)
+                            .setTitle("首页海报来源")
+                            .setMessage("选择首页顶部大海报轮播的数据来源；可随时切换并立即生效。")
+                            .setSingleChoiceItems(
+                                    labels,
+                                    activeSource,
+                                    (d, which) -> {
+                                        int next = TvHomeSections.normalizePosterSource(which);
+                                        TvHomeSections.setPosterSource(a, next);
+                                        d.dismiss();
+                                        a.toast(
+                                                "首页海报来源已切换为："
+                                                        + TvHomeSections.posterSourceLabel(next));
+                                        show();
+                                    })
+                            .setNegativeButton("取消", null)
+                            .show();
+                });
         ints(
                 "沉浸推荐类别",
                 TvHomeRecommendationPolicy.CATEGORY_KEY,
@@ -1506,7 +1592,7 @@ final class SettingsScreen {
         toggle("选集详情卡", "显示每集剧照和小结，关闭后使用原版集数按钮", Prefs.TV_EPISODE_CARDS, true, null);
         toggle("快进预览小窗", "移动进度时在节点上方预览画面，关闭后使用原版进度提示", Prefs.TV_SEEK_PREVIEW, true, null);
         TvHardwareCapability.Report appHwReport = TvHardwareCapability.probe(a);
-        if (appHwReport.seekPreview.marginal) {
+        if (appHwReport.seekPreview.marginal || appHwReport.episodeCards.marginal) {
             addBorderlineOverrideRowIfNeeded(appHwReport, "setting-tv-borderline-appearance");
         }
         if (appHwReport.disabledFeatureCount() > 0) {
@@ -1632,6 +1718,22 @@ final class SettingsScreen {
                 new String[] {"最多 5 张 · 舒展", "最多 6 张", "最多 7 张", "最多 8 张"},
                 new int[] {5, 6, 7, 8},
                 5);
+        ints(
+                "首页剧集标题字号",
+                Prefs.TV_HOME_CARD_TITLE_SIZE_SP,
+                new String[] {"小 · 11sp", "偏小 · 12sp", "标准 · 13sp", "偏大 · 15sp", "大号 · 17sp"},
+                new int[] {11, 12, 13, 15, 17},
+                TvV17PosterCard.DEFAULT_HOME_TITLE_SIZE_SP);
+        ints(
+                "首页剧集标题粗细",
+                Prefs.TV_HOME_CARD_TITLE_WEIGHT,
+                new String[] {"常规", "适中", "加粗"},
+                new int[] {
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_NORMAL,
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_MEDIUM,
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_BOLD
+                },
+                TvV17PosterCard.HOME_TITLE_WEIGHT_NORMAL);
         link(
                 "媒体徽章样式",
                 TvMediaBadgePacks.activePackDisplayName(a),
@@ -2457,6 +2559,22 @@ final class SettingsScreen {
                 new String[] {"最多 5 张 · 舒展", "最多 6 张", "最多 7 张", "最多 8 张"},
                 new int[] {5, 6, 7, 8},
                 5);
+        ints(
+                "首页剧集标题字号",
+                Prefs.TV_HOME_CARD_TITLE_SIZE_SP,
+                new String[] {"小 · 11sp", "偏小 · 12sp", "标准 · 13sp", "偏大 · 15sp", "大号 · 17sp"},
+                new int[] {11, 12, 13, 15, 17},
+                TvV17PosterCard.DEFAULT_HOME_TITLE_SIZE_SP);
+        ints(
+                "首页剧集标题粗细",
+                Prefs.TV_HOME_CARD_TITLE_WEIGHT,
+                new String[] {"常规", "适中", "加粗"},
+                new int[] {
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_NORMAL,
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_MEDIUM,
+                    TvV17PosterCard.HOME_TITLE_WEIGHT_BOLD
+                },
+                TvV17PosterCard.HOME_TITLE_WEIGHT_NORMAL);
         link(
                 "媒体徽章样式",
                 TvMediaBadgePacks.activePackDisplayName(a),
@@ -2512,16 +2630,13 @@ final class SettingsScreen {
 
     private void applyTvBackgroundMode(int mode) {
         int clamped = Prefs.clampBgMode(mode);
-        android.content.SharedPreferences.Editor edit =
-                a.prefs
-                        .edit()
-                        .putInt(Prefs.TV_BG_MODE, clamped)
-                        .putBoolean(Prefs.WALLPAPER_ENABLED, clamped == Prefs.BG_MODE_WALLPAPER)
-                        .putBoolean(
-                                Prefs.HOME_AMBIENT,
-                                clamped == Prefs.BG_MODE_ADAPTIVE
-                                        || clamped == Prefs.BG_MODE_GRADIENT);
+        android.content.SharedPreferences.Editor edit = a.prefs.edit();
+        HomeAmbient.applyWallpaperModePrefs(edit, clamped);
         edit.apply();
+        if (clamped == Prefs.BG_MODE_WALLPAPER) {
+            ImageLoader.clearWallpaperCache();
+            a.toast("已启用自定义壁纸，并自动关闭详情页剧集海报");
+        }
         a.refresh();
     }
 
@@ -2581,6 +2696,38 @@ final class SettingsScreen {
         countBadge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         countBadge.setBackground(TvV17Surface.rounded(0x24ffffff, a.dp(999), 0x30ffffff, a.dp(1)));
         head.addView(countBadge, new LinearLayout.LayoutParams(-2, -2));
+        if (a.isTvDevice() && !a.privateMode) {
+            Button qrSortBtn =
+                    a.button(
+                            "微信扫码排序",
+                            "tv-home-sections-qr",
+                            () -> TvRemoteConfigDialog.show(a, "nav", a::refresh));
+            UiCompat.setDefaultFocusHighlightEnabled(qrSortBtn, false);
+            qrSortBtn.setTextSize(11.5f);
+            qrSortBtn.setSingleLine(true);
+            qrSortBtn.setMinWidth(0);
+            qrSortBtn.setMinimumWidth(0);
+            qrSortBtn.setPadding(a.dp(12), a.dp(4), a.dp(12), a.dp(4));
+            qrSortBtn.setBackground(a.bg(0x2a0a84ff, 999));
+            qrSortBtn.setTextColor(0xffd8eeff);
+            qrSortBtn.setOnFocusChangeListener(
+                    (v, f) ->
+                            FocusMotion.style(
+                                    a,
+                                    qrSortBtn,
+                                    f,
+                                    0x2a0a84ff,
+                                    MainActivity.WHITE,
+                                    999,
+                                    0xffd8eeff,
+                                    MainActivity.DARK,
+                                    false,
+                                    1.04f));
+            LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(-2, a.dp(30));
+            qLp.leftMargin = a.dp(8);
+            head.addView(qrSortBtn, qLp);
+            registerTvRightControl(qrSortBtn);
+        }
         card.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
         TextView subView =
@@ -3105,10 +3252,10 @@ final class SettingsScreen {
         if (a.isTvDevice()) {
             addTvBackgroundStudioInline(false);
             link(
-                    "手机扫码上传替换壁纸",
-                    "同一 Wi-Fi 下手机扫码，直接从相册选图传到电视",
+                    "微信扫码上传壁纸 / 管理背景（持久在线 · 推荐）",
+                    "同一 Wi-Fi 微信扫码从相册传图或粘贴图片网址，关码不断联、实时生效",
                     "wallpaper-qr-upload",
-                    () -> new WallpaperUploadDialog(a, a::refresh).show());
+                    () -> TvRemoteConfigDialog.show(a, "backup", a::refresh));
         }
         link("选择本地图片", "JPG、PNG、WebP", "wallpaper-file", () -> pick(44, "image/*", false));
         link("从图片地址导入", "输入你自己的 HTTP / HTTPS 图片地址", "wallpaper-url", this::wallpaperUrl);
@@ -3198,7 +3345,18 @@ final class SettingsScreen {
                 new int[] {0, 4, 8, 12},
                 0);
         toggle("内置 CPython 3.11 爬虫引擎", Prefs.NATIVE_PYTHON_ENABLED, true, a::closeEngines);
-        toggle("异步 JS 源 WebView 兜底引擎", Prefs.WEBVIEW_JS_FALLBACK, true, a::closeEngines);
+        toggle(
+                TvWebViewCompat.probe(a).safeForJsFallback
+                        ? "异步 JS 源 WebView 兜底引擎"
+                        : "异步 JS 源 WebView 兜底引擎（旧版/闪退自动保护）",
+                Prefs.WEBVIEW_JS_FALLBACK,
+                true,
+                () -> {
+                    if (a.prefs.getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true)) {
+                        TvWebViewCompat.resetCrashGuard(a);
+                    }
+                    a.closeEngines();
+                });
         toggle("优先使用兼容音频解码", Prefs.SOFTWARE_AUDIO, false, null);
         toggle("优先选择 AAC 音轨", Prefs.PREFER_AAC, false, null);
         link("解码组件", "查看本机已加载的音频与视频扩展", "settings-decoders", () -> open(this::decoders));
@@ -3257,6 +3415,19 @@ final class SettingsScreen {
                 });
         toggle("自动播放下一集", Prefs.AUTO_NEXT, true, null);
         if (a.isTvDevice()) {
+            toggle(
+                    "无感换集",
+                    "预缓存下一集并复用播放通道，减少换集黑屏；开启后换集不唤起控制栏直接继续播放",
+                    Prefs.TV_SEAMLESS_EPISODE_SWITCH,
+                    true,
+                    () -> {
+                        if (!a.prefs.getBoolean(Prefs.TV_SEAMLESS_EPISODE_SWITCH, true)) {
+                            PlaybackController.clearArmedSeamlessNext(a);
+                            if (a.nextEpisodePreloader != null) {
+                                a.nextEpisodePreloader.cancelAll();
+                            }
+                        }
+                    });
             toggle("播放中右上角显示进度与时间", Prefs.TV_PLAYER_TOP_RIGHT_HUD, true, null);
         } else {
             toggle("播放页常显时间", Prefs.PLAYER_ALWAYS_SHOW_CLOCK, false, null);
@@ -4044,6 +4215,9 @@ final class SettingsScreen {
                 new String[] {"10 秒", "20 秒", "30 秒"},
                 new int[] {10, 20, 30},
                 20);
+        if (a.isTvDevice()) {
+            toggle("允许外部语音 / Intent 搜索", Prefs.TV_EXTERNAL_SEARCH_ENABLED, true, null);
+        }
         link(
                 "导入或更新配置源",
                 a.isTvDevice()
@@ -4107,6 +4281,11 @@ final class SettingsScreen {
         }
         toggle("启用来源扩展", Prefs.EXPERIMENTAL_CSP, true, a::closeEngines);
         toggle("仅允许 HTTPS 插件", Prefs.ONLY_ALLOW_HTTPS_PLUGINS, false, a::closeEngines);
+        link(
+                "模块管理",
+                TvModuleManagerDialog.statusSummary(a),
+                "settings-module-manager",
+                () -> TvModuleManagerDialog.show(a, a::refresh));
         link(
                 "网盘与账号",
                 "网盘扫码登录、凭据与网盘顺序（由配置提供）",
@@ -4442,15 +4621,11 @@ final class SettingsScreen {
         boolean unlocked = TvHardwareCapability.isBorderlineOverrideEnabled(a.prefs);
         int count = report.marginalFeatureCount();
         String marginalNames = report.formatMarginalNames();
-        String title = "边缘临界配置解锁（自担风险）";
+        String title = "进阶解锁（自担风险）";
         String sub =
                 unlocked
-                        ? "已确认风险并解锁 " + count + " 项临界开关（" + marginalNames + "）· 点击可恢复默认保护"
-                        : "检测到本机内存处于临界区间（"
-                                + report.snapshot.formattedRam()
-                                + "），"
-                                + count
-                                + " 项已默认锁定 · 点击查看异常说明并确认解锁";
+                        ? "已开启进阶解锁，放开 " + count + " 项功能开关（" + marginalNames + "）· 点击可恢复默认保护"
+                        : "当前设备默认保护了 " + count + " 项高负载开关（" + marginalNames + "）· 基础电视/盒子点此可按需解锁";
         LinearLayout row = a.row();
         row.setTag(tag);
         row.setId(View.generateViewId());
@@ -4474,7 +4649,7 @@ final class SettingsScreen {
         copy.addView(noteView);
         row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView badge = a.text(unlocked ? "已解锁" : "查看风险", 11f, unlocked ? 0xfffbbf24 : 0xffe2eaf8);
+        TextView badge = a.text(unlocked ? "已解锁" : "进阶解锁", 11f, unlocked ? 0xfffbbf24 : 0xffe2eaf8);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(4));
         badge.setBackground(
@@ -4545,7 +4720,7 @@ final class SettingsScreen {
                 hwLocked
                         ? hwGate.disabledReason
                         : (marginalUnlocked
-                                ? ("[临界自担风险] "
+                                ? ("[进阶解锁] "
                                         + (subtitleNote == null || subtitleNote.trim().isEmpty()
                                                 ? hwGate.riskNotice
                                                 : subtitleNote.trim()))
@@ -4592,7 +4767,7 @@ final class SettingsScreen {
             tagLp.leftMargin = a.dp(8);
             row.addView(lockTag, tagLp);
         } else if (marginalUnlocked) {
-            TextView riskTag = a.text("临界解锁", 11f, 0xfffbbf24);
+            TextView riskTag = a.text("进阶解锁", 11f, 0xfffbbf24);
             riskTag.setTypeface(null, Typeface.BOLD);
             riskTag.setPadding(a.dp(9), a.dp(4), a.dp(9), a.dp(4));
             riskTag.setBackground(
@@ -4780,6 +4955,234 @@ final class SettingsScreen {
                 });
     }
 
+    private boolean canResolvePickerIntent(Intent intent) {
+        if (intent == null) return false;
+        try {
+            return intent.resolveActivity(a.getPackageManager()) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void showTvBackupExportDialog(final Intent safCreateIntent) {
+        final List<String> options = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+
+        options.add("📱 微信扫码进入壁纸与备份中心（推荐 · 支持一键复制文本 / 关码不断联）");
+        actions.add(() -> TvRemoteConfigDialog.show(a, "backup", a::refresh));
+
+        options.add("保存到本机存储 / U盘目录");
+        actions.add(this::showTvLocalBackupSaveLocationPicker);
+
+        options.add("手机 / 电脑局域网扫码下载备份");
+        actions.add(() -> TvBackupTransferDialog.showExportQr(a));
+
+        if (canResolvePickerIntent(safCreateIntent)) {
+            options.add("使用系统文件选择器另存为");
+            actions.add(
+                    () -> {
+                        try {
+                            a.startActivityForResult(safCreateIntent, 45);
+                        } catch (Exception e) {
+                            showTvLocalBackupSaveLocationPicker();
+                        }
+                    });
+        }
+
+        new AppDialog.Builder(a)
+                .setTitle("备份配置与偏好")
+                .setItems(
+                        options.toArray(new String[0]),
+                        (d, which) -> {
+                            if (which >= 0 && which < actions.size()) {
+                                actions.get(which).run();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showTvLocalBackupSaveLocationPicker() {
+        final List<File> targetDirs = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+
+        File[] extDirs = a.getExternalFilesDirs(null);
+        if (extDirs != null) {
+            for (File dir : extDirs) {
+                if (dir == null) continue;
+                String full = dir.getAbsolutePath();
+                int cut = full.indexOf("/Android/data/");
+                if (cut > 0) {
+                    File volume = new File(full.substring(0, cut));
+                    File usbRootBackup = new File(volume, "MarcoMovieBackups");
+                    if (volume.exists() && !full.startsWith("/storage/emulated/")) {
+                        targetDirs.add(usbRootBackup);
+                        labels.add("U盘 / 外部存储 · " + volume.getName() + "/MarcoMovieBackups");
+                        File usbAppDir = new File(dir, "backups");
+                        targetDirs.add(usbAppDir);
+                        labels.add("U盘专属目录（免权限直写） · " + volume.getName());
+                    }
+                }
+            }
+        }
+
+        File downloads =
+                android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS);
+        if (downloads != null) {
+            targetDirs.add(downloads);
+            labels.add("下载目录 (Download)");
+        }
+
+        File extFiles = a.getExternalFilesDir(null);
+        if (extFiles != null) {
+            File appExtBackups = new File(extFiles, "backups");
+            targetDirs.add(appExtBackups);
+            labels.add("本机专属备份目录 (" + appExtBackups.getAbsolutePath() + ")");
+        }
+
+        File internalBackups = new File(a.getFilesDir(), "backups");
+        targetDirs.add(internalBackups);
+        labels.add("应用内置备份目录");
+
+        new AppDialog.Builder(a)
+                .setTitle("选择备份保存位置")
+                .setItems(
+                        labels.toArray(new String[0]),
+                        (d, which) -> {
+                            if (which < 0 || which >= targetDirs.size()) return;
+                            exportBackupToLocalDirectory(targetDirs.get(which));
+                        })
+                .setNeutralButton("扫码下载", (d, w) -> TvBackupTransferDialog.showExportQr(a))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void exportBackupToLocalDirectory(final File dir) {
+        if (dir == null) return;
+        a.toast("正在导出备份…");
+        a.worker.execute(
+                () -> {
+                    String stampedName =
+                            "marco-movie-backup-"
+                                    + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
+                                            .format(new java.util.Date())
+                                    + ".json";
+                    File target = new File(dir, stampedName);
+                    try {
+                        if (!dir.exists() && !dir.mkdirs()) {
+                            throw new IOException("无法创建目录：" + dir.getAbsolutePath());
+                        }
+                        exportBackupToUri(a, Uri.fromFile(target));
+                        final File saved = target;
+                        a.ui.post(
+                                () -> {
+                                    a.refresh();
+                                    new AppDialog.Builder(a)
+                                            .setTitle("备份已保存")
+                                            .setMessage(
+                                                    "备份文件已完整导出至：\n"
+                                                            + saved.getAbsolutePath()
+                                                            + "\n\n后续可在「还原配置与偏好」中直接从本机/U盘目录选择该文件还原。")
+                                            .setNeutralButton(
+                                                    "扫码发送到手机",
+                                                    (d, w) ->
+                                                            TvBackupTransferDialog.showExportQr(a))
+                                            .setPositiveButton("确定", null)
+                                            .show();
+                                });
+                    } catch (Exception err) {
+                        // Fall back cleanly to app-specific external backup folder if public
+                        // storage write is restricted
+                        File fallbackDir =
+                                a.getExternalFilesDir(null) != null
+                                        ? new File(a.getExternalFilesDir(null), "backups")
+                                        : new File(a.getFilesDir(), "backups");
+                        if (!fallbackDir.equals(dir)) {
+                            try {
+                                fallbackDir.mkdirs();
+                                File fbTarget = new File(fallbackDir, stampedName);
+                                exportBackupToUri(a, Uri.fromFile(fbTarget));
+                                final File savedFb = fbTarget;
+                                a.ui.post(
+                                        () -> {
+                                            a.refresh();
+                                            new AppDialog.Builder(a)
+                                                    .setTitle("已保存到本机专属备份目录")
+                                                    .setMessage(
+                                                            "所选公共目录受电视系统写入限制，已自动安全保存至：\n"
+                                                                    + savedFb.getAbsolutePath()
+                                                                    + "\n\n您也可以点击「扫码发送到手机」将备份下载到手机或电脑保存。")
+                                                    .setNeutralButton(
+                                                            "扫码发送到手机",
+                                                            (d, w) ->
+                                                                    TvBackupTransferDialog
+                                                                            .showExportQr(a))
+                                                    .setPositiveButton("确定", null)
+                                                    .show();
+                                        });
+                                return;
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        final String msg =
+                                err.getMessage() != null && !err.getMessage().trim().isEmpty()
+                                        ? err.getMessage().trim()
+                                        : "备份导出失败，可改用局域网扫码下载备份。";
+                        a.ui.post(() -> a.notice(msg));
+                    }
+                });
+    }
+
+    private void showTvBackupRestoreDialog(
+            final Intent safOpenIntent, final Intent getContentIntent) {
+        final List<String> options = new ArrayList<>();
+        final List<Runnable> actions = new ArrayList<>();
+
+        options.add("📱 微信扫码上传或粘贴备份还原（推荐 · 关码不断联）");
+        actions.add(() -> TvRemoteConfigDialog.show(a, "backup", a::refresh));
+
+        final File safeCopy = lastSafeBackupFile(a);
+        if (safeCopy != null && safeCopy.isFile() && safeCopy.length() > 2L) {
+            options.add("还原上次本机安全备份副本");
+            actions.add(() -> result(a, 46, Uri.fromFile(safeCopy)));
+        }
+
+        options.add("从本机存储 / U盘目录选择备份 (.json)");
+        actions.add(() -> LocalConfigBrowser.openForBackupRestore(a));
+
+        options.add("手机 / 电脑局域网扫码上传备份还原");
+        actions.add(() -> TvBackupTransferDialog.showRestoreQr(a));
+
+        final Intent externalPicker =
+                canResolvePickerIntent(safOpenIntent)
+                        ? safOpenIntent
+                        : (canResolvePickerIntent(getContentIntent) ? getContentIntent : null);
+        if (externalPicker != null) {
+            options.add("调用系统 / 外部文件管理器选择");
+            actions.add(
+                    () -> {
+                        try {
+                            a.startActivityForResult(externalPicker, 46);
+                        } catch (Exception e) {
+                            LocalConfigBrowser.openForBackupRestore(a);
+                        }
+                    });
+        }
+
+        new AppDialog.Builder(a)
+                .setTitle("还原配置与偏好")
+                .setItems(
+                        options.toArray(new String[0]),
+                        (d, which) -> {
+                            if (which >= 0 && which < actions.size()) {
+                                actions.get(which).run();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     void pick(int request, String mime, boolean create) {
         if (a.privateMode && (request == 45 || request == 46)) {
             a.toast("请先退出隐私空间，再导出或恢复公开备份");
@@ -4789,16 +5192,70 @@ final class SettingsScreen {
             a.toast("正在后台还原备份，请稍候…");
             return;
         }
+        Intent primary =
+                new Intent(create ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        primary.addCategory(Intent.CATEGORY_OPENABLE);
+        primary.setType(mime);
+        if (create) primary.putExtra(Intent.EXTRA_TITLE, defaultBackupFileName());
+
+        if (request == 45) {
+            if (a.isTvDevice() || !canResolvePickerIntent(primary)) {
+                showTvBackupExportDialog(primary);
+                return;
+            }
+        } else if (request == 46) {
+            Intent getContent =
+                    new Intent(Intent.ACTION_GET_CONTENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(mime);
+            if (a.isTvDevice()
+                    || (!canResolvePickerIntent(primary) && !canResolvePickerIntent(getContent))) {
+                showTvBackupRestoreDialog(primary, getContent);
+                return;
+            }
+        } else if (request == 44) {
+            Intent getContent =
+                    new Intent(Intent.ACTION_GET_CONTENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(mime);
+            if (!canResolvePickerIntent(primary)) {
+                if (canResolvePickerIntent(getContent)) {
+                    try {
+                        a.startActivityForResult(getContent, request);
+                        return;
+                    } catch (Exception ignored) {
+                    }
+                }
+                LocalConfigBrowser.openForWallpaper(a);
+                return;
+            }
+        }
+
         try {
-            Intent intent =
-                    new Intent(
-                            create ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType(mime);
-            if (create) intent.putExtra(Intent.EXTRA_TITLE, defaultBackupFileName());
-            a.startActivityForResult(intent, request);
+            a.startActivityForResult(primary, request);
         } catch (Exception error) {
-            a.notice("电视没有文件选择器。壁纸也可以通过图片地址导入；文件导入导出需要安装文件管理器。");
+            if (!create) {
+                try {
+                    Intent fallback =
+                            new Intent(Intent.ACTION_GET_CONTENT)
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType(mime);
+                    if (canResolvePickerIntent(fallback)) {
+                        a.startActivityForResult(fallback, request);
+                        return;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (request == 45) {
+                showTvBackupExportDialog(null);
+            } else if (request == 46) {
+                showTvBackupRestoreDialog(null, null);
+            } else if (request == 44) {
+                LocalConfigBrowser.openForWallpaper(a);
+            } else {
+                LocalConfigBrowser.open(a);
+            }
         }
     }
 
@@ -4876,11 +5333,10 @@ final class SettingsScreen {
             image.recycle();
             temporary.delete();
         }
-        a.prefs
-                .edit()
-                .putInt(Prefs.TV_BG_MODE, Prefs.BG_MODE_WALLPAPER)
-                .putBoolean(Prefs.WALLPAPER_ENABLED, true)
-                .apply();
+        android.content.SharedPreferences.Editor ed = a.prefs.edit();
+        HomeAmbient.applyWallpaperModePrefs(ed, Prefs.BG_MODE_WALLPAPER);
+        ed.apply();
+        ImageLoader.clearWallpaperCache();
     }
 
     static final String[] KEYS = Prefs.KEYS;
@@ -5329,6 +5785,14 @@ final class SettingsScreen {
                             w.writeAscii("\"tv_multi_source_state\":");
                             w.writeUtf8Raw(msJson.toString());
                         }
+                    }
+                    org.json.JSONObject sgJson =
+                            TvSearchGroupStore.exportJson(a.configStore.directory);
+                    if (sgJson != null) {
+                        if (!firstSetting) w.writeByte(',');
+                        firstSetting = false;
+                        w.writeAscii("\"tv_search_groups\":");
+                        w.writeUtf8Raw(sgJson.toString());
                     }
                 }
                 w.writeAscii("}}");
@@ -7568,6 +8032,12 @@ final class SettingsScreen {
                 tx.markPrefsPersisted();
                 tx.finalizeCommit();
                 committed = true;
+                if (a.configStore != null && plan.settings != null) {
+                    org.json.JSONObject sgObj = plan.settings.optJSONObject("tv_search_groups");
+                    if (sgObj != null) {
+                        TvSearchGroupStore.importJson(a.configStore.directory, sgObj);
+                    }
+                }
                 a.multiSourceStore.invalidateCache();
                 long commitMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
                 return new BackupRestoreCommitResult(
@@ -7601,6 +8071,12 @@ final class SettingsScreen {
                 tx.finalizeCommit();
             }
             committed = true;
+            if (a.configStore != null && plan.settings != null) {
+                org.json.JSONObject sgObj = plan.settings.optJSONObject("tv_search_groups");
+                if (sgObj != null) {
+                    TvSearchGroupStore.importJson(a.configStore.directory, sgObj);
+                }
+            }
             if (a.multiSourceStore != null) a.multiSourceStore.invalidateCache();
             long commitMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
             return new BackupRestoreCommitResult(
@@ -7720,13 +8196,27 @@ final class SettingsScreen {
         result(a, request, uri, null);
     }
 
+    private static void cleanupLanUploadTempUri(Uri uri) {
+        if (uri == null || !"file".equalsIgnoreCase(uri.getScheme())) return;
+        String path = uri.getPath();
+        if (path == null || path.isEmpty()) return;
+        File f = new File(path);
+        if (f.getName().startsWith("tv-lan-restore-")) {
+            f.delete();
+        }
+    }
+
     static void result(
             final MainActivity a,
             final int request,
             final Uri uri,
             final BackupRestoreObserver observer) {
-        if (a.privateMode && (request == 45 || request == 46)) return;
+        if (a.privateMode && (request == 45 || request == 46)) {
+            if (request == 46) cleanupLanUploadTempUri(uri);
+            return;
+        }
         if ((request == 45 || request == 46) && isBackupRestoreInFlight()) {
+            if (request == 46) cleanupLanUploadTempUri(uri);
             a.toast("正在后台还原备份，请稍候…");
             return;
         }
@@ -7753,6 +8243,8 @@ final class SettingsScreen {
                                                 a.isTvDevice()
                                                         && a.multiSourceStore != null
                                                         && a.configStore != null);
+                            } finally {
+                                cleanupLanUploadTempUri(uri);
                             }
                             final long preflightMs =
                                     Math.max(

@@ -247,7 +247,8 @@ final class TvSourceHealthTools {
     private static final ExecutorService HTTP_PROBES =
             newDaemonPool(VERIFY_CONCURRENCY, "tv-source-verify-http");
     // Third-party CSP / JS / Python plugins may ignore Thread.interrupt() or wedge indefinitely.
-    // Keep them isolated in a dynamic pool so a handful of wedged plugins never starve healthy sites.
+    // Keep them isolated in a dynamic pool so a handful of wedged plugins never starve healthy
+    // sites.
     private static final ThreadPoolExecutor PLUGIN_PROBES =
             new ThreadPoolExecutor(
                     0,

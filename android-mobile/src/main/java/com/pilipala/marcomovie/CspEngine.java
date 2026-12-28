@@ -179,12 +179,13 @@ public final class CspEngine implements SourceEngine {
                 String k = entry.getKey();
                 noteKey(k);
                 Object v = entry.getValue();
-                if (v == null || (v instanceof String && ((String) v).trim().isEmpty())) {
-                    String synced =
-                            NetdiskCookieSync.resolveSyncedCredentialForObservedPref(
-                                    hostContext, prefName, k);
-                    if (!synced.isEmpty()) {
-                        entry.setValue(synced);
+                if (v == null || v instanceof String) {
+                    String curStr = v == null ? "" : (String) v;
+                    String healed =
+                            NetdiskCookieSync.healObservedPrefCredential(
+                                    hostContext, prefName, k, curStr);
+                    if (healed != null && !healed.isEmpty() && !healed.equals(curStr)) {
+                        entry.setValue(healed);
                     }
                 }
             }
@@ -195,17 +196,17 @@ public final class CspEngine implements SourceEngine {
         public String getString(String key, String defValue) {
             noteKey(key);
             String cur = delegate.getString(key, defValue);
-            if ((cur == null || cur.trim().isEmpty() || cur.equals(defValue))
-                    && hostContext != null) {
-                String synced =
-                        NetdiskCookieSync.resolveSyncedCredentialForObservedPref(
-                                hostContext, prefName, key);
-                if (!synced.isEmpty()) {
+            if (hostContext != null) {
+                String probe = (cur != null && cur.equals(defValue)) ? "" : cur;
+                String healed =
+                        NetdiskCookieSync.healObservedPrefCredential(
+                                hostContext, prefName, key, probe);
+                if (healed != null && !healed.isEmpty() && !healed.equals(cur)) {
                     try {
-                        delegate.edit().putString(key, synced).apply();
+                        delegate.edit().putString(key, healed).apply();
                     } catch (Throwable ignored) {
                     }
-                    return synced;
+                    return healed;
                 }
             }
             return cur;
@@ -258,7 +259,82 @@ public final class CspEngine implements SourceEngine {
 
         @Override
         public Editor edit() {
-            return delegate.edit();
+            final Editor rawEditor = delegate.edit();
+            return new Editor() {
+                @Override
+                public Editor putString(String key, String value) {
+                    noteKey(key);
+                    String safeVal =
+                            hostContext != null
+                                    ? NetdiskCookieSync.sanitizeObservedPrefWrite(
+                                            hostContext, prefName, key, value)
+                                    : value;
+                    rawEditor.putString(key, safeVal);
+                    return this;
+                }
+
+                @Override
+                public Editor putStringSet(String key, Set<String> values) {
+                    noteKey(key);
+                    rawEditor.putStringSet(key, values);
+                    return this;
+                }
+
+                @Override
+                public Editor putInt(String key, int value) {
+                    rawEditor.putInt(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putLong(String key, long value) {
+                    rawEditor.putLong(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putFloat(String key, float value) {
+                    rawEditor.putFloat(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putBoolean(String key, boolean value) {
+                    rawEditor.putBoolean(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor remove(String key) {
+                    if (hostContext != null && key != null) {
+                        String synced =
+                                NetdiskCookieSync.resolveSyncedCredentialForObservedPref(
+                                        hostContext, prefName, key);
+                        if (!synced.isEmpty()) {
+                            rawEditor.putString(key, synced);
+                            return this;
+                        }
+                    }
+                    rawEditor.remove(key);
+                    return this;
+                }
+
+                @Override
+                public Editor clear() {
+                    rawEditor.clear();
+                    return this;
+                }
+
+                @Override
+                public boolean commit() {
+                    return rawEditor.commit();
+                }
+
+                @Override
+                public void apply() {
+                    rawEditor.apply();
+                }
+            };
         }
 
         @Override
@@ -507,6 +583,11 @@ public final class CspEngine implements SourceEngine {
                                         MainActivity.class.getDeclaredField("config").get(activity);
                                 Class<?> bridge =
                                         Class.forName("com.pilipala.marcomovie.ConfigCenterBridge");
+                                boolean interactiveConfigSave =
+                                        !activity.privateMode
+                                                && !PrivacySpace.active
+                                                && PluginDialogStyler.isInteractivePluginUiAllowed(
+                                                        activity);
                                 bridge.getDeclaredMethod(
                                                 "syncAll",
                                                 Context.class,
@@ -520,8 +601,8 @@ public final class CspEngine implements SourceEngine {
                                                 cfg instanceof Cms.Config ? (Cms.Config) cfg : null,
                                                 Boolean.TRUE,
                                                 Boolean.FALSE,
-                                                Boolean.FALSE);
-                                if (!activity.privateMode) {
+                                                Boolean.valueOf(interactiveConfigSave));
+                                if (!activity.privateMode && !PrivacySpace.active) {
                                     NetdiskCookieSync.syncAllSourcesAsync(activity, false, null);
                                 }
                                 Class<?> panel =
@@ -582,6 +663,7 @@ public final class CspEngine implements SourceEngine {
     final Application app;
     final Cms.Config ownerConfig;
     final Cms.Site site;
+    private final Cms.Site declaredSite;
     final Spider spider;
     final java.util.concurrent.locks.ReentrantLock pluginLock =
             new java.util.concurrent.locks.ReentrantLock();
@@ -598,8 +680,8 @@ public final class CspEngine implements SourceEngine {
     private long warmedUcAt;
     private String warmedQuarkGrant = "";
     private long warmedQuarkAt;
+    private long failedQuarkRefreshAt;
     private String warmedQuarkCookie = "";
-    private String lastSyncedPanAuthDigest = "";
     public final String pluginSha256;
     private volatile boolean homeWarmed = false;
 
@@ -614,6 +696,7 @@ public final class CspEngine implements SourceEngine {
         app = wrapPluginApplication(application);
         ownerConfig = config;
         site = selected;
+        declaredSite = declaration != null ? declaration : selected;
         vipFlags =
                 config != null && config.flags != null
                         ? new ArrayList<>(config.flags)
@@ -666,8 +749,10 @@ public final class CspEngine implements SourceEngine {
             ClassLoader previousTccl = Thread.currentThread().getContextClassLoader();
             Thread.currentThread().setContextClassLoader(loader);
             try {
-                Class<?> spiderType = loader.loadClass(className);
-                if (requestedArtifact) FtyBaiduSession.restore(application, config, site, spiderType);
+                Class<?> spiderType = loadSpiderClass(loader, site.api);
+                className = spiderType.getName();
+                if (requestedArtifact)
+                    FtyBaiduSession.restore(application, config, site, spiderType);
                 Object candidate = spiderType.getDeclaredConstructor().newInstance();
                 if (!(candidate instanceof Spider)) throw new IOException("插件父接口与当前宿主不兼容");
                 spider = (Spider) candidate;
@@ -677,7 +762,16 @@ public final class CspEngine implements SourceEngine {
                 List<Object> beforeSpiderInit = lifecycleCallbacks(app);
                 try {
                     pluginLock.lock();
+                    String prevInitSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+                    String prevInitScope = NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.get();
                     try {
+                        if (site != null && site.key != null) {
+                            MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
+                        }
+                        NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(
+                                accountScope != null && !accountScope.isEmpty()
+                                        ? accountScope
+                                        : NetdiskCookieSync.UNAUTHORIZED_SCOPE);
                         try {
                             spider.initApi(new com.github.catvod.crawler.SpiderApi());
                         } catch (Throwable ignored) {
@@ -727,8 +821,6 @@ public final class CspEngine implements SourceEngine {
                                                 if (panHelper instanceof Spider) {
                                                     ((Spider) panHelper)
                                                             .init(spiderScopedApp, panPayload);
-                                                    lastSyncedPanAuthDigest =
-                                                            NetdiskStore.sha256Hex(panPayload);
                                                 }
                                             } catch (Throwable ignored) {
                                             }
@@ -740,6 +832,14 @@ public final class CspEngine implements SourceEngine {
                         FtyQuarkSession.restore(
                                 application, accountScope, site, spider, artifact, resolvedSha);
                     } finally {
+                        if (prevInitSiteKey == null)
+                            MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+                        else MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevInitSiteKey);
+                        if (prevInitScope == null) {
+                            NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.remove();
+                        } else {
+                            NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(prevInitScope);
+                        }
                         pluginLock.unlock();
                     }
                     publishSpiderInitLoaders(
@@ -789,16 +889,26 @@ public final class CspEngine implements SourceEngine {
                 artifact.setWritable(true);
                 artifact.delete();
             }
-            if (app != null && declaration != null && !declaration.isEmpty()) {
+            if (app != null) {
                 File folder = new File(unwrapApplication(app).getFilesDir(), "csp");
-                String fullKey = hex(declaration.getBytes("UTF-8"));
-                File fullId = new File(folder, "selection-" + fullKey + ".txt");
-                if (fullId.exists()) fullId.delete();
-                String legacyKey =
-                        hex(declaration.trim().split("(?i);md5;", 2)[0].trim().getBytes("UTF-8"));
-                if (!legacyKey.equals(fullKey)) {
-                    File legacyId = new File(folder, "selection-" + legacyKey + ".txt");
-                    if (legacyId.exists()) legacyId.delete();
+                if (sha != null && !sha.isEmpty()) {
+                    PluginBootGuard.clearQuarantine(folder, sha);
+                }
+                if (declaration != null && !declaration.isEmpty()) {
+                    String fullKey = hex(declaration.getBytes("UTF-8"));
+                    File fullId = new File(folder, "selection-" + fullKey + ".txt");
+                    if (fullId.exists()) fullId.delete();
+                    String legacyKey =
+                            hex(
+                                    declaration
+                                            .trim()
+                                            .split("(?i);md5;", 2)[0]
+                                            .trim()
+                                            .getBytes("UTF-8"));
+                    if (!legacyKey.equals(fullKey)) {
+                        File legacyId = new File(folder, "selection-" + legacyKey + ".txt");
+                        if (legacyId.exists()) legacyId.delete();
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -860,8 +970,7 @@ public final class CspEngine implements SourceEngine {
             if (owned == null) {
                 owned =
                         Collections.synchronizedSet(
-                                Collections.newSetFromMap(
-                                        new WeakHashMap<ClassLoader, Boolean>()));
+                                Collections.newSetFromMap(new WeakHashMap<ClassLoader, Boolean>()));
                 OWNED_CHILD_LOADERS.put(owner, owned);
             }
             for (ClassLoader child : children) {
@@ -1093,26 +1202,43 @@ public final class CspEngine implements SourceEngine {
             }
             File optimized = new File(app.getCodeCacheDir(), "csp-opt");
             if (!optimized.exists() && !optimized.mkdirs()) throw new IOException("无法创建插件私有目录");
-            String librarySearchPath =
-                    extractNativeLibraries(
-                            artifact,
-                            new File(app.getFilesDir(), "csp-lib/" + sha),
-                            android.os.Build.SUPPORTED_ABIS,
-                            isCurrentProcess64Bit());
-            if ((librarySearchPath != null && !librarySearchPath.isEmpty())
-                    || hasEmbeddedNativeLibraries(artifact)) {
-                NATIVE_LIB_SHAS.add(sha);
+            final File guardDir = new File(unwrapApplication(app).getFilesDir(), "csp");
+            PluginBootGuard.CheckResult guardCheck =
+                    PluginBootGuard.beginLoad(
+                            guardDir, sha, activeJarDeclaration, System.currentTimeMillis());
+            if (guardCheck.isQuarantined()) {
+                throw new EngineException(
+                        "该扩展 JAR 连续触发底层崩溃（" + guardCheck.strikes + " 次），已自动熔断保护，请切换其他片源或更新订阅。",
+                        null);
             }
-            final DexClassLoader loader =
-                    new DexClassLoader(
-                            artifact.getAbsolutePath(),
-                            optimized.getAbsolutePath(),
-                            librarySearchPath,
-                            app.getClassLoader());
-            final Application wrappedApp = app;
-            final ScopedPluginApplication initScopedApp =
-                    new ScopedPluginApplication(unwrapApplication(app), loader);
             try {
+                artifact.setReadable(true, true);
+                artifact.setReadOnly();
+            } catch (Throwable ignored) {
+            }
+            final DexClassLoader loader;
+            final Application wrappedApp = app;
+            ScopedPluginApplication initScopedApp = null;
+            try {
+                String librarySearchPath =
+                        extractNativeLibraries(
+                                artifact,
+                                new File(app.getFilesDir(), "csp-lib/" + sha),
+                                android.os.Build.SUPPORTED_ABIS,
+                                isCurrentProcess64Bit());
+                if ((librarySearchPath != null && !librarySearchPath.isEmpty())
+                        || hasEmbeddedNativeLibraries(artifact)) {
+                    NATIVE_LIB_SHAS.add(sha);
+                }
+                loader =
+                        new DexClassLoader(
+                                artifact.getAbsolutePath(),
+                                optimized.getAbsolutePath(),
+                                librarySearchPath,
+                                app.getClassLoader());
+                final ScopedPluginApplication scopedApp =
+                        new ScopedPluginApplication(unwrapApplication(app), loader);
+                initScopedApp = scopedApp;
                 initAndPublishReadyLoader(
                         sha,
                         loader,
@@ -1126,29 +1252,48 @@ public final class CspEngine implements SourceEngine {
                             try {
                                 Class<?> initCls = cl.loadClass("com.github.catvod.spider.Init");
                                 Method initMethod = initCls.getMethod("init", Context.class);
-                                initMethod.invoke(null, initScopedApp);
+                                initMethod.invoke(null, scopedApp);
                             } catch (ClassNotFoundException | NoSuchMethodException ignored) {
-                                // Single-site or lightweight plugin JARs may omit Init.init(Context).
+                                // Single-site or lightweight plugin JARs may omit
+                                // Init.init(Context).
                             } finally {
                                 Thread.currentThread().setContextClassLoader(prevTccl);
                             }
                             recordOwnedChildLoaders(
                                     cl,
                                     collectVerifiedOwnedCallbackLoaders(
-                                            initScopedApp, wrappedApp, before, cl, null));
+                                            scopedApp, wrappedApp, before, cl, null));
                             syncPluginProxyPort(cl, ProxyAddress.port);
                             replayForegroundActivity(wrappedApp, before);
                             syncPluginActivity(cl, MainActivity.activeActivity);
                         });
+                PluginBootGuard.markInitReturned(guardDir, sha, System.currentTimeMillis());
+                final String guardSha = sha;
+                new Handler(Looper.getMainLooper())
+                        .postDelayed(
+                                () ->
+                                        PluginBootGuard.confirmStableWindow(
+                                                guardDir, guardSha, System.currentTimeMillis()),
+                                PluginBootGuard.CRASH_WINDOW_MS);
+            } catch (Throwable loadErr) {
+                PluginBootGuard.abortCleanJavaFailure(guardDir, sha);
+                if (loadErr instanceof Exception) {
+                    throw (Exception) loadErr;
+                }
+                throw new EngineException("扩展加载异常：" + loadErr.getClass().getSimpleName(), loadErr);
             } finally {
-                initScopedApp.finishTracking();
+                if (initScopedApp != null) {
+                    initScopedApp.finishTracking();
+                }
             }
             LOADER_ORDER.remove(sha);
             LOADER_ORDER.addLast(sha);
             while (LOADERS.size() > MAX_CACHED_PURE_DEX_LOADERS && !LOADER_ORDER.isEmpty()) {
                 String victimSha = null;
                 for (String candSha : LOADER_ORDER) {
-                    if (candSha == null || candSha.equals(sha) || NATIVE_LIB_SHAS.contains(candSha)) {
+                    if (candSha == null
+                            || candSha.equals(sha)
+                            || NATIVE_LIB_SHAS.contains(candSha)) {
                         continue;
                     }
                     DexClassLoader candLoader = LOADERS.get(candSha);
@@ -1739,6 +1884,17 @@ public final class CspEngine implements SourceEngine {
         return evictPureDexLoadersForCookieSync(false);
     }
 
+    static void disarmPluginBootGuardOnCleanStop(Context context) {
+        if (context == null) return;
+        try {
+            File filesDir = context.getFilesDir();
+            if (filesDir != null) {
+                PluginBootGuard.disarmPendingOnCleanStop(new File(filesDir, "csp"));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     static int evictPureDexLoadersForCookieSync(boolean preserveActiveProxy) {
         if (!preserveActiveProxy) {
             FtyQuarkSession.clearRestoredAccounts();
@@ -2151,8 +2307,17 @@ public final class CspEngine implements SourceEngine {
     }
 
     private String call(String operation, Call c, boolean cmsObject) throws Exception {
-        pluginLock.lock();
+        pluginLock.lockInterruptibly();
+        String prevSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+        String prevScope = NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.get();
         try {
+            if (site != null && site.key != null) {
+                MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
+            }
+            NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(
+                    accountScope != null && !accountScope.isEmpty()
+                            ? accountScope
+                            : NetdiskCookieSync.UNAUTHORIZED_SCOPE);
             if (closed) throw new IOException("扩展来源已关闭");
             try {
                 ensurePluginActivitiesSynced(MainActivity.activeActivity);
@@ -2173,6 +2338,10 @@ public final class CspEngine implements SourceEngine {
                         error);
             }
         } finally {
+            if (prevSiteKey == null) MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+            else MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevSiteKey);
+            if (prevScope == null) NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.remove();
+            else NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(prevScope);
             unlockPluginAndDrainDeferredDestroy();
         }
     }
@@ -2214,8 +2383,69 @@ public final class CspEngine implements SourceEngine {
         return current;
     }
 
+    static Class<?> loadSpiderClass(ClassLoader loader, String api) throws ClassNotFoundException {
+        List<String> candidates = PanSearchSupport.resolveSpiderClassNameCandidates(api);
+        ClassNotFoundException firstErr = null;
+        for (String name : candidates) {
+            try {
+                return loader.loadClass(name);
+            } catch (ClassNotFoundException e) {
+                if (firstErr == null) firstErr = e;
+            }
+        }
+        if (firstErr != null) throw firstErr;
+        throw new ClassNotFoundException(api == null ? "" : api);
+    }
+
+    private static boolean isEmptyHomePayload(String raw) {
+        if (raw == null) return true;
+        String t = raw.trim();
+        if (t.isEmpty() || !t.startsWith("{")) return true;
+        try {
+            JSONObject obj = new JSONObject(t);
+            JSONArray classes = obj.optJSONArray("class");
+            JSONArray list = obj.optJSONArray("list");
+            boolean noClasses = classes == null || classes.length() == 0;
+            boolean noList = list == null || list.length() == 0;
+            return noClasses && noList;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     public String home() throws Exception {
-        String res = call("home", () -> spider.homeContent(true));
+        String res =
+                call(
+                        "home",
+                        () -> {
+                            String raw = null;
+                            Throwable firstErr = null;
+                            try {
+                                raw = spider.homeContent(true);
+                            } catch (Throwable err) {
+                                firstErr = err;
+                            }
+                            if (isEmptyHomePayload(raw)) {
+                                try {
+                                    String fallback = spider.homeContent(false);
+                                    if (!isEmptyHomePayload(fallback)) {
+                                        raw = fallback;
+                                        firstErr = null;
+                                    } else if (raw == null && fallback != null) {
+                                        raw = fallback;
+                                        firstErr = null;
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (raw == null && firstErr != null) {
+                                if (firstErr instanceof Exception) throw (Exception) firstErr;
+                                throw new RuntimeException(firstErr);
+                            }
+                            return raw == null || raw.trim().isEmpty()
+                                    ? "{\"class\":[],\"list\":[]}"
+                                    : raw;
+                        });
         homeWarmed = true;
         return res;
     }
@@ -2239,7 +2469,12 @@ public final class CspEngine implements SourceEngine {
 
     public String category(String id, int page, Map<String, String> filters) throws Exception {
         HashMap<String, String> values = new HashMap<>(filters);
-        return call("category", () -> spider.categoryContent(id, "" + page, true, values));
+        return call(
+                "category",
+                () -> {
+                    String raw = spider.categoryContent(id, "" + page, true, values);
+                    return raw == null || raw.trim().isEmpty() ? "{\"list\":[]}" : raw;
+                });
     }
 
     static List<String> mutableSingleId(String id) {
@@ -2257,6 +2492,23 @@ public final class CspEngine implements SourceEngine {
                 "detail",
                 () -> {
                     try {
+                        if (!accountScope.isEmpty()
+                                && (NetdiskCookieSync.isCloudDriveCapableSite(
+                                                site != null ? site.name : "",
+                                                site != null ? site.api : "")
+                                        || Cms.Site.looksLikeNetdiskShareId(id)
+                                        || PanSearchSupport.isShareOrPushTarget(id))) {
+                            prepareSharedPanDrive(null);
+                            String refreshedQuark = prepareQuarkCookie();
+                            FtyQuarkSession.restore(
+                                    unwrapApplication(app),
+                                    accountScope,
+                                    site,
+                                    spider,
+                                    pluginArtifact,
+                                    pluginSha256,
+                                    refreshedQuark);
+                        }
                         return spider.detailContent(mutableSingleId(id));
                     } catch (Throwable t) {
                         Throwable cause = unwrap(t);
@@ -2278,6 +2530,28 @@ public final class CspEngine implements SourceEngine {
         return search(keyword, page, site != null && site.quickSearch);
     }
 
+    private static boolean overridesSearchTwoArg(Spider spider) {
+        try {
+            return spider.getClass()
+                            .getMethod("searchContent", String.class, boolean.class)
+                            .getDeclaringClass()
+                    != Spider.class;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean overridesSearchThreeArg(Spider spider) {
+        try {
+            return spider.getClass()
+                            .getMethod("searchContent", String.class, boolean.class, String.class)
+                            .getDeclaringClass()
+                    != Spider.class;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     public String search(String keyword, int page, boolean quick) throws Exception {
         return call(
@@ -2285,54 +2559,95 @@ public final class CspEngine implements SourceEngine {
                 () -> {
                     Throwable lastError = null;
                     String raw = null;
+                    boolean fastSearch = RequestScope.isSearchFastFail();
                     if (page <= 1) {
-                        // Match 影视仓 / OK影视 search semantics: pass site.quickSearch directly
-                        // on the first call, and avoid wasting 2-3 sequential slow network
-                        // fallback requests when the spider already took network time or timed out.
-                        long call1Start = System.nanoTime();
-                        try {
-                            raw = spider.searchContent(keyword, quick);
-                        } catch (Throwable t) {
-                            lastError = unwrap(t);
-                        }
-                        long call1Ms =
-                                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
-                                        System.nanoTime() - call1Start);
-                        boolean fastSearch = RequestScope.isSearchFastFail();
-                        long call2Ms = Long.MAX_VALUE;
-                        if (isBlankOrEmptyPayload(raw)
-                                && !isSearchAbortError(lastError)
-                                && (!fastSearch
-                                        || (call1Ms < 2500L
-                                                && RequestScope.remainingBudgetMs() >= 2000))) {
-                            long call2Start = System.nanoTime();
+                        boolean hasTwoArg = overridesSearchTwoArg(spider);
+                        boolean hasThreeArg = overridesSearchThreeArg(spider);
+                        if (!hasTwoArg && hasThreeArg) {
+                            long c1Start = System.nanoTime();
                             try {
-                                String alt = spider.searchContent(keyword, !quick);
-                                if (!isBlankOrEmptyPayload(alt)) {
-                                    raw = alt;
-                                    lastError = null;
-                                }
+                                raw = spider.searchContent(keyword, quick, "1");
                             } catch (Throwable t) {
-                                if (lastError == null) lastError = unwrap(t);
+                                lastError = unwrap(t);
                             }
-                            call2Ms =
+                            long c1Ms =
                                     java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
-                                            System.nanoTime() - call2Start);
-                        }
-                        if (isBlankOrEmptyPayload(raw)
-                                && !isSearchAbortError(lastError)
-                                && (!fastSearch
-                                        || (call1Ms < 300L
-                                                && call2Ms < 300L
-                                                && RequestScope.remainingBudgetMs() >= 2000))) {
-                            try {
-                                String paged = spider.searchContent(keyword, quick, "1");
-                                if (!isBlankOrEmptyPayload(paged)) {
-                                    raw = paged;
-                                    lastError = null;
+                                            System.nanoTime() - c1Start);
+                            if (isBlankOrEmptyPayload(raw)
+                                    && !isSearchAbortError(lastError)
+                                    && (!fastSearch
+                                            || (c1Ms < 6000L
+                                                    && RequestScope.remainingBudgetMs()
+                                                            >= 1500L))) {
+                                try {
+                                    String alt = spider.searchContent(keyword, !quick, "1");
+                                    if (!isBlankOrEmptyPayload(alt)) {
+                                        raw = alt;
+                                        lastError = null;
+                                    }
+                                } catch (Throwable t) {
+                                    if (lastError == null) lastError = unwrap(t);
                                 }
+                            }
+                        } else {
+                            // Pass site.quickSearch directly on call 1, then fall back across
+                            // !quick and 3-arg paged signatures so pan-search spiders that ignore
+                            // quick=true or only implement 3-arg searchContent still succeed.
+                            long call1Start = System.nanoTime();
+                            try {
+                                raw = spider.searchContent(keyword, quick);
                             } catch (Throwable t) {
-                                if (lastError == null) lastError = unwrap(t);
+                                lastError = unwrap(t);
+                            }
+                            long call1Ms =
+                                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                                            System.nanoTime() - call1Start);
+                            long call2Ms = 0L;
+                            if (isBlankOrEmptyPayload(raw)
+                                    && !isSearchAbortError(lastError)
+                                    && (!fastSearch
+                                            || (call1Ms < 6000L
+                                                    && RequestScope.remainingBudgetMs()
+                                                            >= 1500L))) {
+                                long call2Start = System.nanoTime();
+                                try {
+                                    String alt = spider.searchContent(keyword, !quick);
+                                    if (!isBlankOrEmptyPayload(alt)) {
+                                        raw = alt;
+                                        lastError = null;
+                                    }
+                                } catch (Throwable t) {
+                                    if (lastError == null) lastError = unwrap(t);
+                                }
+                                call2Ms =
+                                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                                                System.nanoTime() - call2Start);
+                            }
+                            if (isBlankOrEmptyPayload(raw)
+                                    && !isSearchAbortError(lastError)
+                                    && hasThreeArg
+                                    && (!fastSearch
+                                            || (call1Ms < 4000L
+                                                    && call2Ms < 4000L
+                                                    && RequestScope.remainingBudgetMs()
+                                                            >= 1500L))) {
+                                try {
+                                    String paged = spider.searchContent(keyword, quick, "1");
+                                    if (!isBlankOrEmptyPayload(paged)) {
+                                        raw = paged;
+                                        lastError = null;
+                                    } else if (!fastSearch
+                                            || RequestScope.remainingBudgetMs() >= 1500L) {
+                                        String pagedAlt =
+                                                spider.searchContent(keyword, !quick, "1");
+                                        if (!isBlankOrEmptyPayload(pagedAlt)) {
+                                            raw = pagedAlt;
+                                            lastError = null;
+                                        }
+                                    }
+                                } catch (Throwable t) {
+                                    if (lastError == null) lastError = unwrap(t);
+                                }
                             }
                         }
                     } else {
@@ -2341,9 +2656,9 @@ public final class CspEngine implements SourceEngine {
                         } catch (Throwable t) {
                             lastError = unwrap(t);
                         }
-                        if (isBlankOrEmptyPayload(raw) && quick && !isSearchAbortError(lastError)) {
+                        if (isBlankOrEmptyPayload(raw) && !isSearchAbortError(lastError)) {
                             try {
-                                String alt = spider.searchContent(keyword, false, "" + page);
+                                String alt = spider.searchContent(keyword, !quick, "" + page);
                                 if (!isBlankOrEmptyPayload(alt)) {
                                     raw = alt;
                                     lastError = null;
@@ -2427,10 +2742,13 @@ public final class CspEngine implements SourceEngine {
         if (granted == null || granted.isEmpty()) return "";
         String digest = NetdiskStore.sha256Hex(granted);
         long now = android.os.SystemClock.elapsedRealtime();
-        if (digest.equals(warmedQuarkGrant)
-                && now - warmedQuarkAt < 300_000L
-                && !warmedQuarkCookie.isEmpty()) {
-            return warmedQuarkCookie;
+        if (digest.equals(warmedQuarkGrant)) {
+            if (now - warmedQuarkAt < 300_000L && !warmedQuarkCookie.isEmpty()) {
+                return warmedQuarkCookie;
+            }
+            if (failedQuarkRefreshAt > 0L && now - failedQuarkRefreshAt < 20_000L) {
+                return "";
+            }
         }
         try {
             String refreshed = new PersonalNetdiskLibrary(context).refreshedQuarkCookie(granted);
@@ -2439,14 +2757,19 @@ public final class CspEngine implements SourceEngine {
                     || !granted.equals(
                             NetdiskCookieSync.authorizedSiteAccounts(context, accountScope)
                                     .get("quark"))) {
+                warmedQuarkGrant = digest;
+                failedQuarkRefreshAt = now;
                 return "";
             }
             warmedQuarkGrant = digest;
             warmedQuarkAt = now;
+            failedQuarkRefreshAt = 0L;
             warmedQuarkCookie = refreshed;
             AppLog.i("CloudPlayback", "Quark source received refreshed session");
             return refreshed;
         } catch (Exception | LinkageError unavailable) {
+            warmedQuarkGrant = digest;
+            failedQuarkRefreshAt = now;
             AppLog.i("CloudPlayback", "Quark source session refresh unavailable");
             return "";
         }
@@ -2454,14 +2777,11 @@ public final class CspEngine implements SourceEngine {
 
     private static final int MAX_RETAINED_SHARE_LEASES = 6;
     private CloudMediaProxy.Lease ucShareLease;
-    private CloudMediaProxy.Lease quarkShareLease;
+    private final Deque<CloudMediaProxy.Lease> baiduShareLeases = new ArrayDeque<>();
     private final Deque<CloudMediaProxy.Lease> ucShareLeases = new ArrayDeque<>();
-    private final Deque<CloudMediaProxy.Lease> quarkShareLeases = new ArrayDeque<>();
 
     private void retainShareLease(
-            CloudMediaProxy proxy,
-            Deque<CloudMediaProxy.Lease> ring,
-            CloudMediaProxy.Lease next) {
+            CloudMediaProxy proxy, Deque<CloudMediaProxy.Lease> ring, CloudMediaProxy.Lease next) {
         if (next == null) return;
         CloudMediaProxy.Lease evicted = null;
         boolean alreadyClosed;
@@ -2765,10 +3085,7 @@ public final class CspEngine implements SourceEngine {
                     }
                     int upstream =
                             probeUrlHttpStatus(normalizedLoc, redirectHeaders, isoSuspectedOut);
-                    return upstream != 401
-                            && upstream != 403
-                            && upstream != 404
-                            && upstream != 412;
+                    return upstream != 401 && upstream != 403 && upstream != 404 && upstream != 412;
                 }
                 return true;
             }
@@ -2994,7 +3311,6 @@ public final class CspEngine implements SourceEngine {
             boolean emptyQuarkResult =
                     selected.isEmpty()
                             && result.optString("playUrl").isEmpty()
-                            && !PlaybackController.netdiskLoginRequired(result)
                             && (parsedSpec != null
                                     || (isGuardSite
                                             && ("quark"
@@ -3047,74 +3363,25 @@ public final class CspEngine implements SourceEngine {
                                                         NetdiskCookieSync.authorizedSiteAccounts(
                                                                         context, accountScope)
                                                                 .get("quark"));
-                        String rejectedMsg = "";
-                        try {
-                            CloudMediaProxy.Lease next =
-                                    new PersonalNetdiskLibrary(context)
-                                            .openQuarkShare(parsedSpec, grant, guard);
-                            if (next != null) {
-                                CloudMediaProxy proxy = CloudMediaProxy.shared();
-                                if (!guard.isCurrent()) {
-                                    proxy.releaseLease(next);
-                                    return new JSONObject().put("url", "").toString();
-                                }
-                                if (HlsStreamProxy.looksLikeHls(next.upstreamUrl, "")) {
-                                    proxy.releaseLease(next);
-                                    JSONObject recovered =
-                                            new JSONObject()
-                                                    .put("url", next.upstreamUrl)
-                                                    .put("parse", 0)
-                                                    .put("mimeType", "application/x-mpegURL");
-                                    if (next.upstreamHeaders != null
-                                            && !next.upstreamHeaders.isEmpty()) {
-                                        recovered.put(
-                                                "header", new JSONObject(next.upstreamHeaders));
-                                    }
-                                    copyAuxMediaFields(result, recovered);
-                                    return recovered.toString();
-                                }
-                                quarkShareLease = next;
-                                retainShareLease(proxy, quarkShareLeases, next);
-                                JSONObject recovered =
-                                        new JSONObject()
-                                                .put("url", proxy.leaseUrl(next))
-                                                .put("parse", 0);
-                                if (next.discImageHint) {
-                                    recovered.put("_isoHint", true);
-                                }
-                                copyAuxMediaFields(result, recovered);
-                                return recovered.toString();
-                            }
-                        } catch (PersonalNetdiskLibrary.PersonalCloudException error) {
-                            if (error.requiresReauth) {
-                                AppLog.i("CloudPlayback", "Quark share recovery requires reauth");
-                                return new JSONObject()
-                                        .put("url", "")
-                                        .put("code", 401)
-                                        .put("msg", error.getMessage())
-                                        .toString();
-                            }
-                            rejectedMsg = error.getMessage() == null ? "" : error.getMessage();
-                            AppLog.i(
-                                    "CloudPlayback",
-                                    "Quark share recovery rejected: " + error.code);
+                        if (deadLocalProxy || deadDirectQuark) {
+                            JSONObject promoted =
+                                    promoteWorkingQualityFromResult(
+                                            result, CspEngine::deliversLocalProxyBytes);
+                            if (promoted != null) return promoted.toString();
                         }
-                        if (!rejectedMsg.isEmpty()) {
-                            if (deadLocalProxy || deadDirectQuark) {
-                                JSONObject promoted =
-                                        promoteWorkingQualityFromResult(
-                                                result, CspEngine::deliversLocalProxyBytes);
-                                if (promoted != null) {
-                                    AppLog.i(
-                                            "CloudPlayback",
-                                            "Quark dead proxy bypassed via alternate quality");
-                                    return promoted.toString();
-                                }
-                            }
-                            return new JSONObject()
-                                    .put("url", "")
-                                    .put("msg", rejectedMsg)
-                                    .toString();
+                        // Background lookups and downloads must not trigger a cloud write.
+                        JSONObject file =
+                                new PersonalNetdiskLibrary(context)
+                                        .selectedQuarkFile(parsedSpec, grant, guard);
+                        if (file != null && guard.isCurrent()) {
+                            JSONObject offer =
+                                    new JSONObject()
+                                            .put("url", "")
+                                            .put("quarkFileName", file.getString("name"))
+                                            .put("quarkFileSize", file.getLong("size"))
+                                            .put("msg", "夸克分享暂时无法直接播放");
+                            copyAuxMediaFields(result, offer);
+                            return offer.toString();
                         }
                     }
                 }
@@ -3160,20 +3427,18 @@ public final class CspEngine implements SourceEngine {
         try {
             JSONObject result =
                     raw == null || raw.trim().isEmpty() ? new JSONObject() : new JSONObject(raw);
-            if (!result.optString("url").isEmpty()
-                    || !result.optString("playUrl").isEmpty()
-                    || PlaybackController.netdiskLoginRequired(result)) return raw;
+            if (!MediaOptions.extractPlayUrl(result.opt("url"), new JSONArray()).isEmpty()
+                    || !Cms.optSafeString(result, "playUrl", "").isEmpty()) return raw;
             String grant =
                     NetdiskCookieSync.authorizedSiteAccounts(context, accountScope).get("uc");
             if (grant == null) return raw;
+            CloudMediaProxy.AccessGuard access =
+                    NetdiskCookieSync.sitePlaybackGuard(context, accountScope, "uc", grant);
             CloudMediaProxy.AccessGuard guard =
                     () ->
                             MainActivity.activeActivity != null
                                     && !MainActivity.activeActivity.privateMode
-                                    && grant.equals(
-                                            NetdiskCookieSync.authorizedSiteAccounts(
-                                                            context, accountScope)
-                                                    .get("uc"));
+                                    && access.isCurrent();
             CloudMediaProxy.Lease next =
                     new PersonalNetdiskLibrary(context)
                             .openUcShare(new JSONObject(id), grant, guard);
@@ -3191,6 +3456,10 @@ public final class CspEngine implements SourceEngine {
                 AppLog.i("CloudPlayback", "UC share rejected: placeholder file");
                 return "{\"url\":\"\",\"ucSharePlaceholder\":true,\"msg\":"
                         + JSONObject.quote(error.getMessage())
+                        + ",\"ucFileName\":"
+                        + JSONObject.quote(error.ucFileName)
+                        + ",\"ucFileSize\":"
+                        + error.ucFileSize
                         + "}";
             }
             return raw;
@@ -3202,15 +3471,99 @@ public final class CspEngine implements SourceEngine {
         }
     }
 
+    private String checkBaiduLoginFailure(String id, String raw) {
+        MainActivity activity = MainActivity.activeActivity;
+        if (activity == null || activity.privateMode || accountScope.isEmpty()) return raw;
+        try {
+            JSONObject result = new JSONObject(raw);
+            if (!PlaybackController.netdiskLoginRequired(result)
+                    || !MediaOptions.extractPlayUrl(result.opt("url"), new JSONArray()).isEmpty()
+                    || !Cms.optSafeString(result, "playUrl", "").isEmpty()) return raw;
+            Application context = unwrapApplication(app);
+            String grant =
+                    NetdiskCookieSync.authorizedSiteAccounts(context, accountScope).get("baidu");
+            if (grant == null) return raw;
+            JSONObject info =
+                    id != null && id.startsWith("{") ? new JSONObject(id) : new JSONObject();
+            PersonalNetdiskLibrary library = new PersonalNetdiskLibrary(context);
+            if (library.verifyBaiduGrant(grant)) {
+                CloudMediaProxy.AccessGuard access =
+                        NetdiskCookieSync.sitePlaybackGuard(context, accountScope, "baidu", grant);
+                CloudMediaProxy.AccessGuard current =
+                        () ->
+                                MainActivity.activeActivity == activity
+                                        && !activity.privateMode
+                                        && access.isCurrent();
+                CloudMediaProxy.Lease lease = null;
+                try {
+                    lease = library.openBaiduShare(info, grant, current);
+                } catch (java.io.IOException unavailable) {
+                    AppLog.i("CloudPlayback", "Baidu shared stream unavailable");
+                }
+                if (lease != null) {
+                    CloudMediaProxy proxy = CloudMediaProxy.shared();
+                    retainShareLease(proxy, baiduShareLeases, lease);
+                    return new JSONObject()
+                            .put("url", proxy.leaseUrl(lease))
+                            .put("parse", 0)
+                            .toString();
+                }
+                JSONObject file = library.selectedBaiduFile(info, grant, current);
+                if (file != null) {
+                    if (!library.canTransferBaiduShare(
+                            info, file.optLong("size"), grant, current)) {
+                        return new JSONObject()
+                                .put("url", "")
+                                .put("baiduWebUnavailable", true)
+                                .put("msg", "百度已登录，暂时无法播放或转存此分享")
+                                .toString();
+                    }
+                    result.put("baiduFileName", file.optString("server_filename"));
+                    result.put("baiduFileSize", file.optLong("size"));
+                }
+                result.put("msg", file == null ? "百度已登录，未能核对本集分享文件，请刷新剧集" : "百度已登录，分享暂未提供可播放的原文件");
+                AppLog.i("CloudPlayback", "Baidu web account verified, adapter login failed");
+                return result.toString();
+            }
+        } catch (PersonalNetdiskLibrary.PersonalCloudException failure) {
+            if (failure.requiresReauth)
+                return "{\"url\":\"\",\"code\":401,\"msg\":\"百度网盘登录已过期，请在云盘中心重新登录\"}";
+        } catch (Exception failure) {
+            AppLog.i(
+                    "CloudPlayback",
+                    "Baidu share check failed: " + failure.getClass().getSimpleName());
+        }
+        return "{\"url\":\"\",\"msg\":\"百度网盘暂时无法核验账号或分享，请重试\"}";
+    }
+
     private void prepareBaiduDrive() {
         Application context = unwrapApplication(app);
         MainActivity activity = MainActivity.activeActivity;
         if (context == null || activity == null || activity.privateMode) return;
+        if (accountScope.isEmpty()) return;
         FtyBaiduSession.restore(context, ownerConfig, site, spider.getClass());
+        prepareSharedPanDrive("baidu");
+    }
+
+    private void prepareSharedPanDrive(String requiredDrive) {
+        Application context = unwrapApplication(app);
+        MainActivity activity = MainActivity.activeActivity;
+        if (context == null || activity == null || activity.privateMode) return;
         if (accountScope.isEmpty()) return;
         Map<String, String> authMap =
                 NetdiskCookieSync.authorizedSiteAccounts(context, accountScope);
-        if (authMap.isEmpty() || !authMap.containsKey("baidu")) return;
+        if (authMap.isEmpty()) return;
+        if (requiredDrive != null
+                && !requiredDrive.isEmpty()
+                && !authMap.containsKey(requiredDrive)) {
+            return;
+        }
+        if (ProxyAddress.port <= 0 && ownerConfig != null) {
+            try {
+                SourceController.ensureProxy(activity, ownerConfig);
+            } catch (Throwable ignored) {
+            }
+        }
         Class<?> panClass;
         try {
             panClass = FtyQuarkSession.findPanClass(spider);
@@ -3221,20 +3574,88 @@ public final class CspEngine implements SourceEngine {
         JSONObject panOnlyExt =
                 NetdiskCookieSync.panAuthorizedExt(accountScope, authMap, ProxyAddress.port);
         if (panOnlyExt == null) return;
-        String payload = panOnlyExt.toString();
-        String digest = NetdiskStore.sha256Hex(payload);
-        if (digest.equals(lastSyncedPanAuthDigest)) return;
+        Object scoped =
+                NetdiskCookieSync.rewriteSiteExtForRuntime(
+                        panOnlyExt, site.name, site.api, authMap, ProxyAddress.port, accountScope);
+        String payload = scoped.toString();
+        // A scoped URL is stable across account changes. Pan's static clients may also
+        // have been reset by a different search engine since this instance was opened.
         ScopedPluginApplication scopedApp =
                 new ScopedPluginApplication(context, panClass.getClassLoader());
         try {
             Object panHelper = panClass.getDeclaredConstructor().newInstance();
             if (panHelper instanceof Spider) {
                 ((Spider) panHelper).init(scopedApp, payload);
-                lastSyncedPanAuthDigest = digest;
+                AppLog.i(
+                        "CloudPlayback",
+                        "Shared Pan drive clients refreshed ("
+                                + (requiredDrive == null ? "multi" : requiredDrive)
+                                + ")");
             }
         } catch (Throwable ignored) {
         } finally {
             scopedApp.finishTracking();
+        }
+    }
+
+    private void reinitSpiderCredentialsIfAuthorized(String driveKey) {
+        Application context = unwrapApplication(app);
+        MainActivity activity = MainActivity.activeActivity;
+        if (context == null
+                || activity == null
+                || activity.privateMode
+                || PrivacySpace.active
+                || accountScope.isEmpty()) {
+            return;
+        }
+        Map<String, String> authMap =
+                NetdiskCookieSync.authorizedSiteAccounts(context, accountScope);
+        if (authMap.isEmpty()
+                || (driveKey != null && !driveKey.isEmpty() && !authMap.containsKey(driveKey))) {
+            return;
+        }
+        try {
+            NetdiskCookieSync.seedWexCredentials(context, authMap, false);
+            Cms.Site baseSite = declaredSite != null ? declaredSite : site;
+            Cms.Site refreshedSite =
+                    ownerConfig != null && baseSite != null
+                            ? NetdiskCookieSync.siteForRuntime(activity, ownerConfig, baseSite)
+                            : baseSite;
+            Object extObj =
+                    refreshedSite != null
+                            ? refreshedSite.ext
+                            : (baseSite != null ? baseSite.ext : null);
+            if (extObj != null) {
+                String extStr = String.valueOf(extObj);
+                if (!extStr.isEmpty() && !"null".equalsIgnoreCase(extStr)) {
+                    ClassLoader spiderLoader = spider.getClass().getClassLoader();
+                    ClassLoader prevTccl = Thread.currentThread().getContextClassLoader();
+                    ScopedPluginApplication scopedApp =
+                            new ScopedPluginApplication(context, spiderLoader);
+                    Thread.currentThread().setContextClassLoader(spiderLoader);
+                    try {
+                        spider.init(scopedApp, extStr);
+                    } finally {
+                        Thread.currentThread().setContextClassLoader(prevTccl);
+                        scopedApp.finishTracking();
+                    }
+                }
+            }
+            prepareSharedPanDrive(driveKey);
+            if ("quark".equals(driveKey)) {
+                warmedQuarkCookie = "";
+                failedQuarkRefreshAt = 0L;
+                String refreshed = prepareQuarkCookie();
+                FtyQuarkSession.restore(
+                        context,
+                        accountScope,
+                        site,
+                        spider,
+                        pluginArtifact,
+                        pluginSha256,
+                        refreshed);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -3243,36 +3664,20 @@ public final class CspEngine implements SourceEngine {
                 "player",
                 () -> {
                     initPluginProxy(spider.getClass().getClassLoader());
-                    boolean isUcLine =
-                            "uc".equals(NetdiskStore.detectDriveKeyFromLineName(flag))
-                                    || "uc".equals(NetdiskStore.detectDriveKeyFromEpisodeUrl(id));
-                    if (isUcLine) prepareUcDrive();
-                    boolean isBaiduLine =
-                            !Cms.isDirectStreamUrl(id)
-                                    && ("baidu"
-                                                    .equals(
-                                                            NetdiskStore.detectDriveKeyFromLineName(
-                                                                    flag))
-                                            || "baidu"
-                                                    .equals(
-                                                            NetdiskStore
-                                                                    .detectDriveKeyFromEpisodeUrl(
-                                                                            id)));
+                    String lineDrive = NetdiskStore.detectDriveKeyFromLineName(flag);
+                    if (lineDrive.isEmpty()) {
+                        lineDrive = NetdiskStore.detectDriveKeyFromEpisodeUrl(id);
+                    }
+                    boolean isUcLine = "uc".equals(lineDrive);
+                    if (isUcLine) {
+                        prepareUcDrive();
+                        prepareSharedPanDrive("uc");
+                    }
+                    boolean isBaiduLine = !Cms.isDirectStreamUrl(id) && "baidu".equals(lineDrive);
                     if (isBaiduLine) prepareBaiduDrive();
-                    // Guard delegates can replace their drive account after initialization or a
-                    // line switch.
-                    boolean isQuarkLine =
-                            !Cms.isDirectStreamUrl(id)
-                                    && ("quark"
-                                                    .equals(
-                                                            NetdiskStore.detectDriveKeyFromLineName(
-                                                                    flag))
-                                            || "quark"
-                                                    .equals(
-                                                            NetdiskStore
-                                                                    .detectDriveKeyFromEpisodeUrl(
-                                                                            id)));
+                    boolean isQuarkLine = !Cms.isDirectStreamUrl(id) && "quark".equals(lineDrive);
                     if (isQuarkLine) {
+                        prepareSharedPanDrive("quark");
                         String refreshedQuark = prepareQuarkCookie();
                         FtyQuarkSession.restore(
                                 unwrapApplication(app),
@@ -3282,6 +3687,11 @@ public final class CspEngine implements SourceEngine {
                                 pluginArtifact,
                                 pluginSha256,
                                 refreshedQuark);
+                    } else if (!Cms.isDirectStreamUrl(id)
+                            && !lineDrive.isEmpty()
+                            && !isUcLine
+                            && !isBaiduLine) {
+                        prepareSharedPanDrive(lineDrive);
                     }
                     Throwable lastError = null;
                     String raw = null;
@@ -3289,6 +3699,27 @@ public final class CspEngine implements SourceEngine {
                         try {
                             raw = spider.playerContent(flag, id, mutableFlags(vipFlags));
                             if (raw != null && !raw.trim().isEmpty()) {
+                                if (attempt == 0
+                                        && !lineDrive.isEmpty()
+                                        && raw.trim().startsWith("{")) {
+                                    try {
+                                        JSONObject probeObj = new JSONObject(raw.trim());
+                                        if (PlaybackController.netdiskLoginRequired(probeObj)
+                                                && NetdiskCookieSync.authorizedSiteAccounts(
+                                                                unwrapApplication(app),
+                                                                accountScope)
+                                                        .containsKey(lineDrive)) {
+                                            AppLog.i(
+                                                    "CloudPlayback",
+                                                    "Spider reported false login-required for authorized "
+                                                            + lineDrive
+                                                            + "; re-syncing session and retrying playerContent");
+                                            reinitSpiderCredentialsIfAuthorized(lineDrive);
+                                            continue;
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
                                 if (isQuarkLine
                                         && attempt == 0
                                         && isRetryableQuarkTransientError(raw)) {
@@ -3318,7 +3749,7 @@ public final class CspEngine implements SourceEngine {
                             }
                         }
                     }
-                    if (isUcLine && NetdiskCookieSync.isGuardCloudDriveSite(site.api)) {
+                    if (isUcLine && !accountScope.isEmpty()) {
                         raw = recoverUcShare(id, raw);
                     }
                     if (isQuarkLine) {
@@ -3335,8 +3766,7 @@ public final class CspEngine implements SourceEngine {
                                         String primaryRaw =
                                                 MediaOptions.extractPlayUrl(
                                                         parsed.opt("url"), quals);
-                                        Map<String, String> pHeaders =
-                                                extractResultHeaders(parsed);
+                                        Map<String, String> pHeaders = extractResultHeaders(parsed);
                                         String primaryClean =
                                                 MediaOptions.stripInlineHeaders(
                                                         primaryRaw, pHeaders);
@@ -3357,6 +3787,7 @@ public final class CspEngine implements SourceEngine {
                                     } catch (Throwable ignored) {
                                     }
                                 }
+                                if (isBaiduLine) trimmed = checkBaiduLoginFailure(id, trimmed);
                                 return FtyBaiduStream.route(this, flag, trimmed);
                             }
                             if (Cms.isHttp(trimmed)
@@ -3383,8 +3814,17 @@ public final class CspEngine implements SourceEngine {
     }
 
     public String action(String value) throws Exception {
-        pluginLock.lock();
+        pluginLock.lockInterruptibly();
+        String prevSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+        String prevScope = NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.get();
         try {
+            if (site != null && site.key != null) {
+                MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
+            }
+            NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(
+                    accountScope != null && !accountScope.isEmpty()
+                            ? accountScope
+                            : NetdiskCookieSync.UNAUTHORIZED_SCOPE);
             if (closed) throw new IOException("扩展来源已关闭");
             try {
                 PluginDialogStyler.allowInteractivePluginUi();
@@ -3397,6 +3837,10 @@ public final class CspEngine implements SourceEngine {
                         "来源交互失败：" + unwrap(error).getClass().getSimpleName(), unwrap(error));
             }
         } finally {
+            if (prevSiteKey == null) MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+            else MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevSiteKey);
+            if (prevScope == null) NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.remove();
+            else NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(prevScope);
             unlockPluginAndDrainDeferredDestroy();
         }
     }
@@ -3459,8 +3903,17 @@ public final class CspEngine implements SourceEngine {
 
     @Override
     public String detailAction(String id) throws Exception {
-        pluginLock.lock();
+        pluginLock.lockInterruptibly();
+        String prevSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
+        String prevScope = NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.get();
         try {
+            if (site != null && site.key != null) {
+                MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(site.key);
+            }
+            NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(
+                    accountScope != null && !accountScope.isEmpty()
+                            ? accountScope
+                            : NetdiskCookieSync.UNAUTHORIZED_SCOPE);
             if (closed) throw new IOException("扩展来源已关闭");
             try {
                 PluginDialogStyler.allowInteractivePluginUi();
@@ -3487,6 +3940,10 @@ public final class CspEngine implements SourceEngine {
                 throw new EngineException("来源交互失败：" + cause.getClass().getSimpleName(), cause);
             }
         } finally {
+            if (prevSiteKey == null) MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
+            else MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(prevSiteKey);
+            if (prevScope == null) NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.remove();
+            else NetdiskCookieSync.ACTIVE_EXTENSION_ACCOUNT_SCOPE.set(prevScope);
             unlockPluginAndDrainDeferredDestroy();
         }
     }
@@ -3531,14 +3988,11 @@ public final class CspEngine implements SourceEngine {
         closed = true;
         List<CloudMediaProxy.Lease> leasesToRelease = new ArrayList<>();
         synchronized (leaseLock) {
+            while (!baiduShareLeases.isEmpty()) leasesToRelease.add(baiduShareLeases.removeFirst());
             while (!ucShareLeases.isEmpty()) {
                 leasesToRelease.add(ucShareLeases.removeFirst());
             }
-            while (!quarkShareLeases.isEmpty()) {
-                leasesToRelease.add(quarkShareLeases.removeFirst());
-            }
             ucShareLease = null;
-            quarkShareLease = null;
         }
         if (!leasesToRelease.isEmpty()) {
             try {
@@ -3688,6 +4142,23 @@ public final class CspEngine implements SourceEngine {
     }
 
     static File obtain(Context app, String declaration) throws Exception {
+        File filesDir = app != null ? app.getFilesDir() : null;
+        File extDir = safeExternalFilesDir(app);
+        boolean onlyHttps = false;
+        if (app != null) {
+            SharedPreferences prefs = app.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
+            onlyHttps = prefs != null && prefs.getBoolean(Prefs.ONLY_ALLOW_HTTPS_PLUGINS, false);
+        }
+        return obtainFromFilesDir(app, filesDir, extDir, onlyHttps, declaration);
+    }
+
+    static File obtainFromFilesDir(
+            final Context toastCtx,
+            File filesDir,
+            File extDir,
+            boolean onlyHttps,
+            String declaration)
+            throws Exception {
         if (declaration == null || declaration.trim().isEmpty())
             throw new IOException("配置没有声明 spider 插件");
         String[] parts = declaration.split("(?i);md5;", 2);
@@ -3698,9 +4169,9 @@ public final class CspEngine implements SourceEngine {
             throw new IOException("插件 MD5 声明无效");
         String expected = parts.length == 2 ? parts[1].toLowerCase(Locale.ROOT) : "";
         if (address.startsWith("file:")) {
+            if (filesDir == null) throw new IOException("插件目录不可用");
             File localFile = new File(URI.create(address));
-            String allowedPrefix = app.getFilesDir().getCanonicalPath() + File.separator;
-            File extDir = safeExternalFilesDir(app);
+            String allowedPrefix = filesDir.getCanonicalPath() + File.separator;
             String extPrefix = extDir != null ? (extDir.getCanonicalPath() + File.separator) : null;
             String canon = localFile.exists() ? localFile.getCanonicalPath() : "";
             boolean inAllowed =
@@ -3719,8 +4190,6 @@ public final class CspEngine implements SourceEngine {
             return localFile;
         }
         if (!Cms.isHttp(address)) throw new IOException("spider 需要 HTTP(S) 插件地址");
-        SharedPreferences prefs = app.getSharedPreferences(Prefs.FILE, Context.MODE_PRIVATE);
-        boolean onlyHttps = prefs.getBoolean(Prefs.ONLY_ALLOW_HTTPS_PLUGINS, false);
         boolean isCleartextHttp = address.toLowerCase(Locale.ROOT).startsWith("http://");
         if (onlyHttps && isCleartextHttp) {
             throw new IOException(
@@ -3728,23 +4197,31 @@ public final class CspEngine implements SourceEngine {
         }
         if (isCleartextHttp && expected.isEmpty()) {
             AppLog.w("CspEngine", "安全警告：正在从明文 HTTP 地址加载未校验 MD5 的 Spider 插件: " + address);
-            new Handler(Looper.getMainLooper())
-                    .post(
-                            () -> {
-                                try {
-                                    ALLOW_HOST_SYSTEM_TOAST.set(Boolean.TRUE);
-                                    Toast.makeText(
-                                                    app,
-                                                    "安全提示：正在从明文 HTTP 地址加载未校验的插件 (" + address + ")",
-                                                    Toast.LENGTH_LONG)
-                                            .show();
-                                } catch (Throwable ignored) {
-                                } finally {
-                                    ALLOW_HOST_SYSTEM_TOAST.remove();
-                                }
-                            });
+            if (toastCtx != null) {
+                try {
+                    new Handler(Looper.getMainLooper())
+                            .post(
+                                    () -> {
+                                        try {
+                                            ALLOW_HOST_SYSTEM_TOAST.set(Boolean.TRUE);
+                                            Toast.makeText(
+                                                            toastCtx,
+                                                            "安全提示：正在从明文 HTTP 地址加载未校验的插件 ("
+                                                                    + address
+                                                                    + ")",
+                                                            Toast.LENGTH_LONG)
+                                                    .show();
+                                        } catch (Throwable ignored) {
+                                        } finally {
+                                            ALLOW_HOST_SYSTEM_TOAST.remove();
+                                        }
+                                    });
+                } catch (Throwable ignored) {
+                }
+            }
         }
-        File folder = new File(app.getFilesDir(), "csp");
+        if (filesDir == null) throw new IOException("插件目录不可用");
+        File folder = new File(filesDir, "csp");
         if (!folder.exists() && !folder.mkdirs()) throw new IOException("插件目录不可用");
         String key = hex(declaration.getBytes("UTF-8"));
         Object lock = ARTIFACT_LOCKS.get(key);
@@ -3755,11 +4232,9 @@ public final class CspEngine implements SourceEngine {
         }
         synchronized (lock) {
             File identity = new File(folder, "selection-" + key + ".txt");
+            File staleIdentity = new File(folder, "stale-" + key + ".txt");
             if (identity.exists()) {
-                String sha;
-                try (InputStream in = new FileInputStream(identity)) {
-                    sha = Cms.read(in, 128).trim();
-                }
+                String sha = readSmallAsciiToken(identity, 128);
                 if (sha.matches("[0-9a-f]{64}")) {
                     File cached = new File(folder, sha + ".jar");
                     if (verifyCachedArtifact(cached, sha, expected)) return cached;
@@ -3806,8 +4281,13 @@ public final class CspEngine implements SourceEngine {
                     c.setConnectTimeout(12000);
                     c.setReadTimeout(25000);
                     c.setInstanceFollowRedirects(false);
+                    c.setUseCaches(false);
                     c.setRequestProperty("User-Agent", userAgents[uaIdx]);
                     c.setRequestProperty("Accept", "*/*");
+                    c.setRequestProperty("Cache-Control", "no-cache");
+                    if (staleIdentity.isFile()) {
+                        c.setRequestProperty("Pragma", "no-cache");
+                    }
                     if (authorization != null) c.setRequestProperty("Authorization", authorization);
                     RequestScope.attach(c);
                     try {
@@ -3911,11 +4391,54 @@ public final class CspEngine implements SourceEngine {
                 try (OutputStream out = new FileOutputStream(identity)) {
                     out.write(sha.getBytes("UTF-8"));
                 }
+                if (staleIdentity.exists()) {
+                    staleIdentity.delete();
+                }
                 return artifact;
+            } catch (Exception fetchErr) {
+                if (staleIdentity.isFile()) {
+                    try {
+                        String fallbackSha = readSmallAsciiToken(staleIdentity, 128);
+                        if (fallbackSha.matches("[0-9a-f]{64}")) {
+                            File fallbackJar = new File(folder, fallbackSha + ".jar");
+                            if (verifyCachedArtifact(fallbackJar, fallbackSha, expected)) {
+                                try (OutputStream out = new FileOutputStream(identity)) {
+                                    out.write(fallbackSha.getBytes("UTF-8"));
+                                }
+                                staleIdentity.delete();
+                                try {
+                                    AppLog.w(
+                                            "CspEngine",
+                                            "Plugin refresh failed, restored last good cached JAR: "
+                                                    + address,
+                                            fetchErr);
+                                } catch (Throwable ignored) {
+                                }
+                                return fallbackJar;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                throw fetchErr;
             } finally {
                 temp.delete();
             }
         }
+    }
+
+    private static String readSmallAsciiToken(File file, int maxBytes) throws IOException {
+        if (file == null || !file.isFile()) return "";
+        byte[] buf = new byte[Math.max(16, maxBytes)];
+        int off = 0;
+        try (InputStream in = new FileInputStream(file)) {
+            while (off < buf.length) {
+                int n = in.read(buf, off, buf.length - off);
+                if (n < 0) break;
+                off += n;
+            }
+        }
+        return new String(buf, 0, off, "UTF-8").trim();
     }
 
     static boolean looksLikeHtmlInsteadOfJar(File file) {
@@ -3950,6 +4473,122 @@ public final class CspEngine implements SourceEngine {
         StringBuilder s = new StringBuilder();
         for (byte b : d) s.append(String.format(Locale.ROOT, "%02x", b & 255));
         return s.toString();
+    }
+
+    static int cachedJarCount(Context ctx) {
+        if (ctx == null || ctx.getFilesDir() == null) return 0;
+        File folder = new File(ctx.getFilesDir(), "csp");
+        File[] files = folder.listFiles();
+        if (files == null) return 0;
+        int count = 0;
+        for (File f : files) {
+            if (f != null && f.isFile() && f.getName().endsWith(".jar")) count++;
+        }
+        return count;
+    }
+
+    static long cachedJarBytes(Context ctx) {
+        if (ctx == null || ctx.getFilesDir() == null) return 0L;
+        File folder = new File(ctx.getFilesDir(), "csp");
+        File[] files = folder.listFiles();
+        if (files == null) return 0L;
+        long bytes = 0L;
+        for (File f : files) {
+            if (f != null && f.isFile()) bytes += Math.max(0L, f.length());
+        }
+        return bytes;
+    }
+
+    static List<String> collectDistinctJarDeclarations(Cms.Config cfg) {
+        if (cfg == null) return Collections.emptyList();
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (cfg.spider != null && !cfg.spider.trim().isEmpty()) {
+            set.add(cfg.spider.trim());
+        }
+        if (cfg.sites != null) {
+            for (Cms.Site s : cfg.sites) {
+                if (s == null) continue;
+                String jar =
+                        (s.jar != null && !s.jar.trim().isEmpty())
+                                ? s.jar.trim()
+                                : (s.ownerConfig != null && s.ownerConfig.spider != null
+                                        ? s.ownerConfig.spider.trim()
+                                        : (cfg.spider == null ? "" : cfg.spider.trim()));
+                if (!jar.isEmpty()) set.add(jar);
+                if (set.size() >= 8) break;
+            }
+        }
+        return new ArrayList<>(set);
+    }
+
+    static int preloadConfigJars(Context ctx, Cms.Config cfg) throws Exception {
+        List<String> decls = collectDistinctJarDeclarations(cfg);
+        if (decls.isEmpty()) return 0;
+        int loaded = 0;
+        Exception lastErr = null;
+        for (String decl : decls) {
+            try {
+                File f = obtain(ctx, decl);
+                if (f != null && f.isFile()) loaded++;
+            } catch (Exception e) {
+                lastErr = e;
+            }
+        }
+        if (loaded == 0 && lastErr != null) throw lastErr;
+        return loaded;
+    }
+
+    /**
+     * Marks cached HTTP spider JAR selectors for revalidation on next engine open while preserving
+     * last-good {@code <sha256>.jar} files as offline fallback if upstream spider hosting fails.
+     */
+    static int invalidateHttpJarSelectorsForRefresh(Context ctx) {
+        return invalidateHttpJarSelectorsForRefresh(ctx != null ? ctx.getFilesDir() : null);
+    }
+
+    static int invalidateHttpJarSelectorsForRefresh(File filesDir) {
+        if (filesDir == null) return 0;
+        VERIFIED_CACHE.clear();
+        FILE_DIGEST_CACHE.clear();
+        evictPureDexLoadersForCookieSync(false);
+        File folder = new File(filesDir, "csp");
+        File[] files = folder.listFiles();
+        if (files == null) return 0;
+        int invalidated = 0;
+        for (File f : files) {
+            if (f == null || !f.isFile()) continue;
+            String name = f.getName();
+            if (!name.startsWith("selection-") || !name.endsWith(".txt")) continue;
+            String keyPart = name.substring("selection-".length());
+            File stale = new File(folder, "stale-" + keyPart);
+            if (stale.exists()) stale.delete();
+            if (f.renameTo(stale)) {
+                invalidated++;
+            } else if (f.delete()) {
+                invalidated++;
+            }
+        }
+        return invalidated;
+    }
+
+    static long clearCachedJars(Context ctx) {
+        if (ctx == null || ctx.getFilesDir() == null) return 0L;
+        VERIFIED_CACHE.clear();
+        File folder = new File(ctx.getFilesDir(), "csp");
+        File[] files = folder.listFiles();
+        if (files == null) return 0L;
+        long freed = 0L;
+        for (File f : files) {
+            if (f != null
+                    && f.isFile()
+                    && (f.getName().endsWith(".jar")
+                            || f.getName().endsWith(".txt")
+                            || f.getName().endsWith(".tmp"))) {
+                long len = Math.max(0L, f.length());
+                if (f.delete()) freed += len;
+            }
+        }
+        return freed;
     }
 
     void diagnostic(String state, String className, Throwable error) {

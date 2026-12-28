@@ -101,7 +101,19 @@ final class MobileSeriesScrape {
         return a.getSharedPreferences("mobile_series_overlays_v1", Context.MODE_PRIVATE);
     }
 
-    static JSONObject load(MainActivity a, Cms.Site site, Cms.Video video) {
+    static boolean isDisabledBinding(JSONObject obj) {
+        return obj != null && obj.optBoolean("disabled", false);
+    }
+
+    static JSONObject createDisabledBinding() {
+        try {
+            return new JSONObject().put("disabled", true);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private static JSONObject loadRaw(MainActivity a, Cms.Site site, Cms.Video video) {
         String k = key(a, site, video);
         if (k.isEmpty()) return null;
         try {
@@ -110,6 +122,29 @@ final class MobileSeriesScrape {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    static boolean isScrapeDisabled(MainActivity a, Cms.Site site, Cms.Video video) {
+        return isDisabledBinding(loadRaw(a, site, video));
+    }
+
+    static boolean setScrapeDisabled(
+            MainActivity a, Cms.Site site, Cms.Video video, boolean disabled) {
+        String k = key(a, site, video);
+        if (k.isEmpty() || a == null || a.privateMode) return false;
+        if (disabled) {
+            return save(a, k, createDisabledBinding(), true);
+        }
+        JSONObject cur = loadRaw(a, site, video);
+        if (isDisabledBinding(cur)) {
+            return save(a, k, null, true);
+        }
+        return true;
+    }
+
+    static JSONObject load(MainActivity a, Cms.Site site, Cms.Video video) {
+        JSONObject parsed = loadRaw(a, site, video);
+        return isDisabledBinding(parsed) ? null : parsed;
     }
 
     static boolean save(MainActivity a, String k, JSONObject binding, boolean replace) {
@@ -195,7 +230,10 @@ final class MobileSeriesScrape {
 
     private static String lookupEpisodeField(
             JSONObject binding, String fieldKey, String work, String raw) {
-        if (binding == null || raw == null || !"tv".equals(binding.optString("kind"))) return "";
+        if (binding == null
+                || isDisabledBinding(binding)
+                || raw == null
+                || !"tv".equals(binding.optString("kind"))) return "";
         JSONObject values = binding.optJSONObject(fieldKey);
         if (values == null) return "";
         String label = raw.trim();

@@ -83,8 +83,52 @@ final class DownloadManager {
     private static final String STORE = "downloads.json";
     private static final String TAG = "DownloadManager";
     private static final ThreadFactory THREADS = DownloadManager::daemon;
+    private static final java.util.concurrent.atomic.AtomicLong REVISION =
+            new java.util.concurrent.atomic.AtomicLong(1L);
+    private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> UI_LISTENERS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile long lastProgressNotifyElapsedMs;
     private static DownloadManager instance;
     private static int counter;
+
+    static long revision() {
+        return REVISION.get();
+    }
+
+    static void addUiListener(Runnable listener) {
+        if (listener != null && !UI_LISTENERS.contains(listener)) {
+            UI_LISTENERS.add(listener);
+        }
+    }
+
+    static void removeUiListener(Runnable listener) {
+        if (listener != null) {
+            UI_LISTENERS.remove(listener);
+        }
+    }
+
+    static void notifyStateMutation() {
+        REVISION.incrementAndGet();
+        dispatchUiListeners();
+    }
+
+    private static void notifyProgressThrottled(long nowElapsedMs) {
+        if (nowElapsedMs - lastProgressNotifyElapsedMs < 320L) return;
+        lastProgressNotifyElapsedMs = nowElapsedMs;
+        REVISION.incrementAndGet();
+        dispatchUiListeners();
+    }
+
+    private static void dispatchUiListeners() {
+        for (Runnable listener : UI_LISTENERS) {
+            if (listener != null) {
+                try {
+                    listener.run();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
 
     /** One alternative quality stream extracted from a multi-quality source response. */
     static final class QualityCandidate {
@@ -426,8 +470,7 @@ final class DownloadManager {
     private final File explicitExternalDir;
     final File store;
     final List<Task> tasks = new ArrayList<>();
-    private final Map<String, Cms.Site> liveSites =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Cms.Site> liveSites = new java.util.concurrent.ConcurrentHashMap<>();
     final ThreadPoolExecutor pool;
     final ExecutorService saver;
     volatile long retryBaseDelayMs = 2000L;
@@ -935,6 +978,7 @@ final class DownloadManager {
         t.state = WAITING;
         t.speed = 0;
         run.future = pool.submit(() -> execute(t, run));
+        notifyStateMutation();
     }
 
     private void stop(Run run) {
@@ -1008,6 +1052,7 @@ final class DownloadManager {
                         t.fallbackCandidates.clear();
                     }
                 }
+                notifyStateMutation();
                 long delayMs = Math.max(0L, retryBaseDelayMs) * (1L << (attemptsUsed - 1));
                 if (!sleepInterruptibly(run, delayMs)) {
                     break;
@@ -1016,6 +1061,7 @@ final class DownloadManager {
                     if (stopped(run) || t.run != run || t.removed) break;
                     t.retrying = false;
                 }
+                notifyStateMutation();
             }
         }
         boolean again = false;
@@ -1270,8 +1316,7 @@ final class DownloadManager {
         return list;
     }
 
-    private static void putHeaderReplacingCase(
-            Map<String, String> map, String key, String value) {
+    private static void putHeaderReplacingCase(Map<String, String> map, String key, String value) {
         if (map == null || key == null || value == null) return;
         Iterator<String> it = map.keySet().iterator();
         while (it.hasNext()) {
@@ -1402,8 +1447,7 @@ final class DownloadManager {
     private boolean canFallbackToNextQuality(Task t, Throwable err) {
         if (hasCommittedPartialProgress(t)) return false;
         if (err instanceof OutOfMemoryError) return false;
-        if (err instanceof DownloadException
-                && "存储空间不足，请清理后重试".equals(err.getMessage())) {
+        if (err instanceof DownloadException && "存储空间不足，请清理后重试".equals(err.getMessage())) {
             return false;
         }
         return true;
@@ -1452,8 +1496,7 @@ final class DownloadManager {
         if (!existingUrl.isEmpty()) return;
         MainActivity a = privateSpaceActive ? null : MainActivity.activeActivity;
         Cms.Site site =
-                SourceController.findSiteForDownload(
-                        a, t.site, t.sourceOrigin, lookupLiveSite(t));
+                SourceController.findSiteForDownload(a, t.site, t.sourceOrigin, lookupLiveSite(t));
         if (a == null || site == null) {
             if (!t.url.isEmpty()) return;
             throw new DownloadException("无法解析播放地址：请打开应用并确认片源仍在配置中");
@@ -1885,8 +1928,7 @@ final class DownloadManager {
                 copy(run, in, out, dir, expectedSliceBytes);
             }
         }
-        long expectedLenAfterSlice =
-                expectedSliceBytes > 0 ? (start + expectedSliceBytes) : -1L;
+        long expectedLenAfterSlice = expectedSliceBytes > 0 ? (start + expectedSliceBytes) : -1L;
         if (part.length() == 0
                 || (expectedLenAfterSlice > 0 && part.length() != expectedLenAfterSlice)) {
             throw new IncompleteTransferException("下载不完整，请稍后重试");
@@ -3108,8 +3150,7 @@ final class DownloadManager {
         return null;
     }
 
-    private static boolean containsHeaderIgnoreCase(
-            Map<String, String> headers, String targetKey) {
+    private static boolean containsHeaderIgnoreCase(Map<String, String> headers, String targetKey) {
         String val = findHeaderIgnoreCase(headers, targetKey);
         return val != null && !val.trim().isEmpty();
     }
@@ -3224,13 +3265,18 @@ final class DownloadManager {
         synchronized (t) {
             t.bytes += n;
             t.windowBytes += n;
-            long elapsed = now - t.windowStart;
-            if (elapsed >= 1000) {
-                t.speed = elapsed > 5000 ? 0 : t.windowBytes * 1000 / elapsed;
-                t.windowBytes = 0;
+            if (t.windowStart <= 0L) {
                 t.windowStart = now;
+            } else {
+                long elapsed = now - t.windowStart;
+                if (elapsed >= 500L) {
+                    t.speed = elapsed > 5000L ? 0L : (t.windowBytes * 1000L / elapsed);
+                    t.windowBytes = 0L;
+                    t.windowStart = now;
+                }
             }
         }
+        notifyProgressThrottled(now);
     }
 
     static long number(String value) {
@@ -3354,6 +3400,7 @@ final class DownloadManager {
     }
 
     private void save() {
+        notifyStateMutation();
         saver.execute(this::write);
     }
 

@@ -73,7 +73,8 @@ final class MobileEditorialChrome {
      */
     static boolean shouldCommitTabSwipe(float dragDeltaX, float velocityX, int containerWidthPx) {
         float width = Math.max(1f, containerWidthPx);
-        boolean sameDir = (dragDeltaX < 0f && velocityX <= 0f) || (dragDeltaX > 0f && velocityX >= 0f);
+        boolean sameDir =
+                (dragDeltaX < 0f && velocityX <= 0f) || (dragDeltaX > 0f && velocityX >= 0f);
         if (sameDir && Math.abs(velocityX) >= 680f && Math.abs(dragDeltaX) >= width * 0.08f) {
             return true;
         }
@@ -163,7 +164,9 @@ final class MobileEditorialChrome {
                 if (i > 0) {
                     View div = new View(a);
                     div.setBackgroundColor(divColor);
-                    capsule.addView(div, new LinearLayout.LayoutParams(MobileTheme.hairlinePx(a), a.dp(14)));
+                    capsule.addView(
+                            div,
+                            new LinearLayout.LayoutParams(MobileTheme.hairlinePx(a), a.dp(14)));
                     holder.dividers.add(div);
                 }
                 LinearLayout seg = a.row();
@@ -178,7 +181,8 @@ final class MobileEditorialChrome {
                 float iconDp = hasLabel ? 12.5f : 14.5f;
                 MobileIcons.IconView ic = MobileIcons.create(a, sp.iconId, iconDp, ink);
                 ic.setStrokeWidthUnits(2.0f);
-                LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(a.dp(iconDp), a.dp(iconDp));
+                LinearLayout.LayoutParams icLp =
+                        new LinearLayout.LayoutParams(a.dp(iconDp), a.dp(iconDp));
                 if (hasLabel) icLp.rightMargin = a.dp(3.5f);
                 seg.addView(ic, icLp);
                 holder.icons.add(ic);
@@ -196,7 +200,7 @@ final class MobileEditorialChrome {
                 }
                 holder.labels.add(lbl);
 
-                MobileMotion.bindPress(seg, 0.92f);
+                MobileMotion.bindTactilePress(seg, 0.92f);
                 seg.setOnClickListener(
                         v -> {
                             if (sp.onClick != null) sp.onClick.run();
@@ -551,10 +555,7 @@ final class MobileEditorialChrome {
             float barH = a.dp(2.5f);
             float bottom = getHeight() - a.dp(1.5f);
             barRect.set(
-                    centerSpring.value - halfW,
-                    bottom - barH,
-                    centerSpring.value + halfW,
-                    bottom);
+                    centerSpring.value - halfW, bottom - barH, centerSpring.value + halfW, bottom);
             canvas.drawRoundRect(barRect, barH * 0.5f, barH * 0.5f, paint);
         }
 
@@ -603,7 +604,8 @@ final class MobileEditorialChrome {
         private final FrameLayout[] pageHosts = new FrameLayout[PRIMARY_SWIPE_TABS.length];
         private int currentPrimaryIdx = 0;
         private int neighborPrimaryIdx = -1;
-        private int swipeSign = 0; // +1 = swiping left toward next tab, -1 = swiping right toward prev
+        private int swipeSign =
+                0; // +1 = swiping left toward next tab, -1 = swiping right toward prev
         private float downRawX;
         private float downRawY;
         private float dragStartRawX;
@@ -614,9 +616,7 @@ final class MobileEditorialChrome {
         private MotionLoop.Step settleStep;
 
         HorizontalTabSwipeContainer(
-                MainActivity activity,
-                HeroExclusionCheck heroCheck,
-                PagerCallbacks callbacks) {
+                MainActivity activity, HeroExclusionCheck heroCheck, PagerCallbacks callbacks) {
             super(activity);
             this.a = activity;
             this.touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop();
@@ -916,7 +916,8 @@ final class MobileEditorialChrome {
 
                 stopSettleAnim();
                 final float remainFrac = Math.min(1f, Math.abs(endOff - startOff) / w);
-                final float durationSec = Math.max(0.11f, (commit ? 0.22f : 0.17f) * (0.45f + 0.55f * remainFrac));
+                final float durationSec =
+                        Math.max(0.11f, (commit ? 0.22f : 0.17f) * (0.45f + 0.55f * remainFrac));
                 final float[] elapsed = {0f};
                 settleStep =
                         dt -> {

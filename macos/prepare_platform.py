@@ -141,10 +141,11 @@ class AppDelegate: FlutterAppDelegate {
     Task { @MainActor in
       await withTaskGroup(of: Void.self) { group in
         group.addTask { @MainActor in
+          await MarcoAppStore.shared?.awaitPendingFinalProgressFlush()
           try? await bridge.callVoid("shutdown")
         }
         group.addTask {
-          try? await Task.sleep(nanoseconds: 1_500_000_000)
+          try? await Task.sleep(nanoseconds: 3_200_000_000)
         }
         _ = await group.next()
         group.cancelAll()

@@ -153,7 +153,8 @@ final class MiniDetails {
         topBar.setPadding(a.dp(38), a.dp(18), a.dp(38), a.dp(10));
 
         final Button back =
-                DetailScreen.glassNavButton(a, "‹ 退出播放", "mini-back", false, a::onBackPressed);
+                DetailScreen.glassNavButton(a, "退出播放", "mini-back", false, a::onBackPressed);
+        TvUiIcon.attach(a, back, TvUiIcon.Kind.CHEVRON_LEFT, 12, 5);
         back.setId(View.generateViewId());
         topBar.addView(back, new LinearLayout.LayoutParams(-2, a.dp(38)));
 
@@ -164,7 +165,7 @@ final class MiniDetails {
                 Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), site.key, video.id);
         final Button favorite =
                 DetailScreen.glassNavButton(
-                        a, initialFav ? "♥ 已收藏" : "♡ 加入收藏", "mini-favorite", initialFav, () -> {});
+                        a, initialFav ? "已收藏" : "加入收藏", "mini-favorite", initialFav, () -> {});
         favorite.setId(View.generateViewId());
         back.setNextFocusRightId(favorite.getId());
         favorite.setNextFocusLeftId(back.getId());
@@ -347,8 +348,8 @@ final class MiniDetails {
         actionRowLp.topMargin = a.dp(14);
         hero.addView(actionRow, actionRowLp);
 
-        Button expand =
-                DetailScreen.heroPlayButton(a, "►  返回全屏播放", "mini-expand", a::expandPlayback);
+        Button expand = DetailScreen.heroPlayButton(a, "返回全屏播放", "mini-expand", a::expandPlayback);
+        TvUiIcon.attach(a, expand, TvUiIcon.Kind.PLAY, 14, 7);
         expand.setId(View.generateViewId());
         expand.setSingleLine(true);
         expand.setEllipsize(TextUtils.TruncateAt.END);
@@ -363,7 +364,8 @@ final class MiniDetails {
         final Button episodesBtn =
                 DetailScreen.glassNavButton(
                         a,
-                        TvDetailHost.buildEpisodesButtonLabel(video, activeLineIdx),
+                        TvUiIcon.stripSymbolGlyphs(
+                                TvDetailHost.buildEpisodesButtonLabel(video, activeLineIdx)),
                         TAG_EPISODES_TRIGGER,
                         false,
                         () -> {
@@ -396,6 +398,7 @@ final class MiniDetails {
         episodesBtn.setEllipsize(TextUtils.TruncateAt.END);
         episodesBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         episodesBtn.setPadding(a.dp(20), a.dp(10), a.dp(20), a.dp(10));
+        TvUiIcon.attach(a, episodesBtn, TvUiIcon.Kind.SEASONS, 13, 6);
         LinearLayout.LayoutParams epBtnLp = new LinearLayout.LayoutParams(-2, a.dp(46));
         epBtnLp.leftMargin = a.dp(12);
         actionRow.addView(episodesBtn, epBtnLp);
@@ -410,7 +413,7 @@ final class MiniDetails {
         final Button seasonsBtn =
                 DetailScreen.glassNavButton(
                         a,
-                        "☰ 选季",
+                        "选季",
                         TAG_SEASONS_TRIGGER,
                         false,
                         () -> {
@@ -419,6 +422,7 @@ final class MiniDetails {
                                         a, site, video, discoveredSeasons[0], true);
                             }
                         });
+        TvUiIcon.attach(a, seasonsBtn, TvUiIcon.Kind.SEASONS, 13, 6);
         seasonsBtn.setId(View.generateViewId());
         seasonsBtn.setVisibility(View.GONE);
         seasonsBtn.setSingleLine(true);
@@ -467,7 +471,7 @@ final class MiniDetails {
                 seasons -> {
                     if (!a.miniMode) return;
                     discoveredSeasons[0] = seasons;
-                    seasonsBtn.setText("☰ 选季 · 共 " + seasons.count() + " 季");
+                    seasonsBtn.setText("选季 · 共 " + seasons.count() + " 季");
                     seasonsBtn.setVisibility(View.VISIBLE);
                 });
 

@@ -1056,6 +1056,8 @@ public actor PythonSourceHost {
         let effectiveSite: CmsSite
         let effectiveExt: String
         let isPrivate: Bool
+        let injectedPythonFiles: [String: Data]
+        let injectedPythonBootstrapLine: String
     }
 
     private let transport: PythonNativeBridgeTransport
@@ -1628,15 +1630,29 @@ public actor PythonSourceHost {
             return map.keys.sorted().map { "\($0)=\(map[$0] ?? "")" }.joined(separator: "&")
         }()
 
+        let pySupport: (files: [String: Data], bootstrapImportLine: String) = isPrivate
+            ? (files: [:], bootstrapImportLine: "")
+            : MarcoModuleManager.shared.injectedPythonSupportFiles()
+        var pyHasher = SHA256()
+        pyHasher.update(data: Data(pySupport.bootstrapImportLine.utf8))
+        for k in pySupport.files.keys.sorted() {
+            pyHasher.update(data: Data(k.utf8))
+            if let d = pySupport.files[k] {
+                pyHasher.update(data: d)
+            }
+        }
+        let pyContentDigest = pyHasher.finalize().map { String(format: "%02x", $0) }.joined()
         let extDigest = Self.sha256Hex(effectiveExt)
         let credDigest = Self.sha256Hex(credFingerprint)
-        let scriptDigest = Self.sha256Hex(scriptSource)
+        let scriptDigest = Self.sha256Hex(scriptSource + "|" + pyContentDigest)
         let sessionKey = "\(effectiveSite.subscriptionId)|\(effectiveSite.key)|\(effectiveSite.api)|\(isPrivate ? "1" : "0")|\(extDigest)|\(credDigest)|\(scriptDigest)"
         return ResolvedSessionDescriptor(
             sessionKey: sessionKey,
             effectiveSite: effectiveSite,
             effectiveExt: effectiveExt,
-            isPrivate: isPrivate
+            isPrivate: isPrivate,
+            injectedPythonFiles: pySupport.files,
+            injectedPythonBootstrapLine: pySupport.bootstrapImportLine
         )
     }
 
@@ -1761,6 +1777,9 @@ public actor PythonSourceHost {
         proxyBaseURL: String?,
         storage: IOSStorageManager
     ) async throws -> String {
+        guard MarcoModuleManager.shared.isCoreEngineEnabled(MarcoModuleManager.corePythonEngineId) else {
+            throw MarcoError.unsupported("已在「模块管理」中停用 CPython 爬虫引擎，请开启后再使用 Python 源")
+        }
         guard transport.isAvailable else {
             throw MarcoError.unsupported("当前轻量模式未嵌入 Python 运行库，请安装完整版 IPA")
         }
@@ -1777,7 +1796,8 @@ public actor PythonSourceHost {
             return existingId
         }
 
-        let maxSessions = max(1, transport.capabilities().maxSessions)
+        let poolMultiplier = MarcoModuleManager.shared.corePythonSessionPoolCapMultiplier
+        let maxSessions = max(1, transport.capabilities().maxSessions * poolMultiplier)
         while openSessionsByKey.count >= maxSessions, let oldestKey = sessionAccessOrder.first {
             sessionAccessOrder.removeFirst()
             if let oldId = openSessionsByKey.removeValue(forKey: oldestKey) {
@@ -1799,9 +1819,12 @@ public actor PythonSourceHost {
             let stateDir = Self.sandboxStateDirectory()
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("MarcoMovieIOS/python-state", isDirectory: true)
             let shimSource = Self.buildIosSandboxShimSource(stateDirectory: stateDir)
+            let extraBootstrap = descriptor.injectedPythonBootstrapLine.isEmpty
+                ? ""
+                : "\n\(descriptor.injectedPythonBootstrapLine)"
             let wrapperEntry = """
             import _marco_ios_sandbox_shim
-            _marco_ios_sandbox_shim.install()
+            _marco_ios_sandbox_shim.install()\(extraBootstrap)
             import _marco_spider_impl as _marco_impl
             globals().update({k: v for k, v in _marco_impl.__dict__.items() if not k.startswith("__")})
             """
@@ -1819,6 +1842,10 @@ public actor PythonSourceHost {
                 else { return }
                 packageFiles[path] = data
                 runningBytes += data.count
+            }
+
+            for (modPath, modData) in descriptor.injectedPythonFiles where packageFiles[modPath] == nil {
+                insertPackageFile(modPath, data: modData)
             }
 
             let combinedObj = NetdiskCredentialSyncBridge.buildCombinedConfigObject(storage: storage)

@@ -43,7 +43,7 @@ public enum CmsParser {
         guard !trimmed.isEmpty else { return "" }
         guard let schemeEnd = trimmed.range(of: "://") else { return trimmed }
         let scheme = trimmed[..<schemeEnd.lowerBound].lowercased()
-        guard scheme == "http" || scheme == "https" else { return trimmed }
+        guard scheme == "http" || scheme == "https" || scheme == "catpaw" else { return trimmed }
 
         let afterScheme = String(trimmed[schemeEnd.upperBound...])
         let boundaryIdx = afterScheme.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? afterScheme.endIndex
@@ -69,7 +69,7 @@ public enum CmsParser {
         var finalScheme = scheme
         var finalHost = host
         var finalRest = rest
-        if userInfo.isEmpty && port.isEmpty {
+        if (scheme == "http" || scheme == "https") && userInfo.isEmpty && port.isEmpty {
             let lowerHost = host.lowercased()
             if lowerHost == "github.com", let blobRange = rest.range(of: "/blob/") {
                 let prefix = rest[..<blobRange.lowerBound]
@@ -85,43 +85,64 @@ public enum CmsParser {
             }
         }
         let candidate = "\(finalScheme)://\(userInfo)\(finalHost)\(port)\(finalRest)"
-        if URL(string: candidate) != nil {
+        if isStrictlyEncodedUriTail(finalRest), URL(string: candidate) != nil {
             return candidate
         }
         let encodedRest = percentEncodeUrlTail(finalRest)
         return "\(finalScheme)://\(userInfo)\(finalHost)\(port)\(encodedRest)"
     }
 
+    private static func isHexAsciiByte(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
+    }
+
+    private static func isAllowedUriTailAsciiByte(_ b: UInt8) -> Bool {
+        if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
+            return true
+        }
+        switch b {
+        case 0x2D, 0x2E, 0x5F, 0x7E, // - . _ ~
+             0x2F, 0x3F, 0x23, 0x5B, 0x5D, 0x40, // / ? # [ ] @
+             0x21, 0x24, 0x26, 0x27, 0x28, 0x29, // ! $ & ' ( )
+             0x2A, 0x2B, 0x2C, 0x3B, 0x3D, 0x3A: // * + , ; = :
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isStrictlyEncodedUriTail(_ tail: String) -> Bool {
+        let utf8 = Array(tail.utf8)
+        var i = 0
+        while i < utf8.count {
+            let b = utf8[i]
+            if b == 0x25 {
+                guard i + 2 < utf8.count, isHexAsciiByte(utf8[i + 1]), isHexAsciiByte(utf8[i + 2]) else {
+                    return false
+                }
+                i += 3
+            } else if isAllowedUriTailAsciiByte(b) {
+                i += 1
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func percentEncodeUrlTail(_ tail: String) -> String {
         let utf8 = Array(tail.utf8)
         var out = ""
         out.reserveCapacity(utf8.count + 16)
-        func isHex(_ b: UInt8) -> Bool {
-            (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
-        }
-        func isAllowedUriAscii(_ b: UInt8) -> Bool {
-            if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
-                return true
-            }
-            switch b {
-            case 0x2D, 0x2E, 0x5F, 0x7E, // - . _ ~
-                 0x2F, 0x3F, 0x23, 0x5B, 0x5D, 0x40, // / ? # [ ] @
-                 0x21, 0x24, 0x26, 0x27, 0x28, 0x29, // ! $ & ' ( )
-                 0x2A, 0x2B, 0x2C, 0x3B, 0x3D, 0x3A: // * + , ; = :
-                return true
-            default:
-                return false
-            }
-        }
         var i = 0
         while i < utf8.count {
             let b = utf8[i]
-            if b == 0x25, i + 2 < utf8.count, isHex(utf8[i + 1]), isHex(utf8[i + 2]) {
+            if b == 0x25, i + 2 < utf8.count, isHexAsciiByte(utf8[i + 1]), isHexAsciiByte(utf8[i + 2]) {
                 out.append(Character(UnicodeScalar(b)))
                 out.append(Character(UnicodeScalar(utf8[i + 1])))
                 out.append(Character(UnicodeScalar(utf8[i + 2])))
                 i += 3
-            } else if isAllowedUriAscii(b) {
+            } else if isAllowedUriTailAsciiByte(b) {
                 out.append(Character(UnicodeScalar(b)))
                 i += 1
             } else {
@@ -2042,7 +2063,7 @@ public enum CmsParser {
                     valEnd = trimmed.endIndex
                 }
                 let val = String(trimmed[fullRange.upperBound..<valEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !val.isEmpty && !val.contains("\r") && !val.contains("\n") {
+                if !val.isEmpty && LiveCatalogParser.isSingleHeaderLine(val) {
                     headers[canonicalKey] = val
                 }
             }
@@ -2119,7 +2140,7 @@ public enum CmsParser {
             result[k] = v
         }
         let ua = nonNullString(item["ua"]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !ua.isEmpty && !ua.contains("\r") && !ua.contains("\n") {
+        if !ua.isEmpty && LiveCatalogParser.isSingleHeaderLine(ua) {
             result["User-Agent"] = ua
         }
         var extObj: Any? = item["ext"]
@@ -2132,7 +2153,7 @@ public enum CmsParser {
                 result[k] = v
             }
             let extUa = firstNonEmpty(extMap["ua"], extMap["User-Agent"])
-            if !extUa.isEmpty && !extUa.contains("\r") && !extUa.contains("\n") {
+            if !extUa.isEmpty && LiveCatalogParser.isSingleHeaderLine(extUa) {
                 result["User-Agent"] = extUa
             }
         }
@@ -2161,7 +2182,7 @@ public enum CmsParser {
             guard !(v is NSNull) else { continue }
             let valStr = nonNullString(v).trimmingCharacters(in: .whitespacesAndNewlines)
             let lower = k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if let canonical = allowed[lower], !valStr.contains("\r"), !valStr.contains("\n") {
+            if let canonical = allowed[lower], LiveCatalogParser.isSingleHeaderLine(valStr) {
                 out[canonical] = valStr
             }
         }

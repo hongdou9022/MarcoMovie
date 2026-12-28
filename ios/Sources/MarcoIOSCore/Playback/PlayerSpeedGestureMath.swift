@@ -136,3 +136,63 @@ public enum PlayerSpeedGestureMath {
         )
     }
 }
+
+/// Drama-scoped transient playback speed state.
+///
+/// Speed adjustments inside the player apply across episodes, lines, aggregated sources, and
+/// mini <-> fullscreen handoffs for the *current* drama, while automatically resetting to `1.0x`
+/// whenever opening a different drama/movie or sibling season (never leaking globally across shows).
+public struct DramaPlaybackSpeedState: Equatable, Sendable {
+    public static let defaultRate: Float = 1.0
+
+    public private(set) var scopeKey: String
+    public private(set) var rate: Float
+
+    public init(scopeKey: String = "", rate: Float = defaultRate) {
+        self.scopeKey = scopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.rate = Float(PlayerSpeedGestureMath.clampAndQuantizeSpeed(Double(rate)))
+    }
+
+    public static func makeScopeKey(videoTitle: String?, videoId: String?, siteKey: String?) -> String {
+        let cleanTitle = (videoTitle ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if !cleanTitle.isEmpty {
+            return "title:\(cleanTitle)"
+        }
+        let cleanSite = (siteKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanId = (videoId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSite.isEmpty || !cleanId.isEmpty {
+            return "id:\(cleanSite)|\(cleanId)"
+        }
+        return ""
+    }
+
+    @discardableResult
+    public mutating func setRate(_ newRate: Float) -> Float {
+        let clamped = Float(PlayerSpeedGestureMath.clampAndQuantizeSpeed(Double(newRate)))
+        rate = clamped
+        return clamped
+    }
+
+    /// Switches the active drama scope. Keeps `rate` when staying within the same drama;
+    /// resets `rate` to `1.0x` whenever entering a different drama.
+    @discardableResult
+    public mutating func activateDrama(scopeKey nextScopeKey: String) -> Float {
+        let normalizedNext = nextScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !scopeKey.isEmpty && !normalizedNext.isEmpty && scopeKey == normalizedNext {
+            return rate
+        }
+        scopeKey = normalizedNext
+        rate = Self.defaultRate
+        return rate
+    }
+
+    public mutating func resetToDefault(scopeKey nextScopeKey: String? = nil) {
+        if let nextScopeKey {
+            scopeKey = nextScopeKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        rate = Self.defaultRate
+    }
+}
+

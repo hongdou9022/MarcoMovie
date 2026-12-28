@@ -59,8 +59,8 @@ public final class TvRound17Checks {
         return (ValueAnimator) f.get(view);
     }
 
-    private static HomeScreen.HeroCrossfadeDrawable getCrossfade(
-            HomeScreen.HeroCoverImageView view) throws Exception {
+    private static HomeScreen.HeroCrossfadeDrawable getCrossfade(HomeScreen.HeroCoverImageView view)
+            throws Exception {
         Field f = HomeScreen.HeroCoverImageView.class.getDeclaredField("crossfade");
         f.setAccessible(true);
         return (HomeScreen.HeroCrossfadeDrawable) f.get(view);
@@ -211,7 +211,8 @@ public final class TvRound17Checks {
                         && invalidates.count == before333 + 1,
                 "Non-terminal setProgress(0.9991924, false) updates visual alpha without prematurely finishing or clearing prevBmp");
 
-        // Another non-terminal tick at 350ms (same 255-byte alpha, delta < 0.002): no redundant redraw, still unfinished
+        // Another non-terminal tick at 350ms (same 255-byte alpha, delta < 0.002): no redundant
+        // redraw, still unfinished
         int before350 = invalidates.count;
         drawable.setProgress(0.9997009f, false);
         check(
@@ -265,7 +266,9 @@ public final class TvRound17Checks {
         invalidates.count = 0;
         view.setImageBitmap(bmp2);
         ValueAnimator anim = getActiveAnimator(view);
-        check(anim != null && anim.isRunning(), "Second Hero bitmap starts live crossfade animator");
+        check(
+                anim != null && anim.isRunning(),
+                "Second Hero bitmap starts live crossfade animator");
         check(
                 !drawable.isFinished() && drawable.prevBmp == bmp1 && drawable.currBmp == bmp2,
                 "Crossfade starts with prevBmp=bmp1, currBmp=bmp2, unfinished");
@@ -373,7 +376,8 @@ public final class TvRound17Checks {
                         && drawable.prevBmp == bmp1,
                 "Shifted phase: 333ms (+17ms after 316ms) does NOT bypass pacer even though visualAlpha>=0.999");
 
-        // At t=6350ms (+34ms after 316ms, elapsed=350ms), allowed by pacer as mid-animation draw (still NOT terminal!)
+        // At t=6350ms (+34ms after 316ms, elapsed=350ms), allowed by pacer as mid-animation draw
+        // (still NOT terminal!)
         driveAnimatorTick(anim, 6350L, 350L);
         check(
                 invalidates.count == before333 + 1
@@ -535,7 +539,8 @@ public final class TvRound17Checks {
                 ambientSrc.contains("return morphProgress < 1f || tvTerminalWaitTicks > 0;")
                         && ambientSrc.contains("stageNeedsFinalInvalidate")
                         && ambientSrc.contains("if (tvTerminalWaitTicks > 0)")
-                        && ambientSrc.contains("if (morphProgress < 1f || tvTerminalWaitTicks > 0 || cachedPrevBitmap != null)"),
+                        && ambientSrc.contains(
+                                "if (morphProgress < 1f || tvTerminalWaitTicks > 0 || cachedPrevBitmap != null)"),
                 "HomeAmbient wires pending-terminal continuation across shouldAnimate, pause/resume, trimMemory, and onDraw");
 
         check(

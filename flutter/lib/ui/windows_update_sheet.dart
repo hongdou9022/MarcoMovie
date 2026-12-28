@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/app_update.dart';
 import 'apple_theme.dart';
 import 'release_notes_view.dart';
+import 'windows/windows_fluent_tokens.dart';
 
 typedef WindowsUpdateCheckFn = Future<AppUpdate> Function(
   UpdateCancellation cancellation,
@@ -523,11 +524,12 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerRight,
-              child: AppleCapsuleButton(
+              child: WinFluentButton(
+                '取消下载',
                 key: const ValueKey('windows-update-cancel'),
-                label: '取消下载',
                 icon: CupertinoIcons.xmark,
                 primary: false,
+                compact: true,
                 onPressed: _cancelOperation,
               ),
             ),
@@ -536,11 +538,12 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerRight,
-              child: AppleCapsuleButton(
+              child: WinFluentButton(
+                '取消检查',
                 key: const ValueKey('windows-update-cancel'),
-                label: '取消检查',
                 icon: CupertinoIcons.xmark,
                 primary: false,
+                compact: true,
                 onPressed: _cancelOperation,
               ),
             ),
@@ -555,10 +558,10 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: palette.groupedSecondary,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: AppleColors.glassBorder,
-                  width: 0.5,
+                  color: WinFluentTokens.of(context).strokeSubtle,
+                  width: 1,
                 ),
               ),
               child: SingleChildScrollView(
@@ -575,9 +578,9 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
               children: [
                 if (canDownload) ...[
                   Expanded(
-                    child: AppleCapsuleButton(
+                    child: WinFluentButton(
+                      primaryLabel,
                       key: const ValueKey('windows-update-primary-action'),
-                      label: primaryLabel,
                       icon: CupertinoIcons.arrow_down_to_line,
                       primary: isNewer || _downloadFailed,
                       onPressed: _downloadAndApply,
@@ -586,9 +589,9 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
                   const SizedBox(width: 10),
                 ] else if (_checkFailed || isOlder || release == null) ...[
                   Expanded(
-                    child: AppleCapsuleButton(
+                    child: WinFluentButton(
+                      _checkFailed ? '重试检查' : '重新检查',
                       key: const ValueKey('windows-update-retry-check'),
-                      label: _checkFailed ? '重试检查' : '重新检查',
                       icon: CupertinoIcons.refresh,
                       primary: _checkFailed,
                       onPressed: _startCheck,
@@ -597,9 +600,9 @@ class _WindowsUpdateSheetState extends State<WindowsUpdateSheet> {
                   const SizedBox(width: 10),
                 ],
                 Expanded(
-                  child: AppleCapsuleButton(
+                  child: WinFluentButton(
+                    '打开官方下载站',
                     key: const ValueKey('windows-update-open-site'),
-                    label: '打开官方下载站',
                     icon: CupertinoIcons.globe,
                     primary: !canDownload && !_checkFailed,
                     onPressed: _openSite,

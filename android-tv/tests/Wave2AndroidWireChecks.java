@@ -1663,6 +1663,316 @@ public final class Wave2AndroidWireChecks {
         }
     }
 
+    private static float activeSlotX(DanmakuView view, String id) {
+        for (DanmuSegmentCache.ActiveSlot slot : view.layoutEngine.getSlots()) {
+            if (slot != null && slot.active && id.equals(slot.id)) {
+                return slot.x;
+            }
+        }
+        return Float.NaN;
+    }
+
+    private static void testDanmakuSeekBufferingRenderLoopRecovery(Path root) throws Exception {
+        Context ctx = new Context();
+        final int[] posMs = new int[] {10000};
+        final boolean[] playerPlaying = new boolean[] {true};
+        DanmakuView view =
+                new DanmakuView(
+                        ctx,
+                        new DanmakuView.Clock() {
+                            @Override
+                            public int position() {
+                                return posMs[0];
+                            }
+
+                            @Override
+                            public boolean playing() {
+                                return playerPlaying[0];
+                            }
+                        });
+        try {
+            view.layout(0, 0, 1920, 1080);
+            view.setTvMode(true);
+            view.enabled(true);
+
+            // Empty source must not trigger unnecessary animation kicks.
+            check(
+                    !view.needsAnimationKick(android.os.SystemClock.uptimeMillis()),
+                    "danmu.seekRecovery.emptySourceDoesNotSpin");
+
+            List<DanmuItem> items = new ArrayList<>();
+            items.add(new DanmuItem("d_early", 9500L, 1, 0xFFFFFF, "快进前弹幕"));
+            items.add(new DanmuItem("d_after_seek", 44500L, 1, 0xFFFFFF, "快进后弹幕应该继续滚动"));
+            items.add(new DanmuItem("d_short_rewind", 43600L, 1, 0xFFFFFF, "短回退弹幕不卡顿"));
+            items.add(new DanmuItem("d_paused_seek", 120000L, 1, 0xFFFFFF, "暂停快进恢复滚动"));
+            items.add(new DanmuItem("d_speed_seek", 180000L, 1, 0xFFFFFF, "倍速快进恢复滚动"));
+            view.setLegacyItems(items);
+
+            Canvas canvas = new Canvas();
+            // Scenario 1: Normal playback renders and schedules next vsync frame.
+            view.onDraw(canvas);
+            check(canvas.drawTextCount > 0, "danmu.seekRecovery.initialFrameDrawn");
+            check(view.isFrameScheduled(), "danmu.seekRecovery.initialLoopActive");
+            check(
+                    !view.needsAnimationKick(android.os.SystemClock.uptimeMillis()),
+                    "danmu.seekRecovery.healthyLoopNeedsNoKick");
+            check(!view.ensureAnimating(), "danmu.seekRecovery.healthyEnsureAnimatingNoop");
+
+            // Scenario 2: Fast-forward to 45s -> ExoPlayer STATE_BUFFERING (isPlaying()==false)
+            // while user play intent a.playing stays true.
+            posMs[0] = 45000;
+            playerPlaying[0] = false;
+            view.onSeekSettled(45000L);
+            int beforeBufDraw = canvas.drawTextCount;
+            view.onDraw(canvas);
+            check(canvas.drawTextCount > beforeBufDraw, "danmu.seekRecovery.seekTargetDrawn");
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.bufferingStopsVsyncLoop");
+            check(!view.ensureAnimating(), "danmu.seekRecovery.stillBufferingDoesNotKick");
+
+            // Scenario 3: Buffering completes (including sub-tick <250ms dip where
+            // playerPlaying == lastPlayerPlaying == true).
+            playerPlaying[0] = true;
+            long now = android.os.SystemClock.uptimeMillis();
+            check(view.needsAnimationKick(now), "danmu.seekRecovery.needsKickAfterBufferingEnd");
+            check(
+                    PlaybackControls.shouldRestartDanmuRenderLoop(true, true, true, true),
+                    "danmu.seekRecovery.policyCatchesSubTickBufferingDip");
+            check(
+                    PlaybackControls.shouldRestartDanmuRenderLoop(true, true, false, false),
+                    "danmu.seekRecovery.policyCatchesFalseToTrueTransition");
+            check(
+                    !PlaybackControls.shouldRestartDanmuRenderLoop(true, true, true, false),
+                    "danmu.seekRecovery.policySkipsHealthyLoop");
+            check(
+                    !PlaybackControls.shouldRestartDanmuRenderLoop(false, true, false, true),
+                    "danmu.seekRecovery.policySkipsDisabledDanmu");
+            check(view.ensureAnimating(), "danmu.seekRecovery.ensureAnimatingRestartsLoop");
+
+            posMs[0] = 45200;
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            check(view.isFrameScheduled(), "danmu.seekRecovery.loopResumedAfterKick");
+            float x1 = activeSlotX(view, "d_after_seek");
+            check(!Float.isNaN(x1), "danmu.seekRecovery.postSeekSlotActive");
+
+            posMs[0] = 45700;
+            android.os.SystemClock.advanceUptimeMs(500L);
+            view.onDraw(canvas);
+            float x2 = activeSlotX(view, "d_after_seek");
+            check(!Float.isNaN(x2) && x2 < x1, "danmu.seekRecovery.slotMovesAfterFastForward");
+
+            // Scenario 4: Short backward seek (<1200ms) resets SmoothClock cleanly and keeps
+            // moving without clinging to pre-seek anchor.
+            posMs[0] = 44700;
+            view.onSeekSettled(44700L);
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            float rx1 = activeSlotX(view, "d_short_rewind");
+            posMs[0] = 45100;
+            android.os.SystemClock.advanceUptimeMs(400L);
+            view.onDraw(canvas);
+            float rx2 = activeSlotX(view, "d_short_rewind");
+            check(
+                    !Float.isNaN(rx1) && !Float.isNaN(rx2) && rx2 < rx1,
+                    "danmu.seekRecovery.shortBackwardSeekResetsSmoothClock");
+
+            // Scenario 5: Paused fast-forward -> static frame drawn -> resume play restarts loop.
+            playerPlaying[0] = false;
+            posMs[0] = 120500;
+            view.onSeekInitiated();
+            view.onSeekSettled(120500L);
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.pausedSeekStaysStatic");
+            float px1 = activeSlotX(view, "d_paused_seek");
+            check(!Float.isNaN(px1), "danmu.seekRecovery.pausedSeekTargetVisible");
+            playerPlaying[0] = true;
+            check(view.ensureAnimating(), "danmu.seekRecovery.resumeAfterPausedSeekKicks");
+            posMs[0] = 121000;
+            android.os.SystemClock.advanceUptimeMs(500L);
+            view.onDraw(canvas);
+            float px2 = activeSlotX(view, "d_paused_seek");
+            check(
+                    view.isFrameScheduled() && !Float.isNaN(px2) && px2 < px1,
+                    "danmu.seekRecovery.resumeAfterPausedSeekScrolls");
+
+            // Scenario 6: 2.0x speed -> fast-forward + buffering -> release to 1.0x -> scrolls.
+            view.setPlaySpeed(2.0f);
+            posMs[0] = 180500;
+            playerPlaying[0] = false;
+            view.onSeekSettled(180500L);
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.speedSeekBufferingStopsLoop");
+            playerPlaying[0] = true;
+            view.setPlaySpeed(1.0f);
+            check(view.ensureAnimating(), "danmu.seekRecovery.speedSeekResumeKicks");
+            posMs[0] = 180600;
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            float sx1 = activeSlotX(view, "d_speed_seek");
+            posMs[0] = 181100;
+            android.os.SystemClock.advanceUptimeMs(500L);
+            view.onDraw(canvas);
+            float sx2 = activeSlotX(view, "d_speed_seek");
+            check(
+                    view.isFrameScheduled() && !Float.isNaN(sx1) && !Float.isNaN(sx2) && sx2 < sx1,
+                    "danmu.seekRecovery.speedSeekResumesScrolling");
+
+            // Scenario 7: Mid-playback network stall (no seek!) drops isPlaying() false -> true.
+            playerPlaying[0] = false;
+            android.os.SystemClock.advanceUptimeMs(16L);
+            view.onDraw(canvas);
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.midPlaybackRebufferStopsLoop");
+            playerPlaying[0] = true;
+            check(view.ensureAnimating(), "danmu.seekRecovery.midPlaybackRebufferResumes");
+            posMs[0] = 181500;
+            android.os.SystemClock.advanceUptimeMs(400L);
+            view.onDraw(canvas);
+            float sx3 = activeSlotX(view, "d_speed_seek");
+            check(
+                    view.isFrameScheduled() && !Float.isNaN(sx3) && sx3 < sx2,
+                    "danmu.seekRecovery.midPlaybackRebufferScrolls");
+
+            // Scenario 8: Dropped vsync callback (>350ms without onDraw while playing) self-heals.
+            check(view.isFrameScheduled(), "danmu.seekRecovery.scheduledBeforeDroppedVsync");
+            android.os.SystemClock.advanceUptimeMs(400L);
+            check(
+                    view.needsAnimationKick(android.os.SystemClock.uptimeMillis()),
+                    "danmu.seekRecovery.detectsDroppedVsyncStall");
+            check(view.ensureAnimating(), "danmu.seekRecovery.selfHealsDroppedVsync");
+
+            // Scenario 9: Disable/enable & detach during seek leaves clean state without spin.
+            view.enabled(false);
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.disabledClearsFrameScheduled");
+            check(!view.ensureAnimating(), "danmu.seekRecovery.disabledNeverKicks");
+            view.enabled(true);
+            view.dispatchDetachedFromWindow();
+            check(!view.isFrameScheduled(), "danmu.seekRecovery.detachClearsFrameScheduled");
+            check(view.ensureAnimating(), "danmu.seekRecovery.reattachPlayingCanKick");
+
+            // Scenario 10: Real DanmuSegmentCache + 10x rapid seek-storm + buffering recovery.
+            DanmuProvider fakeSegProvider =
+                    new DanmuProvider() {
+                        @Override
+                        public List<Candidate> matchOrSearch(
+                                MatchQuery query, CancellationToken token) {
+                            return Collections.emptyList();
+                        }
+
+                        @Override
+                        public List<Candidate> listEpisodes(
+                                String sourceOrigin, String animeId, CancellationToken token) {
+                            return Collections.emptyList();
+                        }
+
+                        @Override
+                        public EpisodeSession openSession(
+                                String boundEpisodeId, CancellationToken token) {
+                            List<SegmentDescriptor> segs = new ArrayList<>();
+                            for (int w = 0; w <= 12; w++) {
+                                segs.add(
+                                        new SegmentDescriptor(
+                                                w * 30000L,
+                                                (w + 1) * 30000L,
+                                                "https://danmu.example/seg/" + w));
+                            }
+                            return new EpisodeSession(
+                                    boundEpisodeId, true, segs, Collections.<DanmuItem>emptyList());
+                        }
+
+                        @Override
+                        public List<DanmuItem> fetchWindow(
+                                EpisodeSession session, int windowIndex, CancellationToken token) {
+                            long base = (long) windowIndex * 30000L;
+                            return Collections.singletonList(
+                                    new DanmuItem(
+                                            "seg_w" + windowIndex,
+                                            base + 1000L,
+                                            1,
+                                            0xFFFFFF,
+                                            "分片窗口" + windowIndex + "弹幕"));
+                        }
+                    };
+            try (DanmuSegmentCache segCache = new DanmuSegmentCache(fakeSegProvider, 20L)) {
+                view.attachSegmentCache(segCache);
+                segCache.bindSession("ep-adv-storm");
+                check(segCache.awaitIdle(2000L), "danmu.seekRecovery.segSessionOpened");
+
+                // Initial draw at window 0 while playing.
+                posMs[0] = 2000;
+                playerPlaying[0] = true;
+                android.os.SystemClock.advanceUptimeMs(16L);
+                view.onDraw(canvas);
+                check(segCache.awaitIdle(2000L), "danmu.seekRecovery.segWindow0Fetched");
+                android.os.SystemClock.advanceUptimeMs(16L);
+                view.onDraw(canvas);
+                check(!Float.isNaN(activeSlotX(view, "seg_w0")), "danmu.seekRecovery.segW0Active");
+
+                // Adversarial 10x rapid fast-forward storm across windows 1..10 while ExoPlayer
+                // enters STATE_BUFFERING (isPlaying()==false).
+                playerPlaying[0] = false;
+                view.onSeekInitiated();
+                for (int w = 1; w <= 10; w++) {
+                    int target = w * 30000 + 2000;
+                    posMs[0] = target;
+                    view.onSeekSettled(target);
+                    android.os.SystemClock.advanceUptimeMs(5L);
+                    view.onDraw(canvas);
+                }
+                check(!view.isFrameScheduled(), "danmu.seekRecovery.segStormBufferingStopsLoop");
+                check(segCache.awaitIdle(2000L), "danmu.seekRecovery.segStormSettledWindow10");
+
+                // Buffering finishes -> player resumes playing at window 10.
+                playerPlaying[0] = true;
+                check(view.ensureAnimating(), "danmu.seekRecovery.segStormResumeKicks");
+                posMs[0] = 10 * 30000 + 2200;
+                android.os.SystemClock.advanceUptimeMs(16L);
+                view.onDraw(canvas);
+                float segX1 = activeSlotX(view, "seg_w10");
+                check(
+                        view.isFrameScheduled() && !Float.isNaN(segX1),
+                        "danmu.seekRecovery.segW10VisibleAfterStorm");
+                posMs[0] = 10 * 30000 + 2800;
+                android.os.SystemClock.advanceUptimeMs(600L);
+                view.onDraw(canvas);
+                float segX2 = activeSlotX(view, "seg_w10");
+                check(
+                        view.isFrameScheduled() && !Float.isNaN(segX2) && segX2 < segX1,
+                        "danmu.seekRecovery.segW10ScrollsAfterStorm");
+                view.detachSegmentCache();
+            }
+
+            // Source wiring invariants across MoviePlayer, PlaybackControls & PlaybackController.
+            Path src = root.resolve("android-tv/src/main/java/com/pilipala/marcomovie");
+            String playerSrc = readUtf8(src.resolve("MoviePlayer.java"));
+            String controlsSrc = readUtf8(src.resolve("PlaybackControls.java"));
+            String controllerSrc = readUtf8(src.resolve("PlaybackController.java"));
+            check(
+                    playerSrc.contains("public void onIsPlayingChanged(boolean isPlaying)")
+                            && playerSrc.contains("notifyIsPlayingChanged(isPlaying)"),
+                    "danmu.seekRecovery.moviePlayerHooksOnIsPlayingChanged");
+            check(
+                    controlsSrc.contains("a.player != null && a.prepared && a.player.isPlaying()"),
+                    "danmu.seekRecovery.syncUsesActualPlayerIsPlaying");
+            check(
+                    controlsSrc.contains("shouldRestartDanmuRenderLoop(")
+                            && controlsSrc.contains("onDanmuBufferingChanged(")
+                            && controlsSrc.contains("onDanmuPlayerIsPlayingChanged(")
+                            && controlsSrc.contains("onDanmuPlaybackSeekCompleted("),
+                    "danmu.seekRecovery.controlsWiresBufferingIsPlayingAndSeekCompletion");
+            check(
+                    controlsSrc.contains("lastDanmuTvSeeking = false;"),
+                    "danmu.seekRecovery.recordUserSeekClearsTvSeekingFlag");
+            check(
+                    controllerSrc.contains("onDanmuBufferingChanged(")
+                            && controllerSrc.contains("onDanmuPlayerIsPlayingChanged("),
+                    "danmu.seekRecovery.controllerForwardsBufferingAndIsPlayingToDanmu");
+        } finally {
+            view.close();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path root = args.length > 0 ? Paths.get(args[0]) : Paths.get(".");
         testPlaybackControlsZOrder();
@@ -1671,6 +1981,7 @@ public final class Wave2AndroidWireChecks {
         testM02NestedHardwareLayerGuard();
         testL03GlassFreezePreservesCachedMaterialWithoutSolidSnap();
         testM01DanmakuViewLegacyZeroRepeatFilterPerFrame();
+        testDanmakuSeekBufferingRenderLoopRecovery(root);
         testFocusMotionReducedGuard();
         testTvV17EpisodeFileCaptionDecoding();
         testOnboardingFirstPlayAndDanmuPolicies();

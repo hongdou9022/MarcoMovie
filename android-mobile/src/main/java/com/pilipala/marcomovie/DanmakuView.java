@@ -104,7 +104,8 @@ class DanmakuView extends View implements AutoCloseable {
         int s = DanmuSettingsPanel.clampFontStyle(fontStyle);
         int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
         try {
-            // Keep base typeface upright for FONT_STYLE_ITALIC and rely on Paint.setTextSkewX(-0.22f)
+            // Keep base typeface upright for FONT_STYLE_ITALIC and rely on
+            // Paint.setTextSkewX(-0.22f)
             // so both CJK and Latin tilt uniformly without double-skewing Latin glyphs.
             int baseStyle = w >= 65 ? Typeface.BOLD : Typeface.NORMAL;
             Typeface base = Typeface.create(resolveFontFamilyName(s, w), baseStyle);
@@ -200,7 +201,8 @@ class DanmakuView extends View implements AutoCloseable {
      * PiP, and proportionally shrinks danmaku text, outline stroke, and safe insets inside compact
      * floating PiP windows so comments remain crisp without crowding the mini video.
      */
-    static float computePipFontScale(boolean inPip, int viewWidthPx, int viewHeightPx, float density) {
+    static float computePipFontScale(
+            boolean inPip, int viewWidthPx, int viewHeightPx, float density) {
         if (!inPip) return 1.0f;
         float d = density > 0f ? density : 1f;
         if (viewWidthPx <= 0 || viewHeightPx <= 0) return 0.52f;
@@ -837,8 +839,7 @@ class DanmakuView extends View implements AutoCloseable {
             pxSize = textSize * Math.max(1f, density);
         }
         float pipScale = computePipFontScale(pipMode, viewW, viewH, density);
-        float effectivePxSize =
-                pipMode ? Math.max(8f * density, pxSize * pipScale) : pxSize;
+        float effectivePxSize = pipMode ? Math.max(8f * density, pxSize * pipScale) : pxSize;
         paint.setTextSize(effectivePxSize);
         strokePaint.setTextSize(effectivePxSize);
         strokePaint.setStrokeWidth(
@@ -855,9 +856,7 @@ class DanmakuView extends View implements AutoCloseable {
         int itemCap = tvMode ? tvPacingMonitor.getEffectiveMaxItems() : (pipMode ? 36 : 120);
         long scrollDurationMs = LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier);
         float bottomSafeInsetPx =
-                Math.max(MIN_BOTTOM_SAFE_INSET_DP, subtitleBottomClearanceDp)
-                        * density
-                        * pipScale;
+                Math.max(MIN_BOTTOM_SAFE_INSET_DP, subtitleBottomClearanceDp) * density * pipScale;
 
         layoutEngine.step(
                 effectiveMs,
@@ -945,6 +944,20 @@ class DanmakuView extends View implements AutoCloseable {
         lastDrawNanos = 0L;
         smoothClock.reset();
         super.onDetachedFromWindow();
+    }
+
+    void clearForNextEpisode() {
+        if (closed) return;
+        request++;
+        lastDrawNanos = 0L;
+        smoothClock.reset();
+        detachSegmentCache();
+        comments = Collections.emptyList();
+        legacyItems = Collections.emptyList();
+        filteredLegacyItems = Collections.emptyList();
+        frameItems.clear();
+        layoutEngine.reset();
+        invalidate();
     }
 
     @Override

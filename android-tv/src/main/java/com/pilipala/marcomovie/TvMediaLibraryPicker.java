@@ -57,6 +57,11 @@ final class TvMediaLibraryPicker {
         if (a.privateMode) return;
         List<String> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
+        for (final FnosAccounts.Account fnosAcct : FnosAccounts.list(a)) {
+            final Cms.Site fnosSite = fnosAcct.toSite();
+            labels.add("飞牛影视 · " + fnosAcct.displayName());
+            actions.add(() -> TvNasWorkspace.enterNasMode(a, fnosSite));
+        }
         Set<String> localKeys = a.getSharedPreferences("emby.accounts", 0).getAll().keySet();
         List<Cms.Site> current = a.config == null ? Collections.emptyList() : a.config.sites;
         List<Cms.Site> embyList = embySites(current, localKeys);
@@ -78,7 +83,8 @@ final class TvMediaLibraryPicker {
                                         saved -> {
                                             Cms.Site target = saved != null ? saved : site;
                                             String title =
-                                                    target.name == null || target.name.trim().isEmpty()
+                                                    target.name == null
+                                                                    || target.name.trim().isEmpty()
                                                             ? name
                                                             : target.name;
                                             browse(a, target, "", title);
@@ -112,8 +118,23 @@ final class TvMediaLibraryPicker {
                         a.open(
                                 new MainActivity.Screen(() -> new TvLocalDriveScreen(a).show()),
                                 true));
+        labels.add("📱 微信扫码管理 Emby 与 AList（推荐 · 关码不断联）");
+        actions.add(() -> TvRemoteConfigDialog.show(a, "sync", a::refresh));
+        labels.add("连接飞牛影视 (fnOS)");
+        actions.add(
+                () ->
+                        TvFnosConnectDialog.show(
+                                a,
+                                null,
+                                saved -> {
+                                    if (saved != null) {
+                                        TvNasWorkspace.enterNasMode(a, saved.toSite());
+                                    }
+                                }));
         labels.add("连接 Emby（扫码 / 手动配置）");
         actions.add(() -> EmbyEngine.connect(a));
+        labels.add("资源库切换（NAS / Marco · 首页双击菜单键）");
+        actions.add(() -> TvNasWorkspace.showLibraryModeChooser(a));
         if (!connectedEmbySites.isEmpty()) {
             labels.add("重新连接已有 Emby");
             actions.add(() -> chooseEmbyToReconnect(a, connectedEmbySites));

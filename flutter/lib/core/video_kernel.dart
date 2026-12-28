@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+import 'windows_gpu_profile.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -11,6 +12,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import 'mdk_platform_player.dart';
 import 'ohos_runtime.dart';
+import 'windows_video_output.dart';
 
 export 'mdk_platform_player.dart';
 
@@ -759,7 +761,7 @@ class VideoKernel {
       );
     }
     if (mdkPlatform != null) {
-      return ValueListenableBuilder<int?>(
+      final surface = ValueListenableBuilder<int?>(
         valueListenable: mdkPlatform!.textureIdListenable,
         builder: (context, tid, _) {
           if (tid == null || tid < 0) {
@@ -783,7 +785,8 @@ class VideoKernel {
                   height: h,
                   child: Texture(
                     textureId: tid,
-                    filterQuality: FilterQuality.medium,
+                    filterQuality: defaultTargetPlatform == TargetPlatform.windows
+                        ? FilterQuality.low : FilterQuality.medium,
                   ),
                 ),
               ),
@@ -791,8 +794,16 @@ class VideoKernel {
           );
         },
       );
+      if (defaultTargetPlatform != TargetPlatform.windows || OhosRuntime.isOhos) {
+        return surface;
+      }
+      return ValueListenableBuilder(valueListenable: WindowsGpuProfile.current, builder:(context,gpu,_)=> LayoutBuilder(builder: (context, bounds) {
+        mdkPlatform!.setWindowsViewport(
+            bounds.biggest * MediaQuery.devicePixelRatioOf(context), fit,maxLongEdge:gpu?.maxLongEdge);
+        return surface;
+      }));
     }
-    return Video(
+    final video = Video(
       controller: mediaKitController!,
       fit: fit,
       controls: NoVideoControls,
@@ -800,6 +811,15 @@ class VideoKernel {
           ? const SubtitleViewConfiguration(visible: false)
           : const SubtitleViewConfiguration(),
     );
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return video;
+    return ValueListenableBuilder(valueListenable:WindowsGpuProfile.current,builder:(context,gpu,_)=> LayoutBuilder(builder: (context, bounds) {
+      return WindowsVideoOutput(
+        controller: mediaKitController!,
+        target: windowsTextureSize(videoWidth, videoHeight, bounds.biggest,
+            MediaQuery.devicePixelRatioOf(context), fit,maxLongEdge:gpu?.maxLongEdge),
+        child: video,
+      );
+    }));
   }
 
   /// Renders media_kit subtitles as an independent layer strictly ABOVE

@@ -135,11 +135,12 @@ final class TvV17MineScreen {
         viewport.setFocusable(false);
         viewport.setFillViewport(true);
         viewport.setHorizontalScrollBarEnabled(false);
+        viewport.setOverScrollMode(View.OVER_SCROLL_NEVER);
         viewport.setHorizontalFadingEdgeEnabled(true);
         viewport.setFadingEdgeLength(a.dp(28));
-        viewport.setClipChildren(false);
-        viewport.setClipToPadding(false);
-        viewport.setPadding(a.dp(10), a.dp(6), a.dp(18), a.dp(8));
+        viewport.setClipChildren(true);
+        viewport.setClipToPadding(true);
+        viewport.setPadding(0, 0, 0, 0);
 
         final TextView scrollHint = a.text("左右滑动查看更多 ›", 11f, 0x88ebebf5);
         scrollHint.setTag("mine-actions-scroll-hint");
@@ -151,6 +152,7 @@ final class TvV17MineScreen {
         row.setTag("mine-actions");
         row.setClipChildren(false);
         row.setClipToPadding(false);
+        row.setPadding(a.dp(48), a.dp(8), a.dp(48), a.dp(10));
 
         boolean castOn = a.prefs.getBoolean(Prefs.CAST_ENABLED, true);
         boolean gwOn = !a.privateMode && a.prefs.getBoolean(Prefs.SPIDER_GATEWAY_ENABLED, false);
@@ -239,6 +241,7 @@ final class TvV17MineScreen {
             row.addView(tile, lp);
         }
         for (int i = 0; i < tiles.length; i++) {
+            final int tileIdx = i;
             final View tile = tiles[i];
             tile.setNextFocusLeftId(tiles[Math.max(0, i - 1)].getId());
             tile.setNextFocusRightId(tiles[Math.min(tiles.length - 1, i + 1)].getId());
@@ -252,12 +255,14 @@ final class TvV17MineScreen {
                                         if (!tile.hasFocus() || !viewport.isAttachedToWindow()) {
                                             return;
                                         }
+                                        int leftEdge =
+                                                tileIdx == 0 ? 0 : (tile.getLeft() - a.dp(18));
+                                        int rightEdge =
+                                                tileIdx == tiles.length - 1
+                                                        ? row.getWidth()
+                                                        : (tile.getRight() + a.dp(22));
                                         Rect rect =
-                                                new Rect(
-                                                        tile.getLeft() - a.dp(18),
-                                                        0,
-                                                        tile.getRight() + a.dp(22),
-                                                        row.getHeight());
+                                                new Rect(leftEdge, 0, rightEdge, row.getHeight());
                                         viewport.requestChildRectangleOnScreen(row, rect, true);
                                     });
                         }
@@ -267,7 +272,7 @@ final class TvV17MineScreen {
         viewport.addView(row, new HorizontalScrollView.LayoutParams(-2, -2));
         viewport.addOnLayoutChangeListener(
                 (v, l, t, r, b, ol, ot, or, ob) -> {
-                    int available = r - l - viewport.getPaddingLeft() - viewport.getPaddingRight();
+                    int available = r - l - row.getPaddingLeft() - row.getPaddingRight();
                     int width = TvMineActionMetrics.width(available, minimum, gap, tiles.length);
                     for (View tile : tiles) {
                         LinearLayout.LayoutParams size =
@@ -283,7 +288,10 @@ final class TvV17MineScreen {
                         scrollHint.setVisibility(nextHintVis);
                     }
                 });
-        a.body.addView(viewport, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(-1, -2);
+        vpLp.leftMargin = -a.dp(48);
+        vpLp.rightMargin = -a.dp(48);
+        a.body.addView(viewport, vpLp);
         a.body.addView(scrollHint, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -369,18 +377,21 @@ final class TvV17MineScreen {
         HorizontalScrollView scroll = new HorizontalScrollView(a);
         scroll.setFocusable(false);
         scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setHorizontalFadingEdgeEnabled(true);
         scroll.setFadingEdgeLength(a.dp(28));
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
-        scroll.setPadding(a.dp(10), a.dp(6), a.dp(24), a.dp(10));
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
+        scroll.setPadding(0, 0, 0, 0);
 
         LinearLayout shelf = a.row();
         shelf.setClipChildren(false);
         shelf.setClipToPadding(false);
+        shelf.setPadding(a.dp(48), a.dp(8), a.dp(48), a.dp(12));
         int count = Math.min(MAX_HISTORY_SHELF, history.size());
         View[] cards = new View[count];
         for (int i = 0; i < count; i++) {
+            final int cardIdx = i;
             final WatchHistory.Entry entry = history.get(i);
             final LinearLayout card = buildContinueCard(entry);
             card.setId(View.generateViewId());
@@ -395,12 +406,14 @@ final class TvV17MineScreen {
                                         if (!card.hasFocus() || !scroll.isAttachedToWindow()) {
                                             return;
                                         }
+                                        int leftEdge =
+                                                cardIdx == 0 ? 0 : (card.getLeft() - a.dp(20));
+                                        int rightEdge =
+                                                cardIdx == count - 1
+                                                        ? shelf.getWidth()
+                                                        : (card.getRight() + a.dp(24));
                                         Rect rect =
-                                                new Rect(
-                                                        card.getLeft() - a.dp(20),
-                                                        0,
-                                                        card.getRight() + a.dp(24),
-                                                        shelf.getHeight());
+                                                new Rect(leftEdge, 0, rightEdge, shelf.getHeight());
                                         scroll.requestChildRectangleOnScreen(shelf, rect, false);
                                     });
                         }
@@ -414,7 +427,10 @@ final class TvV17MineScreen {
             if (i + 1 < count) cards[i].setNextFocusRightId(cards[i + 1].getId());
         }
         scroll.addView(shelf, new HorizontalScrollView.LayoutParams(-2, -2));
-        a.body.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams continueScrollLp = new LinearLayout.LayoutParams(-1, -2);
+        continueScrollLp.leftMargin = -a.dp(48);
+        continueScrollLp.rightMargin = -a.dp(48);
+        a.body.addView(scroll, continueScrollLp);
     }
 
     private LinearLayout buildContinueCard(final WatchHistory.Entry entry) {
@@ -535,19 +551,22 @@ final class TvV17MineScreen {
         HorizontalScrollView scroll = new HorizontalScrollView(a);
         scroll.setFocusable(false);
         scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setHorizontalFadingEdgeEnabled(true);
         scroll.setFadingEdgeLength(a.dp(28));
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
-        scroll.setPadding(a.dp(10), a.dp(6), a.dp(24), a.dp(10));
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
+        scroll.setPadding(0, 0, 0, 0);
 
         LinearLayout shelf = a.row();
         shelf.setClipChildren(false);
         shelf.setClipToPadding(false);
+        shelf.setPadding(a.dp(48), a.dp(8), a.dp(48), a.dp(12));
         FavoritesScreen handler = new FavoritesScreen(a);
         int count = Math.min(MAX_FAVORITES_SHELF, favorites.size());
         View[] cards = new View[count];
         for (int i = 0; i < count; i++) {
+            final int cardIdx = i;
             final Favorites.Entry entry = favorites.get(i);
             final LinearLayout card = buildFavoriteCard(entry, handler);
             card.setId(View.generateViewId());
@@ -562,12 +581,14 @@ final class TvV17MineScreen {
                                         if (!card.hasFocus() || !scroll.isAttachedToWindow()) {
                                             return;
                                         }
+                                        int leftEdge =
+                                                cardIdx == 0 ? 0 : (card.getLeft() - a.dp(20));
+                                        int rightEdge =
+                                                cardIdx == count - 1
+                                                        ? shelf.getWidth()
+                                                        : (card.getRight() + a.dp(24));
                                         Rect rect =
-                                                new Rect(
-                                                        card.getLeft() - a.dp(20),
-                                                        0,
-                                                        card.getRight() + a.dp(24),
-                                                        shelf.getHeight());
+                                                new Rect(leftEdge, 0, rightEdge, shelf.getHeight());
                                         scroll.requestChildRectangleOnScreen(shelf, rect, false);
                                     });
                         }
@@ -581,7 +602,10 @@ final class TvV17MineScreen {
             if (i + 1 < count) cards[i].setNextFocusRightId(cards[i + 1].getId());
         }
         scroll.addView(shelf, new HorizontalScrollView.LayoutParams(-2, -2));
-        a.body.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams favScrollLp = new LinearLayout.LayoutParams(-1, -2);
+        favScrollLp.leftMargin = -a.dp(48);
+        favScrollLp.rightMargin = -a.dp(48);
+        a.body.addView(scroll, favScrollLp);
     }
 
     private LinearLayout buildFavoriteCard(

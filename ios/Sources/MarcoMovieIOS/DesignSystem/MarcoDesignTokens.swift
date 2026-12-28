@@ -162,11 +162,11 @@ public extension UIView {
         clipsToBounds = true
     }
 
-    /// Subtle single-pixel hairline border aligned to display scale.
+    /// Subtle single-pixel hairline border aligned to display scale and resolved for current interface style.
     func applyHairlineBorder(color: UIColor = MarcoColors.hairlineBorder, width: CGFloat? = nil) {
         let scale = window?.screen.scale ?? UIScreen.main.scale
         layer.borderWidth = width ?? (1.0 / max(scale, 1.0))
-        layer.borderColor = color.cgColor
+        layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
     }
 }
 
@@ -284,6 +284,19 @@ public enum MarcoSymbols {
         "lock.badge.plus": "lock.shield.fill",
         "opticid": "eye.fill",
         "checklist": "list.bullet",
+        "puzzlepiece.extension.fill": "cube.fill",
+        "puzzlepiece.extension": "cube",
+        "network.badge.shield.half.filled": "network",
+        "waveform.badge.magnifyingglass": "waveform",
+        "sun.max.trianglebadge.exclamationmark.fill": "sun.max.fill",
+        "shield.lefthalf.filled.badge.checkmark": "checkmark.shield.fill",
+        "scissors.badge.ellipsis": "scissors",
+        "character.book.closed.fill.zh": "textformat",
+        "curlybraces.square.fill": "chevron.left.forwardslash.chevron.right",
+        "bolt.horizontal.circle.fill": "bolt.circle.fill",
+        "captions.bubble.fill": "text.bubble.fill",
+        "tv.and.mediabox": "tv.fill",
+        "arrow.triangle.branch": "arrow.branch",
     ]
 
     /// Creates an SF Symbol image with iOS 15+ hierarchical/palette rendering, iOS 14 fallback,
@@ -640,7 +653,13 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
 
     public override var intrinsicContentSize: CGSize {
         let base = super.intrinsicContentSize
-        return CGSize(width: max(base.width, 96), height: max(base.height, 46))
+        let textW: CGFloat = currentTitleText.isEmpty
+            ? 0
+            : ceil((currentTitleText as NSString).size(withAttributes: [.font: MarcoTypography.bodySemibold]).width)
+        let iconW: CGFloat = currentSymbolName == nil ? 0 : (currentTitleText.isEmpty ? 18 : 24)
+        let insetsW: CGFloat = currentTitleText.isEmpty ? 22 : 34
+        let requiredW = max(96, textW + iconW + insetsW + 6)
+        return CGSize(width: max(base.width, requiredW), height: max(base.height, 46))
     }
 
     public override func didMoveToSuperview() {
@@ -756,7 +775,7 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
             if #available(iOS 26.0, *), appearanceStyle == .prominentGlass {
                 var cfg = UIButton.Configuration.prominentGlass()
                 cfg.attributedTitle = attrTitle
-                cfg.titleLineBreakMode = .byClipping
+                cfg.titleLineBreakMode = .byTruncatingTail
                 cfg.image = symbol
                 cfg.imagePadding = 6
                 cfg.baseForegroundColor = colors.foreground
@@ -767,13 +786,14 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
                 self.cornerConfiguration = pillCornerMode
                     ? .capsule()
                     : .corners(radius: .containerConcentric(minimum: MarcoRadii.poster))
+                invalidateIntrinsicContentSize()
                 return
             }
             #endif
 
             var cfg = UIButton.Configuration.filled()
             cfg.attributedTitle = attrTitle
-            cfg.titleLineBreakMode = .byClipping
+            cfg.titleLineBreakMode = .byTruncatingTail
             cfg.image = symbol
             cfg.imagePadding = 6
             cfg.baseBackgroundColor = colors.fill
@@ -782,6 +802,7 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
             self.configuration = cfg
             updateHeroElevationShadow()
+            invalidateIntrinsicContentSize()
         } else {
             backgroundColor = colors.fill
             tintColor = colors.foreground
@@ -789,7 +810,7 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
             setTitle(currentTitleText, for: .normal)
             titleLabel?.font = MarcoTypography.bodySemibold
             titleLabel?.numberOfLines = 1
-            titleLabel?.lineBreakMode = .byClipping
+            titleLabel?.lineBreakMode = .byTruncatingTail
             setImage(symbol, for: .normal)
             contentEdgeInsets = UIEdgeInsets(top: 11, left: 16, bottom: 11, right: 16)
             if symbol != nil {
@@ -801,6 +822,7 @@ public final class MarcoPrimaryButton: UIButton, UIPointerInteractionDelegate {
             }
             clipsToBounds = (appearanceStyle != .heroWhite || isInsideGlassContainer)
             updateHeroElevationShadow()
+            invalidateIntrinsicContentSize()
         }
     }
 
@@ -907,8 +929,14 @@ public final class MarcoSecondaryGlassButton: UIButton, UIPointerInteractionDele
 
     public override var intrinsicContentSize: CGSize {
         let base = super.intrinsicContentSize
-        let minWidth: CGFloat = currentTitleText.isEmpty ? 46 : 88
-        return CGSize(width: max(base.width, minWidth), height: max(base.height, 46))
+        if currentTitleText.isEmpty {
+            return CGSize(width: max(base.width, 46), height: max(base.height, 46))
+        }
+        let textW = ceil((currentTitleText as NSString).size(withAttributes: [.font: MarcoTypography.bodySemibold]).width)
+        let iconW: CGFloat = currentSymbolName == nil ? 0 : 24
+        let insetsW: CGFloat = 30
+        let requiredW = max(92, textW + iconW + insetsW + 6)
+        return CGSize(width: max(base.width, requiredW), height: max(base.height, 46))
     }
 
     public override func layoutSubviews() {
@@ -979,7 +1007,7 @@ public final class MarcoSecondaryGlassButton: UIButton, UIPointerInteractionDele
             if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled {
                 var cfg = UIButton.Configuration.glass()
                 cfg.attributedTitle = attrTitle
-                cfg.titleLineBreakMode = .byClipping
+                cfg.titleLineBreakMode = .byTruncatingTail
                 cfg.image = symbol
                 cfg.imagePadding = isIconOnly ? 0 : 6
                 cfg.baseForegroundColor = foreground
@@ -988,18 +1016,20 @@ public final class MarcoSecondaryGlassButton: UIButton, UIPointerInteractionDele
                 cfg.contentInsets = isIconOnly
                     ? NSDirectionalEdgeInsets(top: 11, leading: 11, bottom: 11, trailing: 11)
                     : NSDirectionalEdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)
+                self.backgroundColor = MarcoGlassSurfaceView.nativeGlassContentVeilColor
                 self.configuration = cfg
                 self.cornerConfiguration = pillCornerMode
                     ? .capsule()
                     : .corners(radius: .containerConcentric(minimum: MarcoRadii.poster))
                 layer.borderWidth = 0
+                invalidateIntrinsicContentSize()
                 return
             }
             #endif
 
             var cfg = UIButton.Configuration.plain()
             cfg.attributedTitle = attrTitle
-            cfg.titleLineBreakMode = .byClipping
+            cfg.titleLineBreakMode = .byTruncatingTail
             cfg.image = symbol
             cfg.imagePadding = isIconOnly ? 0 : 6
             cfg.baseForegroundColor = foreground
@@ -1008,13 +1038,14 @@ public final class MarcoSecondaryGlassButton: UIButton, UIPointerInteractionDele
                 : NSDirectionalEdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14)
             self.configuration = cfg
             applyHairlineBorder(color: MarcoGlassSurfaceView.fallbackHairlineBorderColor)
+            invalidateIntrinsicContentSize()
         } else {
             tintColor = foreground
             setTitleColor(foreground, for: .normal)
             setTitle(isIconOnly ? nil : currentTitleText, for: .normal)
             titleLabel?.font = MarcoTypography.bodySemibold
             titleLabel?.numberOfLines = 1
-            titleLabel?.lineBreakMode = .byClipping
+            titleLabel?.lineBreakMode = .byTruncatingTail
             setImage(symbol, for: .normal)
             contentEdgeInsets = isIconOnly
                 ? UIEdgeInsets(top: 11, left: 11, bottom: 11, right: 11)
@@ -1027,6 +1058,7 @@ public final class MarcoSecondaryGlassButton: UIButton, UIPointerInteractionDele
                 titleEdgeInsets = .zero
             }
             applyHairlineBorder(color: MarcoGlassSurfaceView.fallbackHairlineBorderColor)
+            invalidateIntrinsicContentSize()
         }
     }
 

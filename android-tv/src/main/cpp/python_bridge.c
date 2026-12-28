@@ -2,10 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <Python.h>
 
 static pthread_mutex_t g_init_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_initialized = 0;
+static atomic_int g_initialized = 0;
 static PyObject *g_runner_mod = NULL;
 
 static char *jbytes_to_cstr(JNIEnv *env, jbyteArray arr, jsize *out_len) {
@@ -112,7 +113,7 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeInit(
         jbyteArray cacertPath) {
     (void)cls;
     pthread_mutex_lock(&g_init_lock);
-    if (g_initialized) {
+    if (atomic_load_explicit(&g_initialized, memory_order_acquire)) {
         pthread_mutex_unlock(&g_init_lock);
         return cstr_to_jbytes(env, "{\"ok\":true}", 11);
     }
@@ -123,12 +124,22 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeInit(
     char *c_site = jbytes_to_cstr(env, siteDir, NULL);
     char *c_runner = jbytes_to_cstr(env, runnerDir, NULL);
     char *c_cacert = jbytes_to_cstr(env, cacertPath, NULL);
+    if (!c_home || !c_stdlib || !c_dynload || !c_site || !c_runner || !c_cacert) {
+        free(c_home);
+        free(c_stdlib);
+        free(c_dynload);
+        free(c_site);
+        free(c_runner);
+        free(c_cacert);
+        pthread_mutex_unlock(&g_init_lock);
+        return error_json_jbytes(env, "Out of memory during Python init", "");
+    }
 
-    if (c_cacert && c_cacert[0]) {
+    if (c_cacert[0]) {
         setenv("SSL_CERT_FILE", c_cacert, 1);
         setenv("REQUESTS_CA_BUNDLE", c_cacert, 1);
     }
-    if (c_home && c_home[0]) {
+    if (c_home[0]) {
         setenv("HOME", c_home, 1);
         setenv("TMPDIR", c_home, 1);
     }
@@ -155,11 +166,12 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeInit(
         g_runner_mod = PyImport_ImportModule("android_runner");
         if (!g_runner_mod) {
             out = fetch_py_exception_jbytes(env, "Failed to import android_runner");
+            PyGILState_Release(gstate);
         } else {
-            g_initialized = 1;
+            PyGILState_Release(gstate);
+            atomic_store_explicit(&g_initialized, 1, memory_order_release);
             out = cstr_to_jbytes(env, "{\"ok\":true}", 11);
         }
-        PyGILState_Release(gstate);
     } else if (path_err != 0) {
         PyConfig_Clear(&config);
         out = error_json_jbytes(env, "PyConfig path setup failed", "");
@@ -174,8 +186,10 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeInit(
                 out = fetch_py_exception_jbytes(env, "Failed to import android_runner");
                 PyEval_SaveThread();
             } else {
-                g_initialized = 1;
+                /* Release GIL strictly BEFORE publishing g_initialized=1 so concurrent threads
+                 * calling PyGILState_Ensure() never race an active un-saved main thread state. */
                 PyEval_SaveThread();
+                atomic_store_explicit(&g_initialized, 1, memory_order_release);
                 out = cstr_to_jbytes(env, "{\"ok\":true}", 11);
             }
         }
@@ -202,7 +216,7 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeCall(
         jbyteArray methodName,
         jbyteArray argsJson) {
     (void)cls;
-    if (!g_initialized || !g_runner_mod) {
+    if (!atomic_load_explicit(&g_initialized, memory_order_acquire) || !g_runner_mod) {
         return error_json_jbytes(env, "Python runtime not initialized", "");
     }
     PyGILState_STATE gstate = PyGILState_Ensure();
@@ -256,7 +270,7 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeProxy(
         jbyteArray siteKey,
         jbyteArray paramsJson) {
     (void)cls;
-    if (!g_initialized || !g_runner_mod) {
+    if (!atomic_load_explicit(&g_initialized, memory_order_acquire) || !g_runner_mod) {
         return error_json_jbytes(env, "Python runtime not initialized", "");
     }
     PyGILState_STATE gstate = PyGILState_Ensure();
@@ -297,7 +311,7 @@ Java_com_pilipala_marcomovie_NativePythonEngine_nativeRelease(
         jclass cls,
         jbyteArray siteKey) {
     (void)cls;
-    if (!g_initialized || !g_runner_mod) return;
+    if (!atomic_load_explicit(&g_initialized, memory_order_acquire) || !g_runner_mod) return;
     PyGILState_STATE gstate = PyGILState_Ensure();
     PyObject *fn = PyObject_GetAttrString(g_runner_mod, "release_spider");
     if (fn) {

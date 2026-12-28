@@ -25,8 +25,21 @@ import java.util.WeakHashMap;
 final class MobileMotion {
     private static final WeakHashMap<View, PressController> PRESS_CONTROLLERS = new WeakHashMap<>();
     private static final WeakHashMap<View, MotionLoop.Step> POP_STEPS = new WeakHashMap<>();
+    private static final WeakHashMap<View, MotionLoop.Step> MODAL_STEPS = new WeakHashMap<>();
     private static final WeakHashMap<View, MotionLoop.Step> SHAKE_STEPS = new WeakHashMap<>();
     private static final WeakHashMap<TextView, String> PENDING_TEXT = new WeakHashMap<>();
+
+    /**
+     * Crisp underdamped release preset ({@code dampingRatio = 0.62f}, inspired by CatTV tactile
+     * press damping) giving primary CTAs and floating capsules subtle physical follow-through
+     * (~0.4% scale crest) without rubbery oscillation.
+     */
+    static final MotionTokens.SpringPreset SPRING_TACTILE_RELEASE =
+            new MotionTokens.SpringPreset(0.20f, 0.62f, 1.0f, 986.96f, 38.96f, 31.42f);
+
+    /** Responsive high-damping modal/sheet arrival preset ({@code dampingRatio = 0.88f}). */
+    static final MotionTokens.SpringPreset SPRING_MODAL_ENTER =
+            new MotionTokens.SpringPreset(0.26f, 0.88f, 1.0f, 583.99f, 42.53f, 24.17f);
 
     private MobileMotion() {}
 
@@ -116,15 +129,23 @@ final class MobileMotion {
     }
 
     static void bindPress(View v, float pressedScale) {
-        bindPressInternal(v, pressedScale, false, 0, 0, null, null);
+        bindPressInternal(v, pressedScale, false, 0, 0, null, null, false);
+    }
+
+    /**
+     * Binds fast spring press compression paired with a crisp underdamped release settle ({@link
+     * #SPRING_TACTILE_RELEASE}) for primary CTAs, dialog actions, and floating glass pills.
+     */
+    static void bindTactilePress(View v, float pressedScale) {
+        bindPressInternal(v, pressedScale, false, 0, 0, null, null, true);
     }
 
     static void bindPress(View v, float pressedScale, int normalBg, int pressedBg) {
-        bindPressInternal(v, pressedScale, true, normalBg, pressedBg, null, null);
+        bindPressInternal(v, pressedScale, true, normalBg, pressedBg, null, null, false);
     }
 
     static void bindPress(View v, float pressedScale, Drawable normalBg, Drawable pressedBg) {
-        bindPressInternal(v, pressedScale, false, 0, 0, normalBg, pressedBg);
+        bindPressInternal(v, pressedScale, false, 0, 0, normalBg, pressedBg, false);
     }
 
     private static void bindPressInternal(
@@ -134,7 +155,8 @@ final class MobileMotion {
             int normalBgColor,
             int pressedBgColor,
             Drawable normalBgDrawable,
-            Drawable pressedBgDrawable) {
+            Drawable pressedBgDrawable,
+            boolean tactileRelease) {
         if (v == null) return;
         PressController prev = PRESS_CONTROLLERS.remove(v);
         if (prev != null) {
@@ -150,9 +172,86 @@ final class MobileMotion {
                         normalBgColor,
                         pressedBgColor,
                         normalBgDrawable,
-                        pressedBgDrawable);
+                        pressedBgDrawable,
+                        tactileRelease);
         PRESS_CONTROLLERS.put(v, controller);
         controller.attach();
+    }
+
+    /**
+     * Animates a centered modal or alert card from {@code 0.94f -> 1.0f} using {@link
+     * #SPRING_MODAL_ENTER} paired with a fast {@code 150ms} opacity ramp; degrades to linear
+     * opacity-only when {@link #isReduced(Context)} is active.
+     */
+    static void animateModalSpringIn(final View panel) {
+        if (panel == null) return;
+        cancelModalSpring(panel);
+        panel.animate().cancel();
+        if (isReduced(panel.getContext())) {
+            panel.setScaleX(1f);
+            panel.setScaleY(1f);
+            panel.setTranslationY(0f);
+            panel.setAlpha(0f);
+            panel.animate()
+                    .alpha(1f)
+                    .setDuration(MotionTokens.REDUCE_MOTION_TRANSITION_DURATION_MS)
+                    .setInterpolator(MotionTokens.createLinearInterpolator())
+                    .start();
+            return;
+        }
+        final float startScale = 0.94f;
+        final float startDy = dpPx(panel, 10f);
+        panel.setAlpha(0f);
+        panel.setScaleX(startScale);
+        panel.setScaleY(startScale);
+        panel.setTranslationY(startDy);
+        panel.animate()
+                .alpha(1f)
+                .setDuration(MotionTokens.DURATION_FAST_MS)
+                .setInterpolator(MotionTokens.createDecelerateInterpolator())
+                .start();
+        final MotionTokens.SpringState state = new MotionTokens.SpringState(0f, 0f);
+        final java.lang.ref.WeakReference<View> viewRef = new java.lang.ref.WeakReference<>(panel);
+        final MotionLoop.Step[] ref = new MotionLoop.Step[1];
+        ref[0] =
+                dt -> {
+                    View target = viewRef.get();
+                    if (target == null || !UiCompat.isAttached(target)) {
+                        if (target != null) {
+                            target.setScaleX(1f);
+                            target.setScaleY(1f);
+                            target.setTranslationY(0f);
+                            MODAL_STEPS.remove(target);
+                        }
+                        return false;
+                    }
+                    boolean moving =
+                            MotionTokens.stepUnderdampedSpring(
+                                    state, 1f, SPRING_MODAL_ENTER, dt, 0.0018f);
+                    float progress = state.value;
+                    float sc = startScale + (1f - startScale) * progress;
+                    float dy = startDy * (1f - Math.min(1.06f, progress));
+                    target.setScaleX(sc);
+                    target.setScaleY(sc);
+                    target.setTranslationY(dy);
+                    if (!moving) {
+                        target.setScaleX(1f);
+                        target.setScaleY(1f);
+                        target.setTranslationY(0f);
+                        MODAL_STEPS.remove(target);
+                    }
+                    return moving;
+                };
+        MODAL_STEPS.put(panel, ref[0]);
+        MotionLoop.add(ref[0]);
+    }
+
+    static void cancelModalSpring(View panel) {
+        if (panel == null) return;
+        MotionLoop.Step prev = MODAL_STEPS.remove(panel);
+        if (prev != null) {
+            MotionLoop.remove(prev);
+        }
     }
 
     static void crossfadeVisibility(View v, boolean show, float slideYDp, float scaleFrom) {
@@ -499,9 +598,7 @@ final class MobileMotion {
                         ? 0f
                         : (direction > 0 ? dpPx(incoming, slideDp) : -dpPx(incoming, slideDp));
         final int inDur =
-                Math.abs(direction) >= 2
-                        ? MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS
-                        : 210;
+                Math.abs(direction) >= 2 ? MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS : 210;
         final int outDur = Math.abs(direction) >= 2 ? 180 : 155;
 
         incoming.setAlpha(0.02f);
@@ -742,9 +839,12 @@ final class MobileMotion {
         private final int pressedBgColor;
         private final Drawable normalBgDrawable;
         private final Drawable pressedBgDrawable;
+        private final boolean tactileRelease;
         private final MotionSpring spring =
                 new MotionSpring(
                         1f, MotionTokens.SPRING_PRESS_FEEDBACK.motionSpringFrequency, 0.002f);
+        private final MotionTokens.SpringState releaseState = new MotionTokens.SpringState(1f, 0f);
+        private boolean usingUnderdampedRelease;
         private final MotionLoop.Step step;
         private boolean pressed;
 
@@ -755,7 +855,8 @@ final class MobileMotion {
                 int normalBgColor,
                 int pressedBgColor,
                 Drawable normalBgDrawable,
-                Drawable pressedBgDrawable) {
+                Drawable pressedBgDrawable,
+                boolean tactileRelease) {
             this.viewRef = new java.lang.ref.WeakReference<>(view);
             this.pressedScale = Math.max(0.80f, Math.min(1.0f, pressedScale));
             this.useColorBg = useColorBg;
@@ -763,12 +864,27 @@ final class MobileMotion {
             this.pressedBgColor = pressedBgColor;
             this.normalBgDrawable = normalBgDrawable;
             this.pressedBgDrawable = pressedBgDrawable;
+            this.tactileRelease = tactileRelease;
             this.step =
                     dt -> {
                         View v = viewRef.get();
                         if (v == null || !UiCompat.isAttached(v)) {
                             resetVisualsImmediate();
                             return false;
+                        }
+                        if (usingUnderdampedRelease) {
+                            boolean moving =
+                                    MotionTokens.stepUnderdampedSpring(
+                                            releaseState, 1f, SPRING_TACTILE_RELEASE, dt, 0.0004f);
+                            float clamped = Math.max(0.80f, Math.min(1.045f, releaseState.value));
+                            spring.value = clamped;
+                            spring.velocity = releaseState.velocity;
+                            applySpringVisuals(v, clamped);
+                            if (!moving) {
+                                spring.snap(1f);
+                                applySpringVisuals(v, 1f);
+                            }
+                            return moving;
                         }
                         boolean moving = spring.step(dt);
                         applySpringVisuals(v, spring.value);
@@ -836,7 +952,13 @@ final class MobileMotion {
                 Drawable target = down ? pressedBgDrawable : normalBgDrawable;
                 if (target != null) view.setBackground(target);
             }
-            spring.target(down ? pressedScale : 1f);
+            if (!down && tactileRelease) {
+                usingUnderdampedRelease = true;
+                releaseState.reset(spring.value, spring.velocity);
+            } else {
+                usingUnderdampedRelease = false;
+                spring.target(down ? pressedScale : 1f);
+            }
             MotionLoop.add(step);
         }
 
@@ -855,7 +977,9 @@ final class MobileMotion {
 
         private void resetVisualsImmediate() {
             pressed = false;
+            usingUnderdampedRelease = false;
             spring.snap(1f);
+            releaseState.reset(1f, 0f);
             View view = viewRef.get();
             if (view == null) return;
             view.setScaleX(1f);

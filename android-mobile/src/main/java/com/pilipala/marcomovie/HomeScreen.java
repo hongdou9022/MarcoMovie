@@ -679,8 +679,7 @@ final class HomeScreen {
 
     static String currentSnapshotScope(MainActivity a) {
         if (a == null) return "";
-        String subId =
-                a.prefs != null ? a.prefs.getString(Prefs.ACTIVE_SUBSCRIPTION_ID, "") : "";
+        String subId = a.prefs != null ? a.prefs.getString(Prefs.ACTIVE_SUBSCRIPTION_ID, "") : "";
         String origin = a.configOrigin == null ? "" : a.configOrigin;
         return (subId == null ? "" : subId) + "\n" + origin;
     }
@@ -694,9 +693,7 @@ final class HomeScreen {
             java.io.File dir = new java.io.File(a.getCacheDir(), "home_snap_v1");
             if (!dir.exists()) dir.mkdirs();
             String scopedKey =
-                    (scope == null ? "" : scope)
-                            + "\n"
-                            + (siteKey == null ? "" : siteKey);
+                    (scope == null ? "" : scope) + "\n" + (siteKey == null ? "" : siteKey);
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(scopedKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder(32);
@@ -710,16 +707,11 @@ final class HomeScreen {
     }
 
     static void writeDiskSnapshot(MainActivity a, String siteKey, Snapshot snap) {
-        writeDiskSnapshot(
-                a, siteKey, snap, a != null ? a.generation : 0, currentSnapshotScope(a));
+        writeDiskSnapshot(a, siteKey, snap, a != null ? a.generation : 0, currentSnapshotScope(a));
     }
 
     static void writeDiskSnapshot(
-            MainActivity a,
-            String siteKey,
-            Snapshot snap,
-            int expectedGen,
-            String expectedScope) {
+            MainActivity a, String siteKey, Snapshot snap, int expectedGen, String expectedScope) {
         if (a == null
                 || a.privateMode
                 || a.isTerminating()

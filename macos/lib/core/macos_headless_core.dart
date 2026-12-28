@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ import 'cast_avatar_service.dart';
 import 'cloud_media_proxy.dart';
 import 'cms_client.dart';
 import 'cms_parser.dart';
+import 'cross_source_history_merger.dart';
 import 'csp_bridge.dart';
 import 'curated_discovery.dart';
 import 'danmu/block_filter.dart';
@@ -28,6 +30,7 @@ import 'danmu/danmu_prefs.dart';
 import 'danmu/provider.dart';
 import 'download_service.dart';
 import 'emby_library.dart';
+import 'favorite_update_service.dart';
 import 'lan_sync_server.dart';
 import 'live_channel_organizer.dart';
 import 'local_media_proxy.dart';
@@ -37,6 +40,7 @@ import 'media_badges.dart';
 import 'models.dart';
 import 'netdisk_service.dart';
 import 'netdisk_session.dart';
+import 'online_subtitle_service.dart';
 import 'quark_account.dart';
 import 'quark_drive.dart';
 import 'remote_notice.dart';
@@ -49,7 +53,8 @@ import 'stylized_clearlogo_service.dart';
 import 'subscription_refresh_service.dart';
 import 'subtitle_layout.dart';
 import 'tmdb_service.dart';
-import '../ui/poster_image.dart' show EpisodeRealMeta, PosterLoader;
+import 'tracking_rating_service.dart';
+import '../ui/poster_image.dart' show PosterLoader;
 
 typedef MacosCoreEventSink = void Function(String eventJson);
 typedef MacosCuratedModuleLoader = Future<List<CmsVideo>> Function(
@@ -188,10 +193,23 @@ class MacosHeadlessCoreBridge {
   Timer? _downloadThrottleTimer;
   bool _downloadEmitPending = false;
   int _detailEnrichGeneration = 0;
+  bool _checkingFavoriteUpdates = false;
+  Timer? _autoFavoriteUpdateTimer;
 
   final Map<String, _PlaybackLeaseBundle> _activeLeases = {};
   final Map<String, Completer<void>> _inFlightResolutions = {};
   final Map<String, EmbyPlaybackSession> _activeEmbySessions = {};
+  final Map<
+    String,
+    ({
+      String episodeUrl,
+      String episodeName,
+      int? episodeNumber,
+      int? seasonNumber,
+    })
+  > _activeSessionHistoryMeta = {};
+  final Set<String> _releasedPlaybackSessions = <String>{};
+  final Map<String, String> _latestPlaybackSessionByVideo = <String, String>{};
   final Map<String, StreamSubscription<(CmsSite, List<CmsVideo>)>>
       _activeSearches = {};
   final Map<String, StreamSubscription<SiteConnectivityProbeResult>>
@@ -716,6 +734,10 @@ class MacosHeadlessCoreBridge {
         return _rpcFetchEpisodeMetadata(args);
       case 'searchScrapeCandidates':
         return _rpcSearchScrapeCandidates(args);
+      case 'fetchCandidateEpisodes':
+        return _rpcFetchCandidateEpisodes(args);
+      case 'saveEpisodeCalibration':
+        return _rpcSaveEpisodeCalibration(args);
       case 'saveScrapeOverride':
         return _rpcSaveScrapeOverride(args);
       case 'clearScrapeOverride':
@@ -770,9 +792,39 @@ class MacosHeadlessCoreBridge {
       case 'danmuValidateBlockRule':
         return _rpcDanmuValidateBlockRule(args);
 
+      // 7b. Online Subtitle Search & Staging
+      case 'subtitleOnlineConfigGet':
+        return _rpcSubtitleOnlineConfigGet();
+      case 'subtitleOnlineConfigSave':
+        return _rpcSubtitleOnlineConfigSave(args);
+      case 'subtitleOnlineSearch':
+        return _rpcSubtitleOnlineSearch(args);
+      case 'subtitleOnlineDownload':
+        return _rpcSubtitleOnlineDownload(args);
+
+      // 7c. Multi-Platform Ratings & Weekly Follow Calendar
+      case 'trackingConfigGet':
+        return _rpcTrackingConfigGet();
+      case 'trackingConfigSave':
+        return _rpcTrackingConfigSave(args);
+      case 'trackingTestMdblist':
+        return _rpcTrackingTestMdblist(args);
+      case 'trackingClearMdblistCache':
+        return _rpcTrackingClearMdblistCache();
+      case 'trackingLookupRatings':
+        return _rpcTrackingLookupRatings(args);
+      case 'trackingFetchCalendar':
+        return _rpcTrackingFetchCalendar(args);
+
       // 8. Favorites, History & Downloads
       case 'toggleFavorite':
         return _rpcToggleFavorite(args);
+      case 'checkFavoriteUpdates':
+        return _rpcCheckFavoriteUpdates(args);
+      case 'markFavoriteUpdateRead':
+        return _rpcMarkFavoriteUpdateRead(args);
+      case 'markAllFavoriteUpdatesRead':
+        return _rpcMarkAllFavoriteUpdatesRead();
       case 'removeHistoryItem':
         return _rpcRemoveHistoryItem(args);
       case 'clearHistory':
@@ -909,6 +961,17 @@ class MacosHeadlessCoreBridge {
           .warmMemoryCacheFromDisk(maxEntries: 64)
           .timeout(const Duration(milliseconds: 200), onTimeout: () {});
     } catch (_) {}
+    if (_channelBound &&
+        storage.favoriteUpdateCheckEnabled &&
+        !_privateUnlocked &&
+        storage.getFavorites(forPrivate: false).isNotEmpty) {
+      _autoFavoriteUpdateTimer?.cancel();
+      _autoFavoriteUpdateTimer = Timer(const Duration(seconds: 4), () {
+        if (!_disposed) {
+          unawaited(_rpcCheckFavoriteUpdates(const <String, dynamic>{'force': false}).catchError((_) => const <String, dynamic>{}));
+        }
+      });
+    }
     return _buildAppSnapshot();
   }
 
@@ -930,13 +993,17 @@ class MacosHeadlessCoreBridge {
   }
 
   Future<Map<String, dynamic>> _rpcShutdown() async {
-    await _releaseAllResources();
+    await _releaseAllResources(flushPendingWebdavSync: true);
     return const <String, dynamic>{'success': true};
   }
 
-  Future<void> _releaseAllResources() async {
+  Future<void> _releaseAllResources({
+    bool flushPendingWebdavSync = false,
+  }) async {
     _downloadThrottleTimer?.cancel();
     _downloadThrottleTimer = null;
+    _autoFavoriteUpdateTimer?.cancel();
+    _autoFavoriteUpdateTimer = null;
     _downloadEmitPending = false;
 
     _activeUpdateCancel?.cancel();
@@ -990,10 +1057,20 @@ class MacosHeadlessCoreBridge {
       await lan.close(force: true).catchError((_) {});
     }
 
-    storage.cancelPendingAutoSync();
     try {
       await storage.flushPendingHistory();
     } catch (_) {}
+
+    if (flushPendingWebdavSync) {
+      try {
+        await storage.flushPendingSync(
+          timeout: const Duration(milliseconds: 2600),
+          onlyIfPending: true,
+        );
+      } catch (_) {}
+    } else {
+      storage.cancelPendingAutoSync();
+    }
 
     try {
       await TmdbArtworkService.instance.flushCache();
@@ -1001,6 +1078,11 @@ class MacosHeadlessCoreBridge {
 
     try {
       await CmsClient.closeScriptSessions();
+    } catch (_) {}
+
+    try {
+      final tmp = await getTemporaryDirectory();
+      await OnlineSubtitleService.clearPrivateSubtitleCache(tmp);
     } catch (_) {}
   }
 
@@ -1063,6 +1145,10 @@ class MacosHeadlessCoreBridge {
     _privateUnlocked = false;
     _selectedPrivateSiteKey = '';
     storage.clearPrivateVideoSkipRecords();
+    try {
+      final tmp = await getTemporaryDirectory();
+      await OnlineSubtitleService.clearPrivateSubtitleCache(tmp);
+    } catch (_) {}
     return _buildAppSnapshot();
   }
 
@@ -2690,10 +2776,54 @@ class MacosHeadlessCoreBridge {
         return;
       }
 
-      final title = video.title.trim();
-      final year = video.year.trim();
+      final scrapeOverride = storage.getSeriesScrapeOverride(
+        site.key,
+        video.id,
+        isPrivate: site.isEffectivelyPrivate,
+      );
+      final title = (scrapeOverride != null &&
+              scrapeOverride.matchedTitle.trim().isNotEmpty)
+          ? scrapeOverride.matchedTitle.trim()
+          : video.title.trim();
+      final year = (scrapeOverride != null &&
+              scrapeOverride.matchedYear.trim().isNotEmpty)
+          ? scrapeOverride.matchedYear.trim()
+          : video.year.trim();
       final actorRaw = video.actor.trim();
       if (title.isEmpty && actorRaw.isEmpty) return;
+
+      final detailSeasonCounts = <int, int>{};
+      for (final line in video.lines) {
+        final scrapeRes = SeriesScraper.scrapeLineEpisodes(
+          line.episodes,
+          seriesTitle: title,
+          episodeOffset: scrapeOverride?.episodeOffset ?? 0,
+          manualOverrides: scrapeOverride?.episodeNumberOverrides ?? const {},
+          episodeCalibrations: scrapeOverride?.episodeCalibrations ?? const {},
+        );
+        for (final info in scrapeRes.byOriginalIndex) {
+          final s = info.seasonNumber;
+          if (s != null && s > 0) {
+            detailSeasonCounts[s] = (detailSeasonCounts[s] ?? 0) + 1;
+          }
+        }
+      }
+      int? detectedDetailSeason = scrapeOverride
+          ?.episodeCalibrations[_seriesSeasonCalibrationKey]
+          ?.seasonNumber;
+      if (detectedDetailSeason == null && detailSeasonCounts.isNotEmpty) {
+        detectedDetailSeason = detailSeasonCounts.entries
+            .reduce((a, b) => a.value >= b.value ? a : b)
+            .key;
+      }
+      detectedDetailSeason ??=
+          _extractSeasonHintFromTitle(video.title) ??
+              _extractSeasonHintFromTitle(title);
+      final heroSeasonTitle = (detectedDetailSeason != null &&
+              detectedDetailSeason > 0 &&
+              TmdbArtworkService.extractSeasonHint(title) == null)
+          ? '$title 第$detectedDetailSeason季'
+          : title;
 
       List<Map<String, dynamic>>? castPayload;
       List<Map<String, dynamic>>? episodesPayload;
@@ -2707,8 +2837,9 @@ class MacosHeadlessCoreBridge {
 
       bool applyTmdbFields(
         TmdbArtworkMatch tm,
-        Map<String, dynamic> target,
-      ) {
+        Map<String, dynamic> target, {
+        bool allowSeriesBackdrop = true,
+      }) {
         var changed = false;
         if (tm.posterUrl.isNotEmpty &&
             (_isMissingOrPlaceholderPoster(video.poster) ||
@@ -2717,11 +2848,11 @@ class MacosHeadlessCoreBridge {
           changed = true;
         }
         final effectiveBackdrop = tm.effectiveLandscapeUrl;
-        if (effectiveBackdrop.isNotEmpty) {
+        if (allowSeriesBackdrop && effectiveBackdrop.isNotEmpty) {
           target['backdrop'] = effectiveBackdrop;
           changed = true;
         }
-        if (tm.landscapePosterUrl.isNotEmpty) {
+        if (allowSeriesBackdrop && tm.landscapePosterUrl.isNotEmpty) {
           target['landscapePoster'] = tm.landscapePosterUrl;
           changed = true;
         }
@@ -2740,12 +2871,15 @@ class MacosHeadlessCoreBridge {
         return changed;
       }
 
+      final bool isSpecificLaterSeasonHero =
+          detectedDetailSeason != null && detectedDetailSeason >= 2;
+
       await Future.wait<void>([
         if (!site.isEffectivelyPrivate && title.isNotEmpty)
           () async {
             try {
               final preferTv = TmdbArtworkService.inferPreferTv(
-                title,
+                heroSeasonTitle,
                 video.remarks,
                 video.tag,
               );
@@ -2768,14 +2902,14 @@ class MacosHeadlessCoreBridge {
 
               final resolved = await StylizedClearLogoService.instance
                   .resolveHeroArtwork(
-                    title: title,
+                    title: heroSeasonTitle,
                     year: year,
-                    preferTv: preferTv,
+                    preferTv: preferTv || detectedDetailSeason != null,
                     isPrivate: site.isEffectivelyPrivate,
                     tmdbConfig: TmdbArtworkService.currentConfig,
                     onPartialUpdate: emitHeroPartial,
                   )
-                  .timeout(const Duration(seconds: 5));
+                  .timeout(const Duration(seconds: 12));
               if (!isCancelled() && resolved != null) {
                 heroArtwork = resolved;
                 emitHeroPartial(resolved);
@@ -2786,7 +2920,7 @@ class MacosHeadlessCoreBridge {
           () async {
             try {
               final preferTv = TmdbArtworkService.inferPreferTv(
-                title,
+                heroSeasonTitle,
                 video.remarks,
                 video.tag,
               )
@@ -2797,7 +2931,7 @@ class MacosHeadlessCoreBridge {
                     title,
                     year: year,
                     preferTv: preferTv,
-                    fetchLandscapePoster: true,
+                    fetchLandscapePoster: !isSpecificLaterSeasonHero,
                     onPreliminaryMatch: (preliminary) {
                       if (isCancelled()) return;
                       final prelimPayload = <String, dynamic>{
@@ -2805,16 +2939,23 @@ class MacosHeadlessCoreBridge {
                         'videoId': video.id,
                         'title': video.title,
                       };
-                      if (applyTmdbFields(preliminary, prelimPayload)) {
+                      if (applyTmdbFields(
+                        preliminary,
+                        prelimPayload,
+                        allowSeriesBackdrop: !isSpecificLaterSeasonHero,
+                      )) {
                         emittedPreliminary = true;
-                        emittedPrelimBackdrop =
-                            preliminary.effectiveLandscapeUrl;
-                        emittedPrelimLandscape = preliminary.landscapePosterUrl;
+                        emittedPrelimBackdrop = isSpecificLaterSeasonHero
+                            ? ''
+                            : preliminary.effectiveLandscapeUrl;
+                        emittedPrelimLandscape = isSpecificLaterSeasonHero
+                            ? ''
+                            : preliminary.landscapePosterUrl;
                         emitEvent('detailEnriched', prelimPayload);
                       }
                     },
                   )
-                  .timeout(const Duration(seconds: 5));
+                  .timeout(const Duration(seconds: 10));
               if (!isCancelled() && match != null) {
                 tmdbMatch = match;
               }
@@ -2827,7 +2968,7 @@ class MacosHeadlessCoreBridge {
                 title: title,
                 actorRaw: actorRaw,
                 year: year,
-              ).timeout(const Duration(seconds: 6));
+              ).timeout(const Duration(seconds: 10));
               if (!isCancelled() && members.isNotEmpty) {
                 castPayload = [
                   for (final m in members)
@@ -2843,47 +2984,63 @@ class MacosHeadlessCoreBridge {
         if (!tmdbOnly && title.isNotEmpty)
           () async {
             try {
-              final metaMap = await PosterLoader.fetchSeriesEpisodeMetadata(
-                title,
-                year: year,
-              ).timeout(const Duration(seconds: 6));
-              final stills = await PosterLoader.fetchSeriesEpisodeStills(
-                title,
-                year: year,
-              ).timeout(const Duration(seconds: 5));
-              if (!isCancelled() && (metaMap.isNotEmpty || stills.isNotEmpty)) {
-                final epCount = video.lines.fold<int>(
-                  0,
-                  (prev, line) =>
-                      line.episodes.length > prev ? line.episodes.length : prev,
+              final override = storage.getSeriesScrapeOverride(
+                site.key,
+                video.id,
+                isPrivate: site.isPrivate,
+              );
+              var epCount = 0;
+              var maxEpNum = 0;
+              final seasonCounts = <int, int>{};
+              for (final line in video.lines) {
+                if (line.episodes.length > epCount) {
+                  epCount = line.episodes.length;
+                }
+                final scrapeRes = SeriesScraper.scrapeLineEpisodes(
+                  line.episodes,
+                  seriesTitle: title,
+                  episodeOffset: override?.episodeOffset ?? 0,
+                  manualOverrides: override?.episodeNumberOverrides ?? const {},
+                  episodeCalibrations:
+                      override?.episodeCalibrations ?? const {},
                 );
-                final maxNum = metaMap.keys.fold<int>(
-                  epCount,
-                  (prev, next) => next > prev ? next : prev,
-                );
-                final numbers = <int>{...metaMap.keys};
-                if (stills.isNotEmpty && maxNum > 0) {
-                  final cap = maxNum.clamp(0, 120);
-                  for (var i = 1; i <= cap; i++) {
-                    numbers.add(i);
+                if (scrapeRes.maxEpisodeNumber != null &&
+                    scrapeRes.maxEpisodeNumber! > maxEpNum) {
+                  maxEpNum = scrapeRes.maxEpisodeNumber!;
+                }
+                for (final info in scrapeRes.byOriginalIndex) {
+                  final s = info.seasonNumber;
+                  if (s != null && s > 0) {
+                    seasonCounts[s] = (seasonCounts[s] ?? 0) + 1;
                   }
                 }
-                final sortedNums = numbers.toList()..sort();
-                episodesPayload = [
-                  for (final num in sortedNums)
-                    <String, dynamic>{
-                      'episodeNumber': num,
-                      'title': metaMap[num]?.title.trim() ?? '',
-                      'summary': metaMap[num]?.summary.trim() ?? '',
-                      'coverUrl':
-                          (metaMap[num]?.coverUrl.trim().isNotEmpty == true)
-                              ? metaMap[num]!.coverUrl.trim()
-                              : (stills.isNotEmpty
-                                  ? stills[(num - 1) % stills.length]
-                                  : ''),
-                    },
-                ];
-                stillsPayload = stills;
+              }
+              int? detectedSeason = override
+                  ?.episodeCalibrations[_seriesSeasonCalibrationKey]
+                  ?.seasonNumber;
+              if (detectedSeason == null && seasonCounts.isNotEmpty) {
+                detectedSeason = seasonCounts.entries
+                    .reduce((a, b) => a.value >= b.value ? a : b)
+                    .key;
+              }
+              detectedSeason ??= _extractSeasonHintFromTitle(title);
+              final catalog = await _resolveAuthoritativeEpisodeCatalog(
+                source: override?.source ?? '',
+                subjectId: override?.subjectId ?? '',
+                title: title,
+                year: year,
+                requestedSeason: detectedSeason,
+                hintEpisodeCount: epCount,
+                maxEpisodeNumber: maxEpNum,
+                includeEmptySlots: false,
+              ).timeout(const Duration(seconds: 15));
+              final eps = (catalog['episodes'] as List?)
+                      ?.whereType<Map<String, dynamic>>()
+                      .toList() ??
+                  const <Map<String, dynamic>>[];
+              if (!isCancelled() && eps.isNotEmpty) {
+                episodesPayload = eps;
+                stillsPayload = const <String>[];
               }
             } catch (_) {}
           }(),
@@ -2918,11 +3075,18 @@ class MacosHeadlessCoreBridge {
       var hasUpdate = false;
       if (tmdbMatch != null) {
         final tm = tmdbMatch!;
-        final upgradedLandscape =
-            tm.effectiveLandscapeUrl != emittedPrelimBackdrop ||
-                tm.landscapePosterUrl != emittedPrelimLandscape;
+        final allowSeriesBackdrop = !isSpecificLaterSeasonHero ||
+            heroArtwork == null ||
+            !heroArtwork!.hasCleanBackdrop;
+        final upgradedLandscape = allowSeriesBackdrop &&
+            (tm.effectiveLandscapeUrl != emittedPrelimBackdrop ||
+                tm.landscapePosterUrl != emittedPrelimLandscape);
         if (!emittedPreliminary || upgradedLandscape) {
-          if (applyTmdbFields(tm, payload)) {
+          if (applyTmdbFields(
+            tm,
+            payload,
+            allowSeriesBackdrop: allowSeriesBackdrop,
+          )) {
             hasUpdate = true;
           }
         }
@@ -3047,12 +3211,18 @@ class MacosHeadlessCoreBridge {
       detailedVideo.id,
       forPrivate: isPrivate,
     );
-    WatchHistoryEntry? historyItem;
-    for (final h in storage.getWatchHistory(forPrivate: isPrivate)) {
-      if (h.site == resolvedSite.key && h.id == detailedVideo.id) {
-        historyItem = h;
-        break;
-      }
+    if (isFav && !isPrivate) {
+      unawaited(() async {
+        final marked = await storage.markFavoriteUpdateRead(
+          resolvedSite.key,
+          detailedVideo.id,
+        );
+        if (marked && !_disposed) {
+          emitEvent('favoriteUpdatesChanged', <String, dynamic>{
+            'updates': _serializeFavoriteUpdates(),
+          });
+        }
+      }());
     }
     final skipIntro = storage.getVideoSkipIntroSec(
       resolvedSite.key,
@@ -3070,10 +3240,53 @@ class MacosHeadlessCoreBridge {
       isPrivate: resolvedSite.isEffectivelyPrivate,
     );
 
+    var detailTmdbKey = '';
+    var detailDoubanId = '';
+    if (scrapeOverride != null) {
+      if (scrapeOverride.source == 'tmdb' &&
+          scrapeOverride.subjectId.trim().isNotEmpty) {
+        final rawSub = scrapeOverride.subjectId.trim().toLowerCase();
+        detailTmdbKey = rawSub.contains(':')
+            ? WatchHistoryEntry.sanitizeTmdbKey(rawSub)
+            : WatchHistoryEntry.sanitizeTmdbKey(
+                '${scrapeOverride.isTv ? 'tv' : 'movie'}:$rawSub',
+              );
+      } else if (scrapeOverride.source == 'douban') {
+        detailDoubanId =
+            WatchHistoryEntry.sanitizeDoubanId(scrapeOverride.subjectId);
+      }
+    }
+    final scopedDetailHistory = isPrivate
+        ? storage
+            .getWatchHistory(forPrivate: true)
+            .where((h) => _isSitePrivate(h.site))
+            .toList(growable: false)
+        : storage.getWatchHistory(forPrivate: false);
+    final bookmarkMatch = CrossSourceHistoryMerger.findBestBookmarkForVideo(
+      scopedDetailHistory,
+      siteKey: resolvedSite.key,
+      videoId: detailedVideo.id,
+      title: detailedVideo.title,
+      tmdbKey: detailTmdbKey,
+      doubanId: detailDoubanId,
+      year: detailedVideo.year,
+      mergeAcrossSources: storage.historyCrossSourceMerge,
+    );
+    final historyItem = bookmarkMatch?.bookmark;
+    final crossSourceFromSite =
+        (bookmarkMatch != null && bookmarkMatch.fromCrossSource)
+            ? bookmarkMatch.bookmark.site
+            : '';
+    final crossSourceMatchLabel =
+        (bookmarkMatch != null && bookmarkMatch.fromCrossSource)
+            ? CrossSourceHistoryMerger.matchBadgeLabel(bookmarkMatch.matchKind)
+            : '';
+
     final serializedVideo = await _serializeVideo(
       detailedVideo,
       site: resolvedSite,
       includeLinesAndFusedBadges: true,
+      scrapeOverride: scrapeOverride,
     );
     final maxLineIndex =
         detailedVideo.lines.isEmpty ? 0 : detailedVideo.lines.length - 1;
@@ -3087,6 +3300,8 @@ class MacosHeadlessCoreBridge {
       'video': serializedVideo,
       'isFavorite': isFav,
       'history': historyItem?.toJson(),
+      'crossSourceResumeFromSite': crossSourceFromSite,
+      'crossSourceMatchLabel': crossSourceMatchLabel,
       'skipIntroSec': skipIntro,
       'skipOutroSec': skipOutro,
       'scrapeOverride': scrapeOverride != null
@@ -3358,6 +3573,32 @@ class MacosHeadlessCoreBridge {
     }
   }
 
+  static String rewriteTmdbImageUrlToActiveMirror(
+    String rawUrl, {
+    bool preferLandscape = false,
+  }) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return '';
+    final tpIdx = trimmed.indexOf('/t/p/');
+    if (tpIdx < 0) return trimmed;
+    final suffix = trimmed.substring(tpIdx);
+    final cfg = TmdbArtworkService.currentConfig;
+    final imgBase = cfg.normalizedImageBaseUrl;
+    var rewritten =
+        imgBase.isNotEmpty ? '$imgBase$suffix' : trimmed;
+    final imgHost = Uri.tryParse(rewritten)?.host.toLowerCase() ?? '';
+    final isCustomMirror =
+        imgHost.isNotEmpty && !TmdbArtworkService.isDirectTmdbHost(imgHost);
+    if (isCustomMirror) {
+      if (preferLandscape && rewritten.contains('/t/p/original/')) {
+        rewritten = rewritten.replaceFirst('/t/p/original/', '/t/p/w1280/');
+      } else if (!preferLandscape && rewritten.contains('/t/p/w780/')) {
+        rewritten = rewritten.replaceFirst('/t/p/w780/', '/t/p/w500/');
+      }
+    }
+    return rewritten;
+  }
+
   Future<Map<String, dynamic>> _rpcResolvePoster(
     Map<String, dynamic> args,
   ) async {
@@ -3376,8 +3617,12 @@ class MacosHeadlessCoreBridge {
         isPrivate: _isSitePrivate(siteKey),
       );
     }
-    final effectiveUrl =
+    final baseUrl =
         (ov != null && ov.posterUrl.trim().isNotEmpty) ? ov.posterUrl.trim() : rawUrl;
+    final effectiveUrl = rewriteTmdbImageUrlToActiveMirror(
+      baseUrl,
+      preferLandscape: false,
+    );
     final effectiveTitle = (ov != null && ov.matchedTitle.trim().isNotEmpty)
         ? ov.matchedTitle.trim()
         : rawTitle;
@@ -3392,7 +3637,7 @@ class MacosHeadlessCoreBridge {
     final digest = sha256
         .convert(
           utf8.encode(
-            'poster|$effectiveUrl|$effectiveTitle|$effectiveYear|$preferHd',
+            'poster_v2|$effectiveUrl|$effectiveTitle|$effectiveYear|$preferHd',
           ),
         )
         .toString()
@@ -3402,10 +3647,13 @@ class MacosHeadlessCoreBridge {
       '${cacheDir.path}${Platform.pathSeparator}$digest.img',
     );
     try {
-      if (await cachedFile.exists() && await cachedFile.length() > 128) {
+      if (await cachedFile.exists() && await cachedFile.length() > 256) {
         return <String, dynamic>{'filePath': cachedFile.path};
       }
     } catch (_) {}
+
+    bool hasUsableBytes(Uint8List? data) =>
+        PosterLoader.looksLikeValidPosterBytes(data);
 
     Uint8List? bytes;
     if (_posterBytesResolver != null) {
@@ -3419,39 +3667,152 @@ class MacosHeadlessCoreBridge {
         isLandscape: false,
       );
     } else {
-      if (preferHd && effectiveTitle.isNotEmpty) {
+      if (effectiveUrl.isEmpty && effectiveTitle.isNotEmpty) {
+        // When the source provides no poster URL (e.g. netdisk search sites),
+        // prefer verified official domestic databases first, then configured
+        // TMDB (with strict title verification), and only lastly fall back to
+        // caption-verified image search.
         try {
-          bytes = await PosterLoader.loadHdByTitle(
+          bytes = await PosterLoader.loadVerifiedByTitle(
             effectiveTitle,
-            rawUrl: effectiveUrl,
             year: effectiveYear,
           );
         } catch (_) {}
-      }
-      if (bytes == null || bytes.isEmpty) {
-        try {
-          bytes = await PosterLoader.load(
-            effectiveUrl,
-            title: effectiveTitle,
-            year: effectiveYear,
-          );
-        } catch (_) {}
-      }
-      if ((bytes == null || bytes.isEmpty) && effectiveTitle.isNotEmpty) {
-        try {
-          bytes = await PosterLoader.loadHdByTitle(
-            effectiveTitle,
-            rawUrl: effectiveUrl,
-            year: effectiveYear,
-          );
-        } catch (_) {}
+        if (!hasUsableBytes(bytes) &&
+            TmdbArtworkService.currentConfig.isConfigured) {
+          try {
+            final preferTv = TmdbArtworkService.inferPreferTv(effectiveTitle);
+            final cachedTmdb = TmdbArtworkService.instance.peekCachedArtwork(
+              title: effectiveTitle,
+              year: effectiveYear,
+              preferTv: preferTv,
+            );
+            final tmdbMatch = cachedTmdb ??
+                await TmdbArtworkService.instance
+                    .resolveArtwork(
+                      effectiveTitle,
+                      year: effectiveYear,
+                      preferTv: preferTv ? true : null,
+                      fetchLandscapePoster: false,
+                    )
+                    .timeout(const Duration(seconds: 7));
+            final tmdbTitleMatches = tmdbMatch != null &&
+                (PosterLoader.isSameWorkTitle(tmdbMatch.title, effectiveTitle) ||
+                    (tmdbMatch.originalTitle.isNotEmpty &&
+                        PosterLoader.isSameWorkTitle(
+                          tmdbMatch.originalTitle,
+                          effectiveTitle,
+                        )));
+            final tmdbPosterUrl = tmdbTitleMatches
+                ? rewriteTmdbImageUrlToActiveMirror(
+                    tmdbMatch.posterUrl,
+                    preferLandscape: false,
+                  )
+                : '';
+            if (tmdbPosterUrl.isNotEmpty) {
+              bytes = await PosterLoader.load(
+                tmdbPosterUrl,
+                title: effectiveTitle,
+                year: effectiveYear,
+              );
+            }
+          } catch (_) {}
+        }
+        if (!hasUsableBytes(bytes)) {
+          try {
+            bytes = await PosterLoader.loadHdByTitle(
+              effectiveTitle,
+              rawUrl: '',
+              year: effectiveYear,
+            );
+          } catch (_) {}
+        }
+      } else {
+        if (preferHd && effectiveTitle.isNotEmpty) {
+          try {
+            bytes = await PosterLoader.loadHdByTitle(
+              effectiveTitle,
+              rawUrl: effectiveUrl,
+              year: effectiveYear,
+            );
+          } catch (_) {}
+        }
+        if (!hasUsableBytes(bytes)) {
+          try {
+            bytes = await PosterLoader.load(
+              effectiveUrl,
+              title: effectiveTitle,
+              year: effectiveYear,
+            );
+          } catch (_) {}
+        }
+        if (!hasUsableBytes(bytes) && effectiveTitle.isNotEmpty) {
+          try {
+            bytes = await PosterLoader.loadVerifiedByTitle(
+              effectiveTitle,
+              year: effectiveYear,
+            );
+          } catch (_) {}
+        }
+        if (!hasUsableBytes(bytes) &&
+            effectiveTitle.isNotEmpty &&
+            TmdbArtworkService.currentConfig.isConfigured) {
+          try {
+            final preferTv = TmdbArtworkService.inferPreferTv(effectiveTitle);
+            final cachedTmdb = TmdbArtworkService.instance.peekCachedArtwork(
+              title: effectiveTitle,
+              year: effectiveYear,
+              preferTv: preferTv,
+            );
+            final tmdbMatch = cachedTmdb ??
+                await TmdbArtworkService.instance
+                    .resolveArtwork(
+                      effectiveTitle,
+                      year: effectiveYear,
+                      preferTv: preferTv ? true : null,
+                      fetchLandscapePoster: false,
+                    )
+                    .timeout(const Duration(seconds: 7));
+            final tmdbTitleMatches = tmdbMatch != null &&
+                (PosterLoader.isSameWorkTitle(tmdbMatch.title, effectiveTitle) ||
+                    (tmdbMatch.originalTitle.isNotEmpty &&
+                        PosterLoader.isSameWorkTitle(
+                          tmdbMatch.originalTitle,
+                          effectiveTitle,
+                        )));
+            final tmdbPosterUrl = tmdbTitleMatches
+                ? rewriteTmdbImageUrlToActiveMirror(
+                    tmdbMatch.posterUrl,
+                    preferLandscape: false,
+                  )
+                : '';
+            if (tmdbPosterUrl.isNotEmpty) {
+              bytes = await PosterLoader.load(
+                tmdbPosterUrl,
+                title: effectiveTitle,
+                year: effectiveYear,
+              );
+            }
+          } catch (_) {}
+        }
+        if (!hasUsableBytes(bytes) && effectiveTitle.isNotEmpty) {
+          try {
+            // The source URL already failed or returned a placeholder pixel,
+            // so pass rawUrl: '' so loadHdByTitle allows full fallback.
+            bytes = await PosterLoader.loadHdByTitle(
+              effectiveTitle,
+              rawUrl: '',
+              year: effectiveYear,
+            );
+          } catch (_) {}
+        }
       }
     }
 
-    if (bytes == null || bytes.length <= 128) {
+    if (!hasUsableBytes(bytes)) {
       return const <String, dynamic>{'filePath': ''};
     }
-    final saved = await _writePosterCacheBytes(cachedFile, bytes);
+    final saved = await _writePosterCacheBytes(cachedFile, bytes!);
     return <String, dynamic>{'filePath': saved.path};
   }
 
@@ -3475,6 +3836,10 @@ class MacosHeadlessCoreBridge {
     final effectiveTitle = (ov != null && ov.matchedTitle.trim().isNotEmpty)
         ? ov.matchedTitle.trim()
         : rawTitle;
+    final seasonHint =
+        ov?.episodeCalibrations[_seriesSeasonCalibrationKey]?.seasonNumber ??
+            TmdbArtworkService.extractSeasonHint(rawTitle) ??
+            TmdbArtworkService.extractSeasonHint(effectiveTitle);
     final effectiveYear = (ov != null && ov.matchedYear.trim().isNotEmpty)
         ? ov.matchedYear.trim()
         : rawYear;
@@ -3503,8 +3868,9 @@ class MacosHeadlessCoreBridge {
     }
     if (preferredBackdrop.isEmpty && effectiveTitle.isNotEmpty) {
       final cachedStylized = StylizedClearLogoService.instance.peekCached(
-        title: effectiveTitle,
+        title: rawTitle.isNotEmpty ? rawTitle : effectiveTitle,
         year: effectiveYear,
+        seasonHint: seasonHint,
       );
       if (cachedStylized != null &&
           cachedStylized.cleanBackdropUrl.trim().isNotEmpty) {
@@ -3512,7 +3878,9 @@ class MacosHeadlessCoreBridge {
             PosterLoader.upgradeUrlToHd(cachedStylized.cleanBackdropUrl);
       }
     }
-    if (preferredBackdrop.isEmpty && effectiveTitle.isNotEmpty) {
+    if (preferredBackdrop.isEmpty &&
+        effectiveTitle.isNotEmpty &&
+        (seasonHint == null || seasonHint <= 1)) {
       final cachedTmdb = TmdbArtworkService.instance.peekCachedArtwork(
         title: effectiveTitle,
         year: effectiveYear,
@@ -3521,6 +3889,24 @@ class MacosHeadlessCoreBridge {
       if (tmdbWide.isNotEmpty) {
         preferredBackdrop = PosterLoader.upgradeUrlToHd(tmdbWide);
       }
+    }
+    if (preferredBackdrop.isEmpty &&
+        effectiveTitle.isNotEmpty &&
+        TmdbArtworkService.currentConfig.isConfigured &&
+        seasonHint != null &&
+        seasonHint >= 2) {
+      try {
+        final tmdbHero = await TmdbArtworkService.instance
+            .fetchCleanBackdropAndLogo(
+              title: effectiveTitle,
+              year: effectiveYear,
+              preferTv: true,
+              seasonHint: seasonHint,
+            );
+        if (tmdbHero != null && tmdbHero.hasCleanBackdrop) {
+          preferredBackdrop = tmdbHero.cleanBackdropUrl;
+        }
+      } catch (_) {}
     }
     if (preferredBackdrop.isEmpty && videoId.isNotEmpty) {
       final curatedBackdrop = CuratedDiscoveryService.backdropFor(
@@ -3531,11 +3917,19 @@ class MacosHeadlessCoreBridge {
       }
     }
     if (preferredBackdrop.isNotEmpty) {
-      preferredBackdrop = PosterLoader.upgradeUrlToHd(preferredBackdrop);
+      preferredBackdrop = rewriteTmdbImageUrlToActiveMirror(
+        PosterLoader.upgradeUrlToHd(preferredBackdrop),
+        preferLandscape: true,
+      );
     }
-    final preferredOriginalBackdrop = preferredBackdrop.contains('/t/p/w1280/')
-        ? preferredBackdrop.replaceFirst('/t/p/w1280/', '/t/p/original/')
-        : preferredBackdrop;
+    final backdropHost =
+        Uri.tryParse(preferredBackdrop)?.host.toLowerCase() ?? '';
+    final allowOriginalUpgrade =
+        backdropHost.isEmpty || TmdbArtworkService.isDirectTmdbHost(backdropHost);
+    final preferredOriginalBackdrop =
+        (allowOriginalUpgrade && preferredBackdrop.contains('/t/p/w1280/'))
+            ? preferredBackdrop.replaceFirst('/t/p/w1280/', '/t/p/original/')
+            : preferredBackdrop;
     final preferredDoubanId =
         (ov != null && ov.source == 'douban') ? ov.subjectId.trim() : '';
 
@@ -3545,23 +3939,27 @@ class MacosHeadlessCoreBridge {
       return const <String, dynamic>{'filePath': ''};
     }
 
+    final seasonToken = seasonHint != null ? 's$seasonHint' : '';
     final digest = sha256
         .convert(
           utf8.encode(
-            'hero_hd3|$preferredOriginalBackdrop|$preferredDoubanId|$effectivePoster|$effectiveTitle|$effectiveYear',
+            'hero_hd4|$seasonToken|$preferredOriginalBackdrop|$preferredDoubanId|$effectivePoster|$effectiveTitle|$effectiveYear',
           ),
         )
         .toString()
         .substring(0, 32);
     final cacheDir = await _nativePosterCacheDir();
     final cachedFile = File(
-      '${cacheDir.path}${Platform.pathSeparator}hero_hd3_$digest.img',
+      '${cacheDir.path}${Platform.pathSeparator}hero_hd4_$digest.img',
     );
     try {
-      if (await cachedFile.exists() && await cachedFile.length() > 128) {
+      if (await cachedFile.exists() && await cachedFile.length() > 256) {
         return <String, dynamic>{'filePath': cachedFile.path};
       }
     } catch (_) {}
+
+    bool hasUsableBytes(Uint8List? data) =>
+        PosterLoader.looksLikeValidPosterBytes(data);
 
     Uint8List? bytes;
     if (_posterBytesResolver != null) {
@@ -3587,7 +3985,7 @@ class MacosHeadlessCoreBridge {
           );
         } catch (_) {}
       }
-      if ((bytes == null || bytes.isEmpty) && effectiveTitle.isNotEmpty) {
+      if (!hasUsableBytes(bytes) && effectiveTitle.isNotEmpty) {
         try {
           bytes = await PosterLoader.loadHdByTitle(
             effectiveTitle,
@@ -3597,7 +3995,7 @@ class MacosHeadlessCoreBridge {
           );
         } catch (_) {}
       }
-      if ((bytes == null || bytes.isEmpty) &&
+      if (!hasUsableBytes(bytes) &&
           (effectivePoster.isNotEmpty || effectiveTitle.isNotEmpty)) {
         try {
           bytes = await PosterLoader.load(
@@ -3609,11 +4007,409 @@ class MacosHeadlessCoreBridge {
       }
     }
 
-    if (bytes == null || bytes.length <= 128) {
+    if (!hasUsableBytes(bytes)) {
       return const <String, dynamic>{'filePath': ''};
     }
-    final saved = await _writePosterCacheBytes(cachedFile, bytes);
+    final saved = await _writePosterCacheBytes(cachedFile, bytes!);
     return <String, dynamic>{'filePath': saved.path};
+  }
+
+  static bool _isBingPollutedImageUrl(String url) {
+    final lower = url.trim().toLowerCase();
+    return lower.contains('bing.net') || lower.contains('bing.com');
+  }
+
+  static int? _extractSeasonHintFromTitle(String title) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return null;
+    final en = RegExp(
+      r'(?:^|[\s._\-\[\(【（])(?:Season[\s._\-]*0*(\d{1,2})|[Ss]0*(\d{1,2}))(?=$|[\s._\-\]\)】）])',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (en != null) {
+      final n = int.tryParse(en.group(1) ?? en.group(2) ?? '');
+      if (n != null && n > 0 && n <= 30) return n;
+    }
+    final cn = RegExp(r'第\s*([0-9一二三四五六七八九十两]+)\s*[季部]')
+        .firstMatch(trimmed);
+    if (cn != null) {
+      final raw = cn.group(1)!;
+      final direct = int.tryParse(raw);
+      if (direct != null && direct > 0 && direct <= 30) return direct;
+      const map = <String, int>{
+        '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5,
+        '六': 6, '七': 7, '八': 8, '九': 9, '十': 10,
+      };
+      if (map.containsKey(raw)) return map[raw];
+    }
+    return null;
+  }
+
+  /// Unified authoritative episode metadata resolver shared by the detail page,
+  /// background detail enrichment, and Feiniu-style single-episode scraping.
+  ///
+  /// Connects directly to TMDB (when configured), Douban, Bangumi (paginated),
+  /// Bilibili PGC, and 360 Baike `tvplot` — and NEVER injects random Bing Image
+  /// Search thumbnails as fake episode covers.
+  Future<Map<String, dynamic>> _resolveAuthoritativeEpisodeCatalog({
+    String source = '',
+    String subjectId = '',
+    required String title,
+    String year = '',
+    int? requestedSeason,
+    int hintEpisodeCount = 0,
+    int maxEpisodeNumber = 0,
+    bool includeEmptySlots = false,
+  }) async {
+    final normSource = source.trim().toLowerCase();
+    final normSubjectId = subjectId.trim();
+    final normTitle = title.trim();
+    final normYear = year.trim();
+    final targetMaxNeeded = math.max(
+      hintEpisodeCount.clamp(0, 600),
+      maxEpisodeNumber.clamp(0, 600),
+    );
+
+    final merged =
+        <int, ({String title, String summary, String coverUrl, String airDate})>{};
+
+    void upsertEpisode(
+      int epNum, {
+      String title = '',
+      String summary = '',
+      String coverUrl = '',
+      String airDate = '',
+      bool preferIncoming = false,
+    }) {
+      if (epNum <= 0 || epNum > 2000) return;
+      final cleanTitle = title.trim();
+      final cleanSummary = summary.trim();
+      final rawCover = coverUrl.trim();
+      final cleanCover = _isBingPollutedImageUrl(rawCover) ? '' : rawCover;
+      final cleanAir = airDate.trim();
+      final existing = merged[epNum];
+      if (existing == null) {
+        merged[epNum] = (
+          title: cleanTitle,
+          summary: cleanSummary,
+          coverUrl: cleanCover,
+          airDate: cleanAir,
+        );
+        return;
+      }
+      final existingTitleGeneric = existing.title.isEmpty ||
+          _isGenericEpisodeLabel(existing.title);
+      final incomingTitleGeneric =
+          cleanTitle.isEmpty || _isGenericEpisodeLabel(cleanTitle);
+      String nextTitle;
+      if (preferIncoming && !incomingTitleGeneric) {
+        nextTitle = cleanTitle;
+      } else if (!existingTitleGeneric) {
+        nextTitle = existing.title;
+      } else if (!incomingTitleGeneric) {
+        nextTitle = cleanTitle;
+      } else {
+        nextTitle = existing.title.isNotEmpty ? existing.title : cleanTitle;
+      }
+      final nextSummary = (preferIncoming && cleanSummary.isNotEmpty)
+          ? cleanSummary
+          : (existing.summary.isNotEmpty ? existing.summary : cleanSummary);
+      final nextCover = (preferIncoming && cleanCover.isNotEmpty)
+          ? cleanCover
+          : (existing.coverUrl.isNotEmpty ? existing.coverUrl : cleanCover);
+      final nextAir = (preferIncoming && cleanAir.isNotEmpty)
+          ? cleanAir
+          : (existing.airDate.isNotEmpty ? existing.airDate : cleanAir);
+      merged[epNum] = (
+        title: nextTitle,
+        summary: nextSummary,
+        coverUrl: nextCover,
+        airDate: nextAir,
+      );
+    }
+
+    var resolvedSource = normSource;
+    var resolvedSubjectId = normSubjectId;
+    var resolvedSeriesTitle = normTitle;
+    var selectedSeason = (requestedSeason != null && requestedSeason > 0)
+        ? requestedSeason
+        : 1;
+    var seasons = <Map<String, dynamic>>[];
+    var remoteEpisodeCount = hintEpisodeCount.clamp(0, 600);
+    var tmdbResolved = false;
+
+    // 1 & 2. Run direct TMDB lookup AND direct selected non-TMDB source lookup
+    // in parallel so custom reverse proxies (~4s) and Bangumi (~4s) don't stack
+    // sequentially and hit timeouts.
+    await Future.wait<void>([
+      if (TmdbArtworkService.currentConfig.isConfigured)
+        () async {
+          int tmdbId = 0;
+          if (normSource == 'tmdb' && normSubjectId.isNotEmpty) {
+            tmdbId = SeriesScraper.parseTmdbNumericId(normSubjectId);
+          }
+          if (tmdbId <= 0 && normTitle.isNotEmpty) {
+            try {
+              final matches = await TmdbArtworkService.instance
+                  .searchMatches(
+                    normTitle,
+                    year: normYear,
+                    preferTv: true,
+                    maxResults: 4,
+                  )
+                  .timeout(const Duration(seconds: 10));
+              final tvMatch =
+                  matches.where((m) => m.mediaType == 'tv').firstOrNull;
+              if (tvMatch != null && tvMatch.tmdbId > 0) {
+                tmdbId = tvMatch.tmdbId;
+              }
+            } catch (_) {}
+          }
+          if (tmdbId > 0) {
+            try {
+              final tmdbRes = await TmdbArtworkService.instance
+                  .fetchTvSeasonsAndEpisodes(
+                    tmdbId: tmdbId,
+                    seasonNumber: requestedSeason,
+                  )
+                  .timeout(const Duration(seconds: 12));
+              if (tmdbRes != null) {
+                tmdbResolved = true;
+                if (resolvedSource.isEmpty ||
+                    normSource == 'tmdb' ||
+                    tmdbRes.episodes.isNotEmpty) {
+                  resolvedSource = 'tmdb';
+                  resolvedSubjectId = 'tv:$tmdbId';
+                }
+                if (tmdbRes.seriesTitle.isNotEmpty) {
+                  resolvedSeriesTitle = tmdbRes.seriesTitle;
+                }
+                selectedSeason = tmdbRes.selectedSeason;
+                seasons = [
+                  for (final s in tmdbRes.seasons)
+                    <String, dynamic>{
+                      'seasonNumber': s.seasonNumber,
+                      'name': s.name,
+                      'episodeCount': s.episodeCount,
+                    },
+                ];
+                for (final ep in tmdbRes.episodes) {
+                  upsertEpisode(
+                    ep.episodeNumber,
+                    title: ep.title,
+                    summary: ep.summary,
+                    coverUrl: ep.coverUrl,
+                    airDate: ep.airDate,
+                    preferIncoming: true,
+                  );
+                }
+                if (tmdbRes.episodes.length > remoteEpisodeCount) {
+                  remoteEpisodeCount = tmdbRes.episodes.length;
+                }
+
+                // Multi-season cumulative episode pack support: when no explicit
+                // season was requested (e.g. files numbered 1..52 across Season 1+2)
+                // and Season 1 has fewer episodes than maxEpisodeNumber, fetch
+                // subsequent regular seasons in parallel and map cumulatively.
+                if (requestedSeason == null &&
+                    maxEpisodeNumber > tmdbRes.episodes.length) {
+                  final regularSeasons = tmdbRes.seasons
+                      .where((s) => s.seasonNumber > tmdbRes.selectedSeason && s.episodeCount > 0)
+                      .toList()
+                    ..sort((a, b) => a.seasonNumber.compareTo(b.seasonNumber));
+                  if (regularSeasons.isNotEmpty) {
+                    var cumulativeBase = tmdbRes.episodes.length;
+                    final seasonsToFetch = <({int seasonNumber, int offset})>[];
+                    for (final s in regularSeasons) {
+                      if (cumulativeBase >= maxEpisodeNumber ||
+                          seasonsToFetch.length >= 4) {
+                        break;
+                      }
+                      seasonsToFetch.add((
+                        seasonNumber: s.seasonNumber,
+                        offset: cumulativeBase,
+                      ));
+                      cumulativeBase += s.episodeCount;
+                    }
+                    if (seasonsToFetch.isNotEmpty) {
+                      final extraResults = await Future.wait(
+                        seasonsToFetch.map((req) async {
+                          try {
+                            final eps = await TmdbArtworkService.instance
+                                .fetchTvSeasonEpisodesOnly(
+                                  tmdbId: tmdbId,
+                                  seasonNumber: req.seasonNumber,
+                                )
+                                .timeout(const Duration(seconds: 10));
+                            return (offset: req.offset, episodes: eps);
+                          } catch (_) {
+                            return (
+                              offset: req.offset,
+                              episodes: const <TmdbTvEpisodeDetail>[],
+                            );
+                          }
+                        }),
+                      );
+                      for (final batch in extraResults) {
+                        for (final ep in batch.episodes) {
+                          final absNum = batch.offset + ep.episodeNumber;
+                          upsertEpisode(
+                            absNum,
+                            title: ep.title,
+                            summary: ep.summary,
+                            coverUrl: ep.coverUrl,
+                            airDate: ep.airDate,
+                            preferIncoming: true,
+                          );
+                          if (absNum > remoteEpisodeCount) {
+                            remoteEpisodeCount = absNum;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+        }(),
+      if (normSubjectId.isNotEmpty && normSource != 'tmdb')
+        () async {
+          if (normSource == 'bangumi') {
+            try {
+              final bgmEps = await SeriesScraper.fetchBangumiSubjectEpisodes(
+                normSubjectId,
+                maxEpisode: math.max(targetMaxNeeded, 200),
+              ).timeout(const Duration(seconds: 11));
+              for (final entry in bgmEps.entries) {
+                upsertEpisode(
+                  entry.key,
+                  title: entry.value.title,
+                  summary: entry.value.summary,
+                  coverUrl: entry.value.coverUrl,
+                  airDate: entry.value.airDate,
+                  preferIncoming: !tmdbResolved,
+                );
+              }
+              if (bgmEps.isNotEmpty) {
+                final maxBgm = bgmEps.keys.reduce(math.max);
+                if (maxBgm > remoteEpisodeCount) remoteEpisodeCount = maxBgm;
+              }
+            } catch (_) {}
+          } else if (normSource == 'bilibili') {
+            try {
+              final biliEps = await SeriesScraper.fetchBilibiliSeasonEpisodes(
+                normSubjectId,
+              ).timeout(const Duration(seconds: 8));
+              for (final entry in biliEps.entries) {
+                upsertEpisode(
+                  entry.key,
+                  title: entry.value.title,
+                  summary: entry.value.summary,
+                  coverUrl: entry.value.coverUrl,
+                  airDate: entry.value.airDate,
+                  preferIncoming: !tmdbResolved,
+                );
+              }
+              if (biliEps.isNotEmpty) {
+                final maxBili = biliEps.keys.reduce(math.max);
+                if (maxBili > remoteEpisodeCount) remoteEpisodeCount = maxBili;
+              }
+            } catch (_) {}
+          } else if (normSource == 'douban') {
+            try {
+              final dbInfo = await SeriesScraper.fetchDoubanTvOverview(
+                normSubjectId,
+              ).timeout(const Duration(seconds: 8));
+              if (dbInfo != null) {
+                if (dbInfo.title.isNotEmpty && resolvedSeriesTitle.isEmpty) {
+                  resolvedSeriesTitle = dbInfo.title;
+                }
+                if (dbInfo.episodeCount > remoteEpisodeCount) {
+                  remoteEpisodeCount = dbInfo.episodeCount;
+                }
+              }
+            } catch (_) {}
+          }
+        }(),
+    ]);
+
+    // 3. Authoritative Chinese text/cover enrichment (360 Baike tvplot +
+    // Bilibili PGC + paginated Bangumi) when TMDB is unconfigured or leaves
+    // Chinese episode titles/summaries blank. NEVER uses Bing image search, and
+    // NEVER runs unseasoned Season-1 Baike/Bangumi fallback over Season 2+!
+    final isSpecificLaterSeason =
+        requestedSeason != null && requestedSeason > 1 && tmdbResolved;
+    final needsTextEnrichment = normTitle.isNotEmpty &&
+        !isSpecificLaterSeason &&
+        (merged.isEmpty ||
+            merged.values.any(
+              (v) => v.title.isEmpty || v.summary.isEmpty,
+            ) ||
+            (maxEpisodeNumber > 0 && !merged.containsKey(maxEpisodeNumber)));
+    if (needsTextEnrichment) {
+      try {
+        final fallbackMeta = await PosterLoader.fetchSeriesEpisodeMetadata(
+          normTitle,
+          year: normYear,
+        ).timeout(const Duration(seconds: 7));
+        for (final entry in fallbackMeta.entries) {
+          upsertEpisode(
+            entry.key,
+            title: entry.value.title,
+            summary: entry.value.summary,
+            coverUrl: entry.value.coverUrl,
+            preferIncoming: false,
+          );
+        }
+      } catch (_) {}
+    }
+
+    final maxMergedKey =
+        merged.isEmpty ? 0 : merged.keys.reduce(math.max);
+    final effectiveMax = math
+        .max(
+          math.max(remoteEpisodeCount, maxMergedKey),
+          targetMaxNeeded,
+        )
+        .clamp(0, 600);
+
+    final numbers = <int>{...merged.keys};
+    if (includeEmptySlots && effectiveMax > 0) {
+      for (var i = 1; i <= effectiveMax; i++) {
+        numbers.add(i);
+      }
+    }
+    final sortedNums = numbers.toList()..sort();
+
+    if (seasons.isEmpty) {
+      seasons = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'seasonNumber': selectedSeason,
+          'name': '第 $selectedSeason 季',
+          'episodeCount': sortedNums.length,
+        },
+      ];
+    }
+
+    return <String, dynamic>{
+      'source': resolvedSource.isNotEmpty ? resolvedSource : 'douban',
+      'subjectId': resolvedSubjectId,
+      'seriesTitle': resolvedSeriesTitle,
+      'selectedSeason': selectedSeason,
+      'seasons': seasons,
+      'episodes': [
+        for (final num in sortedNums)
+          <String, dynamic>{
+            'episodeNumber': num,
+            'title': merged[num]?.title ?? '',
+            'summary': merged[num]?.summary ?? '',
+            'coverUrl': merged[num]?.coverUrl ?? '',
+            'airDate': merged[num]?.airDate ?? '',
+          },
+      ],
+      'stills': const <String>[],
+    };
   }
 
   Future<Map<String, dynamic>> _rpcFetchEpisodeMetadata(
@@ -3621,65 +4417,33 @@ class MacosHeadlessCoreBridge {
   ) async {
     final title = _str(args, 'title').trim();
     final year = _str(args, 'year').trim();
-    final episodeCount = _int(args, 'episodeCount', 0).clamp(0, 500);
-    if (title.isEmpty) {
+    final source = _str(args, 'source').trim();
+    final subjectId = _str(args, 'subjectId').trim();
+    final seasonNumber =
+        _optInt(args, 'seasonNumber') ?? _extractSeasonHintFromTitle(title);
+    final episodeCount = _int(args, 'episodeCount', 0).clamp(0, 600);
+    final maxEpisodeNumber = _int(args, 'maxEpisodeNumber', 0).clamp(0, 600);
+    if (title.isEmpty && subjectId.isEmpty) {
       return const <String, dynamic>{
         'episodes': <Map<String, dynamic>>[],
         'stills': <String>[],
       };
     }
 
-    Map<int, EpisodeRealMeta> metaMap = const {};
-    List<String> stills = const [];
-    await Future.wait<void>([
-      () async {
-        try {
-          metaMap = await PosterLoader.fetchSeriesEpisodeMetadata(
-            title,
-            year: year,
-          ).timeout(const Duration(seconds: 7));
-        } catch (_) {}
-      }(),
-      () async {
-        try {
-          stills = await PosterLoader.fetchSeriesEpisodeStills(
-            title,
-            year: year,
-          ).timeout(const Duration(seconds: 6));
-        } catch (_) {}
-      }(),
-    ]);
-
-    final maxNum = metaMap.keys.fold<int>(
-      episodeCount,
-      (prev, next) => next > prev ? next : prev,
+    final catalog = await _resolveAuthoritativeEpisodeCatalog(
+      source: source,
+      subjectId: subjectId,
+      title: title,
+      year: year,
+      requestedSeason: seasonNumber,
+      hintEpisodeCount: episodeCount,
+      maxEpisodeNumber: maxEpisodeNumber,
+      includeEmptySlots: false,
     );
-    final entries = <Map<String, dynamic>>[];
-    final numbers = <int>{...metaMap.keys};
-    if (stills.isNotEmpty && maxNum > 0) {
-      final cap = maxNum.clamp(0, 120);
-      for (var i = 1; i <= cap; i++) {
-        numbers.add(i);
-      }
-    }
-    final sortedNums = numbers.toList()..sort();
-    for (final num in sortedNums) {
-      final m = metaMap[num];
-      var cover = m?.coverUrl.trim() ?? '';
-      if (cover.isEmpty && stills.isNotEmpty) {
-        cover = stills[(num - 1) % stills.length];
-      }
-      entries.add(<String, dynamic>{
-        'episodeNumber': num,
-        'title': m?.title.trim() ?? '',
-        'summary': m?.summary.trim() ?? '',
-        'coverUrl': cover,
-      });
-    }
-
     return <String, dynamic>{
-      'episodes': entries,
-      'stills': stills,
+      'source': catalog['source'] ?? '',
+      'episodes': catalog['episodes'] ?? const <Map<String, dynamic>>[],
+      'stills': const <String>[],
     };
   }
 
@@ -3687,14 +4451,22 @@ class MacosHeadlessCoreBridge {
     Map<String, dynamic> args,
   ) async {
     final keyword = _str(args, 'keyword').trim();
-    final candidates = await SeriesScraper.searchCandidates(keyword);
+    final filter = _str(args, 'filter', 'all').trim();
+    final candidates = await SeriesScraper.searchCandidates(
+      keyword,
+      filter: filter.isEmpty ? 'all' : filter,
+    );
     return <String, dynamic>{
       'candidates': [
         for (final c in candidates)
           <String, dynamic>{
             'id': '${c.source}:${c.subjectId}',
+            'source': c.source,
+            'subjectId': c.subjectId,
             'title': c.title,
             'year': c.year,
+            'isTv': c.isTv,
+            'episodeCount': c.episodeCount ?? 0,
             'mediaType': c.mediaBadge.isNotEmpty
                 ? c.mediaBadge
                 : (c.isTv ? '剧集' : '电影'),
@@ -3702,6 +4474,156 @@ class MacosHeadlessCoreBridge {
             'subtitle': c.subtitle,
           },
       ],
+    };
+  }
+
+  /// Fetches seasons and visual episode metadata for a candidate work so users
+  /// can perform Feiniu-style per-episode manual search & binding.
+  Future<Map<String, dynamic>> _rpcFetchCandidateEpisodes(
+    Map<String, dynamic> args,
+  ) async {
+    final source = _str(args, 'source').trim().toLowerCase();
+    final subjectId = _str(args, 'subjectId').trim();
+    final title = _str(args, 'title').trim();
+    final year = _str(args, 'year').trim();
+    final requestedSeason = _optInt(args, 'seasonNumber');
+    final hintEpisodeCount = _int(args, 'episodeCount', 0).clamp(0, 600);
+    final maxEpisodeNumber = _int(args, 'maxEpisodeNumber', 0).clamp(0, 600);
+
+    return _resolveAuthoritativeEpisodeCatalog(
+      source: source,
+      subjectId: subjectId,
+      title: title,
+      year: year,
+      requestedSeason: requestedSeason,
+      hintEpisodeCount: hintEpisodeCount,
+      maxEpisodeNumber: maxEpisodeNumber,
+      includeEmptySlots: true,
+    );
+  }
+
+  /// Persists or clears a Feiniu-style per-episode manual calibration (with
+  /// optional sequential cascade for following uncalibrated files).
+  Future<Map<String, dynamic>> _rpcSaveEpisodeCalibration(
+    Map<String, dynamic> args,
+  ) async {
+    final siteKey = _str(args, 'siteKey').trim();
+    final videoId = _str(args, 'videoId').trim();
+    final stableKey = _str(args, 'stableKey').trim();
+    final rawName = _str(args, 'rawName').trim();
+    final clear = _bool(args, 'clear', false);
+    if (siteKey.isEmpty || videoId.isEmpty || (stableKey.isEmpty && rawName.isEmpty)) {
+      throw const _RpcException('invalid_args', '缺少单集校准标识');
+    }
+
+    final isPrivate = _isSitePrivate(siteKey);
+    final existing = storage.getSeriesScrapeOverride(
+          siteKey,
+          videoId,
+          isPrivate: isPrivate,
+        ) ??
+        const SeriesScrapeOverride();
+    final nextCalibs = Map<String, EpisodeManualCalibration>.from(
+      existing.episodeCalibrations,
+    );
+    final nextLegacy = Map<String, int>.from(existing.episodeNumberOverrides);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+
+    void applyOne({
+      required String key,
+      required String name,
+      required bool shouldClear,
+      Map<String, dynamic>? payload,
+    }) {
+      if (shouldClear || payload == null) {
+        if (key.isNotEmpty) nextCalibs.remove(key);
+        if (name.isNotEmpty) nextLegacy.remove(name);
+        return;
+      }
+      final prev = key.isNotEmpty ? nextCalibs[key] : null;
+      final isSpecial = _bool(payload, 'isSpecial', false);
+      final season = _optInt(payload, 'seasonNumber');
+      final episode = _optInt(payload, 'episodeNumber');
+      final workTitle = _str(payload, 'workTitle').trim();
+      final workSource = _str(payload, 'workSource').trim();
+      final workSubjectId = _str(payload, 'workSubjectId').trim();
+      final epTitle = _str(payload, 'episodeTitle').trim();
+      final epSummary = _str(payload, 'episodeSummary').trim();
+      final epCover = _str(payload, 'episodeCoverUrl').trim();
+
+      final calib = EpisodeManualCalibration(
+        seasonNumber: (!isSpecial && season != null && season > 0) ? season : null,
+        episodeNumber: (!isSpecial && episode != null && episode > 0) ? episode : null,
+        isSpecial: isSpecial,
+        workTitle: workTitle,
+        workSource: workSource,
+        workSubjectId: workSubjectId,
+        episodeTitle: epTitle,
+        episodeSummary: epSummary,
+        episodeCoverUrl: epCover,
+        danmuBoundEpisodeId: prev?.danmuBoundEpisodeId ?? '',
+        danmuSourceOrigin: prev?.danmuSourceOrigin ?? '',
+        danmuAnimeId: prev?.danmuAnimeId ?? '',
+        danmuAnimeTitle: prev?.danmuAnimeTitle ?? '',
+        danmuEpisodeTitle: prev?.danmuEpisodeTitle ?? '',
+        updatedAtMs: nowMs,
+      );
+      if (calib.isEmpty) {
+        if (key.isNotEmpty) nextCalibs.remove(key);
+        if (name.isNotEmpty) nextLegacy.remove(name);
+      } else {
+        final effectiveKey = key.isNotEmpty ? key : name;
+        nextCalibs[effectiveKey] = calib;
+        if (!isSpecial &&
+            calib.seasonNumber == null &&
+            calib.episodeNumber != null &&
+            calib.episodeNumber! > 0 &&
+            name.isNotEmpty) {
+          nextLegacy[name] = calib.episodeNumber!;
+        } else if (name.isNotEmpty) {
+          nextLegacy.remove(name);
+        }
+      }
+    }
+
+    final rawCalib = args['calibration'];
+    applyOne(
+      key: stableKey,
+      name: rawName,
+      shouldClear: clear,
+      payload: rawCalib is Map ? _normalizeMap(rawCalib) : null,
+    );
+
+    final rawCascade = args['cascadeItems'];
+    if (!clear && rawCascade is List) {
+      for (final item in rawCascade.whereType<Map>()) {
+        final map = _normalizeMap(item);
+        final cKey = _str(map, 'stableKey').trim();
+        final cName = _str(map, 'rawName').trim();
+        if (cKey.isEmpty && cName.isEmpty) continue;
+        applyOne(
+          key: cKey,
+          name: cName,
+          shouldClear: false,
+          payload: map,
+        );
+      }
+    }
+
+    final updated = existing.copyWith(
+      episodeCalibrations: nextCalibs,
+      episodeNumberOverrides: nextLegacy,
+      updatedAtMs: nowMs,
+    );
+    await storage.saveSeriesScrapeOverride(
+      siteKey,
+      videoId,
+      updated,
+      isPrivate: isPrivate,
+    );
+    return <String, dynamic>{
+      'success': true,
+      'override': _serializeScrapeOverride(updated),
     };
   }
 
@@ -3765,8 +4687,17 @@ class MacosHeadlessCoreBridge {
       }
     }
 
+    final source = ovMap.containsKey('source')
+        ? (ovMap['source']?.toString().trim() ?? '')
+        : (existing?.source ?? '');
+    final subjectId = ovMap.containsKey('subjectId')
+        ? (ovMap['subjectId']?.toString().trim() ?? '')
+        : (existing?.subjectId ?? '');
+
     final next = (existing ?? const SeriesScrapeOverride()).copyWith(
       matchedTitle: title,
+      source: source,
+      subjectId: subjectId,
       episodeOffset: episodeOffset,
       hideSpecials: hideSpecials,
       danmuAnimeId: danmuAnimeId,
@@ -4192,14 +5123,23 @@ class MacosHeadlessCoreBridge {
     final lineName = _str(args, 'lineName').trim();
     final episodeIndex = _int(args, 'episodeIndex', 0);
     final isLive = _bool(args, 'isLive', false);
+    final ignoreResume = _bool(args, 'ignoreResume', false);
     final rawEpisode = args['episode'];
     if (rawEpisode is! Map) {
       throw const _RpcException('invalid_args', '缺少剧集信息 episode');
     }
     final episode = _parseEpisode(_normalizeMap(rawEpisode));
 
+    // Mark this session as the sole active session for this video BEFORE any
+    // await so stale ticks from a previous episode can never overwrite history
+    // under the new episodeIndex while resolving.
+    _releasedPlaybackSessions.remove(sessionId);
+    if (!isLive && siteKey.isNotEmpty && videoId.isNotEmpty) {
+      _latestPlaybackSessionByVideo['$siteKey\n$videoId'] = sessionId;
+    }
+
     // Release any previous lease/Emby session owned by this sessionId first.
-    await _releaseSession(sessionId);
+    await _releaseSession(sessionId, markReleased: false);
 
     final resolutionCancel = Completer<void>();
     _inFlightResolutions[sessionId] = resolutionCancel;
@@ -4408,6 +5348,12 @@ class MacosHeadlessCoreBridge {
           hasLocalGateway ? const <String, String>{} : headers;
 
       _activeLeases[sessionId] = bundle;
+      _activeSessionHistoryMeta[sessionId] = (
+        episodeUrl: episode.url,
+        episodeName: episode.name,
+        episodeNumber: episode.sourceEpisodeNumber,
+        seasonNumber: episode.sourceSeasonNumber,
+      );
       if (embySession != null) {
         _activeEmbySessions[sessionId] = embySession;
       }
@@ -4430,15 +5376,50 @@ class MacosHeadlessCoreBridge {
           videoSkipOutro > 0 ? videoSkipOutro : storage.skipOutroSec;
 
       var resumePositionMs = 0;
-      if (!isLive && videoId.isNotEmpty) {
-        for (final h in storage.getWatchHistory(forPrivate: isSitePrivate)) {
-          if (h.site == resolvedSiteKey && h.id == videoId) {
-            if (h.index == episodeIndex ||
-                (h.episode.isNotEmpty && h.episode == episode.name)) {
-              resumePositionMs = h.resumePosition;
-            }
-            break;
+      if (!isLive && !ignoreResume && videoId.isNotEmpty) {
+        final ov = storage.getSeriesScrapeOverride(
+          resolvedSiteKey,
+          videoId,
+          isPrivate: isSitePrivate,
+        );
+        var playTmdbKey = '';
+        var playDoubanId = '';
+        if (ov != null) {
+          if (ov.source == 'tmdb' && ov.subjectId.trim().isNotEmpty) {
+            final rawSub = ov.subjectId.trim().toLowerCase();
+            playTmdbKey = rawSub.contains(':')
+                ? WatchHistoryEntry.sanitizeTmdbKey(rawSub)
+                : WatchHistoryEntry.sanitizeTmdbKey(
+                    '${ov.isTv ? 'tv' : 'movie'}:$rawSub',
+                  );
+          } else if (ov.source == 'douban') {
+            playDoubanId = WatchHistoryEntry.sanitizeDoubanId(ov.subjectId);
           }
+        }
+        final scopedPlayHistory = isSitePrivate
+            ? storage
+                .getWatchHistory(forPrivate: true)
+                .where((h) => _isSitePrivate(h.site))
+                .toList(growable: false)
+            : storage.getWatchHistory(forPrivate: false);
+        final epMatch = CrossSourceHistoryMerger.findBestBookmarkForEpisode(
+          scopedPlayHistory,
+          siteKey: resolvedSiteKey,
+          videoId: videoId,
+          title: title,
+          lineName: lineName,
+          episodeName: episode.name,
+          episodeUrl: episode.url,
+          episodeIndex: episodeIndex,
+          episodeNumber: episode.sourceEpisodeNumber,
+          seasonNumber: episode.sourceSeasonNumber,
+          tmdbKey: playTmdbKey,
+          doubanId: playDoubanId,
+          year: ov?.matchedYear ?? '',
+          mergeAcrossSources: storage.historyCrossSourceMerge,
+        );
+        if (epMatch != null) {
+          resumePositionMs = epMatch.resumePositionMs;
         }
       }
 
@@ -4486,8 +5467,10 @@ class MacosHeadlessCoreBridge {
             },
         ],
         'specBadges': specBadges,
-        'episodeTitle':
-            resolved.name.isNotEmpty ? resolved.name : episode.name,
+        'episodeTitle': (resolved.name.isNotEmpty &&
+                !_isGenericEpisodeLabel(resolved.name))
+            ? resolved.name
+            : episode.name,
         'lineName': lineName,
         'resolvedSiteKey': resolvedSiteKey,
       };
@@ -4566,7 +5549,46 @@ class MacosHeadlessCoreBridge {
     return best;
   }
 
-  Future<void> _releaseSession(String sessionId) async {
+  static bool _isGenericEpisodeLabel(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.isEmpty) return true;
+    return const <String>{
+      '正片',
+      '全集',
+      '高清',
+      '超清',
+      '蓝光',
+      '原画',
+      '4k',
+      '1080p',
+      '720p',
+      'hd',
+      'bd',
+      'tc',
+      'ts',
+      '国语',
+      '粤语',
+      '中字',
+      '播放',
+    }.contains(lower);
+  }
+
+  void _recordReleasedSession(String sessionId) {
+    if (sessionId.isEmpty) return;
+    _releasedPlaybackSessions.add(sessionId);
+    while (_releasedPlaybackSessions.length > 64) {
+      _releasedPlaybackSessions.remove(_releasedPlaybackSessions.first);
+    }
+  }
+
+  Future<void> _releaseSession(
+    String sessionId, {
+    bool markReleased = true,
+  }) async {
+    if (markReleased) {
+      _recordReleasedSession(sessionId);
+    }
+    _activeSessionHistoryMeta.remove(sessionId);
     final inFlight = _inFlightResolutions.remove(sessionId);
     if (inFlight != null && !inFlight.isCompleted) {
       inFlight.complete();
@@ -4604,11 +5626,47 @@ class MacosHeadlessCoreBridge {
     final title = _str(args, 'title').trim();
     final poster = _str(args, 'poster').trim();
     final lineName = _str(args, 'lineName').trim();
-    final episodeName = _str(args, 'episodeName').trim();
+    final episodeNameArg = _str(args, 'episodeName').trim();
+    final episodeUrlArg = _str(args, 'episodeUrl').trim();
     final episodeIndex = _int(args, 'episodeIndex', 0);
     final positionMs = _int(args, 'positionMs', 0);
     final durationMs = _int(args, 'durationMs', 0);
     final paused = _bool(args, 'paused', false);
+    final finalReport = _bool(args, 'finalReport', false);
+    final sessionMeta = _activeSessionHistoryMeta[sessionId];
+    final effectiveEpisodeUrl = episodeUrlArg.isNotEmpty
+        ? episodeUrlArg
+        : (sessionMeta?.episodeUrl ?? '');
+    var episodeName = episodeNameArg;
+    if (WatchHistoryEntry.isGenericEpisodeLabel(episodeName)) {
+      final sessionRawName = sessionMeta?.episodeName.trim() ?? '';
+      if (sessionRawName.isNotEmpty &&
+          !WatchHistoryEntry.isGenericEpisodeLabel(sessionRawName)) {
+        episodeName = sessionRawName;
+      } else if (sessionMeta?.episodeNumber != null &&
+          sessionMeta!.episodeNumber! > 0) {
+        final s = sessionMeta.seasonNumber;
+        final e = sessionMeta.episodeNumber!;
+        episodeName = (s != null && s > 0)
+            ? 'S${s.toString().padLeft(2, '0')}E${e.toString().padLeft(2, '0')}'
+            : '第$e集';
+      }
+    }
+
+    // Drop stale/racing progress reports from sessions that were already
+    // superseded or released (unless explicitly sent as the final synchronous
+    // snapshot right before releasing an episode).
+    if (!finalReport && sessionId.isNotEmpty) {
+      if (_releasedPlaybackSessions.contains(sessionId)) {
+        return const <String, dynamic>{'success': true, 'ignored': true};
+      }
+      if (siteKey.isNotEmpty && videoId.isNotEmpty) {
+        final latest = _latestPlaybackSessionByVideo['$siteKey\n$videoId'];
+        if (latest != null && latest.isNotEmpty && latest != sessionId) {
+          return const <String, dynamic>{'success': true, 'ignored': true};
+        }
+      }
+    }
 
     final emby = _activeEmbySessions[sessionId];
     if (emby != null) {
@@ -4624,6 +5682,23 @@ class MacosHeadlessCoreBridge {
         videoId.isNotEmpty &&
         !isSyntheticSite &&
         (!isPrivateSite || _privateUnlocked)) {
+      final driveKey =
+          WatchHistoryEntry.detectDriveKeyFromUrl(effectiveEpisodeUrl).isNotEmpty
+              ? WatchHistoryEntry.detectDriveKeyFromUrl(effectiveEpisodeUrl)
+              : WatchHistoryEntry.detectDriveKeyFromLineName(lineName);
+      final episodeMediaId =
+          WatchHistoryEntry.mediaIdentityForUrl(effectiveEpisodeUrl);
+      final episodeKey =
+          WatchHistoryEntry.stableEpisodeKey(effectiveEpisodeUrl);
+      final shareUrl = WatchHistoryEntry.extractShareUrl(effectiveEpisodeUrl);
+      final ov = storage.getSeriesScrapeOverride(
+        siteKey,
+        videoId,
+        isPrivate: isPrivateSite,
+      );
+      final tmdbKey = (ov != null && ov.source == 'tmdb') ? ov.subjectId : '';
+      final doubanId = (ov != null && ov.source == 'douban') ? ov.subjectId : '';
+      final mediaYear = ov?.matchedYear ?? '';
       await storage.upsertWatchHistory(
         WatchHistoryEntry(
           site: siteKey,
@@ -4631,7 +5706,14 @@ class MacosHeadlessCoreBridge {
           title: title,
           poster: poster,
           line: lineName,
+          driveKey: driveKey,
           episode: episodeName,
+          episodeKey: episodeKey,
+          episodeMediaId: episodeMediaId,
+          shareUrl: shareUrl,
+          tmdbKey: tmdbKey,
+          doubanId: doubanId,
+          mediaYear: mediaYear,
           index: episodeIndex,
           position: positionMs,
           duration: durationMs,
@@ -5199,7 +6281,19 @@ class MacosHeadlessCoreBridge {
     if (siteKey.isNotEmpty &&
         videoId.isNotEmpty &&
         _isSitePrivate(siteKey) == _privateUnlocked) {
-      await storage.removeWatchHistoryItem(siteKey, videoId);
+      final matching = CrossSourceHistoryMerger.matchingEntriesForRemoval(
+        _activeSpaceWatchHistory(),
+        siteKey: siteKey,
+        videoId: videoId,
+        mergeAcrossSources: storage.historyCrossSourceMerge,
+      );
+      if (matching.isNotEmpty) {
+        for (final entry in matching) {
+          await storage.removeWatchHistoryItem(entry.site, entry.id);
+        }
+      } else {
+        await storage.removeWatchHistoryItem(siteKey, videoId);
+      }
     }
     return <String, dynamic>{'history': _serializeHistory()};
   }
@@ -5773,6 +6867,15 @@ class MacosHeadlessCoreBridge {
     final syncSubs = _bool(args, 'syncSubs', storage.webdavSyncSubs);
     final syncHistory = _bool(args, 'syncHistory', storage.webdavSyncHistory);
     final syncDanmu = _bool(args, 'syncDanmu', storage.webdavSyncDanmu);
+    final syncTmdbMirrors =
+        _bool(args, 'syncTmdbMirrors', storage.webdavSyncTmdbMirrors);
+    final syncSkipSettings =
+        _bool(args, 'syncSkipSettings', storage.webdavSyncSkipSettings);
+    final syncFavoriteCalibrations = _bool(
+      args,
+      'syncFavoriteCalibrations',
+      storage.webdavSyncFavoriteCalibrations,
+    );
 
     await storage.saveWebdavConfig(
       url: url,
@@ -5782,6 +6885,9 @@ class MacosHeadlessCoreBridge {
       syncSubs: syncSubs,
       syncHistory: syncHistory,
       syncDanmu: syncDanmu,
+      syncTmdbMirrors: syncTmdbMirrors,
+      syncSkipSettings: syncSkipSettings,
+      syncFavoriteCalibrations: syncFavoriteCalibrations,
     );
     return _serializeSyncConfig();
   }
@@ -6066,6 +7172,29 @@ class MacosHeadlessCoreBridge {
         _bool(patch, 'playerAlwaysShowClock', false),
       );
     }
+    if (patch.containsKey('singleClickPlayPause')) {
+      await storage.setSingleClickPlayPause(
+        _bool(patch, 'singleClickPlayPause', true),
+      );
+    }
+    if (patch.containsKey('autoMountEmbeddedSubtitles')) {
+      await storage.setAutoMountEmbeddedSubtitles(
+        _bool(patch, 'autoMountEmbeddedSubtitles', true),
+      );
+    }
+    if (patch.containsKey('favoriteUpdateCheckEnabled')) {
+      await storage.setFavoriteUpdateCheckEnabled(
+        _bool(patch, 'favoriteUpdateCheckEnabled', true),
+      );
+    }
+    if (patch.containsKey('historyCrossSourceMerge')) {
+      await storage.setHistoryCrossSourceMerge(
+        _bool(patch, 'historyCrossSourceMerge', true),
+      );
+      emitEvent('historyChanged', <String, dynamic>{
+        'history': _serializeHistory(),
+      });
+    }
     if (patch.containsKey('nextEpisodePrebufferEnabled')) {
       await storage.setNextEpisodePrebufferEnabled(
         _bool(patch, 'nextEpisodePrebufferEnabled', false),
@@ -6154,6 +7283,19 @@ class MacosHeadlessCoreBridge {
       await storage.setTmdbLanguage(_str(args, 'language', 'zh-CN').trim());
     }
     _syncTmdbRuntimeConfig();
+    final apiHost = Uri.tryParse(TmdbArtworkService.currentConfig.normalizedApiBaseUrl)?.host ?? '';
+    final imgHost = Uri.tryParse(TmdbArtworkService.currentConfig.normalizedImageBaseUrl)?.host ?? '';
+    TmdbArtworkService.clearHostCircuit(apiHost);
+    TmdbArtworkService.clearHostCircuit(imgHost);
+    emitEvent('favoritesUpdated', <String, dynamic>{
+      'favorites': _serializeFavorites(),
+    });
+    emitEvent('historyUpdated', <String, dynamic>{
+      'history': _serializeHistory(),
+    });
+    emitEvent('favoriteUpdatesChanged', <String, dynamic>{
+      'updates': _serializeFavoriteUpdates(),
+    });
     return _serializeTmdbConfig(includeRawKey: true);
   }
 
@@ -6279,6 +7421,7 @@ class MacosHeadlessCoreBridge {
       } catch (_) {}
       for (final sub in const [
         'marco_native_poster_v1',
+        'marco_poster_cache_v7',
         'marco_poster_cache_v6',
       ]) {
         try {
@@ -6889,6 +8032,7 @@ class MacosHeadlessCoreBridge {
       'removedSiteKeys': [for (final r in removedEntries) r.site.key],
       'lives': _visibleLives().map(_serializeLiveSource).toList(),
       'favorites': _serializeFavorites(),
+      'favoriteUpdates': _serializeFavoriteUpdates(),
       'history': _serializeHistory(),
       'downloads': _serializeDownloads(),
       'searchHistory': storage.getSearchHistory(forPrivate: _privateUnlocked),
@@ -6914,6 +8058,269 @@ class MacosHeadlessCoreBridge {
       return '${trimmed.substring(0, 2)}••••${trimmed.substring(trimmed.length - 2)}';
     }
     return '${trimmed.substring(0, 4)}••••${trimmed.substring(trimmed.length - 4)}';
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7b. Online Subtitle Search & Download Staging
+  // ---------------------------------------------------------------------------
+
+  Map<String, dynamic> _serializeOnlineSubtitleConfig() => <String, dynamic>{
+        'hasAssrtToken': storage.assrtToken.isNotEmpty,
+        'assrtTokenMasked': _maskSecret(storage.assrtToken),
+        'hasOpenSubtitlesKey': storage.openSubtitlesApiKey.isNotEmpty,
+        'openSubtitlesKeyMasked': _maskSecret(storage.openSubtitlesApiKey),
+      };
+
+  Future<Map<String, dynamic>> _rpcSubtitleOnlineConfigGet() async {
+    return _serializeOnlineSubtitleConfig();
+  }
+
+  Future<Map<String, dynamic>> _rpcSubtitleOnlineConfigSave(
+    Map<String, dynamic> args,
+  ) async {
+    if (_bool(args, 'clearAssrtToken', false)) {
+      await storage.setAssrtToken('');
+    } else if (args.containsKey('assrtToken')) {
+      final token = _str(args, 'assrtToken').trim();
+      if (token.isNotEmpty) {
+        await storage.setAssrtToken(token);
+      }
+    }
+    if (_bool(args, 'clearOpenSubtitlesKey', false)) {
+      await storage.setOpenSubtitlesApiKey('');
+    } else if (args.containsKey('openSubtitlesApiKey')) {
+      final key = _str(args, 'openSubtitlesApiKey').trim();
+      if (key.isNotEmpty) {
+        await storage.setOpenSubtitlesApiKey(key);
+      }
+    }
+    return _serializeOnlineSubtitleConfig();
+  }
+
+  Future<Map<String, dynamic>> _rpcSubtitleOnlineSearch(
+    Map<String, dynamic> args,
+  ) async {
+    final query = _str(args, 'query');
+    final manualQuery = _bool(args, 'manualQuery', false);
+    final res = await OnlineSubtitleService.search(
+      query: query,
+      manualQuery: manualQuery,
+      assrtToken: storage.assrtToken,
+      openSubtitlesApiKey: storage.openSubtitlesApiKey,
+    );
+    return res.toJson();
+  }
+
+  Future<Map<String, dynamic>> _rpcSubtitleOnlineDownload(
+    Map<String, dynamic> args,
+  ) async {
+    final provider = _str(args, 'provider').trim();
+    final id = _str(args, 'id').trim();
+    final title = _str(args, 'title').trim();
+    final language = _str(args, 'language').trim();
+    final format = _str(args, 'format', 'SRT').trim();
+    if (provider.isEmpty || id.isEmpty) {
+      throw const _RpcException('invalid_args', '缺少在线字幕候选参数');
+    }
+    final cacheDir = await getTemporaryDirectory();
+    final staged = await OnlineSubtitleService.downloadAndStage(
+      candidate: OnlineSubtitleCandidate(
+        provider: provider,
+        id: id,
+        title: title,
+        language: language,
+        format: format,
+      ),
+      cacheDir: cacheDir,
+      assrtToken: storage.assrtToken,
+      openSubtitlesApiKey: storage.openSubtitlesApiKey,
+      privateSession: _privateUnlocked,
+    );
+    return staged.toJson();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7c. Multi-Platform Ratings & Weekly Follow Calendar
+  // ---------------------------------------------------------------------------
+
+  Map<String, dynamic> _serializeTrackingConfig() => <String, dynamic>{
+        'hasMdblistKey': storage.mdblistApiKey.isNotEmpty,
+        'mdblistKeyMasked': _maskSecret(storage.mdblistApiKey),
+        'bangumiUsername': storage.bangumiUsername,
+        'hasBangumiToken': storage.bangumiToken.isNotEmpty,
+        'bangumiTokenMasked': _maskSecret(storage.bangumiToken),
+        'hasTraktClientId': storage.traktClientId.isNotEmpty,
+        'traktClientIdMasked': _maskSecret(storage.traktClientId),
+        'hasTraktToken': storage.traktToken.isNotEmpty,
+        'traktTokenMasked': _maskSecret(storage.traktToken),
+      };
+
+  Future<Map<String, dynamic>> _rpcTrackingConfigGet() async {
+    return _serializeTrackingConfig();
+  }
+
+  Future<Map<String, dynamic>> _rpcTrackingConfigSave(
+    Map<String, dynamic> args,
+  ) async {
+    if (_bool(args, 'clearMdblistKey', false)) {
+      await storage.setMdblistApiKey('');
+    } else if (args.containsKey('mdblistApiKey')) {
+      final k = _str(args, 'mdblistApiKey').trim();
+      if (k.isNotEmpty) await storage.setMdblistApiKey(k);
+    }
+    if (args.containsKey('bangumiUsername')) {
+      await storage.setBangumiUsername(_str(args, 'bangumiUsername'));
+    }
+    if (_bool(args, 'clearBangumiToken', false)) {
+      await storage.setBangumiToken('');
+    } else if (args.containsKey('bangumiToken')) {
+      final t = _str(args, 'bangumiToken').trim();
+      if (t.isNotEmpty) await storage.setBangumiToken(t);
+    }
+    if (_bool(args, 'clearTrakt', false)) {
+      await storage.setTraktClientId('');
+      await storage.setTraktToken('');
+    } else {
+      if (args.containsKey('traktClientId')) {
+        final cid = _str(args, 'traktClientId').trim();
+        if (cid.isNotEmpty) await storage.setTraktClientId(cid);
+      }
+      if (args.containsKey('traktToken')) {
+        final tok = _str(args, 'traktToken').trim();
+        if (tok.isNotEmpty) await storage.setTraktToken(tok);
+      }
+    }
+    return _serializeTrackingConfig();
+  }
+
+  Future<Map<String, dynamic>> _rpcTrackingTestMdblist(
+    Map<String, dynamic> args,
+  ) async {
+    final overrideKey = _str(args, 'mdblistApiKey').trim();
+    final key = overrideKey.isNotEmpty ? overrideKey : storage.mdblistApiKey;
+    final res = await TrackingRatingService.testMdblistConnectivity(key);
+    return <String, dynamic>{
+      'ok': res.ok,
+      'message': res.message,
+      'latencyMs': res.latencyMs,
+    };
+  }
+
+  Future<Map<String, dynamic>> _rpcTrackingClearMdblistCache() async {
+    final cacheDir = await getTemporaryDirectory();
+    await TrackingRatingService.clearMdblistCache(cacheDir: cacheDir);
+    return const <String, dynamic>{'success': true};
+  }
+
+  Future<Map<String, dynamic>> _rpcTrackingLookupRatings(
+    Map<String, dynamic> args,
+  ) async {
+    final title = _str(args, 'title').trim();
+    final originalTitle = _str(args, 'originalTitle').trim();
+    final year = _str(args, 'year').trim();
+    final siteKey = _str(args, 'siteKey').trim();
+    final videoId = _str(args, 'videoId').trim();
+    var tmdbId = _int(args, 'tmdbId', 0);
+    var isTv = _bool(args, 'isTv', true);
+    var knownTmdb = _double(args, 'knownTmdb', 0);
+    final knownDouban = _double(args, 'knownDouban', 0);
+
+    // Enrich tmdbId & knownTmdb from saved scrape override or cached TMDB lookup.
+    if (siteKey.isNotEmpty && videoId.isNotEmpty) {
+      final ov = storage.getSeriesScrapeOverride(
+        siteKey,
+        videoId,
+        isPrivate: _isSitePrivate(siteKey),
+      );
+      if (ov != null && ov.source == 'tmdb' && tmdbId <= 0) {
+        final rawId = ov.subjectId.trim().replaceFirst(RegExp(r'^(?:tv|movie):'), '');
+        tmdbId = int.tryParse(rawId) ?? 0;
+        isTv = ov.isTv;
+      }
+    }
+    if ((tmdbId <= 0 || knownTmdb <= 0) && title.isNotEmpty) {
+      var tmdbMatch = TmdbArtworkService.instance.peekCachedArtwork(
+        title: title,
+        year: year,
+        preferTv: isTv,
+      );
+      if (tmdbMatch == null && TmdbArtworkService.currentConfig.isConfigured) {
+        try {
+          tmdbMatch = await TmdbArtworkService.instance
+              .resolveArtwork(
+                title,
+                year: year,
+                preferTv: isTv ? true : null,
+                fetchLandscapePoster: false,
+              )
+              .timeout(const Duration(seconds: 4));
+        } catch (_) {}
+      }
+      if (tmdbMatch != null) {
+        if (tmdbId <= 0 && tmdbMatch.tmdbId > 0) {
+          tmdbId = tmdbMatch.tmdbId;
+          isTv = tmdbMatch.mediaType == 'tv';
+        }
+        final va = tmdbMatch.voteAverage;
+        if (knownTmdb <= 0 && va != null && va > 0) {
+          knownTmdb = va;
+        }
+      }
+    }
+
+    Directory? cacheDir;
+    if (!_privateUnlocked) {
+      try {
+        cacheDir = await getTemporaryDirectory();
+      } catch (_) {}
+    }
+
+    final rating = await TrackingRatingService.lookupRatings(
+      rawTitle: title,
+      originalTitle: originalTitle,
+      year: year,
+      tmdbId: tmdbId,
+      isTv: isTv,
+      knownTmdb: knownTmdb,
+      knownDouban: knownDouban,
+      mdblistApiKey: storage.mdblistApiKey,
+      bangumiToken: storage.bangumiToken,
+      cacheDir: cacheDir,
+    );
+    return rating.toJson();
+  }
+
+  Future<Map<String, dynamic>> _rpcTrackingFetchCalendar(
+    Map<String, dynamic> args,
+  ) async {
+    final forceRefresh = _bool(args, 'forceRefresh', false);
+    final baseEntries = await TrackingRatingService.fetchFollowCalendar(
+      bangumiUsername: storage.bangumiUsername,
+      bangumiToken: storage.bangumiToken,
+      traktClientId: storage.traktClientId,
+      traktToken: storage.traktToken,
+      forceRefresh: forceRefresh,
+    );
+    final merged = _privateUnlocked
+        ? baseEntries
+        : TrackingRatingService.mergeWithFavorites(
+            baseEntries: baseEntries,
+            favorites: storage.getFavorites(forPrivate: false),
+            updateRecords: storage.getFavoriteUpdateRecords(),
+          );
+    return <String, dynamic>{
+      'todayWeekday': DateTime.now().weekday,
+      'entries': [
+        for (final e in merged)
+          <String, dynamic>{
+            ...e.toJson(),
+            'posterUrl': rewriteTmdbImageUrlToActiveMirror(
+              e.posterUrl,
+              preferLandscape: false,
+            ),
+          },
+      ],
+    };
   }
 
   Map<String, dynamic> _serializeTmdbConfig({bool includeRawKey = false}) {
@@ -6983,7 +8390,12 @@ class MacosHeadlessCoreBridge {
         'parentId': c.parentId,
       };
 
-  Map<String, dynamic> _serializeEpisode(CmsEpisode e) => <String, dynamic>{
+  Map<String, dynamic> _serializeEpisode(
+    CmsEpisode e, {
+    ScrapedEpisodeInfo? scraped,
+    EpisodeManualCalibration? calibration,
+  }) =>
+      <String, dynamic>{
         'name': e.name,
         'url': e.url,
         'headers': e.headers,
@@ -6994,12 +8406,69 @@ class MacosHeadlessCoreBridge {
         'originalFileName': e.originalFileName,
         'directoryPath': e.directoryPath,
         'cloudProvider': e.cloudProvider ?? '',
+        if (scraped != null) ...<String, dynamic>{
+          'stableKey': scraped.stableKey,
+          'scrapedSeasonNumber': scraped.seasonNumber,
+          'scrapedEpisodeNumber': scraped.resolvedEpisodeNumber,
+          'isSpecial': scraped.isSpecial,
+          'specialTag': scraped.specialTag,
+          'recognitionStatus': scraped.status.name,
+          'displayLabel': scraped.displayLabel,
+          'formattedSeasonEpisode': scraped.formattedSeasonEpisode,
+          'evidenceSource': scraped.evidenceSource,
+          'hasManualOverride': scraped.hasManualOverride,
+        },
+        if (calibration != null) ...<String, dynamic>{
+          'calibratedWorkTitle': calibration.workTitle,
+          'calibratedEpisodeTitle': calibration.episodeTitle,
+          'calibratedEpisodeSummary': calibration.episodeSummary,
+          'calibratedEpisodeCoverUrl': calibration.episodeCoverUrl,
+        },
       };
 
-  Map<String, dynamic> _serializeLine(CmsLine l) => <String, dynamic>{
+  Map<String, dynamic> _serializeLine(
+    CmsLine l, {
+    String seriesTitle = '',
+    SeriesScrapeOverride? scrapeOverride,
+  }) {
+    if (l.episodes.isEmpty) {
+      return <String, dynamic>{
         'name': l.name,
-        'episodes': l.episodes.map(_serializeEpisode).toList(),
+        'episodes': const <Map<String, dynamic>>[],
+        'hasMissingNumbers': false,
+        'missingEpisodeNumbers': const <int>[],
+        'sourceOrderScrambled': false,
       };
+    }
+    final effectiveTitle = (scrapeOverride != null &&
+            scrapeOverride.matchedTitle.trim().isNotEmpty)
+        ? scrapeOverride.matchedTitle.trim()
+        : seriesTitle;
+    final calibs = scrapeOverride?.episodeCalibrations ?? const {};
+    final scrape = SeriesScraper.scrapeLineEpisodes(
+      l.episodes,
+      seriesTitle: effectiveTitle,
+      episodeOffset: scrapeOverride?.episodeOffset ?? 0,
+      manualOverrides: scrapeOverride?.episodeNumberOverrides ?? const {},
+      episodeCalibrations: calibs,
+    );
+    final missingNums = scrape.missingEpisodeNumbers;
+    return <String, dynamic>{
+      'name': l.name,
+      'hasMissingNumbers': missingNums.isNotEmpty || scrape.hasMissingNumbers,
+      'missingEpisodeNumbers': missingNums,
+      'sourceOrderScrambled': scrape.sourceOrderScrambled,
+      'episodes': [
+        for (var i = 0; i < l.episodes.length; i++)
+          _serializeEpisode(
+            l.episodes[i],
+            scraped: scrape.infoForOriginalIndex(i),
+            calibration: calibs[scrape.infoForOriginalIndex(i)?.stableKey ?? ''] ??
+                calibs[l.episodes[i].name],
+          ),
+      ],
+    };
+  }
 
   Map<String, dynamic> _serializeVideoSync(
     CmsVideo v, {
@@ -7008,6 +8477,7 @@ class MacosHeadlessCoreBridge {
     String? siteKey,
     String? siteName,
     bool includeLinesAndFusedBadges = false,
+    SeriesScrapeOverride? scrapeOverride,
   }) {
     final badgeSources = <String?>[
       v.title,
@@ -7047,12 +8517,15 @@ class MacosHeadlessCoreBridge {
         ? cachedTmdb.posterUrl
         : v.poster;
     final cleanBackdrop = heroCached?.cleanBackdropUrl ?? '';
-    final tmdbBackdrop = cachedTmdb?.effectiveLandscapeUrl ?? '';
-    final effectiveBackdrop = tmdbBackdrop.isNotEmpty
-        ? tmdbBackdrop
-        : (heroCached != null && heroCached.hasCleanBackdrop
-            ? heroCached.cleanBackdropUrl
-            : '');
+    final seasonHintForVideo = TmdbArtworkService.extractSeasonHint(v.title);
+    final isSpecificLaterSeason =
+        seasonHintForVideo != null && seasonHintForVideo >= 2;
+    final tmdbBackdrop = isSpecificLaterSeason
+        ? ''
+        : (cachedTmdb?.effectiveLandscapeUrl ?? '');
+    final effectiveBackdrop = (heroCached != null && heroCached.hasCleanBackdrop)
+        ? heroCached.cleanBackdropUrl
+        : tmdbBackdrop;
 
     return <String, dynamic>{
       'id': v.id,
@@ -7074,7 +8547,14 @@ class MacosHeadlessCoreBridge {
       'tag': v.tag,
       'doubanScore': v.doubanScore,
       'rtScore': v.rtScore,
-      'lines': v.lines.map(_serializeLine).toList(),
+      'lines': [
+        for (final l in v.lines)
+          _serializeLine(
+            l,
+            seriesTitle: v.title,
+            scrapeOverride: scrapeOverride,
+          ),
+      ],
       'sourceWarnings': v.sourceWarnings,
       'badges': badges,
     };
@@ -7086,6 +8566,7 @@ class MacosHeadlessCoreBridge {
     String? siteKey,
     String? siteName,
     bool includeLinesAndFusedBadges = false,
+    SeriesScrapeOverride? scrapeOverride,
   }) async {
     final posterHeaders =
         _resolvePosterHeadersSyncIfPossible(v.poster, site: site) ??
@@ -7097,6 +8578,7 @@ class MacosHeadlessCoreBridge {
       siteKey: siteKey,
       siteName: siteName,
       includeLinesAndFusedBadges: includeLinesAndFusedBadges,
+      scrapeOverride: scrapeOverride,
     );
   }
 
@@ -7123,10 +8605,106 @@ class MacosHeadlessCoreBridge {
     };
   }
 
+  Map<String, dynamic> _rewritePosterField(Map<String, dynamic> json) {
+    final raw = (json['poster'] ?? '').toString().trim();
+    if (raw.contains('/t/p/')) {
+      final rewritten = rewriteTmdbImageUrlToActiveMirror(
+        raw,
+        preferLandscape: false,
+      );
+      if (rewritten != raw) {
+        return <String, dynamic>{...json, 'poster': rewritten};
+      }
+    }
+    return json;
+  }
+
   List<Map<String, dynamic>> _serializeFavorites() => storage
       .getFavorites(forPrivate: _privateUnlocked)
-      .map((f) => f.toJson())
+      .map((f) => _rewritePosterField(f.toJson()))
       .toList();
+
+  List<Map<String, dynamic>> _serializeFavoriteUpdates() {
+    if (_privateUnlocked) return const <Map<String, dynamic>>[];
+    return storage
+        .getFavoriteUpdateRecords()
+        .map((r) => _rewritePosterField(r.toJson()))
+        .toList(growable: false);
+  }
+
+  Future<Map<String, dynamic>> _rpcCheckFavoriteUpdates(
+    Map<String, dynamic> args,
+  ) async {
+    if (_privateUnlocked) {
+      return <String, dynamic>{
+        'updates': const <Map<String, dynamic>>[],
+        'checkedCount': 0,
+        'unreadCount': 0,
+      };
+    }
+    if (_checkingFavoriteUpdates) {
+      final existing = storage.getFavoriteUpdateRecords();
+      return <String, dynamic>{
+        'updates': existing.map((r) => r.toJson()).toList(growable: false),
+        'checkedCount': 0,
+        'unreadCount': existing.where((r) => r.hasUnreadUpdate).length,
+      };
+    }
+    _checkingFavoriteUpdates = true;
+    try {
+      final force = _bool(args, 'force', false);
+      final favorites = storage.getFavorites(forPrivate: false);
+      final existing = storage.getFavoriteUpdateRecords();
+      final history = storage.getWatchHistory(forPrivate: false);
+      final result = await FavoriteUpdateService.checkFavorites(
+        favorites: favorites,
+        existingRecords: existing,
+        watchHistory: history,
+        overrideLookup: (siteKey, videoId) => storage.getSeriesScrapeOverride(
+          siteKey,
+          videoId,
+          isPrivate: false,
+        ),
+        force: force,
+      );
+      await storage.saveFavoriteUpdateRecords(result.records);
+      final serialized = result.records
+          .map((r) => _rewritePosterField(r.toJson()))
+          .toList(growable: false);
+      emitEvent('favoriteUpdatesChanged', <String, dynamic>{
+        'updates': serialized,
+      });
+      return <String, dynamic>{
+        'updates': serialized,
+        'checkedCount': result.checkedCount,
+        'unreadCount': result.records.where((r) => r.hasUnreadUpdate).length,
+      };
+    } finally {
+      _checkingFavoriteUpdates = false;
+    }
+  }
+
+  Future<Map<String, dynamic>> _rpcMarkFavoriteUpdateRead(
+    Map<String, dynamic> args,
+  ) async {
+    final siteKey = _str(args, 'siteKey').trim();
+    final videoId = _str(args, 'videoId').trim();
+    await storage.markFavoriteUpdateRead(siteKey, videoId);
+    final serialized = _serializeFavoriteUpdates();
+    emitEvent('favoriteUpdatesChanged', <String, dynamic>{
+      'updates': serialized,
+    });
+    return <String, dynamic>{'success': true, 'updates': serialized};
+  }
+
+  Future<Map<String, dynamic>> _rpcMarkAllFavoriteUpdatesRead() async {
+    await storage.markAllFavoriteUpdatesRead();
+    final serialized = _serializeFavoriteUpdates();
+    emitEvent('favoriteUpdatesChanged', <String, dynamic>{
+      'updates': serialized,
+    });
+    return <String, dynamic>{'success': true, 'updates': serialized};
+  }
 
   List<WatchHistoryEntry> _activeSpaceWatchHistory() {
     if (!_privateUnlocked) {
@@ -7139,7 +8717,10 @@ class MacosHeadlessCoreBridge {
   }
 
   List<Map<String, dynamic>> _serializeHistory() =>
-      _activeSpaceWatchHistory().map((h) => h.toJson()).toList();
+      CrossSourceHistoryMerger.collapseForDisplay(
+        _activeSpaceWatchHistory(),
+        mergeAcrossSources: storage.historyCrossSourceMerge,
+      ).map((h) => _rewritePosterField(h.toJson())).toList();
 
   List<Map<String, dynamic>> _serializeDownloads() => [
         for (final t in downloadService.tasks)
@@ -7233,6 +8814,8 @@ class MacosHeadlessCoreBridge {
   Map<String, dynamic> _serializeScrapeOverride(SeriesScrapeOverride ov) =>
       <String, dynamic>{
         'title': ov.matchedTitle,
+        'source': ov.source,
+        'subjectId': ov.subjectId,
         'seasonNumber':
             ov.episodeCalibrations[_seriesSeasonCalibrationKey]?.seasonNumber,
         'episodeOffset': ov.episodeOffset,
@@ -7265,6 +8848,9 @@ class MacosHeadlessCoreBridge {
         'syncSubs': storage.webdavSyncSubs,
         'syncHistory': storage.webdavSyncHistory,
         'syncDanmu': storage.webdavSyncDanmu,
+        'syncTmdbMirrors': storage.webdavSyncTmdbMirrors,
+        'syncSkipSettings': storage.webdavSyncSkipSettings,
+        'syncFavoriteCalibrations': storage.webdavSyncFavoriteCalibrations,
         'lastStatus': storage.syncLastStatus,
         'lastTimeMs': storage.syncLastTime,
         'danmuPendingAuthOrigins': storage.danmuPendingAuthOrigins,
@@ -7309,6 +8895,10 @@ class MacosHeadlessCoreBridge {
       'autoNext': storage.autoNext,
       'repeatMode': storage.repeatMode,
       'playerAlwaysShowClock': storage.playerAlwaysShowClock,
+      'singleClickPlayPause': storage.singleClickPlayPause,
+      'autoMountEmbeddedSubtitles': storage.autoMountEmbeddedSubtitles,
+      'favoriteUpdateCheckEnabled': storage.favoriteUpdateCheckEnabled,
+      'historyCrossSourceMerge': storage.historyCrossSourceMerge,
       'nextEpisodePrebufferEnabled': storage.nextEpisodePrebufferEnabled,
       'nextEpisodePrebufferTriggerSec': storage.nextEpisodePrebufferTriggerSec,
       'nextEpisodePrebufferMaxMb': storage.nextEpisodePrebufferMaxMb,

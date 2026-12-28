@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'windows_modules.dart';
 import 'python_http_transport.dart';
 import 'python_source_channel.dart';
 import 'python_source_sessions.dart';
@@ -100,9 +101,7 @@ class DesktopPythonBridge implements PythonSourceChannel {
     }
     final appDir = File(Platform.resolvedExecutable).parent.path;
     if (Platform.isWindows) {
-      final bundled = File('$appDir${Platform.pathSeparator}data'
-          '${Platform.pathSeparator}python${Platform.pathSeparator}python.exe');
-      if (bundled.existsSync()) return bundled.path;
+      return WindowsModules.instance.executable(WindowsModule.python);
     } else {
       final bundled = File('$appDir${Platform.pathSeparator}data'
           '${Platform.pathSeparator}python${Platform.pathSeparator}bin'
@@ -175,11 +174,13 @@ class DesktopPythonBridge implements PythonSourceChannel {
   }) {
     final exe = resolvePythonExecutable(explicit: pythonExecutable);
     if (exe == null) {
-      return const PythonRuntimeStatus(
+      return PythonRuntimeStatus(
         ready: false,
         backend: 'unavailable',
         version: '',
-        reason: '未检测到内置 Python 3.11 运行时 (data/python/python.exe)',
+        reason: Platform.isWindows
+            ? '未检测到 Python 3.11，请到「设置 → 模块管理」下载或启用'
+            : '未检测到内置 Python 3.11 运行时 (data/python/python.exe)',
       );
     }
     final runner = resolveRunnerScript(
@@ -425,7 +426,7 @@ class _DesktopPythonSession implements PythonNativeSession {
     if (_closing || _closed) return;
     final process = await Process.start(
       pythonExecutable,
-      ['-I', runnerScript],
+      Platform.isWindows ? WindowsModules.instance.runnerArgs(runnerScript) : ['-I', runnerScript],
       workingDirectory: File(pythonExecutable).parent.path,
       environment: DesktopPythonBridge._sanitizedEnvironment(pythonExecutable),
       includeParentEnvironment: false,

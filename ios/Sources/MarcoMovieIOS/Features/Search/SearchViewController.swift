@@ -408,10 +408,16 @@ private final class AggregatedWorkCardCell: UICollectionViewCell, UIPointerInter
 
         badgeRow.configure(video: primaryVideo, line: primaryVideo.lines.first, maxBadges: 4, compact: true)
 
-        let multi = group.sourceCount > 1
-        sourceCountBadge.text = multi ? "  共 \(group.sourceCount) 个片源  " : "  1 个片源  "
-        sourceCountBadge.backgroundColor = multi ? MarcoColors.accentTint.withAlphaComponent(0.16) : MarcoColors.subtleFill
-        sourceCountBadge.textColor = multi ? MarcoColors.accentTint : MarcoColors.secondaryText
+        if primaryVideo.isBrowsableFolderItem {
+            sourceCountBadge.text = "  网盘目录  "
+            sourceCountBadge.backgroundColor = MarcoColors.accentTint.withAlphaComponent(0.16)
+            sourceCountBadge.textColor = MarcoColors.accentTint
+        } else {
+            let multi = group.sourceCount > 1
+            sourceCountBadge.text = multi ? "  共 \(group.sourceCount) 个片源  " : "  1 个片源  "
+            sourceCountBadge.backgroundColor = multi ? MarcoColors.accentTint.withAlphaComponent(0.16) : MarcoColors.subtleFill
+            sourceCountBadge.textColor = multi ? MarcoColors.accentTint : MarcoColors.secondaryText
+        }
 
         let cleanRemarks = CmsVideo.sanitizeNonDirectoryLabel(group.remarks, isDirectory: primaryVideo.isDirectoryItem)
         if !cleanRemarks.isEmpty {
@@ -708,8 +714,10 @@ public final class SearchViewController: UIViewController,
     private let sourceScopeStack = UIStackView()
     private let modeAndAiRow = UIStackView()
     private let modeSegment = UISegmentedControl(items: ["智能聚合", "全部海报"])
-    private let aiGlassPill = MarcoGlassSurfaceView(style: .capsule, cornerRadius: 17, isInteractive: true)
+    private let aiGlassPill = UIView()
     private let aiPillButton = UIButton(type: .system)
+    private let panSearchGlassPill = UIView()
+    private let panSearchPillButton = UIButton(type: .system)
 
     private let aiSuggestionsScroll = UIScrollView()
     private let aiSuggestionsStack = UIStackView()
@@ -823,6 +831,51 @@ public final class SearchViewController: UIViewController,
                 clearSearchToZeroState()
             }
         }
+    }
+
+    /// Returns the live frame of the search input field in window coordinates so the floating
+    /// search overlay can morph seamlessly into the exact full-screen search bar slot.
+    public func resolvedSearchBarFrameInWindow() -> CGRect? {
+        guard isViewLoaded else { return nil }
+        view.layoutIfNeeded()
+        let anchorView: UIView = searchBar.searchTextField.bounds.width > 10 ? searchBar.searchTextField : searchBar
+        let frame = anchorView.convert(anchorView.bounds, to: view.window)
+        guard frame.width > 20, frame.height > 16 else { return nil }
+        return frame
+    }
+
+    /// Prepares body content beneath the search bar for a subtle upward reveal synced with the floating-search morph.
+    public func prepareForFloatingMorphReveal() {
+        guard isViewLoaded, !UIAccessibility.isReduceMotionEnabled else { return }
+        collectionView?.alpha = 0.0
+        collectionView?.transform = CGAffineTransform(translationX: 0, y: 18)
+        sourceScopeScroll.alpha = 0.0
+        modeAndAiRow.alpha = 0.0
+        emptyStateView.alpha = 0.0
+    }
+
+    /// Smoothly reveals the full SearchViewController body as the floating search morph finishes expanding.
+    public func completeFloatingMorphReveal(animated: Bool) {
+        guard isViewLoaded else { return }
+        let apply = {
+            self.collectionView?.alpha = 1.0
+            self.collectionView?.transform = .identity
+            self.sourceScopeScroll.alpha = 1.0
+            self.modeAndAiRow.alpha = 1.0
+            self.emptyStateView.alpha = 1.0
+        }
+        guard animated && !UIAccessibility.isReduceMotionEnabled else {
+            apply()
+            return
+        }
+        UIView.animate(
+            withDuration: 0.24,
+            delay: 0,
+            usingSpringWithDamping: 0.90,
+            initialSpringVelocity: 0.35,
+            options: [.allowUserInteraction, .beginFromCurrentState],
+            animations: apply
+        )
     }
 
     /// Updates the active source scope (`.all`, `.fixedGroup`, or one-time `.adHoc`) and optionally re-runs an active query.
@@ -971,6 +1024,9 @@ public final class SearchViewController: UIViewController,
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard isViewLoaded else { return }
+        if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) ?? true {
+            applyAiPillTheme()
+        }
         if previousTraitCollection?.horizontalSizeClass != traitCollection.horizontalSizeClass
             || previousTraitCollection?.verticalSizeClass != traitCollection.verticalSizeClass
         {
@@ -978,6 +1034,41 @@ public final class SearchViewController: UIViewController,
             updateBottomInsets()
             collectionView?.collectionViewLayout.invalidateLayout()
         }
+    }
+
+    private func applyAiPillTheme() {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let fillColor: UIColor = isDark
+            ? UIColor(red: 0.13, green: 0.21, blue: 0.36, alpha: 1.0)
+            : UIColor(red: 0.90, green: 0.95, blue: 1.0, alpha: 1.0)
+        let borderColor: UIColor = isDark
+            ? UIColor(red: 0.50, green: 0.76, blue: 1.0, alpha: 0.42)
+            : UIColor(red: 0.04, green: 0.38, blue: 0.88, alpha: 0.26)
+        let foregroundColor: UIColor = isDark
+            ? UIColor(red: 0.68, green: 0.87, blue: 1.0, alpha: 1.0)
+            : UIColor(red: 0.02, green: 0.29, blue: 0.80, alpha: 1.0)
+
+        aiGlassPill.backgroundColor = fillColor
+        aiGlassPill.layer.borderColor = borderColor.resolvedColor(with: traitCollection).cgColor
+        aiPillButton.tintColor = foregroundColor
+        aiPillButton.setTitleColor(foregroundColor, for: .normal)
+        aiPillButton.setTitleColor(foregroundColor.withAlphaComponent(0.65), for: .highlighted)
+
+        let panFill: UIColor = isDark
+            ? UIColor(red: 0.10, green: 0.25, blue: 0.24, alpha: 1.0)
+            : UIColor(red: 0.89, green: 0.97, blue: 0.95, alpha: 1.0)
+        let panBorder: UIColor = isDark
+            ? UIColor(red: 0.36, green: 0.88, blue: 0.78, alpha: 0.44)
+            : UIColor(red: 0.04, green: 0.56, blue: 0.46, alpha: 0.28)
+        let panForeground: UIColor = isDark
+            ? UIColor(red: 0.62, green: 0.95, blue: 0.88, alpha: 1.0)
+            : UIColor(red: 0.02, green: 0.46, blue: 0.38, alpha: 1.0)
+
+        panSearchGlassPill.backgroundColor = panFill
+        panSearchGlassPill.layer.borderColor = panBorder.resolvedColor(with: traitCollection).cgColor
+        panSearchPillButton.tintColor = panForeground
+        panSearchPillButton.setTitleColor(panForeground, for: .normal)
+        panSearchPillButton.setTitleColor(panForeground.withAlphaComponent(0.65), for: .highlighted)
     }
 
     public override func viewWillTransition(
@@ -1252,35 +1343,67 @@ public final class SearchViewController: UIViewController,
         ])
         topControlsStack.addArrangedSubview(sourceScopeScroll)
 
-        // 2. Mode Segmented Control (`智能聚合 | 全部海报`) + Trailing `AI 找片` Glass Pill
+        // 2. Mode Segmented Control (`智能聚合 | 全部海报`) + Trailing `AI 找片` High-Contrast Adaptive Pill
         modeSegment.selectedSegmentIndex = 0
         modeSegment.addTarget(self, action: #selector(handleModeChanged), for: .valueChanged)
 
         aiGlassPill.translatesAutoresizingMaskIntoConstraints = false
+        aiGlassPill.accessibilityIdentifier = "marco.search.ai_find_pill"
+        aiGlassPill.applyContinuousCorners(17, clipsToBounds: true)
+        aiGlassPill.layer.borderWidth = 1.0
+
         aiPillButton.translatesAutoresizingMaskIntoConstraints = false
+        aiPillButton.accessibilityIdentifier = "marco.search.ai_find_button"
         aiPillButton.setTitle("AI 找片", for: .normal)
         aiPillButton.setImage(MarcoSymbols.image("sparkles", pointSize: 12.5, weight: .semibold), for: .normal)
         aiPillButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
-        aiPillButton.tintColor = MarcoColors.accentTint
-        aiPillButton.setTitleColor(MarcoColors.accentTint, for: .normal)
         aiPillButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 12)
         aiPillButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
         aiPillButton.setContentHuggingPriority(.required, for: .horizontal)
         aiPillButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         aiPillButton.addTarget(self, action: #selector(handleAiFindTapped), for: .touchUpInside)
-        aiGlassPill.contentView.addSubview(aiPillButton)
+        aiGlassPill.addSubview(aiPillButton)
         NSLayoutConstraint.activate([
-            aiPillButton.topAnchor.constraint(equalTo: aiGlassPill.contentView.topAnchor),
-            aiPillButton.bottomAnchor.constraint(equalTo: aiGlassPill.contentView.bottomAnchor),
-            aiPillButton.leadingAnchor.constraint(equalTo: aiGlassPill.contentView.leadingAnchor),
-            aiPillButton.trailingAnchor.constraint(equalTo: aiGlassPill.contentView.trailingAnchor),
+            aiPillButton.topAnchor.constraint(equalTo: aiGlassPill.topAnchor),
+            aiPillButton.bottomAnchor.constraint(equalTo: aiGlassPill.bottomAnchor),
+            aiPillButton.leadingAnchor.constraint(equalTo: aiGlassPill.leadingAnchor),
+            aiPillButton.trailingAnchor.constraint(equalTo: aiGlassPill.trailingAnchor),
             aiGlassPill.heightAnchor.constraint(equalToConstant: 34),
         ])
+        panSearchGlassPill.translatesAutoresizingMaskIntoConstraints = false
+        panSearchGlassPill.accessibilityIdentifier = "marco.search.pan_search_pill"
+        panSearchGlassPill.applyContinuousCorners(17, clipsToBounds: true)
+        panSearchGlassPill.layer.borderWidth = 1.0
+
+        panSearchPillButton.translatesAutoresizingMaskIntoConstraints = false
+        panSearchPillButton.accessibilityIdentifier = "marco.search.pan_search_button"
+        panSearchPillButton.setTitle("盘搜", for: .normal)
+        panSearchPillButton.setImage(
+            MarcoSymbols.image("externaldrive.badge.icloud", pointSize: 12.5, weight: .semibold),
+            for: .normal
+        )
+        panSearchPillButton.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+        panSearchPillButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 11)
+        panSearchPillButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -2, bottom: 0, right: 2)
+        panSearchPillButton.setContentHuggingPriority(.required, for: .horizontal)
+        panSearchPillButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        panSearchPillButton.addTarget(self, action: #selector(handlePanSearchTapped), for: .touchUpInside)
+        panSearchGlassPill.addSubview(panSearchPillButton)
+        NSLayoutConstraint.activate([
+            panSearchPillButton.topAnchor.constraint(equalTo: panSearchGlassPill.topAnchor),
+            panSearchPillButton.bottomAnchor.constraint(equalTo: panSearchGlassPill.bottomAnchor),
+            panSearchPillButton.leadingAnchor.constraint(equalTo: panSearchGlassPill.leadingAnchor),
+            panSearchPillButton.trailingAnchor.constraint(equalTo: panSearchGlassPill.trailingAnchor),
+            panSearchGlassPill.heightAnchor.constraint(equalToConstant: 34),
+        ])
+
+        applyAiPillTheme()
 
         modeAndAiRow.axis = .horizontal
-        modeAndAiRow.spacing = 10
+        modeAndAiRow.spacing = 7
         modeAndAiRow.alignment = .center
         modeAndAiRow.addArrangedSubview(modeSegment)
+        modeAndAiRow.addArrangedSubview(panSearchGlassPill)
         modeAndAiRow.addArrangedSubview(aiGlassPill)
         topControlsStack.addArrangedSubview(wrapHorizontal(modeAndAiRow, inset: 16))
 
@@ -1664,13 +1787,21 @@ public final class SearchViewController: UIViewController,
                 ) as! PosterCardCell
                 let rating = hit.video.doubanScore.flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil }
                 let cleanedTitle = CanonicalTitleCleaner.clean(hit.video.title)
-                let displayTitle = cleanedTitle.isEmpty ? hit.video.title : cleanedTitle
+                let displayTitle = hit.video.isBrowsableFolderItem
+                    ? hit.video.title
+                    : (cleanedTitle.isEmpty ? hit.video.title : cleanedTitle)
                 let extractedYear = CanonicalTitleCleaner.extractYear(from: hit.video.title, fallbackYear: hit.video.year) ?? hit.video.year
                 let cleanRemarks = hit.video.sanitizedRemarks
+                let subtitleText: String = {
+                    if hit.video.isBrowsableFolderItem {
+                        return cleanRemarks.isEmpty ? "网盘目录" : "网盘目录 · \(cleanRemarks)"
+                    }
+                    return cleanRemarks.isEmpty ? extractedYear : cleanRemarks
+                }()
                 cell.configure(with: PosterCardModel(
                     id: "hit|\(hit.siteKey)|\(hit.video.id)",
                     title: displayTitle,
-                    subtitle: cleanRemarks.isEmpty ? extractedYear : cleanRemarks,
+                    subtitle: subtitleText,
                     badge: hit.siteName.isEmpty ? (cleanRemarks.isEmpty ? nil : cleanRemarks) : hit.siteName,
                     rating: rating,
                     posterURL: hit.video.poster,
@@ -1790,7 +1921,7 @@ public final class SearchViewController: UIViewController,
             return [SimulatorDemoFixtures.demoSite, SimulatorDemoFixtures.demoSiteAlt]
         }
         #endif
-        let filtered = store.visibleAvailableSites().filter { site in
+        let candidates = store.visibleAvailableSites().filter { site in
             site.supported
                 && site.searchable
                 && !site.isBannerNoticeSite
@@ -1798,8 +1929,9 @@ public final class SearchViewController: UIViewController,
                 && !site.isConfigCenterSite
                 && !CuratedDiscoveryService.isCuratedSite(site)
         }
+        let nonPanCandidates = candidates.filter { !$0.isPanSearchSite }
         let pinnedKeys = Set(store.storage.pickerSiteOrder())
-        return SiteLatencyTracker.shared.sortBySpeed(filtered, pinnedKeys: pinnedKeys)
+        return SiteLatencyTracker.shared.sortBySpeed(nonPanCandidates, pinnedKeys: pinnedKeys)
     }
 
     private func eligibleSearchableSites() -> [CmsSite] {
@@ -2667,33 +2799,107 @@ public final class SearchViewController: UIViewController,
         }
     }
 
+    @discardableResult
+    public func openPanSearchForTesting() -> PanSearchViewController {
+        let typed = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyword = !typed.isEmpty ? typed : currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vc = PanSearchViewController(
+            store: store,
+            initialQuery: keyword.isEmpty ? nil : keyword
+        )
+        navigationController?.pushViewController(vc, animated: false)
+        return vc
+    }
+
+    @objc private func handlePanSearchTapped() {
+        MarcoHaptics.selection()
+        searchBar.resignFirstResponder()
+        let typed = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyword = !typed.isEmpty ? typed : currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vc = PanSearchViewController(
+            store: store,
+            initialQuery: keyword.isEmpty ? nil : keyword
+        )
+        if let nav = navigationController {
+            nav.pushViewController(vc, animated: true)
+        } else {
+            let nav = UINavigationController(rootViewController: vc)
+            present(nav, animated: true)
+        }
+    }
+
     @objc private func handleAiFindTapped() {
         MarcoHaptics.selection()
         if store.isPrivacySpaceUnlocked {
             showInfoAlert(title: "隐私空间安全熔断", message: "隐私空间已自动禁用外部 AI 网络请求，退出隐私空间后可使用 AI 找片。")
             return
         }
-        let aiCfg = store.storage.aiConfig()
         guard store.isAiLabUnlocked else {
-            showInfoAlert(title: "AI 观影实验室未解锁", message: "请前往「设置 → AI 观影实验室」输入口令解锁后再使用 AI 语义找片。")
+            showInfoAlert(title: "AI 观影实验室未解锁", message: "请前往「设置 → AI 观影实验室」输入口令解锁后再使用 AI 找片与情绪策展。")
             return
         }
-        guard aiCfg.enabled && aiCfg.nlSearchEnabled else {
-            showInfoAlert(title: "AI 语义找片未开启", message: "请前往「设置 → AI 观影实验室」开启 AI 观影能力与「AI 自然语言语义找片」开关。")
+        guard store.hasUsableAiCredentials() else {
+            showInfoAlert(title: "尚未配置 AI 模型", message: "请前往「设置 → AI 观影实验室 → AI 模型与账号配置」填入 API Key 或完成 OAuth 授权。")
             return
         }
 
+        // Auto-enable AI Search & Mood Curation flags once valid credentials & Ed25519 unlock are verified
+        var aiCfg = store.storage.aiConfig()
+        if !aiCfg.enabled || !aiCfg.nlSearchEnabled || !aiCfg.moodCurationEnabled {
+            aiCfg.enabled = true
+            aiCfg.nlSearchEnabled = true
+            aiCfg.moodCurationEnabled = true
+            store.storage.saveAiConfig(aiCfg)
+        }
+
+        let currentText = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if currentText.count >= 5 {
+            // 1-Tap zero-popup semantic search when user already typed a natural-language description in the search bar!
+            searchBar.resignFirstResponder()
+            runAiSearchRecommendation(prompt: currentText)
+            return
+        }
+
+        let sheet = UIAlertController(
+            title: "✨ AI 情绪策展与语义找片",
+            message: "一键按今晚观影情绪生成私人片单并全站检索，或输入自定义剧情描述：",
+            preferredStyle: .actionSheet
+        )
+        let moodPresets: [(String, String?)] = [
+            ("✨ 结合我的观看与收藏智能策展", nil),
+            ("🧠 悬疑烧脑 · 高能反转佳作", "悬疑烧脑、逻辑严密、结尾高能反转的高口碑电影或剧集"),
+            ("🍚 轻松下饭 · 幽默解压喜剧", "轻松幽默、节奏明快、适合吃饭解压观看的高分喜剧或日常剧"),
+            ("🔥 高燃爽片 · 动作视觉大片", "动作凌厉、节奏紧凑高燃的商业爽片"),
+            ("🌙 深夜治愈 · 细腻情感口碑作", "情感细腻、温暖治愈、余韵悠长的深夜佳作"),
+        ]
+        for (label, moodPrompt) in moodPresets {
+            sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                self?.runAiMoodCuratorRecommendation(moodPrompt: moodPrompt ?? "")
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "✍️ 输入自定义剧情 / 印象找片…", style: .default) { [weak self] _ in
+            self?.presentCustomAiSearchPromptAlert(initialText: currentText)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = aiPillButton
+            pop.sourceRect = aiPillButton.bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentCustomAiSearchPromptAlert(initialText: String) {
         let alert = UIAlertController(
             title: "AI 语义找片",
-            message: "描述剧情、题材、年代或氛围，AI 将推荐候选片名并自动全站搜索。",
+            message: "描述剧情细节、题材、年代或某句印象深刻的设定，AI 将推断片名并自动全站搜索。",
             preferredStyle: .alert
         )
-        alert.addTextField { [weak self] tf in
-            tf.placeholder = "例如：高分太空硬科幻电影，类似星际穿越"
-            tf.text = self?.searchBar.text
+        alert.addTextField { tf in
+            tf.placeholder = "例如：主角困在时间循环里不断重过同一天的科幻片"
+            tf.text = initialText
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "开始推荐", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "开始找片", style: .default) { [weak self] _ in
             guard let self = self,
                   let prompt = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !prompt.isEmpty
@@ -2701,6 +2907,58 @@ public final class SearchViewController: UIViewController,
             self.runAiSearchRecommendation(prompt: prompt)
         })
         present(alert, animated: true)
+    }
+
+    private func runAiMoodCuratorRecommendation(moodPrompt: String) {
+        searchBar.resignFirstResponder()
+        progressBarView.isHidden = false
+        progressSpinner.startAnimating()
+        progressLabel.text = "AI 私人策展师正在结合您的口味生成片单…"
+
+        let aiService = store.aiService
+        let historyTitles = Array(store.storage.watchHistory().prefix(15).map(\.title))
+        let favoriteTitles = Array(store.storage.favorites().prefix(15).map(\.title))
+        let catalogTitles = Array(store.activeSiteHomeVideos.prefix(50).map(\.title))
+
+        Task { [weak self] in
+            do {
+                let curated = try await aiService.curateMoodWatchlist(
+                    recentHistoryTitles: historyTitles,
+                    favoriteTitles: favoriteTitles,
+                    availableCatalogTitles: catalogTitles,
+                    moodPrompt: moodPrompt,
+                    isPrivateSpace: false
+                )
+                let mappedSuggestions: [AiSearchSuggestion] = curated.picks.map { pick in
+                    let tagPrefix = pick.moodTag.isEmpty ? "" : "[\(pick.moodTag)] "
+                    return AiSearchSuggestion(
+                        title: pick.title,
+                        year: pick.year,
+                        reason: "\(tagPrefix)\(pick.reason)",
+                        keywords: [pick.title]
+                    )
+                }
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    self.progressSpinner.stopAnimating()
+                    self.aiSuggestions = mappedSuggestions
+                    self.rebuildAiSuggestionsStrip()
+                    if let first = mappedSuggestions.first {
+                        self.progressLabel.text = "🎞️ \(curated.tastePortrait)"
+                        self.searchBar.text = first.title
+                        self.startStreamingSearch(query: first.title, preserveAiSuggestions: true)
+                    } else {
+                        self.progressLabel.text = "AI 暂未生成策展片单，可换个心情标签重试"
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    self.progressSpinner.stopAnimating()
+                    self.progressLabel.text = "AI 情绪策展失败：\(AiService.redactSecret(error.localizedDescription))"
+                }
+            }
+        }
     }
 
     private func runAiSearchRecommendation(prompt: String) {
@@ -2731,7 +2989,7 @@ public final class SearchViewController: UIViewController,
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
                     self.progressSpinner.stopAnimating()
-                    self.progressLabel.text = "AI 找片失败：\(error.localizedDescription)"
+                    self.progressLabel.text = "AI 找片失败：\(AiService.redactSecret(error.localizedDescription))"
                 }
             }
         }
@@ -2809,7 +3067,19 @@ public final class SearchViewController: UIViewController,
 
     // MARK: - Navigation to Detail (Zero Re-Search Handoff)
 
+    private func openFolderBrowser(site: CmsSite, video: CmsVideo) {
+        let browser = NetdiskAndMediaBrowserViewController(
+            mode: .mediaLibrary(site: site, categoryId: video.id, title: video.title),
+            fallbackVideo: video
+        )
+        navigationController?.pushViewController(browser, animated: true)
+    }
+
     private func openDetail(for group: AggregatedWorkGroup, preferredSource: WorkSourceRef, zoomView: UIView?) {
+        if preferredSource.video.isBrowsableFolderItem {
+            openFolderBrowser(site: preferredSource.site, video: preferredSource.video)
+            return
+        }
         let anchoredSources = group.anchoredToSiteKey(preferredSource.siteIdentityKey)?.sources ?? group.sources
         let detail = VideoDetailViewController(
             store: store,
@@ -2878,6 +3148,10 @@ public final class SearchViewController: UIViewController,
             let site = store.storage.resolveSite(matching: siteKey, in: store.visibleAvailableSites())
                 ?? resolvedHotSite()
                 ?? AppStateStore.makeSyntheticPlaybackSite(key: siteKey, name: "当前片源")
+            if video.isBrowsableFolderItem {
+                openFolderBrowser(site: site, video: video)
+                return
+            }
             let ref = WorkSourceRef(site: site, video: video, identity: WorkAggregationService.extractIdentity(from: video))
             let detail = VideoDetailViewController(
                 store: store,
@@ -2897,6 +3171,10 @@ public final class SearchViewController: UIViewController,
             MarcoHaptics.selection()
             let site = store.storage.resolveSite(matching: hit.siteKey, in: store.visibleAvailableSites())
                 ?? AppStateStore.makeSyntheticPlaybackSite(key: hit.siteKey, name: hit.siteName, isPrivate: hit.isPrivate)
+            if hit.video.isBrowsableFolderItem {
+                openFolderBrowser(site: site, video: hit.video)
+                return
+            }
             let matchingGroup = aggregatedGroups.first { grp in
                 grp.sources.contains { $0.site.key == hit.siteKey && $0.video.id == hit.video.id }
             }

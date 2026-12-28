@@ -112,10 +112,11 @@ final class TvLiveChannelRowView extends FrameLayout {
         orderBorder = TvLiveStyle.rounded(a, TvLiveStyle.ROW, TvLiveStyle.ROW_RADIUS);
         orderBorder.setStroke(a.dp(2), TvLiveStyle.PLAYING);
         FocusMotion.observeEmphasisMidpoint(content, this::paintContent);
-        setOnFocusChangeListener((view, focused) -> {
-            applyFocus(focused);
-            if (rowFocusListener != null) rowFocusListener.onFocusChange(view, focused);
-        });
+        setOnFocusChangeListener(
+                (view, focused) -> {
+                    applyFocus(focused);
+                    if (rowFocusListener != null) rowFocusListener.onFocusChange(view, focused);
+                });
         applyFocus(false);
     }
 

@@ -17,6 +17,7 @@ final class LiveLineMemory {
 
     interface Store {
         String read(String key);
+
         void write(String key, String value);
     }
 
@@ -83,7 +84,9 @@ final class LiveLineMemory {
             this.mergeKey = safe(mergeKey);
             String cleanId = safe(stableChannelId).toLowerCase(java.util.Locale.ROOT);
             this.stableChannelId =
-                    cleanId.isEmpty() ? inferLegacyStableId(this.channelKey, this.mergeKey) : cleanId;
+                    cleanId.isEmpty()
+                            ? inferLegacyStableId(this.channelKey, this.mergeKey)
+                            : cleanId;
             this.lineDigest = safe(lineDigest);
             this.streamMetricKey = safe(streamMetricKey);
             this.wasMergedMode = wasMergedMode;
@@ -193,7 +196,8 @@ final class LiveLineMemory {
     }
 
     void rememberChannel(String sourceKey, String channelKey) {
-        if (!sourceKey.isEmpty() && !channelKey.isEmpty()) store.write(key("channel", sourceKey), channelKey);
+        if (!sourceKey.isEmpty() && !channelKey.isEmpty())
+            store.write(key("channel", sourceKey), channelKey);
     }
 
     String preferredStream(String channelKey) {
@@ -201,7 +205,8 @@ final class LiveLineMemory {
     }
 
     void rememberStream(String channelKey, String metricKey) {
-        if (!channelKey.isEmpty() && !metricKey.isEmpty()) store.write(key("stream", channelKey), metricKey);
+        if (!channelKey.isEmpty() && !metricKey.isEmpty())
+            store.write(key("stream", channelKey), metricKey);
     }
 
     private static String scopedPreferredStreamKey(
@@ -213,15 +218,19 @@ final class LiveLineMemory {
                 + safe(channelKey);
     }
 
-    String preferredStreamDigest(
-            String sourceSelectionKey, String groupName, String channelKey) {
+    String preferredStreamDigest(String sourceSelectionKey, String groupName, String channelKey) {
         String ck = safe(channelKey);
         if (ck.isEmpty()) return "";
-        String exact = store.read(key("stream_v2", scopedPreferredStreamKey(sourceSelectionKey, groupName, ck)));
+        String exact =
+                store.read(
+                        key(
+                                "stream_v2",
+                                scopedPreferredStreamKey(sourceSelectionKey, groupName, ck)));
         if (exact != null && !exact.trim().isEmpty()) return exact.trim();
         if (!safe(groupName).isEmpty()) {
             String fallback =
-                    store.read(key("stream_v2", scopedPreferredStreamKey(sourceSelectionKey, "", ck)));
+                    store.read(
+                            key("stream_v2", scopedPreferredStreamKey(sourceSelectionKey, "", ck)));
             if (fallback != null && !fallback.trim().isEmpty()) return fallback.trim();
         }
         return "";
@@ -232,7 +241,8 @@ final class LiveLineMemory {
         String ck = safe(channelKey);
         String ld = safe(lineDigest);
         if (ck.isEmpty() || ld.isEmpty()) return;
-        store.write(key("stream_v2", scopedPreferredStreamKey(sourceSelectionKey, groupName, ck)), ld);
+        store.write(
+                key("stream_v2", scopedPreferredStreamKey(sourceSelectionKey, groupName, ck)), ld);
         store.write(key("stream_v2_owned", ck), "1");
     }
 
@@ -339,7 +349,8 @@ final class LiveLineMemory {
         return LiveQualityPolicy.sha256Hex("src:" + clean);
     }
 
-    static String channelStableDigest(String sourceScopeDigest, String groupName, String channelKey) {
+    static String channelStableDigest(
+            String sourceScopeDigest, String groupName, String channelKey) {
         String s = safe(sourceScopeDigest);
         String ck = safe(channelKey);
         if (s.isEmpty() || ck.isEmpty()) return "";
@@ -373,7 +384,10 @@ final class LiveLineMemory {
             String udpxyBase,
             boolean mergedMode,
             long nowMs) {
-        if (channel == null || stream == null || stream.url == null || stream.url.trim().isEmpty()) {
+        if (channel == null
+                || stream == null
+                || stream.url == null
+                || stream.url.trim().isEmpty()) {
             return null;
         }
         String scopeDigest = sourceScopeDigest(sourceSelectionKey);

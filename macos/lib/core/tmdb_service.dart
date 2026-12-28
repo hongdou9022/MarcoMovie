@@ -714,8 +714,11 @@ class TmdbArtworkService {
   static const String cleanBackdropSize = 'w1280';
   static const String clearLogoSize = 'w500';
   static const Duration defaultRequestTimeout = Duration(milliseconds: 3500);
+  static const Duration customProxyRequestTimeout = Duration(milliseconds: 9500);
   static const Duration directHostFastTimeout = Duration(milliseconds: 1800);
   static const Duration hostCircuitBreakerCooldown = Duration(minutes: 15);
+  static const Duration customProxyCircuitCooldown = Duration(seconds: 45);
+  static const int customProxyCircuitFailureThreshold = 3;
   static const Duration _landscapeImagesTimeout = Duration(milliseconds: 2600);
   static const Duration defaultSaveDebounce = Duration(milliseconds: 500);
   static const Duration positiveCacheTtl = Duration(days: 7);
@@ -733,6 +736,7 @@ class TmdbArtworkService {
   /// Per-host circuit breaker expiration timestamps shared across all
   /// `TmdbArtworkService` instances and `StylizedClearLogoService`.
   static final Map<String, DateTime> _trippedHostsUntil = <String, DateTime>{};
+  static final Map<String, int> _customHostConsecutiveFailures = <String, int>{};
 
   /// Active runtime TMDB configuration updated by the app core when user
   /// preferences load or change.
@@ -771,6 +775,16 @@ class TmdbArtworkService {
   /// Clears all tripped host circuit breakers (for unit tests).
   static void resetHostCircuitBreakersForTesting() {
     _trippedHostsUntil.clear();
+    _customHostConsecutiveFailures.clear();
+  }
+
+  /// Clears circuit breaker and failure streak for [host] (e.g. after user
+  /// saves or tests a custom TMDB reverse-proxy URL).
+  static void clearHostCircuit(String host) {
+    final normalized = host.trim().toLowerCase();
+    if (normalized.isEmpty) return;
+    _trippedHostsUntil.remove(normalized);
+    _customHostConsecutiveFailures.remove(normalized);
   }
 
   // ---------------------------------------------------------------------------
@@ -778,7 +792,6 @@ class TmdbArtworkService {
   // ---------------------------------------------------------------------------
 
   static final RegExp _htmlTagRe = RegExp(r'<[^>]+>');
-  static final RegExp _bracketsRe = RegExp(r'[\(（\[【][^\)）\]】]*[\)）\]】]');
   static final RegExp _bookTitleQuotesRe = RegExp(r'[《》]');
   static final RegExp _updateEpisodeRe = RegExp(
     r'(?:更新至|更至|更新到|连载至|连载到)\s*\d+\s*[集期话]?|'
@@ -898,7 +911,7 @@ class TmdbArtworkService {
     return _ownedClient ??= IOClient(
       HttpClient()
         ..maxConnectionsPerHost = 16
-        ..connectionTimeout = const Duration(seconds: 3)
+        ..connectionTimeout = const Duration(seconds: 8)
         ..idleTimeout = const Duration(seconds: 45)
         ..autoUncompress = true,
     );
@@ -921,12 +934,23 @@ class TmdbArtworkService {
     return false;
   }
 
-  /// Trips the per-host circuit breaker for [host] for [hostCircuitBreakerCooldown]
-  /// (15 minutes).
+  /// Trips the per-host circuit breaker for [host].
+  /// Direct unproxied TMDB hosts trip immediately for 15 minutes; user-configured
+  /// custom reverse-proxy hosts require [customProxyCircuitFailureThreshold]
+  /// consecutive network errors and cool down for [customProxyCircuitCooldown].
   void tripHostCircuit(String host) {
     final normalized = host.trim().toLowerCase();
     if (normalized.isEmpty) return;
-    _trippedHostsUntil[normalized] = _now().add(hostCircuitBreakerCooldown);
+    if (isDirectTmdbHost(normalized)) {
+      _trippedHostsUntil[normalized] = _now().add(hostCircuitBreakerCooldown);
+      return;
+    }
+    final nextCount = (_customHostConsecutiveFailures[normalized] ?? 0) + 1;
+    _customHostConsecutiveFailures[normalized] = nextCount;
+    if (nextCount >= customProxyCircuitFailureThreshold) {
+      _trippedHostsUntil[normalized] = _now().add(customProxyCircuitCooldown);
+      _customHostConsecutiveFailures[normalized] = 0;
+    }
   }
 
   /// Returns the timestamp when [host]'s circuit breaker will reset, or `null`
@@ -1104,9 +1128,19 @@ class TmdbArtworkService {
   static String _cleanTitleCore(String input, {required bool stripBrackets}) {
     var s = input.replaceAll(_htmlTagRe, ' ');
     if (stripBrackets) {
-      s = s.replaceAll(_bracketsRe, ' ');
+      final innermostRe = RegExp(r'[\(（\[【][^\(\)（）\[\]【】]*[\)）\]】]');
+      for (int i = 0; i < 4; i++) {
+        final next = s.replaceAll(innermostRe, ' ');
+        if (next == s) break;
+        s = next;
+      }
+      s = s.replaceAll(RegExp(r'[\(\)（）\[\]【】]'), ' ');
     }
     s = s.replaceAll(_bookTitleQuotesRe, ' ');
+    s = s.replaceAll(
+      RegExp(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])'),
+      '',
+    );
 
     final hadNoiseBefore = s;
     s = s
@@ -1137,6 +1171,10 @@ class TmdbArtworkService {
         .replaceAll(_edgePunctRe, '')
         .replaceAll(_multiSpaceRe, ' ')
         .trim();
+    candidate = candidate.replaceFirstMapped(
+      RegExp(r'^(.{2,18}?)\s+\1(?=\s|$)', caseSensitive: false),
+      (m) => m.group(1)!,
+    );
 
     // Handle dot-separated scene release titles like `Dune.Part.Two.2024.2160p`.
     if (candidate != hadNoiseBefore &&
@@ -1265,6 +1303,19 @@ class TmdbArtworkService {
         .replaceAll('Ⅷ', '8')
         .replaceAll('Ⅸ', '9')
         .replaceAll('Ⅹ', '10');
+    s = s.replaceAllMapped(
+      RegExp(
+        r'(?<=[\u4e00-\u9fff\s·:：\-—])(III|II|IV|VI|V)(?=$|[\u4e00-\u9fff\s·:：\-—\(（\[【])',
+      ),
+      (m) => switch (m.group(1)) {
+        'II' => '2',
+        'III' => '3',
+        'IV' => '4',
+        'V' => '5',
+        'VI' => '6',
+        _ => m.group(0)!,
+      },
+    );
     s = s.replaceAll(_matchStripRe, '').toLowerCase();
     return s;
   }
@@ -1773,8 +1824,9 @@ class TmdbArtworkService {
   }
 
   static ({String filePath, bool isStrictlyTextless})? _selectCleanHeroBackdrop(
-    Object? rawBackdrops,
-  ) {
+    Object? rawBackdrops, {
+    int? seasonHint,
+  }) {
     if (rawBackdrops is! List || rawBackdrops.isEmpty) return null;
     final textless = <_LandscapeCandidate>[];
     final localized = <_LandscapeCandidate>[];
@@ -1836,20 +1888,65 @@ class TmdbArtworkService {
     textless.sort(_compareLandscapeCandidate);
     localized.sort(_compareLandscapeCandidate);
 
+    final int seasonIdx =
+        (seasonHint != null && seasonHint > 1) ? (seasonHint - 1) : 0;
+
     if (textless.isNotEmpty) {
       // Only fall back to localized when textless is sub-HD (< 1280px) and
       // localized has a crisp >= 1280px HD backdrop.
       if (textless.first.width < 1280 &&
           localized.isNotEmpty &&
           localized.first.width >= 1280) {
-        return (filePath: localized.first.filePath, isStrictlyTextless: false);
+        final hdLoc = localized.where((c) => c.width >= 1280).toList();
+        final pool = hdLoc.isNotEmpty ? hdLoc : localized;
+        final pick = pool[seasonIdx % math.min(pool.length, 8)];
+        return (filePath: pick.filePath, isStrictlyTextless: false);
       }
-      return (filePath: textless.first.filePath, isStrictlyTextless: true);
+      final hdTextless = textless.where((c) => c.width >= 1280).toList();
+      final pool = hdTextless.isNotEmpty ? hdTextless : textless;
+      final pick = pool[seasonIdx % math.min(pool.length, 8)];
+      return (filePath: pick.filePath, isStrictlyTextless: true);
     }
     if (localized.isNotEmpty) {
-      return (filePath: localized.first.filePath, isStrictlyTextless: false);
+      final pick = localized[seasonIdx % math.min(localized.length, 8)];
+      return (filePath: pick.filePath, isStrictlyTextless: false);
     }
     return null;
+  }
+
+  static String _selectSeasonHeroStillPath(Object? rawEpisodes) {
+    if (rawEpisodes is! List || rawEpisodes.isEmpty) return '';
+    String bestPath = '';
+    double bestScore = -1.0;
+    int bestVotes = -1;
+    int bestIndex = 1 << 20;
+
+    for (int i = 0; i < rawEpisodes.length; i++) {
+      final ep = rawEpisodes[i];
+      if (ep is! Map) continue;
+      final path = _cleanImagePath(ep['still_path']);
+      if (path.isEmpty || path.contains('..') || path.contains(' ')) continue;
+      final rawAvg = ep['vote_average'];
+      final avg = rawAvg is num
+          ? rawAvg.toDouble()
+          : (rawAvg != null ? (double.tryParse(rawAvg.toString()) ?? 0.0) : 0.0);
+      final rawCnt = ep['vote_count'];
+      final votes = rawCnt is num
+          ? rawCnt.toInt()
+          : (rawCnt != null ? (int.tryParse(rawCnt.toString()) ?? 0) : 0);
+      // Prefer well-voted early/mid season episodes so premiere/iconic scenes lead.
+      final weighted = avg + (votes >= 3 ? 2.0 : (votes > 0 ? 0.5 : 0.0)) + (i < 12 ? 0.6 : 0.0);
+      if (bestPath.isEmpty ||
+          weighted > bestScore ||
+          (weighted == bestScore && votes > bestVotes) ||
+          (weighted == bestScore && votes == bestVotes && i < bestIndex)) {
+        bestPath = path;
+        bestScore = weighted;
+        bestVotes = votes;
+        bestIndex = i;
+      }
+    }
+    return bestPath;
   }
 
   static ({int rank, String normalizedLanguage}) _classifyClearLogoLanguage(
@@ -1968,12 +2065,14 @@ class TmdbArtworkService {
     required String title,
     String year = '',
     bool preferTv = false,
+    int? seasonHint,
     TmdbConfig? config,
     Duration? timeout,
   }) async {
     final cfg = config ?? currentConfig;
     if (!cfg.isConfigured) return null;
 
+    final effectiveSeason = seasonHint ?? extractSeasonHint(title);
     final cleaned = cleanSearchTitle(title);
     final query = cleaned.isNotEmpty ? cleaned : title.trim();
     if (query.isEmpty) return null;
@@ -2055,23 +2154,56 @@ class TmdbArtworkService {
         'include_image_language': 'null,zh,en',
       },
     );
-    final imagesOutcome = await _getJson(
+    final wantSeasonStill =
+        bestMatch.mediaType == 'tv' && effectiveSeason != null && effectiveSeason >= 2;
+    final seasonUri = wantSeasonStill
+        ? _buildApiUri(
+            cfg,
+            '/tv/${bestMatch.tmdbId}/season/$effectiveSeason',
+            <String, String>{'language': cfg.normalizedLanguage},
+          )
+        : null;
+
+    final imagesFuture = _getJson(
       imagesUri,
       headers: _buildHeaders(cfg),
       timeout: timeout,
     );
+    final seasonFuture = seasonUri != null
+        ? _getJson(
+            seasonUri,
+            headers: _buildHeaders(cfg),
+            timeout: timeout,
+          )
+        : Future<_JsonFetchOutcome?>.value(null);
+
+    final imagesOutcome = await imagesFuture;
+    final seasonOutcome = await seasonFuture;
 
     String cleanBackdropPath = '';
     bool isStrictlyTextless = false;
     String clearLogoPath = '';
     String clearLogoLang = '';
 
+    if (seasonOutcome != null && seasonOutcome.ok && seasonOutcome.body != null) {
+      final seasonStill = _selectSeasonHeroStillPath(seasonOutcome.body!['episodes']);
+      if (seasonStill.isNotEmpty) {
+        cleanBackdropPath = seasonStill;
+        isStrictlyTextless = true;
+      }
+    }
+
     if (imagesOutcome.ok && imagesOutcome.body != null) {
       final decoded = imagesOutcome.body!;
-      final backdropSelection = _selectCleanHeroBackdrop(decoded['backdrops']);
-      if (backdropSelection != null) {
-        cleanBackdropPath = backdropSelection.filePath;
-        isStrictlyTextless = backdropSelection.isStrictlyTextless;
+      if (cleanBackdropPath.isEmpty) {
+        final backdropSelection = _selectCleanHeroBackdrop(
+          decoded['backdrops'],
+          seasonHint: effectiveSeason,
+        );
+        if (backdropSelection != null) {
+          cleanBackdropPath = backdropSelection.filePath;
+          isStrictlyTextless = backdropSelection.isStrictlyTextless;
+        }
       }
       final logoSelection = _selectBestClearLogo(decoded['logos']);
       if (logoSelection != null) {
@@ -2483,11 +2615,17 @@ class TmdbArtworkService {
 
     final uri = _buildApiUri(config, '/configuration', const <String, String>{});
     final headers = _buildHeaders(config);
+    final testTimeout = _effectiveTimeoutForUri(
+      uri,
+      timeout: isDirectTmdbHost(uri.host)
+          ? requestTimeout
+          : const Duration(seconds: 10),
+    );
     final sw = Stopwatch()..start();
 
     try {
       final resp =
-          await _httpClient.get(uri, headers: headers).timeout(requestTimeout);
+          await _httpClient.get(uri, headers: headers).timeout(testTimeout);
       sw.stop();
       final latencyMs = sw.elapsedMilliseconds;
       final statusCode = resp.statusCode;
@@ -2607,7 +2745,12 @@ class TmdbArtworkService {
     if (isDirectTmdbHost(uri.host)) {
       return base < directHostFastTimeout ? base : directHostFastTimeout;
     }
-    return base;
+    if (timeout != null) {
+      return timeout < customProxyRequestTimeout
+          ? customProxyRequestTimeout
+          : timeout;
+    }
+    return base < customProxyRequestTimeout ? customProxyRequestTimeout : base;
   }
 
   Future<_JsonFetchOutcome> _getJson(
@@ -2628,6 +2771,7 @@ class TmdbArtworkService {
     try {
       final resp =
           await _httpClient.get(uri, headers: headers).timeout(effectiveTimeout);
+      _customHostConsecutiveFailures.remove(host);
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         return _JsonFetchOutcome(ok: false, statusCode: resp.statusCode);
       }
@@ -2822,6 +2966,23 @@ class TmdbArtworkService {
         }
       } else {
         score += _tokenOverlapScore(targetTitle, m.title, m.originalTitle);
+      }
+
+      // Strongly prefer matching sequel numbers (`斗罗大陆2` -> `斗罗大陆II绝世唐门`)
+      // and penalize bare franchise roots (`斗罗大陆`) or wrong sequel numbers.
+      final seqRe = RegExp(
+        r'^([\u4e00-\u9fffA-Za-z]{2,}?)([0-9]{1,2})(?:$|(?=[\u4e00-\u9fffA-Za-z]))',
+      );
+      final tSeq = seqRe.firstMatch(targetNorm);
+      final cSeq = seqRe.firstMatch(titleNorm) ?? seqRe.firstMatch(cleanedTitleNorm);
+      if (tSeq != null) {
+        if (cSeq != null &&
+            cSeq.group(1) == tSeq.group(1) &&
+            cSeq.group(2) == tSeq.group(2)) {
+          score += 25.0;
+        } else if (cSeq == null || cSeq.group(2) != tSeq.group(2)) {
+          score -= 40.0;
+        }
       }
     }
 
@@ -3118,6 +3279,327 @@ class TmdbArtworkService {
     }
   }
 
+  /// Fetches season summaries and episode details for a TMDB TV show.
+  /// Fires `/tv/{id}` and `/tv/{id}/season/{initial}` in parallel to halve
+  /// latency on Cloudflare/custom reverse proxies.
+  Future<TmdbTvSeasonEpisodesResult?> fetchTvSeasonsAndEpisodes({
+    required int tmdbId,
+    int? seasonNumber,
+    TmdbConfig? config,
+  }) async {
+    final cfg = config ?? currentConfig;
+    if (!cfg.isConfigured || tmdbId <= 0) return null;
+
+    final headers = _buildHeaders(cfg);
+    final initialSeason = (seasonNumber != null && seasonNumber >= 0)
+        ? seasonNumber
+        : 1;
+    final tvUri = _buildApiUri(
+      cfg,
+      '/tv/$tmdbId',
+      <String, String>{'language': cfg.normalizedLanguage},
+    );
+    final initialSeasonUri = _buildApiUri(
+      cfg,
+      '/tv/$tmdbId/season/$initialSeason',
+      <String, String>{'language': cfg.normalizedLanguage},
+    );
+
+    final parallel = await Future.wait<_JsonFetchOutcome>([
+      _getJson(
+        tvUri,
+        headers: headers,
+        timeout: const Duration(seconds: 10),
+      ),
+      _getJson(
+        initialSeasonUri,
+        headers: headers,
+        timeout: const Duration(seconds: 10),
+      ),
+    ]);
+    final tvRes = parallel[0];
+    var seasonRes = parallel[1];
+
+    final seasons = <TmdbTvSeasonSummary>[];
+    var seriesName = '';
+    if (tvRes.ok && tvRes.body != null) {
+      seriesName = (tvRes.body!['name'] ?? tvRes.body!['original_name'] ?? '')
+          .toString()
+          .trim();
+      final rawSeasons = tvRes.body!['seasons'];
+      if (rawSeasons is List) {
+        for (final item in rawSeasons.whereType<Map>()) {
+          final sn = (item['season_number'] as num?)?.toInt();
+          if (sn == null || sn < 0) continue;
+          final epCnt = (item['episode_count'] as num?)?.toInt() ?? 0;
+          final sName = (item['name'] ?? '').toString().trim();
+          seasons.add(
+            TmdbTvSeasonSummary(
+              seasonNumber: sn,
+              name: sName.isNotEmpty
+                  ? sName
+                  : (sn == 0 ? '特别篇' : '第 $sn 季'),
+              episodeCount: epCnt,
+            ),
+          );
+        }
+      }
+    }
+
+    int targetSeason = initialSeason;
+    if (seasonNumber == null && seasons.isNotEmpty) {
+      final firstRegular = seasons.where((s) => s.seasonNumber > 0).firstOrNull;
+      final preferred = firstRegular?.seasonNumber ?? seasons.first.seasonNumber;
+      if (preferred != initialSeason) {
+        targetSeason = preferred;
+        final fallbackSeasonUri = _buildApiUri(
+          cfg,
+          '/tv/$tmdbId/season/$targetSeason',
+          <String, String>{'language': cfg.normalizedLanguage},
+        );
+        seasonRes = await _getJson(
+          fallbackSeasonUri,
+          headers: headers,
+          timeout: const Duration(seconds: 10),
+        );
+      }
+    }
+
+    final episodes = <TmdbTvEpisodeDetail>[];
+    if (seasonRes.ok && seasonRes.body != null) {
+      final rawEps = seasonRes.body!['episodes'];
+      if (rawEps is List) {
+        for (final item in rawEps.whereType<Map>()) {
+          final epNum = (item['episode_number'] as num?)?.toInt() ?? 0;
+          if (epNum <= 0) continue;
+          final epTitle = (item['name'] ?? '').toString().trim();
+          final overview = (item['overview'] ?? '').toString().trim();
+          final stillPath = (item['still_path'] ?? '').toString().trim();
+          final airDate = (item['air_date'] ?? '').toString().trim();
+          episodes.add(
+            TmdbTvEpisodeDetail(
+              seasonNumber: targetSeason,
+              episodeNumber: epNum,
+              title: epTitle,
+              summary: overview,
+              coverUrl: TmdbArtworkService.buildImageUrl(
+                cfg.normalizedImageBaseUrl,
+                stillPath,
+                size: 'w500',
+              ),
+              airDate: airDate,
+            ),
+          );
+        }
+      }
+    }
+
+    if (seasons.isEmpty && episodes.isEmpty) return null;
+    return TmdbTvSeasonEpisodesResult(
+      tmdbId: tmdbId,
+      seriesTitle: seriesName,
+      selectedSeason: targetSeason,
+      seasons: seasons,
+      episodes: episodes,
+    );
+  }
+
+  /// Fetches the latest aired episode count & completion state for a TMDB TV show.
+  /// Used by favorite series update alerts.
+  Future<TmdbTvUpdateStatus?> fetchTvUpdateStatus({
+    required String title,
+    String year = '',
+    int? tmdbId,
+    TmdbConfig? config,
+  }) async {
+    final cfg = config ?? currentConfig;
+    if (!cfg.isConfigured) return null;
+
+    int? resolvedId = (tmdbId != null && tmdbId > 0) ? tmdbId : null;
+    if (resolvedId == null) {
+      final matches = await searchMatches(
+        title,
+        year: year,
+        preferTv: true,
+        maxResults: 3,
+        config: cfg,
+      );
+      final tvMatch = matches.where((m) => m.mediaType == 'tv').firstOrNull;
+      resolvedId = tvMatch?.tmdbId;
+    }
+    if (resolvedId == null || resolvedId <= 0) return null;
+
+    final tvUri = _buildApiUri(
+      cfg,
+      '/tv/$resolvedId',
+      <String, String>{'language': cfg.normalizedLanguage},
+    );
+    final res = await _getJson(
+      tvUri,
+      headers: _buildHeaders(cfg),
+      timeout: const Duration(seconds: 7),
+    );
+    if (!res.ok || res.body == null) return null;
+    final body = res.body!;
+    final status = (body['status'] ?? '').toString().trim().toLowerCase();
+    final isEnded = status == 'ended' || status == 'canceled';
+    final totalEpisodes = (body['number_of_episodes'] as num?)?.toInt() ?? 0;
+
+    int latestSeason = 1;
+    int latestEpInSeason = 0;
+    String latestEpName = '';
+    String latestAirDate = '';
+    final lastAired = body['last_episode_to_air'];
+    if (lastAired is Map) {
+      latestSeason = (lastAired['season_number'] as num?)?.toInt() ?? 1;
+      latestEpInSeason = (lastAired['episode_number'] as num?)?.toInt() ?? 0;
+      latestEpName = (lastAired['name'] ?? '').toString().trim();
+      latestAirDate = (lastAired['air_date'] ?? '').toString().trim();
+    }
+
+    // Compute cumulative aired count across regular seasons up to latestSeason
+    int airedCumulative = 0;
+    final rawSeasons = body['seasons'];
+    if (rawSeasons is List && latestEpInSeason > 0) {
+      for (final s in rawSeasons.whereType<Map>()) {
+        final sn = (s['season_number'] as num?)?.toInt() ?? 0;
+        if (sn <= 0) continue;
+        if (sn < latestSeason) {
+          airedCumulative += (s['episode_count'] as num?)?.toInt() ?? 0;
+        } else if (sn == latestSeason) {
+          airedCumulative += latestEpInSeason;
+        }
+      }
+    }
+    final effectiveLatestCount = airedCumulative > 0
+        ? airedCumulative
+        : (latestEpInSeason > 0 ? latestEpInSeason : totalEpisodes);
+    if (effectiveLatestCount <= 0) return null;
+
+    return TmdbTvUpdateStatus(
+      tmdbId: resolvedId,
+      latestEpisodeCount: effectiveLatestCount,
+      latestSeasonNumber: latestSeason,
+      latestEpisodeInSeason: latestEpInSeason > 0
+          ? latestEpInSeason
+          : effectiveLatestCount,
+      totalEpisodeCount: totalEpisodes,
+      latestEpisodeName: latestEpName,
+      latestAirDate: latestAirDate,
+      isEnded: isEnded,
+    );
+  }
+
+  /// Fetches episode details for a single TMDB TV season (without re-fetching
+  /// `/tv/{id}`), used for cumulative multi-season episode scraping.
+  Future<List<TmdbTvEpisodeDetail>> fetchTvSeasonEpisodesOnly({
+    required int tmdbId,
+    required int seasonNumber,
+    TmdbConfig? config,
+  }) async {
+    final cfg = config ?? currentConfig;
+    if (!cfg.isConfigured || tmdbId <= 0 || seasonNumber < 0) return const [];
+    final uri = _buildApiUri(
+      cfg,
+      '/tv/$tmdbId/season/$seasonNumber',
+      <String, String>{'language': cfg.normalizedLanguage},
+    );
+    final res = await _getJson(
+      uri,
+      headers: _buildHeaders(cfg),
+      timeout: const Duration(seconds: 10),
+    );
+    if (!res.ok || res.body == null) return const [];
+    final rawEps = res.body!['episodes'];
+    if (rawEps is! List) return const [];
+    final out = <TmdbTvEpisodeDetail>[];
+    for (final item in rawEps.whereType<Map>()) {
+      final epNum = (item['episode_number'] as num?)?.toInt() ?? 0;
+      if (epNum <= 0) continue;
+      final stillPath = (item['still_path'] ?? '').toString().trim();
+      out.add(
+        TmdbTvEpisodeDetail(
+          seasonNumber: seasonNumber,
+          episodeNumber: epNum,
+          title: (item['name'] ?? '').toString().trim(),
+          summary: (item['overview'] ?? '').toString().trim(),
+          coverUrl: TmdbArtworkService.buildImageUrl(
+            cfg.normalizedImageBaseUrl,
+            stillPath,
+            size: 'w500',
+          ),
+          airDate: (item['air_date'] ?? '').toString().trim(),
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Fetches official cast & directors with portrait URLs from TMDB
+  /// `/3/{tv|movie}/{id}/credits` using the user's configured image base URL.
+  Future<List<({String name, String role, String avatarUrl})>> fetchCredits({
+    required String mediaType,
+    required int tmdbId,
+    TmdbConfig? config,
+  }) async {
+    final cfg = config ?? currentConfig;
+    if (!cfg.isConfigured || tmdbId <= 0) return const [];
+    final type = mediaType == 'movie' ? 'movie' : 'tv';
+    final uri = _buildApiUri(
+      cfg,
+      '/$type/$tmdbId/credits',
+      <String, String>{'language': cfg.normalizedLanguage},
+    );
+    final res = await _getJson(
+      uri,
+      headers: _buildHeaders(cfg),
+      timeout: const Duration(seconds: 9),
+    );
+    if (!res.ok || res.body == null) return const [];
+
+    final out = <({String name, String role, String avatarUrl})>[];
+    final seen = <String>{};
+
+    void addPerson(Map item, String defaultRole) {
+      final name = (item['name'] ?? item['original_name'] ?? '')
+          .toString()
+          .trim();
+      if (name.isEmpty || !seen.add(name)) return;
+      final profilePath = (item['profile_path'] ?? '').toString().trim();
+      final avatarUrl = profilePath.isNotEmpty
+          ? TmdbArtworkService.buildImageUrl(
+              cfg.normalizedImageBaseUrl,
+              profilePath,
+              size: 'w185',
+            )
+          : '';
+      final character = (item['character'] ?? '').toString().trim();
+      final role = character.isNotEmpty
+          ? (character.length > 14 ? defaultRole : character)
+          : defaultRole;
+      out.add((name: name, role: role, avatarUrl: avatarUrl));
+    }
+
+    final rawCast = res.body!['cast'];
+    if (rawCast is List) {
+      for (final item in rawCast.whereType<Map>()) {
+        addPerson(item, '主演');
+        if (out.length >= 12) break;
+      }
+    }
+    final rawCrew = res.body!['crew'];
+    if (rawCrew is List && out.length < 16) {
+      for (final item in rawCrew.whereType<Map>()) {
+        final job = (item['job'] ?? '').toString().trim().toLowerCase();
+        if (job == 'director' || job == 'series director') {
+          addPerson(item, '导演');
+          if (out.length >= 16) break;
+        }
+      }
+    }
+    return out;
+  }
+
   /// Releases pending timers and any internally owned HTTP client.
   void dispose() {
     _saveTimer?.cancel();
@@ -3125,4 +3607,72 @@ class TmdbArtworkService {
     _ownedClient?.close();
     _ownedClient = null;
   }
+}
+
+class TmdbTvSeasonSummary {
+  final int seasonNumber;
+  final String name;
+  final int episodeCount;
+
+  const TmdbTvSeasonSummary({
+    required this.seasonNumber,
+    required this.name,
+    required this.episodeCount,
+  });
+}
+
+class TmdbTvEpisodeDetail {
+  final int seasonNumber;
+  final int episodeNumber;
+  final String title;
+  final String summary;
+  final String coverUrl;
+  final String airDate;
+
+  const TmdbTvEpisodeDetail({
+    required this.seasonNumber,
+    required this.episodeNumber,
+    required this.title,
+    required this.summary,
+    required this.coverUrl,
+    required this.airDate,
+  });
+}
+
+class TmdbTvSeasonEpisodesResult {
+  final int tmdbId;
+  final String seriesTitle;
+  final int selectedSeason;
+  final List<TmdbTvSeasonSummary> seasons;
+  final List<TmdbTvEpisodeDetail> episodes;
+
+  const TmdbTvSeasonEpisodesResult({
+    required this.tmdbId,
+    required this.seriesTitle,
+    required this.selectedSeason,
+    required this.seasons,
+    required this.episodes,
+  });
+}
+
+class TmdbTvUpdateStatus {
+  final int tmdbId;
+  final int latestEpisodeCount;
+  final int latestSeasonNumber;
+  final int latestEpisodeInSeason;
+  final int totalEpisodeCount;
+  final String latestEpisodeName;
+  final String latestAirDate;
+  final bool isEnded;
+
+  const TmdbTvUpdateStatus({
+    required this.tmdbId,
+    required this.latestEpisodeCount,
+    required this.latestSeasonNumber,
+    required this.latestEpisodeInSeason,
+    required this.totalEpisodeCount,
+    required this.latestEpisodeName,
+    required this.latestAirDate,
+    required this.isEnded,
+  });
 }

@@ -253,6 +253,14 @@ public class RectF {
         this.bottom = bottom;
     }
 
+    public void set(Rect src) {
+        if (src == null) {
+            set(0f, 0f, 0f, 0f);
+        } else {
+            set(src.left, src.top, src.right, src.bottom);
+        }
+    }
+
     public float width() {
         return right - left;
     }
@@ -666,12 +674,14 @@ public interface DialogInterface {
 import android.content.Context;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 
 public class Activity extends Context {
     public boolean isFinishing() { return false; }
     public boolean isDestroyed() { return false; }
     public View getCurrentFocus() { return null; }
     public Window getWindow() { return null; }
+    public WindowManager getWindowManager() { return null; }
 }
 """,
     "android/app/Dialog.java": """package android.app;
@@ -743,6 +753,7 @@ public class Window {
 
     public View getDecorView() { return decorView; }
     public void setWindowAnimations(int resId) {}
+    public void setBackgroundBlurRadius(int radius) {}
     public void setBackgroundDrawableResource(int resId) {}
     public void setBackgroundDrawable(Drawable d) {}
     public void setLayout(int w, int h) { attrs.width = w; attrs.height = h; }
@@ -758,15 +769,18 @@ public class Window {
     "android/view/WindowManager.java": """package android.view;
 
 public interface WindowManager {
+    default boolean isCrossWindowBlurEnabled() { return false; }
+
     class LayoutParams extends ViewGroup.LayoutParams {
         public static final int TYPE_APPLICATION = 2;
         public static final int TYPE_APPLICATION_PANEL = 1000;
         public static final int TYPE_APPLICATION_SUB_PANEL = 1002;
         public static final int TYPE_APPLICATION_ATTACHED_DIALOG = 1003;
         public static final int TYPE_TOAST = 2005;
+        public static final int FLAG_DIM_BEHIND = 2;
+        public static final int FLAG_BLUR_BEHIND = 4;
         public static final int FLAG_NOT_FOCUSABLE = 8;
         public static final int FLAG_NOT_TOUCHABLE = 16;
-        public static final int FLAG_DIM_BEHIND = 2;
         public static final int FLAG_KEEP_SCREEN_ON = 128;
         public static final int SOFT_INPUT_STATE_ALWAYS_HIDDEN = 3;
         public static final int SOFT_INPUT_STATE_HIDDEN = 2;
@@ -777,11 +791,13 @@ public interface WindowManager {
         public int softInputMode;
         public int x;
         public int y;
+        public int blurBehindRadius;
         public float alpha = 1f;
         public float dimAmount = 0f;
         public float horizontalMargin = 0f;
 
         public LayoutParams() { super(-2, -2); }
+        public void setBlurBehindRadius(int radius) { this.blurBehindRadius = radius; }
     }
 
     void updateViewLayout(View view, ViewGroup.LayoutParams params);
@@ -1194,6 +1210,8 @@ public abstract class ViewOutlineProvider {
 
 public final class Outline {
     public void setRect(int l, int t, int r, int b) {}
+    public void setRoundRect(android.graphics.Rect rect, float radius) {}
+    public void setEmpty() {}
     public void setAlpha(float a) {}
 }
 """,
@@ -1391,6 +1409,7 @@ public class TextView extends View {
     public void setAllCaps(boolean allCaps) {}
     public void setIncludeFontPadding(boolean include) {}
     public void setSingleLine(boolean singleLine) {}
+    public void setMinLines(int minLines) {}
     public void setMaxLines(int maxLines) {}
     public void setEllipsize(TextUtils.TruncateAt where) {}
     public void setMinWidth(int minWidth) { setMinimumWidth(minWidth); }
@@ -1624,6 +1643,7 @@ import android.graphics.drawable.Drawable;
 
 public class ListView extends AdapterView<Object> {
     public ListView(Context context) { super(context); }
+    public int getCount() { return getChildCount(); }
     public void setCacheColorHint(int color) {}
     public void setDivider(Drawable d) {}
     public void setDividerHeight(int h) {}

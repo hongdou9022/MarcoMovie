@@ -92,16 +92,71 @@ final class AppDialog extends Dialog {
         button.setOnFocusChangeListener(null);
         button.setFocusable(false);
         button.setFocusableInTouchMode(false);
+        button.setAllCaps(false);
+        button.setMinimumHeight(a.dp(46));
         if (primary) {
-            button.setBackground(a.bg(p.accent, 14));
+            button.setBackground(MobileTheme.primaryActionBg(a));
             button.setTextColor(p.accentOnFill);
             button.setTypeface(null, Typeface.BOLD);
         } else {
-            button.setBackground(a.bg(p.bgSubtle, 14));
+            button.setBackground(MobileTheme.tonalPillBg(a, false, 16f));
             button.setTextColor(p.textPrimary);
-            button.setTypeface(null, Typeface.NORMAL);
+            button.setTypeface(null, Typeface.BOLD);
         }
-        UiWidgets.bindTouchFeedback(button);
+        MobileMotion.bindTactilePress(button, 0.96f);
+    }
+
+    private static android.graphics.drawable.Drawable createCheckmarkDrawable(
+            final MainActivity a, final int tintColor) {
+        final int sizePx = a.dp(18);
+        final android.graphics.Paint paint =
+                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setStyle(android.graphics.Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(2f, a.dp(2.2f)));
+        paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        paint.setColor(tintColor);
+        android.graphics.drawable.Drawable d =
+                new android.graphics.drawable.Drawable() {
+                    @Override
+                    public void draw(Canvas canvas) {
+                        android.graphics.Rect b = getBounds();
+                        float w = b.width() > 0 ? b.width() : sizePx;
+                        float h = b.height() > 0 ? b.height() : sizePx;
+                        android.graphics.Path path = new android.graphics.Path();
+                        path.moveTo(b.left + w * 0.18f, b.top + h * 0.52f);
+                        path.lineTo(b.left + w * 0.42f, b.top + h * 0.76f);
+                        path.lineTo(b.left + w * 0.84f, b.top + h * 0.26f);
+                        canvas.drawPath(path, paint);
+                    }
+
+                    @Override
+                    public int getIntrinsicWidth() {
+                        return sizePx;
+                    }
+
+                    @Override
+                    public int getIntrinsicHeight() {
+                        return sizePx;
+                    }
+
+                    @Override
+                    public void setAlpha(int alpha) {
+                        paint.setAlpha(alpha);
+                    }
+
+                    @Override
+                    public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+                        paint.setColorFilter(colorFilter);
+                    }
+
+                    @Override
+                    public int getOpacity() {
+                        return android.graphics.PixelFormat.TRANSLUCENT;
+                    }
+                };
+        d.setBounds(0, 0, sizePx, sizePx);
+        return d;
     }
 
     private static void adaptLightCustomView(MainActivity a, View v, MobileTheme.Palette p) {
@@ -271,14 +326,14 @@ final class AppDialog extends Dialog {
         panel.setTag("app-dialog");
         panel.setMinimumWidth(0);
         int padH = a.dp(tv ? 22 : 20);
-        int padTop = a.dp(20);
-        int padBottom = a.dp(16);
+        int padTop = a.dp(22);
+        int padBottom = a.dp(18);
         panel.setPadding(padH, padTop, padH, padBottom);
         if (tv) {
             a.glass(panel, 28);
         } else {
-            panel.setBackground(a.bg(p.bgSheet, 24));
-            UiCompat.setElevation(panel, a.dp(16));
+            panel.setBackground(MobileTheme.modalSurfaceBg(a, 28f));
+            UiCompat.setElevation(panel, a.dp(20));
         }
         TextView titleView = null;
         if (spec.title != null) {
@@ -319,7 +374,7 @@ final class AppDialog extends Dialog {
                 boolean checked = i == spec.selected;
                 Button item =
                         a.button(
-                                (checked ? "✓  " : "") + spec.labels[i],
+                                (tv && checked ? "✓  " : "") + spec.labels[i],
                                 "dialog-option:" + i,
                                 () -> {
                                     dismiss();
@@ -333,14 +388,22 @@ final class AppDialog extends Dialog {
                     item.setOnFocusChangeListener(null);
                     item.setFocusable(false);
                     item.setFocusableInTouchMode(false);
-                    item.setBackground(a.bg(checked ? p.pillSelectedFill : p.bgSubtle, 12));
+                    item.setAllCaps(false);
+                    item.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+                    item.setPadding(a.dp(15), a.dp(10), a.dp(15), a.dp(10));
+                    item.setBackground(MobileTheme.tonalPillBg(a, checked, 14f));
                     item.setTextColor(p.textPrimary);
                     item.setTypeface(null, checked ? Typeface.BOLD : Typeface.NORMAL);
-                    UiWidgets.bindTouchFeedback(item);
+                    if (checked) {
+                        item.setCompoundDrawables(
+                                null, null, createCheckmarkDrawable(a, p.accent), null);
+                        item.setCompoundDrawablePadding(a.dp(10));
+                    }
+                    MobileMotion.bindTactilePress(item, 0.98f);
                 }
                 LinearLayout.LayoutParams lp =
-                        new LinearLayout.LayoutParams(-1, spec.wrapChoices ? -2 : a.dp(46));
-                lp.bottomMargin = a.dp(6);
+                        new LinearLayout.LayoutParams(-1, spec.wrapChoices ? -2 : a.dp(48));
+                lp.bottomMargin = a.dp(7);
                 content.addView(item, lp);
                 if (checked || selected == null) selected = item;
             }
@@ -492,16 +555,9 @@ final class AppDialog extends Dialog {
                     WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                             | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
         }
-        if (MobileMotion.isReduced(a)) {
-            if (!tv) {
-                panel.setAlpha(0f);
-                panel.animate()
-                        .alpha(1f)
-                        .setDuration(MotionTokens.REDUCE_MOTION_TRANSITION_DURATION_MS)
-                        .setInterpolator(MotionTokens.createLinearInterpolator())
-                        .start();
-            }
-        } else {
+        if (!tv) {
+            MobileMotion.animateModalSpringIn(panel);
+        } else if (!MobileMotion.isReduced(a)) {
             panel.setAlpha(0f);
             panel.setScaleX(.95f);
             panel.setScaleY(.95f);
@@ -575,6 +631,7 @@ final class AppDialog extends Dialog {
         }
         dismissing = true;
         hideSoftInputQuietly();
+        MobileMotion.cancelModalSpring(dialogPanel);
         dialogPanel.animate().cancel();
         final android.animation.AnimatorListenerAdapter finishListener =
                 new android.animation.AnimatorListenerAdapter() {
@@ -641,7 +698,10 @@ final class AppDialog extends Dialog {
         hideSoftInputQuietly();
         unregisterActiveDialog();
         try {
-            if (dialogPanel != null) dialogPanel.animate().setListener(null);
+            if (dialogPanel != null) {
+                MobileMotion.cancelModalSpring(dialogPanel);
+                dialogPanel.animate().setListener(null);
+            }
             super.dismiss();
         } catch (Throwable ignored) {
         }

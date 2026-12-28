@@ -424,7 +424,8 @@ final class TvQrInputHelper {
             row.setClipChildren(false);
             row.setClipToPadding(false);
             row.addView(
-                    input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    input,
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             View qrBtn = buildQrIconButton(a, TAG_QR_BUTTON, "扫码输入");
             qrBtn.setOnClickListener(
                     v -> showFieldBubble(a, qrBtn, input, label, multiline, password, false, null));
@@ -1025,7 +1026,13 @@ final class TvQrInputHelper {
                 finalPlacement.y - (absolute ? 0 : frameTop));
         card.requestFocus();
         if (!a.reduced) {
-            card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140L).start();
+            card.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(140L)
+                    .withEndAction(card::invalidate)
+                    .start();
         }
     }
 
@@ -1053,6 +1060,7 @@ final class TvQrInputHelper {
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path bubblePath = new Path();
         private final RectF bodyRect = new RectF();
+        private final TvIosFrostedGlassDrawable frostedGlass;
 
         BubbleCardView(
                 Context ctx, int pointerEdge, int pointerOffset, int arrowDepth, int cornerRadius) {
@@ -1061,6 +1069,14 @@ final class TvQrInputHelper {
             this.pointerOffset = pointerOffset;
             this.arrowDepth = arrowDepth;
             this.cornerRadius = cornerRadius;
+            if (ctx instanceof MainActivity && ((MainActivity) ctx).isTvDevice()) {
+                MainActivity host = (MainActivity) ctx;
+                this.frostedGlass =
+                        new TvIosFrostedGlassDrawable(
+                                host, cornerRadius, TvGlassTier.currentTier(host));
+            } else {
+                this.frostedGlass = null;
+            }
             setWillNotDraw(false);
             fillPaint.setStyle(Paint.Style.FILL);
             fillPaint.setColor(0xf6151924);
@@ -1160,8 +1176,13 @@ final class TvQrInputHelper {
                 bubblePath.arcTo(bodyRect, 180f, 90f, false);
                 bubblePath.close();
             }
-            canvas.drawPath(bubblePath, fillPaint);
-            canvas.drawPath(bubblePath, strokePaint);
+            if (frostedGlass != null) {
+                bodyRect.set(0, 0, w, h);
+                frostedGlass.drawIntoPath(canvas, this, bubblePath, bodyRect);
+            } else {
+                canvas.drawPath(bubblePath, fillPaint);
+                canvas.drawPath(bubblePath, strokePaint);
+            }
             super.onDraw(canvas);
         }
     }

@@ -17,12 +17,14 @@ import java.util.regex.Pattern;
 /** Small, bounded random-access reader for public, seekable progressive media. */
 final class TvPreviewRangeFile implements Closeable {
     private static final int DEFAULT_BLOCK = 96 * 1024;
-    private static final int PLAYBACK_BLOCK = 256 * 1024;
+    private static final int PLAYBACK_BLOCK = 512 * 1024;
     private static final Pattern RANGE =
             Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)", Pattern.CASE_INSENSITIVE);
+    private final URL originalUrl;
     private URL url;
     private final Map<String, String> playbackHeaders;
     private final Budget budget;
+    private volatile Budget activeCallBudget;
     private final Pages pages;
     private byte[] bytes = new byte[0];
     private long first, length = -1;
@@ -36,23 +38,26 @@ final class TvPreviewRangeFile implements Closeable {
      */
     static final class Pages {
         private static final int MAX_RECENT_DEFAULT = 6;
-        private static final int MAX_RECENT_PLAYBACK = 16;
+        private static final int MAX_RECENT_PLAYBACK = 24;
         final String address;
         String validator;
         long length = -1;
         byte[] first;
+        long secondHeaderOffset = -1;
+        byte[] secondHeader;
         long tailFirstOffset = -1;
         byte[] tailFirst;
         long tailSecondOffset = -1;
         byte[] tailSecond;
-        final LinkedHashMap<Long, byte[]> recent = new LinkedHashMap<>(18, .75f, true);
+        final LinkedHashMap<Long, byte[]> recent = new LinkedHashMap<>(28, .75f, true);
 
         Pages(String address) {
             this.address = address;
         }
 
-        byte[] get(long at) {
+        synchronized byte[] get(long at) {
             if (at == 0) return first;
+            if (at > 0 && at == secondHeaderOffset && secondHeader != null) return secondHeader;
             if (at >= 0 && at == tailFirstOffset && tailFirst != null) return tailFirst;
             if (at >= 0 && at == tailSecondOffset && tailSecond != null) return tailSecond;
             return recent.get(at);
@@ -62,12 +67,17 @@ final class TvPreviewRangeFile implements Closeable {
             put(at, bytes, blockSize, false);
         }
 
-        void put(long at, byte[] bytes, int blockSize, boolean playbackMode) {
+        synchronized void put(long at, byte[] bytes, int blockSize, boolean playbackMode) {
             if (at == 0) {
                 first = bytes;
                 return;
             }
             if (blockSize <= 0 || at % blockSize != 0) return;
+            if (playbackMode && at == blockSize) {
+                secondHeaderOffset = at;
+                secondHeader = bytes;
+                return;
+            }
             if (length > 0) {
                 long lastAligned = ((length - 1L) / blockSize) * blockSize;
                 long prevAligned = lastAligned >= blockSize ? lastAligned - blockSize : -1L;
@@ -110,7 +120,7 @@ final class TvPreviewRangeFile implements Closeable {
         private volatile int available = 4 * 1024 * 1024;
         private volatile boolean cancelled;
         private HttpURLConnection current;
-        Pages sharedPages;
+        volatile Pages sharedPages;
 
         Budget() {
             this(null);
@@ -171,8 +181,24 @@ final class TvPreviewRangeFile implements Closeable {
                     24 * 1024 * 1024,
                     PLAYBACK_BLOCK,
                     48,
+                    3500,
+                    6500L,
+                    headers,
+                    reusedPages);
+        }
+
+        static Budget forWarmup(
+                String userAgent, boolean seekHls, Map<String, String> headers, Pages reusedPages) {
+            return new Budget(
+                    userAgent,
+                    seekHls,
+                    true,
+                    true,
+                    32 * 1024 * 1024,
+                    PLAYBACK_BLOCK,
+                    48,
                     4500,
-                    12000L,
+                    15000L,
                     headers,
                     reusedPages);
         }
@@ -219,6 +245,7 @@ final class TvPreviewRangeFile implements Closeable {
 
     TvPreviewRangeFile(URL url, Budget budget, Map<String, String> playbackHeaders) {
         this.playbackHeaders = playbackHeaders;
+        this.originalUrl = url;
         this.url = url;
         this.budget = budget;
         this.deadline = System.nanoTime() + budget.deadlineMs * 1_000_000L;
@@ -317,8 +344,23 @@ final class TvPreviewRangeFile implements Closeable {
         }
     }
 
+    void setActiveCallBudget(Budget callBudget) {
+        this.activeCallBudget = callBudget;
+        if (callBudget != null && budget.playbackMode && !budget.cancelled) {
+            budget.refillForNextFrame();
+            requests = 0;
+            deadline = System.nanoTime() + callBudget.deadlineMs * 1_000_000L;
+        }
+    }
+
+    private Budget effectiveBudget() {
+        Budget call = activeCallBudget;
+        return call != null ? call : budget;
+    }
+
     long size() throws IOException {
-        if (budget.cancelled) throw new IOException("Cancelled");
+        if (budget.cancelled || (activeCallBudget != null && activeCallBudget.cancelled))
+            throw new IOException("Cancelled");
         if (length < 0) fetch(0);
         return length;
     }
@@ -326,7 +368,8 @@ final class TvPreviewRangeFile implements Closeable {
     int read(long position, byte[] dest, int offset, int count) throws IOException {
         if (position < 0 || offset < 0 || count < 0 || count > dest.length - offset)
             throw new IOException("Bad range");
-        if (budget.cancelled) throw new IOException("Cancelled");
+        if (budget.cancelled || (activeCallBudget != null && activeCallBudget.cancelled))
+            throw new IOException("Cancelled");
         if (count == 0) return 0;
         if (length >= 0 && position >= length) return -1;
         if (position < first || position - first >= bytes.length) {
@@ -337,7 +380,25 @@ final class TvPreviewRangeFile implements Closeable {
                 first = base;
                 bytes = page;
             } else {
-                fetch(page == null ? base : position);
+                long fetchAt = page == null ? base : position;
+                // On random mid-file seeks in playbackMode, if the target lies near the tail of
+                // an uncached 512 KiB block (<256 KiB remaining) and outside the pinned first-2
+                // header and last-2 EOF Cues blocks, start the 512 KiB Range read on a 64 KiB
+                // boundary right before position so a 4K IDR keyframe fits in 1 single RTT.
+                if (budget.playbackMode
+                        && page == null
+                        && length > 0
+                        && position >= 2L * blockSize
+                        && (base + blockSize) - position < 256L * 1024L) {
+                    long lastAligned = length > 0 ? ((length - 1L) / blockSize) * blockSize : -1L;
+                    long prevAligned = lastAligned >= blockSize ? lastAligned - blockSize : -1L;
+                    boolean inTailZone =
+                            lastAligned >= 0 && (base == lastAligned || base == prevAligned);
+                    if (!inTailZone) {
+                        fetchAt = (position / (64L * 1024L)) * (64L * 1024L);
+                    }
+                }
+                fetch(fetchAt);
                 if (position >= length) return -1;
                 // Some servers honor Range with fewer bytes than requested.
                 if (position - first >= bytes.length) fetch(position);
@@ -386,8 +447,43 @@ final class TvPreviewRangeFile implements Closeable {
      * Origin} to a loopback LocalProxy listener (which rejects cross-origin requests with HTTP
      * 403); rewrites it to {@code X-Movie-Origin} and attaches {@code X-Movie-Chunked-Client: 1}.
      */
+    static boolean isSameOrigin(URL a, URL b) {
+        if (a == null || b == null) return false;
+        String pa = a.getProtocol();
+        String pb = b.getProtocol();
+        String ha = a.getHost();
+        String hb = b.getHost();
+        if (pa == null || pb == null || ha == null || hb == null) return false;
+        if (!pa.equalsIgnoreCase(pb) || !ha.equalsIgnoreCase(hb)) return false;
+        int portA = a.getPort() > 0 ? a.getPort() : a.getDefaultPort();
+        int portB = b.getPort() > 0 ? b.getPort() : b.getDefaultPort();
+        return portA == portB;
+    }
+
+    static boolean isSafeRedirectTarget(URL initialUrl, URL nextUrl) {
+        if (nextUrl == null || nextUrl.getHost() == null || nextUrl.getUserInfo() != null) {
+            return false;
+        }
+        String proto = nextUrl.getProtocol();
+        if (!("http".equalsIgnoreCase(proto) || "https".equalsIgnoreCase(proto))) {
+            return false;
+        }
+        boolean initialLoopback = initialUrl != null && isLoopbackHost(initialUrl.getHost());
+        boolean nextLoopback = isLoopbackHost(nextUrl.getHost());
+        // Never let an external HTTP/HTTPS media host redirect to loopback services.
+        return initialLoopback || !nextLoopback;
+    }
+
     static Map<String, String> sanitizeHeadersForTarget(
             URL targetUrl, Map<String, String> playbackHeaders, boolean playbackMode) {
+        return sanitizeHeadersForTarget(targetUrl, playbackHeaders, playbackMode, true);
+    }
+
+    static Map<String, String> sanitizeHeadersForTarget(
+            URL targetUrl,
+            Map<String, String> playbackHeaders,
+            boolean playbackMode,
+            boolean includeCredentials) {
         Map<String, String> out = new LinkedHashMap<>();
         boolean loopback = targetUrl != null && isLoopbackHost(targetUrl.getHost());
         if (playbackHeaders != null) {
@@ -398,17 +494,20 @@ final class TvPreviewRangeFile implements Closeable {
                 if ("Origin".equalsIgnoreCase(name)) {
                     if (loopback) {
                         out.put("X-Movie-Origin", value);
-                    } else {
+                    } else if (includeCredentials) {
                         out.put(name, value);
                     }
                 } else if ("User-Agent".equalsIgnoreCase(name)
                         || "Referer".equalsIgnoreCase(name)
-                        || "Authorization".equalsIgnoreCase(name)
-                        || "Cookie".equalsIgnoreCase(name)
-                        || "Accept".equalsIgnoreCase(name)
-                        || (playbackMode
-                                && ("X-Emby-Token".equalsIgnoreCase(name)
-                                        || "X-MediaBrowser-Token".equalsIgnoreCase(name)))) {
+                        || "Accept".equalsIgnoreCase(name)) {
+                    out.put(name, value);
+                } else if (includeCredentials
+                        && ("Authorization".equalsIgnoreCase(name)
+                                || "Cookie".equalsIgnoreCase(name)
+                                || (playbackMode
+                                        && ("X-Emby-Token".equalsIgnoreCase(name)
+                                                || "X-MediaBrowser-Token"
+                                                        .equalsIgnoreCase(name))))) {
                     out.put(name, value);
                 }
             }
@@ -420,23 +519,32 @@ final class TvPreviewRangeFile implements Closeable {
     }
 
     private void fetch(long at) throws IOException {
-        if (System.nanoTime() > deadline || !budget.active() || ++requests > budget.maxRequests)
+        Budget ioBudget = effectiveBudget();
+        if (System.nanoTime() > deadline
+                || !budget.active()
+                || !ioBudget.active()
+                || ++requests > budget.maxRequests)
             throw new IOException("Preview budget exhausted");
-        int limit = Math.min(budget.blockSize, budget.available);
+        int limit = Math.min(budget.blockSize, Math.min(budget.available, ioBudget.available));
         long end = at + limit - 1;
         if (length >= 0) end = Math.min(end, length - 1);
         URL targetUrl = url;
         int hops = 0;
+        boolean retriedExpiredRedirect = false;
         while (true) {
             HttpURLConnection con = openHttpConnection(targetUrl);
+            boolean keepAliveClean = false;
             try {
-                budget.attach(con);
+                ioBudget.attach(con);
+                if (ioBudget != budget) budget.attach(con);
                 con.setConnectTimeout(budget.timeoutMs);
                 con.setReadTimeout(budget.timeoutMs);
                 con.setInstanceFollowRedirects(false);
                 con.setUseCaches(false);
+                boolean sameOrigin = isSameOrigin(originalUrl, targetUrl);
                 Map<String, String> safeHeaders =
-                        sanitizeHeadersForTarget(targetUrl, playbackHeaders, budget.playbackMode);
+                        sanitizeHeadersForTarget(
+                                targetUrl, playbackHeaders, budget.playbackMode, sameOrigin);
                 for (Map.Entry<String, String> entry : safeHeaders.entrySet()) {
                     con.setRequestProperty(entry.getKey(), entry.getValue());
                 }
@@ -458,14 +566,25 @@ final class TvPreviewRangeFile implements Closeable {
                     if (loc == null || loc.trim().isEmpty())
                         throw new IOException("Range unavailable");
                     URL nextUrl = new URL(targetUrl, loc.trim());
-                    String proto = nextUrl.getProtocol();
-                    if (!("http".equalsIgnoreCase(proto) || "https".equalsIgnoreCase(proto))
-                            || nextUrl.getUserInfo() != null) {
+                    if (!isSafeRedirectTarget(originalUrl, nextUrl)) {
                         throw new IOException("Unsafe redirect");
                     }
                     targetUrl = nextUrl;
                     url = nextUrl;
                     hops++;
+                    continue;
+                }
+                if (budget.playbackMode
+                        && !retriedExpiredRedirect
+                        && (status == 401 || status == 403 || status == 410)
+                        && targetUrl != originalUrl
+                        && !targetUrl.equals(originalUrl)) {
+                    // Signed CDN redirect target may have expired; re-resolve once from
+                    // originalUrl.
+                    retriedExpiredRedirect = true;
+                    targetUrl = originalUrl;
+                    url = originalUrl;
+                    hops = 0;
                     continue;
                 }
                 String coding = con.getHeaderField("Content-Encoding");
@@ -475,6 +594,7 @@ final class TvPreviewRangeFile implements Closeable {
                 long start;
                 long last;
                 long total;
+                boolean fullResponseBody;
                 if (status == 206) {
                     String range = con.getHeaderField("Content-Range");
                     Matcher m = RANGE.matcher(range != null ? range : "");
@@ -494,6 +614,7 @@ final class TvPreviewRangeFile implements Closeable {
                             || total <= last
                             || (length >= 0 && !"*".equals(totalGroup) && length != total))
                         throw new IOException("Inconsistent range");
+                    fullResponseBody = true;
                 } else if (status == 200 && budget.playbackMode && at == 0) {
                     long cl = -1L;
                     String clHeader = con.getHeaderField("Content-Length");
@@ -507,6 +628,7 @@ final class TvPreviewRangeFile implements Closeable {
                     start = 0L;
                     last = Math.min(end, cl - 1L);
                     total = cl;
+                    fullResponseBody = (last + 1L == cl);
                 } else {
                     throw new IOException("Range unavailable");
                 }
@@ -522,16 +644,34 @@ final class TvPreviewRangeFile implements Closeable {
                 if (validator == null) validator = version;
                 byte[] part = new byte[(int) (last - start + 1)];
                 budget.available -= part.length;
+                if (ioBudget != budget) ioBudget.available -= part.length;
                 try (InputStream input = con.getInputStream()) {
                     int received = 0;
                     while (received < part.length) {
-                        if (budget.cancelled || System.nanoTime() > deadline)
+                        if (budget.cancelled || ioBudget.cancelled || System.nanoTime() > deadline)
                             throw new IOException("Preview expired");
                         int n = input.read(part, received, part.length - received);
                         if (n <= 0) throw new IOException("Truncated preview range");
                         received += n;
                     }
                 }
+                // In active playback mode, preserve HTTP/1.1 keep-alive sockets only when the
+                // server's exact Content-Length matches the drained byte count so the socket
+                // returns cleanly to the pool without unread trailing bytes.
+                long respCl = -1L;
+                String respClHeader = con.getHeaderField("Content-Length");
+                if (respClHeader != null) {
+                    try {
+                        respCl = Long.parseLong(respClHeader.trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                keepAliveClean =
+                        budget.playbackMode
+                                && fullResponseBody
+                                && respCl == (long) part.length
+                                && !budget.cancelled
+                                && !ioBudget.cancelled;
                 length = total;
                 pages.length = total;
                 first = at;
@@ -548,8 +688,11 @@ final class TvPreviewRangeFile implements Closeable {
             } catch (NumberFormatException malformed) {
                 throw new IOException("Invalid range", malformed);
             } finally {
-                budget.detach(con);
-                con.disconnect();
+                if (ioBudget != budget) budget.detach(con);
+                ioBudget.detach(con);
+                if (!keepAliveClean) {
+                    con.disconnect();
+                }
             }
         }
     }

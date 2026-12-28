@@ -12,7 +12,12 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Category listing, paginated video grid browsing, and watch history management extracted from
@@ -42,7 +47,7 @@ final class CatalogScreen {
 
         FrameLayout backBtn = new FrameLayout(a);
         backBtn.setTag(backTag);
-        backBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        backBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileIcons.IconView backIc =
                 MobileIcons.create(a, MobileIcons.IC_BACK, 18f, p.textPrimary);
         backIc.setStrokeWidthUnits(2.2f);
@@ -71,7 +76,7 @@ final class CatalogScreen {
         if (onSearch != null) {
             FrameLayout searchBtn = new FrameLayout(a);
             searchBtn.setTag("search");
-            searchBtn.setBackground(MobileTheme.subtleBg(a, 999));
+            searchBtn.setBackground(MobileTheme.pillBg(a, false, 999));
             MobileIcons.IconView searchIc =
                     MobileIcons.create(a, MobileIcons.IC_SEARCH, 17f, p.textPrimary);
             searchBtn.addView(
@@ -143,7 +148,26 @@ final class CatalogScreen {
                 () -> Cms.categories(a.engine(s).home()),
                 cats -> {
                     if (cats.isEmpty()) {
-                        a.paragraph("来源没有返回分类，可尝试“最新内容”或搜索。");
+                        if (s != null
+                                && s.searchable
+                                && !SourceController.isConfigOrNetdiskSite(s)) {
+                            a.paragraph("该来源为搜索型片源（如网盘搜索），可直接搜索片名观看。");
+                            a.gap(a.body, 8);
+                            if (!tv) {
+                                a.body.addView(
+                                        MobileHomePage.buildInSitePanSearchCard(a, s, null),
+                                        new LinearLayout.LayoutParams(-1, -2));
+                            } else {
+                                a.addButton(
+                                        a.body,
+                                        a.button(
+                                                "在此来源中搜索",
+                                                "in-site-search",
+                                                () -> a.globalSearchDialog()));
+                            }
+                        } else {
+                            a.paragraph("来源没有返回分类，可尝试“最新内容”或搜索。");
+                        }
                         return;
                     }
                     if (!tv) {
@@ -191,8 +215,42 @@ final class CatalogScreen {
                 });
     }
 
+    static Cms.Video probeEmptyFolderDetail(
+            SourceEngine selected, String folderId, String fallbackTitle) {
+        if (selected == null || folderId == null || folderId.trim().isEmpty()) return null;
+        try {
+            String raw = selected.detail(folderId.trim());
+            if (raw == null || raw.trim().isEmpty()) return null;
+            Cms.Listing det = Cms.listing(raw);
+            if (det == null || det.videos.isEmpty()) return null;
+            Cms.Video v = det.videos.get(0);
+            if (v == null || v.lines == null || v.lines.isEmpty()) return null;
+            if (v.id == null || v.id.trim().isEmpty()) v.id = folderId.trim();
+            if ((v.title == null || v.title.trim().isEmpty())
+                    && fallbackTitle != null
+                    && !fallbackTitle.trim().isEmpty()) {
+                v.title = fallbackTitle.trim();
+            }
+            v.tag = "";
+            return v;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     static void videos(
             MainActivity a, Cms.Site s, String cat, String title, int page, String search) {
+        videos(a, s, cat, title, page, search, 0);
+    }
+
+    static void videos(
+            MainActivity a,
+            Cms.Site s,
+            String cat,
+            String title,
+            int page,
+            String search,
+            int folderDepth) {
         final boolean tv = a.isTvDevice();
         a.renderPage(tv ? title : "", tv ? "EXPLORE THE LIBRARY" : "");
         if (s != null
@@ -211,13 +269,46 @@ final class CatalogScreen {
                 "正在读取影片…",
                 () -> {
                     SourceEngine selected = a.engine(s);
-                    return Cms.listing(
-                            search != null
-                                    ? selected.search(search, page)
-                                    : selected.category(cat, page));
+                    Cms.Listing listing = null;
+                    Exception categoryErr = null;
+                    try {
+                        listing =
+                                Cms.listing(
+                                        search != null
+                                                ? selected.search(search, page)
+                                                : selected.category(cat, page));
+                    } catch (Exception err) {
+                        if (search != null || page != 1 || cat == null || cat.trim().isEmpty()) {
+                            throw err;
+                        }
+                        categoryErr = err;
+                    }
+                    // Some pan-search results tag playable items as vod_tag="folder" whose
+                    // category() returns empty or throws while detail() holds the real lines.
+                    if (search == null
+                            && page == 1
+                            && (listing == null || listing.videos.isEmpty())
+                            && cat != null
+                            && !cat.trim().isEmpty()) {
+                        Cms.Video detailFallback = probeEmptyFolderDetail(selected, cat, title);
+                        if (detailFallback != null) {
+                            return new Object[] {listing, detailFallback};
+                        }
+                    }
+                    if (categoryErr != null) throw categoryErr;
+                    return new Object[] {listing, null};
                 },
-                list -> {
-                    if (list.videos.isEmpty()) a.paragraph("这一页没有影片。");
+                payload -> {
+                    Cms.Video detailFallback = (Cms.Video) payload[1];
+                    if (detailFallback != null) {
+                        a.open(new MainActivity.Screen(() -> a.detail(s, detailFallback)), false);
+                        return;
+                    }
+                    Cms.Listing list = (Cms.Listing) payload[0];
+                    if (list == null || list.videos.isEmpty()) {
+                        a.paragraph(search != null ? "未在该片源中找到相关资源，可换个关键词重试。" : "这一页没有影片。");
+                        return;
+                    }
                     int cols =
                             tv
                                     ? TvLayoutPolicy.catalogColumns(
@@ -301,7 +392,30 @@ final class CatalogScreen {
                         card.setFocusableInTouchMode(tv);
                         card.setClickable(true);
                         card.setTag(i == 0 ? "primary" : "video:" + v.id);
-                        card.setOnClickListener(view -> a.openListing(s, v));
+                        card.setOnClickListener(
+                                view -> {
+                                    if ("folder".equalsIgnoreCase(v.tag)) {
+                                        if (PanSearchSupport.shouldGuardFolderCycle(
+                                                cat, v.id, folderDepth)) {
+                                            a.toast("目录层级过深或存在循环，已停止展开");
+                                            return;
+                                        }
+                                        a.open(
+                                                new MainActivity.Screen(
+                                                        () ->
+                                                                videos(
+                                                                        a,
+                                                                        s,
+                                                                        v.id,
+                                                                        v.title,
+                                                                        1,
+                                                                        null,
+                                                                        folderDepth + 1)),
+                                                true);
+                                        return;
+                                    }
+                                    a.openListing(s, v);
+                                });
                         if (tv) {
                             card.setOnFocusChangeListener(
                                     (view, focus) ->
@@ -431,8 +545,7 @@ final class CatalogScreen {
         if (a == null || a.config == null || a.config.sites == null) {
             return java.util.Collections.emptyList();
         }
-        boolean quarkReady =
-                MobileDetailRoutePicker.isDriveReadySafe(a, NetdiskStore.DRIVE_QUARK);
+        boolean quarkReady = MobileDetailRoutePicker.isDriveReadySafe(a, NetdiskStore.DRIVE_QUARK);
         List<Cms.Site> directPool = new ArrayList<>();
         List<Cms.Site> netdiskPool = new ArrayList<>();
         for (Cms.Site s : SourcePreferences.prioritized(a, a.config.sites)) {
@@ -457,6 +570,136 @@ final class CatalogScreen {
         return !collectAlternativeHistorySites(a, failedSiteKey).isEmpty();
     }
 
+    private static final Pattern P_TRAILING_DIGITS = Pattern.compile("\\d+");
+    private static final Pattern P_TV_SCOPED_HEX8 = Pattern.compile("[0-9a-f]{8}");
+    private static final Pattern P_SITE_SYMBOL = Pattern.compile("[\\p{So}\\p{Cs}\\p{Cf}]");
+    private static final Pattern P_SITE_SEP = Pattern.compile("[┃|丨｜·•\\[\\]()（）【】<>《》\\-_/\\\\]+");
+    private static final Pattern P_SITE_TOKEN =
+            Pattern.compile(
+                    "(?i)\\b(?:csp|drpy|js|py|t4|4k|hdr|uhd|fhd|hd|sd|vip|app|tv|pan|netdisk)\\b");
+    private static final Pattern P_SITE_CN_NOISE =
+            Pattern.compile("(?:弹幕|资源|影视|网盘|线路|专区|高清|超清|原画|秒播|备用|推送|片单)+");
+    private static final Pattern P_WHITESPACE = Pattern.compile("\\s+");
+    private static final Cms.Site AMBIGUOUS_SITE = new Cms.Site();
+    private static final WeakHashMap<List<Cms.Site>, SiteLookupIndex> SITE_INDEX_CACHE =
+            new WeakHashMap<>();
+
+    private static final class SiteLookupIndex {
+        final int size;
+        final Cms.Site first;
+        final Cms.Site last;
+        final Map<String, Cms.Site> exactKey = new HashMap<>();
+        final Map<String, Cms.Site> exactSiteId = new HashMap<>();
+        final Map<String, Cms.Site> lowerKey = new HashMap<>();
+        final Map<String, Cms.Site> strippedIdOrKey = new HashMap<>();
+        final Map<String, Cms.Site> uniqueApi = new HashMap<>();
+        final Map<String, Cms.Site> exactName = new HashMap<>();
+        final Map<String, List<Cms.Site>> byRawKeyOrSiteId = new HashMap<>();
+        private Map<String, Cms.Site> lazyNormName;
+        private Map<String, String> lazyOriginShortId;
+        private final List<Cms.Site> snapshot;
+
+        SiteLookupIndex(List<Cms.Site> sites) {
+            this.size = sites.size();
+            this.first = size > 0 ? sites.get(0) : null;
+            this.last = size > 0 ? sites.get(size - 1) : null;
+            this.snapshot = new ArrayList<>(sites);
+            for (Cms.Site s : sites) {
+                if (s == null) continue;
+                if (s.key != null) {
+                    if (!exactKey.containsKey(s.key)) exactKey.put(s.key, s);
+                    String lk = s.key.toLowerCase(Locale.ROOT);
+                    if (!lowerKey.containsKey(lk)) lowerKey.put(lk, s);
+                    addMulti(byRawKeyOrSiteId, s.key, s);
+                    String sk = stripSiteNamespace(s.key).toLowerCase(Locale.ROOT);
+                    if (!sk.isEmpty() && !strippedIdOrKey.containsKey(sk)) {
+                        strippedIdOrKey.put(sk, s);
+                    }
+                }
+                String sid = s.siteId();
+                if (sid != null && !sid.isEmpty()) {
+                    if (!exactSiteId.containsKey(sid)) exactSiteId.put(sid, s);
+                    if (!sid.equals(s.key)) {
+                        addMulti(byRawKeyOrSiteId, sid, s);
+                    }
+                    String ssid = stripSiteNamespace(sid).toLowerCase(Locale.ROOT);
+                    if (!ssid.isEmpty() && !strippedIdOrKey.containsKey(ssid)) {
+                        strippedIdOrKey.put(ssid, s);
+                    }
+                }
+                if (s.api != null) {
+                    String apiTrim = s.api.trim().toLowerCase(Locale.ROOT);
+                    if (!apiTrim.isEmpty()) {
+                        Cms.Site prev = uniqueApi.get(apiTrim);
+                        if (prev == null) uniqueApi.put(apiTrim, s);
+                        else if (prev != s) uniqueApi.put(apiTrim, AMBIGUOUS_SITE);
+                    }
+                }
+                if (s.name != null && !exactName.containsKey(s.name)) {
+                    exactName.put(s.name, s);
+                }
+            }
+        }
+
+        private static void addMulti(Map<String, List<Cms.Site>> map, String k, Cms.Site s) {
+            List<Cms.Site> list = map.get(k);
+            if (list == null) {
+                list = new ArrayList<>(2);
+                map.put(k, list);
+            }
+            list.add(s);
+        }
+
+        boolean matches(List<Cms.Site> sites) {
+            if (sites.size() != size) return false;
+            if (size == 0) return true;
+            return sites.get(0) == first && sites.get(size - 1) == last;
+        }
+
+        String originShortId(String origin) {
+            if (lazyOriginShortId == null) lazyOriginShortId = new HashMap<>();
+            String cached = lazyOriginShortId.get(origin);
+            if (cached != null) return cached;
+            try {
+                String full = ConfigLibrary.identity(origin, "");
+                String prefix = full.length() >= 8 ? full.substring(0, 8) : full;
+                lazyOriginShortId.put(origin, prefix);
+                return prefix;
+            } catch (Exception unavailable) {
+                return null;
+            }
+        }
+
+        Cms.Site lookupNormalizedName(String normTarget) {
+            if (lazyNormName == null) {
+                Map<String, Cms.Site> built = new HashMap<>(snapshot.size() * 2);
+                for (Cms.Site s : snapshot) {
+                    if (s == null || s.name == null) continue;
+                    String normName = normalizeSiteDisplayName(s.name);
+                    if (normName.length() < 2) continue;
+                    Cms.Site prev = built.get(normName);
+                    if (prev == null) built.put(normName, s);
+                    else if (prev != s) built.put(normName, AMBIGUOUS_SITE);
+                }
+                lazyNormName = built;
+            }
+            Cms.Site found = lazyNormName.get(normTarget);
+            return found == AMBIGUOUS_SITE ? null : found;
+        }
+    }
+
+    private static SiteLookupIndex getSiteLookupIndex(List<Cms.Site> availableSites) {
+        synchronized (SITE_INDEX_CACHE) {
+            SiteLookupIndex cached = SITE_INDEX_CACHE.get(availableSites);
+            if (cached != null && cached.matches(availableSites)) {
+                return cached;
+            }
+            SiteLookupIndex built = new SiteLookupIndex(availableSites);
+            SITE_INDEX_CACHE.put(availableSites, built);
+            return built;
+        }
+    }
+
     static String stripSiteNamespace(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
@@ -467,7 +710,7 @@ final class CatalogScreen {
         int hash = s.lastIndexOf('#');
         if (hash > 0 && hash + 1 < s.length()) {
             String tail = s.substring(hash + 1);
-            if (tail.matches("\\d+")) {
+            if (P_TRAILING_DIGITS.matcher(tail).matches()) {
                 s = s.substring(0, hash).trim();
             }
         }
@@ -477,14 +720,11 @@ final class CatalogScreen {
     static String normalizeSiteDisplayName(String raw) {
         if (raw == null) return "";
         String s = stripSiteNamespace(raw);
-        s = s.replaceAll("[\\p{So}\\p{Cs}\\p{Cf}]", " ");
-        s = s.replaceAll("[┃|丨｜·•\\[\\]()（）【】<>《》\\-_/\\\\]+", " ");
-        s =
-                s.replaceAll(
-                        "(?i)\\b(?:csp|drpy|js|py|t4|4k|hdr|uhd|fhd|hd|sd|vip|app|tv|pan|netdisk)\\b",
-                        " ");
-        s = s.replaceAll("(?:弹幕|资源|影视|网盘|线路|专区|高清|超清|原画|秒播|备用|推送|片单)+", " ");
-        return s.replaceAll("\\s+", "").trim().toLowerCase(java.util.Locale.ROOT);
+        s = P_SITE_SYMBOL.matcher(s).replaceAll(" ");
+        s = P_SITE_SEP.matcher(s).replaceAll(" ");
+        s = P_SITE_TOKEN.matcher(s).replaceAll(" ");
+        s = P_SITE_CN_NOISE.matcher(s).replaceAll(" ");
+        return P_WHITESPACE.matcher(s).replaceAll("").trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     /**
@@ -497,92 +737,61 @@ final class CatalogScreen {
         if (availableSites == null || availableSites.isEmpty() || rawSiteKey == null) return null;
         String target = rawSiteKey.trim();
         if (target.isEmpty()) return null;
-        for (Cms.Site s : availableSites) {
-            if (s != null && s.key != null && s.key.equals(target)) {
-                return s;
-            }
-        }
+        SiteLookupIndex idx = getSiteLookupIndex(availableSites);
+        Cms.Site exact = idx.exactKey.get(target);
+        if (exact != null) return exact;
+
         // TV appends ::<8 lower-hex subscription id> to the raw site key. Exact literal
         // keys already won above; otherwise verify subscription origin identity cleanly.
         if (isTvScopedKey(target)) {
             String raw = target.substring(0, target.length() - 10);
             String shortId = target.substring(target.length() - 8);
+            List<Cms.Site> candidates = idx.byRawKeyOrSiteId.get(raw);
+            if (candidates == null || candidates.isEmpty()) return null;
             Cms.Site match = null;
-            for (Cms.Site s : availableSites) {
-                if (s == null || (!raw.equals(s.key) && !raw.equals(s.siteId()))) continue;
+            for (Cms.Site s : candidates) {
                 String origin = s.sourceOrigin == null ? "" : s.sourceOrigin.trim();
                 if (origin.isEmpty() || SubscriptionManager.isMergedOrigin(origin)) continue;
-                try {
-                    if (!ConfigLibrary.identity(origin, "").startsWith(shortId)) continue;
-                } catch (Exception unavailable) {
-                    return null;
-                }
+                String originPrefix = idx.originShortId(origin);
+                if (originPrefix == null) return null;
+                if (!originPrefix.startsWith(shortId)) continue;
                 if (match != null) return null;
                 match = s;
             }
             return match;
         }
-        String strippedTarget = stripSiteNamespace(target);
-        Cms.Site idMatch = null;
-        for (Cms.Site s : availableSites) {
-            if (s == null) continue;
-            String sid = s.siteId();
-            if (target.equals(sid)
-                    || target.equalsIgnoreCase(s.key)
-                    || (!strippedTarget.isEmpty()
-                            && (strippedTarget.equalsIgnoreCase(stripSiteNamespace(s.key))
-                                    || strippedTarget.equalsIgnoreCase(stripSiteNamespace(sid))))) {
-                if (idMatch == null) idMatch = s;
-                else {
-                    // Prefer exact siteId match if multiple sites share stripped suffix.
-                    if (target.equals(sid) && !target.equals(idMatch.siteId())) {
-                        idMatch = s;
-                    }
-                }
-            }
-        }
-        if (idMatch != null) return idMatch;
+        Cms.Site sidMatch = idx.exactSiteId.get(target);
+        if (sidMatch != null) return sidMatch;
 
-        // Pass 3: match unique spider api (e.g. TV saved key "csp_Wogg" while phone uses a
-        // localized key with api "csp_Wogg").
+        Cms.Site lowerMatch = idx.lowerKey.get(target.toLowerCase(Locale.ROOT));
+        if (lowerMatch != null) return lowerMatch;
+
+        String strippedTarget = stripSiteNamespace(target);
         if (!strippedTarget.isEmpty()) {
-            Cms.Site apiMatch = null;
-            for (Cms.Site s : availableSites) {
-                if (s == null || s.api == null || s.api.trim().isEmpty()) continue;
-                if (strippedTarget.equalsIgnoreCase(s.api.trim())) {
-                    if (apiMatch != null) {
-                        apiMatch = null;
-                        break;
-                    }
-                    apiMatch = s;
-                }
-            }
-            if (apiMatch != null) return apiMatch;
+            Cms.Site strippedMatch =
+                    idx.strippedIdOrKey.get(strippedTarget.toLowerCase(Locale.ROOT));
+            if (strippedMatch != null) return strippedMatch;
+
+            // Pass 3: match unique spider api (e.g. TV saved key "csp_Wogg" while phone uses a
+            // localized key with api "csp_Wogg").
+            Cms.Site apiMatch = idx.uniqueApi.get(strippedTarget.toLowerCase(Locale.ROOT));
+            if (apiMatch != null && apiMatch != AMBIGUOUS_SITE) return apiMatch;
         }
+
+        Cms.Site exactNameMatch = idx.exactName.get(target);
+        if (exactNameMatch != null) return exactNameMatch;
 
         String normTarget = normalizeSiteDisplayName(target);
-        Cms.Site nameMatch = null;
-        for (Cms.Site s : availableSites) {
-            if (s == null) continue;
-            if (target.equals(s.name)) return s;
-            if (normTarget.length() >= 2) {
-                String normName = normalizeSiteDisplayName(s.name);
-                if (normTarget.equals(normName)) {
-                    if (nameMatch != null) {
-                        nameMatch = null;
-                        break;
-                    }
-                    nameMatch = s;
-                }
-            }
+        if (normTarget.length() >= 2) {
+            return idx.lookupNormalizedName(normTarget);
         }
-        return nameMatch;
+        return null;
     }
 
     static boolean isTvScopedKey(String key) {
         if (key == null || key.length() <= 10 || !key.startsWith("::", key.length() - 10))
             return false;
-        return key.substring(key.length() - 8).matches("[0-9a-f]{8}");
+        return P_TV_SCOPED_HEX8.matcher(key.substring(key.length() - 8)).matches();
     }
 
     static String stripTvScopedKey(String key) {

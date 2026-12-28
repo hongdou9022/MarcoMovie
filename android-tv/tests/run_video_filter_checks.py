@@ -1,16 +1,28 @@
+"""Pure JVM checks for VideoFilters and QueuedSourceEngine."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os
+import subprocess
+import sys
+import tempfile
 
-root = Path(__file__).resolve().parents[2]
-jdk = Path(os.environ.get('MARCOMOVIE_JDK') or os.environ['JAVA_HOME']) / 'bin'
-jar = root / 'android-tv/tests/lib/json-20240303.jar'
-names = ('Cms.java', 'RequestScope.java', 'VideoFilters.java', 'SourceEngine.java',
-         'JsonCmsEngine.java', 'QueuedSourceEngine.java', 'SourceGate.java')
-with tempfile.TemporaryDirectory() as output:
-    files = [root / 'shared/java/com/pilipala/source/Json.java',
-             root / 'shared/java/com/pilipala/source/Warehouse.java',
-             *[root / 'android-tv/src/main/java/com/pilipala/marcomovie' / n for n in names],
-             root / 'android-tv/tests/VideoFilterChecks.java']
-    subprocess.run([jdk / 'javac', '-encoding', 'UTF-8', '-cp', jar, '-d', output, *files], check=True)
-    subprocess.run([jdk / 'java', '-cp', output + os.pathsep + str(jar),
-                    'com.pilipala.marcomovie.VideoFilterChecks'], check=True)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
+
+ROOT = Path(__file__).resolve().parents[2]
+JDK = resolve_jdk_bin()
+
+with tempfile.TemporaryDirectory(prefix='video-filter-checks-') as tmp:
+    work_dir = Path(tmp)
+    classes_dir = work_dir / 'classes'
+    runtime_cp = compile_real_android_sources(
+        classes_dir=classes_dir,
+        work_dir=work_dir,
+        test_sources=[ROOT / 'android-tv/tests/VideoFilterChecks.java'],
+    )
+    run_cp = os.pathsep.join(str(p) for p in runtime_cp)
+    subprocess.run([
+        str(JDK / ('java' + SUFFIX)),
+        '-Dfile.encoding=UTF-8',
+        '-cp', run_cp,
+        'com.pilipala.marcomovie.VideoFilterChecks',
+    ], cwd=ROOT, check=True)

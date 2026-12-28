@@ -788,7 +788,7 @@ void main() {
         expect(find.text('昨日的旅途'), findsOneWidget);
 
         // 2. Search page MUST hide AI Search button while locked
-        await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+        await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('windows-ai-search-btn')),
@@ -847,7 +847,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // 4. Search -> 「AI 找片」 now visible -> returns candidate -> triggers _runGlobalSearch
-        await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+        await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('windows-ai-search-btn')),

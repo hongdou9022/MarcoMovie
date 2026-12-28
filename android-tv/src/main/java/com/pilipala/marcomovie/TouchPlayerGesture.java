@@ -149,8 +149,14 @@ final class TouchPlayerGesture implements View.OnTouchListener {
         attachLifecycleGuards(activity.root);
     }
 
+    private View lifecycleRoot;
+    private ViewTreeObserver.OnWindowFocusChangeListener windowFocusListener;
+    private View.OnAttachStateChangeListener rootAttachListener;
+    private boolean windowFocusRegistered;
+
     private void attachLifecycleGuards(View hostRoot) {
         if (hostRoot == null) return;
+        this.lifecycleRoot = hostRoot;
         final ViewTreeObserver.OnWindowFocusChangeListener focusListener =
                 hasFocus -> {
                     if (!hasFocus) {
@@ -169,20 +175,20 @@ final class TouchPlayerGesture implements View.OnTouchListener {
                         syncRuntimeState();
                     }
                 };
-        final boolean[] focusRegistered = {false};
+        this.windowFocusListener = focusListener;
         final Runnable registerFocus =
                 () -> {
-                    if (focusRegistered[0] || Build.VERSION.SDK_INT < 18) return;
+                    if (windowFocusRegistered || Build.VERSION.SDK_INT < 18) return;
                     ViewTreeObserver vto = hostRoot.getViewTreeObserver();
                     if (vto != null && vto.isAlive()) {
                         vto.addOnWindowFocusChangeListener(focusListener);
-                        focusRegistered[0] = true;
+                        windowFocusRegistered = true;
                     }
                 };
         if (UiCompat.isAttached(hostRoot)) {
             registerFocus.run();
         }
-        hostRoot.addOnAttachStateChangeListener(
+        View.OnAttachStateChangeListener attachListener =
                 new View.OnAttachStateChangeListener() {
                     @Override
                     public void onViewAttachedToWindow(View v) {
@@ -191,19 +197,39 @@ final class TouchPlayerGesture implements View.OnTouchListener {
 
                     @Override
                     public void onViewDetachedFromWindow(View v) {
-                        a.ui.removeCallbacks(runtimeSyncRunnable);
-                        a.ui.removeCallbacks(hideNoticeRunnable);
-                        a.ui.removeCallbacks(fsmTickRunnable);
-                        if (focusRegistered[0] && Build.VERSION.SDK_INT >= 18) {
-                            ViewTreeObserver vto = v.getViewTreeObserver();
-                            if (vto != null && vto.isAlive()) {
-                                vto.removeOnWindowFocusChangeListener(focusListener);
-                            }
-                            focusRegistered[0] = false;
-                        }
-                        cancelWithReason(PlayerGestureStateMachine.InterruptReason.EXIT_PLAYER);
+                        detach();
                     }
-                });
+                };
+        this.rootAttachListener = attachListener;
+        hostRoot.addOnAttachStateChangeListener(attachListener);
+    }
+
+    void detach() {
+        a.ui.removeCallbacks(runtimeSyncRunnable);
+        a.ui.removeCallbacks(hideNoticeRunnable);
+        a.ui.removeCallbacks(fsmTickRunnable);
+        View root = lifecycleRoot;
+        if (root != null) {
+            if (rootAttachListener != null) {
+                try {
+                    root.removeOnAttachStateChangeListener(rootAttachListener);
+                } catch (Throwable ignored) {
+                }
+                rootAttachListener = null;
+            }
+            if (windowFocusRegistered
+                    && windowFocusListener != null
+                    && Build.VERSION.SDK_INT >= 18) {
+                ViewTreeObserver vto = root.getViewTreeObserver();
+                if (vto != null && vto.isAlive()) {
+                    vto.removeOnWindowFocusChangeListener(windowFocusListener);
+                }
+            }
+        }
+        windowFocusRegistered = false;
+        windowFocusListener = null;
+        lifecycleRoot = null;
+        cancelWithReason(PlayerGestureStateMachine.InterruptReason.EXIT_PLAYER);
     }
 
     private PlayerGestureStateMachine.Listener createListener() {
@@ -509,6 +535,10 @@ final class TouchPlayerGesture implements View.OnTouchListener {
     }
 
     static void attach(MainActivity activity, View surfaceView) {
+        if (activity.touchPlayerGesture != null) {
+            activity.touchPlayerGesture.detach();
+            activity.touchPlayerGesture = null;
+        }
         TouchPlayerGesture listener = new TouchPlayerGesture(activity);
         activity.touchPlayerGesture = listener;
         disableMotionEventSplitting(activity.root);

@@ -40,8 +40,12 @@ public final class PinyinTitleSuggestChecks {
                         + aliasCount
                         + " loadMs="
                         + loadMs);
-        check(dictCount >= 1000, "offline title catalog has >= 1000 curated titles (" + dictCount + ")");
-        check(aliasCount >= 60, "offline title catalog includes >= 60 common aliases (" + aliasCount + ")");
+        check(
+                dictCount >= 1000,
+                "offline title catalog has >= 1000 curated titles (" + dictCount + ")");
+        check(
+                aliasCount >= 60,
+                "offline title catalog includes >= 60 common aliases (" + aliasCount + ")");
 
         // 1. Cold-start, empty-history, offline session (zero learn(), zero learnHotTitles())
         PhoneticSearchIndex cold = master.newSession(true);
@@ -60,6 +64,11 @@ public final class PinyinTitleSuggestChecks {
             {"qyqx", "千与千寻"},
             {"agzz", "阿甘正传"},
             {"rzdf", "让子弹飞"},
+            {"gh", "光环"},
+            {"hgf", "黑寡妇"},
+            {"ghz", "古惑仔"},
+            {"guanghuan", "光环"},
+            {"heiguafu", "黑寡妇"},
             {"wbssy", "我不是药神"},
         };
         for (String[] pair : exactFirstCases) {
@@ -77,20 +86,32 @@ public final class PinyinTitleSuggestChecks {
                             + ")");
             check(
                     !res.isEmpty() && pair[1].equals(res.get(0)),
-                    "cold offline exact first: '" + pair[0] + "' -> " + pair[1] + " (got " + res + ")");
+                    "cold offline exact first: '"
+                            + pair[0]
+                            + "' -> "
+                            + pair[1]
+                            + " (got "
+                            + res
+                            + ")");
         }
         // Explicitly check wbsys -> 我不是药神
         List<String> wbsys = cold.suggestTitles("wbsys", 8, true);
         check(
                 !wbsys.isEmpty() && "我不是药神".equals(wbsys.get(0)),
                 "cold offline exact first: 'wbsys' -> 我不是药神 (got " + wbsys + ")");
+        // Archaic low-weight single-char readings (戏=hu, 红=gong, 轧=ga) must never pollute 'gh'
+        List<String> ghSugs = cold.suggestTitles("gh", 8, true);
+        check(
+                !ghSugs.contains("轧戏") && !ghSugs.contains("红海行动") && ghSugs.contains("古惑仔"),
+                "cold offline 'gh' rejects archaic false positives 轧戏/红海行动 while keeping 光环 & 古惑仔 (got "
+                        + ghSugs
+                        + ")");
 
         // Prefix match: ttn -> first page includes 泰坦尼克号
         List<String> ttn = cold.suggestTitles("ttn", 8, true);
-        System.out.println("OFFLINE ttn -> " + ttn + " (scored=" + cold.lastScoredCandidateCount() + ")");
-        check(
-                ttn.contains("泰坦尼克号"),
-                "cold offline prefix: 'ttn' includes 泰坦尼克号 (got " + ttn + ")");
+        System.out.println(
+                "OFFLINE ttn -> " + ttn + " (scored=" + cold.lastScoredCandidateCount() + ")");
+        check(ttn.contains("泰坦尼克号"), "cold offline prefix: 'ttn' includes 泰坦尼克号 (got " + ttn + ")");
         check(
                 "泰坦尼克号".equals(ttn.get(0)),
                 "cold offline prefix: 'ttn' ranks 泰坦尼克号 #1 (got " + ttn + ")");
@@ -134,31 +155,35 @@ public final class PinyinTitleSuggestChecks {
                 !nezha.isEmpty() && nezha.get(0).contains("哪吒"),
                 "polyphonic full-pinyin 'nezha' -> 哪吒 (got " + nezha + ")");
 
-        // 2. Exact full-initials MUST strictly beat hot prefix matches even with max hot/recent boost!
+        // 2. Exact full-initials MUST strictly beat hot prefix matches even with max hot/recent
+        // boost!
         PhoneticSearchIndex hotSession = master.newSession(true);
         hotSession.learnHotTitles(
-                Arrays.asList(
-                        "流浪地球：飞跃特别篇",
-                        "泰坦尼克号：重映版",
-                        "肖申克的救赎幕后纪录片",
-                        "甄嬛传番外特别篇",
-                        "星际迷航：全新热剧测试"));
+                Arrays.asList("流浪地球：飞跃特别篇", "泰坦尼克号：重映版", "肖申克的救赎幕后纪录片", "甄嬛传番外特别篇", "星际迷航：全新热剧测试"));
         hotSession.prefer("流浪地球：飞跃特别篇");
         hotSession.prefer("泰坦尼克号：重映版");
 
-        List<String> lldqHot = hotSession.suggestTitles("lldq", 8, true, Arrays.asList("流浪地球：飞跃特别篇"));
+        List<String> lldqHot =
+                hotSession.suggestTitles("lldq", 8, true, Arrays.asList("流浪地球：飞跃特别篇"));
         check(
                 !lldqHot.isEmpty() && "流浪地球".equals(lldqHot.get(0)),
-                "exact 'lldq' strictly outranks hot+preferred+history prefix 流浪地球：飞跃特别篇 (got " + lldqHot + ")");
+                "exact 'lldq' strictly outranks hot+preferred+history prefix 流浪地球：飞跃特别篇 (got "
+                        + lldqHot
+                        + ")");
         check(
-                lldqHot.contains("流浪地球：飞跃特别篇") && lldqHot.indexOf("流浪地球") < lldqHot.indexOf("流浪地球：飞跃特别篇"),
-                "hot prefix 流浪地球：飞跃特别篇 stays ranked strictly below exact match 流浪地球 (got " + lldqHot + ")");
+                lldqHot.contains("流浪地球：飞跃特别篇")
+                        && lldqHot.indexOf("流浪地球") < lldqHot.indexOf("流浪地球：飞跃特别篇"),
+                "hot prefix 流浪地球：飞跃特别篇 stays ranked strictly below exact match 流浪地球 (got "
+                        + lldqHot
+                        + ")");
 
         List<String> ttnkhHot =
                 hotSession.suggestTitles("ttnkh", 8, true, Arrays.asList("泰坦尼克号：重映版"));
         check(
                 !ttnkhHot.isEmpty() && "泰坦尼克号".equals(ttnkhHot.get(0)),
-                "exact 'ttnkh' strictly outranks hot+preferred prefix 泰坦尼克号：重映版 (got " + ttnkhHot + ")");
+                "exact 'ttnkh' strictly outranks hot+preferred prefix 泰坦尼克号：重映版 (got "
+                        + ttnkhHot
+                        + ")");
 
         List<String> xskHot = hotSession.suggestTitles("xskdjs", 8, true);
         check(
@@ -169,16 +194,20 @@ public final class PinyinTitleSuggestChecks {
         List<String> freshHot = hotSession.suggestTitles("xjmhqxrjcs", 8, true);
         check(
                 !freshHot.isEmpty() && "星际迷航：全新热剧测试".equals(freshHot.get(0)),
-                "background learnHotTitles indexes brand-new trending title immediately (got " + freshHot + ")");
+                "background learnHotTitles indexes brand-new trending title immediately (got "
+                        + freshHot
+                        + ")");
 
         // Failed / empty hot refresh does not wipe offline catalog or existing hot cache
         hotSession.learnHotTitles(Collections.emptyList());
         check(
                 "泰坦尼克号".equals(hotSession.suggestTitles("ttnkh", 8, true).get(0))
-                        && "星际迷航：全新热剧测试".equals(hotSession.suggestTitles("xjmhqxrjcs", 8, true).get(0)),
+                        && "星际迷航：全新热剧测试"
+                                .equals(hotSession.suggestTitles("xjmhqxrjcs", 8, true).get(0)),
                 "empty hot update preserves offline dictionary and existing hot catalog");
 
-        // 3. Private mode uses offline read-only dictionary, never learns or exposes public hot titles
+        // 3. Private mode uses offline read-only dictionary, never learns or exposes public hot
+        // titles
         PhoneticSearchIndex priv = master.newSession(false);
         priv.learnHotTitles(Arrays.asList("隐私禁学测试片"));
         priv.learn("隐私禁学片二");
@@ -215,7 +244,9 @@ public final class PinyinTitleSuggestChecks {
                         + ")");
 
         // Warmup + measure 200 queries across typical initials
-        String[] benchQueries = {"ttnkh", "ttn", "xskdjs", "lldq", "ll dq", "zhz", "zl2", "qingyn", "dmkj", "bwbj"};
+        String[] benchQueries = {
+            "ttnkh", "ttn", "xskdjs", "lldq", "ll dq", "zhz", "zl2", "qingyn", "dmkj", "bwbj"
+        };
         for (int w = 0; w < 20; w++) {
             for (String q : benchQueries) cold.suggestTitles(q, 8, true);
         }
@@ -225,8 +256,16 @@ public final class PinyinTitleSuggestChecks {
             for (String q : benchQueries) cold.suggestTitles(q, 8, true);
         }
         double avgUs = (System.nanoTime() - t0) / 1000.0 / (runs * benchQueries.length);
-        System.out.printf(Locale.US, "INFO avgQueryLatencyUs=%.1f (%d queries)%n", avgUs, runs * benchQueries.length);
-        check(avgUs < 5000.0, "average indexed query latency < 5ms (actual " + String.format(Locale.US, "%.1f", avgUs) + "us)");
+        System.out.printf(
+                Locale.US,
+                "INFO avgQueryLatencyUs=%.1f (%d queries)%n",
+                avgUs,
+                runs * benchQueries.length);
+        check(
+                avgUs < 5000.0,
+                "average indexed query latency < 5ms (actual "
+                        + String.format(Locale.US, "%.1f", avgUs)
+                        + "us)");
 
         // 5. Numeric initials strong match check stays accurate with new score tiers
         check(

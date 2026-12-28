@@ -1,0 +1,341 @@
+# Copyright (C) 2026 Pilipala
+# SPDX-License-Identifier: GPL-3.0-only
+name: Publish Android Releases (Cloud Official Signing)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Comma-separated Android editions to build & release (all, mobile, tv, lite)
+        required: false
+        default: "all"
+        type: string
+      draft:
+        description: Create GitHub Releases as 72h delayed drafts (official-site-first)
+        required: false
+        default: true
+        type: boolean
+      delay_hours:
+        description: Hours until publish-delayed-releases.yml publishes the draft (0 to omit marker)
+        required: false
+        default: "72"
+        type: string
+      manual_only_ota:
+        description: Embed <!-- manual-only-ota --> marker so *-ota.json waits for GitHub publication
+        required: false
+        default: false
+        type: boolean
+      run_tests:
+        description: Run Android verification test suites alongside the official build
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-android:
+    name: Build, Officially Sign & Draft Android Releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools ndk;28.2.13676358'
+
+      - name: Run public content & version guardrails
+        run: |
+          set -euo pipefail
+          python3 scripts/check_public_content.py
+          python3 scripts/sync_readme_versions.py --check
+          python3 scripts/test_readme_sync.py
+
+      - name: Stage official release keystore from encrypted secret
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: Repository secret ANDROID_RELEASE_KEYSTORE_B64 is not configured." >&2
+            echo "Upload your official MarcoMovie .p12 keystore (base64) to GitHub Actions Secrets first." >&2
+            exit 1
+          fi
+          KEY_FILE="$RUNNER_TEMP/marcomovie-release.p12"
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          raw = base64.b64decode("".join(os.environ["KEYSTORE_B64"].split()), validate=True)
+          out = Path(os.environ["RUNNER_TEMP"]) / "marcomovie-release.p12"
+          out.write_bytes(raw)
+          os.chmod(out, 0o600)
+          print(f"Staged official keystore ({len(raw)} bytes) outside workspace.")
+          PY
+          test -s "$KEY_FILE"
+
+      - name: Build, verify official signature & publish Android GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORMS_INPUT: ${{ inputs.platforms }}
+          DRAFT: ${{ inputs.draft }}
+          DELAY_HOURS: ${{ inputs.delay_hours }}
+          MANUAL_ONLY_OTA: ${{ inputs.manual_only_ota }}
+          RUN_TESTS: ${{ inputs.run_tests }}
+          MARCOMOVIE_RELEASE: "1"
+          MARCOMOVIE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD || 'android' }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          export MARCOMOVIE_BUILD_TOOLS="$BUILD_TOOLS"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          export MARCOMOVIE_SIGNING_KEY="$RUNNER_TEMP/marcomovie-release.p12"
+
+          python3 - <<'PY'
+          import hashlib, json, os, re, shutil, subprocess
+          from datetime import datetime, timedelta, timezone
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          raw_platforms = os.environ["PLATFORMS_INPUT"].strip().lower()
+          is_draft = os.environ["DRAFT"].lower() == "true"
+          delay_hours = int(os.environ["DELAY_HOURS"])
+          manual_only_ota = os.environ["MANUAL_ONLY_OTA"].lower() == "true"
+          run_tests = os.environ["RUN_TESTS"].lower() == "true"
+
+          if raw_platforms in ("", "all"):
+              selected = ["mobile", "tv", "lite"]
+          else:
+              selected = [p.strip() for p in raw_platforms.split(",") if p.strip()]
+          valid = {"mobile", "tv", "lite"}
+          for p in selected:
+              assert p in valid, f"Unsupported platform: {p}"
+
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert re.fullmatch(r"[0-9a-f]{40}", sha), f"Invalid HEAD SHA: {sha}"
+
+          banner = "> 官网首发下载（夸克 / 百度网盘）：https://marco.pilipala9919.com/movie/ —— GitHub 只放源码与校验，国内下载认准官网，完全免费。"
+          due_utc = (datetime.now(timezone.utc) + timedelta(hours=delay_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          forbidden_notes_terms = ("远程公告", "远程弹窗", "强锁", "强升", "门禁", "不可关闭", "RemoteNotice", "notice.json")
+
+          configs = {
+              "mobile": {
+                  "manifest": "android-mobile/edition-versions.json",
+                  "key": "android-mobile",
+                  "build": "scripts/build_android_mobile.py",
+                  "tests": [
+                      "android-mobile/tests/run_api23_callback_checks.py",
+                      "android-mobile/tests/run_checks.py",
+                      "android-mobile/tests/run_review_fix_checks.py",
+                      "android-mobile/tests/run_guard_checks.py",
+                      "android-mobile/tests/run_conformance_checks.py",
+                      "android-mobile/tests/run_pan_search_checks.py",
+                      "android-mobile/tests/run_mobile_pinyin_suggest_checks.py",
+                      "android-mobile/tests/run_phonetic_privacy_checks.py",
+                      "android-mobile/tests/run_catpaw_import_checks.py",
+                      "android-mobile/tests/run_mobile_tablet_speed_perf_playlist_checks.py",
+                  ],
+                  "tag_prefix": "android-mobile-v",
+                  "title_prefix": "Marco Movie Android 手机 / 平板",
+                  "primary": "MarcoMovie-{ver}-android-mobile.apk",
+                  "alias": "MarcoMovie-{ver}-mobile.apk",
+                  "require_idsig": True,
+                  "include_idsig": True,
+              },
+              "tv": {
+                  "manifest": "android-tv/edition-versions.json",
+                  "key": "android-tv",
+                  "build": "scripts/build_android_tv.py",
+                  "tests": [
+                      "android-tv/tests/run_api23_callback_checks.py",
+                      "android-tv/tests/run_hq_upgrade_checks.py",
+                      "android-tv/tests/run_tv_ux_optimization_checks.py",
+                      "android-tv/tests/run_tv_061_feedback_checks.py",
+                      "android-tv/tests/run_tv_063_optimization_checks.py",
+                      "android-tv/tests/run_tv_063_batch2_checks.py",
+                      "android-tv/tests/run_tv_063_batch3_checks.py",
+                      "android-tv/tests/run_checks.py",
+                      "android-tv/tests/run_guard_checks.py",
+                      "android-tv/tests/run_conformance_checks.py",
+                      "android-tv/tests/run_tv_search_voice_intent_issue_checks.py",
+                      "android-tv/tests/run_tv_pan_search_checks.py",
+                      "android-tv/tests/run_catpaw_import_checks.py",
+                      "android-tv/tests/run_tv_remote_config_checks.py",
+                      "android-tv/tests/run_tv_update_install_fallback_checks.py",
+                      "android-tv/tests/run_tv_five_issues_checks.py",
+                      "android-tv/tests/run_tv_fnos_and_pansearch_checks.py",
+                      "android-tv/tests/run_tv_bluray_iso_checks.py",
+                      "android-tv/tests/run_tv_feedback_batch_checks.py",
+                      "android-tv/tests/run_tv_playback_details_checks.py",
+                      "android-tv/tests/run_tv_netdisk_mkv_playback_checks.py",
+                      "android-tv/tests/run_tv_overhaul_11_items_checks.py",
+                      "android-tv/tests/run_tv_adversarial_streaming_audio_checks.py",
+                      "android-tv/tests/run_tv_adversarial_sync_nas_search_checks.py",
+                      "android-tv/tests/run_tv_adversarial_danmu_artwork_issues_checks.py",
+                      "android-tv/tests/run_tv_seven_deliverables_checks.py",
+                      "android-tv/tests/run_tv_user_feedbacks_2026_checks.py",
+                      "android-tv/tests/run_tv_six_feedbacks_checks.py",
+                      "android-tv/tests/run_tv_cattv_arch_and_glass_checks.py",
+                      "android-tv/tests/run_seek_preview_ffmpeg_checks.py",
+                      "android-tv/tests/run_tv_merged_branch_four_items_checks.py",
+                  ],
+                  "tag_prefix": "android-tv-v",
+                  "title_prefix": "Marco Movie Android TV",
+                  "primary": "MarcoMovie-{ver}-android-tv.apk",
+                  "alias": "MarcoMovie-{ver}-preview.apk",
+                  "require_idsig": False,
+                  "include_idsig": True,
+              },
+              "lite": {
+                  "manifest": "lite/edition-versions.json",
+                  "key": "android-lite",
+                  "build": "scripts/build_lite.py",
+                  "tests": [
+                      "scripts/test_lite_conformance.py",
+                      "scripts/test_lite_jvm.py",
+                  ],
+                  "tag_prefix": "android-lite-v",
+                  "title_prefix": "Marco Movie Android Lite",
+                  "primary": "MarcoMovie-{ver}-android-lite.apk",
+                  "alias": "MarcoMovie-{ver}-lite.apk",
+                  "require_idsig": False,
+                  "include_idsig": False,
+              },
+          }
+
+          def write_sha256(path: Path) -> Path:
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              out = path.with_name(path.name + ".sha256")
+              out.write_text(f"{digest}  {path.name}\n", encoding="ascii")
+              return out
+
+          created = []
+          staging_root = Path(os.environ["RUNNER_TEMP"]) / "android-release-staging"
+          if staging_root.exists():
+              shutil.rmtree(staging_root)
+          staging_root.mkdir(parents=True, exist_ok=True)
+
+          for plat in selected:
+              cfg = configs[plat]
+              meta = json.loads(Path(cfg["manifest"]).read_text(encoding="utf-8"))[cfg["key"]]
+              ver = str(meta["versionName"])
+              assert re.fullmatch(r"\d+\.\d+\.\d+", ver), f"Invalid versionName: {ver}"
+              tag = f"{cfg['tag_prefix']}{ver}"
+              title = f"{cfg['title_prefix']} {ver}"
+              notes_src = Path(f"docs/releases/{tag}.md")
+              assert notes_src.is_file(), f"Missing release notes doc: {notes_src}"
+
+              probe = subprocess.run(
+                  ["gh", "release", "view", tag, "-R", repo, "--json", "tagName"],
+                  capture_output=True, text=True,
+              )
+              if probe.returncode == 0:
+                  raise RuntimeError(f"Release {tag} already exists on {repo}; refusing to overwrite.")
+              if "not found" not in (probe.stdout + probe.stderr).lower() and "404" not in (probe.stdout + probe.stderr):
+                  raise RuntimeError(f"Failed to query {tag}: {probe.stdout} {probe.stderr}")
+
+              print(f"\n=== Building officially signed {title} ({tag}) ===", flush=True)
+              subprocess.run(["python3", "-X", "utf8", cfg["build"]], check=True)
+              if run_tests:
+                  for t in cfg["tests"]:
+                      print(f"--- Running {t} ---", flush=True)
+                      subprocess.run(["python3", "-X", "utf8", t], check=True)
+
+              plat_dir = staging_root / tag
+              plat_dir.mkdir(parents=True, exist_ok=True)
+              primary_src = Path("dist") / cfg["primary"].format(ver=ver)
+              alias_src = Path("dist") / cfg["alias"].format(ver=ver)
+              assert primary_src.is_file(), f"Missing APK: {primary_src}"
+              assert alias_src.is_file(), f"Missing alias APK: {alias_src}"
+              assert primary_src.read_bytes() == alias_src.read_bytes(), f"Alias bytes mismatch: {tag}"
+
+              assets = []
+              for src in (primary_src, alias_src):
+                  dst = plat_dir / src.name
+                  shutil.copy2(src, dst)
+                  assets.append(dst)
+                  assets.append(write_sha256(dst))
+
+              if cfg["include_idsig"]:
+                  idsig_src = primary_src.with_name(primary_src.name + ".idsig")
+                  if idsig_src.is_file():
+                      idsig_dst = plat_dir / idsig_src.name
+                      shutil.copy2(idsig_src, idsig_dst)
+                      assets.append(idsig_dst)
+                      assets.append(write_sha256(idsig_dst))
+                  elif cfg["require_idsig"]:
+                      raise RuntimeError(f"Missing required v4 signature (.idsig): {idsig_src}")
+
+              src_zip = plat_dir / f"MarcoMovie-{tag}-source.zip"
+              subprocess.run(
+                  ["git", "archive", "--format=zip", f"--prefix=MarcoMovie-{tag}/", sha, "-o", str(src_zip)],
+                  check=True,
+              )
+              assets.append(src_zip)
+              assets.append(write_sha256(src_zip))
+
+              doc_body = notes_src.read_text(encoding="utf-8").strip()
+              markers = []
+              if is_draft and delay_hours > 0:
+                  markers.append(f"<!-- publish-after: {due_utc} -->")
+              if manual_only_ota:
+                  markers.append("<!-- manual-only-ota -->")
+              parts = [banner]
+              if markers:
+                  parts.append("\n".join(markers))
+              parts.append(doc_body)
+              full_notes = "\n\n".join(parts) + "\n"
+              for bad in forbidden_notes_terms:
+                  assert bad not in full_notes, f"Forbidden term {bad!r} found in release notes for {tag}"
+
+              notes_out = plat_dir / "release-notes.md"
+              notes_out.write_text(full_notes, encoding="utf-8")
+
+              cmd = [
+                  "gh", "release", "create", tag,
+                  "-R", repo,
+                  "--target", sha,
+                  "--title", title,
+                  "--notes-file", str(notes_out),
+                  "--latest=false",
+              ]
+              if is_draft:
+                  cmd.append("--draft")
+              cmd.extend(str(a) for a in assets)
+              print(f"=== Uploading GitHub Release {tag} ({len(assets)} assets, draft={is_draft}) ===", flush=True)
+              subprocess.run(cmd, check=True)
+
+              verify_out = subprocess.check_output(
+                  ["gh", "release", "view", tag, "-R", repo, "--json", "tagName,isDraft,assets"],
+                  text=True,
+              )
+              info = json.loads(verify_out)
+              assert len(info["assets"]) == len(assets), f"Asset count mismatch for {tag}: {len(info['assets'])} != {len(assets)}"
+              print(f"VERIFIED RELEASE {tag}: draft={info['isDraft']} assets={len(info['assets'])}", flush=True)
+              created.append(tag)
+
+          print(f"\nALL DONE! Created Android releases: {', '.join(created)}", flush=True)
+          PY
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/marcomovie-release.p12"
+          rm -rf "$RUNNER_TEMP/android-release-staging"

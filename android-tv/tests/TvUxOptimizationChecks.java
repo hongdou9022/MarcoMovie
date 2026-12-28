@@ -3544,7 +3544,7 @@ public final class TvUxOptimizationChecks {
         check(
                 dialogSrc.contains("titleView.setPadding(side, 0, side, 0)")
                         && dialogSrc.contains("content.setPadding(side, a.dp(4), side, a.dp(4))")
-                        && dialogSrc.contains("footer.setPadding(side, 0, side, 0)")
+                        && dialogSrc.contains("footer.setPadding(side, a.dp(4), side, a.dp(4))")
                         && dialogSrc.contains(
                                 "footerInnerWidth = Math.max(1, innerWidth - 2 * side)"),
                 "TV AppDialog aligns dialog title and footer horizontally with content inner"

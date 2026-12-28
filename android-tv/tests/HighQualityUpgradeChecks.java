@@ -544,7 +544,9 @@ public final class HighQualityUpgradeChecks {
                     break;
                 }
             }
-            check(segUrl != null && segUrl.contains("/seg?"), "m3u8 rewrote segment to /seg");
+            check(
+                    segUrl != null && segUrl.contains("/seg.ts?"),
+                    "m3u8 rewrote segment to /seg.ts for MPV/FFmpeg allowed_extensions compatibility");
             byte[] stripped = httpGet(segUrl);
             check(
                     stripped.length == 188 * 4 && (stripped[0] & 0xFF) == 0x47 && stripped[1] == 1,

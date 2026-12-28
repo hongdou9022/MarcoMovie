@@ -219,7 +219,9 @@ public final class OnboardingScreen extends FrameLayout {
         }
 
         boolean needsTvWelcome(boolean isFreshInstall, boolean isReplay) {
-            return isFreshInstall && !isReplay && shouldShowOnLaunch(store)
+            return isFreshInstall
+                    && !isReplay
+                    && shouldShowOnLaunch(store)
                     && !store.getBoolean(KEY_TV_WELCOME_PAINTED, false);
         }
 
@@ -448,8 +450,9 @@ public final class OnboardingScreen extends FrameLayout {
                                 @Override
                                 public void onNavigate(int direction, boolean manual) {
                                     if (controller.isFinished()) return;
-                                    controller.goToAct(TvSetupGuide.nextManual(
-                                            controller.getCurrentAct(), direction));
+                                    controller.goToAct(
+                                            TvSetupGuide.nextManual(
+                                                    controller.getCurrentAct(), direction));
                                     renderTvSetup(true);
                                 }
 
@@ -810,10 +813,10 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "纯净播放与内容管理工具" : "A Clean Player & Library Tool",
                         zh
                                 ? "Marco Movie"
-                                      + " 仅作播放与内容管理工具，不内置、不提供、不托管任何影视资源。首次启动配置地址默认为空，由您自行导入合法自有源。"
+                                        + " 仅作播放与内容管理工具，不内置、不提供、不托管任何影视资源。首次启动配置地址默认为空，由您自行导入合法自有源。"
                                 : "Marco Movie is strictly a playback and library tool. It bundles,"
-                                      + " provides, and hosts zero media content. Initial source"
-                                      + " address stays empty until you import your own.");
+                                        + " provides, and hosts zero media content. Initial source"
+                                        + " address stays empty until you import your own.");
 
         TextView importBtn = makeActionPill(zh ? "立即导入配置" : "Import Config", true);
         importBtn.setId(UiCompat.generateViewId());
@@ -860,7 +863,7 @@ public final class OnboardingScreen extends FrameLayout {
                         : (zh
                                 ? "手机/平板支持剪贴板一键粘贴与本地配置文件导入"
                                 : "Mobile & Tablet support one-tap clipboard paste and local file"
-                                      + " import");
+                                        + " import");
         TextView hintView = makeText(platformHint, 13, COLOR_WHITE, false);
         LinearLayout.LayoutParams hintLp =
                 new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -877,10 +880,10 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "规格一目了然，续播无缝衔接" : "Clear Specs & Seamless Resume",
                         zh
                                 ? "以下 14 张抽象几何海报均为程序化生成的虚构示例素材，展示纯文字规格徽章（4K、DV ·"
-                                      + " ATMOS、HDR10+、REMUX）与继续观看进度条。"
+                                        + " ATMOS、HDR10+、REMUX）与继续观看进度条。"
                                 : "These 14 procedurally generated abstract posters are fictional"
-                                      + " samples showcasing text-only spec badges (4K, DV · ATMOS,"
-                                      + " HDR10+, REMUX) and continue-watching progress.");
+                                        + " samples showcasing text-only spec badges (4K, DV · ATMOS,"
+                                        + " HDR10+, REMUX) and continue-watching progress.");
 
         LinearLayout right = makeGlassCard();
         right.setClipChildren(false);
@@ -1082,10 +1085,10 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "历史、收藏与订阅跨端同步" : "Sync History, Favorites & Sources",
                         zh
                                 ? "基于 marco-movie-sync v2 协议，支持自配 WebDAV"
-                                      + " 云盘与同一局域网点对点免云盘直连同步。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
+                                        + " 云盘与同一局域网点对点免云盘直连同步。隐私空间与网盘/Emby 登录凭据始终保持本机隔离。"
                                 : "Powered by marco-movie-sync v2 with both self-hosted WebDAV and"
-                                      + " cloud-free LAN peer-to-peer sync. Privacy space and"
-                                      + " netdisk/Emby credentials remain strictly device-local.");
+                                        + " cloud-free LAN peer-to-peer sync. Privacy space and"
+                                        + " netdisk/Emby credentials remain strictly device-local.");
 
         TextView syncBtn = makeActionPill(zh ? "配置同步" : "Configure Sync", false);
         syncBtn.setId(UiCompat.generateViewId());
@@ -1129,7 +1132,7 @@ public final class OnboardingScreen extends FrameLayout {
                         zh
                                 ? "安全边界：隐私空间密码与网盘/Emby 凭据永不上传"
                                 : "Privacy boundary: Privacy space & netdisk/Emby credentials never"
-                                      + " sync",
+                                        + " sync",
                         12,
                         COLOR_PURPLE,
                         true);
@@ -1245,18 +1248,18 @@ public final class OnboardingScreen extends FrameLayout {
                 tvMode
                         ? (zh
                                 ? "遥控器短按左右键快进/快退 15 秒，长按左右键加速预览并松手即播，返回键随时取消。支持起播规格提示、常驻细进度条、3"
-                                      + " 秒跳过片头倒计时与分片弹幕。"
+                                        + " 秒跳过片头倒计时与分片弹幕。"
                                 : "Short press Left/Right for 15s seek, hold Left/Right for"
-                                      + " accelerated scrub preview (release to play, Back to"
-                                      + " cancel). Includes start spec banner, thin progress bar,"
-                                      + " 3s skip countdown, and windowed danmaku.")
+                                        + " accelerated scrub preview (release to play, Back to"
+                                        + " cancel). Includes start spec banner, thin progress bar,"
+                                        + " 3s skip countdown, and windowed danmaku.")
                         : (zh
                                 ? "触控长按 2.0× 倍速，左右滑动在 1.25×–3.0×"
-                                      + " 间调速，上滑即可锁定倍速；两侧双击快进/快退，左右半屏上下滑动调亮度与音量。"
+                                        + " 间调速，上滑即可锁定倍速；两侧双击快进/快退，左右半屏上下滑动调亮度与音量。"
                                 : "Hold for 2.0× speed, slide horizontally across 1.25×–3.0×, and"
-                                      + " swipe up to lock speed. Double-tap sides to seek; swipe"
-                                      + " vertically on left/right edges for brightness and"
-                                      + " volume.");
+                                        + " swipe up to lock speed. Double-tap sides to seek; swipe"
+                                        + " vertically on left/right edges for brightness and"
+                                        + " volume.");
 
         LinearLayout left =
                 makeInfoColumn(
@@ -1411,10 +1414,10 @@ public final class OnboardingScreen extends FrameLayout {
                         zh ? "按您的观看习惯微调界面" : "Tailor Comfort & Visuals",
                         zh
                                 ? "可在此快速预览减少动态效果、降低透明度与界面缩放（100% / 110% / 120%），稍后也可随时在「设置 -> 关于与帮助"
-                                      + " -> 重新查看新手引导」再次打开。"
+                                        + " -> 重新查看新手引导」再次打开。"
                                 : "Preview Reduce Motion, Reduce Transparency, and UI Scale (100% /"
-                                      + " 110% / 120%). Replay this guide anytime in Settings ->"
-                                      + " About & Help.");
+                                        + " 110% / 120%). Replay this guide anytime in Settings ->"
+                                        + " About & Help.");
 
         LinearLayout ctaRow = new LinearLayout(getContext());
         ctaRow.setOrientation(LinearLayout.HORIZONTAL);

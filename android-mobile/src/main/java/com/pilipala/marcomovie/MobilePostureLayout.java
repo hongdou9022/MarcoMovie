@@ -839,7 +839,9 @@ public final class MobilePostureLayout {
                     false);
         }
 
-        // Priority 6: Tablet Landscape — true 16:9 stage with next-shelf peek on Home.
+        // Priority 6: Tablet Landscape — true 16:9 stage with next-shelf peek on Home,
+        // and clean left-right two-column split on Detail (left: 16:9 mini-player/preview +
+        // title/synopsis/cast; right: routes, episodes & download).
         if ((wDp >= 840f || (wDp >= 600f && aspect > 1.25f)) && w >= h && hDp >= 480f) {
             int stageW = safeRect.width();
             int true16x9H = Math.round(stageW * 9f / 16f);
@@ -851,17 +853,41 @@ public final class MobilePostureLayout {
                                     true16x9H,
                                     Math.min(dpToPx(520f, density), Math.round(h * 0.64f)))
                             : clampSafe(true16x9H, dpToPx(400f, density), Math.round(h * 0.72f));
+            int paneGapPx = dpToPx(20f, density);
+            int minLeftW = dpToPx(280f, density);
+            int minRightW = dpToPx(300f, density);
+            int availDetailW = Math.max(minLeftW + minRightW, stageW - paneGapPx);
+            int rawLeftW = Math.round(availDetailW * 0.46f);
+            int maxLeftW =
+                    Math.min(dpToPx(640f, density), Math.max(minLeftW, availDetailW - minRightW));
+            int leftW = clampSafe(rawLeftW, minLeftW, maxLeftW);
+            RectPx primaryPane =
+                    new RectPx(safeRect.left, safeRect.top, safeRect.left + leftW, safeRect.bottom);
+            RectPx secondaryPane =
+                    new RectPx(
+                            Math.min(safeRect.right, primaryPane.right + paneGapPx),
+                            safeRect.top,
+                            safeRect.right,
+                            safeRect.bottom);
+            int left16x9H = Math.round(primaryPane.width() * 9f / 16f);
             int detailHeroH =
-                    stageW / density >= 1050f
-                            ? Math.min(
-                                    true16x9H,
-                                    Math.min(dpToPx(500f, density), Math.round(h * 0.66f)))
-                            : clampSafe(true16x9H, dpToPx(380f, density), Math.round(h * 0.74f));
-            int titleMaxW =
+                    clampSafe(
+                            left16x9H,
+                            dpToPx(180f, density),
+                            Math.min(dpToPx(420f, density), Math.round(h * 0.54f)));
+            int homeTitleMaxW =
                     boundTitleWidth(
                             dpToPx(480f, density),
                             Math.round((stageW - horizontalMarginPx * 2) * 0.46f),
                             stageW - horizontalMarginPx * 2,
+                            density);
+            int detailTitleMaxW =
+                    boundTitleWidth(
+                            dpToPx(460f, density),
+                            Math.max(
+                                    dpToPx(200f, density),
+                                    primaryPane.width() - horizontalMarginPx),
+                            primaryPane.width(),
                             density);
             int homeTitleMaxH =
                     boundTitleHeight(
@@ -870,15 +896,15 @@ public final class MobilePostureLayout {
                             homeHeroH);
             int detailTitleMaxH =
                     boundTitleHeight(
-                            Math.round(dpToPx(96f, density) * titleHeightScale),
-                            Math.round(detailHeroH * 0.30f),
+                            Math.round(dpToPx(76f, density) * titleHeightScale),
+                            Math.round(detailHeroH * 0.36f),
                             detailHeroH);
             RectPx mediaSlot =
                     new RectPx(
-                            safeRect.left,
-                            safeRect.top,
-                            safeRect.right,
-                            safeRect.top + Math.min(safeRect.height(), detailHeroH));
+                            primaryPane.left,
+                            primaryPane.top,
+                            primaryPane.right,
+                            primaryPane.top + Math.min(primaryPane.height(), detailHeroH));
 
             return new Spec(
                     Posture.TABLET_LANDSCAPE,
@@ -897,22 +923,22 @@ public final class MobilePostureLayout {
                     dockB,
                     safeRect,
                     RectPx.EMPTY,
-                    safeRect,
-                    RectPx.EMPTY,
+                    primaryPane,
+                    secondaryPane,
                     mediaSlot,
                     stageW,
                     homeHeroH,
                     false,
-                    titleMaxW,
+                    homeTitleMaxW,
                     homeTitleMaxH,
                     true,
                     true,
                     detailHeroH,
                     false,
-                    titleMaxW,
+                    detailTitleMaxW,
                     detailTitleMaxH,
                     true,
-                    false,
+                    true,
                     false,
                     0,
                     minTouchTargetPx,
@@ -1394,7 +1420,8 @@ public final class MobilePostureLayout {
     /** Computes the adaptive shell & page layout geometry for any Android phone / foldable / tablet ratio. */
     public static AdaptiveShellSpec computeAdaptiveShell(WindowSnapshot snap) {
         Spec base = compute(snap, 0, 0, 0, 0);
-        return computeAdaptiveShellForPosture(base.posture, base.windowWidthDp, base.windowHeightDp);
+        return computeAdaptiveShellForPosture(
+                base.posture, base.windowWidthDp, base.windowHeightDp);
     }
 
     public static AdaptiveShellSpec computeAdaptiveShellForPosture(
@@ -1408,8 +1435,7 @@ public final class MobilePostureLayout {
                     p, w, h, 52, 28, 520, 70, true, true, maxContentDp, 2, 2, 5, 4, 2);
         }
         if (p == Posture.BOOK_VERTICAL_HINGE) {
-            return new AdaptiveShellSpec(
-                    p, w, h, 50, 22, 480, 70, true, true, 920, 2, 2, 4, 3, 2);
+            return new AdaptiveShellSpec(p, w, h, 50, 22, 480, 70, true, true, 920, 2, 2, 4, 3, 2);
         }
         if (p == Posture.NEAR_SQUARE_INNER) {
             boolean wideEnoughForLiveSplit = w >= 660f;
@@ -1485,8 +1511,7 @@ public final class MobilePostureLayout {
                     w >= 500f ? 3 : 2,
                     1);
         }
-        return new AdaptiveShellSpec(
-                p, w, h, 48, 14, 428, 68, false, false, -1, 1, 1, 3, 2, 1);
+        return new AdaptiveShellSpec(p, w, h, 48, 14, 428, 68, false, false, -1, 1, 1, 3, 2, 1);
     }
 
     /** Human-readable Chinese device form-factor profile label for diagnostics & tests. */

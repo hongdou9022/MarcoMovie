@@ -163,16 +163,22 @@ class _FirstPlayGestureHintState extends State<FirstPlayGestureHint> {
     return ValueListenableBuilder<bool>(
       valueListenable: GlassworkBackdrop.reduceTransparency,
       builder: (context, globalReduceTrans, _) {
-        final highContrast = widget.reduceTransparency ||
+        final win = isWindowsDesktopUi;
+        final highContrast = win ||
+            widget.reduceTransparency ||
             globalReduceTrans ||
             MediaQuery.highContrastOf(context);
 
-        final bgColor = highContrast
-            ? const Color(0xEB16161A)
-            : const Color(0xCC12141C);
-        final borderColor = highContrast
-            ? const Color(0x73FFFFFF)
-            : const Color(0x38FFFFFF);
+        final bgColor = win
+            ? const Color(0xF51A1B1F)
+            : (highContrast
+                ? const Color(0xEB16161A)
+                : const Color(0xCC12141C));
+        final borderColor = win
+            ? const Color(0x28FFF7EB)
+            : (highContrast
+                ? const Color(0x73FFFFFF)
+                : const Color(0x38FFFFFF));
 
         return AnimatedOpacity(
           key: const Key('first_play_gesture_hint_opacity'),
@@ -193,7 +199,7 @@ class _FirstPlayGestureHintState extends State<FirstPlayGestureHint> {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: bgColor,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(win ? 10 : 20),
                           border: Border.all(color: borderColor, width: 1),
                         ),
                       ),
@@ -235,7 +241,8 @@ class _FirstPlayGestureHintState extends State<FirstPlayGestureHint> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: const Color(0x2E0A84FF),
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius:
+                                      BorderRadius.circular(win ? 6 : 14),
                                   border: Border.all(
                                     color: const Color(0x665AC8FA),
                                     width: 1,

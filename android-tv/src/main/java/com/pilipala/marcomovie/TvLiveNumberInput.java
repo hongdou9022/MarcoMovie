@@ -37,8 +37,7 @@ final class TvLiveNumberInput extends LinearLayout {
         setGravity(Gravity.CENTER);
         setPadding(a.dp(18), a.dp(10), a.dp(18), a.dp(12));
         setBackground(
-                new TvLiveLiquidGlass(
-                        a, a.dp(20), TvLiveStyle.reducedTransparency(a), false));
+                new TvLiveLiquidGlass(a, a.dp(20), TvLiveStyle.reducedTransparency(a), false));
         UiCompat.setElevation(this, a.dp(10));
         setTag("live-number");
         setVisibility(GONE);
@@ -87,11 +86,16 @@ final class TvLiveNumberInput extends LinearLayout {
         if (session != null && session != target) clear();
         if (target == null || target.channels.isEmpty()) return false;
         int key = event.getKeyCode();
-        boolean navigate = key == KeyEvent.KEYCODE_MENU || key == KeyEvent.KEYCODE_GUIDE
-                || key == KeyEvent.KEYCODE_INFO || key == KeyEvent.KEYCODE_CHANNEL_UP
-                || key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_DPAD_LEFT
-                || key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_UP
-                || key == KeyEvent.KEYCODE_DPAD_DOWN;
+        boolean navigate =
+                key == KeyEvent.KEYCODE_MENU
+                        || key == KeyEvent.KEYCODE_GUIDE
+                        || key == KeyEvent.KEYCODE_INFO
+                        || key == KeyEvent.KEYCODE_CHANNEL_UP
+                        || key == KeyEvent.KEYCODE_CHANNEL_DOWN
+                        || key == KeyEvent.KEYCODE_DPAD_LEFT
+                        || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                        || key == KeyEvent.KEYCODE_DPAD_UP
+                        || key == KeyEvent.KEYCODE_DPAD_DOWN;
         if (navigate && event.getAction() == KeyEvent.ACTION_DOWN) {
             if (session != null) clear();
             return false;
@@ -110,8 +114,7 @@ final class TvLiveNumberInput extends LinearLayout {
                         index < 0
                                 ? "无此频道"
                                 : TvLiveHudPolicy.display(
-                                        ChannelVm.parseTitleSpec(
-                                                        target.channels.get(index).name)
+                                        ChannelVm.parseTitleSpec(target.channels.get(index).name)
                                                 .title,
                                         "频道 " + entry.value());
                 resolved.setText(candidateName);
@@ -122,8 +125,10 @@ final class TvLiveNumberInput extends LinearLayout {
             }
             return true;
         }
-        boolean confirm = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
-                || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean confirm =
+                key == KeyEvent.KEYCODE_DPAD_CENTER
+                        || key == KeyEvent.KEYCODE_ENTER
+                        || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
         if (session == null || (!confirm && key != KeyEvent.KEYCODE_BACK)) return false;
         // A held Back or OK must own the pending timer before it can auto-tune.
         if (event.getAction() == KeyEvent.ACTION_DOWN) a.ui.removeCallbacks(commit);

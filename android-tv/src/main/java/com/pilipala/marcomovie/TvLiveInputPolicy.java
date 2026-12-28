@@ -6,8 +6,11 @@ final class TvLiveInputPolicy {
     static final long STEP_REPEAT_MS = 120L;
     static final long STEP_RELEASE_TIMEOUT_MS = 1500L;
 
-    static boolean acceptsNumber(boolean currentSession, boolean livePlayback,
-            boolean dialogOpen, boolean drawerShowing) {
+    static boolean acceptsNumber(
+            boolean currentSession,
+            boolean livePlayback,
+            boolean dialogOpen,
+            boolean drawerShowing) {
         return currentSession && livePlayback && !dialogOpen && !drawerShowing;
     }
 
@@ -68,7 +71,11 @@ final class TvLiveInputPolicy {
     }
 
     static final class Buffering {
-        enum Notice { NONE, CHIP, BANNER }
+        enum Notice {
+            NONE,
+            CHIP,
+            BANNER
+        }
 
         private boolean active;
         private static final long REPEAT_WINDOW_MS = 60_000L;

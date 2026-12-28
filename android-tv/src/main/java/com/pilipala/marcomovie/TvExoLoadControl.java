@@ -16,6 +16,7 @@ final class TvExoLoadControl extends DefaultLoadControl {
     private final boolean lowRam;
     volatile boolean progressiveVod;
     volatile boolean localFile;
+    volatile boolean parkedForReuse;
     volatile StartupTransferRate startupRate;
     private volatile long selectedBps;
     private long durationUs;
@@ -71,7 +72,8 @@ final class TvExoLoadControl extends DefaultLoadControl {
         Runtime heap = Runtime.getRuntime();
         long used = heap.totalMemory() - heap.freeMemory();
         long headroom = Math.min(heap.maxMemory(), (long) memoryClassMb * MIB) - used;
-        selectedBytes = targetBytes(baseBytes, demandingVideo, memoryClassMb, lowRam, headroom);
+        int target = targetBytes(baseBytes, demandingVideo, memoryClassMb, lowRam, headroom);
+        selectedBytes = clampToLiveHeadroom(target, memoryClassMb, lowRam, headroom);
         return selectedBytes;
     }
 
@@ -108,6 +110,27 @@ final class TvExoLoadControl extends DefaultLoadControl {
         return (int) Math.max(base, Math.min(budget, headroom / 3));
     }
 
+    /**
+     * Dynamic live-heap safety clamp for 128–192MB TVs: when available Java heap headroom is tight
+     * during playback startup (e.g. 128MB MiTV4 API 23 with search/home structures resident), caps
+     * ExoPlayer's allocator target to half the remaining headroom (floor 4 MiB) to prevent OOM/LMK
+     * kills without reducing the buffer when headroom is healthy.
+     */
+    static int clampToLiveHeadroom(
+            int targetBytes, int heapMb, boolean lowRam, long headroomBytes) {
+        if (targetBytes <= 4 * MIB) return targetBytes;
+        if (!(lowRam || (heapMb > 0 && heapMb <= 192))) return targetBytes;
+        if (headroomBytes <= 0L) return Math.min(targetBytes, 6 * MIB);
+        long safeHalf = Math.max(4L * MIB, headroomBytes / 2L);
+        return (int) Math.min(targetBytes, safeHalf);
+    }
+
+    @Override
+    public boolean shouldContinueLoading(Parameters parameters) {
+        if (parkedForReuse) return false;
+        return super.shouldContinueLoading(parameters);
+    }
+
     @Override
     public boolean shouldStartPlayback(Parameters p) {
         if (!super.shouldStartPlayback(p)) return false;
@@ -126,13 +149,10 @@ final class TvExoLoadControl extends DefaultLoadControl {
         }
         long playoutUs =
                 Util.getPlayoutDurationForMediaDuration(p.bufferedDurationUs, p.playbackSpeed);
+        Allocator allocator = selectedAllocator;
+        int allocated = allocator != null ? allocator.getTotalBytesAllocated() : 0;
         boolean normal =
-                hasMovieReserve(
-                        localFile,
-                        p.rebuffering,
-                        playoutUs,
-                        selectedAllocator.getTotalBytesAllocated(),
-                        selectedBytes);
+                hasMovieReserve(localFile, p.rebuffering, playoutUs, allocated, selectedBytes);
         if (rate == null) return normal;
         if (normal || p.rebuffering || p.playbackPositionUs != 0) {
             rate.abandon();

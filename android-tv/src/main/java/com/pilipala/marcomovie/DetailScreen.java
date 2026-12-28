@@ -88,7 +88,8 @@ final class DetailScreen {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(a.dp(38), a.dp(20), a.dp(38), a.dp(8));
 
-        Button backButton = glassNavButton(a, "‹ 返回", "detail-back", false, a::onBackPressed);
+        Button backButton = glassNavButton(a, "返回", "detail-back", false, a::onBackPressed);
+        TvUiIcon.attach(a, backButton, TvUiIcon.Kind.CHEVRON_LEFT, 12, 5);
         backButton.setId(View.generateViewId());
         topBar.addView(backButton, new LinearLayout.LayoutParams(-2, a.dp(38)));
 
@@ -99,11 +100,13 @@ final class DetailScreen {
                 Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, listing.id);
         final Button favorite =
                 glassNavButton(
-                        a,
-                        initialFav ? "♥ 已收藏" : "♡ 加入收藏",
-                        "detail-favorite",
-                        initialFav,
-                        () -> {});
+                        a, initialFav ? "已收藏" : "加入收藏", "detail-favorite", initialFav, () -> {});
+        TvUiIcon.attach(
+                a,
+                favorite,
+                initialFav ? TvUiIcon.Kind.HEART_FILLED : TvUiIcon.Kind.HEART_OUTLINE,
+                13,
+                6);
         favorite.setId(View.generateViewId());
         backButton.setNextFocusRightId(favorite.getId());
         favorite.setNextFocusLeftId(backButton.getId());
@@ -262,7 +265,7 @@ final class DetailScreen {
 
                     // 3d. Centered Prominent Play / Continue Stadium Button (Mobile Hero Style)
                     String playLabel =
-                            remembered == null ? "►  开始播放" : ("►  继续播放 · " + remembered.episode);
+                            remembered == null ? "开始播放" : ("继续播放 · " + remembered.episode);
                     final Button play =
                             heroPlayButton(
                                     a,
@@ -279,6 +282,7 @@ final class DetailScreen {
                                                     v.lines.get(prefIdx).episodes.get(0));
                                         }
                                     });
+                    TvUiIcon.attach(a, play, TvUiIcon.Kind.PLAY, 14, 7);
                     LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(-2, a.dp(46));
                     playLp.gravity = Gravity.CENTER_HORIZONTAL;
                     playLp.topMargin = a.dp(10);
@@ -412,12 +416,24 @@ final class DetailScreen {
 
     static void bindFavoriteAction(MainActivity a, Cms.Site s, Cms.Video v, Button favorite) {
         boolean isFav = Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, v.id);
-        favorite.setText(isFav ? "♥ 已收藏" : "♡ 加入收藏");
+        favorite.setText(isFav ? "已收藏" : "加入收藏");
+        TvUiIcon.attach(
+                a,
+                favorite,
+                isFav ? TvUiIcon.Kind.HEART_FILLED : TvUiIcon.Kind.HEART_OUTLINE,
+                13,
+                6);
         styleGlassButton(a, favorite, favorite.hasFocus(), isFav);
         favorite.setOnClickListener(
                 view -> {
                     boolean nowFav = toggleFavorite(a, s, v);
-                    favorite.setText(nowFav ? "♥ 已收藏" : "♡ 加入收藏");
+                    favorite.setText(nowFav ? "已收藏" : "加入收藏");
+                    TvUiIcon.attach(
+                            a,
+                            favorite,
+                            nowFav ? TvUiIcon.Kind.HEART_FILLED : TvUiIcon.Kind.HEART_OUTLINE,
+                            13,
+                            6);
                     styleGlassButton(a, favorite, favorite.hasFocus(), nowFav);
                 });
         favorite.setOnFocusChangeListener(
@@ -961,7 +977,7 @@ final class DetailScreen {
         Button scrapeEpBtn =
                 makeCompactShelfAction(
                         a,
-                        "✨ 剧集刮削",
+                        "剧集刮削",
                         "episodes-scrape",
                         scrapeOverride != null,
                         () ->
@@ -979,6 +995,7 @@ final class DetailScreen {
                                                         0,
                                                         panel,
                                                         "episodes-scrape")));
+        TvUiIcon.attach(a, scrapeEpBtn, TvUiIcon.Kind.SEARCH, 12, 5);
         LinearLayout.LayoutParams scrapeLp = new LinearLayout.LayoutParams(-2, a.dp(34));
         scrapeLp.rightMargin = a.dp(8);
         orderRow.addView(scrapeEpBtn, scrapeLp);
@@ -986,7 +1003,7 @@ final class DetailScreen {
         Button order =
                 makeCompactShelfAction(
                         a,
-                        descending ? "↓ 倒序" : "↑ 正序",
+                        descending ? "倒序" : "正序",
                         "episodes-order",
                         descending,
                         () -> {
@@ -994,6 +1011,8 @@ final class DetailScreen {
                             a.prefs.edit().putBoolean(Prefs.EPISODES_DESCENDING, next).apply();
                             renderEpisodes(a, site, video, safeLineIdx, 0, panel, "episodes-order");
                         });
+        TvUiIcon.attach(
+                a, order, descending ? TvUiIcon.Kind.SORT_DESC : TvUiIcon.Kind.SORT_ASC, 12, 5);
         order.setContentDescription("选集排序：" + (descending ? "倒序，点击改为正序" : "正序，点击改为倒序"));
         orderRow.addView(order);
         panel.addView(orderRow, new LinearLayout.LayoutParams(-1, -2));
@@ -1011,7 +1030,7 @@ final class DetailScreen {
             pages.setGravity(Gravity.CENTER_VERTICAL);
             pages.setClipChildren(false);
             pages.setClipToPadding(false);
-            pages.setPadding(0, a.dp(2), 0, a.dp(12));
+            pages.setPadding(a.dp(6), a.dp(4), a.dp(6), a.dp(12));
 
             int pageCount = (totalEpisodes + 49) / 50;
             for (int p = 0; p < pageCount; p++) {
@@ -1191,7 +1210,7 @@ final class DetailScreen {
         float summaryPx =
                 TypedValue.applyDimension(
                         TypedValue.COMPLEX_UNIT_SP, TvEpisodeFocusCard.SUMMARY_SP, metrics);
-        return computeColumnsPerRow(innerWidthPx, metrics.density, summaryPx);
+        return computeHorizontalCardColumnsPerRow(innerWidthPx, metrics.density, summaryPx);
     }
 
     /** Preserve space for roughly 12 full-width CJK glyphs on each line at the viewer's font size. */
@@ -1204,6 +1223,22 @@ final class DetailScreen {
         int gap = 2 * Math.round(5 * density);
         return Math.max(
                 1, Math.min(5, (Math.max(0, innerWidthPx) + gap) / Math.max(1, minCard + gap)));
+    }
+
+    /**
+     * Dual-column horizontal {@link TvEpisodeFocusCard} layout: reserves 172dp 16:9 still
+     * thumbnail + 40dp horizontal padding/margins + comfortable right-column width for episode
+     * title, 4K/HDR/DV spec badges, and file size so right-side metadata is never crushed to 0px.
+     */
+    static int computeHorizontalCardColumnsPerRow(
+            int innerWidthPx, float density, float summaryPx) {
+        int minCard =
+                Math.max(
+                        Math.round(360 * density),
+                        Math.round(212 * density) + (int) Math.ceil(11 * summaryPx));
+        int gap = 2 * Math.round(5 * density);
+        return Math.max(
+                1, Math.min(3, (Math.max(0, innerWidthPx) + gap) / Math.max(1, minCard + gap)));
     }
 
     static View episodeCard(

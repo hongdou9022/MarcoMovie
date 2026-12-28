@@ -85,11 +85,7 @@ final class MobileProfile {
         LinearLayout zone = a.row();
         zone.setTag("my-profile-welcome-zone");
         zone.setGravity(Gravity.CENTER_VERTICAL);
-        zone.setPadding(
-                a.dp(4),
-                a.dp(compactWide ? 10 : 18),
-                a.dp(4),
-                a.dp(compactWide ? 12 : 22));
+        zone.setPadding(a.dp(4), a.dp(compactWide ? 10 : 18), a.dp(4), a.dp(compactWide ? 12 : 22));
 
         // Left: airy Apple stacked display typography (欢迎回来 / 昵称 / 轻声问候)
         LinearLayout textCol = a.vertical();
@@ -143,9 +139,7 @@ final class MobileProfile {
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(p.bgCard);
-        ringBg.setStroke(
-                Math.max(1, a.dp(1.2f)),
-                p.isDark ? 0x38FFFFFF : 0x1E0F172A);
+        ringBg.setStroke(Math.max(1, a.dp(1.2f)), p.isDark ? 0x38FFFFFF : 0x1E0F172A);
         avatarFrame.setBackground(ringBg);
         avatarFrame.setPadding(ringPad, ringPad, ringPad, ringPad);
         UiCompat.setElevation(avatarFrame, a.dp(p.isDark ? 6f : 4f));
@@ -157,15 +151,13 @@ final class MobileProfile {
         avatarFrame.addView(avatarView, new FrameLayout.LayoutParams(-1, -1));
 
         MobileMotion.bindPress(avatarFrame, 0.92f);
-        View.OnClickListener openEditor =
-                v -> showProfileEditorSheet(a, prefs, nameTv, avatarView);
+        View.OnClickListener openEditor = v -> showProfileEditorSheet(a, prefs, nameTv, avatarView);
         avatarFrame.setOnClickListener(openEditor);
         textCol.setOnClickListener(openEditor);
 
         zone.addView(
                 avatarFrame,
-                new LinearLayout.LayoutParams(
-                        avatarSize + ringPad * 2, avatarSize + ringPad * 2));
+                new LinearLayout.LayoutParams(avatarSize + ringPad * 2, avatarSize + ringPad * 2));
 
         page.addView(zone, new LinearLayout.LayoutParams(-1, -2));
     }
@@ -192,13 +184,29 @@ final class MobileProfile {
         return iv;
     }
 
+    private static volatile String sCachedAvatarEncoded = "";
+    private static volatile Bitmap sCachedAvatarBitmap = null;
+
     private static Bitmap decodeCustomAvatar(SharedPreferences prefs) {
         if (prefs == null) return null;
         String encoded = prefs.getString(AVATAR, "");
-        if (encoded == null || encoded.isEmpty()) return null;
+        if (encoded == null || encoded.isEmpty()) {
+            sCachedAvatarEncoded = "";
+            sCachedAvatarBitmap = null;
+            return null;
+        }
+        Bitmap cached = sCachedAvatarBitmap;
+        if (cached != null && !cached.isRecycled() && encoded.equals(sCachedAvatarEncoded)) {
+            return cached;
+        }
         try {
             byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (decoded != null) {
+                sCachedAvatarEncoded = encoded;
+                sCachedAvatarBitmap = decoded;
+            }
+            return decoded;
         } catch (Throwable ignored) {
             return null;
         }
@@ -361,7 +369,7 @@ final class MobileProfile {
         albumBtn.setTypeface(null, Typeface.BOLD);
         albumBtn.setGravity(Gravity.CENTER);
         albumBtn.setPadding(a.dp(14), a.dp(11), a.dp(14), a.dp(11));
-        albumBtn.setBackground(MobileTheme.subtleBg(a, 999));
+        albumBtn.setBackground(MobileTheme.pillBg(a, false, 999));
         MobileMotion.bindPress(albumBtn, 0.95f);
         albumBtn.setOnClickListener(
                 v -> {

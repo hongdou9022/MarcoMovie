@@ -10,6 +10,20 @@ import org.json.*;
 final class ConfigLibrary {
     private static final Object LOCK = new Object();
 
+    private static final class CachedEntries {
+        final long lastModified;
+        final long length;
+        final List<Entry> entries;
+
+        CachedEntries(long lastModified, long length, List<Entry> entries) {
+            this.lastModified = lastModified;
+            this.length = length;
+            this.entries = entries;
+        }
+    }
+
+    private static final Map<String, CachedEntries> ENTRIES_CACHE = new HashMap<>();
+
     static final class Entry {
         final String id, origin, name, selected, digest;
         final long updated;
@@ -51,20 +65,49 @@ final class ConfigLibrary {
                         : "url:" + origin.trim());
     }
 
-    private JSONArray index() throws Exception {
+    private void invalidateCacheLocked() {
+        ENTRIES_CACHE.remove(directory.getAbsolutePath());
+    }
+
+    private File resolveIndexFile() {
         File file = new File(directory, "index.json");
-        if (!file.exists() && new File(directory, "index.json.bak").exists())
+        if (!file.exists() && new File(directory, "index.json.bak").exists()) {
             file = new File(directory, "index.json.bak");
+        }
+        return file;
+    }
+
+    private JSONArray index() throws Exception {
+        File file = resolveIndexFile();
         if (!file.exists()) return new JSONArray();
         return new JSONArray(read(file, 1024 * 1024));
     }
 
+    /** Returns an immutable snapshot if already warm in memory without performing any disk I/O. */
+    List<Entry> peekCachedEntries() {
+        synchronized (LOCK) {
+            CachedEntries cached = ENTRIES_CACHE.get(directory.getAbsolutePath());
+            return cached != null ? cached.entries : null;
+        }
+    }
+
     List<Entry> entries() throws Exception {
         synchronized (LOCK) {
-            JSONArray items = index();
-            List<Entry> out = new ArrayList<>();
+            String cacheKey = directory.getAbsolutePath();
+            File file = resolveIndexFile();
+            boolean exists = file.exists();
+            long mtime = exists ? file.lastModified() : -1L;
+            long len = exists ? file.length() : -1L;
+            CachedEntries cached = ENTRIES_CACHE.get(cacheKey);
+            if (cached != null && cached.lastModified == mtime && cached.length == len) {
+                return new ArrayList<>(cached.entries);
+            }
+            JSONArray items = exists ? new JSONArray(read(file, 1024 * 1024)) : new JSONArray();
+            List<Entry> out = new ArrayList<>(items.length());
             for (int i = 0; i < items.length(); i++) out.add(new Entry(items.getJSONObject(i)));
-            return out;
+            ENTRIES_CACHE.put(
+                    cacheKey, new CachedEntries(mtime, len, Collections.unmodifiableList(out)));
+            return new ArrayList<>(out);
         }
     }
 
@@ -368,5 +411,6 @@ final class ConfigLibrary {
         } finally {
             pending.delete();
         }
+        invalidateCacheLocked();
     }
 }

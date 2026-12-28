@@ -93,6 +93,7 @@ public final class DanmuEngineChecks {
         testStrictEpisodeAndSeasonMatching();
         testDanmuOwnershipAndStaleRejection();
         testMatch404405FallbackErrorsAndTimeMs();
+        testDanmuApiCompatibilityAndOver20kComments();
         System.out.println("ALL DANMU ENGINE CHECKS PASSED (" + passed + " assertions)");
     }
 
@@ -2293,6 +2294,325 @@ public final class DanmuEngineChecks {
         check(
                 saw10mResume,
                 "Mid-video resume at 10m01.5s renders timeMs=600000 comment right on cue");
+    }
+
+    private static void testDanmuApiCompatibilityAndOver20kComments() throws Exception {
+        // 1. huangxd-/danmu_api URL & /{TOKEN} & /api/v2 normalization
+        check(
+                "https://danmu.example:9321/87654321"
+                        .equals(
+                                DandanplayProvider.normalizeOriginOrNull(
+                                        "https://danmu.example:9321/87654321/")),
+                "danmu_api /{TOKEN} path is preserved");
+        check(
+                "https://danmu.example:9321/87654321"
+                        .equals(
+                                DandanplayProvider.normalizeOriginOrNull(
+                                        "https://danmu.example:9321/87654321/api/v2")),
+                "danmu_api trailing /api/v2 is stripped while keeping /{TOKEN}");
+        check(
+                "https://danmu.example:9321/87654321"
+                        .equals(
+                                DandanplayProvider.normalizeOriginOrNull(
+                                        "https://danmu.example:9321/87654321/api/v2/match")),
+                "danmu_api trailing /api/v2/match is stripped while keeping /{TOKEN}");
+        check(
+                "https://danmu.example"
+                        .equals(
+                                DandanplayProvider.normalizeOriginOrNull(
+                                        "https://danmu.example/api/v2/")),
+                "Root /api/v2/ suffix is stripped cleanly");
+
+        // 2. @platform syntax preservation & "from <platform>" scoring
+        check(
+                "庆余年 @tencent"
+                        .equals(
+                                DandanplayProvider.normalizeSearchKeywordPreservingPlatform(
+                                        "庆余年 [4K] @tencent")),
+                "danmu_api @platform suffix is preserved when cleaning search keyword");
+        double platScore =
+                DandanplayProvider.scoreSearchCandidate("庆余年", 1, 1, "庆余年 from tencent", "第1集");
+        check(
+                platScore >= 0.85,
+                "danmu_api 'from tencent' suffix still achieves high exact-title score ("
+                        + platScore
+                        + ")");
+
+        // 3. 4-part danmu_api p="time,mode,color,[platform]" + 5-part Bilibili p + hex colors
+        String mixedJson =
+                "{\"count\":3,\"comments\":["
+                        + "{\"cid\":1,\"p\":\"12.50,1,16777215,[tencent]\",\"m\":\"腾讯弹幕\"},"
+                        + "{\"cid\":2,\"p\":\"25.00,5,25,16711680,1700000000,0,u1,2\",\"m\":\"B站顶部红字\"},"
+                        + "{\"cid\":3,\"p\":\"30.00,4,#00ff00,[iqiyi]\",\"m\":\"爱奇艺底部绿字\"}"
+                        + "]}";
+        List<DanmuItem> mixed = DandanplayProvider.parseDanmuPayload(mixedJson, 100);
+        check(
+                mixed.size() == 3,
+                "Parses mixed danmu_api 4-part, Bilibili 5-part, and hex p formats");
+        check(
+                mixed.get(0).timeMs == 12500L
+                        && mixed.get(0).mode == 1
+                        && mixed.get(0).rgbColor == 0xFFFFFF
+                        && "腾讯弹幕".equals(mixed.get(0).text),
+                "4-part danmu_api p with [tencent] preserves color 0xFFFFFF");
+        check(
+                mixed.get(1).timeMs == 25000L
+                        && mixed.get(1).mode == 5
+                        && mixed.get(1).rgbColor == 0xFF0000,
+                "5-part Bilibili p picks color p[3]=0xFF0000 instead of fontSize p[2]=25");
+        check(
+                mixed.get(2).timeMs == 30000L
+                        && mixed.get(2).mode == 4
+                        && mixed.get(2).rgbColor == 0x00FF00,
+                "Hex color #00ff00 in p attribute parses cleanly");
+
+        // 4-part XML with non-numeric [tencent] platform tag must NOT drop comments
+        String danmuApiXml =
+                "<?xml version=\"1.0\"?><i>"
+                        + "<d p=\"15.2,1,16777215,[tencent]\">XML四段弹幕 &amp; 实体&#33;</d>"
+                        + "<d p=\"42.0,5,25,65280,1700000000,0,uid,999\">XML八段弹幕</d>"
+                        + "</i>";
+        List<DanmuItem> xmlMixed = DandanplayProvider.parseDanmuPayload(danmuApiXml, 100);
+        check(
+                xmlMixed.size() == 2
+                        && xmlMixed.get(0).rgbColor == 0xFFFFFF
+                        && "XML四段弹幕 & 实体!".equals(xmlMixed.get(0).text)
+                        && xmlMixed.get(1).rgbColor == 0x00FF00
+                        && "999".equals(xmlMixed.get(1).id),
+                "Streaming XML parser handles both 4-part danmu_api and 8-part Bilibili <d> tags + entities");
+
+        // 4. Live loopback probe test for huangxd-/danmu_api /{TOKEN}/api/v2/search/anime
+        HttpServer probeServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService probePool = daemonPool(2);
+        probeServer.setExecutor(probePool);
+        probeServer.createContext(
+                "/87654321/api/v2/search/anime",
+                new HttpHandler() {
+                    @Override
+                    public void handle(HttpExchange ex) throws IOException {
+                        sendResponse(
+                                ex,
+                                200,
+                                "application/json",
+                                "{\"animes\":[{\"animeId\":101,\"animeTitle\":\"庆余年 from tencent\"}]}");
+                    }
+                });
+        probeServer.createContext(
+                "/badtoken/api/v2/search/anime",
+                new HttpHandler() {
+                    @Override
+                    public void handle(HttpExchange ex) throws IOException {
+                        sendResponse(ex, 404, "text/plain", "Not Found");
+                    }
+                });
+        probeServer.start();
+        try {
+            int port = probeServer.getAddress().getPort();
+            String validUrl = "http://127.0.0.1:" + port + "/87654321/api/v2";
+            DandanplayProvider p = new DandanplayProvider(validUrl, "", "", 2, 0L);
+            DandanplayProvider.ProbeResult ok = p.testOriginConnection(validUrl, null);
+            check(
+                    ok.ok && ok.httpStatus == 200 && ok.sampleHits == 1,
+                    "testOriginConnection succeeds against /{TOKEN}/api/v2 danmu_api endpoint");
+
+            String badUrl = "http://127.0.0.1:" + port + "/badtoken";
+            DandanplayProvider.ProbeResult bad = p.testOriginConnection(badUrl, null);
+            check(
+                    !bad.ok && bad.httpStatus == 404 && bad.detail.contains("TOKEN"),
+                    "testOriginConnection reports actionable /{TOKEN} hint on HTTP 404");
+        } finally {
+            probeServer.stop(0);
+            probePool.shutdownNow();
+        }
+
+        // 5. >20,000 danmaku JSON stress test (35,000 items) — ALL retained cleanly!
+        final int n35k = 35000;
+        StringBuilder bigJson = new StringBuilder(n35k * 64);
+        bigJson.append("{\"count\":").append(n35k).append(",\"comments\":[");
+        for (int i = 0; i < n35k; i++) {
+            if (i > 0) bigJson.append(',');
+            double sec = i * 0.1; // 0s .. 3499.9s (~58 minutes)
+            bigJson.append("{\"cid\":")
+                    .append(i + 1)
+                    .append(",\"p\":\"")
+                    .append(String.format(java.util.Locale.ROOT, "%.1f", sec))
+                    .append(",1,16777215,[tencent]\",\"m\":\"弹幕")
+                    .append(i)
+                    .append("\"}");
+        }
+        bigJson.append("]}");
+        String bigJsonStr = bigJson.toString();
+        List<DanmuItem> parsed35kJson =
+                DandanplayProvider.parseDanmuPayload(
+                        bigJsonStr, DandanplayProvider.MAX_FULL_EPISODE_ITEMS);
+        check(
+                parsed35kJson.size() == n35k && parsed35kJson.get(n35k - 1).timeMs == 3499900L,
+                "Streaming JSON parser retains all 35,000 (>20k) danmaku to end of episode");
+
+        List<DanmakuData.Comment> direct35kJson = DanmakuData.parse(bigJsonStr);
+        check(
+                direct35kJson.size() == n35k && direct35kJson.get(n35k - 1).time == 3499900L,
+                "DanmakuData.parse retains all 35,000 (>20k) JSON danmaku");
+
+        // 6. >20,000 danmaku XML stress test (35,000 <d> tags) — ZERO DOM, ALL retained!
+        StringBuilder bigXml = new StringBuilder(n35k * 64);
+        bigXml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><i>");
+        for (int i = 0; i < n35k; i++) {
+            double sec = i * 0.1;
+            bigXml.append("<d p=\"")
+                    .append(String.format(java.util.Locale.ROOT, "%.1f", sec))
+                    .append(",1,25,16777215,1700000000,0,u,")
+                    .append(i + 1)
+                    .append("\">XML弹幕")
+                    .append(i)
+                    .append("</d>");
+        }
+        bigXml.append("</i>");
+        String bigXmlStr = bigXml.toString();
+        List<DanmuItem> parsed35kXml =
+                DandanplayProvider.parseDanmuPayload(
+                        bigXmlStr, DandanplayProvider.MAX_FULL_EPISODE_ITEMS);
+        check(
+                parsed35kXml.size() == n35k && parsed35kXml.get(n35k - 1).timeMs == 3499900L,
+                "Zero-DOM streaming XML parser retains all 35,000 (>20k) danmaku");
+        List<DanmakuData.Comment> direct35kXml = DanmakuData.parse(bigXmlStr);
+        check(
+                direct35kXml.size() == n35k && direct35kXml.get(n35k - 1).time == 3499900L,
+                "DanmakuData.parse retains all 35,000 (>20k) XML danmaku");
+
+        // 7. >100,000 danmaku (>8 MB payload!) uniform timeline-stratified downsampling test
+        final int n120k = 120000;
+        StringBuilder hugeJson = new StringBuilder(n120k * 76);
+        hugeJson.append("{\"comments\":[");
+        for (int i = 0; i < n120k; i++) {
+            if (i > 0) hugeJson.append(',');
+            double sec = i * 0.03; // 0s .. 3599.97s (60 minutes)
+            hugeJson.append("{\"cid\":")
+                    .append(i + 1)
+                    .append(",\"p\":\"")
+                    .append(String.format(java.util.Locale.ROOT, "%.2f", sec))
+                    .append(",1,16777215,[bilibili]\",\"m\":\"高能弹幕打卡测试内容")
+                    .append(i)
+                    .append("\"}");
+        }
+        hugeJson.append("]}");
+        String hugeJsonStr = hugeJson.toString();
+        check(
+                hugeJsonStr.length() > 8 * 1024 * 1024,
+                "120k danmaku payload exceeds legacy 8 MB cap ("
+                        + hugeJsonStr.length()
+                        + " chars)");
+        List<DanmuItem> sampled100k =
+                DandanplayProvider.parseDanmuPayload(
+                        hugeJsonStr, DandanplayProvider.MAX_FULL_EPISODE_ITEMS);
+        check(
+                sampled100k.size() == DandanplayProvider.MAX_FULL_EPISODE_ITEMS
+                        && sampled100k.get(0).timeMs == 0L
+                        && sampled100k.get(sampled100k.size() - 1).timeMs >= 3599000L,
+                "120k (>8 MB) payload parses cleanly and uniformly samples 100k across entire 60-min timeline");
+
+        // 8. Adversarial audit regressions: named mode in p, NaN/negative/Infinity rejection,
+        // Season-2+ guard against 'from <platform>', HTTP 200 API error, verbatim CDATA, and
+        // uniform 30s climax window downsampling.
+        String advJson =
+                "{\"comments\":["
+                        + "{\"cid\":1,\"p\":\"12.5,top,25,16777215\",\"m\":\"顶部白字\"},"
+                        + "{\"cid\":2,\"p\":\"13.0,bottom,0\",\"m\":\"底部默认色\"},"
+                        + "{\"cid\":3,\"p\":\"14.0,top\",\"m\":\"两段顶部\"},"
+                        + "{\"cid\":4,\"p\":\"-5.0,1,16777215\",\"m\":\"负时间应丢弃\"},"
+                        + "{\"cid\":5,\"p\":\"bad,1,16777215\",\"m\":\"坏时间应丢弃\"},"
+                        + "{\"cid\":6,\"time\":\"NaN\",\"m\":\"NaN应丢弃\"},"
+                        + "{\"cid\":7,\"time\":\"Infinity\",\"m\":\"Inf应丢弃\"}"
+                        + "]}";
+        List<DanmuItem> advParsed = DandanplayProvider.parseDanmuPayload(advJson, 100);
+        check(
+                advParsed.size() == 3
+                        && advParsed.get(0).mode == 5
+                        && advParsed.get(0).rgbColor == 0xFFFFFF
+                        && advParsed.get(1).mode == 4
+                        && advParsed.get(2).mode == 5,
+                "Named modes in p preserve mode/color and negative/NaN/Infinity timestamps are rejected");
+
+        MatchQuery qS2 = new MatchQuery("庆余年 第二季", "第1集", 2, 1, 2700, false, "", "");
+        check(
+                !DandanplayProvider.isCandidateCompatible(
+                        qS2, "100", "庆余年 from tencent", "第1集", "1", false),
+                "Season-2+ guard rejects Season-1 danmu_api 'from tencent' candidate");
+
+        String mixedCdataXml =
+                "<?xml version=\"1.0\"?><i><d p=\"5.0,1,16777215,[tencent]\">"
+                        + "foo<![CDATA[a&amp;b</d>]]>bar &amp; baz</d></i>";
+        List<DanmuItem> cdataItems = DandanplayProvider.parseDanmuPayload(mixedCdataXml, 10);
+        check(
+                cdataItems.size() == 1 && "fooa&amp;b</d>bar & baz".equals(cdataItems.get(0).text),
+                "XML CDATA stays verbatim (no entity corruption) while surrounding entities unescape");
+
+        // HTTP 200 API error body must fail testOriginConnection + streaming openSession 25k test
+        HttpServer advServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService advPool = daemonPool(2);
+        advServer.setExecutor(advPool);
+        advServer.createContext(
+                "/apierr/api/v2/search/anime",
+                new HttpHandler() {
+                    @Override
+                    public void handle(HttpExchange ex) throws IOException {
+                        sendResponse(
+                                ex,
+                                200,
+                                "application/json",
+                                "{\"success\":false,\"errorCode\":403,\"errorMessage\":\"Invalid token\"}");
+                    }
+                });
+        advServer.createContext(
+                "/bigep/api/v2/comment/999",
+                new HttpHandler() {
+                    @Override
+                    public void handle(HttpExchange ex) throws IOException {
+                        // 2,500 comments packed inside 0..29.9s climax window
+                        StringBuilder sb = new StringBuilder(2500 * 64);
+                        sb.append("{\"count\":2500,\"comments\":[");
+                        for (int i = 0; i < 2500; i++) {
+                            if (i > 0) sb.append(',');
+                            double sec = i * 0.0119; // 0s .. 29.74s
+                            sb.append("{\"cid\":")
+                                    .append(i + 1)
+                                    .append(",\"p\":\"")
+                                    .append(String.format(java.util.Locale.ROOT, "%.3f", sec))
+                                    .append(",1,16777215,[tencent]\",\"m\":\"高潮弹幕")
+                                    .append(i)
+                                    .append("\"}");
+                        }
+                        sb.append("]}");
+                        sendResponse(ex, 200, "application/json", sb.toString());
+                    }
+                });
+        advServer.start();
+        try {
+            int port = advServer.getAddress().getPort();
+            String errOrigin = "http://127.0.0.1:" + port + "/apierr";
+            DandanplayProvider pErr = new DandanplayProvider(errOrigin, "", "", 2, 0L);
+            DandanplayProvider.ProbeResult errRes = pErr.testOriginConnection(errOrigin, null);
+            check(
+                    !errRes.ok && errRes.detail.contains("Invalid token"),
+                    "testOriginConnection rejects HTTP 200 API error payloads");
+
+            String bigOrigin = "http://127.0.0.1:" + port + "/bigep";
+            DandanplayProvider pBig = new DandanplayProvider(bigOrigin, "", "", 2, 0L);
+            String boundId = DandanplayProvider.encodeBoundEpisodeId(bigOrigin, "999");
+            EpisodeSession bigSess = pBig.openSession(boundId, null);
+            check(
+                    !bigSess.segmented && bigSess.preloadComments.size() == 2500,
+                    "Streaming openSession loads full comments cleanly without JSONObject DOM");
+            List<DanmuItem> win0 = pBig.fetchWindow(bigSess, 0, null);
+            check(
+                    win0.size() == DandanplayProvider.MAX_WINDOW_ITEMS
+                            && win0.get(0).timeMs <= 100L
+                            && win0.get(win0.size() - 1).timeMs >= 29500L,
+                    "Dense 30s climax window (>1500 items) uniformly samples 0s..29.7s without tail blackout");
+        } finally {
+            advServer.stop(0);
+            advPool.shutdownNow();
+        }
     }
 
     private static String repeatChar(char c, int count) {

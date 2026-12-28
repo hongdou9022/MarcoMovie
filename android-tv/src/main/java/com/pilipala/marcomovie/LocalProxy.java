@@ -25,11 +25,11 @@ public final class LocalProxy implements Closeable {
     private static ThreadPoolExecutor createRequestExecutor() {
         ThreadPoolExecutor pool =
                 new ThreadPoolExecutor(
-                        4,
-                        20,
+                        24,
+                        32,
                         20,
                         TimeUnit.SECONDS,
-                        new LinkedBlockingQueue<Runnable>(64),
+                        new LinkedBlockingQueue<Runnable>(128),
                         new ThreadFactory() {
                             @Override
                             public Thread newThread(Runnable r) {
@@ -757,7 +757,7 @@ public final class LocalProxy implements Closeable {
         boolean isProxyRoute =
                 "/proxy".equals(path) && (method.equals("GET") || method.equals("HEAD"));
         boolean isHlsRoute =
-                ("/hls".equals(path) || "/seg".equals(path))
+                HlsStreamProxy.isHlsRoutePath(path)
                         && (method.equals("GET") || method.equals("HEAD"));
         boolean isDiskCacheRoute =
                 path.startsWith("/kcache/") && (method.equals("GET") || method.equals("HEAD"));
@@ -793,7 +793,7 @@ public final class LocalProxy implements Closeable {
                 String lowerKey = rawKey.toLowerCase(Locale.ROOT);
                 String val = h.substring(at + 1).trim();
                 headers.put(lowerKey, val);
-                params.put(rawKey, val);
+                params.put(lowerKey, val);
             }
         }
         byte[] postBody = null;
@@ -969,13 +969,15 @@ public final class LocalProxy implements Closeable {
         params.remove("x-movie-origin");
         if (upstreamOrigin != null && !upstreamOrigin.isEmpty()) {
             headers.put("origin", upstreamOrigin);
-            params.put("Origin", upstreamOrigin);
+            params.remove("origin");
+            params.put("origin", upstreamOrigin);
         }
         String upstreamHost = headers.remove("x-movie-host");
         params.remove("x-movie-host");
         if (upstreamHost != null && !upstreamHost.isEmpty()) {
             headers.put("host", upstreamHost);
-            params.put("Host", upstreamHost);
+            params.remove("host");
+            params.put("host", upstreamHost);
         }
         if (headers.containsKey("range")) {
             headers.put("Range", headers.get("range"));
@@ -992,7 +994,8 @@ public final class LocalProxy implements Closeable {
         params.put("request-headers", new JSONObject(headers).toString());
         if (isJs) {
             // Python/JS dictionaries are case-sensitive even though HTTP names are not.
-            Map<String, String> scriptParams = new LinkedHashMap<>(params);
+            Map<String, String> scriptParams = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            scriptParams.putAll(params);
             for (Map.Entry<String, String> header : headers.entrySet()) {
                 String key = header.getKey().toLowerCase(Locale.ROOT);
                 if (!Arrays.asList("do", "site", "sitekey", "_mm_token").contains(key))
@@ -1035,6 +1038,9 @@ public final class LocalProxy implements Closeable {
         }
         int code = ((Number) response[0]).intValue();
         if (code < 100 || code > 599) code = 502;
+        if (code >= 400) {
+            AppLog.w("LocalProxy", "proxy status=" + code + " do=" + safeLogDoKey(doKey), null);
+        }
         String mime = String.valueOf(response[1]);
         BodyPayload bodyPayload = extractBody(response[2]);
         byte[] fixedBytes = bodyPayload.fixedBytes;
@@ -1122,8 +1128,9 @@ public final class LocalProxy implements Closeable {
         long desiredEnd = -1L;
         boolean chainChunks = false;
         if (cr != null) {
-            if (contentLength < 0) {
-                contentLength = (cr[1] - cr[0]) + 1L;
+            long sliceLen = (cr[1] - cr[0]) + 1L;
+            if (contentLength < 0 || (!isJs && code == 206 && contentLength != sliceLen)) {
+                contentLength = sliceLen;
             }
             if (!isJs && code == 206 && clientReqEnd >= cr[0] && cr[1] > clientReqEnd) {
                 long clampedLen = (clientReqEnd - cr[0]) + 1L;
@@ -1245,6 +1252,51 @@ public final class LocalProxy implements Closeable {
                         remaining -= n;
                         currentOffset += n;
                     }
+                    if (chainChunks && remaining > 0 && !closed) {
+                        out.flush();
+                        String firstEtag =
+                                response.length > 3
+                                        ? extractHeaderIgnoreCase(response[3], "ETag")
+                                        : null;
+                        if (!isJs && shouldPrefetchLegacyChainChunks(doKey, cr)) {
+                            final int prefetchSliceSize = (int) (cr[1] - cr[0] + 1L);
+                            final long prefetchTotal = cr[2];
+                            final long prefetchLimit = currentOffset + remaining;
+                            final Map<String, String> templateParams = new LinkedHashMap<>(params);
+                            final Map<String, String> templateHeaders =
+                                    new LinkedHashMap<>(headers);
+                            try (QuarkRangeReadAhead ahead =
+                                    new QuarkRangeReadAhead(
+                                            currentOffset,
+                                            prefetchLimit,
+                                            prefetchSliceSize,
+                                            (sliceStart, sliceCount) ->
+                                                    readLegacyPrefetchSlice(
+                                                            templateParams,
+                                                            templateHeaders,
+                                                            firstEtag,
+                                                            prefetchTotal,
+                                                            sliceStart,
+                                                            sliceCount))) {
+                                while (remaining > 0 && !closed) {
+                                    byte[] prefetchedSlice = ahead.take(currentOffset);
+                                    if (prefetchedSlice == null || prefetchedSlice.length == 0) {
+                                        break;
+                                    }
+                                    int toWrite =
+                                            (int)
+                                                    Math.min(
+                                                            (long) prefetchedSlice.length,
+                                                            remaining);
+                                    out.write(prefetchedSlice, 0, toWrite);
+                                    out.flush();
+                                    remaining -= toWrite;
+                                    currentOffset += toWrite;
+                                }
+                            }
+                        }
+                    }
+                    int consecutiveChunkErrors = 0;
                     while (chainChunks && remaining > 0 && !closed) {
                         String nextRange =
                                 "bytes="
@@ -1253,56 +1305,102 @@ public final class LocalProxy implements Closeable {
                                         + (clientReqEnd >= currentOffset ? clientReqEnd : "");
                         headers.put("range", nextRange);
                         headers.put("Range", nextRange);
-                        params.put("Range", nextRange);
+                        params.remove("range");
+                        params.put("range", nextRange);
                         params.put("request-headers", new JSONObject(headers).toString());
-                        Object[] nextResp =
-                                isJs
-                                        ? scripts.resolve(params)
-                                        : sources.resolve(app, config, params);
+                        Object[] nextResp;
+                        try {
+                            nextResp =
+                                    isJs
+                                            ? scripts.resolve(params)
+                                            : sources.resolve(app, config, params);
+                        } catch (Throwable err) {
+                            if (closed
+                                    || Thread.currentThread().isInterrupted()
+                                    || err instanceof java.io.InterruptedIOException
+                                    || consecutiveChunkErrors >= LEGACY_CHUNK_MAX_RETRIES) {
+                                break;
+                            }
+                            if (!sleepLegacyChunkRetry(consecutiveChunkErrors++)) break;
+                            continue;
+                        }
                         if (nextResp == null
                                 || nextResp.length < 3
                                 || !(nextResp[0] instanceof Number)) {
-                            break;
+                            if (consecutiveChunkErrors >= LEGACY_CHUNK_MAX_RETRIES) break;
+                            if (!sleepLegacyChunkRetry(consecutiveChunkErrors++)) break;
+                            continue;
                         }
                         int nextCode = ((Number) nextResp[0]).intValue();
                         if (nextCode != 206 && nextCode != 200) {
+                            closeQuietly(nextResp[2]);
+                            if (isRetryableProxyChunkCode(nextCode)
+                                    && consecutiveChunkErrors < LEGACY_CHUNK_MAX_RETRIES) {
+                                if (!sleepLegacyChunkRetry(consecutiveChunkErrors++)) break;
+                                continue;
+                            }
                             break;
                         }
                         long skipBytes = 0L;
-                        if (nextResp.length > 3) {
-                            long[] nextCr =
-                                    parseContentRange(
-                                            extractHeaderIgnoreCase(nextResp[3], "Content-Range"));
-                            if (nextCr != null) {
-                                if (nextCr[0] > currentOffset || nextCr[1] < currentOffset) {
-                                    break;
-                                }
-                                skipBytes = currentOffset - nextCr[0];
+                        long[] nextCr =
+                                nextResp.length > 3
+                                        ? parseContentRange(
+                                                extractHeaderIgnoreCase(
+                                                        nextResp[3], "Content-Range"))
+                                        : null;
+                        if (nextCr != null) {
+                            if (nextCr[0] > currentOffset || nextCr[1] < currentOffset) {
+                                closeQuietly(nextResp[2]);
+                                break;
                             }
+                            skipBytes = currentOffset - nextCr[0];
+                        } else if (currentOffset > 0L) {
+                            // Never splice an unsliced 200 OK (starting at byte 0) into a
+                            // mid-file offset; abort or retry cleanly so the player reconnects.
+                            closeQuietly(nextResp[2]);
+                            if (consecutiveChunkErrors < LEGACY_CHUNK_MAX_RETRIES) {
+                                if (!sleepLegacyChunkRetry(consecutiveChunkErrors++)) break;
+                                continue;
+                            }
+                            break;
                         }
                         BodyPayload nextPayload = extractBody(nextResp[2]);
                         long chunkRead = 0L;
+                        boolean upstreamIoFailed = false;
                         try (InputStream nextStream = nextPayload.stream) {
                             while (skipBytes > 0L) {
-                                int skipped =
-                                        nextStream.read(
-                                                buffer,
-                                                0,
-                                                (int) Math.min((long) buffer.length, skipBytes));
+                                int skipped;
+                                try {
+                                    skipped =
+                                            nextStream.read(
+                                                    buffer,
+                                                    0,
+                                                    (int)
+                                                            Math.min(
+                                                                    (long) buffer.length,
+                                                                    skipBytes));
+                                } catch (IOException readErr) {
+                                    upstreamIoFailed = true;
+                                    break;
+                                }
                                 if (skipped < 0) break;
                                 skipBytes -= skipped;
                             }
-                            if (skipBytes > 0L) break;
-                            while (remaining > 0
-                                    && (n =
-                                                    nextStream.read(
-                                                            buffer,
-                                                            0,
-                                                            (int)
-                                                                    Math.min(
-                                                                            buffer.length,
-                                                                            remaining)))
-                                            != -1) {
+                            if (skipBytes > 0L) {
+                                upstreamIoFailed = true;
+                            }
+                            while (!upstreamIoFailed && remaining > 0) {
+                                try {
+                                    n =
+                                            nextStream.read(
+                                                    buffer,
+                                                    0,
+                                                    (int) Math.min(buffer.length, remaining));
+                                } catch (IOException readErr) {
+                                    upstreamIoFailed = true;
+                                    break;
+                                }
+                                if (n == -1) break;
                                 if (n == 0) continue;
                                 out.write(buffer, 0, n);
                                 remaining -= n;
@@ -1310,15 +1408,168 @@ public final class LocalProxy implements Closeable {
                                 chunkRead += n;
                             }
                         }
-                        if (chunkRead <= 0L) break;
+                        if (chunkRead > 0L) {
+                            consecutiveChunkErrors = 0;
+                            out.flush();
+                            continue;
+                        }
+                        if ((upstreamIoFailed || chunkRead <= 0L)
+                                && !closed
+                                && consecutiveChunkErrors < LEGACY_CHUNK_MAX_RETRIES) {
+                            if (!sleepLegacyChunkRetry(consecutiveChunkErrors++)) break;
+                            continue;
+                        }
+                        break;
                     }
                     if (remaining > 0L) {
                         keepAlive = false;
+                        if (!closed) {
+                            AppLog.w(
+                                    "LocalProxy",
+                                    "chainChunks truncated do="
+                                            + safeLogDoKey(doKey)
+                                            + " rem="
+                                            + remaining,
+                                    null);
+                        }
                     }
                 }
             }
             out.flush();
             return keepAlive;
+        }
+    }
+
+    static final int LEGACY_CHUNK_MAX_RETRIES = 3;
+    private static final long[] LEGACY_CHUNK_RETRY_BACKOFF_MS = {250L, 600L, 1200L};
+
+    static boolean isRetryableProxyChunkCode(int code) {
+        return code == 408 || code == 429 || (code >= 500 && code < 600);
+    }
+
+    static boolean shouldPrefetchLegacyChainChunks(String doKey, long[] cr) {
+        if (doKey == null || cr == null || cr.length < 3 || cr[2] <= 0L || cr[1] >= cr[2] - 1L) {
+            return false;
+        }
+        if (!QuarkRangeReadAhead.isPrefetchableProxyDoKey(doKey)) {
+            return false;
+        }
+        long sliceSize = (cr[1] - cr[0]) + 1L;
+        return QuarkRangeReadAhead.suitableSlice(cr[2], sliceSize);
+    }
+
+    private static boolean sleepLegacyChunkRetry(int attempt) {
+        int idx = Math.max(0, Math.min(LEGACY_CHUNK_RETRY_BACKOFF_MS.length - 1, attempt));
+        try {
+            Thread.sleep(LEGACY_CHUNK_RETRY_BACKOFF_MS[idx]);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static String safeLogDoKey(String doKey) {
+        if (doKey == null || doKey.trim().isEmpty()) return "none";
+        String clean = doKey.trim();
+        if (clean.length() > 32) clean = clean.substring(0, 32);
+        return clean.replaceAll("[^A-Za-z0-9_.-]", "_");
+    }
+
+    private byte[] readLegacyPrefetchSlice(
+            Map<String, String> templateParams,
+            Map<String, String> templateHeaders,
+            String expectedEtag,
+            long expectedTotal,
+            long start,
+            int count)
+            throws IOException {
+        if (closed || Thread.currentThread().isInterrupted() || count <= 0) return null;
+        long end = start + count - 1L;
+        String rangeVal = "bytes=" + start + "-" + end;
+        for (int attempt = 0; attempt <= 1; attempt++) {
+            if (closed || Thread.currentThread().isInterrupted()) return null;
+            RequestScope.checkCurrent();
+            Map<String, String> sliceHeaders = new LinkedHashMap<>(templateHeaders);
+            sliceHeaders.put("range", rangeVal);
+            sliceHeaders.put("Range", rangeVal);
+            Map<String, String> sliceParams = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            sliceParams.putAll(templateParams);
+            sliceParams.remove("range");
+            sliceParams.put("range", rangeVal);
+            sliceParams.put("request-headers", new JSONObject(sliceHeaders).toString());
+            Object[] resp;
+            try {
+                resp = sources.resolve(app, config, sliceParams);
+            } catch (Throwable err) {
+                if (closed
+                        || Thread.currentThread().isInterrupted()
+                        || err instanceof java.io.InterruptedIOException) {
+                    return null;
+                }
+                if (attempt == 0 && sleepLegacyChunkRetry(0)) continue;
+                return null;
+            }
+            if (resp == null || resp.length < 3 || !(resp[0] instanceof Number)) {
+                if (resp != null && resp.length >= 3) closeQuietly(resp[2]);
+                if (attempt == 0 && sleepLegacyChunkRetry(0)) continue;
+                return null;
+            }
+            int code = ((Number) resp[0]).intValue();
+            if (code != 206 || resp.length <= 3) {
+                closeQuietly(resp[2]);
+                if (attempt == 0 && isRetryableProxyChunkCode(code) && sleepLegacyChunkRetry(0)) {
+                    continue;
+                }
+                return null;
+            }
+            long[] cr = parseContentRange(extractHeaderIgnoreCase(resp[3], "Content-Range"));
+            if (cr == null || cr[0] != start || cr[1] != end || cr[2] != expectedTotal) {
+                closeQuietly(resp[2]);
+                return null;
+            }
+            if (expectedEtag != null
+                    && !expectedEtag.isEmpty()
+                    && !expectedEtag.equals(extractHeaderIgnoreCase(resp[3], "ETag"))) {
+                closeQuietly(resp[2]);
+                return null;
+            }
+            BodyPayload payload = extractBody(resp[2]);
+            byte[] out = new byte[count];
+            int done = 0;
+            boolean readFailed = false;
+            try (InputStream in = payload.stream) {
+                while (done < count && !closed && !Thread.currentThread().isInterrupted()) {
+                    int r = in.read(out, done, count - done);
+                    if (r <= 0) {
+                        readFailed = true;
+                        break;
+                    }
+                    done += r;
+                }
+            } catch (java.io.InterruptedIOException interrupted) {
+                return null;
+            } catch (IOException readErr) {
+                readFailed = true;
+            }
+            if (!readFailed && done == count) return out;
+            if (attempt == 0
+                    && !closed
+                    && !Thread.currentThread().isInterrupted()
+                    && sleepLegacyChunkRetry(0)) {
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    private static void closeQuietly(Object body) {
+        if (body instanceof java.io.Closeable) {
+            try {
+                ((java.io.Closeable) body).close();
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -1347,6 +1598,8 @@ public final class LocalProxy implements Closeable {
         return sb.toString();
     }
 
+    static final int MAX_DANMAKU_PAYLOAD_BYTES = 32 * 1024 * 1024;
+
     static String decodeDanmakuResponseStream(InputStream rawStream, String encoding)
             throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -1354,7 +1607,7 @@ public final class LocalProxy implements Closeable {
         int total = 0, read;
         while ((read = rawStream.read(chunk)) != -1) {
             total += read;
-            if (total > 8 * 1024 * 1024) throw new IOException("弹幕文件过大");
+            if (total > MAX_DANMAKU_PAYLOAD_BYTES) throw new IOException("弹幕文件过大");
             buffer.write(chunk, 0, read);
         }
         byte[] bytes = buffer.toByteArray();
@@ -1364,7 +1617,7 @@ public final class LocalProxy implements Closeable {
                 || (bytes.length >= 2 && (bytes[0] & 0xff) == 0x1f && (bytes[1] & 0xff) == 0x8b)) {
             try (InputStream gz =
                     new java.util.zip.GZIPInputStream(new ByteArrayInputStream(bytes))) {
-                return Cms.read(gz, 8 * 1024 * 1024);
+                return Cms.read(gz, MAX_DANMAKU_PAYLOAD_BYTES);
             } catch (Exception ignored) {
             }
         }
@@ -1382,7 +1635,7 @@ public final class LocalProxy implements Closeable {
                         new java.util.zip.InflaterInputStream(
                                 new ByteArrayInputStream(bytes),
                                 new java.util.zip.Inflater(nowrap))) {
-                    String inflated = Cms.read(inf, 8 * 1024 * 1024);
+                    String inflated = Cms.read(inf, MAX_DANMAKU_PAYLOAD_BYTES);
                     String trimmed = inflated.trim();
                     if (trimmed.startsWith("<")
                             || trimmed.startsWith("{")

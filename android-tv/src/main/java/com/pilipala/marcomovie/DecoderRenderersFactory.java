@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.FormatHolder;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RendererCapabilities;
+import androidx.media3.exoplayer.audio.AudioCapabilities;
 import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
@@ -33,8 +34,10 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -90,6 +93,38 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         return sdkInt >= 31;
     }
 
+    /**
+     * Skips relaxed {@code setCodecs(null)} hardware OMX probes on Android 6.0 (API 23), where
+     * legacy Amlogic/Rockchip vendor OMX HALs can natively abort when fed unsupported Main10/high-
+     * tier profiles omitted from {@code media_codecs.xml}.
+     */
+    static boolean shouldProbeRelaxedVideoCodecs(int sdkInt, int decoderMode) {
+        return decoderMode != 2 && sdkInt >= 24;
+    }
+
+    /**
+     * Defers eager {@code libffmpegJNI.so} {@code dlopen} for stereo AOSP-native audio (AAC/MP3/
+     * Opus/Vorbis/FLAC) on pre-API-26 or <=192MB devices under {@code EXTENSION_RENDERER_MODE_ON},
+     * while preserving automatic FFmpeg decoding for Dolby/DTS/TrueHD/multichannel tracks.
+     */
+    static boolean shouldDeferFfmpegForCommonAudio(
+            int sdkInt, int memoryClassMb, boolean lowRam, int extensionRendererMode) {
+        if (extensionRendererMode != EXTENSION_RENDERER_MODE_ON) return false;
+        return sdkInt <= 25 || lowRam || (memoryClassMb > 0 && memoryClassMb <= 192);
+    }
+
+    static boolean hasReliablePlatformAudioCodec(String mime, List<MediaCodecInfo> raw) {
+        if (mime == null || !mime.startsWith("audio/") || raw == null || raw.isEmpty()) {
+            return false;
+        }
+        for (MediaCodecInfo codec : raw) {
+            if (codec != null && !isSilentOrUnreliableVendorAudioCodec(codec.name, mime)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean isSoftwareCodec(MediaCodecInfo info) {
         if (info == null) return false;
         if (info.softwareOnly) return true;
@@ -122,7 +157,32 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
     static boolean isSilentOrUnreliableVendorAudioCodec(String codecName, String mime) {
         if (codecName == null || codecName.isEmpty()) return false;
         String lower = codecName.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("omx.amlogic.audio.") || lower.startsWith("c2.amlogic.audio.")) {
+        if (lower.startsWith("omx.amlogic.audio.")
+                || lower.startsWith("c2.amlogic.audio.")
+                || lower.startsWith("omx.rk.audio.")
+                || lower.startsWith("c2.rk.audio.")
+                || lower.startsWith("omx.realtek.audio.")
+                || lower.startsWith("c2.realtek.audio.")
+                || lower.startsWith("omx.hisi.audio.")
+                || lower.startsWith("c2.hisi.audio.")
+                || lower.startsWith("omx.allwinner.audio.")
+                || lower.startsWith("c2.allwinner.audio.")
+                || lower.startsWith("omx.mtk.audio.")
+                || lower.startsWith("c2.mtk.audio.")
+                || lower.startsWith("omx.ms.audio.")
+                || lower.startsWith("omx.mstar.audio.")
+                || lower.startsWith("c2.mstar.audio.")
+                || lower.startsWith("omx.sprd.audio.")
+                || lower.startsWith("c2.unisoc.audio.")
+                || lower.startsWith("omx.novatek.audio.")
+                || lower.startsWith("c2.novatek.audio.")
+                || lower.startsWith("omx.qcom.audio.")
+                || lower.startsWith("omx.sec.audio.")
+                || lower.startsWith("omx.exynos.audio.")
+                || lower.startsWith("omx.broadcom.audio.")
+                || lower.startsWith("omx.brcm.audio.")
+                || lower.startsWith("omx.marvell.audio.")
+                || lower.startsWith("omx.intel.audio.")) {
             return true;
         }
         if (isCinemaAudioMime(mime)
@@ -131,6 +191,82 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Routes clear MKV/VOD cinema surround tracks (AC-3, E-AC-3, Atmos, DTS, DTS-HD, DTS:X,
+     * TrueHD) away from {@code MediaCodecAudioRenderer}'s unsolicited HDMI bitstream passthrough
+     * onto bundled {@code FfmpegAudioRenderer} PCM decoding whenever HDMI passthrough was not
+     * explicitly enabled (or in-app EQ/loudness DSP is active), matching IJK compat reliability
+     * while preserving 100% hardware video decoding and DRM-protected tracks.
+     */
+    static boolean shouldRouteClearCinemaAudioToFfmpeg(
+            Format format,
+            boolean ffmpegExtensionEnabled,
+            boolean passthroughRequested,
+            boolean inAppAudioEffectActive,
+            boolean ffmpegAvailable,
+            boolean ffmpegSupportsMime,
+            boolean sinkSupportsPcm) {
+        if (!ffmpegExtensionEnabled
+                || format == null
+                || format.cryptoType != C.CRYPTO_TYPE_NONE
+                || format.drmInitData != null) {
+            return false;
+        }
+        if (!isCinemaAudioMime(format.sampleMimeType)) {
+            return false;
+        }
+        if (passthroughRequested && !inAppAudioEffectActive) {
+            return false;
+        }
+        return ffmpegAvailable && ffmpegSupportsMime && sinkSupportsPcm;
+    }
+
+    /**
+     * Routes clear non-passthrough audio on Android 8–9 TVs (API 26–28) with {@code >192 MB}
+     * memory class to in-process {@code FfmpegAudioRenderer} even in standard Media3 mode, matching
+     * IJK compat stability and avoiding Android 9 platform OMX {@code MediaCodecAudioRenderer.flush}
+     * native crashes during fast-forward/rewind. Low-RAM and {@code <=192 MB} TVs continue to defer
+     * eager FFmpeg loading for stereo AOSP audio to protect startup memory headroom.
+     */
+    static boolean shouldPreferFfmpegAudioForLegacySeekSafety(
+            int sdkInt,
+            int memoryClassMb,
+            boolean lowRam,
+            int extensionRendererMode,
+            Format format,
+            boolean passthroughRequested,
+            boolean inAppAudioEffectActive) {
+        if (sdkInt < 26 || sdkInt > 28) return false;
+        if (extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return false;
+        if (shouldDeferFfmpegForCommonAudio(sdkInt, memoryClassMb, lowRam, extensionRendererMode)) {
+            return false;
+        }
+        if (format == null
+                || format.cryptoType != C.CRYPTO_TYPE_NONE
+                || format.drmInitData != null) {
+            return false;
+        }
+        if (passthroughRequested && !inAppAudioEffectActive) {
+            return false;
+        }
+        return format.sampleMimeType != null && format.sampleMimeType.startsWith("audio/");
+    }
+
+    /**
+     * Returns whether missing {@code MediaFormat} color keys may safely be defaulted to SDR
+     * BT.709/BT.601 on HEVC video. Must return {@code false} when container {@code ColorInfo} is
+     * absent/unspecified or 10-bit, because MKV/TS/HLS HDR10/HLG streams commonly carry color
+     * signaling solely in HEVC SPS VUI — injecting SDR BT.709 overrides VUI and washes out HDR.
+     */
+    static boolean shouldInjectDefaultHevcSdrColorMetadata(boolean dv5GlRawHevc, Format resolved) {
+        if (dv5GlRawHevc || resolved == null) return false;
+        if (!MimeTypes.VIDEO_H265.equals(resolved.sampleMimeType)) return false;
+        ColorInfo ci = resolved.colorInfo;
+        if (ci == null || ColorInfo.isTransferHdr(ci)) return false;
+        if (ci.lumaBitdepth >= 10) return false;
+        return ci.colorTransfer == C.COLOR_TRANSFER_SDR;
     }
 
     /**
@@ -227,25 +363,127 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         return filtered;
     }
 
+    private static final int[] MEDIA3_SURROUND_ENCODINGS = {
+        C.ENCODING_AC3,
+        C.ENCODING_E_AC3,
+        C.ENCODING_E_AC3_JOC,
+        C.ENCODING_DTS,
+        C.ENCODING_DTS_HD,
+        C.ENCODING_DTS_UHD_P2,
+        C.ENCODING_DOLBY_TRUEHD
+    };
+
+    private static int normalizeMedia3SurroundEncoding(int rawEncoding) {
+        if (rawEncoding == TvHardwareCapability.ENCODING_DTS_HD_MA_VAL) {
+            return C.ENCODING_DTS_HD;
+        }
+        for (int supported : MEDIA3_SURROUND_ENCODINGS) {
+            if (rawEncoding == supported) return supported;
+        }
+        return 0;
+    }
+
+    /**
+     * Pure-JVM helper returning a merged {@link AudioCapabilities} encoding array (always including
+     * {@link C#ENCODING_PCM_16BIT}) ONLY when {@code verifiedOsEncodings} contains at least one
+     * surround bitstream encoding that Media3's own {@link AudioCapabilities} missed (for example
+     * on Hisense VIDAA / Android 6–9 / non-TV UiMode ROMs where {@code ACTION_HDMI_AUDIO_PLUG} is
+     * absent and bitstream encodings are exposed on {@code TYPE_BUILTIN_SPEAKER} or {@code
+     * TYPE_LINE_DIGITAL}). Returns {@code null} when Media3 already covers all verified encodings so
+     * {@link DefaultAudioSink} preserves its native dynamic {@code AudioCapabilitiesReceiver}.
+     */
+    static int[] selectMergedPassthroughEncodings(
+            int[] verifiedOsEncodings, int[] media3SupportedEncodings) {
+        if (verifiedOsEncodings == null || verifiedOsEncodings.length == 0) return null;
+        Set<Integer> media3Set = new LinkedHashSet<>();
+        if (media3SupportedEncodings != null) {
+            for (int enc : media3SupportedEncodings) {
+                int norm = normalizeMedia3SurroundEncoding(enc);
+                if (norm != 0) media3Set.add(norm);
+            }
+        }
+        Set<Integer> merged = new LinkedHashSet<>();
+        merged.add(C.ENCODING_PCM_16BIT);
+        merged.addAll(media3Set);
+        boolean missingAny = false;
+        for (int raw : verifiedOsEncodings) {
+            int norm = normalizeMedia3SurroundEncoding(raw);
+            if (norm != 0 && !media3Set.contains(norm)) {
+                missingAny = true;
+                merged.add(norm);
+            }
+        }
+        if (!missingAny) return null;
+        int[] out = new int[merged.size()];
+        int idx = 0;
+        for (Integer v : merged) out[idx++] = v;
+        return out;
+    }
+
+    private DefaultAudioSink.Builder buildPassthroughAwareAudioSinkBuilder(
+            Context context, boolean allowPassthrough) {
+        if (!allowPassthrough || context == null || Build.VERSION.SDK_INT < 23) {
+            return new DefaultAudioSink.Builder(context);
+        }
+        try {
+            TvHardwareCapability.PassthroughProbe probe =
+                    TvHardwareCapability.probePassthrough(appContext, true);
+            if (probe.verifiedAudioApiEncodings.length == 0) {
+                return new DefaultAudioSink.Builder(context);
+            }
+            AudioCapabilities nativeCaps = AudioCapabilities.getCapabilities(context);
+            List<Integer> nativeSurround = new ArrayList<>(MEDIA3_SURROUND_ENCODINGS.length);
+            for (int enc : MEDIA3_SURROUND_ENCODINGS) {
+                if (nativeCaps.supportsEncoding(enc)) {
+                    nativeSurround.add(enc);
+                }
+            }
+            int[] nativeArr = new int[nativeSurround.size()];
+            for (int i = 0; i < nativeSurround.size(); i++) nativeArr[i] = nativeSurround.get(i);
+            int[] merged =
+                    selectMergedPassthroughEncodings(probe.verifiedAudioApiEncodings, nativeArr);
+            if (merged == null) {
+                return new DefaultAudioSink.Builder(context);
+            }
+            int maxChannels = Math.max(nativeCaps.getMaxChannelCount(), 8);
+            return new DefaultAudioSink.Builder()
+                    .setAudioCapabilities(new AudioCapabilities(merged, maxChannels));
+        } catch (Throwable ignored) {
+            return new DefaultAudioSink.Builder(context);
+        }
+    }
+
     @Override
     protected AudioSink buildAudioSink(
             Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+        boolean passthroughPref = false;
+        try {
+            android.content.SharedPreferences sp = context.getSharedPreferences(Prefs.FILE, 0);
+            passthroughPref =
+                    TvHardwareCapability.isEffectiveEnabled(
+                            appContext, sp, Prefs.TV_MPV_PASSTHROUGH, false);
+        } catch (Throwable ignored) {
+        }
+        boolean effectActive =
+                audioEffectProcessor != null
+                        && (audioEffectProcessor.getAudioEffect()
+                                        != TvAudioEffectProcessor.PRESET_ORIGINAL
+                                || audioEffectProcessor.getLoudnessBoostDb() > 0);
+        TvMultichannelDownmixProcessor downmix =
+                new TvMultichannelDownmixProcessor(!passthroughPref || effectActive);
+        List<AudioProcessor> chain = new ArrayList<>(3);
+        chain.add(downmix);
+        if (audioEffectProcessor != null) {
+            chain.add(audioEffectProcessor);
+        }
         AudioProcessor diag = diagnosticAudioProcessor;
-        if (audioEffectProcessor == null && diag == null) {
-            return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams);
+        if (diag != null) {
+            chain.add(diag);
         }
-        AudioProcessor[] processors;
-        if (audioEffectProcessor != null && diag != null) {
-            processors = new AudioProcessor[] {audioEffectProcessor, diag};
-        } else if (audioEffectProcessor != null) {
-            processors = new AudioProcessor[] {audioEffectProcessor};
-        } else {
-            processors = new AudioProcessor[] {diag};
-        }
-        return new DefaultAudioSink.Builder(context)
-                .setEnableFloatOutput(enableFloatOutput)
+        return buildPassthroughAwareAudioSinkBuilder(context, passthroughPref && !effectActive)
+                .setEnableFloatOutput(false)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(processors)
+                .setAudioProcessors(chain.toArray(new AudioProcessor[0]))
                 .build();
     }
 
@@ -269,6 +507,27 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 eventListener,
                 out);
         final boolean ffmpegExtensionEnabled = extensionRendererMode != EXTENSION_RENDERER_MODE_OFF;
+        boolean passthroughPref = false;
+        try {
+            android.content.SharedPreferences sp = context.getSharedPreferences(Prefs.FILE, 0);
+            passthroughPref =
+                    TvHardwareCapability.isEffectiveEnabled(
+                            appContext, sp, Prefs.TV_MPV_PASSTHROUGH, false);
+        } catch (Throwable ignored) {
+        }
+        final boolean passthroughRequested = passthroughPref;
+        final int memClassMb = MoviePlayer.effectiveMemoryClassMb(context);
+        boolean lowRamInit = false;
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager)
+                            context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                lowRamInit = Build.VERSION.SDK_INT >= 19 && am.isLowRamDevice();
+            }
+        } catch (Throwable ignored) {
+        }
+        final boolean lowRamDevice = lowRamInit;
         MediaCodecAudioRenderer drmAwareAudioRenderer =
                 new MediaCodecAudioRenderer(
                         context,
@@ -278,6 +537,16 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                         eventHandler,
                         eventListener,
                         audioSink) {
+                    private boolean audioSinkSupportsPcmFor(Format format) {
+                        if (format == null) return false;
+                        int ch = format.channelCount > 0 ? format.channelCount : 2;
+                        int sr = format.sampleRate > 0 ? format.sampleRate : 48000;
+                        return audioSink.supportsFormat(
+                                        Util.getPcmFormat(C.ENCODING_PCM_16BIT, ch, sr))
+                                || audioSink.supportsFormat(
+                                        Util.getPcmFormat(C.ENCODING_PCM_FLOAT, ch, sr));
+                    }
+
                     private MediaCodecSelector wrapForFormat(
                             final MediaCodecSelector delegate, final Format format) {
                         return (mime, secure, tunneling) -> {
@@ -298,17 +567,14 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                 }
                             }
                             if (!hasVendorFallback) return raw;
-                            boolean sinkSupportsPcm =
-                                    (audioSink.supportsFormat(
-                                                    Util.getPcmFormat(
-                                                            C.ENCODING_PCM_16BIT,
-                                                            format.channelCount,
-                                                            format.sampleRate))
-                                            || audioSink.supportsFormat(
-                                                    Util.getPcmFormat(
-                                                            C.ENCODING_PCM_FLOAT,
-                                                            format.channelCount,
-                                                            format.sampleRate)));
+                            if (hasReliablePlatformAudioCodec(mime, raw)) {
+                                // A clean AOSP audio codec (e.g. OMX.google.aac.decoder) already
+                                // exists alongside the unreliable vendor entry: strip the vendor
+                                // codec directly without triggering dlopen("libffmpegJNI.so").
+                                return filterAudioDecodersForFfmpegFallback(
+                                        mime, raw, tunneling, true);
+                            }
+                            boolean sinkSupportsPcm = audioSinkSupportsPcmFor(format);
                             boolean ffmpegAvail = sinkSupportsPcm && FfmpegLibrary.isAvailable();
                             String checkMime =
                                     (format.sampleMimeType != null
@@ -335,6 +601,66 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                     @Override
                     protected int supportsFormat(MediaCodecSelector selector, Format format)
                             throws MediaCodecUtil.DecoderQueryException {
+                        if (ffmpegExtensionEnabled
+                                && format != null
+                                && format.cryptoType == C.CRYPTO_TYPE_NONE
+                                && format.drmInitData == null
+                                && (isCinemaAudioMime(format.sampleMimeType)
+                                        || format.channelCount > 2)) {
+                            boolean effectActive =
+                                    audioEffectProcessor != null
+                                            && (audioEffectProcessor.getAudioEffect()
+                                                            != TvAudioEffectProcessor
+                                                                    .PRESET_ORIGINAL
+                                                    || audioEffectProcessor.getLoudnessBoostDb()
+                                                            > 0);
+                            if (!passthroughRequested || effectActive) {
+                                boolean sinkSupportsPcm = audioSinkSupportsPcmFor(format);
+                                boolean ffmpegAvail =
+                                        sinkSupportsPcm && FfmpegLibrary.isAvailable();
+                                boolean ffmpegSupports =
+                                        ffmpegAvail
+                                                && FfmpegLibrary.supportsFormat(
+                                                        format.sampleMimeType);
+                                if (isCinemaAudioMime(format.sampleMimeType)) {
+                                    if (shouldRouteClearCinemaAudioToFfmpeg(
+                                            format,
+                                            ffmpegExtensionEnabled,
+                                            passthroughRequested,
+                                            effectActive,
+                                            ffmpegAvail,
+                                            ffmpegSupports,
+                                            sinkSupportsPcm)) {
+                                        return RendererCapabilities.create(
+                                                C.FORMAT_UNSUPPORTED_SUBTYPE);
+                                    }
+                                } else if (ffmpegAvail && ffmpegSupports && sinkSupportsPcm) {
+                                    // Route clear multichannel (>2ch) AAC/FLAC/Opus/Vorbis to
+                                    // FFmpeg + TvMultichannelDownmixProcessor so vendor stereo-only
+                                    // OMX decoders never drop Center dialogue channels.
+                                    return RendererCapabilities.create(
+                                            C.FORMAT_UNSUPPORTED_SUBTYPE);
+                                }
+                            }
+                        } else if (shouldPreferFfmpegAudioForLegacySeekSafety(
+                                Build.VERSION.SDK_INT,
+                                memClassMb,
+                                lowRamDevice,
+                                extensionRendererMode,
+                                format,
+                                passthroughRequested,
+                                audioEffectProcessor != null
+                                        && (audioEffectProcessor.getAudioEffect()
+                                                        != TvAudioEffectProcessor.PRESET_ORIGINAL
+                                                || audioEffectProcessor.getLoudnessBoostDb()
+                                                        > 0))) {
+                            boolean sinkSupportsPcm = audioSinkSupportsPcmFor(format);
+                            if (sinkSupportsPcm
+                                    && FfmpegLibrary.isAvailable()
+                                    && FfmpegLibrary.supportsFormat(format.sampleMimeType)) {
+                                return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
+                            }
+                        }
                         return super.supportsFormat(wrapForFormat(selector, format), format);
                     }
 
@@ -352,6 +678,16 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
             if (out.get(i) instanceof MediaCodecAudioRenderer) {
                 out.set(i, drmAwareAudioRenderer);
                 break;
+            }
+        }
+        if (shouldDeferFfmpegForCommonAudio(
+                Build.VERSION.SDK_INT, memClassMb, lowRamDevice, extensionRendererMode)) {
+            for (int i = 0; i < out.size(); i++) {
+                Renderer r = out.get(i);
+                if (r instanceof androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer) {
+                    ((androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer) r)
+                            .setDeferStandardAospAudio(true);
+                }
             }
         }
     }
@@ -416,6 +752,10 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         boolean supported = false;
         try {
             Context appCtx = context != null ? context.getApplicationContext() : null;
+            if (appCtx != null && !hasDisplayDolbyVisionSupport(appCtx)) {
+                nativeDvProfile5Supported = Boolean.FALSE;
+                return false;
+            }
             Format probe =
                     new Format.Builder()
                             .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
@@ -433,8 +773,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 }
                 android.media.MediaCodecInfo.CodecProfileLevel[] levels = info.getProfileLevels();
                 if (levels == null || levels.length == 0) {
-                    supported = true;
-                    break;
+                    continue;
                 }
                 for (android.media.MediaCodecInfo.CodecProfileLevel pl : levels) {
                     if (pl != null && pl.profile == 0x20) {
@@ -448,6 +787,19 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
         }
         nativeDvProfile5Supported = Boolean.valueOf(supported);
         return supported;
+    }
+
+    static boolean hasNativeDolbyVisionDecoder() {
+        try {
+            for (MediaCodecInfo info :
+                    MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false)) {
+                if (info != null && info.hardwareAccelerated && !isSoftwareCodec(info)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private boolean hasNativeDolbyVisionDecoder(Format format) {
@@ -465,7 +817,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                 // Check CodecProfileLevel for DolbyVisionProfileDvheStn (0x20 = Profile 5)
                 android.media.MediaCodecInfo.CodecProfileLevel[] levels = info.getProfileLevels();
                 if (levels == null || levels.length == 0) {
-                    return true;
+                    continue;
                 }
                 for (android.media.MediaCodecInfo.CodecProfileLevel pl : levels) {
                     if (pl != null && pl.profile == 0x20) {
@@ -765,13 +1117,14 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                             throws MediaCodecUtil.DecoderQueryException {
                         if (format != null && isDolbyVisionProfile5(format)) {
                             Format dvFormat = ensureDolbyVisionMime(format);
-                            if (dv5GlToneMap
-                                    && mode != 2
-                                    && !hasNativeDolbyVisionDecoder(dvFormat)) {
+                            boolean canNativeDv5 =
+                                    displaySupportsDolbyVision
+                                            && hasNativeDolbyVisionDecoder(dvFormat);
+                            if (dv5GlToneMap && mode != 2 && !canNativeDv5) {
                                 return super.supportsFormat(
                                         mediaCodecSelector, toDv5GlHevcFormat(format));
                             }
-                            if (mode == 2 || !hasNativeDolbyVisionDecoder(dvFormat)) {
+                            if (mode == 2 || !canNativeDv5) {
                                 return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
                             }
                             return super.supportsFormat(mediaCodecSelector, dvFormat);
@@ -804,9 +1157,10 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                             throws MediaCodecUtil.DecoderQueryException {
                         if (format != null && isDolbyVisionProfile5(format)) {
                             Format dvFormat = ensureDolbyVisionMime(format);
-                            if (dv5GlToneMap
-                                    && mode != 2
-                                    && !hasNativeDolbyVisionDecoder(dvFormat)) {
+                            boolean canNativeDv5 =
+                                    displaySupportsDolbyVision
+                                            && hasNativeDolbyVisionDecoder(dvFormat);
+                            if (dv5GlToneMap && mode != 2 && !canNativeDv5) {
                                 List<MediaCodecInfo> hevcDecoders =
                                         new ArrayList<>(
                                                 super.getDecoderInfos(
@@ -815,7 +1169,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                                         requiresSecureDecoder));
                                 return prioritizeHardwareDecoders(hevcDecoders);
                             }
-                            if (mode == 2 || !hasNativeDolbyVisionDecoder(dvFormat)) {
+                            if (mode == 2 || !canNativeDv5) {
                                 return Collections.emptyList();
                             }
                             List<MediaCodecInfo> dvOnly = new ArrayList<>();
@@ -868,7 +1222,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                                 mediaCodecSelector,
                                                 resolvedFormat,
                                                 requiresSecureDecoder));
-                        if (mode != 2
+                        if (shouldProbeRelaxedVideoCodecs(Build.VERSION.SDK_INT, mode)
                                 && resolvedFormat != null
                                 && resolvedFormat.codecs != null
                                 && (MimeTypes.VIDEO_H265.equals(resolvedFormat.sampleMimeType)
@@ -955,9 +1309,7 @@ final class DecoderRenderersFactory extends DefaultRenderersFactory {
                                     !dv5GlRawHevc
                                             && resolved != null
                                             && ColorInfo.isTransferHdr(resolved.colorInfo);
-                            if (!isHdr
-                                    && resolved != null
-                                    && MimeTypes.VIDEO_H265.equals(resolved.sampleMimeType)) {
+                            if (shouldInjectDefaultHevcSdrColorMetadata(dv5GlRawHevc, resolved)) {
                                 if (!mf.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
                                     boolean hd = resolved.width >= 1280 || resolved.height >= 720;
                                     mf.setInteger(

@@ -58,18 +58,17 @@ final class WallpaperUploadDialog {
                                                         || a.isFinishing()) {
                                                     throw new java.io.IOException("Session closed");
                                                 }
-                                                a.prefs
-                                                        .edit()
-                                                        .putInt(
-                                                                Prefs.TV_BG_MODE,
-                                                                Prefs.BG_MODE_WALLPAPER)
-                                                        .putBoolean(Prefs.WALLPAPER_ENABLED, true)
-                                                        .apply();
+                                                android.content.SharedPreferences.Editor ed =
+                                                        a.prefs.edit();
+                                                HomeAmbient.applyWallpaperModePrefs(
+                                                        ed, Prefs.BG_MODE_WALLPAPER);
+                                                ed.apply();
+                                                ImageLoader.clearWallpaperCache();
                                                 finished = true;
                                                 if (dialog != null) dialog.dismiss();
                                                 if (onUploaded != null) onUploaded.run();
                                                 else a.refresh();
-                                                a.toast("壁纸已上传并替换成功");
+                                                a.toast("壁纸已生效，并已自动关闭详情页剧集海报");
                                             } catch (Exception e) {
                                                 failure.set(e);
                                             } finally {

@@ -51,7 +51,11 @@ final class PlayerBubble {
         }
 
         static Row itemWithKey(
-                int actionIndex, String key, String label, boolean checked, boolean dismissOnClick) {
+                int actionIndex,
+                String key,
+                String label,
+                boolean checked,
+                boolean dismissOnClick) {
             return new Row(key, label, false, checked, actionIndex, dismissOnClick);
         }
     }
@@ -128,7 +132,8 @@ final class PlayerBubble {
             boolean forceShowHeading,
             Runnable onCancelBack) {
         boolean modernTv = a.isTvDevice();
-        boolean reducedTrans = a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
+        boolean reducedTrans =
+                a.prefs != null && a.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
         String anchorTag =
                 anchor != null && anchor.getTag() instanceof String ? (String) anchor.getTag() : "";
         if (modernTv && title != null && title.startsWith("字幕")) {
@@ -153,7 +158,13 @@ final class PlayerBubble {
             }
         }
 
-        Dialog dialog = new TvRemoteDialog(a);
+        Dialog dialog =
+                new TvRemoteDialog(a) {
+                    @Override
+                    protected boolean shouldFrostWindow() {
+                        return false;
+                    }
+                };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout shell = a.vertical();
         shell.setTag("player-bubble");
@@ -162,22 +173,22 @@ final class PlayerBubble {
         float u = modernTv ? PlayerChrome.modernUnit(a) : 1f;
         LinearLayout panel = a.vertical();
         if (modernTv) {
-            int pPad = PlayerChrome.vp(a, 8);
+            int pPad = PlayerChrome.vp(a, 10);
             panel.setPadding(pPad, pPad, pPad, pPad);
         } else {
             panel.setPadding(a.dp(16), a.dp(16), a.dp(16), a.dp(12));
         }
-        android.graphics.drawable.GradientDrawable glass =
-                new android.graphics.drawable.GradientDrawable();
-        glass.setColor(modernTv ? (reducedTrans ? 0xff161922 : 0xf6151922) : 0xfa29292e);
-        glass.setCornerRadius(modernTv ? u * 18f : a.dp(26));
-        glass.setStroke(
-                modernTv ? Math.max(1, Math.round(u * .75f)) : a.dp(1),
-                modernTv ? 0xff3b4456 : 0x38ffffff);
-        panel.setBackground(
-                modernTv
-                        ? TvGlassTier.createLiquidPanel(a, u * 18f, TvGlassTier.currentTier(a))
-                        : glass);
+        if (modernTv) {
+            panel.setBackground(
+                    TvGlassTier.createLiquidPanel(a, u * 22f, TvGlassTier.currentTier(a)));
+        } else {
+            android.graphics.drawable.GradientDrawable glass =
+                    new android.graphics.drawable.GradientDrawable();
+            glass.setColor(0xfa29292e);
+            glass.setCornerRadius(a.dp(26));
+            glass.setStroke(a.dp(1), 0x38ffffff);
+            panel.setBackground(glass);
+        }
         // Avoid expensive GPU ambient/spot shadow pass on Android 9 TV Dialog panels.
         if (!modernTv) {
             UiCompat.setElevation(panel, a.dp(8));
@@ -232,8 +243,11 @@ final class PlayerBubble {
         }
         android.graphics.drawable.GradientDrawable bannerBg =
                 new android.graphics.drawable.GradientDrawable();
-        bannerBg.setColor(0x1effffff);
-        bannerBg.setCornerRadius(modernTv ? u * 10f : a.dp(12));
+        bannerBg.setColor(modernTv ? 0x22ffffff : 0x1effffff);
+        bannerBg.setCornerRadius(modernTv ? u * 12f : a.dp(12));
+        if (modernTv) {
+            bannerBg.setStroke(Math.max(1, a.dp(0.8f)), 0x3cffffff);
+        }
         bannerView.setBackground(bannerBg);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-1, -2);
         int bm = modernTv ? PlayerChrome.vp(a, 4) : a.dp(6);
@@ -397,9 +411,15 @@ final class PlayerBubble {
             window.setGravity(Gravity.TOP | Gravity.LEFT);
             if (a.isTvDevice()) {
                 window.setWindowAnimations(0);
-                TvGlassTier.frostWindow(a, window);
+                TvGlassTier.frostWindow(a, window, u * 22f, false);
             }
             controller.applyWindowLayout(window, rows, !safeBanner.isEmpty(), true);
+        }
+        // Pre-hide shell before dialog.show() when animated so Frame 1 never flickers at alpha=1.
+        if (!a.reduced) {
+            shell.setAlpha(0f);
+            shell.setScaleX(a.isTvDevice() ? .94f : .85f);
+            shell.setScaleY(a.isTvDevice() ? .94f : .75f);
         }
         dialog.show();
         if (a.isTvDevice() && focusTarget != null) {
@@ -414,14 +434,27 @@ final class PlayerBubble {
                         }
                     });
         }
-        if (!a.reduced && !a.isTvDevice()) {
+        if (!a.reduced && a.isTvDevice()) {
             shell.post(
                     () -> {
+                        if (!dialog.isShowing()) return;
+                        shell.setPivotX(Math.max(0f, Math.min(shell.getWidth(), tip)));
+                        shell.setPivotY(shell.getHeight());
+                        shell.animate()
+                                .scaleX(1f)
+                                .scaleY(1f)
+                                .alpha(1f)
+                                .setDuration(145)
+                                .setInterpolator(FocusMotion.tvSpringCurve())
+                                .withEndAction(panel::invalidate)
+                                .start();
+                    });
+        } else if (!a.reduced && !a.isTvDevice()) {
+            shell.post(
+                    () -> {
+                        if (!dialog.isShowing()) return;
                         shell.setPivotX(tip);
                         shell.setPivotY(shell.getHeight());
-                        shell.setScaleX(.85f);
-                        shell.setScaleY(.75f);
-                        shell.setAlpha(0);
                         shell.animate()
                                 .scaleX(1)
                                 .scaleY(1)
@@ -772,8 +805,11 @@ final class PlayerBubble {
                 item.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
             }
             final int cornerDp = modernTv ? modernCornerDp : 16;
-            created.idleBg = isChecked ? (modernTv ? 0x20ffffff : 0x30ffffff) : 0x00ffffff;
+            created.idleBg = isChecked ? (modernTv ? 0x28ffffff : 0x30ffffff) : 0x00ffffff;
             created.itemBg = a.bg(created.idleBg, cornerDp);
+            if (modernTv && isChecked) {
+                created.itemBg.setStroke(Math.max(1, a.dp(0.85f)), 0x52ffffff);
+            }
             item.setBackground(created.itemBg);
             item.setOnFocusChangeListener(
                     (v, f) -> {
@@ -796,8 +832,28 @@ final class PlayerBubble {
                             created.rowIcon.setFocusedState(f);
                         }
                         if (modernTv) {
-                            created.itemBg.setColor(f ? MainActivity.WHITE : created.idleBg);
-                            item.setTextColor(f ? 0xff14161b : MainActivity.WHITE);
+                            created.itemBg.setColor(f ? 0xfcffffff : created.idleBg);
+                            if (f) {
+                                created.itemBg.setStroke(Math.max(1, a.dp(1.0f)), 0xffffffff);
+                            } else if (created.checked) {
+                                created.itemBg.setStroke(Math.max(1, a.dp(0.85f)), 0x4cffffff);
+                            } else {
+                                created.itemBg.setStroke(0, 0);
+                            }
+                            item.setTextColor(f ? 0xff10151e : MainActivity.WHITE);
+                            float targetScale = f ? (a.reduced ? 1.0f : 1.018f) : 1.0f;
+                            item.animate().cancel();
+                            if (a.reduced || !item.isAttachedToWindow()) {
+                                item.setScaleX(targetScale);
+                                item.setScaleY(targetScale);
+                            } else {
+                                item.animate()
+                                        .scaleX(targetScale)
+                                        .scaleY(targetScale)
+                                        .setDuration(120)
+                                        .setInterpolator(FocusMotion.tvSpringCurve())
+                                        .start();
+                            }
                         } else {
                             FocusMotion.style(
                                     a,
@@ -853,7 +909,7 @@ final class PlayerBubble {
             }
             if (isChecked != holder.checked) {
                 holder.checked = isChecked;
-                holder.idleBg = isChecked ? (modernTv ? 0x20ffffff : 0x30ffffff) : 0x00ffffff;
+                holder.idleBg = isChecked ? (modernTv ? 0x28ffffff : 0x30ffffff) : 0x00ffffff;
                 if (holder.rowIcon != null) {
                     holder.rowIcon.setCheckedState(isChecked);
                 }
@@ -862,6 +918,11 @@ final class PlayerBubble {
                 }
                 if (!item.hasFocus() && holder.itemBg != null) {
                     holder.itemBg.setColor(holder.idleBg);
+                    if (modernTv) {
+                        holder.itemBg.setStroke(
+                                isChecked ? Math.max(1, a.dp(0.85f)) : 0,
+                                isChecked ? 0x52ffffff : 0);
+                    }
                 }
             }
         }
@@ -895,7 +956,7 @@ final class PlayerBubble {
             int maxHeight;
             if (modernTv) {
                 int overhead =
-                        PlayerChrome.vp(a, 16)
+                        PlayerChrome.vp(a, 20)
                                 + (showHeading ? PlayerChrome.vp(a, 30) : 0)
                                 + (hasBanner ? PlayerChrome.vp(a, 44) : 0)
                                 + (showHint ? PlayerChrome.vp(a, 24) : 0);

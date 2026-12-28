@@ -271,6 +271,12 @@ struct MarcoGeneralPreferencesPane: View {
   @State private var tmdbImageBaseDraft = ""
   @State private var tmdbLanguageDraft = "zh-CN"
 
+  @State private var mdblistKeyDraft = ""
+  @State private var bangumiUserDraft = ""
+  @State private var bangumiTokenDraft = ""
+  @State private var traktClientIdDraft = ""
+  @State private var traktTokenDraft = ""
+
   private var themeModeBinding: Binding<String> {
     Binding(
       get: {
@@ -379,6 +385,48 @@ struct MarcoGeneralPreferencesPane: View {
             }
           )
         )
+        Toggle(
+          "跨源同剧历史合并与续播（自动对齐 TMDB / 豆瓣 / 同名剧集）",
+          isOn: Binding(
+            get: { store.settings.historyCrossSourceMerge },
+            set: { newValue in
+              store.settings.historyCrossSourceMerge = newValue
+              Task { await store.updateSettings(["historyCrossSourceMerge": newValue]) }
+            }
+          )
+        )
+        Toggle(
+          "启动时检查收藏剧集更新（豆瓣 / TMDB）",
+          isOn: Binding(
+            get: { store.settings.favoriteUpdateCheckEnabled },
+            set: { newValue in
+              store.settings.favoriteUpdateCheckEnabled = newValue
+              Task { await store.updateSettings(["favoriteUpdateCheckEnabled": newValue]) }
+            }
+          )
+        )
+        HStack {
+          Button {
+            Task { await store.checkFavoriteUpdates(force: true) }
+          } label: {
+            if store.isCheckingFavoriteUpdates {
+              HStack(spacing: 5) {
+                ProgressView().controlSize(.small)
+                Text("正在检查收藏剧集更新…")
+              }
+            } else {
+              Text("立即检查收藏剧集更新")
+            }
+          }
+          .disabled(store.isCheckingFavoriteUpdates)
+
+          let unread = store.unreadFavoriteUpdates.count
+          if unread > 0 {
+            Text("当前有 \(unread) 部收藏剧集更新未读")
+              .font(.caption)
+              .foregroundStyle(.orange)
+          }
+        }
       }
 
       Section("TMDB 剧集海报刮削") {
@@ -535,6 +583,142 @@ struct MarcoGeneralPreferencesPane: View {
           .fixedSize(horizontal: false, vertical: true)
       }
 
+      Section("多平台评分与追番日历") {
+        LabeledContent("MDBList API Key（IMDb / 烂番茄 / MC / Trakt）") {
+          HStack(spacing: 8) {
+            SecureField(
+              store.trackingConfig.hasMdblistKey
+                ? "已保存（\(store.trackingConfig.mdblistKeyMasked)）"
+                : "留空仅显示豆瓣 / TMDB / Bangumi 评分",
+              text: $mdblistKeyDraft
+            )
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 260)
+          }
+        }
+
+        HStack(spacing: 8) {
+          Button("测试 MDBList") {
+            Task {
+              await store.testMdblistConnection(
+                apiKeyOverride: mdblistKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+              )
+            }
+          }
+          .disabled(
+            store.isTestingMdblist
+              || (!store.trackingConfig.hasMdblistKey
+                && mdblistKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          )
+
+          if store.trackingConfig.hasMdblistKey {
+            Button("清除 Key", role: .destructive) {
+              mdblistKeyDraft = ""
+              Task { await store.saveTrackingConfig(clearMdblistKey: true) }
+            }
+          }
+
+          Spacer()
+
+          Button("清空 MDBList 缓存") {
+            Task { await store.clearMdblistCache() }
+          }
+        }
+
+        if let mdbTest = store.lastMdblistTestResult {
+          HStack(spacing: 6) {
+            Image(systemName: mdbTest.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+              .foregroundStyle(mdbTest.ok ? Color.green : Color.red)
+            Text(mdbTest.message)
+              .font(.caption)
+              .foregroundStyle(mdbTest.ok ? Color.green : Color.red)
+            Spacer()
+            if mdbTest.latencyMs > 0 {
+              Text("\(mdbTest.latencyMs) ms")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+          }
+        }
+
+        LabeledContent("Bangumi 用户名（可选，同步在看进度）") {
+          TextField("例如：username 或用户 ID", text: $bangumiUserDraft)
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 260)
+        }
+
+        LabeledContent("Bangumi Access Token（可选）") {
+          SecureField(
+            store.trackingConfig.hasBangumiToken
+              ? "已保存（\(store.trackingConfig.bangumiTokenMasked)）"
+              : "公开放送日历无需填写",
+            text: $bangumiTokenDraft
+          )
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 260)
+        }
+
+        LabeledContent("Trakt Client ID（可选）") {
+          SecureField(
+            store.trackingConfig.hasTraktClientId
+              ? "已保存（\(store.trackingConfig.traktClientIdMasked)）"
+              : "同步个人 Trakt 追剧日历时填写",
+            text: $traktClientIdDraft
+          )
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 260)
+        }
+
+        LabeledContent("Trakt Access Token（可选）") {
+          SecureField(
+            store.trackingConfig.hasTraktToken
+              ? "已保存（\(store.trackingConfig.traktTokenMasked)）"
+              : "Bearer Access Token",
+            text: $traktTokenDraft
+          )
+          .textFieldStyle(.roundedBorder)
+          .frame(maxWidth: 260)
+        }
+
+        HStack(spacing: 10) {
+          Button("保存评分与追番配置") {
+            let mdb = mdblistKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bgmUser = bangumiUserDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bgmTok = bangumiTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tCid = traktClientIdDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tTok = traktTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+              await store.saveTrackingConfig(
+                mdblistApiKey: mdb.isEmpty ? nil : mdb,
+                bangumiUsername: bgmUser,
+                bangumiToken: bgmTok.isEmpty ? nil : bgmTok,
+                traktClientId: tCid.isEmpty ? nil : tCid,
+                traktToken: tTok.isEmpty ? nil : tTok
+              )
+              mdblistKeyDraft = ""
+              bangumiTokenDraft = ""
+              traktClientIdDraft = ""
+              traktTokenDraft = ""
+            }
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(store.isSavingTrackingConfig)
+
+          if store.trackingConfig.hasTraktClientId || store.trackingConfig.hasTraktToken {
+            Button("清除 Trakt", role: .destructive) {
+              traktClientIdDraft = ""
+              traktTokenDraft = ""
+              Task { await store.saveTrackingConfig(clearTrakt: true) }
+            }
+          }
+        }
+
+        Text("Bangumi 评分与每日放送无需 Key 即可使用；配置 MDBList 可在详情页补充 IMDb、烂番茄、爆米花、Metacritic 与 Trakt 评分。")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+
       Section("缓存管理") {
         LabeledContent("磁盘缓存占用", value: MarcoFormatters.byteSize(store.cacheStats.diskCacheBytes))
         LabeledContent(
@@ -589,10 +773,18 @@ struct MarcoGeneralPreferencesPane: View {
     .formStyle(.grouped)
     .onAppear {
       syncTmdbDraftsFromStore()
-      Task { await store.loadTmdbConfig() }
+      bangumiUserDraft = store.trackingConfig.bangumiUsername
+      Task {
+        await store.loadTmdbConfig()
+        await store.loadTrackingConfig()
+        bangumiUserDraft = store.trackingConfig.bangumiUsername
+      }
     }
     .onChange(of: store.tmdbConfig) { _, _ in
       syncTmdbDraftsFromStore()
+    }
+    .onChange(of: store.trackingConfig.bangumiUsername) { _, newVal in
+      if bangumiUserDraft.isEmpty { bangumiUserDraft = newVal }
     }
     .sheet(isPresented: $showLocalUpdateSheet) {
       MarcoUpdateSheet(store: store)
@@ -605,6 +797,9 @@ struct MarcoGeneralPreferencesPane: View {
 @MainActor
 struct MarcoPlaybackPreferencesPane: View {
   @ObservedObject var store: MarcoAppStore
+
+  @State private var assrtTokenDraft = ""
+  @State private var openSubtitlesKeyDraft = ""
 
   private let speedOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
   private let prebufferTriggerOptions: [Int] = [30, 45, 60, 90]
@@ -781,6 +976,26 @@ struct MarcoPlaybackPreferencesPane: View {
           Text("列表循环").tag("all")
         }
         Toggle(
+          "单击画面暂停 / 播放",
+          isOn: Binding(
+            get: { store.settings.singleClickPlayPause },
+            set: { newValue in
+              store.settings.singleClickPlayPause = newValue
+              Task { await store.updateSettings(["singleClickPlayPause": newValue]) }
+            }
+          )
+        )
+        Toggle(
+          "自动挂载内置字幕（中文优先）",
+          isOn: Binding(
+            get: { store.settings.autoMountEmbeddedSubtitles },
+            set: { newValue in
+              store.settings.autoMountEmbeddedSubtitles = newValue
+              Task { await store.updateSettings(["autoMountEmbeddedSubtitles": newValue]) }
+            }
+          )
+        )
+        Toggle(
           "播放页常显系统时钟",
           isOn: Binding(
             get: { store.settings.playerAlwaysShowClock },
@@ -921,10 +1136,81 @@ struct MarcoPlaybackPreferencesPane: View {
           }
         }
       }
+
+      Section("在线字幕搜索凭据") {
+        LabeledContent("射手网 (Assrt) API Token") {
+          HStack(spacing: 8) {
+            SecureField(
+              store.onlineSubtitleConfig.hasAssrtToken
+                ? "已保存（\(store.onlineSubtitleConfig.assrtTokenMasked)）"
+                : "填写 api.assrt.net 个人 Token",
+              text: $assrtTokenDraft
+            )
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 260)
+
+            if store.onlineSubtitleConfig.hasAssrtToken {
+              Button("清除", role: .destructive) {
+                assrtTokenDraft = ""
+                Task { await store.saveOnlineSubtitleConfig(clearAssrtToken: true) }
+              }
+              .controlSize(.small)
+            }
+          }
+        }
+
+        LabeledContent("OpenSubtitles REST API Key") {
+          HStack(spacing: 8) {
+            SecureField(
+              store.onlineSubtitleConfig.hasOpenSubtitlesKey
+                ? "已保存（\(store.onlineSubtitleConfig.openSubtitlesKeyMasked)）"
+                : "填写 opensubtitles.com Api-Key",
+              text: $openSubtitlesKeyDraft
+            )
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 260)
+
+            if store.onlineSubtitleConfig.hasOpenSubtitlesKey {
+              Button("清除", role: .destructive) {
+                openSubtitlesKeyDraft = ""
+                Task { await store.saveOnlineSubtitleConfig(clearOpenSubtitlesKey: true) }
+              }
+              .controlSize(.small)
+            }
+          }
+        }
+
+        HStack(spacing: 10) {
+          Button("保存在线字幕凭据") {
+            let assrt = assrtTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let osKey = openSubtitlesKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            Task {
+              await store.saveOnlineSubtitleConfig(
+                assrtToken: assrt.isEmpty ? nil : assrt,
+                openSubtitlesApiKey: osKey.isEmpty ? nil : osKey
+              )
+              assrtTokenDraft = ""
+              openSubtitlesKeyDraft = ""
+            }
+          }
+          .buttonStyle(.borderedProminent)
+          .disabled(
+            store.isSavingOnlineSubtitleConfig
+              || (assrtTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && openSubtitlesKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          )
+        }
+
+        Text("配置后可在播放器「字幕 → 搜索在线字幕…」中直接检索、解压 ZIP 并一键挂载外挂字幕，凭据仅加密保存在本机保险库。")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
     }
     .formStyle(.grouped)
     .onAppear {
       store.refreshDisplayInfoFromWindow()
+      Task { await store.loadOnlineSubtitleConfig() }
     }
   }
 }
@@ -1860,6 +2146,9 @@ struct MarcoSyncPreferencesPane: View {
   @State private var syncSubs = true
   @State private var syncHistory = true
   @State private var syncDanmu = false
+  @State private var syncTmdbMirrors = false
+  @State private var syncSkipSettings = false
+  @State private var syncFavoriteCalibrations = false
   @State private var isSyncingWebdav = false
   @State private var lanPeerAddress = ""
   @State private var isSyncingLan = false
@@ -1882,6 +2171,9 @@ struct MarcoSyncPreferencesPane: View {
         Toggle("同步订阅与片源配置", isOn: $syncSubs)
         Toggle("同步收藏与观看历史", isOn: $syncHistory)
         Toggle("同步弹幕源设置", isOn: $syncDanmu)
+        Toggle("同步 TMDB 镜像地址（不含密钥）", isOn: $syncTmdbMirrors)
+        Toggle("同步跳过片头片尾时间", isOn: $syncSkipSettings)
+        Toggle("同步已收藏剧集的刮削校准", isOn: $syncFavoriteCalibrations)
 
         if !store.syncConfig.lastStatus.isEmpty || store.syncConfig.lastTimeMs > 0 {
           LabeledContent("上次同步状态") {
@@ -1910,7 +2202,10 @@ struct MarcoSyncPreferencesPane: View {
                 autoSync: autoSync,
                 syncSubs: syncSubs,
                 syncHistory: syncHistory,
-                syncDanmu: syncDanmu
+                syncDanmu: syncDanmu,
+                syncTmdbMirrors: syncTmdbMirrors,
+                syncSkipSettings: syncSkipSettings,
+                syncFavoriteCalibrations: syncFavoriteCalibrations
               )
               webdavPassword = ""
             }
@@ -2071,6 +2366,9 @@ struct MarcoSyncPreferencesPane: View {
     syncSubs = store.syncConfig.syncSubs
     syncHistory = store.syncConfig.syncHistory
     syncDanmu = store.syncConfig.syncDanmu
+    syncTmdbMirrors = store.syncConfig.syncTmdbMirrors
+    syncSkipSettings = store.syncConfig.syncSkipSettings
+    syncFavoriteCalibrations = store.syncConfig.syncFavoriteCalibrations
   }
 
   private func exportBackupFile() {

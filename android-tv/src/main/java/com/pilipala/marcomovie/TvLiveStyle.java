@@ -98,7 +98,10 @@ final class TvLiveStyle {
         return drawable;
     }
 
-    static GradientDrawable panel(MainActivity a, int radius) {
+    static Drawable panel(MainActivity a, int radius) {
+        if (a != null && a.isTvDevice()) {
+            return TvGlassTier.createLiquidPanel(a, a.dp(radius), TvGlassTier.currentTier(a));
+        }
         return rounded(a, reducedTransparency(a) ? PANEL_OPAQUE : PANEL, radius);
     }
 
@@ -116,19 +119,26 @@ final class TvLiveStyle {
 
     static void styleRow(MainActivity a, View row, boolean focused, boolean selected) {
         FocusMotion.style(
-                a, row, focused, rowBackground(selected), focusFill(), ROW_RADIUS,
-                TEXT, FOCUS_TEXT, false, 1f);
+                a,
+                row,
+                focused,
+                rowBackground(selected),
+                focusFill(),
+                ROW_RADIUS,
+                TEXT,
+                FOCUS_TEXT,
+                false,
+                1f);
     }
 
     static void styleControl(MainActivity a, View view, boolean focused, int idle) {
         FocusMotion.style(
-                a, view, focused, idle, focusFill(), ROW_RADIUS,
-                TEXT, FOCUS_TEXT, false, 1f);
+                a, view, focused, idle, focusFill(), ROW_RADIUS, TEXT, FOCUS_TEXT, false, 1f);
     }
 
     static ColorStateList rowTextColors(int idleColor) {
-        return new ColorStateList(new int[][] {SELECTED, DEFAULT},
-                new int[] {FOCUS_TEXT, idleColor});
+        return new ColorStateList(
+                new int[][] {SELECTED, DEFAULT}, new int[] {FOCUS_TEXT, idleColor});
     }
 
     static void videoShadow(MainActivity a, TextView text) {
@@ -142,10 +152,12 @@ final class TvLiveStyle {
         StateListDrawable fill = new StateListDrawable();
         fill.addState(SELECTED, rounded(a, FOCUS_PROGRESS_FILL, 2));
         fill.addState(DEFAULT, rounded(a, PROGRESS_FILL, 2));
-        return new LayerDrawable(new Drawable[] {
-            track, new ClipDrawable(fill, Gravity.LEFT, ClipDrawable.HORIZONTAL)
-        });
+        return new LayerDrawable(
+                new Drawable[] {
+                    track, new ClipDrawable(fill, Gravity.LEFT, ClipDrawable.HORIZONTAL)
+                });
     }
+
     /** Compatibility palette for callers of the former channel monogram helper. */
     static int channelMonogramBgColor(String channelName) {
         if (channelName == null || channelName.trim().isEmpty()) return 0x26ffffff;
@@ -155,7 +167,7 @@ final class TvLiveStyle {
 
     static void bindMonogram(TextView monogram, String name) {
         monogram.setText(LivePreferences.channelMonogram(name));
-        ((GradientDrawable) monogram.getBackground()).setColor(
-                TvLiveChannelDrawer.channelMonogramBgColor(name));
+        ((GradientDrawable) monogram.getBackground())
+                .setColor(TvLiveChannelDrawer.channelMonogramBgColor(name));
     }
 }

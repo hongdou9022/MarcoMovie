@@ -318,11 +318,13 @@ private final class DoubanRequestThrottle: @unchecked Sendable {
 
     private let lock = NSLock()
     let maxConcurrent: Int
+    private let lifo: Bool
     private var activeCount: Int = 0
     private var waiters: [Waiter] = []
 
-    init(maxConcurrent: Int = 2) {
+    init(maxConcurrent: Int = 2, lifo: Bool = false) {
         self.maxConcurrent = max(1, maxConcurrent)
+        self.lifo = lifo
     }
 
     func run<T: Sendable>(
@@ -375,7 +377,8 @@ private final class DoubanRequestThrottle: @unchecked Sendable {
         var nextContinuation: CheckedContinuation<Bool, Never>?
         lock.lock()
         if !waiters.isEmpty {
-            nextContinuation = waiters.removeFirst().continuation
+            let next = lifo ? waiters.removeLast() : waiters.removeFirst()
+            nextContinuation = next.continuation
         } else {
             activeCount = max(0, activeCount - 1)
         }
@@ -481,6 +484,8 @@ public final class PosterImageLoader: @unchecked Sendable {
     public static let keyArtCacheSchemaV3UserDefaultsKey = "marco.poster.keyart_cache_schema_v3"
     /// UserDefaults marker tracking one-time V26.2 migration purging pre-purity/character-poster disk caches while preserving `textless_v3|` keys.
     public static let keyArtCacheSchemaV4UserDefaultsKey = "marco.poster.keyart_cache_schema_v4"
+    /// UserDefaults marker tracking one-time pure-textless Vision-OCR schema v5 migration purging pre-v5 titled Hero/Detail posters while preserving `textless_v3|` keys.
+    public static let keyArtCacheSchemaV5UserDefaultsKey = "marco.poster.keyart_cache_schema_v5"
 
     private static let iqiyiSearchHost = "so.iqiyi.com"
     private static let iqiyiWebHost = "www.iqiyi.com"
@@ -569,6 +574,68 @@ public final class PosterImageLoader: @unchecked Sendable {
             preferPortrait: false
         )
         return width >= minWidth && Double(width) >= Double(height) * 1.35
+    }
+
+    private static let minLandscapeCardPixelWidth: Int = 640
+    private static let minLandscapeCardPixelHeight: Int = 320
+    private static let minLandscapeCardAspectRatio: Double = 1.25
+
+    /// Returns `true` when `image` has genuine landscape proportions (`width >= height * 1.25`)
+    /// after normalizing EXIF orientation to `.up`. Strictly rejects 2:3 / 3:4 portrait posters and 1:1 squares.
+    public static func isLandscapeCardImage(_ image: UIImage) -> Bool {
+        let normalized = image.imageOrientation == .up ? image : normalizeImageOrientationToUp(image)
+        let width = decodedPixelWidth(of: normalized)
+        let height = decodedPixelHeight(of: normalized)
+        guard width > 0, height > 0 else { return false }
+        return Double(width) >= Double(height) * minLandscapeCardAspectRatio
+    }
+
+    /// Quality & orientation gate for 16:9 horizontal shelf cards (Continue Watching, Widescreen Radar,
+    /// iPad Bento Feature, and Recent Watch Strip): `width >= 640`, `height >= 320`, and `width >= height * 1.25`.
+    public static func isAcceptableLandscapeCardDimensions(width: Int, height: Int) -> Bool {
+        guard width >= minLandscapeCardPixelWidth,
+              height >= minLandscapeCardPixelHeight
+        else {
+            return false
+        }
+        return Double(width) >= Double(height) * minLandscapeCardAspectRatio
+    }
+
+    /// Evaluates whether a decoded `UIImage` satisfies the 16:9 horizontal shelf card quality & aspect gate.
+    public static func isAcceptableLandscapeCardImage(_ image: UIImage) -> Bool {
+        let normalized = image.imageOrientation == .up ? image : normalizeImageOrientationToUp(image)
+        return isAcceptableLandscapeCardDimensions(
+            width: decodedPixelWidth(of: normalized),
+            height: decodedPixelHeight(of: normalized)
+        )
+    }
+
+    /// Returns `true` when `rawUrl` points to a local/data asset or explicitly denotes a horizontal
+    /// landscape artwork endpoint (such as Emby/Jellyfin `/Backdrop` or `/Thumb`, Tencent `vcover_hz_pic`,
+    /// or Bilibili `horizontal_cover_16_9`), making a direct probe worthwhile before title lookup.
+    public static func isLikelyDirectLandscapeOrLocalUrl(_ rawUrl: String) -> Bool {
+        let lower = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if lower.hasPrefix("data:image/")
+            || lower.hasPrefix("file://")
+            || (lower.hasPrefix("/") && !lower.hasPrefix("//"))
+        {
+            return true
+        }
+        if CuratedDiscoveryService.isLikelyVerticalPosterUrl(lower) {
+            return false
+        }
+        let landscapeHints = [
+            "/backdrop",
+            "/thumb",
+            "horizontal",
+            "fanart",
+            "vcover_hz_pic",
+            "16_9",
+            "16_10",
+            "widescreen",
+        ]
+        return landscapeHints.contains { lower.contains($0) }
     }
 
     private static let desktopChromeUA =
@@ -801,6 +868,11 @@ public final class PosterImageLoader: @unchecked Sendable {
         let resolvedUrl: String?
     }
 
+    private enum KeyArtQualityTier: Sendable {
+        case heroUhd
+        case landscapeCard
+    }
+
     private struct MediaServerPolicy {
         let allowInvalidCert: Bool
         let scopedHeaders: [String: String]
@@ -820,6 +892,7 @@ public final class PosterImageLoader: @unchecked Sendable {
     private var diskFilenameIndex: Set<String>?
     private let priorityScheduler = PosterPriorityScheduler()
     private let doubanThrottle = DoubanRequestThrottle(maxConcurrent: 2)
+    private let landscapeCardThrottle = DoubanRequestThrottle(maxConcurrent: 4, lifo: true)
     private let artworkNotifyLock = NSLock()
     private var artworkNotifyWorkItem: DispatchWorkItem?
     private var pendingArtworkResolveInfo: PendingArtworkResolveInfo?
@@ -885,6 +958,9 @@ public final class PosterImageLoader: @unchecked Sendable {
     private var textlessKeyArtUrlCache: [String: String] = [:]
     private var textlessKeyArtMissUntil: [String: Date] = [:]
     private var inFlightTextlessKeyArt: [String: InFlightTextlessKeyArt] = [:]
+    private var landscapeCardUrlCache: [String: String] = [:]
+    private var landscapeCardMissUntil: [String: Date] = [:]
+    private var inFlightLandscapeCard: [String: InFlightTextlessKeyArt] = [:]
     private var doubanSubjectIdCache: [String: String] = [:]
 
     private let scaleLock = NSLock()
@@ -1061,6 +1137,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         // Clear negative/miss caches so previously blocked covers retry cleanly on the new network path.
         textlessLock.lock()
         textlessKeyArtMissUntil.removeAll()
+        landscapeCardMissUntil.removeAll()
         textlessLock.unlock()
 
         stateQueue.async { [weak self] in
@@ -1093,6 +1170,7 @@ public final class PosterImageLoader: @unchecked Sendable {
     public func clearTransientFailureCachesForRefresh() {
         textlessLock.lock()
         textlessKeyArtMissUntil.removeAll()
+        landscapeCardMissUntil.removeAll()
         textlessLock.unlock()
 
         stateQueue.async { [weak self] in
@@ -1144,25 +1222,130 @@ public final class PosterImageLoader: @unchecked Sendable {
         let keys = [primaryKey, yearlessKey].compactMap { $0 }.filter { !$0.isEmpty }
         guard !keys.isEmpty else { return }
 
+        let aspectBucket = Self.resolvedHeroAspectBucket(
+            preferPortrait: preferPortrait,
+            targetAspectRatio: targetAspectRatio
+        )
+        var landscapeKeys: [String] = []
+        var landscapeBackfillMemKeys: [String] = []
+        var landscapeBackfillDiskKeys: [String] = []
+        if aspectBucket == .landscape {
+            if let lk = Self.landscapeCardCacheKey(
+                title: cleanTitle,
+                year: effectiveYear,
+                wantMotionComic: flags.wantMotionComic,
+                isAnime: flags.isAnime
+            ) {
+                landscapeKeys.append(lk)
+            }
+            if let ylk = Self.landscapeCardCacheKey(
+                title: cleanTitle,
+                year: nil,
+                includeExtractedYear: false,
+                wantMotionComic: flags.wantMotionComic,
+                isAnime: flags.isAnime
+            ), !landscapeKeys.contains(ylk) {
+                landscapeKeys.append(ylk)
+            }
+            for bucket in [PosterResolutionBucket.card, PosterResolutionBucket.thumb, PosterResolutionBucket.heroUhd] {
+                if let k1 = Self.backfillCacheKey(
+                    title: cleanTitle,
+                    year: effectiveYear,
+                    bucket: bucket,
+                    preferPortrait: false,
+                    includeExtractedYear: true,
+                    wantMotionComic: flags.wantMotionComic,
+                    isAnime: flags.isAnime
+                ) {
+                    landscapeBackfillMemKeys.append(k1)
+                }
+                if let k2 = Self.backfillCacheKey(
+                    title: cleanTitle,
+                    year: nil,
+                    bucket: bucket,
+                    preferPortrait: false,
+                    includeExtractedYear: false,
+                    wantMotionComic: flags.wantMotionComic,
+                    isAnime: flags.isAnime
+                ) {
+                    landscapeBackfillMemKeys.append(k2)
+                }
+            }
+            if let dk1 = Self.backfillDiskCacheKey(
+                title: cleanTitle,
+                year: effectiveYear,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: true,
+                wantMotionComic: flags.wantMotionComic,
+                isAnime: flags.isAnime
+            ) {
+                landscapeBackfillDiskKeys.append(dk1)
+            }
+            if let dk2 = Self.backfillDiskCacheKey(
+                title: cleanTitle,
+                year: nil,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: false,
+                wantMotionComic: flags.wantMotionComic,
+                isAnime: flags.isAnime
+            ), !landscapeBackfillDiskKeys.contains(dk2) {
+                landscapeBackfillDiskKeys.append(dk2)
+            }
+        }
+
+        for mk in landscapeBackfillMemKeys {
+            standardMemoryCache.removeObject(forKey: mk as NSString)
+        }
+
         var tasksToCancel: [Task<Void, Never>] = []
+        var waitersToCancel: [@MainActor (UIImage?) -> Void] = []
         textlessLock.lock()
         for k in keys {
             textlessKeyArtCache.removeObject(forKey: k as NSString)
             textlessKeyArtUrlCache.removeValue(forKey: k)
-            if let entry = inFlightTextlessKeyArt.removeValue(forKey: k), let task = entry.asyncTask {
-                tasksToCancel.append(task)
+            if let entry = inFlightTextlessKeyArt.removeValue(forKey: k) {
+                if let task = entry.asyncTask {
+                    tasksToCancel.append(task)
+                }
+                waitersToCancel.append(contentsOf: entry.waiters.map { $0.completion })
             }
         }
         textlessKeyArtMissUntil = textlessKeyArtMissUntil.filter { entry in
             !keys.contains { k in entry.key.hasPrefix("\(k)|") }
+        }
+        for lk in landscapeKeys {
+            landscapeCardUrlCache.removeValue(forKey: lk)
+            if let entry = inFlightLandscapeCard.removeValue(forKey: lk) {
+                if let task = entry.asyncTask {
+                    tasksToCancel.append(task)
+                }
+                waitersToCancel.append(contentsOf: entry.waiters.map { $0.completion })
+            }
+        }
+        if !landscapeKeys.isEmpty {
+            landscapeCardMissUntil = landscapeCardMissUntil.filter { entry in
+                !landscapeKeys.contains { lk in entry.key == lk || entry.key.hasPrefix("\(lk)|") }
+            }
         }
         textlessLock.unlock()
 
         for task in tasksToCancel {
             task.cancel()
         }
+        if !waitersToCancel.isEmpty {
+            let pendingCallbacks = waitersToCancel
+            Task { @MainActor in
+                for callback in pendingCallbacks {
+                    callback(nil)
+                }
+            }
+        }
 
-        let diskKeys = keys.map { Self.textlessDiskCacheKey($0) }
+        let diskKeys = keys.map { Self.textlessDiskCacheKey($0) } + landscapeBackfillDiskKeys
         if diskCacheURL != nil {
             diskQueue.async { [weak self] in
                 guard let self = self else { return }
@@ -1186,20 +1369,23 @@ public final class PosterImageLoader: @unchecked Sendable {
         }
     }
 
-    /// One-time upgrade migration to poster enhancement cache schema v4 (preserving `textless_v3|` disk key
-    /// compatibility while purging pre-V26.2 unisolated / character-poster / gossip-polluted disk entries).
-    /// Eagerly clears in-memory textless key-art caches, purges legacy disk files under `marco_ios_poster_cache`,
-    /// resets the disk filename index, and clears `URLCache` so previously cached low-authority posters are invalidated.
+    /// One-time upgrade migration to poster enhancement cache schema v5 (preserving `textless_v3|` disk key
+    /// compatibility while purging pre-v5 titled / promotional posters cached before pure-textless Vision OCR gating).
+    /// Eagerly clears in-memory caches, purges legacy disk files under `marco_ios_poster_cache`,
+    /// resets the disk filename index, and clears `URLCache` so previously cached titled posters are invalidated.
     @discardableResult
     public func migrateKeyArtCacheSchemaIfNeeded(userDefaults: UserDefaults = .standard) -> Bool {
-        guard !userDefaults.bool(forKey: Self.keyArtCacheSchemaV4UserDefaultsKey) else {
+        guard !userDefaults.bool(forKey: Self.keyArtCacheSchemaV5UserDefaultsKey) else {
             return false
         }
 
+        standardMemoryCache.removeAllObjects()
         textlessKeyArtCache.removeAllObjects()
         textlessLock.lock()
         textlessKeyArtUrlCache.removeAll()
         textlessKeyArtMissUntil.removeAll()
+        landscapeCardUrlCache.removeAll()
+        landscapeCardMissUntil.removeAll()
         textlessLock.unlock()
 
         if let dir = diskCacheURL {
@@ -1219,6 +1405,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         userDefaults.set(true, forKey: Self.keyArtCacheSchemaV2UserDefaultsKey)
         userDefaults.set(true, forKey: Self.keyArtCacheSchemaV3UserDefaultsKey)
         userDefaults.set(true, forKey: Self.keyArtCacheSchemaV4UserDefaultsKey)
+        userDefaults.set(true, forKey: Self.keyArtCacheSchemaV5UserDefaultsKey)
         return true
     }
 
@@ -1608,6 +1795,237 @@ public final class PosterImageLoader: @unchecked Sendable {
             year: effectiveYear,
             resolvedUrl: validUrl,
             preferPortrait: true
+        )
+    }
+
+    /// Public entry point for mirroring verified landscape (16:9 / wide) artwork into the shared
+    /// `std|backfill|card|L|...` / `std|backfill|thumb|L|...` caches and notifying visible horizontal cards.
+    public func mirrorScrapedLandscapeArtwork(
+        _ image: UIImage,
+        data: Data? = nil,
+        resolvedUrl: String? = nil,
+        title: String,
+        year: String? = nil,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false,
+        isPrivate: Bool = false
+    ) {
+        mirrorLandscapeArtworkToBackfillCache(
+            image: image,
+            data: data,
+            resolvedUrl: resolvedUrl,
+            title: title,
+            year: year,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime,
+            isPrivate: isPrivate,
+            allowOverwriteHigherRes: true
+        )
+    }
+
+    private func mirrorLandscapeArtworkToBackfillCache(
+        image: UIImage,
+        data: Data?,
+        resolvedUrl: String?,
+        title: String?,
+        year: String?,
+        wantMotionComic: Bool,
+        isAnime: Bool,
+        isPrivate: Bool,
+        allowOverwriteHigherRes: Bool = true
+    ) {
+        guard !isPrivate else { return }
+        guard let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTitle.isEmpty
+        else {
+            return
+        }
+
+        let normalized = image.imageOrientation == .up ? image : Self.normalizeImageOrientationToUp(image)
+        let width = Self.decodedPixelWidth(of: normalized)
+        let height = Self.decodedPixelHeight(of: normalized)
+        guard width >= 320, height >= 180, Double(width) >= Double(height) * Self.minLandscapeCardAspectRatio else {
+            return
+        }
+
+        let flags = Self.effectiveWorkFormFlags(
+            title: rawTitle,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        )
+        let effectiveMotionComic = flags.wantMotionComic
+        let effectiveAnime = flags.isAnime
+        let effectiveYear = CanonicalTitleCleaner.extractYear(from: rawTitle, fallbackYear: year)
+
+        let cardKey = Self.backfillCacheKey(
+            title: rawTitle,
+            year: effectiveYear,
+            bucket: .card,
+            preferPortrait: false,
+            includeExtractedYear: true,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime
+        )
+        let yearlessCardKey = Self.backfillCacheKey(
+            title: rawTitle,
+            year: nil,
+            bucket: .card,
+            preferPortrait: false,
+            includeExtractedYear: false,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime
+        )
+        let thumbKey = Self.backfillCacheKey(
+            title: rawTitle,
+            year: effectiveYear,
+            bucket: .thumb,
+            preferPortrait: false,
+            includeExtractedYear: true,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime
+        )
+        let yearlessThumbKey = Self.backfillCacheKey(
+            title: rawTitle,
+            year: nil,
+            bucket: .thumb,
+            preferPortrait: false,
+            includeExtractedYear: false,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime
+        )
+
+        var memKeys: [String] = []
+        for candidateKey in [cardKey, yearlessCardKey, thumbKey, yearlessThumbKey] {
+            if let k = candidateKey, !memKeys.contains(k) {
+                memKeys.append(k)
+            }
+        }
+        guard !memKeys.isEmpty else { return }
+
+        if !allowOverwriteHigherRes,
+           let primaryCardKey = cardKey ?? yearlessCardKey,
+           let existing = standardMemoryCache.object(forKey: primaryCardKey as NSString)
+        {
+            let existingNorm = existing.imageOrientation == .up
+                ? existing
+                : Self.normalizeImageOrientationToUp(existing)
+            let existingArea = Self.decodedPixelWidth(of: existingNorm) * Self.decodedPixelHeight(of: existingNorm)
+            let incomingArea = width * height
+            if existingArea >= incomingArea {
+                return
+            }
+        }
+
+        storeInMemory(normalized, keys: memKeys, isPrivate: false)
+
+        let cleanedUrl = resolvedUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validUrl: String? = (cleanedUrl?.isEmpty == false) ? cleanedUrl : nil
+
+        stateQueue.async { [weak self] in
+            guard let self = self else { return }
+            for k in memKeys {
+                if let u = validUrl {
+                    self.backfillUrlCache[k] = u
+                }
+                self.backfillFailedAt.removeValue(forKey: k)
+            }
+        }
+
+        if let dataToSave = data, !dataToSave.isEmpty {
+            let cardDiskKey = Self.backfillDiskCacheKey(
+                title: rawTitle,
+                year: effectiveYear,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: true,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime
+            )
+            let yearlessCardDiskKey = Self.backfillDiskCacheKey(
+                title: rawTitle,
+                year: nil,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: false,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime
+            )
+            diskQueue.async { [weak self] in
+                if let dKey = cardDiskKey {
+                    self?.writeToDisk(data: dataToSave, cacheKey: dKey)
+                }
+                if let yKey = yearlessCardDiskKey, yKey != cardDiskKey {
+                    self?.writeToDisk(data: dataToSave, cacheKey: yKey)
+                }
+            }
+        }
+
+        // Cross-populate shared Hero/Detail textless landscape cache ONLY when this image
+        // also satisfies the strict Hero UHD landscape pixel gate (zero sub-UHD Hero pollution).
+        let isPad = currentIsPadDevice()
+        if Self.isAcceptableKeyArtDimensions(
+            normalized,
+            preferPortrait: false,
+            isRegularOrPad: isPad,
+            targetAspectRatio: 16.0 / 9.0
+        ), let textlessKey = Self.textlessKeyArtCacheKey(
+            title: rawTitle,
+            year: effectiveYear,
+            preferPortrait: false,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime,
+            targetAspectRatio: 16.0 / 9.0
+        ) {
+            let yearlessTextlessKey = Self.textlessKeyArtCacheKey(
+                title: rawTitle,
+                year: nil,
+                preferPortrait: false,
+                includeExtractedYear: false,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime,
+                targetAspectRatio: 16.0 / 9.0
+            )
+            let cost = Self.imageMemoryCost(normalized)
+            if textlessKeyArtCache.object(forKey: textlessKey as NSString) == nil {
+                textlessKeyArtCache.setObject(normalized, forKey: textlessKey as NSString, cost: cost)
+            }
+            if let yKey = yearlessTextlessKey,
+               yKey != textlessKey,
+               textlessKeyArtCache.object(forKey: yKey as NSString) == nil
+            {
+                textlessKeyArtCache.setObject(normalized, forKey: yKey as NSString, cost: cost)
+            }
+            if let u = validUrl {
+                textlessLock.lock()
+                if textlessKeyArtUrlCache[textlessKey] == nil {
+                    textlessKeyArtUrlCache[textlessKey] = u
+                }
+                if let yKey = yearlessTextlessKey, yKey != textlessKey, textlessKeyArtUrlCache[yKey] == nil {
+                    textlessKeyArtUrlCache[yKey] = u
+                }
+                textlessLock.unlock()
+            }
+            if let dataToSave = data, !dataToSave.isEmpty {
+                let tDiskKey = Self.textlessDiskCacheKey(textlessKey)
+                let ytDiskKey: String? = (yearlessTextlessKey != nil && yearlessTextlessKey != textlessKey)
+                    ? Self.textlessDiskCacheKey(yearlessTextlessKey!)
+                    : nil
+                diskQueue.async { [weak self] in
+                    self?.writeToDisk(data: dataToSave, cacheKey: tDiskKey)
+                    if let ydk = ytDiskKey {
+                        self?.writeToDisk(data: dataToSave, cacheKey: ydk)
+                    }
+                }
+            }
+        }
+
+        postArtworkDidResolveNotification(
+            title: rawTitle,
+            year: effectiveYear,
+            resolvedUrl: validUrl,
+            preferPortrait: false
         )
     }
 
@@ -2385,9 +2803,15 @@ public final class PosterImageLoader: @unchecked Sendable {
     public static func extractDoubanRexxarPhotoUrlsForTesting(
         from jsonObject: Any,
         preferPortrait: Bool,
-        preferRaw: Bool = false
+        preferRaw: Bool = false,
+        allowMultiplePortraitCandidates: Bool = false
     ) -> [String] {
-        extractDoubanRexxarPhotoUrls(from: jsonObject, preferPortrait: preferPortrait, preferRaw: preferRaw)
+        extractDoubanRexxarPhotoUrls(
+            from: jsonObject,
+            preferPortrait: preferPortrait,
+            preferRaw: preferRaw,
+            allowMultiplePortraitCandidates: allowMultiplePortraitCandidates
+        )
     }
 
     /// Exposes pure textless TMDB portrait selector (`iso_639_1 == null` && `height >= width * 1.12`) for tests.
@@ -2427,6 +2851,24 @@ public final class PosterImageLoader: @unchecked Sendable {
         )
     }
 
+    /// Exposes full async pure-textless Vision OCR + dimension + uprightness verification for tests.
+    public static func isTextlessKeyArtVerifiedForTesting(
+        _ image: UIImage,
+        preferPortrait: Bool,
+        targetTitle: String = "",
+        originalTitle: String? = nil,
+        targetAspectRatio: Double? = nil
+    ) async -> Bool {
+        await isAcceptableAndUprightKeyArtAsync(
+            image,
+            preferPortrait: preferPortrait,
+            targetAspectRatio: targetAspectRatio,
+            targetTitle: targetTitle,
+            originalTitle: originalTitle,
+            requireVisionTextless: true
+        )
+    }
+
     /// Extracts a numeric Douban subjectId directly from `curated:douban:<id>` or `curated:<module>:<numericId>`
     /// (e.g. `curated:weekly_trending:3552028`), avoiding an unnecessary `subject_suggest` round-trip.
     public static func extractDoubanSubjectId(fromVideoId videoId: String?) -> String? {
@@ -2436,7 +2878,13 @@ public final class PosterImageLoader: @unchecked Sendable {
             return nil
         }
         let parts = raw.split(separator: ":")
-        guard parts.count >= 3, let last = parts.last else { return nil }
+        guard parts.count >= 3,
+              !parts.contains("tmdb"),
+              !parts.contains("bili"),
+              let last = parts.last
+        else {
+            return nil
+        }
         let candidate = String(last).trimmingCharacters(in: .whitespacesAndNewlines)
         guard candidate.count >= 5, candidate.allSatisfy(\.isNumber) else { return nil }
         return candidate
@@ -2475,7 +2923,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         preferPortrait: Bool,
         wantMotionComic: Bool = false,
         isAnime: Bool = false,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        allowCleanBackdropRescue: Bool = false
     ) -> UIImage? {
         let flags = Self.effectiveWorkFormFlags(
             title: title,
@@ -2509,19 +2958,29 @@ public final class PosterImageLoader: @unchecked Sendable {
                isAnime: effectiveAnime,
                targetAspectRatio: targetAspectRatio
            ),
-           yearlessKey != key
+           yearlessKey != key,
+           let yearlessHit = textlessKeyArtCache.object(forKey: yearlessKey as NSString)
         {
-            return textlessKeyArtCache.object(forKey: yearlessKey as NSString)
+            return yearlessHit
+        }
+        if allowCleanBackdropRescue,
+           Self.resolvedHeroAspectBucket(preferPortrait: preferPortrait, targetAspectRatio: targetAspectRatio) != .landscape
+        {
+            return cachedTextlessKeyArt(
+                title: title,
+                year: year,
+                preferPortrait: false,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime,
+                targetAspectRatio: 16.0 / 9.0,
+                allowCleanBackdropRescue: false
+            )
         }
         return nil
     }
 
-    /// Loads clean textless key-art using strict two-phase authoritative-first resolution:
-    /// - Phase 1 (Authoritative-ONLY): TMDB, Douban, Bilibili PGC, Tencent Video, iQIYI, Baidu Baike
-    ///   (or ~1.2s priority selection window `bilibiliSeason > tmdb > bangumi > douban > iqiyi > tencent` when `isAnime == true`).
-    /// - Phase 2 (Last-Resort Bing): ONLY executed if ALL Phase 1 authoritative sources return `nil`
-    ///   AND (for portrait) there is no qualified original portrait poster.
-    /// Returns `nil` immediately and calls `completion(cached)` synchronously when already in RAM cache.
+    /// Loads clean pure-textless HD key-art (`无字高清海报`) verified via TMDB `iso_639_1 == null/xx`
+    /// and Apple Vision OCR (`TextlessPosterOcrVerifier`) so burned-in show titles never overlap ClearLogo (`艺术字`).
     @discardableResult
     public func loadTextlessKeyArt(
         title: String,
@@ -2535,6 +2994,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         isAnime: Bool = false,
         targetAspectRatio: Double? = nil,
+        allowCleanBackdropRescue: Bool = false,
         completion: @escaping @MainActor (UIImage?) -> Void
     ) -> UUID? {
         let flags = Self.effectiveWorkFormFlags(
@@ -2560,6 +3020,7 @@ public final class PosterImageLoader: @unchecked Sendable {
             wantMotionComic: flags.wantMotionComic,
             isAnime: flags.isAnime,
             targetAspectRatio: targetAspectRatio,
+            allowCleanBackdropRescue: allowCleanBackdropRescue,
             priority: .userInitiated,
             completion: completion
         )
@@ -2598,7 +3059,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         hasOriginalPoster: Bool = true,
         wantMotionComic: Bool = false,
         isAnime: Bool = false,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        allowCleanBackdropRescue: Bool = true
     ) {
         let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawTitle.isEmpty else { return }
@@ -2627,7 +3089,8 @@ public final class PosterImageLoader: @unchecked Sendable {
             preferPortrait: preferPortrait,
             wantMotionComic: effectiveMotionComic,
             isAnime: effectiveAnime,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            allowCleanBackdropRescue: allowCleanBackdropRescue
         ) == nil
 
         let normKey = CanonicalTitleCleaner.normalizeIdentityKey(cleanTitle)
@@ -2671,6 +3134,7 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: effectiveMotionComic,
                     isAnime: effectiveAnime,
                     targetAspectRatio: targetAspectRatio,
+                    allowCleanBackdropRescue: allowCleanBackdropRescue,
                     priority: .utility
                 ) { _ in }
             }
@@ -2707,6 +3171,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         isAnime: Bool = false,
         targetAspectRatio: Double? = nil,
+        allowCleanBackdropRescue: Bool = false,
         priority: TaskPriority,
         completion: @escaping @MainActor (UIImage?) -> Void
     ) -> UUID? {
@@ -2734,34 +3199,67 @@ public final class PosterImageLoader: @unchecked Sendable {
             return nil
         }
 
+        let primaryBucket = Self.resolvedHeroAspectBucket(
+            preferPortrait: preferPortrait,
+            targetAspectRatio: targetAspectRatio
+        )
+        let useBackdropRescue = allowCleanBackdropRescue && (primaryBucket != .landscape)
+
         if let cached = cachedTextlessKeyArt(
             title: cleanTitle,
             year: effectiveYear,
             preferPortrait: preferPortrait,
             wantMotionComic: effectiveMotionComic,
             isAnime: effectiveAnime,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            allowCleanBackdropRescue: useBackdropRescue
         ) {
-            if let cardKey = Self.backfillCacheKey(
+            let hitYearlessKey = Self.textlessKeyArtCacheKey(
                 title: cleanTitle,
-                year: effectiveYear,
-                bucket: .card,
-                preferPortrait: true,
-                includeExtractedYear: true,
+                year: nil,
+                preferPortrait: preferPortrait,
+                includeExtractedYear: false,
                 wantMotionComic: effectiveMotionComic,
-                isAnime: effectiveAnime
-            ), standardMemoryCache.object(forKey: cardKey as NSString) == nil {
-                let hitYearlessKey = Self.textlessKeyArtCacheKey(
+                isAnime: effectiveAnime,
+                targetAspectRatio: targetAspectRatio
+            )
+            let knownUrl = readCachedTextlessUrlSync(cacheKey: cacheKey, yearlessKey: hitYearlessKey)
+            if Self.isStrictPortraitReplacementSize(cached),
+               let cardKey = Self.backfillCacheKey(
+                   title: cleanTitle,
+                   year: effectiveYear,
+                   bucket: .card,
+                   preferPortrait: true,
+                   includeExtractedYear: true,
+                   wantMotionComic: effectiveMotionComic,
+                   isAnime: effectiveAnime
+               ),
+               standardMemoryCache.object(forKey: cardKey as NSString) == nil
+            {
+                mirrorPortraitArtworkToBackfillCache(
+                    image: cached,
+                    data: nil,
+                    resolvedUrl: knownUrl,
                     title: cleanTitle,
-                    year: nil,
-                    preferPortrait: preferPortrait,
-                    includeExtractedYear: false,
+                    year: effectiveYear,
                     wantMotionComic: effectiveMotionComic,
                     isAnime: effectiveAnime,
-                    targetAspectRatio: targetAspectRatio
+                    isPrivate: false
                 )
-                let knownUrl = readCachedTextlessUrlSync(cacheKey: cacheKey, yearlessKey: hitYearlessKey)
-                mirrorPortraitArtworkToBackfillCache(
+            }
+            if Self.isLandscapeCardImage(cached),
+               let landscapeCardKey = Self.backfillCacheKey(
+                   title: cleanTitle,
+                   year: effectiveYear,
+                   bucket: .card,
+                   preferPortrait: false,
+                   includeExtractedYear: true,
+                   wantMotionComic: effectiveMotionComic,
+                   isAnime: effectiveAnime
+               ),
+               standardMemoryCache.object(forKey: landscapeCardKey as NSString) == nil
+            {
+                mirrorLandscapeArtworkToBackfillCache(
                     image: cached,
                     data: nil,
                     resolvedUrl: knownUrl,
@@ -2777,7 +3275,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         }
 
         let trimmedTmdbKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let missKey = "\(cacheKey)|tmdb:\(trimmedTmdbKey.isEmpty ? "0" : "1")|orig:\(hasOriginalPoster ? "1" : "0")"
+        let inFlightKey = useBackdropRescue ? "\(cacheKey)|rb1" : cacheKey
+        let missKey = "\(inFlightKey)|tmdb:\(trimmedTmdbKey.isEmpty ? "0" : "1")|orig:\(hasOriginalPoster ? "1" : "0")"
         let now = Date()
 
         textlessLock.lock()
@@ -2792,12 +3291,12 @@ public final class PosterImageLoader: @unchecked Sendable {
 
         let waiterID = UUID()
         var shouldStart = false
-        if let existing = inFlightTextlessKeyArt[cacheKey] {
+        if let existing = inFlightTextlessKeyArt[inFlightKey] {
             existing.waiters.append((id: waiterID, completion: completion))
         } else {
             let entry = InFlightTextlessKeyArt()
             entry.waiters.append((id: waiterID, completion: completion))
-            inFlightTextlessKeyArt[cacheKey] = entry
+            inFlightTextlessKeyArt[inFlightKey] = entry
             shouldStart = true
         }
         textlessLock.unlock()
@@ -2816,7 +3315,8 @@ public final class PosterImageLoader: @unchecked Sendable {
             )
             let task = Task.detached(priority: priority) { [weak self] in
                 guard let self = self else { return }
-                let resolved = await self.resolveTextlessKeyArtPipeline(
+                var usedLandscapeRescue = false
+                var resolved = await self.resolveTextlessKeyArtPipeline(
                     title: cleanTitle,
                     year: effectiveYear,
                     preferPortrait: preferPortrait,
@@ -2833,24 +3333,89 @@ public final class PosterImageLoader: @unchecked Sendable {
                 )
                 guard !Task.isCancelled else { return }
 
+                if resolved == nil && useBackdropRescue {
+                    let rescueKey = Self.textlessKeyArtCacheKey(
+                        title: cleanTitle,
+                        year: effectiveYear,
+                        preferPortrait: false,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime,
+                        targetAspectRatio: 16.0 / 9.0
+                    ) ?? "\(cacheKey)|L"
+                    if let cachedLandscape = self.cachedTextlessKeyArt(
+                        title: cleanTitle,
+                        year: effectiveYear,
+                        preferPortrait: false,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime,
+                        targetAspectRatio: 16.0 / 9.0
+                    ) {
+                        resolved = TextlessKeyArtResult(image: cachedLandscape, data: nil, resolvedUrl: nil)
+                        usedLandscapeRescue = true
+                    } else if let rescued = await self.resolveTextlessKeyArtPipeline(
+                        title: cleanTitle,
+                        year: effectiveYear,
+                        preferPortrait: false,
+                        tmdbApiKey: trimmedTmdbKey,
+                        cacheKey: rescueKey,
+                        maxPixelDimension: boundedMaxPx,
+                        displayScale: displayScale,
+                        videoId: videoId,
+                        videoBackdropUrl: videoBackdropUrl,
+                        hasOriginalPoster: false,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime,
+                        targetAspectRatio: 16.0 / 9.0
+                    ) {
+                        resolved = rescued
+                        usedLandscapeRescue = true
+                    }
+                    guard !Task.isCancelled else { return }
+                }
+
                 if let resolved = resolved {
+                    let targetCacheKey: String
+                    let targetYearlessKey: String?
+                    if usedLandscapeRescue {
+                        targetCacheKey = Self.textlessKeyArtCacheKey(
+                            title: cleanTitle,
+                            year: effectiveYear,
+                            preferPortrait: false,
+                            wantMotionComic: effectiveMotionComic,
+                            isAnime: effectiveAnime,
+                            targetAspectRatio: 16.0 / 9.0
+                        ) ?? cacheKey
+                        targetYearlessKey = Self.textlessKeyArtCacheKey(
+                            title: cleanTitle,
+                            year: nil,
+                            preferPortrait: false,
+                            includeExtractedYear: false,
+                            wantMotionComic: effectiveMotionComic,
+                            isAnime: effectiveAnime,
+                            targetAspectRatio: 16.0 / 9.0
+                        )
+                    } else {
+                        targetCacheKey = cacheKey
+                        targetYearlessKey = yearlessKey
+                    }
+
                     let cost = Self.imageMemoryCost(resolved.image)
-                    self.textlessKeyArtCache.setObject(resolved.image, forKey: cacheKey as NSString, cost: cost)
-                    if let yKey = yearlessKey, yKey != cacheKey {
+                    self.textlessKeyArtCache.setObject(resolved.image, forKey: targetCacheKey as NSString, cost: cost)
+                    if let yKey = targetYearlessKey, yKey != targetCacheKey {
                         self.textlessKeyArtCache.setObject(resolved.image, forKey: yKey as NSString, cost: cost)
                     }
 
                     self.recordResolvedTextlessMetadataSync(
-                        cacheKey: cacheKey,
-                        yearlessKey: yearlessKey,
+                        cacheKey: targetCacheKey,
+                        yearlessKey: targetYearlessKey,
                         missKey: missKey,
                         resolvedUrl: resolved.resolvedUrl
                     )
 
                     if let dataToSave = resolved.data, !dataToSave.isEmpty {
-                        let diskKey = Self.textlessDiskCacheKey(cacheKey)
-                        let yearlessDiskKey: String? = (yearlessKey != nil && yearlessKey != cacheKey)
-                            ? Self.textlessDiskCacheKey(yearlessKey!)
+                        let diskKey = Self.textlessDiskCacheKey(targetCacheKey)
+                        let yearlessDiskKey: String? = (targetYearlessKey != nil && targetYearlessKey != targetCacheKey)
+                            ? Self.textlessDiskCacheKey(targetYearlessKey!)
                             : nil
                         self.diskQueue.async { [weak self] in
                             self?.writeToDisk(data: dataToSave, cacheKey: diskKey)
@@ -2860,29 +3425,43 @@ public final class PosterImageLoader: @unchecked Sendable {
                         }
                     }
 
-                    self.mirrorPortraitArtworkToBackfillCache(
-                        image: resolved.image,
-                        data: resolved.data,
-                        resolvedUrl: resolved.resolvedUrl,
-                        title: cleanTitle,
-                        year: effectiveYear,
-                        wantMotionComic: effectiveMotionComic,
-                        isAnime: effectiveAnime,
-                        isPrivate: false
-                    )
-                    self.completeInFlightTextlessKeyArt(cacheKey: cacheKey, image: resolved.image)
+                    if Self.isStrictPortraitReplacementSize(resolved.image) {
+                        self.mirrorPortraitArtworkToBackfillCache(
+                            image: resolved.image,
+                            data: resolved.data,
+                            resolvedUrl: resolved.resolvedUrl,
+                            title: cleanTitle,
+                            year: effectiveYear,
+                            wantMotionComic: effectiveMotionComic,
+                            isAnime: effectiveAnime,
+                            isPrivate: false
+                        )
+                    }
+                    if Self.isLandscapeCardImage(resolved.image) {
+                        self.mirrorLandscapeArtworkToBackfillCache(
+                            image: resolved.image,
+                            data: resolved.data,
+                            resolvedUrl: resolved.resolvedUrl,
+                            title: cleanTitle,
+                            year: effectiveYear,
+                            wantMotionComic: effectiveMotionComic,
+                            isAnime: effectiveAnime,
+                            isPrivate: false
+                        )
+                    }
+                    self.completeInFlightTextlessKeyArt(cacheKey: inFlightKey, image: resolved.image)
                 } else {
                     let isDemo = await MainActor.run { AppStateStore.shared.isSimulatorDemoMode }
                     if !isDemo {
                         self.recordTextlessMissSync(missKey: missKey)
                     }
-                    self.completeInFlightTextlessKeyArt(cacheKey: cacheKey, image: nil)
+                    self.completeInFlightTextlessKeyArt(cacheKey: inFlightKey, image: nil)
                 }
             }
 
             var shouldCancel = false
             textlessLock.lock()
-            if let entry = inFlightTextlessKeyArt[cacheKey] {
+            if let entry = inFlightTextlessKeyArt[inFlightKey] {
                 entry.asyncTask = task
             } else {
                 shouldCancel = true
@@ -2946,6 +3525,927 @@ public final class PosterImageLoader: @unchecked Sendable {
                 waiter.completion(image)
             }
         }
+    }
+
+    // MARK: - Landscape 16:9 Card Artwork Loader (Continue Watching / Widescreen Radar / Bento / Recent Strip)
+
+    private static func landscapeCardCacheKey(
+        title: String,
+        year: String?,
+        includeExtractedYear: Bool = true,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false
+    ) -> String? {
+        let rawTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else { return nil }
+        let flags = effectiveWorkFormFlags(
+            title: rawTitle,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        )
+        let cleanedTitle = CanonicalTitleCleaner.clean(rawTitle)
+        let normalizedTitle = CanonicalTitleCleaner.normalizeIdentityKey(
+            cleanedTitle.isEmpty ? rawTitle : cleanedTitle
+        )
+        guard !normalizedTitle.isEmpty else { return nil }
+        let effectiveYear = includeExtractedYear
+            ? (CanonicalTitleCleaner.extractYear(from: rawTitle, fallbackYear: year) ?? "")
+            : ""
+        let cleanYear = String(effectiveYear.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4))
+        let workTag = AnimeContextResolver.cacheKeySuffix(
+            wantMotionComic: flags.wantMotionComic,
+            isAnime: flags.isAnime
+        )
+        return "lcard|\(normalizedTitle)|\(cleanYear)|\(workTag)"
+    }
+
+    /// Exposes canonical landscape card cache key generation for unit and simulator regression tests.
+    public static func landscapeCardCacheKeyForTesting(
+        title: String,
+        year: String? = nil,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false
+    ) -> String {
+        landscapeCardCacheKey(
+            title: title,
+            year: year,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        ) ?? ""
+    }
+
+    /// Synchronous O(1) RAM lookup for verified landscape (`width >= height * 1.25`) card artwork.
+    /// Never returns a cropped 2:3 portrait poster. Strictly isolates Privacy Space (`isPrivate == true`).
+    public func cachedLandscapeCardArtwork(
+        urlString: String?,
+        backdropUrl: String? = nil,
+        headers: [String: String] = [:],
+        isPrivate: Bool = false,
+        title: String? = nil,
+        year: String? = nil,
+        maxPixelDimension: CGFloat = 1280,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false
+    ) -> UIImage? {
+        let cleanBackdrop = (backdropUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanBackdrop.isEmpty,
+           (isPrivate || !CuratedDiscoveryService.isLikelyVerticalPosterUrl(cleanBackdrop)),
+           let hit = cachedImage(
+               urlString: cleanBackdrop,
+               headers: headers,
+               isPrivate: isPrivate,
+               title: nil,
+               year: nil,
+               preferHighRes: false,
+               maxPixelDimension: maxPixelDimension,
+               preferPortrait: false
+           ),
+           Self.isLandscapeCardImage(hit)
+        {
+            return hit
+        }
+
+        let cleanUrl = (urlString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanUrl.isEmpty,
+           (isPrivate || !CuratedDiscoveryService.isLikelyVerticalPosterUrl(cleanUrl)),
+           let hit = cachedImage(
+               urlString: cleanUrl,
+               headers: headers,
+               isPrivate: isPrivate,
+               title: nil,
+               year: nil,
+               preferHighRes: false,
+               maxPixelDimension: maxPixelDimension,
+               preferPortrait: false
+           ),
+           Self.isLandscapeCardImage(hit)
+        {
+            return hit
+        }
+
+        guard !isPrivate,
+              let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTitle.isEmpty
+        else {
+            return nil
+        }
+
+        let flags = Self.effectiveWorkFormFlags(
+            title: rawTitle,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        )
+        let parsed = CanonicalTitleCleaner.parse(rawTitle, year: year)
+        let cleanTitle = parsed.cleanedTitle.isEmpty ? rawTitle : parsed.cleanedTitle
+        let effectiveYear = CanonicalTitleCleaner.extractYear(from: rawTitle, fallbackYear: year)
+            ?? parsed.extractedYear
+
+        if let textlessHit = cachedTextlessKeyArt(
+            title: cleanTitle,
+            year: effectiveYear,
+            preferPortrait: false,
+            wantMotionComic: flags.wantMotionComic,
+            isAnime: flags.isAnime,
+            targetAspectRatio: 16.0 / 9.0
+        ), Self.isLandscapeCardImage(textlessHit) {
+            return textlessHit
+        }
+
+        let normTitle = CanonicalTitleCleaner.normalizeIdentityKey(cleanTitle)
+        guard !normTitle.isEmpty else { return nil }
+        let workTag = AnimeContextResolver.cacheKeySuffix(
+            wantMotionComic: flags.wantMotionComic,
+            isAnime: flags.isAnime
+        )
+        let cleanYear = String((effectiveYear ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(4))
+        let yearsToProbe: [String] = cleanYear.isEmpty ? [""] : [cleanYear, ""]
+
+        for probeYear in yearsToProbe {
+            for bucketTag in ["heroUhd", "card", "thumb"] {
+                let key = "std|backfill|\(bucketTag)|L|\(normTitle)|\(probeYear)|\(workTag)" as NSString
+                if let hit = standardMemoryCache.object(forKey: key),
+                   Self.isLandscapeCardImage(hit)
+                {
+                    return hit
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Resolves authentic landscape (`width >= height * 1.25`) artwork for 16:9 horizontal shelf cards
+    /// (Continue Watching, Widescreen Radar, iPad Bento, and Recent Watch Strip) instead of cropping
+    /// vertical 2:3 posters. Deduplicated in-flight, LIFO concurrency-bounded, and Privacy Space isolated.
+    @discardableResult
+    public func loadLandscapeCardArtwork(
+        urlString: String?,
+        backdropUrl: String? = nil,
+        headers: [String: String] = [:],
+        isPrivate: Bool = false,
+        title: String? = nil,
+        year: String? = nil,
+        tmdbApiKey: String = "",
+        videoId: String? = nil,
+        maxPixelDimension: CGFloat = 1280,
+        priority: LoadPriority = .visibleCard,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false,
+        completion: @escaping @MainActor (UIImage?) -> Void
+    ) -> PosterImageLoadToken? {
+        let rawTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUrl = (urlString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBackdrop = (backdropUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBackdrop: String = (!rawBackdrop.isEmpty && (isPrivate || !CuratedDiscoveryService.isLikelyVerticalPosterUrl(rawBackdrop)))
+            ? rawBackdrop
+            : ""
+
+        let flags = Self.effectiveWorkFormFlags(
+            title: rawTitle,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        )
+        let effectiveMotionComic = flags.wantMotionComic
+        let effectiveAnime = flags.isAnime
+        let parsed = CanonicalTitleCleaner.parse(rawTitle, year: year)
+        let cleanTitle = parsed.cleanedTitle.isEmpty ? rawTitle : parsed.cleanedTitle
+        let effectiveYear = CanonicalTitleCleaner.extractYear(from: rawTitle, fallbackYear: year)
+            ?? parsed.extractedYear
+
+        if let hit = cachedLandscapeCardArtwork(
+            urlString: cleanUrl.isEmpty ? nil : cleanUrl,
+            backdropUrl: cleanBackdrop.isEmpty ? nil : cleanBackdrop,
+            headers: headers,
+            isPrivate: isPrivate,
+            title: cleanTitle.isEmpty ? nil : cleanTitle,
+            year: effectiveYear,
+            maxPixelDimension: maxPixelDimension,
+            wantMotionComic: effectiveMotionComic,
+            isAnime: effectiveAnime
+        ) {
+            Self.deliverTextlessCompletion(hit, synchronouslyIfMain: false, to: completion)
+            return nil
+        }
+
+        let titleCacheKey: String? = (!isPrivate && !cleanTitle.isEmpty)
+            ? Self.landscapeCardCacheKey(
+                title: cleanTitle,
+                year: effectiveYear,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime
+            )
+            : nil
+        let yearlessTitleCacheKey: String? = (!isPrivate && !cleanTitle.isEmpty)
+            ? Self.landscapeCardCacheKey(
+                title: cleanTitle,
+                year: nil,
+                includeExtractedYear: false,
+                wantMotionComic: effectiveMotionComic,
+                isAnime: effectiveAnime
+            )
+            : nil
+
+        let inFlightKey: String
+        if !cleanBackdrop.isEmpty {
+            inFlightKey = "lcard_bd|\(isPrivate ? "1" : "0")|\(cleanBackdrop)"
+        } else if let tKey = titleCacheKey {
+            inFlightKey = tKey
+        } else if !cleanUrl.isEmpty, (isPrivate || Self.isLikelyDirectLandscapeOrLocalUrl(cleanUrl)) {
+            inFlightKey = "lcard_direct|\(isPrivate ? "1" : "0")|\(cleanUrl)"
+        } else {
+            Self.deliverTextlessCompletion(nil, synchronouslyIfMain: false, to: completion)
+            return nil
+        }
+
+        let effectiveTmdbKey: String
+        if isPrivate {
+            effectiveTmdbKey = ""
+        } else {
+            let trimmedArg = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            effectiveTmdbKey = trimmedArg.isEmpty
+                ? IOSStorageManager.shared.tmdbApiKey().trimmingCharacters(in: .whitespacesAndNewlines)
+                : trimmedArg
+        }
+
+        let missKey = "\(inFlightKey)|tmdb:\(effectiveTmdbKey.isEmpty ? "0" : "1")"
+        if !isPrivate && cleanBackdrop.isEmpty {
+            let now = Date()
+            textlessLock.lock()
+            if let until = landscapeCardMissUntil[missKey] {
+                if now < until {
+                    textlessLock.unlock()
+                    Self.deliverTextlessCompletion(nil, synchronouslyIfMain: false, to: completion)
+                    return nil
+                }
+                landscapeCardMissUntil.removeValue(forKey: missKey)
+            }
+            textlessLock.unlock()
+        }
+
+        let waiterID = UUID()
+        var shouldStart = false
+        textlessLock.lock()
+        if let existing = inFlightLandscapeCard[inFlightKey] {
+            existing.waiters.append((id: waiterID, completion: completion))
+        } else {
+            let entry = InFlightTextlessKeyArt()
+            entry.waiters.append((id: waiterID, completion: completion))
+            inFlightLandscapeCard[inFlightKey] = entry
+            shouldStart = true
+        }
+        textlessLock.unlock()
+
+        if shouldStart {
+            let displayScale = currentDisplayScale()
+            let boundedMaxPx = min(max(640, maxPixelDimension), 1600)
+            let swiftPriority = Self.taskPriority(for: priority)
+            let task = Task.detached(priority: swiftPriority) { [weak self] in
+                guard let self = self else { return }
+                let resolved: TextlessKeyArtResult? = await self.landscapeCardThrottle.run { [weak self] in
+                    guard let self = self else { return nil }
+                    return await self.resolveLandscapeCardPipeline(
+                        cleanUrl: cleanUrl,
+                        cleanBackdrop: cleanBackdrop,
+                        callerHeaders: headers,
+                        isPrivate: isPrivate,
+                        cleanTitle: cleanTitle,
+                        effectiveYear: effectiveYear,
+                        tmdbApiKey: effectiveTmdbKey,
+                        videoId: videoId,
+                        titleCacheKey: titleCacheKey,
+                        yearlessTitleCacheKey: yearlessTitleCacheKey,
+                        maxPixelDimension: boundedMaxPx,
+                        displayScale: displayScale,
+                        wantMotionComic: effectiveMotionComic,
+                        isAnime: effectiveAnime
+                    )
+                }
+                guard !Task.isCancelled else { return }
+
+                if let resolved = resolved {
+                    if isPrivate {
+                        let urlForKey = !cleanBackdrop.isEmpty ? cleanBackdrop : cleanUrl
+                        if !urlForKey.isEmpty {
+                            let privKey = Self.cacheKey(
+                                urlString: urlForKey,
+                                headers: headers,
+                                isPrivate: true,
+                                preferHighRes: false,
+                                bucket: .card,
+                                maxPixelDimension: Int(boundedMaxPx)
+                            )
+                            self.storeInMemory(resolved.image, keys: [privKey], isPrivate: true)
+                        }
+                    } else {
+                        if let tKey = titleCacheKey {
+                            self.recordResolvedLandscapeCardMetadataSync(
+                                cacheKey: tKey,
+                                yearlessKey: yearlessTitleCacheKey,
+                                missKey: missKey,
+                                resolvedUrl: resolved.resolvedUrl
+                            )
+                        } else {
+                            self.clearLandscapeCardMissSync(missKey: missKey)
+                        }
+
+                        if !cleanBackdrop.isEmpty {
+                            let bdKey = Self.cacheKey(
+                                urlString: cleanBackdrop,
+                                headers: headers,
+                                isPrivate: false,
+                                preferHighRes: false,
+                                bucket: .card,
+                                maxPixelDimension: Int(boundedMaxPx)
+                            )
+                            self.storeInMemory(resolved.image, keys: [bdKey], isPrivate: false)
+                        }
+                        if !cleanUrl.isEmpty,
+                           let resUrl = resolved.resolvedUrl,
+                           resUrl == cleanUrl
+                        {
+                            let directKey = Self.cacheKey(
+                                urlString: cleanUrl,
+                                headers: headers,
+                                isPrivate: false,
+                                preferHighRes: false,
+                                bucket: .card,
+                                maxPixelDimension: Int(boundedMaxPx)
+                            )
+                            self.storeInMemory(resolved.image, keys: [directKey], isPrivate: false)
+                        }
+                        if !cleanTitle.isEmpty {
+                            self.mirrorLandscapeArtworkToBackfillCache(
+                                image: resolved.image,
+                                data: resolved.data,
+                                resolvedUrl: resolved.resolvedUrl,
+                                title: cleanTitle,
+                                year: effectiveYear,
+                                wantMotionComic: effectiveMotionComic,
+                                isAnime: effectiveAnime,
+                                isPrivate: false,
+                                allowOverwriteHigherRes: false
+                            )
+                        }
+                    }
+                    self.completeInFlightLandscapeCard(cacheKey: inFlightKey, image: resolved.image)
+                } else {
+                    if !isPrivate {
+                        let isDemo = await MainActor.run { AppStateStore.shared.isSimulatorDemoMode }
+                        if !isDemo && cleanBackdrop.isEmpty {
+                            self.recordLandscapeCardMissSync(missKey: missKey)
+                        }
+                    }
+                    self.completeInFlightLandscapeCard(cacheKey: inFlightKey, image: nil)
+                }
+            }
+
+            var shouldCancel = false
+            textlessLock.lock()
+            if let entry = inFlightLandscapeCard[inFlightKey] {
+                entry.asyncTask = task
+            } else {
+                shouldCancel = true
+            }
+            textlessLock.unlock()
+            if shouldCancel {
+                task.cancel()
+            }
+        }
+
+        return PosterImageLoadToken { [weak self] in
+            self?.cancelLandscapeCardWaiter(cacheKey: inFlightKey, waiterID: waiterID)
+        }
+    }
+
+    /// Background `.utility` prefetch warming authentic 16:9 landscape artwork for upcoming
+    /// Continue Watching / Widescreen Radar shelf cards ahead of horizontal scrolling.
+    public func prefetchLandscapeCardArtwork(
+        urlString: String?,
+        backdropUrl: String? = nil,
+        headers: [String: String] = [:],
+        isPrivate: Bool = false,
+        title: String? = nil,
+        year: String? = nil,
+        tmdbApiKey: String = "",
+        videoId: String? = nil,
+        maxPixelDimension: CGFloat = 1280,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false
+    ) {
+        if cachedLandscapeCardArtwork(
+            urlString: urlString,
+            backdropUrl: backdropUrl,
+            headers: headers,
+            isPrivate: isPrivate,
+            title: title,
+            year: year,
+            maxPixelDimension: maxPixelDimension,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        ) != nil {
+            return
+        }
+        guard let pKey = Self.landscapeCardPrefetchKey(
+            urlString: urlString,
+            backdropUrl: backdropUrl,
+            isPrivate: isPrivate,
+            title: title,
+            year: year,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        ) else {
+            return
+        }
+
+        let prefetchID = UUID()
+        var alreadyPrefetching = false
+        stateQueue.sync {
+            if prefetchTokens[pKey] != nil {
+                alreadyPrefetching = true
+            } else {
+                prefetchTokens[pKey] = (id: prefetchID, isPrivate: isPrivate, token: nil)
+            }
+        }
+        guard !alreadyPrefetching else { return }
+
+        let token = loadLandscapeCardArtwork(
+            urlString: urlString,
+            backdropUrl: backdropUrl,
+            headers: headers,
+            isPrivate: isPrivate,
+            title: title,
+            year: year,
+            tmdbApiKey: tmdbApiKey,
+            videoId: videoId,
+            maxPixelDimension: maxPixelDimension,
+            priority: .backgroundPrefetch,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        ) { [weak self] _ in
+            self?.stateQueue.async {
+                if self?.prefetchTokens[pKey]?.id == prefetchID {
+                    self?.prefetchTokens.removeValue(forKey: pKey)
+                }
+            }
+        }
+
+        var shouldCancel = false
+        stateQueue.sync {
+            if let token = token, prefetchTokens[pKey]?.id == prefetchID {
+                prefetchTokens[pKey] = (id: prefetchID, isPrivate: isPrivate, token: token)
+            } else if prefetchTokens[pKey]?.id == prefetchID {
+                prefetchTokens.removeValue(forKey: pKey)
+            } else {
+                shouldCancel = true
+            }
+        }
+        if shouldCancel {
+            token?.cancel()
+        }
+    }
+
+    /// Cancels a previously scheduled landscape card prefetch when the item scrolls away.
+    public func cancelLandscapeCardPrefetch(
+        urlString: String?,
+        backdropUrl: String? = nil,
+        isPrivate: Bool = false,
+        title: String? = nil,
+        year: String? = nil,
+        wantMotionComic: Bool = false,
+        isAnime: Bool = false
+    ) {
+        guard let pKey = Self.landscapeCardPrefetchKey(
+            urlString: urlString,
+            backdropUrl: backdropUrl,
+            isPrivate: isPrivate,
+            title: title,
+            year: year,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime
+        ) else {
+            return
+        }
+        var tokenToCancel: PosterImageLoadToken?
+        stateQueue.sync {
+            tokenToCancel = prefetchTokens.removeValue(forKey: pKey)?.token
+        }
+        tokenToCancel?.cancel()
+    }
+
+    private static func landscapeCardPrefetchKey(
+        urlString: String?,
+        backdropUrl: String?,
+        isPrivate: Bool,
+        title: String?,
+        year: String?,
+        wantMotionComic: Bool,
+        isAnime: Bool
+    ) -> String? {
+        let cleanBackdrop = (backdropUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanBackdrop.isEmpty, (isPrivate || !CuratedDiscoveryService.isLikelyVerticalPosterUrl(cleanBackdrop)) {
+            return "lcard_pf|bd|\(isPrivate ? "1" : "0")|\(cleanBackdrop)"
+        }
+        let rawTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !isPrivate, !rawTitle.isEmpty,
+           let tKey = landscapeCardCacheKey(
+               title: rawTitle,
+               year: year,
+               wantMotionComic: wantMotionComic,
+               isAnime: isAnime
+           )
+        {
+            return "lcard_pf|\(tKey)"
+        }
+        let cleanUrl = (urlString ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanUrl.isEmpty {
+            return "lcard_pf|url|\(isPrivate ? "1" : "0")|\(cleanUrl)"
+        }
+        return nil
+    }
+
+    private func cancelLandscapeCardWaiter(cacheKey: String, waiterID: UUID) {
+        var taskToCancel: Task<Void, Never>?
+        textlessLock.lock()
+        if let entry = inFlightLandscapeCard[cacheKey] {
+            entry.waiters.removeAll { $0.id == waiterID }
+            if entry.waiters.isEmpty {
+                taskToCancel = entry.asyncTask
+                inFlightLandscapeCard.removeValue(forKey: cacheKey)
+            }
+        }
+        textlessLock.unlock()
+        taskToCancel?.cancel()
+    }
+
+    private func completeInFlightLandscapeCard(cacheKey: String, image: UIImage?) {
+        textlessLock.lock()
+        let waiters = inFlightLandscapeCard.removeValue(forKey: cacheKey)?.waiters ?? []
+        textlessLock.unlock()
+
+        guard !waiters.isEmpty else { return }
+        Task { @MainActor in
+            for waiter in waiters {
+                waiter.completion(image)
+            }
+        }
+    }
+
+    private func recordResolvedLandscapeCardMetadataSync(
+        cacheKey: String,
+        yearlessKey: String?,
+        missKey: String,
+        resolvedUrl: String?
+    ) {
+        textlessLock.lock()
+        if let resolvedUrl = resolvedUrl, !resolvedUrl.isEmpty {
+            landscapeCardUrlCache[cacheKey] = resolvedUrl
+            if let yKey = yearlessKey, yKey != cacheKey {
+                landscapeCardUrlCache[yKey] = resolvedUrl
+            }
+        }
+        landscapeCardMissUntil.removeValue(forKey: missKey)
+        textlessLock.unlock()
+    }
+
+    private func clearLandscapeCardMissSync(missKey: String) {
+        textlessLock.lock()
+        landscapeCardMissUntil.removeValue(forKey: missKey)
+        textlessLock.unlock()
+    }
+
+    private func recordLandscapeCardMissSync(missKey: String) {
+        textlessLock.lock()
+        landscapeCardMissUntil[missKey] = Date().addingTimeInterval(Self.textlessKeyArtMissTtlSeconds)
+        textlessLock.unlock()
+    }
+
+    private func readCachedLandscapeCardUrlSync(cacheKey: String, yearlessKey: String?) -> String? {
+        textlessLock.lock()
+        defer { textlessLock.unlock() }
+        if let exact = landscapeCardUrlCache[cacheKey], !exact.isEmpty {
+            return exact
+        }
+        if let yKey = yearlessKey, yKey != cacheKey,
+           let fallback = landscapeCardUrlCache[yKey], !fallback.isEmpty
+        {
+            return fallback
+        }
+        return nil
+    }
+
+    private func clearCachedLandscapeCardUrlIfMatchesSync(
+        cacheKey: String,
+        yearlessKey: String?,
+        expectedUrl: String
+    ) {
+        textlessLock.lock()
+        if landscapeCardUrlCache[cacheKey] == expectedUrl {
+            landscapeCardUrlCache.removeValue(forKey: cacheKey)
+        }
+        if let yKey = yearlessKey, landscapeCardUrlCache[yKey] == expectedUrl {
+            landscapeCardUrlCache.removeValue(forKey: yKey)
+        }
+        textlessLock.unlock()
+    }
+
+    private func fetchDirectLandscapeImage(
+        rawUrlString: String,
+        callerHeaders: [String: String],
+        isPrivate: Bool,
+        maxPixelDimension: CGFloat,
+        displayScale: CGFloat,
+        requireCardResolution: Bool
+    ) async -> TextlessKeyArtResult? {
+        guard !rawUrlString.isEmpty, !Task.isCancelled else { return nil }
+        let lowerRaw = rawUrlString.lowercased()
+        let rawExtracted = Self.extractUrlAndInlineHeaders(from: rawUrlString)
+        let rawProxySource = rawExtracted.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isImageProxyUrl = (Self.unwrapCatpawImageProxy(rawProxySource) != nil)
+        let isCatpawProxyCandidate = isImageProxyUrl || rawProxySource.lowercased().hasPrefix("catpaw://")
+
+        func passesLandscapeGate(_ image: UIImage) -> Bool {
+            if requireCardResolution {
+                return Self.isAcceptableLandscapeCardImage(image)
+            }
+            let normalized = image.imageOrientation == .up ? image : Self.normalizeImageOrientationToUp(image)
+            let w = Self.decodedPixelWidth(of: normalized)
+            let h = Self.decodedPixelHeight(of: normalized)
+            return w >= 320 && h >= 180 && Double(w) >= Double(h) * Self.minLandscapeCardAspectRatio
+        }
+
+        if lowerRaw.hasPrefix("data:image/") {
+            if let data = Self.decodeBase64DataUrl(rawUrlString),
+               let decoded = Self.decodeDownsampledImage(
+                   from: data,
+                   maxPixelDimension: maxPixelDimension,
+                   scale: displayScale
+               ),
+               passesLandscapeGate(decoded)
+            {
+                return TextlessKeyArtResult(image: decoded, data: data, resolvedUrl: rawUrlString)
+            }
+            return nil
+        }
+
+        if !isImageProxyUrl
+            && (lowerRaw.hasPrefix("file://") || (rawUrlString.hasPrefix("/") && !rawUrlString.hasPrefix("//")))
+        {
+            let fileURL = lowerRaw.hasPrefix("file://")
+                ? URL(string: rawUrlString)
+                : URL(fileURLWithPath: rawUrlString)
+            if let fileURL = fileURL,
+               let data = try? Data(contentsOf: fileURL),
+               !data.isEmpty,
+               data.count <= Self.maxImageBytes,
+               let decoded = Self.decodeDownsampledImage(
+                   from: data,
+                   maxPixelDimension: maxPixelDimension,
+                   scale: displayScale
+               ),
+               passesLandscapeGate(decoded)
+            {
+                return TextlessKeyArtResult(image: decoded, data: data, resolvedUrl: rawUrlString)
+            }
+            return nil
+        }
+
+        let normalizedNetworkRawUrl = rawUrlString.hasPrefix("//")
+            ? ("https:" + rawUrlString)
+            : rawUrlString
+
+        if !isPrivate, callerHeaders.isEmpty,
+           let parsedUrl = Self.makeSafeURL(from: normalizedNetworkRawUrl),
+           Self.isTmdbImageURL(parsedUrl)
+        {
+            if let hit = await downloadKnownTextlessUrl(
+                normalizedNetworkRawUrl,
+                preferPortrait: false,
+                maxPixelDimension: maxPixelDimension,
+                displayScale: displayScale,
+                targetAspectRatio: 16.0 / 9.0,
+                qualityTier: .landscapeCard
+            ) {
+                return hit
+            }
+            return nil
+        }
+
+        let attempts = Self.buildFetchAttempts(
+            rawUrlString: normalizedNetworkRawUrl,
+            callerHeaders: callerHeaders,
+            preferHighRes: true,
+            maxPixelDimension: maxPixelDimension
+        )
+        var fetched: (image: UIImage, data: Data)?
+        if !attempts.isEmpty {
+            let policy = await resolveMediaServerPolicy(for: attempts[0].url)
+            fetched = await executeFetchAttempts(
+                attempts,
+                isPrivate: isPrivate,
+                policy: policy,
+                maxPixelDimension: maxPixelDimension,
+                displayScale: displayScale,
+                autoCorrectSidewaysPortrait: false,
+                attemptTimeoutSeconds: 3.0
+            )
+        }
+        if fetched == nil, !Task.isCancelled, isCatpawProxyCandidate {
+            if let localProxyUrlStr = try? await CatpawSourceHost.shared.resolveLocalProxyUrl(rawProxySource),
+               let localProxyUrl = Self.makeSafeURL(from: localProxyUrlStr)
+            {
+                var proxyHeaders = Self.mergeHeaders(base: callerHeaders, override: rawExtracted.headers)
+                if !Self.hasHeader("accept", in: proxyHeaders) {
+                    proxyHeaders["Accept"] = Self.genericAccept
+                }
+                let proxyAttempt = PosterFetchAttempt(
+                    url: localProxyUrl,
+                    headers: Self.canonicalizeHeaders(proxyHeaders)
+                )
+                fetched = await executeFetchAttempts(
+                    [proxyAttempt],
+                    isPrivate: isPrivate,
+                    policy: nil,
+                    maxPixelDimension: maxPixelDimension,
+                    displayScale: displayScale,
+                    autoCorrectSidewaysPortrait: false,
+                    attemptTimeoutSeconds: 3.5
+                )
+            }
+        }
+        guard let valid = fetched, passesLandscapeGate(valid.image) else {
+            return nil
+        }
+        return TextlessKeyArtResult(image: valid.image, data: valid.data, resolvedUrl: rawUrlString)
+    }
+
+    private func resolveLandscapeCardPipeline(
+        cleanUrl: String,
+        cleanBackdrop: String,
+        callerHeaders: [String: String],
+        isPrivate: Bool,
+        cleanTitle: String,
+        effectiveYear: String?,
+        tmdbApiKey: String,
+        videoId: String?,
+        titleCacheKey: String?,
+        yearlessTitleCacheKey: String?,
+        maxPixelDimension: CGFloat,
+        displayScale: CGFloat,
+        wantMotionComic: Bool,
+        isAnime: Bool
+    ) async -> TextlessKeyArtResult? {
+        guard !Task.isCancelled else { return nil }
+
+        // 1. Indexed disk cache fast-path (public titles only; ~1ms on repeat launches)
+        if !isPrivate && !cleanTitle.isEmpty {
+            var diskKeys: [String] = []
+            if let d1 = Self.backfillDiskCacheKey(
+                title: cleanTitle,
+                year: effectiveYear,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: true,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime
+            ) {
+                diskKeys.append(d1)
+            }
+            if let d2 = Self.backfillDiskCacheKey(
+                title: cleanTitle,
+                year: nil,
+                preferHighRes: false,
+                maxPixelDimension: 0,
+                preferPortrait: false,
+                includeExtractedYear: false,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime
+            ), !diskKeys.contains(d2) {
+                diskKeys.append(d2)
+            }
+            if let tk1 = Self.textlessKeyArtCacheKey(
+                title: cleanTitle,
+                year: effectiveYear,
+                preferPortrait: false,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime,
+                targetAspectRatio: 16.0 / 9.0
+            ) {
+                let tdk1 = Self.textlessDiskCacheKey(tk1)
+                if !diskKeys.contains(tdk1) { diskKeys.append(tdk1) }
+            }
+            if let tk2 = Self.textlessKeyArtCacheKey(
+                title: cleanTitle,
+                year: nil,
+                preferPortrait: false,
+                includeExtractedYear: false,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime,
+                targetAspectRatio: 16.0 / 9.0
+            ) {
+                let tdk2 = Self.textlessDiskCacheKey(tk2)
+                if !diskKeys.contains(tdk2) { diskKeys.append(tdk2) }
+            }
+            for dk in diskKeys {
+                if Task.isCancelled { return nil }
+                if let diskImg = await readDiskImage(
+                    cacheKey: dk,
+                    maxPixelDimension: maxPixelDimension,
+                    displayScale: displayScale
+                ), Self.isAcceptableLandscapeCardImage(diskImg) {
+                    return TextlessKeyArtResult(image: diskImg, data: nil, resolvedUrl: nil)
+                }
+            }
+        }
+
+        guard !Task.isCancelled else { return nil }
+
+        // 2. Explicit non-poster backdrop URL fast-path (SeriesScrapeOverride / CmsVideo.backdropUrl / Emby Backdrop)
+        if !cleanBackdrop.isEmpty {
+            if let directBackdrop = await fetchDirectLandscapeImage(
+                rawUrlString: cleanBackdrop,
+                callerHeaders: callerHeaders,
+                isPrivate: isPrivate,
+                maxPixelDimension: maxPixelDimension,
+                displayScale: displayScale,
+                requireCardResolution: false
+            ) {
+                return directBackdrop
+            }
+        }
+
+        guard !Task.isCancelled else { return nil }
+
+        // 3. Direct URL probe when private OR when URL is local/LAN/explicitly landscape
+        if !cleanUrl.isEmpty,
+           (isPrivate || Self.isLikelyDirectLandscapeOrLocalUrl(cleanUrl))
+        {
+            if let directLandscape = await fetchDirectLandscapeImage(
+                rawUrlString: cleanUrl,
+                callerHeaders: callerHeaders,
+                isPrivate: isPrivate,
+                maxPixelDimension: maxPixelDimension,
+                displayScale: displayScale,
+                requireCardResolution: false
+            ) {
+                return directLandscape
+            }
+        }
+
+        // Strict Privacy Space boundary: never query external metadata APIs when isPrivate == true.
+        guard !isPrivate, !cleanTitle.isEmpty, !Task.isCancelled else {
+            return nil
+        }
+
+        // 4. Session-cached verified landscape card URL fast-path (e.g. after memory warning eviction)
+        if let tKey = titleCacheKey,
+           let knownUrl = readCachedLandscapeCardUrlSync(cacheKey: tKey, yearlessKey: yearlessTitleCacheKey)
+        {
+            if let redownloaded = await downloadKnownTextlessUrl(
+                knownUrl,
+                preferPortrait: false,
+                maxPixelDimension: maxPixelDimension,
+                displayScale: displayScale,
+                targetAspectRatio: 16.0 / 9.0,
+                qualityTier: .landscapeCard
+            ) {
+                return redownloaded
+            }
+            clearCachedLandscapeCardUrlIfMatchesSync(
+                cacheKey: tKey,
+                yearlessKey: yearlessTitleCacheKey,
+                expectedUrl: knownUrl
+            )
+        }
+
+        guard !Task.isCancelled else { return nil }
+
+        // 5. Full multi-channel landscape artwork resolution (TMDB w1280/w780, Douban type=W,
+        //    Bilibili 16:9, Tencent horizontal, iQIYI horizontal, Baike -> Douban type=S -> Bing wide).
+        let textlessKey = Self.textlessKeyArtCacheKey(
+            title: cleanTitle,
+            year: effectiveYear,
+            preferPortrait: false,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime,
+            targetAspectRatio: 16.0 / 9.0
+        ) ?? (titleCacheKey ?? cleanTitle)
+
+        return await resolveTextlessKeyArtPipeline(
+            title: cleanTitle,
+            year: effectiveYear,
+            preferPortrait: false,
+            tmdbApiKey: tmdbApiKey,
+            cacheKey: textlessKey,
+            maxPixelDimension: maxPixelDimension,
+            displayScale: displayScale,
+            videoId: videoId,
+            videoBackdropUrl: cleanBackdrop.isEmpty ? nil : cleanBackdrop,
+            hasOriginalPoster: false,
+            wantMotionComic: wantMotionComic,
+            isAnime: isAnime,
+            targetAspectRatio: 16.0 / 9.0,
+            qualityTier: .landscapeCard
+        )
     }
 
     private static func resolvedHeroAspectBucket(
@@ -3135,6 +4635,34 @@ public final class PosterImageLoader: @unchecked Sendable {
         privateMemoryCache.removeAllObjects()
         privateColorCache.removeAllObjects()
         CinemaDepthTitleView.purgePrivateDecodedLogoCache()
+
+        var privLandscapeTasksToCancel: [Task<Void, Never>] = []
+        var privLandscapeWaitersToClear: [@MainActor (UIImage?) -> Void] = []
+        textlessLock.lock()
+        let privLandscapeKeys = inFlightLandscapeCard.keys.filter {
+            $0.hasPrefix("lcard_bd|1|") || $0.hasPrefix("lcard_direct|1|")
+        }
+        for key in privLandscapeKeys {
+            if let entry = inFlightLandscapeCard.removeValue(forKey: key) {
+                if let task = entry.asyncTask {
+                    privLandscapeTasksToCancel.append(task)
+                }
+                privLandscapeWaitersToClear.append(contentsOf: entry.waiters.map { $0.completion })
+            }
+        }
+        textlessLock.unlock()
+        for task in privLandscapeTasksToCancel {
+            task.cancel()
+        }
+        if !privLandscapeWaitersToClear.isEmpty {
+            let pendingCallbacks = privLandscapeWaitersToClear
+            Task { @MainActor in
+                for callback in pendingCallbacks {
+                    callback(nil)
+                }
+            }
+        }
+
         stateQueue.async { [weak self] in
             guard let self = self else { return }
             let privPrefetchKeys = self.prefetchTokens.compactMap { $0.value.isPrivate ? $0.key : nil }
@@ -3170,6 +4698,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         textlessLock.lock()
         textlessKeyArtUrlCache.removeAll()
         textlessKeyArtMissUntil.removeAll()
+        landscapeCardUrlCache.removeAll()
+        landscapeCardMissUntil.removeAll()
         doubanSubjectIdCache.removeAll()
         for (_, entry) in inFlightTextlessKeyArt {
             if let task = entry.asyncTask {
@@ -3178,6 +4708,13 @@ public final class PosterImageLoader: @unchecked Sendable {
             textlessWaitersToClear.append(contentsOf: entry.waiters.map { $0.completion })
         }
         inFlightTextlessKeyArt.removeAll()
+        for (_, entry) in inFlightLandscapeCard {
+            if let task = entry.asyncTask {
+                textlessTasksToCancel.append(task)
+            }
+            textlessWaitersToClear.append(contentsOf: entry.waiters.map { $0.completion })
+        }
+        inFlightLandscapeCard.removeAll()
         textlessLock.unlock()
 
         for task in textlessTasksToCancel {
@@ -5271,7 +6808,13 @@ public final class PosterImageLoader: @unchecked Sendable {
             ) else {
                 continue
             }
-            if let path = TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
+            let purePath = TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
+                fromImagesJson: root,
+                preferPortrait: preferPortrait,
+                requirePureTextless: true,
+                preferAnime: effectiveAnime
+            )
+            if let path = purePath ?? TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
                 fromImagesJson: root,
                 preferPortrait: preferPortrait,
                 preferAnime: effectiveAnime
@@ -5578,7 +7121,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled,
               let coverUrl = await queryBilibiliPgcCoverUrl(
@@ -5596,7 +7140,10 @@ public final class PosterImageLoader: @unchecked Sendable {
             preferPortrait: preferPortrait,
             maxPixelDimension: maxPixelDimension,
             displayScale: displayScale,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            qualityTier: qualityTier,
+            targetTitle: title,
+            requireVisionTextless: true
         )
     }
 
@@ -5779,7 +7326,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled,
               let coverUrl = await queryBilibiliSeasonAnimeCoverUrl(
@@ -5797,7 +7345,10 @@ public final class PosterImageLoader: @unchecked Sendable {
             preferPortrait: preferPortrait,
             maxPixelDimension: maxPixelDimension,
             displayScale: displayScale,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            qualityTier: qualityTier,
+            targetTitle: title,
+            requireVisionTextless: true
         )
     }
 
@@ -5978,7 +7529,9 @@ public final class PosterImageLoader: @unchecked Sendable {
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
                 extraHeaders: ["Referer": "https://bgm.tv/"],
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                targetTitle: title,
+                requireVisionTextless: true
             ) {
                 return hit
             }
@@ -6074,7 +7627,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         hasOriginalPoster: Bool = true,
         wantMotionComic: Bool = false,
         isAnime: Bool = false,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         let isDemo = await MainActor.run { AppStateStore.shared.isSimulatorDemoMode }
         guard !isDemo, !Task.isCancelled else { return nil }
@@ -6115,17 +7669,20 @@ public final class PosterImageLoader: @unchecked Sendable {
         )
 
         // 1. Indexed disk cache hit (already downloaded clean key-art bytes, re-validated against
-        //    orientation/aspect-bucket/UHD gate AND Vision portrait uprightness verifier).
+        //    orientation/aspect-bucket/UHD gate, Vision portrait uprightness, AND pure-textless Vision OCR).
         let diskKey = Self.textlessDiskCacheKey(cacheKey)
         if let diskImage = await readDiskImage(
             cacheKey: diskKey,
             maxPixelDimension: maxPixelDimension,
             displayScale: displayScale
-        ), await Self.isAcceptableAndUprightKeyArtAsync(
+        ), await Self.isAcceptableKeyArtForTierAsync(
             diskImage,
             preferPortrait: effectivePreferPortrait,
             isRegularOrPad: isPad,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            qualityTier: qualityTier,
+            targetTitle: cleanTitle,
+            requireVisionTextless: true
         ) {
             return TextlessKeyArtResult(image: diskImage, data: nil, resolvedUrl: nil)
         }
@@ -6135,11 +7692,14 @@ public final class PosterImageLoader: @unchecked Sendable {
                 cacheKey: yearlessDiskKey,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale
-            ), await Self.isAcceptableAndUprightKeyArtAsync(
+            ), await Self.isAcceptableKeyArtForTierAsync(
                 diskImage,
                 preferPortrait: effectivePreferPortrait,
                 isRegularOrPad: isPad,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: cleanTitle,
+                requireVisionTextless: true
             ) {
                 return TextlessKeyArtResult(image: diskImage, data: nil, resolvedUrl: nil)
             }
@@ -6154,7 +7714,10 @@ public final class PosterImageLoader: @unchecked Sendable {
                 preferPortrait: effectivePreferPortrait,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: cleanTitle,
+                requireVisionTextless: true
             ) {
                 return redownloaded
             }
@@ -6167,7 +7730,7 @@ public final class PosterImageLoader: @unchecked Sendable {
 
         guard !Task.isCancelled else { return nil }
 
-        // 2b. Curated/explicit backdrop fast-path — strictly orientation, aspect-bucket, UHD & Vision uprightness gated AFTER decoding.
+        // 2b. Curated/explicit backdrop fast-path — strictly orientation, aspect-bucket, UHD & Vision textless gated AFTER decoding.
         // Never auto-inject horizontal `CuratedDiscoveryService.backdropFor(...)` when `aspectBucket == .portrait`.
         var candidateBackdrop = (videoBackdropUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if aspectBucket == .landscape,
@@ -6177,7 +7740,7 @@ public final class PosterImageLoader: @unchecked Sendable {
            !vid.isEmpty
         {
             let synthetic = CmsVideo(id: vid, title: cleanTitle)
-            candidateBackdrop = CuratedDiscoveryService.backdropFor(synthetic)
+            candidateBackdrop = CuratedDiscoveryService.explicitBackdropFor(synthetic)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if !candidateBackdrop.isEmpty && Self.isCleanNonPosterStillUrl(candidateBackdrop) {
@@ -6186,7 +7749,10 @@ public final class PosterImageLoader: @unchecked Sendable {
                 preferPortrait: effectivePreferPortrait,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: cleanTitle,
+                requireVisionTextless: true
             ) {
                 return directKeyArt
             }
@@ -6195,13 +7761,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         guard !Task.isCancelled else { return nil }
 
         // 3. Phase 1 (Authoritative-ONLY Priority Selection Window — ZERO Bing early preemption, ZERO `type=S` stills):
-        //    - Anime (`effectiveAnime && !effectiveMotionComic`): ~1.2s `AnimePosterSelectionWindow` strictly ordered
-        //      bilibiliSeason > tmdb(preferAnime: true) > bangumi > douban(R/W) > iqiyi > tencent(width>=1200 + Vision clean).
-        //    - Non-anime / motion-comic: 1.4s `HeroPosterSelectionWindow` strictly ordered
-        //      tmdb (500) > doubanOfficial (R/W, 400) > bilibili/tencent/iqiyi (300) > baiduBaike (200).
-        //    - Both `.portrait` and `.nearSquare` (including `1.10` Book Detail) use official posters (`type=R`),
-        //      while `.landscape` Phase-1 uses official wallpapers (`type=W`) ONLY; `type=S` stills are split out
-        //      as post-Phase-1 last-resort landscape fallback before Bing.
+        //    Every channel strictly enforces pure-textless selection (TMDB `iso_639_1 == null/xx` + Vision OCR
+        //    `TextlessPosterOcrVerifier` across all domestic channels) so titled covers never overlap ClearLogo (`艺术字`).
         let canUseTmdb = (
             !tmdbApiKey.isEmpty
                 || TmdbNetworkCoordinator.shared.hasCustomApiMirror()
@@ -6225,7 +7786,8 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: false,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
@@ -6242,7 +7804,8 @@ public final class PosterImageLoader: @unchecked Sendable {
                         maxPixelDimension: maxPixelDimension,
                         displayScale: displayScale,
                         requirePureTextlessPortrait: false,
-                        targetAspectRatio: targetAspectRatio
+                        targetAspectRatio: targetAspectRatio,
+                        qualityTier: qualityTier
                     )
                 }))
             }
@@ -6274,7 +7837,9 @@ public final class PosterImageLoader: @unchecked Sendable {
                     videoId: videoId,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier,
+                    requireVisionTextless: true
                 )
             }))
 
@@ -6287,7 +7852,8 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: false,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
@@ -6301,7 +7867,8 @@ public final class PosterImageLoader: @unchecked Sendable {
                     isAnime: true,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
@@ -6312,7 +7879,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         } else {
             var heroChannels: [(HeroPosterChannel, @Sendable () async -> TextlessKeyArtResult?)] = []
 
-            // Channel 1 (Rank 500): TMDB official posters[] / backdrops[] (Poster-First .nearSquare + Bayesian vote_count)
+            // Channel 1 (Rank 500): TMDB official pure-textless posters[] / backdrops[] (`iso_639_1 == null/xx` + Vision verified)
             if canUseTmdb {
                 heroChannels.append((.tmdb, { [weak self] in
                     guard let self = self else { return nil }
@@ -6325,12 +7892,13 @@ public final class PosterImageLoader: @unchecked Sendable {
                         maxPixelDimension: maxPixelDimension,
                         displayScale: displayScale,
                         requirePureTextlessPortrait: false,
-                        targetAspectRatio: targetAspectRatio
+                        targetAspectRatio: targetAspectRatio,
+                        qualityTier: qualityTier
                     )
                 }))
             }
 
-            // Channel 2 (Rank 400): Douban official posters (`type=R` for portrait & nearSquare) or official wallpapers (`type=W` ONLY for landscape)
+            // Channel 2 (Rank 400): Douban official pure-textless art posters (`type=R` + `type=W` Vision-verified)
             heroChannels.append((.doubanOfficial, { [weak self] in
                 guard let self = self else { return nil }
                 return await self.fetchDoubanCleanStillKeyArt(
@@ -6342,11 +7910,13 @@ public final class PosterImageLoader: @unchecked Sendable {
                     videoId: videoId,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier,
+                    requireVisionTextless: true
                 )
             }))
 
-            // Channel 3 (Rank 300): Bilibili PGC official cover / horizontal_cover_16_9 (zero-VPN)
+            // Channel 3 (Rank 300): Bilibili PGC official cover / horizontal_cover_16_9 (zero-VPN, Vision textless verified)
             heroChannels.append((.bilibili, { [weak self] in
                 guard let self = self else { return nil }
                 return await self.fetchBilibiliPgcCleanKeyArt(
@@ -6356,11 +7926,12 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: effectiveMotionComic,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
-            // Channel 4 (Rank 300): Tencent Video (`v.qq.com`) official original `/0` covers & 1920x1080 landscape art (zero-VPN)
+            // Channel 4 (Rank 300): Tencent Video (`v.qq.com`) official `/0` art (zero-VPN, Vision textless verified)
             heroChannels.append((.tencent, { [weak self] in
                 guard let self = self else { return nil }
                 return await self.fetchTencentVideoCleanKeyArt(
@@ -6370,11 +7941,12 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: effectiveMotionComic,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
-            // Channel 5 (Rank 300): iQIYI official entry artwork (URLComponents-constructed search & Referer, zero-VPN)
+            // Channel 5 (Rank 300): iQIYI official entry artwork (zero-VPN, Vision textless verified)
             heroChannels.append((.iqiyi, { [weak self] in
                 guard let self = self else { return nil }
                 return await self.fetchIqiyiCleanKeyArt(
@@ -6384,11 +7956,12 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: effectiveMotionComic,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
-            // Channel 6 (Rank 200): Baidu Baike (`baike.baidu.com/item/...`) original-size poster (`bcebos.com/pic/...`, zero-VPN)
+            // Channel 6 (Rank 200): Baidu Baike (`baike.baidu.com/item/...`) original-size art (zero-VPN, Vision textless verified)
             heroChannels.append((.baiduBaike, { [weak self] in
                 guard let self = self else { return nil }
                 return await self.fetchBaiduBaikeCleanKeyArt(
@@ -6398,7 +7971,8 @@ public final class PosterImageLoader: @unchecked Sendable {
                     wantMotionComic: effectiveMotionComic,
                     maxPixelDimension: maxPixelDimension,
                     displayScale: displayScale,
-                    targetAspectRatio: targetAspectRatio
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier
                 )
             }))
 
@@ -6412,33 +7986,52 @@ public final class PosterImageLoader: @unchecked Sendable {
             return authoritativeWinner
         }
 
-        // 3b. Post-Phase-1 Landscape Last-Resort Douban Still Fallback (`type=S`, `.landscapeStillS`):
-        // Split strictly out of Phase 1 so scene stills NEVER preempt TMDB / Douban `type=W` / Bilibili /
-        // Tencent / iQIYI / Baidu Baike, and NEVER pollute `.portrait` or `.nearSquare` stages.
-        if aspectBucket == .landscape, !Task.isCancelled {
-            if let stillFallback = await fetchDoubanCleanStillKeyArt(
+        // 3b. Post-Phase-1 Official Douban Still (`type=S` vertical & horizontal) Pure-Textless Rescue:
+        // Invoked strictly AFTER Phase 1 when all official poster/wallpaper channels only had titled covers.
+        if !Task.isCancelled {
+            if aspectBucket == .landscape {
+                if let stillFallback = await fetchDoubanCleanStillKeyArt(
+                    title: cleanTitle,
+                    year: effectiveYear,
+                    preferPortrait: false,
+                    photoPool: .landscapeStillS,
+                    wantMotionComic: effectiveMotionComic,
+                    isAnime: effectiveAnime,
+                    videoId: videoId,
+                    maxPixelDimension: maxPixelDimension,
+                    displayScale: displayScale,
+                    targetAspectRatio: targetAspectRatio,
+                    qualityTier: qualityTier,
+                    requireVisionTextless: true
+                ) {
+                    return stillFallback
+                }
+            } else if let portraitStillFallback = await fetchDoubanCleanStillKeyArt(
                 title: cleanTitle,
                 year: effectiveYear,
-                preferPortrait: false,
-                photoPool: .landscapeStillS,
+                preferPortrait: true,
+                photoPool: .portraitStillS,
                 wantMotionComic: effectiveMotionComic,
                 isAnime: effectiveAnime,
                 videoId: videoId,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                requireVisionTextless: true
             ) {
-                return stillFallback
+                return portraitStillFallback
             }
         }
 
-        // 4. Phase 2 (Last-Resort Bing Fallback): ONLY execute if ALL Phase 1 authoritative channels
-        //    returned `nil` AND (for portrait key-art) there is no existing original portrait poster.
+        // 4. Phase 2 (Last-Resort Bing Pure-Textless Fallback): ONLY execute if ALL Phase 1 + 3b authoritative
+        //    channels returned `nil`; strictly verified via `TextlessPosterOcrVerifier`.
+        _ = hasOriginalPoster
         guard !Task.isCancelled,
               Self.shouldAttemptBingFallback(
                   phase1ReturnedNil: true,
                   preferPortrait: posterFirstPreferPortrait,
-                  hasQualifiedOriginalPortraitPoster: posterFirstPreferPortrait && hasOriginalPoster
+                  hasQualifiedOriginalPortraitPoster: false
               )
         else {
             return nil
@@ -6451,7 +8044,8 @@ public final class PosterImageLoader: @unchecked Sendable {
             wantMotionComic: effectiveMotionComic,
             maxPixelDimension: maxPixelDimension,
             displayScale: displayScale,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            qualityTier: qualityTier
         )
     }
 
@@ -6461,13 +8055,23 @@ public final class PosterImageLoader: @unchecked Sendable {
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
         extraHeaders: [String: String] = [:],
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd,
+        targetTitle: String = "",
+        originalTitle: String? = nil,
+        requireVisionTextless: Bool = false
     ) async -> TextlessKeyArtResult? {
         guard let url = Self.makeSafeURL(from: rawUrl) else { return nil }
         let isPad = currentIsPadDevice()
         if Self.isTmdbImageURL(url) {
-            let primarySize: TmdbImageSize = maxPixelDimension >= 2000 ? .heroOriginal : .hero
-            let candidateSizes: [TmdbImageSize] = primarySize == .heroOriginal ? [.heroOriginal, .hero] : [.hero]
+            let candidateSizes: [TmdbImageSize]
+            switch qualityTier {
+            case .landscapeCard:
+                candidateSizes = [.hero, .still]
+            case .heroUhd:
+                let primarySize: TmdbImageSize = maxPixelDimension >= 2000 ? .heroOriginal : .hero
+                candidateSizes = primarySize == .heroOriginal ? [.heroOriginal, .hero] : [.hero]
+            }
             for size in candidateSizes {
                 if Task.isCancelled { return nil }
                 if let (data, response) = await TmdbNetworkCoordinator.shared.fetchImageData(
@@ -6488,11 +8092,15 @@ public final class PosterImageLoader: @unchecked Sendable {
                     else {
                         continue
                     }
-                    guard await Self.isAcceptableAndUprightKeyArtAsync(
+                    guard await Self.isAcceptableKeyArtForTierAsync(
                         image,
                         preferPortrait: preferPortrait,
                         isRegularOrPad: isPad,
-                        targetAspectRatio: targetAspectRatio
+                        targetAspectRatio: targetAspectRatio,
+                        qualityTier: qualityTier,
+                        targetTitle: targetTitle,
+                        originalTitle: originalTitle,
+                        requireVisionTextless: requireVisionTextless
                     ) else {
                         return nil
                     }
@@ -6524,11 +8132,15 @@ public final class PosterImageLoader: @unchecked Sendable {
         else {
             return nil
         }
-        guard await Self.isAcceptableAndUprightKeyArtAsync(
+        guard await Self.isAcceptableKeyArtForTierAsync(
             fetched.image,
             preferPortrait: preferPortrait,
             isRegularOrPad: isPad,
-            targetAspectRatio: targetAspectRatio
+            targetAspectRatio: targetAspectRatio,
+            qualityTier: qualityTier,
+            targetTitle: targetTitle,
+            originalTitle: originalTitle,
+            requireVisionTextless: requireVisionTextless
         ) else {
             return nil
         }
@@ -6561,7 +8173,9 @@ public final class PosterImageLoader: @unchecked Sendable {
     private static func extractDoubanRexxarPhotoUrls(
         from jsonObject: Any,
         preferPortrait: Bool,
-        preferRaw: Bool = false
+        preferRaw: Bool = false,
+        minLandscapeAspect: Double = 1.35,
+        allowMultiplePortraitCandidates: Bool = false
     ) -> [String] {
         guard let dict = jsonObject as? [String: Any],
               let photos = dict["photos"] as? [[String: Any]],
@@ -6600,19 +8214,41 @@ public final class PosterImageLoader: @unchecked Sendable {
             return tierCandidates
         }
 
-        // Portrait mode: NEVER sort subsequent photos by pixel area `w * h` descending.
-        // Inspect ONLY `photos[0]` (official main poster first entry) if it satisfies portrait aspect ratio.
         if preferPortrait {
-            let firstPhoto = photos[0]
-            for cand in extractTierCandidates(from: firstPhoto) {
-                if cand.w > 0 && cand.h > 0 {
-                    guard cand.h >= Int(Double(cand.w) * 1.15) else { continue }
+            if !allowMultiplePortraitCandidates {
+                // Default legacy mode: inspect ONLY `photos[0]` (official main poster first entry).
+                let firstPhoto = photos[0]
+                for cand in extractTierCandidates(from: firstPhoto) {
+                    if cand.w > 0 && cand.h > 0 {
+                        guard cand.h >= Int(Double(cand.w) * 1.15) else { continue }
+                    }
+                    if let normalized = normalizeDoubanRexxarStillUrl(cand.url, maxPixelDimension: normalizeMaxPx) {
+                        return [normalized]
+                    }
                 }
-                if let normalized = normalizeDoubanRexxarStillUrl(cand.url, maxPixelDimension: normalizeMaxPx) {
-                    return [normalized]
+                return []
+            }
+
+            var seenPortrait = Set<String>()
+            var portraitUrls: [String] = []
+            for photo in photos {
+                for cand in extractTierCandidates(from: photo) {
+                    if cand.w > 0 && cand.h > 0 {
+                        guard cand.h >= Int(Double(cand.w) * 1.15) else { continue }
+                    }
+                    guard let normalized = normalizeDoubanRexxarStillUrl(cand.url, maxPixelDimension: normalizeMaxPx),
+                          seenPortrait.insert(normalized).inserted
+                    else {
+                        continue
+                    }
+                    portraitUrls.append(normalized)
+                    break
+                }
+                if portraitUrls.count >= 10 {
+                    break
                 }
             }
-            return []
+            return portraitUrls
         }
 
         var seen = Set<String>()
@@ -6622,7 +8258,7 @@ public final class PosterImageLoader: @unchecked Sendable {
             let tierCandidates = extractTierCandidates(from: photo)
             for cand in tierCandidates {
                 if cand.w > 0 && cand.h > 0 {
-                    guard cand.w >= Int(Double(cand.h) * 1.35) else { continue }
+                    guard cand.w >= Int(Double(cand.h) * minLandscapeAspect) else { continue }
                 }
                 guard let normalized = normalizeDoubanRexxarStillUrl(cand.url, maxPixelDimension: normalizeMaxPx),
                       seen.insert(normalized).inserted
@@ -6646,7 +8282,9 @@ public final class PosterImageLoader: @unchecked Sendable {
     private enum DoubanPhotoPool: Sendable {
         case officialPosterR
         case officialWallpaperW
+        case portraitWallpaperW
         case landscapeStillS
+        case portraitStillS
     }
 
     private func doubanThrottledFetchData(for request: URLRequest) async -> Data? {
@@ -6793,7 +8431,10 @@ public final class PosterImageLoader: @unchecked Sendable {
     private func fetchDoubanRexxarPhotoUrls(
         subjectId: String,
         photoPool: DoubanPhotoPool,
-        preferRaw: Bool
+        preferRaw: Bool,
+        minLandscapeAspect: Double = 1.35,
+        allowMultiplePortraitCandidates: Bool = false,
+        fetchCount: Int = 12
     ) async -> [String] {
         guard !subjectId.isEmpty, !Task.isCancelled else { return [] }
         var candidateUrls: [String] = []
@@ -6807,15 +8448,22 @@ public final class PosterImageLoader: @unchecked Sendable {
         case .officialWallpaperW:
             photoType = "W"
             extractPortrait = false
+        case .portraitWallpaperW:
+            photoType = "W"
+            extractPortrait = true
         case .landscapeStillS:
             photoType = "S"
             extractPortrait = false
+        case .portraitStillS:
+            photoType = "S"
+            extractPortrait = true
         }
+        let clampedCount = max(4, min(30, fetchCount))
 
         for mediaKind in ["movie", "tv"] {
             if Task.isCancelled { return [] }
             guard let apiUrl = URL(
-                string: "https://m.douban.com/rexxar/api/v2/\(mediaKind)/\(subjectId)/photos?type=\(photoType)&count=12"
+                string: "https://m.douban.com/rexxar/api/v2/\(mediaKind)/\(subjectId)/photos?type=\(photoType)&count=\(clampedCount)"
             ) else {
                 continue
             }
@@ -6835,7 +8483,9 @@ public final class PosterImageLoader: @unchecked Sendable {
             let extracted = Self.extractDoubanRexxarPhotoUrls(
                 from: jsonObj,
                 preferPortrait: extractPortrait,
-                preferRaw: preferRaw
+                preferRaw: preferRaw,
+                minLandscapeAspect: minLandscapeAspect,
+                allowMultiplePortraitCandidates: allowMultiplePortraitCandidates
             )
             if !extracted.isEmpty {
                 for u in extracted where seenUrls.insert(u).inserted {
@@ -7024,7 +8674,9 @@ public final class PosterImageLoader: @unchecked Sendable {
         videoId: String? = nil,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd,
+        requireVisionTextless: Bool = false
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled else { return nil }
 
@@ -7033,10 +8685,11 @@ public final class PosterImageLoader: @unchecked Sendable {
         let preferHdDirect = maxPixelDimension >= 1800
         let maxPxInt = Int(maxPixelDimension)
         let resolvedPool: DoubanPhotoPool = photoPool ?? (preferPortrait ? .officialPosterR : .officialWallpaperW)
+        let minLandscapeAspect: Double = (qualityTier == .landscapeCard) ? Self.minLandscapeCardAspectRatio : 1.35
         var candidateUrls: [String] = []
         var seenUrls = Set<String>()
 
-        if resolvedPool == .officialPosterR {
+        if resolvedPool == .officialPosterR && !requireVisionTextless {
             if let officialMainPoster = await queryDoubanSuggestPoster(
                 title: title,
                 year: effectiveYear,
@@ -7065,47 +8718,131 @@ public final class PosterImageLoader: @unchecked Sendable {
             )
         }
 
-        // 2. Query mobile Rexxar JSON API with strict V25 DoubanPhotoPool separation:
-        //    - `.officialPosterR` (`.portrait` & `.nearSquare`): Rexxar item detail `pic.large` + `type=R` index 0 ONLY.
+        // 2. Query mobile Rexxar JSON API with strict DoubanPhotoPool separation:
+        //    - When `requireVisionTextless == true` and `.officialPosterR`: prioritize clean vertical `type=W`
+        //      official phone wallpapers and `type=R[1...]` alternative/international art posters ahead of
+        //      theatrical main poster `type=R[0]` / `pic.large` (which almost always carries giant printed titles).
         //    - `.officialWallpaperW` (`.landscape` Phase-1): `type=W` official wallpapers ONLY (ZERO `type=S`).
-        //    - `.landscapeStillS` (post-Phase-1 `.landscape` last-resort): `type=S` + web `photos?type=S` fallback.
+        //    - `.landscapeStillS` / `.portraitStillS` (post-Phase-1 last-resort): `type=S` + web `photos?type=S` fallback.
         if let sid = subjectId, !sid.isEmpty, !Task.isCancelled {
             if resolvedPool == .officialPosterR {
-                if let subjectPicLarge = await fetchDoubanRexxarSubjectPicLargeUrl(
+                if requireVisionTextless {
+                    async let portraitWallpapersTask = fetchDoubanRexxarPhotoUrls(
+                        subjectId: sid,
+                        photoPool: .portraitWallpaperW,
+                        preferRaw: preferHdDirect,
+                        allowMultiplePortraitCandidates: true,
+                        fetchCount: 16
+                    )
+                    async let multiPostersTask = fetchDoubanRexxarPhotoUrls(
+                        subjectId: sid,
+                        photoPool: .officialPosterR,
+                        preferRaw: preferHdDirect,
+                        allowMultiplePortraitCandidates: true,
+                        fetchCount: 20
+                    )
+                    let portraitWallpapers = await portraitWallpapersTask
+                    let multiPosters = await multiPostersTask
+                    for u in portraitWallpapers where seenUrls.insert(u).inserted {
+                        candidateUrls.append(u)
+                    }
+                    for u in multiPosters.dropFirst() where seenUrls.insert(u).inserted {
+                        candidateUrls.append(u)
+                    }
+                    for u in multiPosters.prefix(1) where seenUrls.insert(u).inserted {
+                        candidateUrls.append(u)
+                    }
+                    if candidateUrls.count < 4, !Task.isCancelled,
+                       let subjectPicLarge = await fetchDoubanRexxarSubjectPicLargeUrl(
+                           subjectId: sid,
+                           maxPixelDimension: maxPxInt,
+                           wantMotionComic: wantMotionComic
+                       ),
+                       seenUrls.insert(subjectPicLarge).inserted
+                    {
+                        candidateUrls.append(subjectPicLarge)
+                    }
+                } else {
+                    if let subjectPicLarge = await fetchDoubanRexxarSubjectPicLargeUrl(
+                        subjectId: sid,
+                        maxPixelDimension: maxPxInt,
+                        wantMotionComic: wantMotionComic
+                    ), seenUrls.insert(subjectPicLarge).inserted {
+                        candidateUrls.append(subjectPicLarge)
+                    }
+                    let rexxarUrls = await fetchDoubanRexxarPhotoUrls(
+                        subjectId: sid,
+                        photoPool: .officialPosterR,
+                        preferRaw: preferHdDirect,
+                        minLandscapeAspect: minLandscapeAspect
+                    )
+                    for u in rexxarUrls where seenUrls.insert(u).inserted {
+                        candidateUrls.append(u)
+                    }
+                }
+            } else if resolvedPool == .portraitStillS {
+                var rexxarUrls = await fetchDoubanRexxarPhotoUrls(
                     subjectId: sid,
-                    maxPixelDimension: maxPxInt,
-                    wantMotionComic: wantMotionComic
-                ), seenUrls.insert(subjectPicLarge).inserted {
-                    candidateUrls.append(subjectPicLarge)
+                    photoPool: .portraitStillS,
+                    preferRaw: preferHdDirect,
+                    allowMultiplePortraitCandidates: true,
+                    fetchCount: 20
+                )
+                if rexxarUrls.isEmpty && !Task.isCancelled {
+                    rexxarUrls = await fetchDoubanWebLandscapeStillUrls(subjectId: sid, preferRaw: preferHdDirect)
+                }
+                for u in rexxarUrls where seenUrls.insert(u).inserted {
+                    candidateUrls.append(u)
+                }
+            } else {
+                var rexxarUrls = await fetchDoubanRexxarPhotoUrls(
+                    subjectId: sid,
+                    photoPool: resolvedPool,
+                    preferRaw: preferHdDirect,
+                    minLandscapeAspect: minLandscapeAspect,
+                    fetchCount: requireVisionTextless ? 16 : 12
+                )
+                if resolvedPool == .landscapeStillS && rexxarUrls.isEmpty && !Task.isCancelled {
+                    rexxarUrls = await fetchDoubanWebLandscapeStillUrls(subjectId: sid, preferRaw: preferHdDirect)
+                }
+                for u in rexxarUrls where seenUrls.insert(u).inserted {
+                    candidateUrls.append(u)
                 }
             }
-            var rexxarUrls = await fetchDoubanRexxarPhotoUrls(
-                subjectId: sid,
-                photoPool: resolvedPool,
-                preferRaw: preferHdDirect
-            )
-            if resolvedPool == .landscapeStillS && rexxarUrls.isEmpty && !Task.isCancelled {
-                rexxarUrls = await fetchDoubanWebLandscapeStillUrls(subjectId: sid, preferRaw: preferHdDirect)
-            }
-            for u in rexxarUrls where seenUrls.insert(u).inserted {
-                candidateUrls.append(u)
+        } else if resolvedPool == .officialPosterR && requireVisionTextless && candidateUrls.isEmpty {
+            if let officialMainPoster = await queryDoubanSuggestPoster(
+                title: title,
+                year: effectiveYear,
+                preferHighRes: true,
+                maxPixelDimension: maxPxInt,
+                wantMotionComic: wantMotionComic,
+                isAnime: isAnime
+            ),
+               let normalized = Self.normalizeDoubanRexxarStillUrl(officialMainPoster, maxPixelDimension: maxPxInt),
+               seenUrls.insert(normalized).inserted
+            {
+                candidateUrls.append(normalized)
             }
         }
 
-        let topCandidates = Array(candidateUrls.prefix(resolvedPool == .officialPosterR ? 3 : 6))
+        let maxCap: Int
+        if requireVisionTextless {
+            maxCap = (resolvedPool == .officialPosterR || resolvedPool == .portraitStillS) ? 8 : 6
+        } else {
+            maxCap = (resolvedPool == .officialPosterR) ? 3 : 6
+        }
+        let topCandidates = Array(candidateUrls.prefix(maxCap))
         guard !topCandidates.isEmpty, !Task.isCancelled else { return nil }
 
         // 3. Priority-aware parallel race of top pool-filtered candidates (`/view/photo/l/public/` + forced Referer):
-        //    For `.officialPosterR`, `index 0` (`subject_suggest` / `pic.large`) is the official ensemble main poster
-        //    while higher indices (`type=R`) can be single-actor character posters. Give higher-priority indices a
-        //    bounded 450ms grace window so the official main poster always wins when reachable.
         enum IndexedStillRaceEvent: Sendable {
             case image(index: Int, result: TextlessKeyArtResult)
             case failed(index: Int)
             case graceExpired
             case timedOut
         }
-        let enforceIndexPriority = (resolvedPool == .officialPosterR && topCandidates.count > 1)
+        let enforceIndexPriority = (!requireVisionTextless && resolvedPool == .officialPosterR && topCandidates.count > 1)
+        let raceTimeoutNs: UInt64 = requireVisionTextless ? 3_400_000_000 : 2_500_000_000
         return await withTaskGroup(of: IndexedStillRaceEvent.self) { group in
             for (idx, urlString) in topCandidates.enumerated() {
                 group.addTask { [weak self] in
@@ -7128,11 +8865,14 @@ public final class PosterImageLoader: @unchecked Sendable {
                     else {
                         return .failed(index: idx)
                     }
-                    guard await Self.isAcceptableAndUprightKeyArtAsync(
+                    guard await Self.isAcceptableKeyArtForTierAsync(
                         fetched.image,
                         preferPortrait: preferPortrait,
                         isRegularOrPad: isPad,
-                        targetAspectRatio: targetAspectRatio
+                        targetAspectRatio: targetAspectRatio,
+                        qualityTier: qualityTier,
+                        targetTitle: title,
+                        requireVisionTextless: requireVisionTextless
                     ) else {
                         return .failed(index: idx)
                     }
@@ -7144,7 +8884,7 @@ public final class PosterImageLoader: @unchecked Sendable {
             }
 
             group.addTask {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                try? await Task.sleep(nanoseconds: raceTimeoutNs)
                 return .timedOut
             }
 
@@ -7508,7 +9248,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         isAnime: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled else { return nil }
         let urls = await queryTencentVideoArtworkUrls(
@@ -7524,7 +9265,10 @@ public final class PosterImageLoader: @unchecked Sendable {
                 preferPortrait: preferPortrait,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: title,
+                requireVisionTextless: true
             ) {
                 if isAnime && !wantMotionComic && preferPortrait
                     && !Self.passesTencentAnimeVerticalPosterGuard(image: hit.image, rawData: hit.data)
@@ -7681,7 +9425,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled else { return nil }
         let urls = await queryIqiyiArtworkUrls(
@@ -7697,7 +9442,10 @@ public final class PosterImageLoader: @unchecked Sendable {
                 preferPortrait: preferPortrait,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: title,
+                requireVisionTextless: true
             ) {
                 return hit
             }
@@ -7921,7 +9669,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled else { return nil }
         let urls = await queryBaiduBaikePosterUrls(
@@ -7937,7 +9686,10 @@ public final class PosterImageLoader: @unchecked Sendable {
                 preferPortrait: preferPortrait,
                 maxPixelDimension: maxPixelDimension,
                 displayScale: displayScale,
-                targetAspectRatio: targetAspectRatio
+                targetAspectRatio: targetAspectRatio,
+                qualityTier: qualityTier,
+                targetTitle: title,
+                requireVisionTextless: true
             ) {
                 return hit
             }
@@ -7951,7 +9703,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
             fromImagesJson: root,
             preferPortrait: true,
-            requirePureTextlessPortrait: true
+            requirePureTextlessPortrait: true,
+            requirePureTextless: true
         )
     }
 
@@ -7965,7 +9718,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
         requirePureTextlessPortrait: Bool = false,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         let canUseKeyless = TmdbNetworkCoordinator.shared.hasCustomApiMirror()
             || TmdbNetworkCoordinator.shared.supportsReadOnlyFallback
@@ -7982,8 +9736,16 @@ public final class PosterImageLoader: @unchecked Sendable {
             preferPortrait: preferPortrait,
             targetAspectRatio: targetAspectRatio
         )
-        let primarySize: TmdbImageSize = (aspectBucket != .portrait || maxPixelDimension >= 2000) ? .heroOriginal : .hero
-        let candidateSizes: [TmdbImageSize] = primarySize == .heroOriginal ? [.heroOriginal, .hero] : [.hero]
+        let primarySize: TmdbImageSize
+        let candidateSizes: [TmdbImageSize]
+        switch qualityTier {
+        case .heroUhd:
+            primarySize = (aspectBucket != .portrait || maxPixelDimension >= 2000) ? .heroOriginal : .hero
+            candidateSizes = primarySize == .heroOriginal ? [.heroOriginal, .hero] : [.hero]
+        case .landscapeCard:
+            primarySize = .hero
+            candidateSizes = [.hero, .still]
+        }
 
         for candidate in candidates {
             if Task.isCancelled { return nil }
@@ -8010,61 +9772,72 @@ public final class PosterImageLoader: @unchecked Sendable {
             ) else {
                 continue
             }
-            guard let filePath = TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
+            let filePaths = TmdbNetworkCoordinator.selectTopTextlessKeyArtPaths(
                 fromImagesJson: imagesRoot,
                 preferPortrait: preferPortrait,
                 requirePureTextlessPortrait: preferPortrait && requirePureTextlessPortrait,
+                requirePureTextless: true,
                 preferAnime: effectiveAnime,
-                targetAspectRatio: targetAspectRatio
-            ), !filePath.isEmpty else {
-                continue
-            }
-            let keyArtUrl = TmdbNetworkCoordinator.shared.normalizeTmdbImageUrl(
-                "https://image.tmdb.org/t/p/\(primarySize.rawValue)\(filePath)",
-                preferredSize: primarySize
+                targetAspectRatio: targetAspectRatio,
+                limit: 4
             )
-            guard !keyArtUrl.isEmpty, !Task.isCancelled else {
+            guard !filePaths.isEmpty else {
                 continue
             }
 
-            for size in candidateSizes {
+            for filePath in filePaths where !filePath.isEmpty {
                 if Task.isCancelled { return nil }
-                if let (data, response) = await TmdbNetworkCoordinator.shared.fetchImageData(
-                    rawUrl: keyArtUrl,
-                    preferredSize: size,
-                    session: standardSession,
-                    hasConfiguredApiKey: !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ), !Task.isCancelled {
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        continue
-                    }
-                    guard !data.isEmpty,
-                          data.count <= Self.maxImageBytes,
-                          let image = Self.decodeDownsampledImage(
-                              from: data,
-                              maxPixelDimension: maxPixelDimension,
-                              scale: displayScale
-                          )
-                    else {
-                        continue
-                    }
-                    guard await Self.isAcceptableAndUprightKeyArtAsync(
-                        image,
-                        preferPortrait: preferPortrait,
-                        isRegularOrPad: isPad,
-                        targetAspectRatio: targetAspectRatio
-                    ) else {
-                        break
-                    }
-
-                    let normalizedUrl = TmdbNetworkCoordinator.shared.normalizeTmdbImageUrl(
-                        keyArtUrl,
-                        preferredSize: size
-                    )
-                    return TextlessKeyArtResult(image: image, data: data, resolvedUrl: normalizedUrl)
+                let keyArtUrl = TmdbNetworkCoordinator.shared.normalizeTmdbImageUrl(
+                    "https://image.tmdb.org/t/p/\(primarySize.rawValue)\(filePath)",
+                    preferredSize: primarySize
+                )
+                guard !keyArtUrl.isEmpty, !Task.isCancelled else {
+                    continue
                 }
-                if !TmdbNetworkCoordinator.shared.isImageLikelyReachable() {
-                    return nil
+
+                for size in candidateSizes {
+                    if Task.isCancelled { return nil }
+                    if let (data, response) = await TmdbNetworkCoordinator.shared.fetchImageData(
+                        rawUrl: keyArtUrl,
+                        preferredSize: size,
+                        session: standardSession,
+                        hasConfiguredApiKey: !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ), !Task.isCancelled {
+                        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                            continue
+                        }
+                        guard !data.isEmpty,
+                              data.count <= Self.maxImageBytes,
+                              let image = Self.decodeDownsampledImage(
+                                  from: data,
+                                  maxPixelDimension: maxPixelDimension,
+                                  scale: displayScale
+                              )
+                        else {
+                            continue
+                        }
+                        guard await Self.isAcceptableKeyArtForTierAsync(
+                            image,
+                            preferPortrait: preferPortrait,
+                            isRegularOrPad: isPad,
+                            targetAspectRatio: targetAspectRatio,
+                            qualityTier: qualityTier,
+                            targetTitle: title,
+                            originalTitle: origTitle.isEmpty ? nil : origTitle,
+                            requireVisionTextless: true
+                        ) else {
+                            break
+                        }
+
+                        let normalizedUrl = TmdbNetworkCoordinator.shared.normalizeTmdbImageUrl(
+                            keyArtUrl,
+                            preferredSize: size
+                        )
+                        return TextlessKeyArtResult(image: image, data: data, resolvedUrl: normalizedUrl)
+                    }
+                    if !TmdbNetworkCoordinator.shared.isImageLikelyReachable() {
+                        return nil
+                    }
                 }
             }
         }
@@ -8200,7 +9973,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         title: String,
         year: String?,
         preferPortrait: Bool,
-        wantMotionComic: Bool = false
+        wantMotionComic: Bool = false,
+        preferTextlessQuery: Bool = false
     ) async -> [String] {
         guard !Task.isCancelled else { return [] }
         let cleaned = CanonicalTitleCleaner.clean(title).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -8211,28 +9985,29 @@ public final class PosterImageLoader: @unchecked Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let bookAndImpurityNeg = BookCoverArtworkFilter.bingNegativeQuerySuffix
             + BookCoverArtworkFilter.bingGossipAndIdiomNegativeQuerySuffix
+        let textlessHint = preferTextlessQuery ? " 无字 纯净" : ""
         let queryText: String
         let qftFilter: String
         if preferPortrait {
             if wantMotionComic {
                 queryText = effectiveYear.isEmpty
-                    ? "\(cleanTitle) 动态漫画 高清 竖版 海报 -倒计时 -距离上线\(bookAndImpurityNeg)"
-                    : "\(cleanTitle) \(effectiveYear) 动态漫画 高清 竖版 海报 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    ? "\(cleanTitle) 动态漫画\(textlessHint) 高清 竖版 海报 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    : "\(cleanTitle) \(effectiveYear) 动态漫画\(textlessHint) 高清 竖版 海报 -倒计时 -距离上线\(bookAndImpurityNeg)"
             } else {
                 queryText = effectiveYear.isEmpty
-                    ? "\(cleanTitle) 高清 竖版 海报 电影 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
-                    : "\(cleanTitle) \(effectiveYear) 高清 竖版 海报 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    ? "\(cleanTitle)\(textlessHint) 高清 竖版 海报 电影 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    : "\(cleanTitle) \(effectiveYear)\(textlessHint) 高清 竖版 海报 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
             }
             qftFilter = "+filterui:aspect-tall+filterui:imagesize-large"
         } else {
             if wantMotionComic {
                 queryText = effectiveYear.isEmpty
-                    ? "\(cleanTitle) 动态漫画 高清 横版 壁纸 1080p -倒计时 -距离上线\(bookAndImpurityNeg)"
-                    : "\(cleanTitle) \(effectiveYear) 动态漫画 高清 横版 壁纸 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    ? "\(cleanTitle) 动态漫画\(textlessHint) 高清 横版 壁纸 1080p -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    : "\(cleanTitle) \(effectiveYear) 动态漫画\(textlessHint) 高清 横版 壁纸 -倒计时 -距离上线\(bookAndImpurityNeg)"
             } else {
                 queryText = effectiveYear.isEmpty
-                    ? "\(cleanTitle) 高清 剧照 横版 壁纸 1080p -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
-                    : "\(cleanTitle) \(effectiveYear) 高清 剧照 横版 壁纸 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    ? "\(cleanTitle)\(textlessHint) 高清 剧照 横版 壁纸 1080p -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
+                    : "\(cleanTitle) \(effectiveYear)\(textlessHint) 高清 剧照 横版 壁纸 -动态漫画 -动态漫 -漫剧 -倒计时 -距离上线\(bookAndImpurityNeg)"
             }
             qftFilter = "+filterui:aspect-wide+filterui:imagesize-large"
         }
@@ -8294,7 +10069,7 @@ public final class PosterImageLoader: @unchecked Sendable {
     }
 
     /// Zero-VPN portrait & landscape UHD wallpaper channel querying `cn.bing.com/images/async`
-    /// and strictly verifying decoded pixel dimensions, aspect ratio, and uprightness.
+    /// and strictly verifying decoded pixel dimensions, aspect ratio, uprightness, and Vision pure-textless status.
     private func fetchBingWallpaperCleanKeyArt(
         title: String,
         year: String?,
@@ -8302,7 +10077,8 @@ public final class PosterImageLoader: @unchecked Sendable {
         wantMotionComic: Bool = false,
         maxPixelDimension: CGFloat,
         displayScale: CGFloat,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier = .heroUhd
     ) async -> TextlessKeyArtResult? {
         guard !Task.isCancelled else { return nil }
         let isPad = currentIsPadDevice()
@@ -8310,7 +10086,8 @@ public final class PosterImageLoader: @unchecked Sendable {
             title: title,
             year: year,
             preferPortrait: preferPortrait,
-            wantMotionComic: wantMotionComic
+            wantMotionComic: wantMotionComic,
+            preferTextlessQuery: true
         )
         let topCandidates = Array(candidates.prefix(5))
         guard !topCandidates.isEmpty, !Task.isCancelled else { return nil }
@@ -8337,11 +10114,14 @@ public final class PosterImageLoader: @unchecked Sendable {
                     else {
                         return .failed
                     }
-                    guard await Self.isAcceptableAndUprightKeyArtAsync(
+                    guard await Self.isAcceptableKeyArtForTierAsync(
                         fetched.image,
                         preferPortrait: preferPortrait,
                         isRegularOrPad: isPad,
-                        targetAspectRatio: targetAspectRatio
+                        targetAspectRatio: targetAspectRatio,
+                        qualityTier: qualityTier,
+                        targetTitle: title,
+                        requireVisionTextless: true
                     ) else {
                         return .failed
                     }
@@ -8350,7 +10130,7 @@ public final class PosterImageLoader: @unchecked Sendable {
             }
 
             group.addTask {
-                try? await Task.sleep(nanoseconds: 2_800_000_000)
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
                 return .timedOut
             }
 
@@ -8528,7 +10308,10 @@ public final class PosterImageLoader: @unchecked Sendable {
         _ image: UIImage,
         preferPortrait: Bool,
         isRegularOrPad: Bool = false,
-        targetAspectRatio: Double? = nil
+        targetAspectRatio: Double? = nil,
+        targetTitle: String = "",
+        originalTitle: String? = nil,
+        requireVisionTextless: Bool = false
     ) async -> Bool {
         let normalized = image.imageOrientation == .up ? image : normalizeImageOrientationToUp(image)
         guard isAcceptableKeyArtDimensions(
@@ -8545,17 +10328,37 @@ public final class PosterImageLoader: @unchecked Sendable {
         )
         switch bucket {
         case .landscape:
+            if requireVisionTextless, let cg = normalized.cgImage {
+                guard await TextlessPosterOcrVerifier.isTextlessKeyArtAsync(
+                    cgImage: cg,
+                    targetTitle: targetTitle,
+                    originalTitle: originalTitle
+                ) else {
+                    return false
+                }
+            }
             return true
         case .nearSquare:
             if normalized.size.height >= normalized.size.width * 1.05 {
                 guard await isPortraitUprightVerifiedAsync(normalized) else {
                     return false
                 }
-                if let cg = normalized.cgImage,
-                   await BookCoverArtworkFilter.isImpurePosterByVisionOcrAsync(cgImage: cg)
-                {
-                    return false
+            }
+            if requireVisionTextless {
+                if let cg = normalized.cgImage {
+                    guard await TextlessPosterOcrVerifier.isTextlessKeyArtAsync(
+                        cgImage: cg,
+                        targetTitle: targetTitle,
+                        originalTitle: originalTitle
+                    ) else {
+                        return false
+                    }
                 }
+            } else if normalized.size.height >= normalized.size.width * 1.05,
+                      let cg = normalized.cgImage,
+                      await BookCoverArtworkFilter.isImpurePosterByVisionOcrAsync(cgImage: cg)
+            {
+                return false
             }
             return true
         case .portrait:
@@ -8567,10 +10370,70 @@ public final class PosterImageLoader: @unchecked Sendable {
             guard await isPortraitUprightVerifiedAsync(normalized) else {
                 return false
             }
-            if let cg = normalized.cgImage,
-               await BookCoverArtworkFilter.isImpurePosterByVisionOcrAsync(cgImage: cg)
-            {
+            if let cg = normalized.cgImage {
+                if requireVisionTextless {
+                    guard await TextlessPosterOcrVerifier.isTextlessKeyArtAsync(
+                        cgImage: cg,
+                        targetTitle: targetTitle,
+                        originalTitle: originalTitle
+                    ) else {
+                        return false
+                    }
+                } else if await BookCoverArtworkFilter.isImpurePosterByVisionOcrAsync(cgImage: cg) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private static func isAcceptableKeyArtForTierAsync(
+        _ image: UIImage,
+        preferPortrait: Bool,
+        isRegularOrPad: Bool = false,
+        targetAspectRatio: Double? = nil,
+        qualityTier: KeyArtQualityTier,
+        targetTitle: String = "",
+        originalTitle: String? = nil,
+        requireVisionTextless: Bool = false
+    ) async -> Bool {
+        switch qualityTier {
+        case .heroUhd:
+            return await isAcceptableAndUprightKeyArtAsync(
+                image,
+                preferPortrait: preferPortrait,
+                isRegularOrPad: isRegularOrPad,
+                targetAspectRatio: targetAspectRatio,
+                targetTitle: targetTitle,
+                originalTitle: originalTitle,
+                requireVisionTextless: requireVisionTextless
+            )
+        case .landscapeCard:
+            if preferPortrait {
+                return await isAcceptableAndUprightKeyArtAsync(
+                    image,
+                    preferPortrait: true,
+                    isRegularOrPad: isRegularOrPad,
+                    targetAspectRatio: targetAspectRatio,
+                    targetTitle: targetTitle,
+                    originalTitle: originalTitle,
+                    requireVisionTextless: requireVisionTextless
+                )
+            }
+            guard isAcceptableLandscapeCardImage(image) else {
                 return false
+            }
+            if requireVisionTextless {
+                let normalized = image.imageOrientation == .up ? image : normalizeImageOrientationToUp(image)
+                if let cg = normalized.cgImage {
+                    guard await TextlessPosterOcrVerifier.isTextlessKeyArtAsync(
+                        cgImage: cg,
+                        targetTitle: targetTitle,
+                        originalTitle: originalTitle
+                    ) else {
+                        return false
+                    }
+                }
             }
             return true
         }
@@ -9160,6 +11023,21 @@ public final class PosterImageLoader: @unchecked Sendable {
         var urls: [String] = []
         var seen = Set<String>()
 
+        if let pureTextlessPath = TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
+            fromImagesJson: root,
+            preferPortrait: true,
+            requirePureTextless: true,
+            preferAnime: effectiveAnime
+        ), !pureTextlessPath.isEmpty {
+            let rawUrl = "https://image.tmdb.org/t/p/\(preferredSize.rawValue)\(pureTextlessPath)"
+            let normalized = TmdbNetworkCoordinator.shared.normalizeTmdbImageUrl(
+                rawUrl,
+                preferredSize: preferredSize
+            )
+            if !normalized.isEmpty, seen.insert(normalized).inserted {
+                urls.append(normalized)
+            }
+        }
         if let bestPath = TmdbNetworkCoordinator.selectBestTextlessKeyArtPath(
             fromImagesJson: root,
             preferPortrait: true,
@@ -10748,7 +12626,7 @@ public final class PosterImageLoader: @unchecked Sendable {
         }
     }
 
-    private static func decodeDownsampledImage(
+    static func decodeDownsampledImage(
         from data: Data,
         maxPixelDimension: CGFloat,
         scale: CGFloat = 2.0

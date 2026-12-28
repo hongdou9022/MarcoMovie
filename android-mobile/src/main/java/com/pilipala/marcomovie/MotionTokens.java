@@ -177,13 +177,22 @@ public final class MotionTokens {
             SpringPreset preset,
             float dtSeconds,
             float tolerance) {
+        if (!Float.isFinite(target)) {
+            target = 0f;
+        }
+        if (!Float.isFinite(state.value)) {
+            state.value = target;
+        }
+        if (!Float.isFinite(state.velocity)) {
+            state.velocity = 0f;
+        }
         double omega = Math.sqrt(preset.stiffness / Math.max(preset.mass, 1e-6f));
         double zeta = Math.max(0.0, preset.dampingRatio);
         double tol = Math.max(1e-6, tolerance);
-        if (dtSeconds <= 0f) {
+        if (Float.isNaN(dtSeconds) || dtSeconds <= 0f) {
             return Math.abs(state.value - target) > tol || Math.abs(state.velocity) > tol * omega;
         }
-        double dt = dtSeconds;
+        double dt = Float.isInfinite(dtSeconds) ? 10.0 : Math.min(10.0, dtSeconds);
         double x0 = state.value - target;
         double v0 = state.velocity;
         double nextX;

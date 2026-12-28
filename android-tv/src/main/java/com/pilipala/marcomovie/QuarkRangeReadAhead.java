@@ -11,6 +11,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ExecutionException;
@@ -42,7 +43,22 @@ final class QuarkRangeReadAhead implements AutoCloseable {
     }
 
     static boolean suitableSlice(long total, long size) {
-        return total >= 256L * 1024 * 1024 && size >= 64 * 1024 && size <= 1024 * 1024;
+        return total >= 256L * 1024 * 1024 && size >= 64 * 1024 && size <= 4 * 1024 * 1024;
+    }
+
+    static boolean isPrefetchableProxyDoKey(String doKey) {
+        if (doKey == null || doKey.isEmpty()) return false;
+        String lower = doKey.trim().toLowerCase(Locale.ROOT);
+        return "quark".equals(lower)
+                || "uc".equals(lower)
+                || "ucp".equals(lower)
+                || "qvideo".equals(lower)
+                || "quark_play".equals(lower)
+                || "uc_play".equals(lower)
+                || "quarkproxy".equals(lower)
+                || "ucproxy".equals(lower)
+                || "pan_quark".equals(lower)
+                || "pan_uc".equals(lower);
     }
 
     static boolean applies(DataSpec spec, long[] range) {
@@ -58,7 +74,9 @@ final class QuarkRangeReadAhead implements AutoCloseable {
         String query = uri.getEncodedQuery();
         if (query != null) {
             for (String pair : query.split("&")) {
-                if ("do=quark".equalsIgnoreCase(pair)) return true;
+                if (pair.length() > 3 && pair.regionMatches(true, 0, "do=", 0, 3)) {
+                    if (isPrefetchableProxyDoKey(pair.substring(3))) return true;
+                }
             }
         }
         return false;
@@ -71,6 +89,8 @@ final class QuarkRangeReadAhead implements AutoCloseable {
     private final RangeReader reader;
     private final long limit;
     private final int stride;
+    private final RequestScope scope = new RequestScope();
+    private final Runnable parentCancelHook = scope::cancel;
     private final ArrayDeque<Future<byte[]>> pending = new ArrayDeque<>();
     private long nextConsume;
     private long nextRequest;
@@ -95,6 +115,7 @@ final class QuarkRangeReadAhead implements AutoCloseable {
         this.limit = limit;
         this.stride = stride;
         this.reader = reader;
+        RequestScope.onCancel(parentCancelHook);
     }
 
     // Fill only when the decoder actually reads past the first response. Sniffing and short
@@ -122,11 +143,11 @@ final class QuarkRangeReadAhead implements AutoCloseable {
     }
 
     private void fill() {
-        while (pending.size() < LANES && nextRequest < limit) {
+        while (pending.size() < LANES && nextRequest < limit && !scope.cancelled) {
             final long start = nextRequest;
             final int count = (int) Math.min(stride, limit - start);
             try {
-                pending.addLast(WORKERS.submit(() -> reader.read(start, count)));
+                pending.addLast(WORKERS.submit(() -> scope.call(() -> reader.read(start, count))));
             } catch (RejectedExecutionException busy) {
                 break;
             }
@@ -191,6 +212,8 @@ final class QuarkRangeReadAhead implements AutoCloseable {
 
     @Override
     public void close() {
+        RequestScope.offCancel(parentCancelHook);
+        scope.cancel();
         for (Future<byte[]> job : pending) job.cancel(true);
         pending.clear();
     }

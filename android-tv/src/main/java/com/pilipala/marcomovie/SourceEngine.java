@@ -11,7 +11,15 @@ public interface SourceEngine {
         return category(categoryId, page);
     }
 
+    default String categoryPrefetch(String categoryId, int page) throws Exception {
+        return category(categoryId, page);
+    }
+
     String detail(String videoId) throws Exception;
+
+    default String detailPrefetch(String videoId) throws Exception {
+        return detail(videoId);
+    }
 
     String search(String keyword, int page) throws Exception;
 
@@ -27,6 +35,10 @@ public interface SourceEngine {
 
     default String player(String flag, String id) throws Exception {
         return new org.json.JSONObject().put("parse", 0).put("url", id).toString();
+    }
+
+    default String playerPrefetch(String flag, String id) throws Exception {
+        return player(flag, id);
     }
 
     default String action(String action) throws Exception {

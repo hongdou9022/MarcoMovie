@@ -96,6 +96,19 @@ final class CatalogScreen {
         }
         a.prefs.edit().putString(Prefs.SELECTED_SITE, s.key).apply();
         a.renderPage("", "");
+        final HomeAmbient catalogAmbient;
+        if (a.isTvDevice()) {
+            int tvBgMode = HomeAmbient.effectiveBgMode(a);
+            if (tvBgMode == Prefs.BG_MODE_ADAPTIVE || tvBgMode == Prefs.BG_MODE_GRADIENT) {
+                catalogAmbient = new HomeAmbient(a);
+                a.homeAmbient = catalogAmbient;
+                a.root.addView(catalogAmbient, 0, new FrameLayout.LayoutParams(-1, -1));
+            } else {
+                catalogAmbient = null;
+            }
+        } else {
+            catalogAmbient = null;
+        }
         a.body.setPadding(a.dp(48), a.dp(24), a.dp(48), a.dp(36));
         a.body.setClipChildren(false);
         a.body.setClipToPadding(false);
@@ -119,7 +132,25 @@ final class CatalogScreen {
                 () -> Cms.categories(a.engine(s).home()),
                 cats -> {
                     if (cats.isEmpty()) {
-                        a.paragraph("来源没有返回分类，可尝试“最新内容”或搜索。");
+                        if (s != null
+                                && s.searchable
+                                && !SourceController.isConfigOrNetdiskSite(s)) {
+                            a.paragraph("该来源为搜索型片源（如网盘搜索），可直接搜索片名观看。");
+                            a.gap(a.body, 10);
+                            Button siteSearchBtn =
+                                    buildHeaderPill(
+                                            a,
+                                            "在「" + s.name + "」中搜索",
+                                            "in-site-search",
+                                            () -> a.openSiteSearch(s, ""));
+                            a.body.addView(siteSearchBtn, new LinearLayout.LayoutParams(-2, -2));
+                            if (a.isTvDevice()) {
+                                a.tvInitialFocus = siteSearchBtn;
+                                a.ui.post(siteSearchBtn::requestFocus);
+                            }
+                        } else {
+                            a.paragraph("来源没有返回分类，可尝试“最新内容”或搜索。");
+                        }
                         return;
                     }
                     int cols = a.isTvDevice() ? 4 : 2;
@@ -243,10 +274,50 @@ final class CatalogScreen {
 
     static void videos(
             MainActivity a, Cms.Site s, String cat, String title, int page, String search) {
+        videos(a, s, cat, title, page, search, 0, "");
+    }
+
+    static void videos(
+            MainActivity a,
+            Cms.Site s,
+            String cat,
+            String title,
+            int page,
+            String search,
+            int folderDepth) {
+        videos(a, s, cat, title, page, search, folderDepth, "");
+    }
+
+    static void videos(
+            MainActivity a,
+            Cms.Site s,
+            String cat,
+            String title,
+            int page,
+            String search,
+            int folderDepth,
+            String originSearchQuery) {
+        final String effectiveSearchQuery =
+                (originSearchQuery != null && !originSearchQuery.trim().isEmpty())
+                        ? originSearchQuery.trim()
+                        : (search != null ? search.trim() : "");
         if (a.isTvDevice()) {
             PlaybackControls.resetTvSessionSpeed();
         }
         a.renderPage("", "");
+        final HomeAmbient catalogAmbient;
+        if (a.isTvDevice()) {
+            int tvBgMode = HomeAmbient.effectiveBgMode(a);
+            if (tvBgMode == Prefs.BG_MODE_ADAPTIVE || tvBgMode == Prefs.BG_MODE_GRADIENT) {
+                catalogAmbient = new HomeAmbient(a);
+                a.homeAmbient = catalogAmbient;
+                a.root.addView(catalogAmbient, 0, new FrameLayout.LayoutParams(-1, -1));
+            } else {
+                catalogAmbient = null;
+            }
+        } else {
+            catalogAmbient = null;
+        }
         a.body.setPadding(a.dp(48), a.dp(24), a.dp(48), a.dp(36));
         a.body.setClipChildren(false);
         a.body.setClipToPadding(false);
@@ -290,6 +361,11 @@ final class CatalogScreen {
                 payload -> {
                     Cms.Video detailFallback = (Cms.Video) payload[1];
                     if (detailFallback != null) {
+                        if (!effectiveSearchQuery.isEmpty()
+                                && (detailFallback.searchQuery == null
+                                        || detailFallback.searchQuery.trim().isEmpty())) {
+                            detailFallback.searchQuery = effectiveSearchQuery;
+                        }
                         a.open(new MainActivity.Screen(() -> a.detail(s, detailFallback)), false);
                         return;
                     }
@@ -321,6 +397,10 @@ final class CatalogScreen {
                             a.body.addView(cards);
                         }
                         Cms.Video v = list.videos.get(i);
+                        if (!effectiveSearchQuery.isEmpty()
+                                && (v.searchQuery == null || v.searchQuery.trim().isEmpty())) {
+                            v.searchQuery = effectiveSearchQuery;
+                        }
                         boolean alistFolder =
                                 s.api != null
                                         && s.api.startsWith(AlistEngine.PREFIX)
@@ -334,7 +414,23 @@ final class CatalogScreen {
                         lp.setMargins(cellMarginH, a.dp(5), cellMarginH, a.dp(18));
                         cards.addView(card, lp);
 
-                        ImageView img = new ImageView(a);
+                        final ImageView img =
+                                catalogAmbient != null
+                                        ? new ImageView(a) {
+                                            @Override
+                                            public void setImageBitmap(android.graphics.Bitmap bm) {
+                                                super.setImageBitmap(bm);
+                                                catalogAmbient.posterReady(this);
+                                            }
+
+                                            @Override
+                                            public void setImageDrawable(
+                                                    android.graphics.drawable.Drawable d) {
+                                                super.setImageDrawable(d);
+                                                catalogAmbient.posterReady(this);
+                                            }
+                                        }
+                                        : new ImageView(a);
                         TvV17PosterCard.artwork(a, img);
                         FrameLayout art =
                                 TvV17PosterCard.wrapArtworkWithDoubanBadge(a, img, v, false);
@@ -378,8 +474,35 @@ final class CatalogScreen {
                         card.setClickable(true);
                         UiCompat.setDefaultFocusHighlightEnabled(card, false);
                         card.setTag(i == 0 ? "primary" : "video:" + v.id);
-                        if (i == 0) a.tvInitialFocus = card;
-                        card.setOnClickListener(view -> a.openListing(s, v));
+                        if (i == 0) {
+                            a.tvInitialFocus = card;
+                            if (catalogAmbient != null) catalogAmbient.follow(img);
+                        }
+                        card.setOnClickListener(
+                                view -> {
+                                    if ("folder".equalsIgnoreCase(v.tag)) {
+                                        if (PanSearchSupport.shouldGuardFolderCycle(
+                                                cat, v.id, folderDepth)) {
+                                            a.toast("目录层级过深或存在循环，已停止展开");
+                                            return;
+                                        }
+                                        a.open(
+                                                new MainActivity.Screen(
+                                                        () ->
+                                                                videos(
+                                                                        a,
+                                                                        s,
+                                                                        v.id,
+                                                                        v.title,
+                                                                        1,
+                                                                        null,
+                                                                        folderDepth + 1,
+                                                                        effectiveSearchQuery)),
+                                                true);
+                                        return;
+                                    }
+                                    a.openListing(s, v);
+                                });
                         if (a.isTvDevice()) {
                             TvV17PosterCard.focus(a, card, label, false);
                         }
@@ -387,6 +510,9 @@ final class CatalogScreen {
                                 (view, focus) -> {
                                     if (a.isTvDevice()) {
                                         TvV17PosterCard.focus(a, card, label, focus);
+                                        if (focus && catalogAmbient != null) {
+                                            catalogAmbient.follow(img);
+                                        }
                                     } else {
                                         FocusMotion.style(
                                                 a,
@@ -427,8 +553,14 @@ final class CatalogScreen {
                                                         new MainActivity.Screen(
                                                                 () ->
                                                                         videos(
-                                                                                a, s, cat, title,
-                                                                                page - 1, search)),
+                                                                                a,
+                                                                                s,
+                                                                                cat,
+                                                                                title,
+                                                                                page - 1,
+                                                                                search,
+                                                                                folderDepth,
+                                                                                effectiveSearchQuery)),
                                                         false));
                         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, a.dp(38));
                         plp.rightMargin = a.dp(12);
@@ -445,8 +577,14 @@ final class CatalogScreen {
                                                         new MainActivity.Screen(
                                                                 () ->
                                                                         videos(
-                                                                                a, s, cat, title,
-                                                                                page + 1, search)),
+                                                                                a,
+                                                                                s,
+                                                                                cat,
+                                                                                title,
+                                                                                page + 1,
+                                                                                search,
+                                                                                folderDepth,
+                                                                                effectiveSearchQuery)),
                                                         false));
                         paging.addView(nextBtn, new LinearLayout.LayoutParams(-2, a.dp(38)));
                     }
@@ -733,6 +871,10 @@ final class CatalogScreen {
         v.id = id;
         v.title = e.title == null ? "" : e.title;
         v.poster = e.poster == null ? "" : e.poster;
+        v.year = WatchHistory.sanitizeMediaYear(e.mediaYear);
+        if (e.doubanId != null && !e.doubanId.trim().isEmpty()) {
+            v.doubanId = WatchHistory.sanitizeDoubanId(e.doubanId);
+        }
         SourceController.prefetchDetail(a, site, v, true);
     }
 
@@ -795,6 +937,11 @@ final class CatalogScreen {
                 Cms.Video fallbackVideo = new Cms.Video();
                 fallbackVideo.title = e.title.trim();
                 fallbackVideo.poster = e.poster == null ? "" : e.poster;
+                fallbackVideo.year = WatchHistory.sanitizeMediaYear(e.mediaYear);
+                if (e.doubanId != null && !e.doubanId.trim().isEmpty()) {
+                    fallbackVideo.doubanId = WatchHistory.sanitizeDoubanId(e.doubanId);
+                }
+                fallbackVideo.searchQuery = e.searchQuery == null ? "" : e.searchQuery.trim();
                 TvDetailHost.openCurated(a, fallbackVideo);
                 return;
             }
@@ -1044,6 +1191,11 @@ final class CatalogScreen {
                         : e.id;
         listing.title = e.title;
         listing.poster = e.poster;
+        listing.year = WatchHistory.sanitizeMediaYear(e.mediaYear);
+        if (e.doubanId != null && !e.doubanId.trim().isEmpty()) {
+            listing.doubanId = WatchHistory.sanitizeDoubanId(e.doubanId);
+        }
+        listing.searchQuery = e.searchQuery == null ? "" : e.searchQuery.trim();
         a.open(new MainActivity.Screen(() -> a.detail(selected, listing)), true);
     }
 
@@ -1779,9 +1931,12 @@ final class CatalogScreen {
                                                                                     > 0) {
                                                                                 return;
                                                                             }
-                                                                            if (HomeScreen.isHomeNavigating(a)
-                                                                                    || a.isRecentlyInteracting(
-                                                                                            3000L)) {
+                                                                            if (HomeScreen
+                                                                                            .isHomeNavigating(
+                                                                                                    a)
+                                                                                    || a
+                                                                                            .isRecentlyInteracting(
+                                                                                                    3000L)) {
                                                                                 a.ui.postDelayed(
                                                                                         this, 600L);
                                                                                 return;
@@ -2170,8 +2325,7 @@ final class CatalogScreen {
                             final TvHistoryCardTheme theme =
                                     obtainTvHistoryTheme(a, cardW, artWPx, artHPx);
                             theme.prepareBitmapsAsync(a);
-                            if (!shouldAttachOffscreenHistoryHost(
-                                    a.isTvDevice(), a.isLowRamTv())) {
+                            if (!shouldAttachOffscreenHistoryHost(a.isTvDevice(), a.isLowRamTv())) {
                                 uiTotalUs[0] += Math.max(0L, (System.nanoTime() - uiT0) / 1000L);
                                 finishOnce.run();
                                 return;

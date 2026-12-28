@@ -210,6 +210,11 @@ final class DrpyEngine implements SourceEngine {
         return playback(call("play", flag, id, new JSONArray()), description);
     }
 
+    @Override
+    public boolean supportsCustomAction() {
+        return false;
+    }
+
     static String playback(String raw, JSONObject manifest) throws Exception {
         JSONObject result = new JSONObject(raw);
         Map<String, String> defaults = new LinkedHashMap<>();

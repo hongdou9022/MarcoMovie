@@ -294,7 +294,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                             if (l != null) {
                                 l.onSessionReady(session.segmented);
                             }
-                        } catch (Exception e) {
+                        } catch (Throwable e) {
                             Listener l;
                             synchronized (lock) {
                                 if (gen == bindGeneration) {
@@ -305,7 +305,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
                             }
                             if (l != null && !token.isCancelled()) {
                                 lastError = e;
-                                l.onError(e.getMessage() == null ? "弹幕会话初始化失败" : e.getMessage());
+                                String msg =
+                                        e instanceof OutOfMemoryError
+                                                ? "弹幕数据量过大，内存不足无法解析"
+                                                : (e.getMessage() == null
+                                                        ? "弹幕会话初始化失败"
+                                                        : e.getMessage());
+                                l.onError(msg);
                             }
                         } finally {
                             finishTask();
@@ -451,7 +457,15 @@ public final class DanmuSegmentCache implements AutoCloseable {
         long minTimeMs = effectiveMs - MAX_COMMENT_LIFETIME_MS;
         appendVisibleNoAlloc(prevItems, minTimeMs, effectiveMs, reusableOut, 0);
         int prevAdded = reusableOut.size();
-        appendVisibleNoAlloc(currItems, minTimeMs, effectiveMs, reusableOut, prevAdded);
+        boolean needsBoundaryDedup =
+                prevAdded > 0
+                        && currItems != null
+                        && !currItems.isEmpty()
+                        && prevItems != null
+                        && !prevItems.isEmpty()
+                        && prevItems.get(prevItems.size() - 1).timeMs >= currItems.get(0).timeMs;
+        appendVisibleNoAlloc(
+                currItems, minTimeMs, effectiveMs, reusableOut, needsBoundaryDedup ? prevAdded : 0);
     }
 
     private static void appendVisibleNoAlloc(
@@ -532,14 +546,20 @@ public final class DanmuSegmentCache implements AutoCloseable {
                             if (l != null) {
                                 l.onWindowReady(windowIndex, items.size());
                             }
-                        } catch (Exception e) {
+                        } catch (Throwable e) {
                             Listener l;
                             synchronized (lock) {
                                 l = (closed || token.isCancelled()) ? null : listener;
                             }
                             if (l != null) {
                                 lastError = e;
-                                l.onError(e.getMessage() == null ? "分片弹幕拉取失败" : e.getMessage());
+                                String msg =
+                                        e instanceof OutOfMemoryError
+                                                ? "分片弹幕数据量过大，内存不足"
+                                                : (e.getMessage() == null
+                                                        ? "分片弹幕拉取失败"
+                                                        : e.getMessage());
+                                l.onError(msg);
                             }
                         } finally {
                             synchronized (lock) {
@@ -664,8 +684,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
             return Collections.emptyList();
         }
         if (items.size() > MAX_WINDOW_ITEMS) {
-            return Collections.unmodifiableList(
-                    new ArrayList<>(items.subList(0, MAX_WINDOW_ITEMS)));
+            List<DanmuItem> sampled = new ArrayList<>(MAX_WINDOW_ITEMS);
+            double step = (double) items.size() / (double) MAX_WINDOW_ITEMS;
+            for (int i = 0; i < MAX_WINDOW_ITEMS; i++) {
+                int idx = Math.min(items.size() - 1, (int) Math.floor(i * step));
+                sampled.add(items.get(idx));
+            }
+            return Collections.unmodifiableList(sampled);
         }
         return Collections.unmodifiableList(new ArrayList<>(items));
     }
@@ -836,7 +861,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         public static final long PINNED_DURATION_MS = 4000L;
         public static final long MOBILE_BASE_SCROLL_MS = 7600L;
         public static final long TV_BASE_SCROLL_MS = 8200L;
-        private static final int DROPPED_RING_SIZE = 256;
+        private static final int DROPPED_RING_SIZE = 1024;
 
         private final double[] entryClearTimeMs = new double[MAX_SUPPORTED_LANES];
         private final double[] tailExitTimeMs = new double[MAX_SUPPORTED_LANES];

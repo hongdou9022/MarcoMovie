@@ -76,7 +76,7 @@ final class MoviePlayer {
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text, encoding='utf-8')
         shim_files.append(file)
-    sources = [src / name for name in ('Cms.java','RequestScope.java','SourceEngine.java','JsEngine.java','QuickJsDeadline.java',
+    sources = [src / name for name in ('Cms.java','RequestScope.java','SourceEngine.java','TvSpiderHttpGate.java','JsEngine.java','QuickJsDeadline.java',
                                       'LocalSourcePackage.java','LiveQualityPolicy.java','LiveCatalog.java','ProxyAddress.java',
                                       'HlsStreamProxy.java','MediaDiskCache.java','QuarkRangeReadAhead.java','LocalProxy.java')]
     subprocess.run([jdk / 'javac','-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-cp',classpath,'-d',classes,

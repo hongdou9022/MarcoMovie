@@ -273,9 +273,8 @@ final class TvLiveChannelDrawer {
         LiveCatalog.Group group = playingGroup(groups);
         if (group != null && !restoreGuide) activeGroupName = group.name;
         if (dialog == null) buildWindow();
-        // Keep the inspector legible even against white video. The scrim and
-        // its backing travel together; the uncovered video stays undimmed.
-        frame.setBackgroundColor(0xe00b0d11);
+        // Keep the inspector legible even against white video while applying iOS frosted acrylic.
+        frame.setBackground(TvGlassTier.createLiquidPanel(a, 0f, TvGlassTier.currentTier(a)));
         panel.setBackground(TvLiveStyle.drawerBackdrop(a));
         windowReadyAt = SystemClock.elapsedRealtime();
         TvDialogFocusCoordinator.Token focusToken =
@@ -567,8 +566,11 @@ final class TvLiveChannelDrawer {
         programme.addView(guide, guideParams);
         LinearLayout actions = a.row();
         actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setClipChildren(false);
+        actions.setClipToPadding(false);
+        actions.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4));
         programme.addView(
-                actions, new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT)));
+                actions, new LinearLayout.LayoutParams(-1, a.dp(TvLiveStyle.PILL_HEIGHT + 8)));
         favorite =
                 new TvLivePill(
                         a,

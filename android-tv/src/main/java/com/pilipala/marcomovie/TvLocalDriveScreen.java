@@ -125,7 +125,7 @@ final class TvLocalDriveScreen {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setClipChildren(false);
         row.setClipToPadding(false);
-        row.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(6));
+        row.setPadding(a.dp(6), a.dp(4), a.dp(6), a.dp(6));
 
         addPill(
                 row,
@@ -200,15 +200,20 @@ final class TvLocalDriveScreen {
 
         // Action pills
         Button rescanBtn =
-                addPill(row, "🔄 重新扫描", "local-action:rescan", false, () -> startDriveScan(true));
-        addPill(row, "📂 添加目录", "local-action:add-dir", false, this::openDirectoryPicker);
+                addPill(row, "重新扫描", "local-action:rescan", false, () -> startDriveScan(true));
+        TvUiIcon.attach(a, rescanBtn, TvUiIcon.Kind.REFRESH, 12, 5);
+        Button addDirBtn =
+                addPill(row, "添加目录", "local-action:add-dir", false, this::openDirectoryPicker);
+        TvUiIcon.attach(a, addDirBtn, TvUiIcon.Kind.FOLDER, 12, 5);
         if (!a.hasFullStoragePermission()) {
-            addPill(
-                    row,
-                    "🔐 开启存储权限",
-                    "local-action:permission",
-                    false,
-                    a::openTvStoragePermissionSettings);
+            Button permBtn =
+                    addPill(
+                            row,
+                            "开启存储权限",
+                            "local-action:permission",
+                            false,
+                            a::openTvStoragePermissionSettings);
+            TvUiIcon.attach(a, permBtn, TvUiIcon.Kind.LOCK_OPEN, 12, 5);
         }
 
         scroll.addView(row, new FrameLayout.LayoutParams(-2, -2));
@@ -238,6 +243,7 @@ final class TvLocalDriveScreen {
     }
 
     private void stylePill(Button btn, boolean focused, boolean active) {
+        if (focused) FocusMotion.unclipAncestors(btn);
         int bg = focused ? 0xf8ffffff : (active ? 0x38818cf8 : 0x20ffffff);
         int stroke = focused ? 0xffffffff : (active ? 0x88818cf8 : 0x26ffffff);
         btn.setBackground(TvV17Surface.rounded(bg, a.dp(18), stroke, Math.max(1, a.dp(1))));
@@ -427,18 +433,23 @@ final class TvLocalDriveScreen {
             Button primary =
                     addPill(
                             btnRow,
-                            "🔄 立即扫描硬盘",
+                            "立即扫描硬盘",
                             "local-empty-rescan",
                             true,
                             () -> startDriveScan(true));
-            addPill(btnRow, "📂 手动选择目录", "local-empty-add", false, this::openDirectoryPicker);
+            TvUiIcon.attach(a, primary, TvUiIcon.Kind.REFRESH, 12, 5);
+            Button addEmptyBtn =
+                    addPill(btnRow, "手动选择目录", "local-empty-add", false, this::openDirectoryPicker);
+            TvUiIcon.attach(a, addEmptyBtn, TvUiIcon.Kind.FOLDER, 12, 5);
             if (!a.hasFullStoragePermission()) {
-                addPill(
-                        btnRow,
-                        "🔐 开启全部文件权限",
-                        "local-empty-perm",
-                        false,
-                        a::openTvStoragePermissionSettings);
+                Button permEmptyBtn =
+                        addPill(
+                                btnRow,
+                                "开启全部文件权限",
+                                "local-empty-perm",
+                                false,
+                                a::openTvStoragePermissionSettings);
+                TvUiIcon.attach(a, permEmptyBtn, TvUiIcon.Kind.LOCK_OPEN, 12, 5);
             }
             emptyBox.addView(btnRow, new LinearLayout.LayoutParams(-2, -2));
             gridHost.addView(emptyBox, new LinearLayout.LayoutParams(-1, -2));

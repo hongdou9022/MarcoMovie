@@ -699,10 +699,12 @@ public final class Tv0721FixesChecks {
                 "TvInPlayerSourceSwitcher menu signature deduplicates identical updates and keeps scan-more non-dismissing");
 
         String switcherSrc = readTvSource("TvInPlayerSourceSwitcher.java");
+        int warmEnd = switcherSrc.indexOf("private static boolean willAutoScan(");
+        int warmStart = switcherSrc.lastIndexOf("warmSourcesInBackground(", warmEnd);
         String warmSection =
-                switcherSrc.substring(
-                        switcherSrc.indexOf("warmSourcesInBackground(a, controls, found ->"),
-                        switcherSrc.indexOf("private static boolean willAutoScan("));
+                warmStart >= 0 && warmEnd > warmStart
+                        ? switcherSrc.substring(warmStart, warmEnd)
+                        : "";
         String bubbleSrc = readTvSource("PlayerBubble.java");
         check(
                 switcherSrc.contains("controls.updateStructuredBubble(")
@@ -2106,23 +2108,26 @@ public final class Tv0721FixesChecks {
 
         TvPreviewRangeFile.Pages pages = new TvPreviewRangeFile.Pages("http://127.0.0.1/v.mkv");
         int blk = 256 * 1024;
-        pages.length = 30L * blk + 1234L;
+        pages.length = 40L * blk + 1234L;
         byte[] hdrBytes = new byte[] {1, 2, 3};
+        byte[] hdrSecond = new byte[] {4, 5, 6};
         byte[] tailA = new byte[] {9, 8, 7};
         byte[] tailB = new byte[] {6, 5, 4};
         pages.put(0, hdrBytes, blk, true);
-        pages.put(30L * blk, tailA, blk, true);
-        pages.put(29L * blk, tailB, blk, true);
-        for (int i = 1; i <= 22; i++) {
+        pages.put(1L * blk, hdrSecond, blk, true);
+        pages.put(40L * blk, tailA, blk, true);
+        pages.put(39L * blk, tailB, blk, true);
+        for (int i = 2; i <= 30; i++) {
             pages.put((long) i * blk, new byte[] {(byte) i}, blk, true);
         }
         check(
                 pages.get(0) == hdrBytes
-                        && pages.get(30L * blk) == tailA
-                        && pages.get(29L * blk) == tailB
-                        && pages.get(22L * blk) != null
-                        && pages.get(1L * blk) == null,
-                "TvPreviewRangeFile.Pages pins header + last 2 EOF blocks (MKV Cues/moov) across 22 seek evictions");
+                        && pages.get(1L * blk) == hdrSecond
+                        && pages.get(40L * blk) == tailA
+                        && pages.get(39L * blk) == tailB
+                        && pages.get(30L * blk) != null
+                        && pages.get(2L * blk) == null,
+                "TvPreviewRangeFile.Pages pins header blocks + last 2 EOF blocks (MKV Cues/moov) across seek evictions");
 
         JSONArray qualities =
                 new JSONArray()
@@ -2814,7 +2819,8 @@ public final class Tv0721FixesChecks {
                         && mainSrc.contains("spiderGatewayLock")
                         && !mainSrc.contains("synchronized void syncCastService()")
                         && mainSrc.contains("CrashReportStore.ExitPhase.HOME_READY")
-                        && dlgSrc.contains("Build.VERSION.SDK_INT < 31")
+                        && (dlgSrc.contains("Build.VERSION.SDK_INT < 31")
+                                || !dlgSrc.contains("GlassworkSurface.attach("))
                         && webSrc.contains("web-cookie-flush")
                         && webSrc.contains("cmRef.flush()")
                         && crashSrc.contains("EXIT_STATE_POOL"),

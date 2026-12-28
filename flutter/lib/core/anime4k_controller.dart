@@ -1,4 +1,5 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+import 'windows_gpu_profile.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -286,7 +287,9 @@ class Anime4kController extends ChangeNotifier {
     }
     try {
       final sp = _prefs ??= await SharedPreferences.getInstance();
-      final saved = Anime4kPreset.fromId(sp.getString(prefKeyPreset));
+      if (_isWindows) await WindowsGpuProfile.ready;
+      var saved = Anime4kPreset.fromId(sp.getString(prefKeyPreset));
+      if (_isWindows && WindowsGpuProfile.current.value?.lock(saved.index,0,0) != null) saved = Anime4kPreset.off;
       if (!_disposed && saved != _preset) {
         _preset = saved;
         notifyListeners();
@@ -392,6 +395,11 @@ class Anime4kController extends ChangeNotifier {
     if (setProp == null) return false;
     final gen = ++_opGen;
 
+    if (_isWindows && next != Anime4kPreset.off && WindowsGpuProfile.current.value?.lock(
+        next.index,player.state.width ?? 0,player.state.height ?? 0) != null) {
+      if (persist) return false;
+      next = Anime4kPreset.off;
+    }
     if (next == Anime4kPreset.off) {
       await _applyOffLocked(setProp);
       if (_disposed || gen != _opGen) return false;

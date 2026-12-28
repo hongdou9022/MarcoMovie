@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
+import '../core/windows_window_bounds.dart';
 import 'windows_title_bar.dart';
 
 /// Owns native fullscreen for one player route. Native transitions are serialized
@@ -29,6 +31,59 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
   bool _closing = false;
 
   bool get fullscreen => _fullscreen;
+  static const _placement = MethodChannel('marco_movie/windows_window_bounds');
+  bool _pip = false;
+  bool _wasFull = false;
+  bool get pictureInPicture => _pip;
+
+  void _markPip(bool active) {
+    _pip = active;
+    WindowsImmersiveFrame.pictureInPicture.value = active;
+    notifyListeners();
+  }
+
+  Future<void> togglePictureInPicture() => _enqueue(() async {
+    if (_closing || !_immersiveFrame || _macOS) return;
+    if (_pip) return _leavePip();
+    await initialize();
+    _wasFull = await windowManager.isFullScreen();
+    if (_wasFull) await _setFullscreen(false);
+    WindowsWindowBoundsController.pictureInPicture = true;
+    _markPip(true);
+    try {
+      await windowManager.setMinimumSize(const Size(288, 162));
+      await windowManager.setAspectRatio(16 / 9);
+      if (await _placement.invokeMethod<bool>('enterPictureInPicture') != true) {
+        throw StateError('Unable to enter picture in picture');
+      }
+    } catch (_) {
+      await _leavePip(force: true);
+      rethrow;
+    }
+  });
+
+  Future<void> _leavePip({bool force = false}) async {
+    if (!_pip) return;
+    try {
+      if (await _placement.invokeMethod<bool>('leavePictureInPicture') != true) {
+        throw StateError('Unable to restore the player window');
+      }
+    } catch (_) {
+      if (!force) rethrow;
+    }
+    try {
+      await windowManager.setAspectRatio(0);
+      await windowManager.setMinimumSize(WindowsWindowBounds.minimumSize);
+      if (_wasFull && !_closing) await _setFullscreen(true);
+    } finally {
+      WindowsWindowBoundsController.pictureInPicture = false;
+      _markPip(false);
+    }
+  }
+
+  Future<void> dragPictureInPicture() async {
+    if (_pip && !_closing) await windowManager.startDragging();
+  }
 
   Future<void> initialize() => _ready ??= _capture();
 
@@ -49,6 +104,7 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
     if (_closing) return Future<void>.value();
     return _enqueue(() async {
       await initialize();
+      if (_pip) return _leavePip();
       await _setFullscreen(!await windowManager.isFullScreen());
     });
   }
@@ -58,6 +114,10 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
     if (_closing) return Future<bool>.value(true);
     return _enqueue(() async {
       await initialize();
+      if (_pip) {
+        await _leavePip();
+        return true;
+      }
       if (!await windowManager.isFullScreen()) return false;
       await _setFullscreen(false);
       return true;
@@ -207,6 +267,7 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
     return _closed ??= _enqueue(() async {
       try {
         await initialize();
+        await _leavePip(force: true);
         await _setFullscreen(_initialFullscreen!);
       } finally {
         if (_immersiveFrame &&

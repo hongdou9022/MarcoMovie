@@ -189,9 +189,7 @@ final class LivePreferences {
         for (LiveCatalog.Group g : catalog.groups) {
             if (g == null || g.name == null || g.channels == null || g.channels.isEmpty()) continue;
             String gName = g.name.trim();
-            if (gName.isEmpty()
-                    || effective.containsKey(gName)
-                    || resets.contains(gName)) {
+            if (gName.isEmpty() || effective.containsKey(gName) || resets.contains(gName)) {
                 continue;
             }
             List<String> legacy = rawOrders.get(gName);
@@ -223,8 +221,7 @@ final class LivePreferences {
         saveGroupOrders(ctx, orders, false);
     }
 
-    static void saveGroupOrders(
-            Context ctx, Map<String, List<String>> orders, boolean mergedMode) {
+    static void saveGroupOrders(Context ctx, Map<String, List<String>> orders, boolean mergedMode) {
         if (ctx == null) return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences(ORDER_PREF_FILE, Context.MODE_PRIVATE);
@@ -491,9 +488,14 @@ final class LivePreferences {
     }
 
     static List<LiveCatalog.Group> buildDisplayGroups(
-            LiveCatalog.Catalog raw, Set<String> favorites, Set<String> blockedGroups,
-            String searchQuery, Map<String, List<String>> groupOrders, LiveEpgService.Guide guide) {
-        return LiveSession.buildDisplayGroups(raw, favorites, blockedGroups, searchQuery, groupOrders, guide);
+            LiveCatalog.Catalog raw,
+            Set<String> favorites,
+            Set<String> blockedGroups,
+            String searchQuery,
+            Map<String, List<String>> groupOrders,
+            LiveEpgService.Guide guide) {
+        return LiveSession.buildDisplayGroups(
+                raw, favorites, blockedGroups, searchQuery, groupOrders, guide);
     }
 
     static LiveSession openSession(

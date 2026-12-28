@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ali_device_session.dart';
 import 'cloud_media_proxy.dart';
 import 'media_library_connectors.dart';
 import 'models.dart';
@@ -194,14 +195,32 @@ class PersonalCloudDriveClient {
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   static const _baiduMediaUa = 'netdisk;P2SP;2.2.91.136;android-android';
-  static const _aliApi = 'https://api.aliyundrive.com';
+  static const _aliApi = 'https://api.alipan.com';
+  static const _aliApiFallback = 'https://api.aliyundrive.com';
+  static const _aliAuthUrl = 'https://auth.alipan.com/v2/account/token';
+  static const _aliAuthFallbackUrl = 'https://auth.aliyundrive.com/v2/account/token';
+  static const _aliPdsDownloadUrl =
+      'https://bj29.api.aliyunpds.com/v2/file/get_download_url';
+  static const _aliDesktopUa =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  static const _aliCanary = 'client=web,app=adrive,version=v4.9.0';
   static const _aliMediaHeaders = <String, String>{
-    'Referer': 'https://www.aliyundrive.com/',
-    'User-Agent': 'Mozilla/5.0',
+    'Referer': 'https://www.alipan.com/',
+    'User-Agent': _aliDesktopUa,
   };
+
+  static final Object _detachedAliCancelKey = Object();
+
+  T _runAliDetached<T>(T Function() body) => runZoned(
+        body,
+        zoneValues: <Object?, Object?>{_detachedAliCancelKey: true},
+      );
 
   _AliPersonalSession? _aliSession;
   String _aliSessionCredential = '';
+  final Map<String, Future<_AliPersonalSession>> _aliRefreshes =
+      <String, Future<_AliPersonalSession>>{};
   final Map<String, String> _verifiedOwnerByCookieId = <String, String>{};
 
   void close() {
@@ -1194,63 +1213,346 @@ class PersonalCloudDriveClient {
         existing.expires.isAfter(DateTime.now().add(const Duration(minutes: 1)))) {
       return existing;
     }
-    final data = await _aliPost(
-      'https://auth.aliyundrive.com/v2/account/token',
-      {'refresh_token': refresh, 'grant_type': 'refresh_token'},
+    final pending = _aliRefreshes.putIfAbsent(
+      cred,
+      () => _runAliDetached(() => _refreshAliSession(cred, refresh)),
     );
+    try {
+      final session = await pending;
+      _checkActive();
+      return session;
+    } finally {
+      if (identical(_aliRefreshes[cred], pending)) {
+        _aliRefreshes.remove(cred);
+      }
+    }
+  }
+
+  Future<_AliPersonalSession> _refreshAliSession(
+    String cred,
+    String refresh,
+  ) async {
+    Map<String, dynamic> data;
+    try {
+      data = await _aliPost(
+        _aliAuthUrl,
+        {'refresh_token': refresh, 'grant_type': 'refresh_token'},
+        isTokenEndpoint: true,
+      );
+    } on PersonalCloudException catch (e) {
+      if (e.requiresReauth) rethrow;
+      data = await _aliPost(
+        _aliAuthFallbackUrl,
+        {'refresh_token': refresh, 'grant_type': 'refresh_token'},
+        isTokenEndpoint: true,
+      );
+    }
     final access = '${data['access_token'] ?? ''}'.trim();
     final userId = '${data['user_id'] ?? ''}'.trim();
     var driveId = '${data['resource_drive_id'] ?? ''}'.trim();
     if (driveId.isEmpty || driveId == 'NO_ID') {
       driveId = '${data['default_drive_id'] ?? ''}'.trim();
     }
-    if (driveId.isEmpty) {
+    if (driveId.isEmpty || driveId == 'NO_ID') {
       driveId = '${data['backup_drive_id'] ?? ''}'.trim();
     }
-    if (access.isEmpty || driveId.isEmpty) {
+    if (driveId == 'NO_ID') driveId = '';
+    if (access.isEmpty ||
+        access.contains(RegExp(r'[\r\n]')) ||
+        driveId.isEmpty) {
       throw const PersonalCloudException(
         'auth_expired',
         '阿里云盘登录已失效，请重新授权',
         requiresReauth: true,
       );
     }
+    if ((await _readCredential('ali')).trim() != cred) {
+      throw const PersonalCloudException('account_switched', '阿里云盘账号已切换，请重试');
+    }
     var stored = cred;
     final rotated = '${data['refresh_token'] ?? ''}'.trim();
-    if (_writeCredential != null && rotated.isNotEmpty && rotated != refresh) {
-      stored = 'ali_token=$rotated';
-      await _writeCredential('ali', stored);
-    }
+    final rawDeviceId = '${data['device_id'] ?? ''}'.trim();
+    final safeDeviceId =
+        rawDeviceId.contains(RegExp(r'[\r\n]')) ? '' : rawDeviceId;
     final expiresSec = _intVal(data['expires_in']);
+    if (_writeCredential != null &&
+        rotated.isNotEmpty &&
+        rotated != refresh &&
+        !rotated.contains(RegExp(r'[\s;]'))) {
+      stored = 'ali_token=$rotated';
+    }
+    final effectiveAccountId =
+        userId.isNotEmpty ? userId : _credAccountHash('ali', stored);
+    final signer = AliDeviceSigner.forDevice(
+      deviceId: safeDeviceId,
+      userId: userId.isNotEmpty ? userId : effectiveAccountId,
+    );
     final session = _AliPersonalSession(
       accessToken: access,
-      accountId: userId.isNotEmpty ? userId : _credAccountHash('ali', stored),
+      accountId: effectiveAccountId,
+      userId: userId.isNotEmpty ? userId : effectiveAccountId,
       driveId: driveId,
-      deviceId: '${data['device_id'] ?? ''}'.trim(),
+      signer: signer,
       expires: DateTime.now().add(Duration(seconds: expiresSec > 0 ? expiresSec : 3600)),
     );
     _aliSession = session;
     _aliSessionCredential = stored;
+    AliAccountTracker.record(accountId: effectiveAccountId, credential: cred);
+    AliAccountTracker.record(accountId: effectiveAccountId, credential: stored);
+    if (_writeCredential != null && stored != cred) {
+      await _writeCredential('ali', stored);
+    }
     return session;
+  }
+
+  Future<void> _ensureAliDeviceSession(
+    _AliPersonalSession session, {
+    bool forceRenew = false,
+    int? failedNonce,
+  }) async {
+    _checkActive();
+    if (!forceRenew && session.deviceSessionEstablished) return;
+    if (!forceRenew && session.deviceSessionUnsupported) return;
+    if (forceRenew &&
+        failedNonce != null &&
+        session.deviceSessionEstablished &&
+        session.nonce != failedNonce) {
+      return;
+    }
+    final pending = session.pendingHandshake;
+    if (pending != null) {
+      await pending;
+      _checkActive();
+      if (!forceRenew ||
+          session.deviceSessionUnsupported ||
+          (failedNonce != null &&
+              session.deviceSessionEstablished &&
+              session.nonce != failedNonce)) {
+        return;
+      }
+    }
+    if (forceRenew &&
+        (session.deviceSessionEstablished ||
+            (failedNonce != null && session.nonce == failedNonce))) {
+      session.bumpNonce();
+    }
+    final task = _runAliDetached(() async {
+      Future<Map<String, dynamic>> sendCreate() async {
+        try {
+          return await _aliPost(
+            '$_aliApi/users/v1/users/device/create_session',
+            {
+              'deviceName': 'Chrome浏览器',
+              'modelName': 'Windows网页版',
+              'pubKey': session.signer.publicKeyHex,
+            },
+            headers: session.headers,
+            allowMissingEndpointFallback: true,
+          );
+        } on _AliPersonalMissingEndpoint {
+          return _aliPost(
+            '$_aliApiFallback/users/v1/users/device/create_session',
+            {
+              'deviceName': 'Chrome浏览器',
+              'modelName': 'Windows网页版',
+              'pubKey': session.signer.publicKeyHex,
+            },
+            headers: session.headers,
+            allowMissingEndpointFallback: true,
+          );
+        } on PersonalCloudException catch (e) {
+          if (!e.requiresReauth &&
+              (e.code == 'network' ||
+                  e.code == 'timeout' ||
+                  e.code.startsWith('http_5'))) {
+            return _aliPost(
+              '$_aliApiFallback/users/v1/users/device/create_session',
+              {
+                'deviceName': 'Chrome浏览器',
+                'modelName': 'Windows网页版',
+                'pubKey': session.signer.publicKeyHex,
+              },
+              headers: session.headers,
+              allowMissingEndpointFallback: true,
+            );
+          }
+          rethrow;
+        }
+      }
+
+      try {
+        final resp = await sendCreate();
+        if (resp['result'] == false || resp['success'] == false) {
+          throw const PersonalCloudException(
+            'device_session',
+            '阿里云盘设备会话受限，请清理在线设备或重新扫码授权',
+          );
+        }
+        session.deviceSessionEstablished = true;
+      } on _AliPersonalMissingEndpoint {
+        session.deviceSessionUnsupported = true;
+      } on PersonalCloudException catch (e) {
+        if (e.requiresReauth) rethrow;
+        if (e.code == 'device_session' && session.nonce < 2) {
+          session.bumpNonce();
+          try {
+            final retryResp = await sendCreate();
+            if (retryResp['result'] == false || retryResp['success'] == false) {
+              throw const PersonalCloudException(
+                'device_session',
+                '阿里云盘设备会话受限，请清理在线设备或重新扫码授权',
+              );
+            }
+            session.deviceSessionEstablished = true;
+            return;
+          } on _AliPersonalMissingEndpoint {
+            session.deviceSessionUnsupported = true;
+            return;
+          }
+        }
+        if (forceRenew) rethrow;
+      }
+    });
+    session.pendingHandshake = task;
+    try {
+      await task;
+      _checkActive();
+    } finally {
+      if (identical(session.pendingHandshake, task)) {
+        session.pendingHandshake = null;
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _aliAuthPost(
+    _AliPersonalSession session,
+    String url,
+    Map<String, dynamic> body, {
+    String? fallbackUrl,
+  }) async {
+    await _ensureAliDeviceSession(session);
+    final usedNonce = session.nonce;
+    Future<Map<String, dynamic>> send() async {
+      final hasFallback = fallbackUrl != null && fallbackUrl != url;
+      try {
+        return await _aliPost(
+          url,
+          body,
+          headers: session.headers,
+          allowMissingEndpointFallback: hasFallback,
+        );
+      } on _AliPersonalMissingEndpoint {
+        return _aliPost(fallbackUrl!, body, headers: session.headers);
+      } on PersonalCloudException catch (e) {
+        if (hasFallback &&
+            !e.requiresReauth &&
+            (e.code == 'network' || e.code == 'timeout' || e.code.startsWith('http_5'))) {
+          return _aliPost(fallbackUrl!, body, headers: session.headers);
+        }
+        rethrow;
+      }
+    }
+
+    try {
+      return await send();
+    } on PersonalCloudException catch (e) {
+      if (e.code == 'device_session') {
+        await _ensureAliDeviceSession(
+          session,
+          forceRenew: true,
+          failedNonce: usedNonce,
+        );
+        return send();
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _aliPost(
     String url,
     Map<String, dynamic> body, {
     Map<String, String> headers = const {},
+    bool isTokenEndpoint = false,
+    bool allowMissingEndpointFallback = false,
   }) async {
     _checkActive();
     final req = http.Request('POST', Uri.parse(url))
       ..followRedirects = false
       ..headers.addAll({
         ..._aliMediaHeaders,
+        'Origin': 'https://www.alipan.com',
         'Content-Type': 'application/json',
-        'X-Canary': 'client=Android,app=adrive,version=v4.1.4',
+        'x-canary': _aliCanary,
         ...headers,
       })
       ..body = jsonEncode(body);
     try {
       final resp = await _http.send(req).timeout(_timeout);
       final bytes = await _readBoundedBytes(resp.stream);
+      if (resp.statusCode == 404 && allowMissingEndpointFallback) {
+        throw const _AliPersonalMissingEndpoint();
+      }
+      // Decode JSON BEFORE HTTP 401/5xx checks so 401 DeviceSessionSignatureInvalid
+      // triggers session renewal and HTML 502/503 never leak into FormatException.
+      Object? decoded;
+      try {
+        decoded = jsonDecode(utf8.decode(bytes));
+      } catch (_) {
+        decoded = null;
+      }
+      if (decoded is Map) {
+        final map = Map<String, dynamic>.from(decoded);
+        final code = '${map['code'] ?? ''}'.trim();
+        final lowerCode = code.toLowerCase();
+        final lowerMsg = '${map['message'] ?? ''}'.toLowerCase();
+        if (lowerCode.contains('devicesessionsignatureinvalid') ||
+            lowerCode.contains('userdeviceoffline') ||
+            lowerCode.contains('invalidparameter.signature') ||
+            lowerCode.contains('signindevicelimit') ||
+            lowerCode.contains('device_session') ||
+            lowerMsg.contains('x-signature') ||
+            lowerMsg.contains('device session')) {
+          throw const PersonalCloudException(
+            'device_session',
+            '阿里云盘设备会话受限，请清理在线设备或重新扫码授权',
+          );
+        }
+        if (lowerCode.contains('token') ||
+            lowerCode.contains('unauthorized') ||
+            code == 'InvalidParameter.RefreshToken' ||
+            (isTokenEndpoint &&
+                (resp.statusCode == 400 || resp.statusCode == 403))) {
+          _aliSession = null;
+          throw const PersonalCloudException(
+            'auth_expired',
+            '阿里云盘登录已失效，请重新授权',
+            requiresReauth: true,
+          );
+        }
+        if (resp.statusCode == 401) {
+          _aliSession = null;
+          throw const PersonalCloudException(
+            'auth_expired',
+            '阿里云盘登录已失效，请重新授权',
+            requiresReauth: true,
+          );
+        }
+        if (resp.statusCode >= 500) {
+          throw PersonalCloudException(
+            'http_${resp.statusCode}',
+            '阿里云盘服务暂时繁忙，请稍后重试',
+          );
+        }
+        if (resp.statusCode < 200 ||
+            resp.statusCode >= 300 ||
+            (code.isNotEmpty && code != '0')) {
+          throw PersonalCloudException(
+            code.isEmpty ? 'http_${resp.statusCode}' : code,
+            '阿里云盘请求失败（HTTP ${resp.statusCode}），请检查账号或权限后重试',
+          );
+        }
+        return map;
+      }
       if (resp.statusCode == 401) {
         _aliSession = null;
         throw const PersonalCloudException(
@@ -1259,37 +1561,54 @@ class PersonalCloudDriveClient {
           requiresReauth: true,
         );
       }
-      final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map) {
-        throw const PersonalCloudException('invalid_response', '阿里云盘未返回有效数据');
-      }
-      final map = Map<String, dynamic>.from(decoded);
-      final code = '${map['code'] ?? ''}'.trim();
-      if (code.toLowerCase().contains('token') ||
-          code.toLowerCase().contains('unauthorized') ||
-          code == 'InvalidParameter.RefreshToken') {
-        _aliSession = null;
-        throw const PersonalCloudException(
-          'auth_expired',
-          '阿里云盘登录已失效，请重新授权',
-          requiresReauth: true,
-        );
-      }
-      if (resp.statusCode < 200 || resp.statusCode >= 300 || (code.isNotEmpty && code != '0')) {
-        final msg = '${map['message'] ?? ''}'.trim();
+      if (resp.statusCode >= 500) {
         throw PersonalCloudException(
-          code.isEmpty ? 'http_${resp.statusCode}' : code,
-          msg.isEmpty ? '阿里云盘请求失败（HTTP ${resp.statusCode}）' : '阿里云盘请求失败：$msg',
+          'http_${resp.statusCode}',
+          '阿里云盘服务暂时繁忙，请稍后重试',
         );
       }
-      return map;
+      throw const PersonalCloudException('invalid_response', '阿里云盘未返回有效数据');
+    } on _AliPersonalMissingEndpoint {
+      rethrow;
     } on PersonalCloudException {
       rethrow;
     } on TimeoutException {
       throw const PersonalCloudException('timeout', '阿里云盘连接超时，请稍后重试');
-    } catch (e) {
-      throw PersonalCloudException('network', '阿里云盘请求失败：$e');
+    } on StateError catch (err) {
+      if (allowMissingEndpointFallback &&
+          err.message.startsWith('Unexpected endpoint')) {
+        throw const _AliPersonalMissingEndpoint();
+      }
+      throw const PersonalCloudException('network', '阿里云盘请求失败，请检查网络后重试');
+    } catch (_) {
+      throw const PersonalCloudException('network', '阿里云盘请求失败，请检查网络后重试');
     }
+  }
+
+  /// Runs an authenticated Personal Alipan call with a 1-shot refresh retry
+  /// when a cached `access_token` is revoked early on the server while the
+  /// underlying `refresh_token` is still valid.
+  Future<T> _withAliSessionRetry<T>(
+    Future<T> Function(_AliPersonalSession session) action,
+  ) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final hadCached = _aliSession != null;
+      final session = await _requireAliSession();
+      try {
+        return await action(session);
+      } on PersonalCloudException catch (e) {
+        if (e.requiresReauth && hadCached && attempt == 0) {
+          _aliSession = null;
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw const PersonalCloudException(
+      'auth_expired',
+      '阿里云盘登录已失效，请重新授权',
+      requiresReauth: true,
+    );
   }
 
   Future<PersonalCloudPage> _listAli({
@@ -1297,8 +1616,8 @@ class PersonalCloudDriveClient {
     required int page,
     required String marker,
     required String driveId,
-  }) async {
-    final session = await _requireAliSession();
+  }) =>
+      _withAliSessionRetry((session) async {
     final activeDrive = driveId.isNotEmpty ? driveId : session.driveId;
     var cursor = marker;
     // Support indexed page requests (e.g., Library pagination page=2, 3...) by
@@ -1306,7 +1625,8 @@ class PersonalCloudDriveClient {
     Map<String, dynamic>? payload;
     final steps = cursor.isNotEmpty ? 1 : math.max(1, page);
     for (var i = 0; i < steps; i++) {
-      payload = await _aliPost(
+      payload = await _aliAuthPost(
+        session,
         '$_aliApi/adrive/v3/file/list',
         {
           'drive_id': activeDrive,
@@ -1316,7 +1636,7 @@ class PersonalCloudDriveClient {
           'order_direction': 'ASC',
           if (cursor.isNotEmpty) 'marker': cursor,
         },
-        headers: session.headers,
+        fallbackUrl: '$_aliApiFallback/adrive/v3/file/list',
       );
       cursor = '${payload['next_marker'] ?? ''}'.trim();
       if (i + 1 < steps && cursor.isEmpty) {
@@ -1371,15 +1691,15 @@ class PersonalCloudDriveClient {
       driveId: activeDrive,
       accountId: session.accountId,
     );
-  }
+  });
 
   Future<CmsEpisode> _resolveAli({
     required String fileId,
     required String driveId,
     required String name,
     String expectedAccountId = '',
-  }) async {
-    final session = await _requireAliSession();
+  }) =>
+      _withAliSessionRetry((session) async {
     assertAccountMatches(
       provider: PersonalCloudProvider.ali,
       expectedAccountId: expectedAccountId,
@@ -1389,25 +1709,32 @@ class PersonalCloudDriveClient {
     final variants = <CmsEpisode>[];
     PersonalCloudException? lastErr;
 
-    try {
-      final dl = await _aliPost(
-        'https://bj29.api.aliyunpds.com/v2/file/get_download_url',
-        {'drive_id': activeDrive, 'file_id': fileId, 'expire_sec': 14400},
-        headers: session.headers,
-      );
-      final url = _httpsUrl(dl['url']);
-      if (url.isNotEmpty) {
-        variants.add(
-          CmsEpisode(name: '原画', url: url, headers: _aliMediaHeaders),
+    for (final dlUrl in const <String>[
+      '$_aliApi/v2/file/get_download_url',
+      _aliPdsDownloadUrl,
+    ]) {
+      try {
+        final dl = await _aliAuthPost(
+          session,
+          dlUrl,
+          {'drive_id': activeDrive, 'file_id': fileId, 'expire_sec': 14400},
         );
+        final url = _httpsUrl(dl['url']);
+        if (url.isNotEmpty) {
+          variants.add(
+            CmsEpisode(name: '原画', url: url, headers: _aliMediaHeaders),
+          );
+          break;
+        }
+      } on PersonalCloudException catch (e) {
+        if (e.requiresReauth) rethrow;
+        lastErr ??= e;
       }
-    } on PersonalCloudException catch (e) {
-      if (e.requiresReauth) rethrow;
-      lastErr = e;
     }
 
     try {
-      final preview = await _aliPost(
+      final preview = await _aliAuthPost(
+        session,
         '$_aliApi/v2/file/get_video_preview_play_info',
         {
           'drive_id': activeDrive,
@@ -1416,7 +1743,7 @@ class PersonalCloudDriveClient {
           'get_subtitle_info': true,
           'url_expire_sec': 14400,
         },
-        headers: session.headers,
+        fallbackUrl: '$_aliApiFallback/v2/file/get_video_preview_play_info',
       );
       final info = preview['video_preview_play_info'];
       final tasks = info is Map ? info['live_transcoding_task_list'] : null;
@@ -1457,11 +1784,12 @@ class PersonalCloudDriveClient {
       headers: variants.first.headers,
       variants: variants,
     );
-  }
+  });
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   void _checkActive() {
+    if (Zone.current[_detachedAliCancelKey] == true) return;
     if (_isCancelled()) {
       throw const PersonalCloudException('cancelled', '已取消网盘请求');
     }
@@ -1644,24 +1972,42 @@ class PersonalCloudDriveClient {
   }
 }
 
+class _AliPersonalMissingEndpoint implements Exception {
+  const _AliPersonalMissingEndpoint();
+}
+
 class _AliPersonalSession {
-  const _AliPersonalSession({
+  _AliPersonalSession({
     required this.accessToken,
     required this.accountId,
+    required this.userId,
     required this.driveId,
-    required this.deviceId,
+    required this.signer,
     required this.expires,
-  });
+  }) : _signature = signer.signSession(userId: userId, nonce: 0);
 
   final String accessToken;
   final String accountId;
+  final String userId;
   final String driveId;
-  final String deviceId;
+  final AliDeviceSigner signer;
   final DateTime expires;
+  int nonce = 0;
+  String _signature;
+  bool deviceSessionEstablished = false;
+  bool deviceSessionUnsupported = false;
+  Future<void>? pendingHandshake;
+
+  void bumpNonce() {
+    nonce += 1;
+    _signature = signer.signSession(userId: userId, nonce: nonce);
+    deviceSessionEstablished = false;
+  }
 
   Map<String, String> get headers => {
         'Authorization': 'Bearer $accessToken',
-        if (deviceId.isNotEmpty) 'x-device-id': deviceId,
+        'x-device-id': signer.deviceId,
+        'x-signature': _signature,
       };
 }
 

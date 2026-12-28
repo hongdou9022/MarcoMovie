@@ -1111,3 +1111,547 @@ public enum BookCoverArtworkFilter {
     }
     #endif
 }
+
+/// Vision-backed textless key-art verifier ensuring Hero, Detail, Studio Helix, and Landscape key-art
+/// posters do NOT carry burned-in movie/drama titles, theatrical billing blocks, streaming badges,
+/// or prominent display typography that would collide with `CinemaDepthTitleView` ClearLogo (`艺术字`).
+public enum TextlessPosterOcrVerifier {
+    /// Normalized Vision OCR text observation (`[0, 1] x [0, 1]`, origin at bottom-left).
+    public struct OcrTextBox: Equatable, Sendable {
+        public let text: String
+        public let confidence: Float
+        public let minX: Double
+        public let minY: Double
+        public let width: Double
+        public let height: Double
+
+        public init(
+            text: String,
+            confidence: Float = 0.9,
+            minX: Double = 0.1,
+            minY: Double = 0.2,
+            width: Double = 0.4,
+            height: Double = 0.08
+        ) {
+            self.text = text
+            self.confidence = confidence
+            self.minX = minX
+            self.minY = minY
+            self.width = max(0.0, width)
+            self.height = max(0.0, height)
+        }
+
+        #if canImport(CoreGraphics)
+        public init(text: String, confidence: Float, boundingBox: CGRect) {
+            self.text = text
+            self.confidence = confidence
+            self.minX = Double(boundingBox.origin.x)
+            self.minY = Double(boundingBox.origin.y)
+            self.width = max(0.0, Double(boundingBox.size.width))
+            self.height = max(0.0, Double(boundingBox.size.height))
+        }
+        #endif
+    }
+
+    public struct EvaluationResult: Equatable, Sendable {
+        public let isTextless: Bool
+        public let rejectionReason: String?
+
+        public init(isTextless: Bool, rejectionReason: String? = nil) {
+            self.isTextless = isTextless
+            self.rejectionReason = rejectionReason
+        }
+    }
+
+    /// Theatrical poster billing, release-date, and streaming-platform watermark markers.
+    public static let promoAndBillingMarkers: [String] = [
+        "领衔主演",
+        "特别主演",
+        "联合主演",
+        "友情出演",
+        "特别出演",
+        "特邀主演",
+        "主演",
+        "导演",
+        "执导",
+        "编剧",
+        "监制",
+        "制片人",
+        "总制片",
+        "出品人",
+        "联合出品",
+        "全网独播",
+        "独播",
+        "首播",
+        "敬请期待",
+        "即将上映",
+        "全国上映",
+        "影院相见",
+        "正在热映",
+        "火热开播",
+        "会员抢先",
+        "腾讯视频",
+        "爱奇艺",
+        "优酷",
+        "芒果tv",
+        "哔哩哔哩",
+        "极光tv",
+        "奇异果tv",
+        "酷喵",
+        "第一季",
+        "第二季",
+        "第三季",
+        "第四季",
+        "第五季",
+        "大结局",
+        "剧场版",
+        "动态漫画",
+        "动态漫",
+        "directed by",
+        "starring",
+        "written by",
+        "produced by",
+        "screenplay by",
+        "a film by",
+        "based on",
+        "in theaters",
+        "in cinemas",
+        "only in theaters",
+        "only in cinemas",
+        "coming soon",
+        "now streaming",
+        "original series",
+        "a netflix",
+        "netflix",
+        "disney+",
+        "apple tv+",
+        "prime video",
+        "max original",
+        "dolby cinema",
+        "season 1",
+        "season 2",
+        "season 3",
+        "season 4",
+    ]
+
+    private static let latinStopWords: Set<String> = [
+        "the", "and", "for", "with", "from", "into", "part", "vol", "volume",
+    ]
+
+    private static let visionQueue = DispatchQueue(
+        label: "com.pilipala.marcoMovie.textless-poster-ocr",
+        qos: .userInitiated
+    )
+
+    private static func isCjkKanaOrHangulScalar(_ v: UInt32) -> Bool {
+        (0x4E00...0x9FFF).contains(v)
+            || (0x3400...0x4DBF).contains(v)
+            || (0x3040...0x30FF).contains(v)
+            || (0xAC00...0xD7AF).contains(v)
+    }
+
+    private static func isAsciiAlphanumericScalar(_ v: UInt32) -> Bool {
+        (0x30...0x39).contains(v)
+            || (0x41...0x5A).contains(v)
+            || (0x61...0x7A).contains(v)
+    }
+
+    private static func countMeaningfulScalars(in text: String) -> (cjk: Int, ascii: Int, total: Int) {
+        var cjk = 0
+        var ascii = 0
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if isCjkKanaOrHangulScalar(v) {
+                cjk += 1
+            } else if isAsciiAlphanumericScalar(v) {
+                ascii += 1
+            }
+        }
+        return (cjk, ascii, cjk + ascii)
+    }
+
+    private static func compactNormalizedText(_ raw: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in raw.lowercased().unicodeScalars {
+            let v = scalar.value
+            if isCjkKanaOrHangulScalar(v) || isAsciiAlphanumericScalar(v) || v == 0x2B {
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
+    }
+
+    private static func extractUniqueCjkScalars(in raw: String) -> [UInt32] {
+        var seen = Set<UInt32>()
+        var ordered: [UInt32] = []
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if isCjkKanaOrHangulScalar(v), seen.insert(v).inserted {
+                ordered.append(v)
+            }
+        }
+        return ordered
+    }
+
+    private static func extractLatinWords(in raw: String, minLength: Int) -> [String] {
+        var words: [String] = []
+        var current = String.UnicodeScalarView()
+        let flush: () -> Void = {
+            guard !current.isEmpty else { return }
+            let word = String(current)
+            current = String.UnicodeScalarView()
+            if word.count >= minLength && !latinStopWords.contains(word) && !words.contains(word) {
+                words.append(word)
+            }
+        }
+        for scalar in raw.lowercased().unicodeScalars {
+            if isAsciiAlphanumericScalar(scalar.value) {
+                current.append(scalar)
+            } else {
+                flush()
+            }
+        }
+        flush()
+        return words
+    }
+
+    private static func containsPromoOrBillingMarker(joinedLower: String, joinedCompact: String) -> String? {
+        for marker in promoAndBillingMarkers {
+            if joinedLower.contains(marker) {
+                return marker
+            }
+            let compactMarker = compactNormalizedText(marker)
+            if compactMarker.count >= 2 && joinedCompact.contains(compactMarker) {
+                return marker
+            }
+        }
+        return nil
+    }
+
+    private static func matchesTitleText(
+        candidateTitle: String,
+        observations: [OcrTextBox],
+        joinedLower: String,
+        joinedCompact: String,
+        recognizedCjkSet: Set<UInt32>,
+        recognizedWordSet: Set<String>
+    ) -> Bool {
+        let trimmed = candidateTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        let titleCjk = extractUniqueCjkScalars(in: trimmed)
+        let compactTitleCjk: String = {
+            var view = String.UnicodeScalarView()
+            for scalar in trimmed.unicodeScalars where isCjkKanaOrHangulScalar(scalar.value) {
+                view.append(scalar)
+            }
+            return String(view)
+        }()
+
+        if compactTitleCjk.count >= 2 && joinedCompact.contains(compactTitleCjk) {
+            return true
+        }
+
+        if titleCjk.count >= 4 {
+            var matched = 0
+            for v in titleCjk where recognizedCjkSet.contains(v) {
+                matched += 1
+            }
+            let threshold = Int(ceil(Double(titleCjk.count) * 0.60))
+            if matched >= max(2, threshold) {
+                return true
+            }
+        } else if titleCjk.count == 2 || titleCjk.count == 3 {
+            var matched = 0
+            for v in titleCjk where recognizedCjkSet.contains(v) {
+                matched += 1
+            }
+            if matched >= 2 {
+                return true
+            }
+        } else if titleCjk.count == 1 {
+            let targetScalar = titleCjk[0]
+            for obs in observations where obs.confidence >= 0.35 && obs.height >= 0.042 {
+                for s in obs.text.unicodeScalars where s.value == targetScalar {
+                    return true
+                }
+            }
+        }
+
+        let longWords = extractLatinWords(in: trimmed, minLength: 3)
+        if !longWords.isEmpty {
+            var matchedWords = 0
+            for w in longWords {
+                if recognizedWordSet.contains(w) || (w.count >= 4 && joinedLower.contains(w)) {
+                    matchedWords += 1
+                }
+            }
+            if longWords.count == 1 {
+                if matchedWords == 1 {
+                    for obs in observations where obs.confidence >= 0.35 && obs.height >= 0.028 {
+                        if obs.text.lowercased().contains(longWords[0]) {
+                            return true
+                        }
+                    }
+                }
+            } else {
+                let needed = max(2, Int(ceil(Double(longWords.count) * 0.60)))
+                if matchedWords >= needed {
+                    return true
+                }
+            }
+        } else {
+            let shortWords = extractLatinWords(in: trimmed, minLength: 2)
+            if shortWords.count == 1 {
+                let sw = shortWords[0]
+                for obs in observations where obs.confidence >= 0.45 && obs.height >= 0.048 {
+                    let obsWords = extractLatinWords(in: obs.text, minLength: 2)
+                    if obsWords.contains(sw) {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    /// Pure deterministic evaluator deciding whether OCR text observations belong to a genuinely
+    /// textless key-art poster/still (`isTextless == true`) vs a titled/promotional poster (`false`).
+    public static func evaluateObservations(
+        _ observations: [OcrTextBox],
+        targetTitle: String = "",
+        originalTitle: String? = nil
+    ) -> EvaluationResult {
+        guard !observations.isEmpty else {
+            return EvaluationResult(isTextless: true, rejectionReason: nil)
+        }
+
+        var confidentBoxes: [OcrTextBox] = []
+        var joinedParts: [String] = []
+        var recognizedCjkSet = Set<UInt32>()
+        var recognizedWordSet = Set<String>()
+
+        for obs in observations {
+            let trimmed = obs.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, obs.confidence >= 0.32 else { continue }
+            confidentBoxes.append(obs)
+            joinedParts.append(trimmed)
+            for scalar in trimmed.unicodeScalars where isCjkKanaOrHangulScalar(scalar.value) {
+                recognizedCjkSet.insert(scalar.value)
+            }
+            for word in extractLatinWords(in: trimmed, minLength: 2) {
+                recognizedWordSet.insert(word)
+            }
+        }
+
+        guard !confidentBoxes.isEmpty else {
+            return EvaluationResult(isTextless: true, rejectionReason: nil)
+        }
+
+        let joinedRaw = joinedParts.joined(separator: " ")
+        let joinedLower = joinedRaw.lowercased()
+        let joinedCompact = compactNormalizedText(joinedRaw)
+
+        // 1. Reject book covers, social-gossip fan photos, and Chinese idiom sheets
+        if BookCoverArtworkFilter.containsImpurePosterOcrMarker(in: joinedRaw) {
+            return EvaluationResult(isTextless: false, rejectionReason: "impure_book_or_gossip_marker")
+        }
+
+        // 2. Reject theatrical billing blocks, release banners, and streaming platform promo copy
+        if let marker = containsPromoOrBillingMarker(joinedLower: joinedLower, joinedCompact: joinedCompact) {
+            return EvaluationResult(isTextless: false, rejectionReason: "promo_or_billing_marker:\(marker)")
+        }
+
+        // 3. Reject burned-in work title (targetTitle / cleanedTitle / season-stripped lookup candidates / originalTitle)
+        var candidateTitles: [String] = []
+        func appendTitleVariants(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if !candidateTitles.contains(trimmed) {
+                candidateTitles.append(trimmed)
+            }
+            let cleaned = CanonicalTitleCleaner.clean(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty && !candidateTitles.contains(cleaned) {
+                candidateTitles.append(cleaned)
+            }
+            for lookup in CanonicalTitleCleaner.extractLookupCandidates(rawTitle: trimmed, year: nil) {
+                let norm = lookup.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !norm.isEmpty && !candidateTitles.contains(norm) {
+                    candidateTitles.append(norm)
+                }
+            }
+        }
+        appendTitleVariants(targetTitle)
+        if let orig = originalTitle {
+            appendTitleVariants(orig)
+        }
+
+        for titleVariant in candidateTitles {
+            if matchesTitleText(
+                candidateTitle: titleVariant,
+                observations: confidentBoxes,
+                joinedLower: joinedLower,
+                joinedCompact: joinedCompact,
+                recognizedCjkSet: recognizedCjkSet,
+                recognizedWordSet: recognizedWordSet
+            ) {
+                return EvaluationResult(isTextless: false, rejectionReason: "burned_in_title_match")
+            }
+        }
+
+        // 4. Reject large display headline typography & ClearLogo collision-zone (`minY < 0.58`) typography
+        var totalCjk = 0
+        var totalMeaningful = 0
+        var lowerZoneLines = 0
+        var lowerZoneChars = 0
+        var totalBoxArea = 0.0
+
+        for obs in confidentBoxes {
+            let counts = countMeaningfulScalars(in: obs.text)
+            let area = obs.width * obs.height
+
+            if counts.cjk >= 1 && obs.confidence >= 0.65 && obs.height >= 0.092 {
+                return EvaluationResult(isTextless: false, rejectionReason: "giant_single_cjk_glyph")
+            }
+            guard counts.cjk >= 1 || counts.total >= 2 else {
+                continue
+            }
+
+            if counts.total >= 2 && (obs.height >= 0.055 || area >= 0.016) {
+                return EvaluationResult(isTextless: false, rejectionReason: "prominent_display_typography")
+            }
+            if counts.cjk >= 2 && obs.height >= 0.044 {
+                return EvaluationResult(isTextless: false, rejectionReason: "prominent_cjk_typography")
+            }
+
+            // Lower 58% of poster (`minY < 0.58` in bottom-left Vision coords) directly overlaps ClearLogo (`艺术字`)
+            if obs.minY < 0.58 {
+                if counts.cjk >= 2 && obs.height >= 0.028 {
+                    return EvaluationResult(isTextless: false, rejectionReason: "clearlogo_zone_cjk_typography")
+                }
+                if counts.total >= 3 && (obs.height >= 0.035 || obs.width >= 0.25) {
+                    return EvaluationResult(isTextless: false, rejectionReason: "clearlogo_zone_display_typography")
+                }
+                lowerZoneLines += 1
+                lowerZoneChars += counts.total
+            }
+
+            totalCjk += counts.cjk
+            totalMeaningful += counts.total
+            totalBoxArea += area
+        }
+
+        if totalCjk >= 4 || totalMeaningful >= 10 || totalBoxArea >= 0.022 || (lowerZoneLines >= 2 && lowerZoneChars >= 6) {
+            return EvaluationResult(isTextless: false, rejectionReason: "dense_poster_typography")
+        }
+
+        return EvaluationResult(isTextless: true, rejectionReason: nil)
+    }
+
+    #if canImport(CoreGraphics) && canImport(Vision)
+    private static func recognizeTextBoxes(cgImage: CGImage) -> [OcrTextBox] {
+        let maxDim: CGFloat = 720
+        let width = CGFloat(cgImage.width)
+        let height = CGFloat(cgImage.height)
+        guard width >= 40, height >= 40 else { return [] }
+
+        let targetImage: CGImage
+        let longest = max(width, height)
+        if longest > maxDim {
+            let scale = maxDim / longest
+            let dstW = max(1, Int((width * scale).rounded()))
+            let dstH = max(1, Int((height * scale).rounded()))
+            if let ctx = CGContext(
+                data: nil,
+                width: dstW,
+                height: dstH,
+                bitsPerComponent: 8,
+                bytesPerRow: dstW * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) {
+                ctx.interpolationQuality = .medium
+                ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
+                targetImage = ctx.makeImage() ?? cgImage
+            } else {
+                targetImage = cgImage
+            }
+        } else {
+            targetImage = cgImage
+        }
+
+        let request = VNRecognizeTextRequest()
+        #if targetEnvironment(simulator) || os(macOS)
+        request.usesCPUOnly = true
+        #endif
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        if #available(iOS 16.0, macOS 13.0, *) {
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
+        } else {
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+        }
+
+        let handler = VNImageRequestHandler(cgImage: targetImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return []
+        }
+
+        let rawResults: [VNRecognizedTextObservation] = request.results ?? []
+        var out: [OcrTextBox] = []
+        out.reserveCapacity(rawResults.count)
+        for obs in rawResults {
+            guard let top = obs.topCandidates(1).first else { continue }
+            out.append(
+                OcrTextBox(
+                    text: top.string,
+                    confidence: top.confidence,
+                    boundingBox: obs.boundingBox
+                )
+            )
+        }
+        return out
+    }
+
+    /// Synchronous Vision OCR evaluation verifying whether `cgImage` is clean textless key-art.
+    public static func verify(
+        cgImage: CGImage,
+        targetTitle: String = "",
+        originalTitle: String? = nil
+    ) -> EvaluationResult {
+        let boxes = recognizeTextBoxes(cgImage: cgImage)
+        return evaluateObservations(boxes, targetTitle: targetTitle, originalTitle: originalTitle)
+    }
+
+    /// Returns `true` synchronously when `cgImage` passes Vision OCR textless key-art verification.
+    public static func isTextlessKeyArt(
+        cgImage: CGImage,
+        targetTitle: String = "",
+        originalTitle: String? = nil
+    ) -> Bool {
+        verify(cgImage: cgImage, targetTitle: targetTitle, originalTitle: originalTitle).isTextless
+    }
+
+    /// Async off-main-thread Vision OCR verification returning `true` only when `cgImage` has no
+    /// burned-in show title, billing block, promo badge, or ClearLogo-zone display typography.
+    public static func isTextlessKeyArtAsync(
+        cgImage: CGImage,
+        targetTitle: String = "",
+        originalTitle: String? = nil
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            visionQueue.async {
+                let clean = Self.isTextlessKeyArt(
+                    cgImage: cgImage,
+                    targetTitle: targetTitle,
+                    originalTitle: originalTitle
+                )
+                continuation.resume(returning: clean)
+            }
+        }
+    }
+    #endif
+}

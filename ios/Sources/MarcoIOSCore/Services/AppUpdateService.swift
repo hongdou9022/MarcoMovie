@@ -262,6 +262,457 @@ public final class AppUpdateService: @unchecked Sendable {
         return uniqueItems.map { "• \($0)" }.joined(separator: "\n")
     }
 
+    // MARK: - Structured Full Release Changelog Document Parser
+
+    public struct ReleaseChangelogDocument: Equatable, Sendable {
+        public enum InlineRun: Equatable, Sendable {
+            case text(String, isBold: Bool)
+            case code(String, isBold: Bool)
+            case link(label: String, url: String, isCode: Bool, isBold: Bool)
+
+            public var plainText: String {
+                switch self {
+                case let .text(s, _), let .code(s, _):
+                    return s
+                case let .link(label, _, _, _):
+                    return label
+                }
+            }
+        }
+
+        public enum SectionKind: String, Equatable, Sendable {
+            case highlights
+            case packages
+            case verification
+            case checksums
+            case general
+        }
+
+        public struct FeatureItem: Equatable, Sendable {
+            public let titleRuns: [InlineRun]
+            public let summaryRuns: [InlineRun]
+            public let details: [[InlineRun]]
+
+            public init(
+                titleRuns: [InlineRun],
+                summaryRuns: [InlineRun] = [],
+                details: [[InlineRun]] = []
+            ) {
+                self.titleRuns = titleRuns
+                self.summaryRuns = summaryRuns
+                self.details = details
+            }
+        }
+
+        public struct TableRow: Equatable, Sendable {
+            public let cells: [String]
+
+            public init(cells: [String]) {
+                self.cells = cells
+            }
+        }
+
+        public enum Block: Equatable, Sendable {
+            case featureList([FeatureItem])
+            case bulletList([[InlineRun]])
+            case paragraph([InlineRun])
+            case callout([InlineRun])
+            case codeBlock(String)
+            case table(headers: [String], rows: [TableRow])
+        }
+
+        public struct Section: Equatable, Sendable {
+            public let title: String
+            public let kind: SectionKind
+            public let blocks: [Block]
+
+            public init(title: String, kind: SectionKind, blocks: [Block]) {
+                self.title = title
+                self.kind = kind
+                self.blocks = blocks
+            }
+        }
+
+        public let headline: String
+        public let publishedDateText: String?
+        public let sections: [Section]
+        public let plainTextForCopy: String
+
+        public init(
+            headline: String,
+            publishedDateText: String?,
+            sections: [Section],
+            plainTextForCopy: String
+        ) {
+            self.headline = headline
+            self.publishedDateText = publishedDateText
+            self.sections = sections
+            self.plainTextForCopy = plainTextForCopy
+        }
+    }
+
+    private struct PendingChangelogBullet {
+        var rawLeadText: String
+        var explicitBoldTitle: String?
+        var explicitRemainder: String
+        var details: [[ReleaseChangelogDocument.InlineRun]] = []
+    }
+
+    /// Parses full GitHub Release Markdown or plain-text OTA release notes into a structured,
+    /// high-readability `ReleaseChangelogDocument` without HTML comments or raw pipe-table clutter.
+    public static func parseChangelogDocument(
+        _ rawNotes: String,
+        fallbackTitle: String = "Marco Movie 版本更新日志",
+        fallbackPublishedAt: String = ""
+    ) -> ReleaseChangelogDocument {
+        let normalized = stripHtmlComments(from: rawNotes)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let cleanFallbackDate: String? = {
+            let trimmedDate = fallbackPublishedAt.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedDate.isEmpty else { return nil }
+            return String(trimmedDate.prefix(10))
+        }()
+
+        guard !normalized.isEmpty else {
+            let emptyMsg = "当前版本暂未附带详细文字更新说明。"
+            let section = ReleaseChangelogDocument.Section(
+                title: "更新说明",
+                kind: .general,
+                blocks: [.callout([.text(emptyMsg, isBold: false)])]
+            )
+            return ReleaseChangelogDocument(
+                headline: fallbackTitle,
+                publishedDateText: cleanFallbackDate,
+                sections: [section],
+                plainTextForCopy: "\(fallbackTitle)\n\n\(emptyMsg)"
+            )
+        }
+
+        var capturedHeadline: String?
+        var capturedDate: String?
+        var sections: [ReleaseChangelogDocument.Section] = []
+
+        var currentSectionTitle: String?
+        var currentSectionKind: ReleaseChangelogDocument.SectionKind = .highlights
+        var currentBlocks: [ReleaseChangelogDocument.Block] = []
+
+        var pendingBullets: [PendingChangelogBullet] = []
+        var pendingTableLines: [String] = []
+        var pendingCalloutLines: [String] = []
+        var inFencedCodeBlock = false
+        var pendingCodeLines: [String] = []
+
+        func flushCodeBlockIfNeeded() {
+            guard !pendingCodeLines.isEmpty else { return }
+            let code = pendingCodeLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            pendingCodeLines.removeAll()
+            if !code.isEmpty {
+                currentBlocks.append(.codeBlock(code))
+            }
+        }
+
+        func flushTableIfNeeded() {
+            guard !pendingTableLines.isEmpty else { return }
+            let lines = pendingTableLines
+            pendingTableLines.removeAll()
+
+            var parsedRows: [[String]] = []
+            for line in lines {
+                let cells = splitMarkdownTableCells(line)
+                guard !cells.isEmpty else { continue }
+                if isMarkdownTableSeparatorRow(cells) { continue }
+                parsedRows.append(cells)
+            }
+            guard !parsedRows.isEmpty else { return }
+            if parsedRows.count >= 2 {
+                let headers = parsedRows[0]
+                let dataRows = parsedRows.dropFirst().map { ReleaseChangelogDocument.TableRow(cells: $0) }
+                currentBlocks.append(.table(headers: headers, rows: dataRows))
+            } else {
+                currentBlocks.append(.table(headers: [], rows: [ReleaseChangelogDocument.TableRow(cells: parsedRows[0])]))
+            }
+        }
+
+        func flushCalloutIfNeeded() {
+            guard !pendingCalloutLines.isEmpty else { return }
+            let joined = pendingCalloutLines.joined(separator: " ")
+            pendingCalloutLines.removeAll()
+            let runs = parseInlineRuns(joined, defaultBold: false)
+            if !runs.isEmpty {
+                currentBlocks.append(.callout(runs))
+            }
+        }
+
+        func flushBulletsIfNeeded() {
+            guard !pendingBullets.isEmpty else { return }
+            let items = pendingBullets
+            pendingBullets.removeAll()
+
+            var featureChunk: [ReleaseChangelogDocument.FeatureItem] = []
+            var flatChunk: [[ReleaseChangelogDocument.InlineRun]] = []
+
+            func flushFeatureChunk() {
+                guard !featureChunk.isEmpty else { return }
+                currentBlocks.append(.featureList(featureChunk))
+                featureChunk.removeAll()
+            }
+
+            func flushFlatChunk() {
+                guard !flatChunk.isEmpty else { return }
+                currentBlocks.append(.bulletList(flatChunk))
+                flatChunk.removeAll()
+            }
+
+            for item in items {
+                let isStructured = (item.explicitBoldTitle != nil) || !item.details.isEmpty
+                if isStructured {
+                    flushFlatChunk()
+                    let titleRuns: [ReleaseChangelogDocument.InlineRun]
+                    let summaryRuns: [ReleaseChangelogDocument.InlineRun]
+                    if let boldTitle = item.explicitBoldTitle {
+                        titleRuns = parseInlineRuns(boldTitle, defaultBold: true)
+                        summaryRuns = item.explicitRemainder.isEmpty
+                            ? []
+                            : parseInlineRuns(item.explicitRemainder, defaultBold: false)
+                    } else {
+                        let cleanedTitle = item.rawLeadText.trimmingCharacters(
+                            in: CharacterSet(charactersIn: " \t:：")
+                        )
+                        titleRuns = parseInlineRuns(cleanedTitle, defaultBold: true)
+                        summaryRuns = []
+                    }
+                    featureChunk.append(
+                        ReleaseChangelogDocument.FeatureItem(
+                            titleRuns: titleRuns,
+                            summaryRuns: summaryRuns,
+                            details: item.details
+                        )
+                    )
+                } else {
+                    flushFeatureChunk()
+                    let runs = parseInlineRuns(item.rawLeadText, defaultBold: false)
+                    if !runs.isEmpty {
+                        flatChunk.append(runs)
+                    }
+                }
+            }
+            flushFeatureChunk()
+            flushFlatChunk()
+        }
+
+        func flushAllBlocks() {
+            flushCodeBlockIfNeeded()
+            flushTableIfNeeded()
+            flushCalloutIfNeeded()
+            flushBulletsIfNeeded()
+        }
+
+        func commitCurrentSectionIfNonEmpty() {
+            flushAllBlocks()
+            guard !currentBlocks.isEmpty else { return }
+            let title = currentSectionTitle ?? "主要更新内容"
+            let kind = currentSectionTitle != nil ? currentSectionKind : .highlights
+            sections.append(
+                ReleaseChangelogDocument.Section(
+                    title: title,
+                    kind: kind,
+                    blocks: currentBlocks
+                )
+            )
+            currentBlocks.removeAll()
+        }
+
+        for rawLine in normalized.components(separatedBy: "\n") {
+            let trimmedLine = rawLine.trimmingCharacters(in: .whitespaces)
+
+            // Fenced code blocks (```...```)
+            if trimmedLine.hasPrefix("```") {
+                if inFencedCodeBlock {
+                    inFencedCodeBlock = false
+                    flushCodeBlockIfNeeded()
+                } else {
+                    flushAllBlocks()
+                    inFencedCodeBlock = true
+                }
+                continue
+            }
+            if inFencedCodeBlock {
+                pendingCodeLines.append(rawLine)
+                continue
+            }
+
+            if trimmedLine.isEmpty {
+                flushTableIfNeeded()
+                flushCalloutIfNeeded()
+                continue
+            }
+
+            // Horizontal rule (`---`, `***`, `___`)
+            if trimmedLine.count >= 3,
+               trimmedLine.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" || $0 == "=" || $0 == " " }),
+               !trimmedLine.hasPrefix("|")
+            {
+                flushAllBlocks()
+                continue
+            }
+
+            // Markdown Heading (`#`, `##`, `###`, ...)
+            if let (level, headingText) = extractMarkdownHeadingWithLevel(trimmedLine) {
+                let cleanHeading = stripMarkdownFormatting(headingText).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanHeading.isEmpty else { continue }
+                if level == 1 && capturedHeadline == nil && sections.isEmpty && currentBlocks.isEmpty && pendingBullets.isEmpty {
+                    capturedHeadline = cleanHeading
+                    continue
+                }
+                commitCurrentSectionIfNonEmpty()
+                currentSectionTitle = cleanHeading
+                currentSectionKind = classifyChangelogSectionKind(cleanHeading)
+                continue
+            }
+
+            // Standalone release date metadata line before first section
+            if capturedDate == nil,
+               sections.isEmpty,
+               currentSectionTitle == nil,
+               let extractedDate = extractStandaloneReleaseDate(from: trimmedLine)
+            {
+                capturedDate = extractedDate
+                continue
+            }
+
+            // Markdown Pipe Table row
+            if trimmedLine.hasPrefix("|") && trimmedLine.dropFirst().contains("|") {
+                flushCalloutIfNeeded()
+                flushBulletsIfNeeded()
+                pendingTableLines.append(trimmedLine)
+                continue
+            } else {
+                flushTableIfNeeded()
+            }
+
+            // Blockquote / callout (`> ...`)
+            if trimmedLine.hasPrefix(">") {
+                flushBulletsIfNeeded()
+                let content = String(trimmedLine.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if !content.isEmpty {
+                    pendingCalloutLines.append(content)
+                }
+                continue
+            } else {
+                flushCalloutIfNeeded()
+            }
+
+            // Bullet or numbered list item
+            if let bulletContent = extractBulletContent(trimmedLine) {
+                let indent = countLeadingSpaces(rawLine)
+                if indent >= 2 && !pendingBullets.isEmpty {
+                    let subRuns = parseInlineRuns(bulletContent, defaultBold: false)
+                    if !subRuns.isEmpty {
+                        pendingBullets[pendingBullets.count - 1].details.append(subRuns)
+                    }
+                } else {
+                    if let (boldTitle, remainder) = splitLeadingBoldTitle(bulletContent) {
+                        pendingBullets.append(
+                            PendingChangelogBullet(
+                                rawLeadText: bulletContent,
+                                explicitBoldTitle: boldTitle,
+                                explicitRemainder: remainder
+                            )
+                        )
+                    } else {
+                        pendingBullets.append(
+                            PendingChangelogBullet(
+                                rawLeadText: bulletContent,
+                                explicitBoldTitle: nil,
+                                explicitRemainder: ""
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
+            // Normal paragraph line
+            flushBulletsIfNeeded()
+            let paragraphRuns = parseInlineRuns(trimmedLine, defaultBold: false)
+            if !paragraphRuns.isEmpty {
+                currentBlocks.append(.paragraph(paragraphRuns))
+            }
+        }
+
+        commitCurrentSectionIfNonEmpty()
+
+        let finalHeadline = capturedHeadline ?? fallbackTitle
+        let finalDate = capturedDate ?? cleanFallbackDate
+        if sections.isEmpty {
+            let fallbackSection = ReleaseChangelogDocument.Section(
+                title: "更新说明",
+                kind: .general,
+                blocks: [.paragraph(parseInlineRuns(normalized, defaultBold: false))]
+            )
+            sections = [fallbackSection]
+        }
+
+        let copyText = renderPlainTextForCopy(
+            headline: finalHeadline,
+            publishedDateText: finalDate,
+            sections: sections
+        )
+        return ReleaseChangelogDocument(
+            headline: finalHeadline,
+            publishedDateText: finalDate,
+            sections: sections,
+            plainTextForCopy: copyText
+        )
+    }
+
+    /// Formats a leading byte count in a release-table cell (e.g. `67591933（iOS 15.0+ 主包，推荐）`)
+    /// into a human-friendly MB string (`64.5 MB（iOS 15.0+ 主包，推荐）`).
+    public static func humanizedTableSizeDetail(_ rawCell: String) -> String {
+        let trimmed = rawCell.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        var idx = trimmed.startIndex
+        var digitCount = 0
+        while idx < trimmed.endIndex, trimmed[idx].isASCII, trimmed[idx].isNumber {
+            digitCount += 1
+            idx = trimmed.index(after: idx)
+        }
+        guard digitCount >= 5, let bytes = Int64(trimmed[..<idx]), bytes >= 100_000 else {
+            return stripMarkdownFormatting(trimmed)
+        }
+        let mb = Double(bytes) / 1_048_576.0
+        let sizeText = String(format: "%.1f MB", mb)
+        let suffix = String(trimmed[idx...]).trimmingCharacters(in: .whitespaces)
+        let cleanSuffix = stripMarkdownFormatting(suffix)
+        if cleanSuffix.isEmpty {
+            return sizeText
+        }
+        let fullwidthOpeners: Set<Character> = ["（", "【", "《", "「", "『", "，", "。", "、", "：", "；"]
+        if let firstChar = cleanSuffix.first, fullwidthOpeners.contains(firstChar) {
+            return "\(sizeText)\(cleanSuffix)"
+        }
+        return "\(sizeText) \(cleanSuffix)"
+    }
+
+    /// Extracts a 64-character lowercase hexadecimal SHA-256 digest from a table cell if present.
+    public static func extractSha256HexDigest(_ rawCell: String) -> String? {
+        let cleaned = rawCell
+            .replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard cleaned.count == 64,
+              cleaned.unicodeScalars.allSatisfy({
+                  ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66)
+              })
+        else {
+            return nil
+        }
+        return cleaned
+    }
+
     // MARK: - Optional Ed25519 Manifest Signature Verification
 
     public static func extractSignedPayload(_ body: [String: Any]) -> [String: Any]? {
@@ -1754,5 +2205,363 @@ public final class AppUpdateService: @unchecked Sendable {
         }
         let cut = String(trimmed.prefix(maxLength - 1)).trimmingCharacters(in: CharacterSet(charactersIn: " \t:：，,。；;"))
         return cut + "…"
+    }
+
+    // MARK: - Changelog Parser Private Helpers
+
+    private static func stripHtmlComments(from raw: String) -> String {
+        guard raw.contains("<!--") else { return raw }
+        var result = raw
+        while let openRange = result.range(of: "<!--") {
+            if let closeRange = result.range(of: "-->", range: openRange.upperBound..<result.endIndex) {
+                result.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
+            } else {
+                result.removeSubrange(openRange.lowerBound..<result.endIndex)
+                break
+            }
+        }
+        return result
+    }
+
+    private static func extractMarkdownHeadingWithLevel(_ trimmedLine: String) -> (Int, String)? {
+        var idx = trimmedLine.startIndex
+        var hashes = 0
+        while idx < trimmedLine.endIndex && trimmedLine[idx] == "#" {
+            hashes += 1
+            idx = trimmedLine.index(after: idx)
+        }
+        guard (1...6).contains(hashes), idx < trimmedLine.endIndex, trimmedLine[idx] == " " else {
+            return nil
+        }
+        let rest = trimmedLine[trimmedLine.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? nil : (hashes, rest)
+    }
+
+    private static func classifyChangelogSectionKind(_ title: String) -> ReleaseChangelogDocument.SectionKind {
+        let lower = title.lowercased()
+        if lower.contains("sha-256") || lower.contains("sha256") || lower.contains("校验") || lower.contains("checksum") {
+            return .checksums
+        }
+        if lower.contains("验证") || lower.contains("测试") || lower.contains("构建") || lower.contains("verification") {
+            return .verification
+        }
+        if lower.contains("包信息") || lower.contains("下载") || lower.contains("安装") || lower.contains("通道") || lower.contains("download") {
+            return .packages
+        }
+        if lower.contains("修复") || lower.contains("优化") || lower.contains("更新") || lower.contains("新增")
+            || lower.contains("亮点") || lower.contains("功能") || lower.contains("改进") || lower.contains("new")
+        {
+            return .highlights
+        }
+        return .general
+    }
+
+    private static func extractStandaloneReleaseDate(from trimmedLine: String) -> String? {
+        let prefixes = ["发布日期：", "发布日期:", "发布时间：", "发布时间:", "Release Date:", "Release date:"]
+        for prefix in prefixes where trimmedLine.hasPrefix(prefix) {
+            let value = String(trimmedLine.dropFirst(prefix.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: " \t。.;；"))
+            return value.isEmpty ? nil : stripMarkdownFormatting(value)
+        }
+        return nil
+    }
+
+    private static func splitMarkdownTableCells(_ line: String) -> [String] {
+        var working = line.trimmingCharacters(in: .whitespaces)
+        if working.hasPrefix("|") { working.removeFirst() }
+        if working.hasSuffix("|") && !working.hasSuffix("\\|") { working.removeLast() }
+
+        var cells: [String] = []
+        var current = ""
+        var idx = working.startIndex
+        while idx < working.endIndex {
+            let ch = working[idx]
+            if ch == "\\" {
+                let next = working.index(after: idx)
+                if next < working.endIndex && working[next] == "|" {
+                    current.append("|")
+                    idx = working.index(after: next)
+                    continue
+                }
+            }
+            if ch == "|" {
+                cells.append(cleanTableCellText(current))
+                current.removeAll(keepingCapacity: true)
+                idx = working.index(after: idx)
+                continue
+            }
+            current.append(ch)
+            idx = working.index(after: idx)
+        }
+        cells.append(cleanTableCellText(current))
+        return cells
+    }
+
+    private static func cleanTableCellText(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count >= 2 && trimmed.hasPrefix("`") && trimmed.hasSuffix("`") {
+            let inner = String(trimmed.dropFirst().dropLast())
+            if !inner.contains("`") {
+                trimmed = inner
+            }
+        }
+        return stripMarkdownFormatting(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isMarkdownTableSeparatorRow(_ cells: [String]) -> Bool {
+        guard !cells.isEmpty else { return false }
+        return cells.allSatisfy { cell in
+            let s = cell.trimmingCharacters(in: .whitespaces)
+            guard s.contains("-") else { return false }
+            return s.allSatisfy { $0 == "-" || $0 == ":" || $0 == " " }
+        }
+    }
+
+    private static func splitLeadingBoldTitle(_ raw: String) -> (String, String)? {
+        guard raw.hasPrefix("**"), raw.count > 4 else { return nil }
+        var idx = raw.index(raw.startIndex, offsetBy: 2)
+        let titleStart = idx
+        var inCode = false
+        while idx < raw.endIndex {
+            let ch = raw[idx]
+            if ch == "`" {
+                inCode.toggle()
+                idx = raw.index(after: idx)
+                continue
+            }
+            if !inCode && ch == "*" {
+                let next = raw.index(after: idx)
+                if next < raw.endIndex && raw[next] == "*" {
+                    let title = String(raw[titleStart..<idx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { return nil }
+                    let afterClose = raw.index(after: next)
+                    var remainder = String(raw[afterClose...]).trimmingCharacters(in: .whitespaces)
+                    for sep in ["：", ":", "—", "–"] where remainder.hasPrefix(sep) {
+                        remainder = String(remainder.dropFirst(sep.count)).trimmingCharacters(in: .whitespaces)
+                        break
+                    }
+                    if remainder.hasPrefix("- ") {
+                        remainder = String(remainder.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    }
+                    return (title, remainder)
+                }
+            }
+            idx = raw.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func parseInlineRuns(
+        _ raw: String,
+        defaultBold: Bool
+    ) -> [ReleaseChangelogDocument.InlineRun] {
+        guard !raw.isEmpty else { return [] }
+        var runs: [ReleaseChangelogDocument.InlineRun] = []
+        var buffer = ""
+        var activeBoldMarker: String? = nil
+
+        var currentIsBold: Bool {
+            defaultBold || (activeBoldMarker != nil)
+        }
+
+        func flushBuffer() {
+            guard !buffer.isEmpty else { return }
+            let boldState = currentIsBold
+            if case let .text(prev, prevBold)? = runs.last, prevBold == boldState {
+                runs[runs.count - 1] = .text(prev + buffer, isBold: boldState)
+            } else {
+                runs.append(.text(buffer, isBold: boldState))
+            }
+            buffer.removeAll(keepingCapacity: true)
+        }
+
+        var idx = raw.startIndex
+        while idx < raw.endIndex {
+            let ch = raw[idx]
+
+            // 1. Inline code span (`...`)
+            if ch == "`" {
+                let afterOpen = raw.index(after: idx)
+                if afterOpen < raw.endIndex,
+                   let closeIdx = raw[afterOpen...].firstIndex(of: "`")
+                {
+                    let codeText = String(raw[afterOpen..<closeIdx])
+                    if !codeText.isEmpty {
+                        flushBuffer()
+                        runs.append(.code(codeText, isBold: currentIsBold))
+                        idx = raw.index(after: closeIdx)
+                        continue
+                    }
+                }
+            }
+
+            // 2. Markdown link ([label](url))
+            if ch == "[" {
+                let afterBracket = raw.index(after: idx)
+                if afterBracket < raw.endIndex,
+                   let closeBracket = findClosingLinkBracket(in: raw, from: afterBracket)
+                {
+                    let afterCloseBracket = raw.index(after: closeBracket)
+                    if afterCloseBracket < raw.endIndex && raw[afterCloseBracket] == "(" {
+                        let urlStart = raw.index(after: afterCloseBracket)
+                        if urlStart < raw.endIndex,
+                           let closeParen = raw[urlStart...].firstIndex(of: ")")
+                        {
+                            let rawLabel = String(raw[afterBracket..<closeBracket]).trimmingCharacters(in: .whitespaces)
+                            let rawUrl = String(raw[urlStart..<closeParen]).trimmingCharacters(in: .whitespaces)
+                            if !rawLabel.isEmpty && !rawUrl.isEmpty && !rawUrl.contains(" ") {
+                                let isCodeLabel = rawLabel.count >= 2
+                                    && rawLabel.hasPrefix("`")
+                                    && rawLabel.hasSuffix("`")
+                                    && !rawLabel.dropFirst().dropLast().contains("`")
+                                let cleanLabel = isCodeLabel
+                                    ? String(rawLabel.dropFirst().dropLast())
+                                    : stripMarkdownFormatting(rawLabel)
+                                if !cleanLabel.isEmpty {
+                                    flushBuffer()
+                                    runs.append(.link(label: cleanLabel, url: rawUrl, isCode: isCodeLabel, isBold: currentIsBold))
+                                    idx = raw.index(after: closeParen)
+                                    continue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Bold delimiter (`**` or non-dunder `__`)
+            if ch == "*" || ch == "_" {
+                let next = raw.index(after: idx)
+                if next < raw.endIndex && raw[next] == ch {
+                    let marker = ch == "*" ? "**" : "__"
+                    let afterMarker = raw.index(after: next)
+                    if let active = activeBoldMarker {
+                        if active == marker {
+                            flushBuffer()
+                            activeBoldMarker = nil
+                            idx = afterMarker
+                            continue
+                        }
+                    } else if afterMarker < raw.endIndex,
+                              canOpenBoldDelimiter(marker: marker, in: raw, at: idx, afterMarker: afterMarker)
+                    {
+                        flushBuffer()
+                        activeBoldMarker = marker
+                        idx = afterMarker
+                        continue
+                    }
+                }
+            }
+
+            buffer.append(ch)
+            idx = raw.index(after: idx)
+        }
+
+        flushBuffer()
+        return runs
+    }
+
+    private static func canOpenBoldDelimiter(
+        marker: String,
+        in raw: String,
+        at openIdx: String.Index,
+        afterMarker: String.Index
+    ) -> Bool {
+        guard let closeRange = raw.range(of: marker, range: afterMarker..<raw.endIndex),
+              closeRange.lowerBound > afterMarker
+        else {
+            return false
+        }
+        if marker == "__" {
+            // Reject intraword underscores (`foo__bar__`) and Python/C/JS dunder identifiers (`__init__`).
+            if openIdx > raw.startIndex {
+                let prev = raw[raw.index(before: openIdx)]
+                if prev.isASCII && (prev.isLetter || prev.isNumber || prev == "_") {
+                    return false
+                }
+            }
+            if closeRange.upperBound < raw.endIndex {
+                let afterClose = raw[closeRange.upperBound]
+                if afterClose.isASCII && (afterClose.isLetter || afterClose.isNumber || afterClose == "_") {
+                    return false
+                }
+            }
+            let inner = raw[afterMarker..<closeRange.lowerBound]
+            let isAsciiIdentifier = !inner.isEmpty && inner.allSatisfy {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")
+            }
+            if isAsciiIdentifier {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func findClosingLinkBracket(in text: String, from start: String.Index) -> String.Index? {
+        var idx = start
+        var inCode = false
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch == "`" {
+                inCode.toggle()
+            } else if !inCode {
+                if ch == "]" {
+                    return idx
+                }
+                if ch == "[" || ch == "\n" {
+                    return nil
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func renderPlainTextForCopy(
+        headline: String,
+        publishedDateText: String?,
+        sections: [ReleaseChangelogDocument.Section]
+    ) -> String {
+        var lines: [String] = [headline]
+        if let date = publishedDateText, !date.isEmpty {
+            lines.append("发布日期：\(date)")
+        }
+        for section in sections {
+            lines.append("")
+            lines.append("【\(section.title)】")
+            for block in section.blocks {
+                switch block {
+                case let .featureList(items):
+                    for (idx, item) in items.enumerated() {
+                        let title = item.titleRuns.map(\.plainText).joined()
+                        let summary = item.summaryRuns.map(\.plainText).joined()
+                        if summary.isEmpty {
+                            lines.append("\(idx + 1). \(title)")
+                        } else {
+                            lines.append("\(idx + 1). \(title)：\(summary)")
+                        }
+                        for detail in item.details {
+                            lines.append("   • \(detail.map(\.plainText).joined())")
+                        }
+                    }
+                case let .bulletList(items):
+                    for item in items {
+                        lines.append("• \(item.map(\.plainText).joined())")
+                    }
+                case let .paragraph(runs), let .callout(runs):
+                    lines.append(runs.map(\.plainText).joined())
+                case let .codeBlock(code):
+                    lines.append(code)
+                case let .table(_, rows):
+                    for row in rows where !row.cells.isEmpty {
+                        let formattedCells = row.cells.enumerated().map { offset, cell in
+                            offset == 0 ? cell : humanizedTableSizeDetail(cell)
+                        }
+                        lines.append("• " + formattedCells.filter { !$0.isEmpty }.joined(separator: " | "))
+                    }
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }

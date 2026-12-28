@@ -229,7 +229,8 @@ public enum PlaybackLineSelectionResolver {
         historyLineId: String? = nil,
         historyLineName: String? = nil,
         preferredLineKeyword: String? = nil,
-        loggedInDrives: Set<String>
+        loggedInDrives: Set<String>,
+        routeCosts: [Int: Double] = [:]
     ) -> Int {
         guard !lines.isEmpty else { return 0 }
 
@@ -245,7 +246,8 @@ public enum PlaybackLineSelectionResolver {
             }
         }
 
-        let bestIdx = bestPlayableLineIndex(in: lines, loggedInDrives: loggedInDrives)
+        let bestIdx = rankedIndices(in: lines, loggedInDrives: loggedInDrives, costs: routeCosts).first
+            ?? bestPlayableLineIndex(in: lines, loggedInDrives: loggedInDrives)
         let bestTier = CmsClient.netdiskLinePlayabilityTier(lines[bestIdx], loggedInDrives: loggedInDrives)
         let anyNonEmpty = lines.contains(where: { !$0.episodes.isEmpty })
 
@@ -303,6 +305,61 @@ public enum PlaybackLineSelectionResolver {
             }
         }
         return bestIndex
+    }
+
+    /// Never promote inaccessible netdisk lines. A recent hard failure can
+    /// demote an otherwise high-priority drive below another playable tier.
+    private static func rankedIndices(
+        in lines: [CmsLine], loggedInDrives: Set<String>, costs: [Int: Double]
+    ) -> [Int] {
+        var ranked: [(index: Int, tier: Int, cost: Double)] = []
+        for (i, line) in lines.enumerated() where !line.episodes.isEmpty {
+            let tier = CmsClient.netdiskLinePlayabilityTier(line, loggedInDrives: loggedInDrives)
+            guard tier < 3 else { continue }
+            let cost = costs[i] ?? 5
+            ranked.append((i, tier, cost.isFinite ? cost : 5))
+        }
+        return ranked.sorted { a, b in
+            if (a.cost >= 12) != (b.cost >= 12) { return a.cost < b.cost }
+            if a.tier != b.tier { return a.tier < b.tier }
+            if a.cost != b.cost { return a.cost < b.cost }
+            return a.index < b.index
+        }.map(\.index)
+    }
+
+    /// Never use array position as episode identity. Reordered seasons, missing
+    /// episodes and duplicate specials are common in cloud-drive lineups.
+    public static func recoveryTarget(
+        in lines: [CmsLine], from lineIndex: Int, episode: Int, title: String,
+        recovery: PlaybackRouteRecovery, loggedInDrives: Set<String>,
+        costs: [Int: Double], excluding: Set<Int> = [], blockedDrive: String? = nil
+    ) -> (line: Int, episode: Int)? {
+        guard lines.indices.contains(lineIndex), lines[lineIndex].episodes.indices.contains(episode),
+              !recovery.manual, recovery.visited.count < 3 else { return nil }
+        let source = lines[lineIndex]
+        let blocked = blockedDrive?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        for index in rankedIndices(in: lines, loggedInDrives: loggedInDrives, costs: costs) {
+            if Task.isCancelled { return nil }
+            guard index != lineIndex, recovery.allows(index), !excluding.contains(index) else { continue }
+            let target = lines[index]
+            if !blocked.isEmpty {
+                let drive = target.netdiskDriveKey ?? target.episodes.first.flatMap {
+                    NetdiskShareResolver.detectDriveKey(for: $0.url, lineName: target.name)
+                }
+                if drive?.lowercased() == blocked { continue }
+            }
+            let match = SeriesScraperService.matchEpisodeAcrossLines(
+                fromLine: source, fromEpisodeIndex: episode, targetLine: target, seriesTitle: title
+            )
+            guard match.kind == .matched, let candidate = match.episodeIndex,
+                  target.episodes.indices.contains(candidate),
+                  !target.episodes[candidate].url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let old = source.episodes[episode]
+            let new = target.episodes[candidate]
+            if old.url == new.url && old.headers == new.headers && old.url.hasPrefix("http") { continue }
+            return (index, candidate)
+        }
+        return nil
     }
 
     /// Automatic failover to another line is ONLY permitted when playback was launched automatically

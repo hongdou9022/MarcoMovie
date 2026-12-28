@@ -37,8 +37,7 @@ final class TvEpisodeMetadata {
     private static final Pattern DOUBAN_DATE = Pattern.compile("([0-9]{4}-[01][0-9]-[0-3][0-9])");
     private static final Pattern DOUBAN_MINUTES = Pattern.compile("([1-9][0-9]{0,2})\\s*分钟");
     private static final Pattern TMDB_EMPTY_OVERVIEW =
-            Pattern.compile(
-                    "(?i)^(?:暂无.{0,12}简介|we don['’]t have an overview|no overview).*");
+            Pattern.compile("(?i)^(?:暂无.{0,12}简介|we don['’]t have an overview|no overview).*");
     private static final String DOUBAN_MOBILE_UA =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
                     + "(KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.40";
@@ -47,7 +46,8 @@ final class TvEpisodeMetadata {
             Pattern.compile(
                     "https?://(?:image|media)\\.themoviedb\\.org/t/p/[^\"'\\s<>]+(/[A-Za-z0-9_-]+\\.(?i:jpe?g|png|webp))");
     private static final Pattern PUBLIC_WEB_EP_HREF =
-            Pattern.compile("/tv/([1-9][0-9]{0,9})/season/([0-9]{1,3})/episode/([1-9][0-9]{0,3})(?:[/?#\"']|$)");
+            Pattern.compile(
+                    "/tv/([1-9][0-9]{0,9})/season/([0-9]{1,3})/episode/([1-9][0-9]{0,3})(?:[/?#\"']|$)");
     private static final Pattern PUBLIC_WEB_TV_PATH =
             Pattern.compile("/tv/([1-9][0-9]{0,9})(?:-[^/?#]+)?(?:\\?[^#]*)?");
     private static final Pattern COMBINED =
@@ -711,9 +711,7 @@ final class TvEpisodeMetadata {
             String localized = localizedSpan == null ? heading.text() : localizedSpan.text();
             org.jsoup.nodes.Element originalSpan = heading.selectFirst("span + span");
             String original =
-                    originalSpan == null
-                            ? ""
-                            : originalSpan.text().replaceAll("^\\(|\\)$", "");
+                    originalSpan == null ? "" : originalSpan.text().replaceAll("^\\(|\\)$", "");
             org.jsoup.nodes.Element dateEl = link.nextElementSibling();
             String y = dateEl == null ? "" : yearOf(dateEl.text());
             JSONObject row = new JSONObject();
@@ -741,8 +739,8 @@ final class TvEpisodeMetadata {
         return parseTmdbPublicWebSeasonHtml(html, seriesId, seasonNumber);
     }
 
-    static JSONObject parseTmdbPublicWebSeasonHtml(
-            String html, String seriesId, int seasonNumber) throws Exception {
+    static JSONObject parseTmdbPublicWebSeasonHtml(String html, String seriesId, int seasonNumber)
+            throws Exception {
         org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parse(html);
         JSONArray episodes = new JSONArray();
         java.util.Set<Integer> seenEps = new java.util.HashSet<>();
@@ -852,10 +850,7 @@ final class TvEpisodeMetadata {
     // ---- China-native Douban episode metadata & official stills fallback ----
 
     private static TvEpisodeMetadata fromDouban(
-            TvEpisodeMetadata source,
-            Cms.Video video,
-            int[] identity,
-            List<String> names)
+            TvEpisodeMetadata source, Cms.Video video, int[] identity, List<String> names)
             throws Exception {
         if (identity[1] <= 0 || names == null || names.isEmpty()) return source;
         String wantedYear = yearOf(video.year);
@@ -872,10 +867,8 @@ final class TvEpisodeMetadata {
         }
         if (!subjectId.matches("[1-9][0-9]{0,11}")) return source;
         final String sid = subjectId;
-        JSONObject detail =
-                cached("douban/detail/" + sid, () -> fetchDoubanDetail(sid));
-        JSONObject photos =
-                cached("douban/photos/" + sid, () -> fetchDoubanPhotos(sid));
+        JSONObject detail = cached("douban/detail/" + sid, () -> fetchDoubanDetail(sid));
+        JSONObject photos = cached("douban/photos/" + sid, () -> fetchDoubanPhotos(sid));
         return fromDoubanData(source, detail, photos, identity[1]);
     }
 
@@ -1087,10 +1080,7 @@ final class TvEpisodeMetadata {
     }
 
     private static TvEpisodeMetadata fromBangumi(
-            TvEpisodeMetadata source,
-            Cms.Video video,
-            int[] identity,
-            List<String> names)
+            TvEpisodeMetadata source, Cms.Video video, int[] identity, List<String> names)
             throws Exception {
         if (identity[1] <= 0) return source;
         String wantedYear = yearOf(video.year);
@@ -1107,8 +1097,7 @@ final class TvEpisodeMetadata {
         }
         if (!subjectId.matches("[1-9][0-9]{0,9}")) return source;
         final String sid = subjectId;
-        JSONObject epDoc =
-                cached("bangumi/episodes/" + sid, () -> fetchBangumiEpisodes(sid));
+        JSONObject epDoc = cached("bangumi/episodes/" + sid, () -> fetchBangumiEpisodes(sid));
         if (epDoc == null) return source;
         return fromBangumiEpisodes(source, epDoc, identity[1]);
     }
@@ -1154,8 +1143,8 @@ final class TvEpisodeMetadata {
             String n1 = norm(text(item, "name_cn"));
             String n2 = norm(text(item, "name"));
             if (!target.equals(n1) && !target.equals(n2)) continue;
-            if (!requiredYear.isEmpty()
-                    && !text(item, "air_date").startsWith(requiredYear + "-")) continue;
+            if (!requiredYear.isEmpty() && !text(item, "air_date").startsWith(requiredYear + "-"))
+                continue;
             String id = item.optString("id", "");
             if (!id.matches("[1-9][0-9]{0,9}")) continue;
             if (!found.isEmpty() && !found.equals(id)) return "";

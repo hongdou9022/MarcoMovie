@@ -33,11 +33,14 @@ public final class FfmpegLibrary {
 
   private static final String TAG = "FfmpegLibrary";
 
+  private static volatile boolean loaded;
+
   private static final LibraryLoader LOADER =
       new LibraryLoader("ffmpegJNI") {
         @Override
         protected void loadLibrary(String name) {
           System.loadLibrary(name);
+          loaded = true;
         }
       };
 
@@ -57,6 +60,11 @@ public final class FfmpegLibrary {
    */
   public static void setLibraries(String... libraries) {
     LOADER.setLibraries(libraries);
+  }
+
+  /** Returns whether the underlying library is already loaded without triggering dlopen. */
+  public static boolean isLoaded() {
+    return loaded;
   }
 
   /** Returns whether the underlying library is available, loading it if necessary. */
@@ -118,7 +126,11 @@ public final class FfmpegLibrary {
   /* package */ static String getCodecName(String mimeType) {
     switch (mimeType) {
       case MimeTypes.AUDIO_AAC:
+      case "audio/aacp":
+      case "audio/x-aac":
         return "aac";
+      case "audio/mp4a-latm-raw":
+        return "aac_latm";
       case MimeTypes.AUDIO_MPEG:
       case MimeTypes.AUDIO_MPEG_L1:
       case MimeTypes.AUDIO_MPEG_L2:
@@ -130,6 +142,8 @@ public final class FfmpegLibrary {
         return "eac3";
       case MimeTypes.AUDIO_TRUEHD:
         return "truehd";
+      case "audio/mlp":
+        return "mlp";
       case MimeTypes.AUDIO_DTS:
       case MimeTypes.AUDIO_DTS_HD:
       case MimeTypes.AUDIO_DTS_EXPRESS:

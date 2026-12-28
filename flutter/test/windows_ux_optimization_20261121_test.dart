@@ -1094,7 +1094,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+        await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('windows-search-input')),

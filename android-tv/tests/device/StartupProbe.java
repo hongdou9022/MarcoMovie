@@ -36,27 +36,39 @@ public final class StartupProbe extends Instrumentation {
             try {
                 Context base = created.getBaseContext();
                 String name = "startup-probe-" + ("off".equals(animationFixture) ? "off" : "on");
-                base.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+                base.getSharedPreferences(name, Context.MODE_PRIVATE)
+                        .edit()
                         .putBoolean(Prefs.STARTUP_ANIMATION, !"off".equals(animationFixture))
-                        .putBoolean(Prefs.REDUCED, false).commit();
+                        .putBoolean(Prefs.REDUCED, false)
+                        .commit();
                 java.lang.reflect.Field binding = ContextWrapper.class.getDeclaredField("mBase");
                 binding.setAccessible(true);
-                binding.set(created, new ContextWrapper(base) {
-                    @Override public SharedPreferences getSharedPreferences(String requested, int mode) {
-                        return super.getSharedPreferences(Prefs.FILE.equals(requested) ? name : requested, mode);
-                    }
-                    @Override public File getFilesDir() {
-                        return isolatedDirectory("files");
-                    }
-                    @Override public File getCacheDir() {
-                        return isolatedDirectory("cache");
-                    }
-                    private File isolatedDirectory(String kind) {
-                        File file = new File(base.getCacheDir(), name + "/" + kind);
-                        file.mkdirs();
-                        return file;
-                    }
-                });
+                binding.set(
+                        created,
+                        new ContextWrapper(base) {
+                            @Override
+                            public SharedPreferences getSharedPreferences(
+                                    String requested, int mode) {
+                                return super.getSharedPreferences(
+                                        Prefs.FILE.equals(requested) ? name : requested, mode);
+                            }
+
+                            @Override
+                            public File getFilesDir() {
+                                return isolatedDirectory("files");
+                            }
+
+                            @Override
+                            public File getCacheDir() {
+                                return isolatedDirectory("cache");
+                            }
+
+                            private File isolatedDirectory(String kind) {
+                                File file = new File(base.getCacheDir(), name + "/" + kind);
+                                file.mkdirs();
+                                return file;
+                            }
+                        });
             } catch (ReflectiveOperationException error) {
                 throw new IllegalStateException("Isolating startup preferences", error);
             }

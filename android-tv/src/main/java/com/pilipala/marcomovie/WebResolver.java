@@ -146,8 +146,17 @@ public final class WebResolver {
         clickScript = clickJs == null ? "" : clickJs.trim();
         callback = listener;
         WebView created = null;
+        if (TvWebViewCompat.isDisabledByCrashGuard(activity)) {
+            view = null;
+            stopped = true;
+            main.post(() -> callback.failed("系统 WebView 上次触发闪退保护，已暂缓网页嗅探；可在「设置 → 模块管理」重置后重试。"));
+            return;
+        }
+        TvWebViewCompat.GuardToken guard = null;
         try {
+            guard = TvWebViewCompat.acquireNativeGuard(activity, "web_resolver_init");
             created = new WebView(activity);
+            TvWebViewCompat.applyLegacySafety(created);
             WebSettings settings = created.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -199,6 +208,9 @@ public final class WebResolver {
                                     : new LegacyClient()));
         } catch (Throwable unavailable) {
             AppLog.w("WebResolver", "System WebView unavailable", unavailable);
+            if (TvWebViewCompat.isFatalWebViewThrowable(unavailable)) {
+                TvWebViewCompat.recordWebViewCrash(activity, unavailable.getMessage());
+            }
             if (created != null) {
                 try {
                     created.destroy();
@@ -206,6 +218,8 @@ public final class WebResolver {
                 }
                 created = null;
             }
+        } finally {
+            if (guard != null) guard.close();
         }
         view = created;
         if (view == null) {
@@ -354,7 +368,8 @@ public final class WebResolver {
         if (Build.VERSION.SDK_INT >= 19) {
             view.evaluateJavascript(
                     "(function(){var u=[];"
-                            + "document.querySelectorAll('video,audio,source').forEach(function(v){var s=v.currentSrc||v.src;if(s)u.push(s);});"
+                            + "var nodes=document.querySelectorAll('video,audio,source');"
+                            + "for(var i=0;i<nodes.length;i++){var s=nodes[i].currentSrc||nodes[i].src;if(s)u.push(s);}"
                             + "return JSON.stringify(u);})()",
                     value -> {
                         if (stopped || view == null) return;

@@ -16,7 +16,7 @@ import 'danmu_source_sync.dart';
 /// without touching `storage_service.dart`. Default `serverUrls` is strictly `""`.
 class DanmuSettings {
   static const List<double> areaOptions = <double>[0.25, 0.50, 0.75, 1.00];
-  static const List<double> speedOptions = <double>[0.75, 1.00, 1.25, 1.50];
+  static const List<double> speedOptions = <double>[0.50, 0.75, 1.00, 1.25, 1.50];
 
   final bool enabled;
   final String serverUrls;
@@ -127,7 +127,7 @@ class DanmuSettings {
   static double clampFontSize(double lp) => lp.clamp(14.0, 32.0).roundToDouble();
 
   static double snapSpeed(double value) {
-    var best = speedOptions[1];
+    var best = 1.0;
     var bestDiff = double.infinity;
     for (final opt in speedOptions) {
       final d = (opt - value).abs();
@@ -611,29 +611,30 @@ class DanmuPrefs {
   }) async {
     if (OhosRuntime.isOhos) return;
     final sp = prefs ?? await SharedPreferences.getInstance();
-    await sp.setBool(keyEnabled, settings.enabled);
-    await sp.setDouble(keyOpacity, DanmuSettings.clampOpacity(settings.opacity));
-    await sp.setDouble(
-      keyDisplayArea,
-      DanmuSettings.snapArea(settings.displayArea),
-    );
-    await sp.setDouble(keyFontSize, DanmuSettings.clampFontSize(settings.fontSize));
-    await sp.setDouble(
-      keySpeedMultiplier,
-      DanmuSettings.snapSpeed(settings.speedMultiplier),
-    );
-    await sp.setInt(
-      keyTimeOffsetMs,
-      DanmuSettings.clampTimeOffsetMs(settings.timeOffsetMs),
-    );
-    await sp.setBool(keyShowScroll, settings.showScroll);
-    await sp.setBool(keyShowTop, settings.showTop);
-    await sp.setBool(keyShowBottom, settings.showBottom);
-    await sp.setInt(keyMaxRows, DanmuSettings.clampMaxRows(settings.maxRows));
-    await sp.setStringList(
-      keyBlockRules,
-      DanmuSettings.sanitizeBlockRules(settings.blockRules),
-    );
+    // SharedPreferences updates its memory cache before each asynchronous
+    // write. Submit the changed keys together so an older save cannot resume
+    // between two keys and overwrite a newer edit.
+    final writes = <Future<bool>>[];
+    void changed<T>(String key, T value, T fallback,
+        Future<bool> Function(String, T) set) {
+      if ((sp.get(key) ?? fallback) != value) writes.add(set(key, value));
+    }
+    const defaults = DanmuSettings();
+    changed(keyEnabled, settings.enabled, defaults.enabled, sp.setBool);
+    changed(keyOpacity, DanmuSettings.clampOpacity(settings.opacity), defaults.opacity, sp.setDouble);
+    changed(keyDisplayArea, DanmuSettings.snapArea(settings.displayArea), defaults.displayArea, sp.setDouble);
+    changed(keyFontSize, DanmuSettings.clampFontSize(settings.fontSize), defaults.fontSize, sp.setDouble);
+    changed(keySpeedMultiplier, DanmuSettings.snapSpeed(settings.speedMultiplier), defaults.speedMultiplier, sp.setDouble);
+    changed(keyTimeOffsetMs, DanmuSettings.clampTimeOffsetMs(settings.timeOffsetMs), defaults.timeOffsetMs, sp.setInt);
+    changed(keyShowScroll, settings.showScroll, defaults.showScroll, sp.setBool);
+    changed(keyShowTop, settings.showTop, defaults.showTop, sp.setBool);
+    changed(keyShowBottom, settings.showBottom, defaults.showBottom, sp.setBool);
+    changed(keyMaxRows, DanmuSettings.clampMaxRows(settings.maxRows), defaults.maxRows, sp.setInt);
+    final rules = DanmuSettings.sanitizeBlockRules(settings.blockRules);
+    if (!listEquals(sp.getStringList(keyBlockRules) ?? const <String>[], rules)) {
+      writes.add(sp.setStringList(keyBlockRules, rules));
+    }
+    await Future.wait(writes);
   }
 
   static Future<void> save(
@@ -672,9 +673,11 @@ class DanmuPrefs {
     final prevAuthHints = _readStringSetJson(sp, keySourcesAuthHints).toSet();
 
     await saveDisplayPreferences(settings, prefs: sp);
-    await sp.setString(keyServerUrls, settings.serverUrls);
-    await sp.setString(keyAppId, settings.appId);
-    await sp.setString(keyAppSecret, settings.appSecret);
+    if (sp.getString(keyServerUrls) != settings.serverUrls) {
+      await sp.setString(keyServerUrls, settings.serverUrls);
+    }
+    if (prevAppId != settings.appId) await sp.setString(keyAppId, settings.appId);
+    if (prevAppSecret != settings.appSecret) await sp.setString(keyAppSecret, settings.appSecret);
 
     final Set<String> nextAuthorized;
     if (!hasCreds) {

@@ -158,7 +158,7 @@ public final class LiteDanmakuView extends View {
 
     public static List<DanmakuItem> loadFromUrl(String url, Map<String, String> headers)
             throws Exception {
-        String raw = LiteCatalog.fetchText(url, headers);
+        String raw = LiteCatalog.fetchText(LiteLocalProxy.authorizeMediaAddress(url), headers);
         return parse(raw);
     }
 

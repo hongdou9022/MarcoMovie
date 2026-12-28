@@ -640,7 +640,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
                                 "vod_play_url": "正片$https://cdn.marco.test/fast_win/earth2.m3u8",
                             ]],
                         ],
-                        delaySeconds: 0.03
+                        delaySeconds: 0.01
                     )
                 }
                 return V5MockHttpReply.json(
@@ -654,7 +654,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
                             "vod_remarks": "4K",
                         ]],
                     ],
-                    delaySeconds: 0.03
+                    delaySeconds: 0.01
                 )
             }
             if host == "second.cms.test" {
@@ -671,7 +671,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
                                 "vod_play_url": "正片$https://cdn.marco.test/second/earth2.m3u8",
                             ]],
                         ],
-                        delaySeconds: 0.03
+                        delaySeconds: 0.08
                     )
                 }
                 return V5MockHttpReply.json(
@@ -685,7 +685,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
                             "vod_remarks": "1080P",
                         ]],
                     ],
-                    delaySeconds: 0.14
+                    delaySeconds: 0.28
                 )
             }
             if host == "empty.cms.test" {
@@ -715,7 +715,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
             sites: [slowSite, fastWinSite, secondMatchSite, emptySite],
             storage: nil,
             maxConcurrency: 4,
-            perSiteSearchTimeoutSeconds: 0.45,
+            perSiteSearchTimeoutSeconds: 0.65,
             perSiteDetailTimeoutSeconds: 1.0,
             onFirstPlayable: { site, detail in
                 let elapsed = Date().timeIntervalSince(startedAt)
@@ -980,6 +980,16 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
             url: "https://portal.cms.test/watch/ep02.html"
         )
         let prewarmLine = CmsLine(id: "v5_parse_line_2", name: "官方极速解析", episodes: [prewarmEpisode])
+        // The caller's deadline cannot be held hostage by an in-flight resolver.
+        let slowOnly = [parses[0]]
+        prewarmer.prewarm(site: site, line: prewarmLine, episode: prewarmEpisode, cmsClient: cmsClient, parses: slowOnly)
+        let waiterStart = Date()
+        let timedOut = await prewarmer.takeOrAwaitPrewarmed(
+            site: site, line: prewarmLine, episode: prewarmEpisode, parses: slowOnly, timeoutSeconds: 0.1
+        )
+        XCTAssertNil(timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(waiterStart), 1.0)
+        prewarmer.invalidateAll()
         let parse3CountBefore = V5MockURLProtocol.requestCount(host: "parse3.cms.test")
 
         prewarmer.prewarm(
@@ -999,9 +1009,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
         )
 
         let firstPrewarmed = await prewarmer.takeOrAwaitPrewarmed(
-            siteKey: site.key,
-            lineId: prewarmLine.id,
-            episodeUrl: prewarmEpisode.url,
+            site: site, line: prewarmLine, episode: prewarmEpisode, parses: parses,
             timeoutSeconds: 2.0
         )
         let unwrappedFirst = try XCTUnwrap(firstPrewarmed, "takeOrAwaitPrewarmed must return the prewarmed stream")
@@ -1020,18 +1028,21 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
             parses: parses
         )
         let cachedHit = await prewarmer.takeOrAwaitPrewarmed(
-            siteKey: site.key,
-            lineId: prewarmLine.id,
-            episodeUrl: prewarmEpisode.url,
+            site: site, line: prewarmLine, episode: prewarmEpisode, parses: parses,
             timeoutSeconds: 0.5
         )
         let syncCachedHit = prewarmer.cachedPlayback(
-            siteKey: site.key,
-            lineId: prewarmLine.id,
-            episodeUrl: prewarmEpisode.url
+            site: site, line: prewarmLine, episode: prewarmEpisode, parses: parses
         )
         XCTAssertEqual(cachedHit, unwrappedFirst)
         XCTAssertEqual(syncCachedHit, unwrappedFirst)
+        var otherSite = site
+        otherSite.api = "https://other.cms.test"
+        var otherEpisode = prewarmEpisode
+        otherEpisode.headers = ["Referer": "https://other.cms.test/"]
+        XCTAssertNil(prewarmer.cachedPlayback(site: otherSite, line: prewarmLine, episode: prewarmEpisode, parses: parses))
+        XCTAssertNil(prewarmer.cachedPlayback(site: site, line: prewarmLine, episode: otherEpisode, parses: parses))
+        XCTAssertNil(prewarmer.cachedPlayback(site: site, line: prewarmLine, episode: prewarmEpisode, parses: []))
         XCTAssertEqual(
             V5MockURLProtocol.requestCount(host: "parse3.cms.test"),
             parse3CountAfterFirst,
@@ -1040,7 +1051,7 @@ final class V5ArchitectureAndRoutingTests: XCTestCase {
 
         prewarmer.invalidateAll()
         XCTAssertEqual(prewarmer.cachedEntryCount(), 0)
-        XCTAssertNil(prewarmer.cachedPlayback(siteKey: site.key, lineId: prewarmLine.id, episodeUrl: prewarmEpisode.url))
+        XCTAssertNil(prewarmer.cachedPlayback(site: site, line: prewarmLine, episode: prewarmEpisode, parses: parses))
     }
 
     // MARK: - 6. Player Toolbar Default Order, Normalization & Storage Persistence

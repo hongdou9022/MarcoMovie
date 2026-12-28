@@ -250,9 +250,20 @@ final class UpdateManager {
         changed();
     }
 
+    private static volatile String sCachedInstalledVersion;
+
     static String installedVersion(Context c) {
+        String cached = sCachedInstalledVersion;
+        if (cached != null && !cached.isEmpty()) {
+            return cached;
+        }
         try {
-            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            String v = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            if (v != null && !v.isEmpty()) {
+                sCachedInstalledVersion = v;
+                return v;
+            }
+            return "未知";
         } catch (Exception e) {
             return "未知";
         }
@@ -396,10 +407,7 @@ final class UpdateManager {
                         if (!UpdatePolicy.newer(r.code, packageEnv.installedCode(context))) {
                             clearOffer();
                             recordCheckOutcome(CHECK_UP_TO_DATE, startRouteGen);
-                            message =
-                                    "当前已是最新版本（本机 "
-                                            + packageEnv.installedVersion(context)
-                                            + "）";
+                            message = "当前已是最新版本（本机 " + packageEnv.installedVersion(context) + "）";
                         } else if (r.minSdk > packageEnv.sdkInt()) {
                             clearOffer();
                             recordCheckOutcome(CHECK_INCOMPATIBLE, startRouteGen);

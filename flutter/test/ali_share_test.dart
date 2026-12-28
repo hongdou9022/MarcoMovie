@@ -1,11 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:marco_movie/core/ali_device_session.dart';
 import 'package:marco_movie/core/ali_share.dart';
+import 'package:marco_movie/core/cms_client.dart';
 import 'package:marco_movie/core/models.dart';
+import 'package:marco_movie/core/personal_netdisk_library.dart';
+import 'package:marco_movie/core/storage_service.dart';
 
 http.Response jsonResponse(Object value, [int status = 200]) =>
     http.Response(jsonEncode(value), status,
@@ -401,6 +407,433 @@ void main() {
         throwsA(isA<AliShareException>().having((e) => e.toString(),
             'sanitized', isNot(contains('refresh-private')))));
   });
+
+  test('secp256k1 AliDeviceSigner produces verifiable 130-char Alipan x-signature',
+      () {
+    final signer = AliDeviceSigner.forDevice(
+      deviceId: 'device_win_01',
+      userId: 'user_abc123',
+    );
+    expect(signer.publicKeyHex, matches(r'^04[0-9a-f]{128}$'));
+    final sig0 = signer.signSession(userId: 'user_abc123', nonce: 0);
+    expect(sig0, matches(r'^[0-9a-f]{128}01$'));
+    expect(
+      AliDeviceSigner.verifyMessage(
+        message: '${AliDeviceSigner.appId}:device_win_01:user_abc123:0',
+        signatureHex: sig0,
+        publicKeyHex: signer.publicKeyHex,
+      ),
+      isTrue,
+    );
+    // Tampered nonce must fail verification
+    expect(
+      AliDeviceSigner.verifyMessage(
+        message: '${AliDeviceSigner.appId}:device_win_01:user_abc123:1',
+        signatureHex: sig0,
+        publicKeyHex: signer.publicKeyHex,
+      ),
+      isFalse,
+    );
+  });
+
+  test(
+      'establishes secp256k1 create_session and auto-renews nonce on DeviceSessionSignatureInvalid',
+      () async {
+    final server = _AliServer(requireSignedDeviceSession: true);
+    final client = AliShareClient(
+      client: MockClient(server.handle),
+      credentialReader: (_) async => 'refresh',
+    );
+    final played = await client.resolve(reference());
+    expect(played.url, 'https://media.invalid/original.mp4?signature=media');
+    final createSessions = server.requests
+        .where((r) => r.url.path == '/users/v1/users/device/create_session')
+        .toList();
+    expect(createSessions.length, greaterThanOrEqualTo(2));
+    // Verify signature on create_session actually verifies against pubKey!
+    final firstCs = createSessions.first;
+    final firstBody = jsonDecode(firstCs.body) as Map;
+    expect(
+      AliDeviceSigner.verifyMessage(
+        message:
+            '${AliDeviceSigner.appId}:${firstCs.headers['x-device-id']}:user1:0',
+        signatureHex: firstCs.headers['x-signature']!,
+        publicKeyHex: firstBody['pubKey'] as String,
+      ),
+      isTrue,
+    );
+    final secondCs = createSessions[1];
+    final secondBody = jsonDecode(secondCs.body) as Map;
+    expect(
+      AliDeviceSigner.verifyMessage(
+        message:
+            '${AliDeviceSigner.appId}:${secondCs.headers['x-device-id']}:user1:1',
+        signatureHex: secondCs.headers['x-signature']!,
+        publicKeyHex: secondBody['pubKey'] as String,
+      ),
+      isTrue,
+    );
+  });
+
+  test('HTTP 400 InvalidParameter.RefreshToken surfaces clear re-login error',
+      () async {
+    final client = AliShareClient(
+      credentialReader: (_) async => 'expired-refresh',
+      client: MockClient((req) async {
+        if (req.url.path == '/v2/account/token') {
+          return jsonResponse({
+            'code': 'InvalidParameter.RefreshToken',
+            'message': 'refresh_token is not valid',
+          }, 400);
+        }
+        throw StateError('Unexpected ${req.url.path}');
+      }),
+    );
+    await expectLater(
+      client.resolve(reference()),
+      throwsA(isA<AliShareException>()
+          .having((e) => e.isAuthExpired, 'isAuthExpired', isTrue)
+          .having((e) => e.message, 'message', contains('重新扫码登录'))),
+    );
+  });
+
+  test('falls back to default_drive_id when resource_drive_id hits quota error',
+      () async {
+    final server = _AliServer(resourceDriveFull: true);
+    final client = AliShareClient(
+      client: MockClient(server.handle),
+      credentialReader: (_) async => 'refresh',
+    );
+    final played = await client.resolve(reference());
+    expect(played.url, 'https://media.invalid/original.mp4?signature=media');
+    final downloadReqs = server.requests
+        .where((r) => r.url.path == '/v2/file/get_download_url')
+        .toList();
+    expect(downloadReqs, isNotEmpty);
+    expect(jsonDecode(downloadReqs.last.body)['drive_id'], 'backup-drive');
+  });
+
+  test(
+      'CmsClient shared AliShareClient checks active Zone cancellation dynamically across operations',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+    await storage.setNetdiskCredential('ali', 'refresh');
+
+    final server = _AliServer();
+    final cms = CmsClient(client: MockClient(server.handle));
+    const site = CmsSite(
+      key: 'ali-demo',
+      name: '演示',
+      type: 1,
+      api: 'https://demo.invalid',
+    );
+
+    // Operation 1 (e.g. Detail screen) creates the shared AliShareClient inside
+    // its own cancellation Zone, then completes/cancels when navigating away.
+    final detailCancel = Completer<void>();
+    final first = await cms.runSourceOperation(
+      () => cms.resolveEpisodeForPlayback(site, reference()),
+      cancellation: detailCancel,
+    );
+    expect(first.url, 'https://media.invalid/original.mp4?signature=media');
+    detailCancel.complete();
+
+    // Operation 2 (e.g. PlayerScreen) runs in a brand-new active Zone and MUST
+    // NOT inherit Operation 1's completed cancellation token ("阿里播放已取消").
+    final playerCancel = Completer<void>();
+    final second = await cms.runSourceOperation(
+      () => cms.resolveEpisodeForPlayback(site, reference()),
+      cancellation: playerCancel,
+    );
+    expect(second.url, 'https://media.invalid/original.mp4?signature=media');
+  });
+
+  test(
+      'concurrent overlapping Zone cancellation on shared AliShareClient does not abort active second caller',
+      () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues({});
+    final storage = await StorageService.init();
+    await storage.setNetdiskCredential('ali', 'refresh');
+
+    final tokenGate = Completer<void>();
+    final tokenStarted = Completer<void>();
+    final server = _AliServer();
+    final cms = CmsClient(
+      client: MockClient((req) async {
+        if (req.url.path == '/v2/account/token' && !tokenStarted.isCompleted) {
+          tokenStarted.complete();
+          await tokenGate.future;
+        }
+        return server.handle(req);
+      }),
+    );
+    const site = CmsSite(
+      key: 'ali-concurrent',
+      name: '并发测试',
+      type: 1,
+      api: 'https://demo.invalid',
+    );
+
+    final cancelA = Completer<void>();
+    final cancelB = Completer<void>();
+    final futureA = cms.runSourceOperation(
+      () => cms.resolveEpisodeForPlayback(site, reference()),
+      cancellation: cancelA,
+    );
+    await tokenStarted.future;
+
+    // Caller B starts awaiting the SAME in-flight token refresh while Caller A
+    // cancels mid-flight (simulating rapid episode switch / Detail->Player).
+    final futureB = cms.runSourceOperation(
+      () => cms.resolveEpisodeForPlayback(site, reference()),
+      cancellation: cancelB,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    cancelA.complete();
+    tokenGate.complete();
+
+    await expectLater(futureA, throwsA(isA<StateError>()));
+    final resolvedB = await futureB;
+    expect(resolvedB.url, 'https://media.invalid/original.mp4?signature=media');
+  });
+
+  test(
+      'HTTP 401 DeviceSessionSignatureInvalid triggers create_session renewal instead of wiping auth, and 401 ShareLinkTokenInvalid preserves session',
+      () async {
+    var expiredOnce = false;
+    var createSessionCount = 0;
+    final server = _AliServer();
+    final client = AliShareClient(
+      credentialReader: (_) async => 'refresh',
+      client: MockClient((req) async {
+        if (req.url.path == '/users/v1/users/device/create_session') {
+          createSessionCount++;
+          return jsonResponse({'result': true, 'success': true});
+        }
+        if (req.url.path == '/adrive/v3/file/list' && !expiredOnce) {
+          expiredOnce = true;
+          return jsonResponse({'code': 'DeviceSessionSignatureInvalid'}, 401);
+        }
+        return server.handle(req);
+      }),
+    );
+    final played = await client.resolve(reference());
+    expect(played.url, 'https://media.invalid/original.mp4?signature=media');
+    expect(createSessionCount, greaterThanOrEqualTo(2));
+
+    // HTTP 401 ShareLinkTokenInvalid on anonymous share listing must throw
+    // isShareInvalid (not isAuthExpired).
+    final invalidShareClient = AliShareClient(
+      credentialReader: (_) async => 'refresh',
+      client: MockClient((req) async {
+        if (req.url.path.endsWith('get_share_token')) {
+          return jsonResponse({'code': 'ShareLinkTokenInvalid'}, 401);
+        }
+        return jsonResponse({});
+      }),
+    );
+    await expectLater(
+      invalidShareClient.listShare('https://www.alipan.com/s/share1'),
+      throwsA(
+        isA<AliShareException>()
+            .having((e) => e.isShareInvalid, 'isShareInvalid', isTrue)
+            .having((e) => e.isAuthExpired, 'isAuthExpired', isFalse),
+      ),
+    );
+  });
+
+  test('CmsClient.cloudPlaybackError suppresses cancelled Ali errors and surfaces PersonalCloudException / mmshare Ali errors', () {
+    const shareEp = CmsEpisode(name: '第01集', url: 'mmshare://ali?url=https://www.alipan.com/s/abc');
+    const libEp = CmsEpisode(name: '第01集', url: 'mmcloudlib://play?provider=ali&fid=1');
+    expect(libEp.cloudProvider, 'ali');
+    expect(
+      CmsClient.cloudPlaybackError(
+        shareEp,
+        const AliShareException('阿里播放已取消', isCancelled: true),
+      ),
+      isEmpty,
+    );
+    expect(
+      CmsClient.cloudPlaybackError(
+        shareEp,
+        const AliShareException('阿里登录已失效，请重新登录', isAuthExpired: true),
+      ),
+      '阿里登录已失效，请重新登录',
+    );
+    expect(
+      CmsClient.cloudPlaybackError(
+        libEp,
+        const PersonalCloudException('auth_expired', '阿里云盘登录已失效，请重新授权', requiresReauth: true),
+      ),
+      '阿里云盘登录已失效，请重新授权',
+    );
+  });
+
+  test('nested _awaitShared cancellation by Caller A does not abort active Caller B during handshake or folder creation', () async {
+    final handshakeGate = Completer<void>();
+    final folderGate = Completer<void>();
+    var handshakeReached = false;
+    var folderReached = false;
+    final server = _AliServer(
+      existingFolder: false,
+      requireSignedDeviceSession: true,
+    );
+    final httpClient = MockClient((req) async {
+      if (req.url.path == '/users/v1/users/device/create_session') {
+        handshakeReached = true;
+        await handshakeGate.future;
+      } else if (req.url.path == '/v2/file/create' && !folderReached) {
+        folderReached = true;
+        await folderGate.future;
+      }
+      return server.handle(req);
+    });
+    final cancelFlagKey = Object();
+    final client = AliShareClient(
+      client: httpClient,
+      credentialReader: (_) async => 'ali_token=refresh1',
+      isCancelled: () => (Zone.current[cancelFlagKey] as List<bool>?)?[0] == true,
+    );
+    const ep = CmsEpisode(
+      name: 'Episode 1',
+      url: 'mmcloud://ali?share=https%3A%2F%2Fwww.alipan.com%2Fs%2Fabc123&fid=video1&name=ep1.mp4',
+    );
+
+    final cancelA = <bool>[false];
+    final cancelB = <bool>[false];
+
+    // Caller A enters _ensureDeviceSession handshake; Caller B joins concurrently.
+    final futureA = runZoned(
+      () => client.resolve(ep),
+      zoneValues: {cancelFlagKey: cancelA},
+    );
+    final futureB = runZoned(
+      () => client.resolve(ep),
+      zoneValues: {cancelFlagKey: cancelB},
+    );
+
+    // Wait until handshake is in flight, then cancel Caller A!
+    while (!handshakeReached) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    cancelA[0] = true;
+    handshakeGate.complete();
+
+    // Wait until nested folder creation is in flight (initiated inside _save's shared zone), then release it.
+    while (!folderReached) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    folderGate.complete();
+
+    await expectLater(
+      futureA,
+      throwsA(isA<AliShareException>().having((e) => e.isCancelled, 'cancelled', isTrue)),
+    );
+    final resolvedB = await futureB;
+    expect(resolvedB.url, contains('original.mp4'));
+  });
+
+  test('AliAccountTracker allows same-account rotated token while rejecting logout and account switch', () {
+    AliAccountTracker.record(accountId: 'acc-100', credential: 'ali_token=old_tok_1');
+    AliAccountTracker.record(accountId: 'acc-100', credential: 'ali_token=rotated_tok_2');
+    AliAccountTracker.record(accountId: 'acc-200', credential: 'ali_token=other_acc_tok');
+
+    expect(AliAccountTracker.belongsToAccount('acc-100', 'ali_token=old_tok_1'), isTrue);
+    expect(AliAccountTracker.belongsToAccount('acc-100', 'ali_token=rotated_tok_2'), isTrue);
+    expect(AliAccountTracker.belongsToAccount('acc-100', 'ali_token=other_acc_tok'), isFalse);
+    expect(AliAccountTracker.belongsToAccount('acc-100', ''), isFalse);
+  });
+
+  test('PersonalCloudDriveClient bumps Ali device-session nonce when nonce=0 fails and retries once on early 401', () async {
+    var createAttempts = 0;
+    var listCalls = 0;
+    var tokenCalls = 0;
+    final mock = MockClient((req) async {
+      final path = req.url.path;
+      if (path == '/v2/account/token') {
+        tokenCalls++;
+        return http.Response(
+          jsonEncode({
+            'access_token': 'acc-tok-$tokenCalls',
+            'refresh_token': 'ref-tok-$tokenCalls',
+            'user_id': 'u-personal-1',
+            'resource_drive_id': 'drive-p1',
+            'device_id': 'dev-p1',
+            'expires_in': 7200,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path == '/users/v1/users/device/create_session') {
+        createAttempts++;
+        final sig = req.headers['x-signature'] ?? '';
+        final body = jsonDecode(req.body) as Map;
+        final pub = '${body['pubKey'] ?? ''}';
+        // Reject nonce=0, accept nonce=1!
+        final isNonce1 = AliDeviceSigner.verifyMessage(
+          message: '${AliDeviceSigner.appId}:dev-p1:u-personal-1:1',
+          signatureHex: sig,
+          publicKeyHex: pub,
+        );
+        if (!isNonce1) {
+          return http.Response(
+            jsonEncode({'code': 'DeviceSessionSignatureInvalid'}),
+            400,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'result': true, 'success': true}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path == '/adrive/v3/file/list') {
+        listCalls++;
+        // First list call with cached token 1 succeeds; second call simulates
+        // early server-side revocation (401) -> must auto-refresh token 2 & succeed!
+        if (listCalls == 2 && req.headers['Authorization'] == 'Bearer acc-tok-1') {
+          return http.Response(
+            jsonEncode({'code': 'AccessTokenInvalid'}),
+            401,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'items': [
+              {'file_id': 'f1', 'name': 'Movie.mp4', 'type': 'file', 'category': 'video', 'size': 1024},
+            ],
+            'next_marker': '',
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 404);
+    });
+
+    var storedCred = 'ali_token=ref-tok-0';
+    final client = PersonalCloudDriveClient(
+      credentialReader: (_) async => storedCred,
+      credentialWriter: (_, v) async => storedCred = v,
+      httpClient: mock,
+    );
+    addTearDown(client.close);
+
+    final firstPage = await client.listFolder(PersonalCloudProvider.ali);
+    expect(firstPage.items.single.name, 'Movie.mp4');
+    expect(createAttempts, 2); // nonce=0 rejected -> bumped to nonce=1 & accepted!
+
+    // Second call uses cached session; server revokes acc-tok-1 -> auto-refreshes to acc-tok-2
+    final secondPage = await client.listFolder(PersonalCloudProvider.ali);
+    expect(secondPage.items.single.name, 'Movie.mp4');
+    expect(tokenCalls, 2);
+  });
 }
 
 class _AliServer {
@@ -409,22 +842,44 @@ class _AliServer {
       this.originalStatus = 200,
       this.highResolution = true,
       this.copyDenied = false,
-      this.wrongExistingContent = false});
+      this.wrongExistingContent = false,
+      this.requireSignedDeviceSession = false,
+      this.resourceDriveFull = false});
   final bool existingFolder;
   final int originalStatus;
   final bool highResolution;
   final bool copyDenied;
   final bool wrongExistingContent;
+  final bool requireSignedDeviceSession;
+  final bool resourceDriveFull;
   final List<http.Request> requests = [];
   String account = 'user1';
   String sourceFolderName = '';
   final Set<String> copiedAccounts = {};
+  int _sessionCreates = 0;
+  bool _expiredFirstSessionOnce = false;
   static const sourceHash = '0123456789012345678901234567890123456789';
 
   Future<http.Response> handle(http.Request request) async {
     requests.add(request);
     final body = jsonDecode(request.body) as Map;
     switch (request.url.path) {
+      case '/users/v1/users/device/create_session':
+        if (!requireSignedDeviceSession) {
+          throw StateError('Unexpected endpoint ${request.url.path}');
+        }
+        final sig = request.headers['x-signature'] ?? '';
+        final dev = request.headers['x-device-id'] ?? '';
+        final pub = '${body['pubKey'] ?? ''}';
+        if (!AliDeviceSigner.verifyMessage(
+          message: '${AliDeviceSigner.appId}:$dev:$account:$_sessionCreates',
+          signatureHex: sig,
+          publicKeyHex: pub,
+        )) {
+          return jsonResponse({'code': 'DeviceSessionSignatureInvalid'}, 400);
+        }
+        _sessionCreates++;
+        return jsonResponse({'result': true, 'success': true});
       case '/v2/account/token':
         account = body['refresh_token'] == 'second' ? 'user2' : 'user1';
         return jsonResponse({
@@ -449,6 +904,10 @@ class _AliServer {
         });
       case '/adrive/v3/file/list':
         expect(request.headers['authorization'], 'Bearer account-secret');
+        if (requireSignedDeviceSession && !_expiredFirstSessionOnce) {
+          _expiredFirstSessionOnce = true;
+          return jsonResponse({'code': 'DeviceSessionSignatureInvalid'}, 400);
+        }
         if (body['parent_file_id'] == 'playback-folder') {
           return jsonResponse({
             'items': sourceFolderName.isEmpty
@@ -502,6 +961,18 @@ class _AliServer {
         }
         return jsonResponse({'file_id': 'playback-folder'});
       case '/adrive/v2/batch':
+        final targetDrive =
+            (((body['requests'] as List).first as Map)['body'] as Map)['to_drive_id'];
+        if (resourceDriveFull && targetDrive == 'resource-drive') {
+          return jsonResponse({
+            'responses': [
+              {
+                'status': 403,
+                'body': {'code': 'QuotaExhausted.Drive'}
+              }
+            ]
+          });
+        }
         if (!copyDenied) copiedAccounts.add(account);
         return jsonResponse({
           'responses': [

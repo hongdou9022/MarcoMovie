@@ -1194,6 +1194,60 @@ public struct CmsSite: Codable, Hashable, Identifiable, Sendable {
         NetdiskSearchSource.supports(self)
     }
 
+    /// Identifies pure netdisk-search / pan-search aggregators (`搜索|全盘`, `搜索|盘搜`, `搜索|百度`,
+    /// `搜索|九七`, `搜索|泽索`, `csp_PanSou`, `易搜`, etc.) so they are surfaced inside the dedicated
+    /// `PanSearchViewController` ("盘搜") instead of polluting regular movie/TV poster grids.
+    /// Multi-category VOD + netdisk catalogue sites with real posters (such as `玩偶哥哥` / `木偶` / `至臻`)
+    /// intentionally return `false` so they remain in regular movie search.
+    public var isPanSearchSite: Bool {
+        if isBannerNoticeSite || isPickerHiddenUtilitySite || isConfigCenterSite || isExternalLibrarySite {
+            return false
+        }
+        if isWoggNetdiskSource {
+            return false
+        }
+        if isNetdiskSearchSource {
+            return true
+        }
+
+        let spiderTokens = [
+            "soaiquanpan", "soaihaiyin", "soaiqupanshe", "soaipansoo", "sokaka",
+            "pansou", "pansearch", "quanpan", "qupanshe", "yiso", "upyunso",
+            "qkpanso", "alipansou", "quarkpanso", "yunpansou", "sobaipan",
+            "pan666", "funletu", "tgyunpan", "tgsearch", "gitcafe", "dovx",
+            "panta", "panhu", "panso", "sopan", "aisou", "wandoupan",
+            "hunhepan", "baidupansou", "xunleisou",
+        ]
+        let combinedApi = "\(rawKey) \(key) \(api) \(originalKey ?? "") \(originalApi ?? "")".lowercased()
+        if spiderTokens.contains(where: { combinedApi.contains($0) }) {
+            return true
+        }
+
+        let trimmed = name.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let stripped = String(trimmed.drop(while: { scalar in
+                !scalar.isLetter && !scalar.isNumber
+            }))
+            let lower = stripped.lowercased()
+            let rawLower = trimmed.lowercased()
+            let prefixes = [
+                "搜索|", "搜索｜", "搜索-", "搜索·", "搜索:", "搜索：",
+                "搜盘", "盘搜", "网盘搜", "云盘搜", "全盘搜",
+            ]
+            if prefixes.contains(where: { lower.hasPrefix($0) || rawLower.hasPrefix($0) }) {
+                return true
+            }
+            let keywords = [
+                "盘搜", "搜盘", "全盘搜", "网盘搜索", "云盘搜索",
+                "易搜", "up云搜", "趣盘搜", "海绵盘", "混合盘", "皮皮虾盘",
+            ]
+            if keywords.contains(where: { rawLower.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+
     public var isMacCmsHtmlFallbackSource: Bool {
         MacCmsHtmlFallbackSource.supports(self)
     }
@@ -2237,6 +2291,11 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
     public var doubanScore: Double?
     public var tmdbScore: Double?
     public var rtScore: Int?
+    public var rtAudienceScore: Int?
+    public var imdbScore: Double?
+    public var metacriticScore: Int?
+    public var traktScore: Double?
+    public var letterboxdScore: Double?
     public var mediaCategory: String
     public var lines: [CmsLine]
     public var sourceWarnings: [String]
@@ -2245,8 +2304,9 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, poster, remarks, year, area, actor, director
-        case description, tag, doubanScore, tmdbScore, rtScore, mediaCategory
-        case lines, sourceWarnings, backdropUrl, logoUrl
+        case description, tag, doubanScore, tmdbScore, rtScore
+        case rtAudienceScore, imdbScore, metacriticScore, traktScore, letterboxdScore
+        case mediaCategory, lines, sourceWarnings, backdropUrl, logoUrl
     }
 
     public init(
@@ -2267,7 +2327,12 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
         lines: [CmsLine] = [],
         sourceWarnings: [String] = [],
         backdropUrl: String = "",
-        logoUrl: String = ""
+        logoUrl: String = "",
+        rtAudienceScore: Int? = nil,
+        imdbScore: Double? = nil,
+        metacriticScore: Int? = nil,
+        traktScore: Double? = nil,
+        letterboxdScore: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -2282,6 +2347,11 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
         self.doubanScore = doubanScore
         self.tmdbScore = tmdbScore
         self.rtScore = rtScore
+        self.rtAudienceScore = rtAudienceScore
+        self.imdbScore = imdbScore
+        self.metacriticScore = metacriticScore
+        self.traktScore = traktScore
+        self.letterboxdScore = letterboxdScore
         self.mediaCategory = mediaCategory
         self.lines = lines
         self.sourceWarnings = sourceWarnings
@@ -2304,6 +2374,11 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
         self.doubanScore = try c.decodeIfPresent(Double.self, forKey: .doubanScore)
         self.tmdbScore = try c.decodeIfPresent(Double.self, forKey: .tmdbScore)
         self.rtScore = try c.decodeIfPresent(Int.self, forKey: .rtScore)
+        self.rtAudienceScore = try c.decodeIfPresent(Int.self, forKey: .rtAudienceScore)
+        self.imdbScore = try c.decodeIfPresent(Double.self, forKey: .imdbScore)
+        self.metacriticScore = try c.decodeIfPresent(Int.self, forKey: .metacriticScore)
+        self.traktScore = try c.decodeIfPresent(Double.self, forKey: .traktScore)
+        self.letterboxdScore = try c.decodeIfPresent(Double.self, forKey: .letterboxdScore)
         self.mediaCategory = try c.decodeIfPresent(String.self, forKey: .mediaCategory) ?? ""
         self.lines = try c.decodeIfPresent([CmsLine].self, forKey: .lines) ?? []
         self.sourceWarnings = try c.decodeIfPresent([String].self, forKey: .sourceWarnings) ?? []
@@ -2322,6 +2397,14 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
     /// True when this video entry represents a browsable directory/folder item rather than a playable title.
     public var isDirectoryItem: Bool {
         tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "media-folder"
+    }
+
+    /// True when tapping this item should open the folder/directory browser instead of `VideoDetailViewController`
+    /// (covers both native media libraries `"media-folder"` and TVBox/CatPaw pan-search folders `vod_tag == "folder"`).
+    /// Kept distinct from `isDirectoryItem` so Home poster cards still strip dirty `"folder"` remarks/tags.
+    public var isBrowsableFolderItem: Bool {
+        let lower = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower == "media-folder" || lower == "folder"
     }
 
     /// Strips dirty `"folder"` / `"dir"` / `"directory"` labels from non-directory video remarks or subtitles.
@@ -2412,7 +2495,10 @@ public enum LiveStreamHealth: String, Codable, Hashable, Sendable {
 }
 
 public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
-    public var id: String { "\(subscriptionId)|\(name)|\(url)" }
+    public var id: String {
+        if !overrideIdentityKey.isEmpty { return overrideIdentityKey }
+        return "\(subscriptionId)|\(name)|\(url)"
+    }
     public var name: String
     public var url: String
     public var headers: [String: String]
@@ -2422,6 +2508,13 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
     public var origin: String
     public var inlineContent: String
     public var plugin: CmsSite?
+    public var logoTemplate: String
+    public var overrideIdentityKey: String
+
+    private enum CodingKeys: String, CodingKey {
+        case name, url, headers, group, isPrivate, subscriptionId, origin, inlineContent, plugin
+        case logoTemplate, overrideIdentityKey
+    }
 
     public init(
         name: String,
@@ -2432,7 +2525,9 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
         subscriptionId: String = "",
         origin: String = "",
         inlineContent: String = "",
-        plugin: CmsSite? = nil
+        plugin: CmsSite? = nil,
+        logoTemplate: String = "",
+        overrideIdentityKey: String = ""
     ) {
         self.name = name
         self.url = url
@@ -2443,6 +2538,23 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
         self.origin = origin
         self.inlineContent = inlineContent
         self.plugin = plugin
+        self.logoTemplate = logoTemplate
+        self.overrideIdentityKey = overrideIdentityKey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        self.url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        self.headers = try c.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+        self.group = try c.decodeIfPresent(String.self, forKey: .group) ?? "默认分组"
+        self.isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
+        self.subscriptionId = try c.decodeIfPresent(String.self, forKey: .subscriptionId) ?? ""
+        self.origin = try c.decodeIfPresent(String.self, forKey: .origin) ?? ""
+        self.inlineContent = try c.decodeIfPresent(String.self, forKey: .inlineContent) ?? ""
+        self.plugin = try c.decodeIfPresent(CmsSite.self, forKey: .plugin)
+        self.logoTemplate = try c.decodeIfPresent(String.self, forKey: .logoTemplate) ?? ""
+        self.overrideIdentityKey = try c.decodeIfPresent(String.self, forKey: .overrideIdentityKey) ?? ""
     }
 
     public var isEffectivelyPrivate: Bool {
@@ -2464,6 +2576,40 @@ public struct LiveSource: Codable, Hashable, Identifiable, Sendable {
             return false
         }
         return true
+    }
+}
+
+public struct BundledLiveOverride: Codable, Equatable, Hashable, Sendable {
+    public var name: String?
+    public var url: String?
+    public var inlineContent: String?
+    public var userAgent: String?
+    public var logoTemplate: String?
+    public var updatedAt: Int64
+
+    public init(
+        name: String? = nil,
+        url: String? = nil,
+        inlineContent: String? = nil,
+        userAgent: String? = nil,
+        logoTemplate: String? = nil,
+        updatedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.name = name
+        self.url = url
+        self.inlineContent = inlineContent
+        self.userAgent = userAgent
+        self.logoTemplate = logoTemplate
+        self.updatedAt = updatedAt
+    }
+
+    public var isEmpty: Bool {
+        let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let u = url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let i = inlineContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let ua = userAgent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let logo = logoTemplate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty && u.isEmpty && i.isEmpty && ua.isEmpty && logo.isEmpty
     }
 }
 
@@ -2531,7 +2677,8 @@ public struct StandaloneLiveSource: Codable, Hashable, Identifiable, Sendable {
             isPrivate: isPrivate,
             subscriptionId: "standalone_live:\(id)",
             origin: url.trimmingCharacters(in: .whitespacesAndNewlines),
-            inlineContent: inlineContent
+            inlineContent: inlineContent,
+            logoTemplate: logoTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 
@@ -4855,6 +5002,11 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
     public var heroShowDoubanRating: Bool
     public var heroShowTmdbRating: Bool
     public var heroShowRottenTomatoesRating: Bool
+    public var heroShowRtAudienceRating: Bool
+    public var heroShowImdbRating: Bool
+    public var heroShowMetacriticRating: Bool
+    public var heroShowTraktRating: Bool
+    public var heroShowLetterboxdRating: Bool
     public var heroShowMediaCategory: Bool
     public var heroShowCountryArea: Bool
     public var heroShowGenres: Bool
@@ -4871,6 +5023,10 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
     public var doubleTapRightAction: DoubleTapZoneAction
     public var tmdbApiMirror: String
     public var tmdbImageMirror: String
+    public var ratingApiRoutePriority: String
+    public var mdblistApiMirror: String
+    public var omdbApiMirror: String
+    public var traktApiMirror: String
     public var duoPosturePreviewMode: String
     public var playerClearLogoPosition: PlayerClearLogoPosition
     public var playerClearLogoVisibilityMode: PlayerClearLogoVisibilityMode
@@ -4881,6 +5037,20 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
     public var subtitleBottomOffsetPt: Double
     public var iosBottomDockStyle: IosBottomDockStyle
 
+    public static let supportedRatingApiRoutePriorities: [String] = [
+        "auto",
+        "mdblist_first",
+        "omdb_first",
+    ]
+
+    public static func normalizeRatingApiRoutePriority(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if supportedRatingApiRoutePriorities.contains(lower) {
+            return lower
+        }
+        return "auto"
+    }
+
     /// Aggregated visibility configuration for Home immersive Hero brand emblems & metadata tags.
     public var heroMetadataDisplayOptions: HeroMetadataDisplayOptions {
         HeroMetadataDisplayOptions(
@@ -4890,7 +5060,12 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
             showMediaCategory: heroShowMediaCategory,
             showCountryArea: heroShowCountryArea,
             showGenres: heroShowGenres,
-            showYear: heroShowYear
+            showYear: heroShowYear,
+            showRtAudienceRating: heroShowRtAudienceRating,
+            showImdbRating: heroShowImdbRating,
+            showMetacriticRating: heroShowMetacriticRating,
+            showTraktRating: heroShowTraktRating,
+            showLetterboxdRating: heroShowLetterboxdRating
         )
     }
 
@@ -4964,11 +5139,14 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
         case gridDensity, cardSubtitleMode
         case showHeroBanner, showContinueWatching, showCuratedDiscovery, showMountedLibraries
         case heroShowDoubanRating, heroShowTmdbRating, heroShowRottenTomatoesRating
+        case heroShowRtAudienceRating, heroShowImdbRating, heroShowMetacriticRating
+        case heroShowTraktRating, heroShowLetterboxdRating
         case heroShowMediaCategory, heroShowCountryArea, heroShowGenres, heroShowYear
         case homeSectionOrder, homeSectionHidden, iosPlayerToolbarItems
         case netdiskDriveOrder, prioritizeLoggedInDrives, liveAutoCategorize, liveHideUnreachable
         case doubleTapLeftAction, doubleTapCenterAction, doubleTapRightAction
         case tmdbApiMirror, tmdbImageMirror, duoPosturePreviewMode
+        case ratingApiRoutePriority, mdblistApiMirror, omdbApiMirror, traktApiMirror
         case playerClearLogoPosition, playerClearLogoVisibilityMode
         case playerClearLogoScale, playerClearLogoOffsetX, playerClearLogoOffsetY
         case subtitleFontSize, subtitleBottomOffsetPt, iosBottomDockStyle
@@ -5133,7 +5311,16 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
         playerClearLogoOffsetY: Double = 0.0,
         subtitleFontSize: Double = PlaybackPreferences.subtitleDefaultFontSize,
         subtitleBottomOffsetPt: Double = 0.0,
-        iosBottomDockStyle: IosBottomDockStyle = .dynamicPill
+        iosBottomDockStyle: IosBottomDockStyle = .dynamicPill,
+        heroShowRtAudienceRating: Bool = true,
+        heroShowImdbRating: Bool = true,
+        heroShowMetacriticRating: Bool = true,
+        heroShowTraktRating: Bool = true,
+        heroShowLetterboxdRating: Bool = true,
+        ratingApiRoutePriority: String = "auto",
+        mdblistApiMirror: String = "",
+        omdbApiMirror: String = "",
+        traktApiMirror: String = ""
     ) {
         self.skipIntroSec = min(max(skipIntroSec, 0), 600)
         self.skipOutroSec = min(max(skipOutroSec, 0), 600)
@@ -5185,6 +5372,11 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
         self.heroShowDoubanRating = heroShowDoubanRating
         self.heroShowTmdbRating = heroShowTmdbRating
         self.heroShowRottenTomatoesRating = heroShowRottenTomatoesRating
+        self.heroShowRtAudienceRating = heroShowRtAudienceRating
+        self.heroShowImdbRating = heroShowImdbRating
+        self.heroShowMetacriticRating = heroShowMetacriticRating
+        self.heroShowTraktRating = heroShowTraktRating
+        self.heroShowLetterboxdRating = heroShowLetterboxdRating
         self.heroShowMediaCategory = heroShowMediaCategory
         self.heroShowCountryArea = heroShowCountryArea
         self.heroShowGenres = heroShowGenres
@@ -5201,6 +5393,10 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
         self.doubleTapRightAction = doubleTapRightAction
         self.tmdbApiMirror = tmdbApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
         self.tmdbImageMirror = tmdbImageMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.ratingApiRoutePriority = Self.normalizeRatingApiRoutePriority(ratingApiRoutePriority)
+        self.mdblistApiMirror = mdblistApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.omdbApiMirror = omdbApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.traktApiMirror = traktApiMirror.trimmingCharacters(in: .whitespacesAndNewlines)
         self.duoPosturePreviewMode = Self.normalizeDuoPosturePreviewMode(duoPosturePreviewMode)
         self.playerClearLogoPosition = playerClearLogoPosition
         self.playerClearLogoVisibilityMode = playerClearLogoVisibilityMode
@@ -5223,6 +5419,10 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
         let decodedRight = (try? c.decodeIfPresent(DoubleTapZoneAction.self, forKey: .doubleTapRightAction)) ?? .seekForward10
         let decodedTmdbApiMirror = try c.decodeIfPresent(String.self, forKey: .tmdbApiMirror) ?? ""
         let decodedTmdbImageMirror = try c.decodeIfPresent(String.self, forKey: .tmdbImageMirror) ?? ""
+        let decodedRatingRoutePriority = try c.decodeIfPresent(String.self, forKey: .ratingApiRoutePriority) ?? "auto"
+        let decodedMdblistMirror = try c.decodeIfPresent(String.self, forKey: .mdblistApiMirror) ?? ""
+        let decodedOmdbMirror = try c.decodeIfPresent(String.self, forKey: .omdbApiMirror) ?? ""
+        let decodedTraktMirror = try c.decodeIfPresent(String.self, forKey: .traktApiMirror) ?? ""
         let decodedDuoPosturePreviewMode = try c.decodeIfPresent(String.self, forKey: .duoPosturePreviewMode) ?? "auto"
         let decodedClearLogoPosRaw = try? c.decodeIfPresent(String.self, forKey: .playerClearLogoPosition)
         let decodedClearLogoPos = PlayerClearLogoPosition.fromId(decodedClearLogoPosRaw)
@@ -5297,7 +5497,16 @@ public struct PlaybackPreferences: Codable, Hashable, Sendable {
             playerClearLogoOffsetY: decodedClearLogoOffsetY,
             subtitleFontSize: decodedSubtitleFontSize,
             subtitleBottomOffsetPt: decodedSubtitleBottomOffset,
-            iosBottomDockStyle: decodedDockStyle
+            iosBottomDockStyle: decodedDockStyle,
+            heroShowRtAudienceRating: try c.decodeIfPresent(Bool.self, forKey: .heroShowRtAudienceRating) ?? true,
+            heroShowImdbRating: try c.decodeIfPresent(Bool.self, forKey: .heroShowImdbRating) ?? true,
+            heroShowMetacriticRating: try c.decodeIfPresent(Bool.self, forKey: .heroShowMetacriticRating) ?? true,
+            heroShowTraktRating: try c.decodeIfPresent(Bool.self, forKey: .heroShowTraktRating) ?? true,
+            heroShowLetterboxdRating: try c.decodeIfPresent(Bool.self, forKey: .heroShowLetterboxdRating) ?? true,
+            ratingApiRoutePriority: decodedRatingRoutePriority,
+            mdblistApiMirror: decodedMdblistMirror,
+            omdbApiMirror: decodedOmdbMirror,
+            traktApiMirror: decodedTraktMirror
         )
     }
 }
@@ -5307,6 +5516,11 @@ public struct HeroMetadataDisplayOptions: Equatable, Hashable, Sendable {
     public var showDoubanRating: Bool
     public var showTmdbRating: Bool
     public var showRottenTomatoesRating: Bool
+    public var showRtAudienceRating: Bool
+    public var showImdbRating: Bool
+    public var showMetacriticRating: Bool
+    public var showTraktRating: Bool
+    public var showLetterboxdRating: Bool
     public var showMediaCategory: Bool
     public var showCountryArea: Bool
     public var showGenres: Bool
@@ -5319,11 +5533,21 @@ public struct HeroMetadataDisplayOptions: Equatable, Hashable, Sendable {
         showMediaCategory: Bool = true,
         showCountryArea: Bool = true,
         showGenres: Bool = true,
-        showYear: Bool = true
+        showYear: Bool = true,
+        showRtAudienceRating: Bool = true,
+        showImdbRating: Bool = true,
+        showMetacriticRating: Bool = true,
+        showTraktRating: Bool = true,
+        showLetterboxdRating: Bool = true
     ) {
         self.showDoubanRating = showDoubanRating
         self.showTmdbRating = showTmdbRating
         self.showRottenTomatoesRating = showRottenTomatoesRating
+        self.showRtAudienceRating = showRtAudienceRating
+        self.showImdbRating = showImdbRating
+        self.showMetacriticRating = showMetacriticRating
+        self.showTraktRating = showTraktRating
+        self.showLetterboxdRating = showLetterboxdRating
         self.showMediaCategory = showMediaCategory
         self.showCountryArea = showCountryArea
         self.showGenres = showGenres
@@ -5333,7 +5557,23 @@ public struct HeroMetadataDisplayOptions: Equatable, Hashable, Sendable {
     public static let allEnabled = HeroMetadataDisplayOptions()
 
     public var anyRatingEnabled: Bool {
-        showDoubanRating || showTmdbRating || showRottenTomatoesRating
+        showDoubanRating
+            || showTmdbRating
+            || showRottenTomatoesRating
+            || showRtAudienceRating
+            || showImdbRating
+            || showMetacriticRating
+            || showTraktRating
+            || showLetterboxdRating
+    }
+
+    public var anyExternalApiRatingEnabled: Bool {
+        showRottenTomatoesRating
+            || showRtAudienceRating
+            || showImdbRating
+            || showMetacriticRating
+            || showTraktRating
+            || showLetterboxdRating
     }
 
     public var anyTaxonomyEnabled: Bool {
@@ -5465,6 +5705,160 @@ public enum NetdiskProvider: String, Codable, CaseIterable, Hashable, Identifiab
         default:
             return nil
         }
+    }
+
+    public var shortFilterName: String {
+        switch self {
+        case .quark: return "夸克"
+        case .uc: return "UC"
+        case .ali: return "阿里"
+        case .baidu: return "百度"
+        case .drive115: return "115"
+        case .xunlei: return "迅雷"
+        case .guangya: return "光鸭"
+        case .tianyi: return "天翼"
+        case .yidong: return "移动"
+        case .pan123: return "123"
+        case .pikpak: return "PikPak"
+        }
+    }
+}
+
+/// Classifies pan-search `CmsVideo` items (direct share links, `qp:` base64url tokens,
+/// and `dir:<drive>:<kw>` / `夸克 (300)` folder buckets) across all 11 supported cloud drives.
+public enum PanSearchDriveClassifier {
+    public static func detectDrive(for video: CmsVideo, fallback: NetdiskProvider? = nil) -> NetdiskProvider? {
+        // 1. Direct share URL or `qp:<base64url>` JSON token embedded in `video.id`
+        if let extracted = CmsClient.extractDirectCloudShareFromVideoId(video.id),
+           let providerKey = NetdiskShareResolver.detectDriveKey(for: extracted.url),
+           let provider = NetdiskProvider.fromKey(providerKey)
+        {
+            return provider
+        }
+
+        // 2. Folder bucket ID prefixes like `dir:quark:%E9%9D%92...` or `pan:baidu:...`
+        let trimmedId = video.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let idParts = trimmedId.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: true)
+        if idParts.count >= 2 {
+            for token in idParts.prefix(2) {
+                if let provider = NetdiskProvider.fromKey(String(token)) {
+                    return provider
+                }
+            }
+        }
+        if let directFromId = NetdiskShareResolver.detectDriveKey(for: trimmedId),
+           let provider = NetdiskProvider.fromKey(directFromId)
+        {
+            return provider
+        }
+
+        // 3. Episode URLs or line names
+        for line in video.lines {
+            for ep in line.episodes {
+                if let key = NetdiskShareResolver.detectDriveKey(for: ep.url, lineName: line.name),
+                   let provider = NetdiskProvider.fromKey(key)
+                {
+                    return provider
+                }
+            }
+            if let provider = detectFromText(line.name) {
+                return provider
+            }
+        }
+
+        // 4. Remarks, tag, or title (e.g. `夸克 (300)`, `迅雷 (18)`, `[百度网盘]`)
+        for field in [video.remarks, video.tag, video.title] {
+            if let provider = detectFromText(field) {
+                return provider
+            }
+        }
+        return fallback
+    }
+
+    public static func detectFromText(_ raw: String) -> NetdiskProvider? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+
+        if lower.contains("夸克") || lower.contains("夸父") || lower.contains("quark") {
+            return .quark
+        }
+        if lower.contains("百度") || lower.contains("度盘") || lower.contains("嘟嘟") || lower.contains("baidu") {
+            return .baidu
+        }
+        if lower == "uc"
+            || lower.hasPrefix("uc ")
+            || lower.hasPrefix("uc(")
+            || lower.hasPrefix("uc（")
+            || lower.contains("uc网盘")
+            || lower.contains("uc 网盘")
+            || lower.contains("uc云")
+            || lower.contains("优汐")
+            || lower.contains("[uc]")
+            || lower.contains("【uc】")
+        {
+            return .uc
+        }
+        if lower.contains("阿里") || lower.contains("阿狸") || lower.contains("alipan") || lower.contains("aliyundrive") {
+            return .ali
+        }
+        if lower.contains("迅雷") || lower.contains("xunlei") {
+            return .xunlei
+        }
+        if lower.contains("光鸭") || lower.contains("guangya") {
+            return .guangya
+        }
+        if lower == "115"
+            || lower.hasPrefix("115 ")
+            || lower.hasPrefix("115(")
+            || lower.hasPrefix("115（")
+            || lower.contains("115网盘")
+            || lower.contains("115 网盘")
+            || lower.contains("115云")
+            || lower.contains("[115]")
+            || lower.contains("【115】")
+        {
+            return .drive115
+        }
+        if lower.contains("天翼") || lower.contains("189云") || lower.contains("cloud.189") || lower.contains("tianyi") {
+            return .tianyi
+        }
+        if lower.contains("移动云") || lower.contains("中国移动") || lower.contains("和彩云") || lower.contains("caiyun") || lower == "移动" || lower.hasPrefix("移动 ") || lower.hasPrefix("移动(") || lower.hasPrefix("移动（") {
+            return .yidong
+        }
+        if lower == "123"
+            || lower.hasPrefix("123 ")
+            || lower.hasPrefix("123(")
+            || lower.hasPrefix("123（")
+            || lower.contains("123云")
+            || lower.contains("123 云")
+            || lower.contains("123网盘")
+            || lower.contains("123pan")
+            || lower.contains("pan123")
+        {
+            return .pan123
+        }
+        if lower.contains("pikpak") {
+            return .pikpak
+        }
+        return nil
+    }
+
+    /// Parses bucket counts from folder titles such as `"夸克 (300)"` or `"迅雷（18）"`.
+    public static func estimatedFolderCount(from title: String) -> Int? {
+        let normalized = title
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+        guard let open = normalized.lastIndex(of: "("),
+              let close = normalized.lastIndex(of: ")"),
+              open < close
+        else {
+            return nil
+        }
+        let digits = normalized[normalized.index(after: open)..<close]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let count = Int(digits), count > 0 else { return nil }
+        return count
     }
 }
 
@@ -6111,6 +6505,9 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
     public var serverUrls: String
     public var appId: String
     public var appSecret: String
+    public var danmuApiEnabled: Bool
+    public var danmuApiBaseUrl: String
+    public var danmuApiToken: String
     public var opacity: Double
     public var displayArea: Double
     public var fontSize: Double
@@ -6126,7 +6523,9 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
     public var dismissedAuthOrigins: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, serverUrls, appId, appSecret, opacity, displayArea, fontSize
+        case enabled, serverUrls, appId, appSecret
+        case danmuApiEnabled, danmuApiBaseUrl, danmuApiToken
+        case opacity, displayArea, fontSize
         case speedMultiplier, timeOffsetMs, showScroll, showTop, showBottom, maxRows
         case blockRules, authorizedCredentialOrigins, pendingAuthOrigins, dismissedAuthOrigins
     }
@@ -6136,6 +6535,9 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
         serverUrls: String = "",
         appId: String = "",
         appSecret: String = "",
+        danmuApiEnabled: Bool = true,
+        danmuApiBaseUrl: String = "",
+        danmuApiToken: String = "",
         opacity: Double = 0.85,
         displayArea: Double = 0.50,
         fontSize: Double = 20.0,
@@ -6154,6 +6556,9 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
         self.serverUrls = serverUrls.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appId = appId.trimmingCharacters(in: .whitespacesAndNewlines)
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.danmuApiEnabled = danmuApiEnabled
+        self.danmuApiBaseUrl = danmuApiBaseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.danmuApiToken = danmuApiToken.trimmingCharacters(in: .whitespacesAndNewlines)
         self.opacity = min(max(opacity, 0.20), 1.00)
         self.displayArea = min(max(displayArea, 0.25), 1.00)
         self.fontSize = min(max(fontSize, 14.0), 32.0)
@@ -6176,6 +6581,9 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
             serverUrls: try c.decodeIfPresent(String.self, forKey: .serverUrls) ?? "",
             appId: try c.decodeIfPresent(String.self, forKey: .appId) ?? "",
             appSecret: try c.decodeIfPresent(String.self, forKey: .appSecret) ?? "",
+            danmuApiEnabled: try c.decodeIfPresent(Bool.self, forKey: .danmuApiEnabled) ?? true,
+            danmuApiBaseUrl: try c.decodeIfPresent(String.self, forKey: .danmuApiBaseUrl) ?? "",
+            danmuApiToken: try c.decodeIfPresent(String.self, forKey: .danmuApiToken) ?? "",
             opacity: try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.85,
             displayArea: try c.decodeIfPresent(Double.self, forKey: .displayArea) ?? 0.50,
             fontSize: try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 20.0,
@@ -6365,6 +6773,7 @@ public struct AiProviderInstance: Codable, Hashable, Identifiable, Sendable {
     public var model: String
     public var fastModel: String
     public var accountLabel: String
+    public var isEnabled: Bool
     public var appendV1Suffix: Bool
     public var customUserAgent: String
     public var oauthProviderId: String
@@ -6376,7 +6785,7 @@ public struct AiProviderInstance: Codable, Hashable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, presetId
         case protocolType = "protocol"
-        case authMode, baseUrl, model, fastModel, accountLabel
+        case authMode, baseUrl, model, fastModel, accountLabel, isEnabled
         case appendV1Suffix, customUserAgent, oauthProviderId, oauthClientId, oauthTermsAcceptedAtMs
         case createdAtMs, updatedAtMs
     }
@@ -6391,6 +6800,7 @@ public struct AiProviderInstance: Codable, Hashable, Identifiable, Sendable {
         model: String = "",
         fastModel: String = "",
         accountLabel: String = "",
+        isEnabled: Bool = true,
         appendV1Suffix: Bool = true,
         customUserAgent: String = "",
         oauthProviderId: String = "",
@@ -6408,6 +6818,7 @@ public struct AiProviderInstance: Codable, Hashable, Identifiable, Sendable {
         self.model = model
         self.fastModel = fastModel
         self.accountLabel = accountLabel
+        self.isEnabled = isEnabled
         self.appendV1Suffix = appendV1Suffix
         self.customUserAgent = customUserAgent
         self.oauthProviderId = oauthProviderId
@@ -6430,6 +6841,7 @@ public struct AiProviderInstance: Codable, Hashable, Identifiable, Sendable {
         self.model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         self.fastModel = try c.decodeIfPresent(String.self, forKey: .fastModel) ?? ""
         self.accountLabel = try c.decodeIfPresent(String.self, forKey: .accountLabel) ?? ""
+        self.isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
         self.appendV1Suffix = try c.decodeIfPresent(Bool.self, forKey: .appendV1Suffix) ?? true
         self.customUserAgent = try c.decodeIfPresent(String.self, forKey: .customUserAgent) ?? ""
         self.oauthProviderId = try c.decodeIfPresent(String.self, forKey: .oauthProviderId) ?? ""

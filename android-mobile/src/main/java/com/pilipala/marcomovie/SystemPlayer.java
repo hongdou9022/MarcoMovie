@@ -611,7 +611,12 @@ public final class SystemPlayer extends MoviePlayer {
                     JSONObject info = new JSONObject();
                     try {
                         info.put("engine", "system");
-                        info.put("playing", prepared && !released && nativePlayer != null && nativePlayer.isPlaying());
+                        info.put(
+                                "playing",
+                                prepared
+                                        && !released
+                                        && nativePlayer != null
+                                        && nativePlayer.isPlaying());
                         info.put("playback_speed", speed);
                         info.put("width", width);
                         info.put("height", height);
@@ -700,7 +705,9 @@ public final class SystemPlayer extends MoviePlayer {
                                             info.put(
                                                     "hdr",
                                                     tr == MediaFormat.COLOR_TRANSFER_ST2084
-                                                            || tr == MediaFormat.COLOR_TRANSFER_HLG);
+                                                            || tr
+                                                                    == MediaFormat
+                                                                            .COLOR_TRANSFER_HLG);
                                         }
                                         if (vf.containsKey(MediaFormat.KEY_COLOR_RANGE))
                                             info.put(
@@ -745,13 +752,25 @@ public final class SystemPlayer extends MoviePlayer {
         onMain(
                 () -> {
                     check();
-                    if (value < .25f || value > 3) throw new IllegalArgumentException("不支持的播放速度");
+                    if (Float.isNaN(value)
+                            || Float.isInfinite(value)
+                            || value < .25f
+                            || value > PlayerSpeedSliderMath.MAX_SPEED) {
+                        throw new IllegalArgumentException("不支持的播放速度");
+                    }
+                    float applied = value;
                     if (prepared) {
                         boolean wasPlaying = nativePlayer.isPlaying();
-                        nativePlayer.setPlaybackParams(new PlaybackParams().setSpeed(value));
+                        try {
+                            nativePlayer.setPlaybackParams(new PlaybackParams().setSpeed(applied));
+                        } catch (RuntimeException unsupportedHighRate) {
+                            float fallback = Math.min(applied, 2.0f);
+                            nativePlayer.setPlaybackParams(new PlaybackParams().setSpeed(fallback));
+                            applied = fallback;
+                        }
                         if (!wasPlaying && nativePlayer.isPlaying()) nativePlayer.pause();
                     }
-                    speed = value;
+                    speed = applied;
                     return null;
                 });
     }
@@ -1004,7 +1023,8 @@ public final class SystemPlayer extends MoviePlayer {
                                                 return;
                                             }
                                             try {
-                                                if (replacePriorAiTrack && activeAiTrackIndex >= 0) {
+                                                if (replacePriorAiTrack
+                                                        && activeAiTrackIndex >= 0) {
                                                     replacedExternalTracks.add(activeAiTrackIndex);
                                                     try {
                                                         nativePlayer.deselectTrack(

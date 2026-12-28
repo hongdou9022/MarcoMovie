@@ -172,9 +172,21 @@ LS_APPLICATION_QUERIES_SCHEMES = [
     "u115",
     "thunder",
     "xunlei",
+    "xunleipan",
+    "xlpan",
     "cloud189",
+    "e189",
+    "tycloud",
+    "hecaiyun",
+    "chinamobilecloud",
+    "mcloud",
+    "caiyun",
     "pan123",
+    "123pan",
     "pikpak",
+    "mypikpak",
+    "guangyapan",
+    "guangya",
     "tbopen",
     "taobao",
 ]
@@ -193,8 +205,8 @@ def parse_version_tuple(version_str: str) -> tuple[int, int, int]:
 
 
 def read_ios_edition_version(path: Path = EDITION_VERSIONS_PATH) -> tuple[str, str]:
-    version = "0.8.19"
-    build = "126"
+    version = "0.9.4"
+    build = "132"
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8")).get("ios", {})
         version = str(data.get("versionName") or version)
@@ -1048,13 +1060,47 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
         try { existing = JSON.parse(fs.readFileSync(dstFile, 'utf8')) || {}; } catch (_) {}
       }
       if (!existing.pan || typeof existing.pan !== 'object') existing.pan = {};
-      for (const [k, v] of Object.entries(mergedPan)) {
-        if (v && typeof v === 'object') {
-          existing.pan[k] = { ...(existing.pan[k] || {}), ...v };
+      const mergeNonEmptyBucket = (bucketKey, srcObj) => {
+        if (!srcObj || typeof srcObj !== 'object') return;
+        const prev = (existing.pan[bucketKey] && typeof existing.pan[bucketKey] === 'object')
+          ? { ...existing.pan[bucketKey] }
+          : {};
+        for (const [fk, fv] of Object.entries(srcObj)) {
+          if (typeof fv === 'string') {
+            if (fv.trim() !== '') {
+              prev[fk] = fv;
+            } else if (!(fk in prev)) {
+              prev[fk] = '';
+            }
+          } else if (fv !== undefined && fv !== null) {
+            prev[fk] = fv;
+          }
         }
+        existing.pan[bucketKey] = prev;
+      };
+      for (const [k, v] of Object.entries(mergedPan)) {
+        mergeNonEmptyBucket(k, v);
+      }
+      // Mirror Marco canonical drive keys into wexfnw native pan.* bucket names without wiping in-source sessions.
+      if (mergedPan['115']) {
+        mergeNonEmptyBucket('pan115', { cookie: mergedPan['115'].cookie, token: mergedPan['115'].token });
+      }
+      if (mergedPan.tianyi) {
+        mergeNonEmptyBucket('pan189', { cookie: mergedPan.tianyi.cookie, token: mergedPan.tianyi.token });
+      }
+      if (mergedPan.yidong) {
+        mergeNonEmptyBucket('new139', { cookie: mergedPan.yidong.cookie, token: mergedPan.yidong.token, session: mergedPan.yidong.cookie || mergedPan.yidong.token });
+      }
+      if (mergedPan.xunlei) {
+        mergeNonEmptyBucket('thunder', { cookie: mergedPan.xunlei.cookie, token: mergedPan.xunlei.token, config: mergedPan.xunlei.cookie || mergedPan.xunlei.token });
+      }
+      if (mergedPan.pan123) {
+        mergeNonEmptyBucket('pan123', { auth: mergedPan.pan123.token || mergedPan.pan123.cookie });
       }
       for (const topKey of ['Wex_ucpan_token', 'Wex_ucpan_device_id', 'uc_token', 'uc_cookie']) {
-        if (typeof incoming[topKey] === 'string') {
+        if (typeof incoming[topKey] === 'string' && incoming[topKey].trim() !== '') {
+          existing[topKey] = incoming[topKey];
+        } else if (typeof incoming[topKey] === 'string' && !(topKey in existing)) {
           existing[topKey] = incoming[topKey];
         }
       }
@@ -1097,24 +1143,89 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
     }
   }
 
+  function isPlaceholderCred(val) {
+    if (typeof val !== 'string') return true;
+    const s = val.trim().toLowerCase();
+    return !s || s === 'cookie' || s === 'token' || s === 'refreshtoken' || s === 'refresh_token' || s === 'ut' || s === 'null' || s === 'undefined' || s === 'none';
+  }
+
   async function pushAllPanCredentialsToBackend(backend, pan) {
     if (!backend || !pan || typeof pan !== 'object') return;
+    // Never PUT empty strings or literal template placeholders ('cookie'/'token') over an active in-source /website session.
     for (const p of IOS_ALL_PAN_DRIVES) {
       const entry = pan[p] && typeof pan[p] === 'object' ? pan[p] : {};
       if (p === 'uc') {
-        const ucCk = String(entry.cookie || '');
-        await requestBackend(backend, 'PUT', `/website/api/credential/uc/cookie`, { value: ucCk }).catch(() => {});
-        const ucTk = String(entry.refreshToken || entry.token || '');
+        const rawUcCk = String(entry.cookie || '').trim();
+        const ucCk = isPlaceholderCred(rawUcCk) ? '' : rawUcCk;
+        if (ucCk) {
+          await requestBackend(backend, 'PUT', `/website/api/credential/uc/cookie`, { value: ucCk, cookie: ucCk }).catch(() => {});
+        }
+        const rawUcTk = String(entry.token || entry.refreshToken || '').trim();
+        const ucTk = isPlaceholderCred(rawUcTk) ? '' : rawUcTk;
         if (ucTk) {
-          await requestBackend(backend, 'PUT', `/website/api/credential/uc/token`, { value: ucTk }).catch(() => {});
+          await requestBackend(backend, 'PUT', `/website/api/credential/uc/token`, { value: ucTk, token: ucTk }).catch(() => {});
+        }
+        const rawUcRefresh = String(entry.refreshToken || '').trim();
+        const ucRefresh = isPlaceholderCred(rawUcRefresh) ? '' : rawUcRefresh;
+        if (ucRefresh) {
+          await requestBackend(backend, 'PUT', `/website/api/credential/uc/refreshtoken`, { value: ucRefresh, refreshToken: ucRefresh }).catch(() => {});
         }
         continue;
       }
-      const ck = String(entry.cookie || entry.token || '');
-      await requestBackend(backend, 'PUT', `/website/api/credential/${p}/cookie`, { value: ck }).catch(() => {});
-      if (p === 'ali' || p === 'pikpak') {
-        const tk = String(entry.token || entry.cookie || '');
-        await requestBackend(backend, 'PUT', `/website/api/credential/${p}/token`, { value: tk }).catch(() => {});
+      const rawCk = String(entry.cookie || entry.token || '').trim();
+      const rawTk = String(entry.token || entry.cookie || '').trim();
+      const ck = isPlaceholderCred(rawCk) ? '' : rawCk;
+      const tk = isPlaceholderCred(rawTk) ? '' : rawTk;
+      if (!ck && !tk) continue;
+      if (p === '115') {
+        const v115 = ck || tk;
+        await requestBackend(backend, 'PUT', `/website/api/pan115/cookie`, { value: v115, cookie: v115 }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/pan115/0/cookie`, { value: v115, cookie: v115 }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/115/cookie`, { value: v115 }).catch(() => {});
+        continue;
+      }
+      if (p === 'tianyi') {
+        const v189 = ck || tk;
+        await requestBackend(backend, 'PUT', `/website/api/pan189/cookie`, { value: v189, cookie: v189 }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/tyi/cookie`, { value: v189, cookie: v189 }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/tyi/0/cookie`, { value: v189, cookie: v189 }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/tianyi/cookie`, { value: v189 }).catch(() => {});
+        continue;
+      }
+      if (p === 'yidong') {
+        const v139 = ck || tk;
+        await requestBackend(backend, 'PUT', `/website/api/new139/session`, { value: v139, session: v139, cookie: v139 }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/new139/0/session`, { value: v139, session: v139, cookie: v139 }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/yidong/cookie`, { value: v139 }).catch(() => {});
+        continue;
+      }
+      if (p === 'guangya') {
+        const gyVal = tk || ck;
+        const gyWrapped = gyVal.startsWith('{') ? gyVal : JSON.stringify({ token: gyVal });
+        await requestBackend(backend, 'PUT', `/website/api/guangya/token`, { value: gyWrapped, token: gyVal }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/guangya/0/token`, { value: gyWrapped, token: gyVal }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/guangya/cookie`, { value: gyVal }).catch(() => {});
+        continue;
+      }
+      if (p === 'xunlei') {
+        const xlVal = tk || ck;
+        await requestBackend(backend, 'PUT', `/website/api/thunder/config`, { value: xlVal, cookie: ck || xlVal, token: tk || xlVal, config: xlVal }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/thunder/0/config`, { value: xlVal, cookie: ck || xlVal, token: tk || xlVal, config: xlVal }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/xunlei/cookie`, { value: xlVal }).catch(() => {});
+        continue;
+      }
+      if (p === 'pan123') {
+        const p123Val = tk || ck;
+        await requestBackend(backend, 'PUT', `/website/api/pan123/auth`, { value: p123Val, auth: p123Val, token: p123Val }).catch(() => {});
+        await requestBackend(backend, 'POST', `/spider/pan123/0/auth`, { value: p123Val, auth: p123Val, token: p123Val }).catch(() => {});
+        await requestBackend(backend, 'PUT', `/website/api/credential/pan123/cookie`, { value: p123Val }).catch(() => {});
+        continue;
+      }
+      if (ck) {
+        await requestBackend(backend, 'PUT', `/website/api/credential/${p}/cookie`, { value: ck, cookie: ck }).catch(() => {});
+      }
+      if ((p === 'ali' || p === 'pikpak') && tk) {
+        await requestBackend(backend, 'PUT', `/website/api/credential/${p}/token`, { value: tk, token: tk }).catch(() => {});
       }
     }
   }
@@ -1208,20 +1319,28 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
   }"""
     text = _patch_replace_once(text, sync_pan_anchor, sync_pan_replacement, "host.cjs syncPanConfigToState 11-drive")
 
-    # 4b. Main thread: extend standard media proxy route whitelist for /imageProxy and /lrcproxy
+    # 4b. Main thread: extend spider & standard media proxy route whitelists (including UTF-8 spider names, /imageProxy, /lrcproxy)
+    spider_proxy_anchor = r"""  function isSpiderProxyPath(pathname) {
+    const m = /^\/spider\/([^/]+)\/([^/]+)\/proxy(?:\/(.*))?$/.exec(pathname);
+    if (!m || !isSafeSpiderSegment(m[1]) || !isSafeSpiderSegment(m[2])) return false;
+    return m[3] === undefined || isSafeProxyTail(m[3]);
+  }"""
+    if spider_proxy_anchor not in text:
+        raise RuntimeError("iOS CatPaw patch anchor 'host.cjs isSpiderProxyPath utf8 spider names' missing")
+
     std_proxy_anchor = r"""  function isStandardProxyPath(pathname) {
     const m = /^\/(?:api\/)?proxy(?:\/(.*))?$/.exec(pathname);
     if (m) return m[1] === undefined || isSafeProxyTail(m[1]);
-    const apiSpider = /^\/api\/spider\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/proxy(?:\/(.*))?$/.exec(pathname);
-    if (!apiSpider || apiSpider[1] === '.' || apiSpider[1] === '..' || apiSpider[2] === '.' || apiSpider[2] === '..') return false;
+    const apiSpider = /^\/api\/spider\/([^/]+)\/([^/]+)\/proxy(?:\/(.*))?$/.exec(pathname);
+    if (!apiSpider || !isSafeSpiderSegment(apiSpider[1]) || !isSafeSpiderSegment(apiSpider[2])) return false;
     return apiSpider[3] === undefined || isSafeProxyTail(apiSpider[3]);
   }"""
     std_proxy_replacement = r"""  function isStandardProxyPath(pathname) {
     if (isAdminOrInternalPath(pathname)) return false;
     const m = /^\/(?:api\/)?(?:proxy|imageProxy|lrcproxy)(?:\/(.*))?$/.exec(pathname);
     if (m) return m[1] === undefined || isSafeProxyTail(m[1]);
-    const apiSpider = /^\/api\/spider\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/proxy(?:\/(.*))?$/.exec(pathname);
-    if (!apiSpider || apiSpider[1] === '.' || apiSpider[1] === '..' || apiSpider[2] === '.' || apiSpider[2] === '..') return false;
+    const apiSpider = /^\/api\/spider\/([^/]+)\/([^/]+)\/proxy(?:\/(.*))?$/.exec(pathname);
+    if (!apiSpider || !isSafeSpiderSegment(apiSpider[1]) || !isSafeSpiderSegment(apiSpider[2])) return false;
     return apiSpider[3] === undefined || isSafeProxyTail(apiSpider[3]);
   }"""
     text = _patch_replace_once(
@@ -1289,72 +1408,109 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
     )
     text = _patch_replace_once(text, whitelist_anchor, whitelist_replacement, "host.cjs direct endpoint whitelist")
 
-    # 6b. Main thread: enhance GET /t4 fallback (/config & /full-config) to aggregate video/pan/music/sites
-    t4_fallback_anchor = r"""          if (t4Resp.status === 404) {
-            let cfgResp = await requestBackend(backend, 'GET', '/config');
-            if (cfgResp.status !== 200) cfgResp = await requestBackend(backend, 'GET', '/full-config');
-            if (cfgResp.status === 200) {
-              const cfg = JSON.parse(cfgResp.text);
+    # 6b. Main thread: enhance GET /t4 fallback (/config & /full-config) with multi-category collectConfigSites + deduplication + extra config fields
+    t4_fallback_anchor = r"""          let hasT4Sites = false;
+          if (t4Resp.status === 200) {
+            try {
+              const parsedT4 = JSON.parse(t4Resp.text);
+              const t4Sites = Array.isArray(parsedT4?.sites)
+                ? parsedT4.sites
+                : (Array.isArray(parsedT4?.video?.sites) ? parsedT4.video.sites : null);
+              hasT4Sites = Array.isArray(t4Sites) && t4Sites.length > 0;
+            } catch (_) {}
+          }
+          if (!hasT4Sites) {
+            for (const cfgPath of ['/config', '/full-config']) {
+              const cfgResp = await requestBackend(backend, 'GET', cfgPath);
+              if (cfgResp.status !== 200) continue;
+              let cfg;
+              try { cfg = JSON.parse(cfgResp.text); } catch (_) { continue; }
               const rawSites = Array.isArray(cfg?.video?.sites)
                 ? cfg.video.sites
                 : (Array.isArray(cfg?.sites) ? cfg.sites : null);
-              if (rawSites) {
-                const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
-                const sites = rawSites
-                  .filter(s => s && typeof s === 'object' && typeof s.api === 'string' && s.api.startsWith('/spider/') && !skipKeys.has(s.key))
-                  .map(s => {
-                    const isDouban = s.key === 'nodejs_douban' || /\/douban\//i.test(s.api);
-                    return {
-                      ...s,
-                      type: 4,
-                      searchable: isDouban ? 0 : (s.searchable ?? 1),
-                      quickSearch: isDouban ? 0 : (s.quickSearch ?? 1),
-                      api: `${publicBase}/api${s.api}`,
-                    };
-                  });
-                if (sites.length > 0 && !res.destroyed) {
-                  return respond(res, 200, { sites });
-                }
-              }
-            }
-          }"""
-    t4_fallback_replacement = r"""          if (t4Resp.status === 404) {
-            const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
-            const extractT4Sites = (cfgText) => {
-              const cfg = JSON.parse(cfgText);
-              const rawSites = collectConfigSites(cfg);
-              const seen = new Set();
-              const out = [];
+              if (!rawSites) continue;
+              const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
+              const sites = [];
               for (const s of rawSites) {
-                if (!s || typeof s !== 'object' || typeof s.api !== 'string' || !s.api.startsWith('/spider/') || skipKeys.has(s.key)) {
-                  continue;
-                }
-                const dedupId = (typeof s.key === 'string' && s.key.trim()) ? s.key.trim() : s.api.trim();
-                if (seen.has(dedupId)) continue;
-                seen.add(dedupId);
+                if (!s || typeof s !== 'object' || typeof s.api !== 'string' || skipKeys.has(s.key)) continue;
+                const encodedApi = encodeSpiderApi(s.api);
+                if (!encodedApi) continue;
                 const isDouban = s.key === 'nodejs_douban' || /\/douban\//i.test(s.api);
-                out.push({
+                sites.push({
                   ...s,
                   type: 4,
                   searchable: isDouban ? 0 : (s.searchable ?? 1),
                   quickSearch: isDouban ? 0 : (s.quickSearch ?? 1),
-                  api: `${publicBase}/api${s.api}`,
+                  api: `${publicBase}/api${encodedApi}`,
                 });
               }
-              return out;
-            };
-            let sites = [];
-            for (const cfgPath of ['/config', '/full-config']) {
-              const cfgResp = await requestBackend(backend, 'GET', cfgPath);
-              if (cfgResp.status === 200) {
-                try {
-                  sites = extractT4Sites(cfgResp.text);
-                } catch (_) {}
-                if (sites.length > 0) break;
+              if (sites.length > 0 && !res.destroyed) {
+                const payload = { sites };
+                const videoCfg = cfg?.video && typeof cfg.video === 'object' ? cfg.video : null;
+                for (const extraKey of ['lives', 'parses', 'danmaku', 'danmu', 'danmakuApi', 'danmuApi', 'rules', 'wallpaper']) {
+                  const val = cfg?.[extraKey] !== undefined ? cfg[extraKey] : videoCfg?.[extraKey];
+                  if (val !== undefined && val !== null) payload[extraKey] = val;
+                }
+                res.writeHead(200, {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                });
+                res.end(rewrite(JSON.stringify(payload)));
+                return;
               }
             }
-            if (sites.length > 0 && !res.destroyed) {
-              return respond(res, 200, { sites });
+          }"""
+    t4_fallback_replacement = r"""          const t4NeedsFallback = (() => {
+            if (t4Resp.status !== 200) return true;
+            try {
+              const parsedT4 = JSON.parse(t4Resp.text);
+              if (!parsedT4 || typeof parsedT4 !== 'object') return true;
+              return collectConfigSites(parsedT4).length === 0;
+            } catch (_) {
+              return true;
+            }
+          })();
+          if (t4NeedsFallback) {
+            const skipKeys = new Set(['nodejs_baseset', 'nodejs_gengxin', 'nodejs_mypan']);
+            for (const cfgPath of ['/config', '/full-config']) {
+              const cfgResp = await requestBackend(backend, 'GET', cfgPath);
+              if (cfgResp.status !== 200) continue;
+              let cfg;
+              try { cfg = JSON.parse(cfgResp.text); } catch (_) { continue; }
+              const rawSites = collectConfigSites(cfg);
+              if (rawSites.length === 0) continue;
+              const seen = new Set();
+              const sites = [];
+              for (const s of rawSites) {
+                if (!s || typeof s !== 'object' || typeof s.api !== 'string' || skipKeys.has(s.key)) continue;
+                const encodedApi = encodeSpiderApi(s.api);
+                if (!encodedApi) continue;
+                const dedupId = (typeof s.key === 'string' && s.key.trim()) ? s.key.trim() : encodedApi;
+                if (seen.has(dedupId)) continue;
+                seen.add(dedupId);
+                const isDouban = s.key === 'nodejs_douban' || /\/douban\//i.test(s.api);
+                sites.push({
+                  ...s,
+                  type: 4,
+                  searchable: isDouban ? 0 : (s.searchable ?? 1),
+                  quickSearch: isDouban ? 0 : (s.quickSearch ?? 1),
+                  api: `${publicBase}/api${encodedApi}`,
+                });
+              }
+              if (sites.length > 0 && !res.destroyed) {
+                const payload = { sites };
+                const videoCfg = cfg?.video && typeof cfg.video === 'object' ? cfg.video : null;
+                for (const extraKey of ['lives', 'parses', 'danmaku', 'danmu', 'danmakuApi', 'danmuApi', 'rules', 'wallpaper']) {
+                  const val = cfg?.[extraKey] !== undefined ? cfg[extraKey] : videoCfg?.[extraKey];
+                  if (val !== undefined && val !== null) payload[extraKey] = val;
+                }
+                res.writeHead(200, {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                });
+                res.end(rewrite(JSON.stringify(payload)));
+                return;
+              }
             }
           }"""
     text = _patch_replace_once(
@@ -1362,6 +1518,26 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
         t4_fallback_anchor,
         t4_fallback_replacement,
         "host.cjs /t4 multi-category config aggregation",
+    )
+
+    # 6c. Main thread: allow safe alphanumeric/dot/dash spider version tokens alongside UTF-8 spider keys in matchSpiderApiRoute
+    api_spider_get_anchor = r"""  function matchSpiderApiRoute(rawPath) {
+    if (typeof rawPath !== 'string') return null;
+    const m = /^\/api\/spider\/([^/?#]+)\/([0-9]+)$/.exec(rawPath);
+    if (!m || !isSafeSpiderSegment(m[1])) return null;
+    return `/spider/${encodeURIComponent(decodeURIComponent(m[1]))}/${m[2]}`;
+  }"""
+    api_spider_get_replacement = r"""  function matchSpiderApiRoute(rawPath) {
+    if (typeof rawPath !== 'string') return null;
+    const m = /^\/api\/spider\/([^/?#]+)\/([A-Za-z0-9._-]+)$/.exec(rawPath);
+    if (!m || !isSafeSpiderSegment(m[1]) || !isSafeSpiderSegment(m[2])) return null;
+    return `/spider/${encodeURIComponent(decodeURIComponent(m[1]))}/${m[2]}`;
+  }"""
+    text = _patch_replace_once(
+        text,
+        api_spider_get_anchor,
+        api_spider_get_replacement,
+        "host.cjs GET /api/spider utf8 key support",
     )
 
     # 7. Main thread: replace 3-drive loop in GET /api/spider/... with 11-drive syncInstancePanIfNeeded
@@ -1442,8 +1618,9 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
               try { p = new URL(p).pathname; } catch (_) { p = ''; }
             }
             if (p.startsWith('/api/spider/')) p = p.slice(4);
-            if (/^\\/spider\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/.test(p)) {
-              spiderPath = p;
+            const encodedCandidate = encodeSpiderApi(p);
+            if (encodedCandidate) {
+              spiderPath = encodedCandidate;
             }
           }
           if (!spiderPath) {
@@ -1456,13 +1633,13 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
               try {
                 const cfg = JSON.parse(cfgResp.text);
                 const rawSites = collectConfigSites(cfg).filter(s =>
-                  s && typeof s.api === 'string' && /^\\/spider\\/[A-Za-z0-9._-]+\\/[A-Za-z0-9._-]+$/.test(s.api) && !skipKeys.has(s.key)
+                  s && typeof s.api === 'string' && Boolean(encodeSpiderApi(s.api)) && !skipKeys.has(s.key)
                 );
                 const matched = (wantedKey
                   ? rawSites.find(s => s.key === wantedKey || s.key === strippedKey)
                   : null) || rawSites[0];
                 if (matched) {
-                  spiderPath = matched.api;
+                  spiderPath = encodeSpiderApi(matched.api) || '';
                   break;
                 }
               } catch (_) {}
@@ -1550,6 +1727,158 @@ def _patch_ios_catpaw_host(host_path: Path) -> None:
       }
       const headers = { ...req.headers, host: `127.0.0.1:${instance.port}` };"""
     text = _patch_replace_once(text, direct_dispatch_anchor, direct_dispatch_replacement, "host.cjs direct endpoint dispatch")
+
+    # 8. Worker thread ES2023/Node 20+ polyfills for iOS NodeMobile v18.20.4
+    #    Modern CatPaw bundles (e.g. 9280 bootstrap real bundles) invoke Array.prototype.toSorted/toReversed
+    #    and other ES2023/Node 20 helpers that throw TypeError on V8 10.2 (Node 18.20.4) -> 503 bundle_start_failed.
+    es2023_anchor = "  if (workerData && workerData.root) {"
+    es2023_polyfill = (
+        "  // ES2023 / Node 20+ compatibility shims for iOS NodeMobile v18.20.4\n"
+        "  if (typeof Array.prototype.toSorted !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'toSorted', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (compareFn) { return Array.prototype.slice.call(this).sort(compareFn); }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Array.prototype.toReversed !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'toReversed', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function () { return Array.prototype.slice.call(this).reverse(); }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Array.prototype.toSpliced !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'toSpliced', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (start, deleteCount) {\n"
+        "        const copy = Array.prototype.slice.call(this);\n"
+        "        const args = Array.prototype.slice.call(arguments, 2);\n"
+        "        if (arguments.length === 0) return copy;\n"
+        "        if (arguments.length === 1) { copy.splice(start); return copy; }\n"
+        "        copy.splice.apply(copy, [start, deleteCount].concat(args));\n"
+        "        return copy;\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Array.prototype.with !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'with', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (index, value) {\n"
+        "        const copy = Array.prototype.slice.call(this);\n"
+        "        const idx = Number(index) < 0 ? copy.length + Number(index) : Number(index);\n"
+        "        if (!Number.isInteger(idx) || idx < 0 || idx >= copy.length) throw new RangeError('Invalid index');\n"
+        "        copy[idx] = value;\n"
+        "        return copy;\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Array.prototype.findLast !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'findLast', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (predicate, thisArg) {\n"
+        "        for (let i = this.length - 1; i >= 0; i--) {\n"
+        "          if (predicate.call(thisArg, this[i], i, this)) return this[i];\n"
+        "        }\n"
+        "        return undefined;\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Array.prototype.findLastIndex !== 'function') {\n"
+        "    Object.defineProperty(Array.prototype, 'findLastIndex', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (predicate, thisArg) {\n"
+        "        for (let i = this.length - 1; i >= 0; i--) {\n"
+        "          if (predicate.call(thisArg, this[i], i, this)) return i;\n"
+        "        }\n"
+        "        return -1;\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Object.groupBy !== 'function') {\n"
+        "    Object.defineProperty(Object, 'groupBy', {\n"
+        "      configurable: true, writable: true,\n"
+        "      value: function (items, callbackFn) {\n"
+        "        const out = Object.create(null);\n"
+        "        let idx = 0;\n"
+        "        for (const item of items) {\n"
+        "          const k = callbackFn(item, idx++);\n"
+        "          if (!out[k]) out[k] = [];\n"
+        "          out[k].push(item);\n"
+        "        }\n"
+        "        return out;\n"
+        "      }\n"
+        "    });\n"
+        "  }\n"
+        "  if (typeof Promise.withResolvers !== 'function') {\n"
+        "    Promise.withResolvers = function () {\n"
+        "      let resolve, reject;\n"
+        "      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });\n"
+        "      return { promise, resolve, reject };\n"
+        "    };\n"
+        "  }\n"
+        "  if (typeof URL.canParse !== 'function') {\n"
+        "    URL.canParse = function (input, base) {\n"
+        "      try { new URL(input, base); return true; } catch (_) { return false; }\n"
+        "    };\n"
+        "  }\n"
+        "  if (typeof AbortSignal === 'function' && typeof AbortSignal.any !== 'function') {\n"
+        "    AbortSignal.any = function (signals) {\n"
+        "      const ctrl = new AbortController();\n"
+        "      const list = Array.from(signals || []);\n"
+        "      for (const s of list) {\n"
+        "        if (!s) continue;\n"
+        "        if (s.aborted) { ctrl.abort(s.reason); return ctrl.signal; }\n"
+        "        s.addEventListener('abort', () => ctrl.abort(s.reason), { once: true });\n"
+        "      }\n"
+        "      return ctrl.signal;\n"
+        "    };\n"
+        "  }\n"
+        "  if (workerData && workerData.root) {"
+    )
+    text = _patch_replace_once(text, es2023_anchor, es2023_polyfill, "host.cjs worker ES2023/Node20 polyfills")
+
+    # 9. Extend CatPaw cold-start worker timeout from 25s -> 60s so remote-bootstrapping shells
+    #    (downloading 6-10MB real bundles + --jitless require + RemoteWexConfig) never prematurely
+    #    terminate with bundle_timeout -> HTTP 503 source_runtime_unavailable.
+    timeout_anchor = "const timer = setTimeout(() => { stop(instance); reject(Error('bundle_timeout')); }, 25000);"
+    timeout_replacement = "const timer = setTimeout(() => { stop(instance); reject(Error('bundle_timeout')); }, kind === 'catpaw' ? 60000 : 25000);"
+    text = _patch_replace_once(text, timeout_anchor, timeout_replacement, "host.cjs catpaw cold-start timeout 60s")
+
+    # 10. Expose safe allowlisted reason code on HTTP 503 source_runtime_unavailable so Swift can
+    #     perform a targeted single retry on bundle_timeout and display clear diagnostics without leaking paths.
+    err503_anchor = "      catch (_) { return respond(res, 503, { error: 'source_runtime_unavailable' }); }"
+    err503_replacement = (
+        "      catch (err) {\n"
+        "        const allowedReasons = new Set(['bundle_timeout', 'bundle_start_failed', 'bundle_exited', 'runtime_limit', 'runtime_queue_timeout', 'runtime_reset', 'bundle_released', 'bundle_size', 'bundle_changed', 'drpy_source_busy']);\n"
+        "        const rawReason = typeof err?.message === 'string' ? err.message : '';\n"
+        "        const reason = allowedReasons.has(rawReason) ? rawReason : 'unknown';\n"
+        "        return respond(res, 503, { error: 'source_runtime_unavailable', reason });\n"
+        "      }"
+    )
+    text = _patch_replace_once(text, err503_anchor, err503_replacement, "host.cjs 503 allowlisted reason")
+
+    # 11. Stop recordPlayedUrls URL token scan cleanly before XML CDATA terminator `]]>` so MPEG-DASH
+    #     `<BaseURL><![CDATA[http://127.0.0.1:.../proxy/seg/...]]></BaseURL>` grants the exact segment path.
+    cdata_anchor = "if (ch === '\"' || ch === \"'\" || ch === '\\\\' || ch === '\\r' || ch === '\\n' || ch === ' ' || ch === '\\t' || ch === '<' || ch === '>') break;"
+    cdata_replacement = (
+        "if (ch === '\"' || ch === \"'\" || ch === '\\\\' || ch === '\\r' || ch === '\\n' || ch === ' ' || ch === '\\t' || ch === '<' || ch === '>' || "
+        "(ch === ']' && normalizedText[end + 1] === ']' && normalizedText[end + 2] === '>')) break;"
+    )
+    text = _patch_replace_once(text, cdata_anchor, cdata_replacement, "host.cjs recordPlayedUrls XML CDATA boundary")
+
+    # 12. Transform and allowlist `application/dash+xml` (<MPD>) manifests proxied from spiders
+    #     (e.g. Bilibili / education spiders emitting internal loopback `/proxy/seg/...` `<BaseURL>` entries).
+    dash_transform_anchor = "const transformed = /json|mpegurl/i.test(type) || (/text\\//i.test(type) && !isPartial);"
+    dash_transform_replacement = "const transformed = /json|mpegurl|dash\\+xml/i.test(type) || (/text\\//i.test(type) && !isPartial);"
+    text = _patch_replace_once(text, dash_transform_anchor, dash_transform_replacement, "host.cjs dash+xml transform")
+
+    dash_record_anchor = "              if (mediaProxy) recordPlayedUrls(instance, body, publicBase);\n            }"
+    dash_record_replacement = (
+        "              if (mediaProxy) recordPlayedUrls(instance, body, publicBase);\n"
+        "            } else if (/dash\\+xml/i.test(type) && mediaProxy) {\n"
+        "              recordPlayedUrls(instance, body, publicBase);\n"
+        "            }"
+    )
+    text = _patch_replace_once(text, dash_record_anchor, dash_record_replacement, "host.cjs dash+xml recordPlayedUrls")
 
     host_path.write_text(_IOS_CATPAW_PATCH_MARKER + "\n" + text, encoding="utf-8")
 
@@ -6957,26 +7286,38 @@ def generate_xcodeproj(
         },
     )
 
-    app_extra_ldflags = ["$(inherited)", "-lc++", "-lz", "-lbz2", "-liconv"]
+    app_extra_ldflags = [
+        "$(inherited)",
+        "-lc++",
+        "-lz",
+        "-lbz2",
+        "-liconv",
+        "-framework",
+        "AVFoundation",
+        "-framework",
+        "AVKit",
+        "-framework",
+        "CoreMedia",
+        "-framework",
+        "CoreVideo",
+        "-framework",
+        "CoreText",
+        "-framework",
+        "VideoToolbox",
+        "-framework",
+        "Accelerate",
+    ]
     if "MARCO_HAS_MPV" in enabled_macros:
         app_extra_ldflags.extend(
             [
                 "-weak_framework",
                 "OpenGLES",
                 "-framework",
-                "CoreVideo",
-                "-framework",
                 "Metal",
                 "-framework",
                 "QuartzCore",
                 "-framework",
                 "AudioToolbox",
-                "-framework",
-                "VideoToolbox",
-                "-framework",
-                "AVFoundation",
-                "-framework",
-                "CoreMedia",
             ]
         )
 
@@ -7357,6 +7698,11 @@ def main(argv: list[str] | None = None) -> None:
             + ", ".join(result["embedded_frameworks"])
         )
         return
+
+    if args.light_simulator and os.environ.get("GITHUB_ACTIONS") == "true":
+        # Report Swift compiler and XCTest failures on the check itself, including
+        # when the verbose build log exceeds GitHub's display limit.
+        print(f"::add-matcher::{Path(__file__).resolve().with_name('swift-diagnostics.json')}")
 
     summary = prepare_all(
         min_ios=args.min_ios,

@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 
 /// A wrapper for horizontal scrollable widgets on desktop platforms.
 ///
@@ -20,12 +21,20 @@ class DesktopHorizontalScroller extends StatefulWidget {
   final bool showArrows;
   final double? arrowStep;
 
+  /// When `true` (default), plain vertical mouse wheel scrolls are mapped to
+  /// horizontal movement while room remains. Set to `false` on stacked home
+  /// shelves so normal vertical scrolling of the page is never trapped (users
+  /// can still scroll horizontally via Shift+wheel, trackpad swipe, mouse drag,
+  /// or hover chevron buttons).
+  final bool mapVerticalWheel;
+
   const DesktopHorizontalScroller({
     super.key,
     this.controller,
     required this.child,
     this.showArrows = true,
     this.arrowStep,
+    this.mapVerticalWheel = true,
   });
 
   @override
@@ -106,6 +115,10 @@ class _DesktopHorizontalScrollerState extends State<DesktopHorizontalScroller> {
     if (event is PointerScrollEvent &&
         event.scrollDelta.dx.abs() < 0.001 &&
         event.scrollDelta.dy != 0) {
+      if (!widget.mapVerticalWheel &&
+          !HardwareKeyboard.instance.isShiftPressed) {
+        return;
+      }
       if (!_effectiveController.hasClients) return;
       final pos = _effectiveController.position;
       final dy = event.scrollDelta.dy;
@@ -145,32 +158,35 @@ class _DesktopHorizontalScrollerState extends State<DesktopHorizontalScroller> {
   }
 
   Widget _buildArrow({required bool isLeft}) {
-    return GestureDetector(
-      key: isLeft
-          ? const ValueKey('desktop_scroll_left_arrow')
-          : const ValueKey('desktop_scroll_right_arrow'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _scrollByStep(isLeft: isLeft),
-      child: Container(
-        width: 26,
-        height: 26,
-        decoration: BoxDecoration(
-          color: const Color(0xB31C1C1E),
-          shape: BoxShape.circle,
-          border: Border.all(color: const Color(0x33FFFFFF), width: 0.5),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x33000000),
-              blurRadius: 4,
-              offset: Offset(0, 1),
-            ),
-          ],
-        ),
-        alignment: Alignment.center,
-        child: Icon(
-          isLeft ? CupertinoIcons.chevron_left : CupertinoIcons.chevron_right,
-          size: 14,
-          color: const Color(0xE6FFFFFF),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        key: isLeft
+            ? const ValueKey('desktop_scroll_left_arrow')
+            : const ValueKey('desktop_scroll_right_arrow'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _scrollByStep(isLeft: isLeft),
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: const Color(0xB31C1C1E),
+            shape: BoxShape.circle,
+            border: Border.all(color: const Color(0x33FFFFFF), width: 0.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 4,
+                offset: Offset(0, 1),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            isLeft ? CupertinoIcons.chevron_left : CupertinoIcons.chevron_right,
+            size: 14,
+            color: const Color(0xE6FFFFFF),
+          ),
         ),
       ),
     );

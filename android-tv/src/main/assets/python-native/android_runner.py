@@ -823,11 +823,56 @@ _SHIMS_READY = False
 _SHIM_LOCK = threading.Lock()
 
 
+def _refresh_ext_packages():
+    """Sync user-installed pure-Python wheels under files/modules_v1/py-ext-packages/* into sys.path."""
+    try:
+        runner_dir = os.path.dirname(os.path.abspath(__file__))
+        py_root = os.path.dirname(runner_dir)
+        files_root = os.path.dirname(py_root)
+        ext_root = os.path.join(files_root, "modules_v1", "py-ext-packages")
+        changed = False
+        removed_prefixes = []
+        prefix = ext_root + os.sep
+        for existing in list(sys.path):
+            if isinstance(existing, str) and existing.startswith(prefix) and not os.path.isdir(existing):
+                try:
+                    sys.path.remove(existing)
+                    removed_prefixes.append(existing + os.sep)
+                    changed = True
+                except ValueError:
+                    pass
+        if removed_prefixes:
+            for mod_name, mod_obj in list(sys.modules.items()):
+                if mod_obj is None:
+                    continue
+                mod_file = getattr(mod_obj, "__file__", None)
+                mod_paths = getattr(mod_obj, "__path__", None)
+                stale = False
+                if isinstance(mod_file, str) and any(mod_file.startswith(p) for p in removed_prefixes):
+                    stale = True
+                elif mod_paths:
+                    for mp in list(mod_paths):
+                        if isinstance(mp, str) and any(mp.startswith(p) for p in removed_prefixes):
+                            stale = True
+                            break
+                if stale:
+                    sys.modules.pop(mod_name, None)
+        if os.path.isdir(ext_root):
+            for entry in sorted(os.listdir(ext_root)):
+                pkg_dir = os.path.join(ext_root, entry)
+                if os.path.isdir(pkg_dir) and pkg_dir not in sys.path:
+                    sys.path.append(pkg_dir)
+                    changed = True
+        if changed:
+            importlib.invalidate_caches()
+    except Exception:
+        pass
+
+
 def _ensure_shims():
     global _SHIMS_READY
-    if _SHIMS_READY:
-        return
     with _SHIM_LOCK:
+        _refresh_ext_packages()
         if _SHIMS_READY:
             return
         _install_crypto_shim()

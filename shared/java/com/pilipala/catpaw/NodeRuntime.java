@@ -193,8 +193,7 @@ public final class NodeRuntime {
                 writeSentinel(file, disabled);
             } catch (Throwable ignored) {
             }
-            throw new RuntimeUnavailableException(
-                    "检测到本机 CatPaw Node 组件上次启动异常，已自动回退到原生插件引擎");
+            throw new RuntimeUnavailableException("检测到本机 CatPaw Node 组件上次启动异常，已自动回退到原生插件引擎");
         }
         try {
             org.json.JSONObject starting = new org.json.JSONObject();

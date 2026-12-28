@@ -169,6 +169,117 @@ public final class TvPublicLogoGalleryChecks {
         expect(null, s.lookup(ZH, false));
         if (s.requests.size() != before + 1)
             throw new AssertionError("Cross-host redirect followed");
+
+        // TMDB 2026 HTML: BCP-47 data-language="zh-CN" on <li data-image-kind="title_logo">,
+        // dark-UI light-ink preference (.checkerboard_dark), and TV Season-2+ parent fallback.
+        Site tmdb2026 = new Site();
+        String darkInkCard =
+                "<li class='card compact ok' data-image-kind='title_logo'"
+                        + " data-image-url='"
+                        + CDN
+                        + "original/dark_ink.png' data-image-width='1317' data-image-height='525'"
+                        + " data-language='zh-CN'><div class='image_content checkerboard false'>"
+                        + "<a class='image' href='"
+                        + CDN
+                        + "original/dark_ink.png'><img alt='大王别慌张'></a></div></li>";
+        String lightInkCard =
+                "<li class='card compact ok' data-image-kind='title_logo'"
+                        + " data-image-url='"
+                        + CDN
+                        + "original/light_ink.png' data-image-width='1317' data-image-height='525'"
+                        + " data-language='zh-CN'><div class='image_content checkerboard"
+                        + " checkerboard_dark false'><a class='image' href='"
+                        + CDN
+                        + "original/light_ink.png'><img alt='大王别慌张'></a></div></li>";
+        tmdb2026.hits = film("tv", 247291, "大王别慌张", "The Great Nobody", "2024");
+        tmdb2026.chinese = gallery(darkInkCard + lightInkCard);
+        expect(
+                CDN + "w500/light_ink.png",
+                TvPublicLogoGallery.find("大王别慌张2", "2026", true, tmdb2026.client));
+        expect(
+                CDN + "w500/light_ink.png",
+                TvPublicLogoGallery.find("大王别慌张 第二季", "2026", true, tmdb2026.client));
+        // Future reboot or unrelated old show must NEVER match Season 2 parent fallback.
+        tmdb2026.hits = film("tv", 247292, "大王别慌张", "The Great Nobody", "2027");
+        expect("", TvPublicLogoGallery.find("大王别慌张2", "2026", true, tmdb2026.client));
+        tmdb2026.hits = film("tv", 247293, "大王别慌张", "The Great Nobody", "2005");
+        expect("", TvPublicLogoGallery.find("大王别慌张2", "2026", true, tmdb2026.client));
+        // Movie sequels must NOT steal Part 1's ClearLogo, and franchise titles must NOT match
+        // specific installments.
+        tmdb2026.hits = film("movie", 301, "流浪地球", "The Wandering Earth", "2019");
+        expect("", TvPublicLogoGallery.find("流浪地球2", "2023", false, tmdb2026.client));
+        tmdb2026.hits = film("movie", 302, "哈利波特与魔法石", "Harry Potter 1", "2001");
+        expect("", TvPublicLogoGallery.find("哈利波特", "2001", false, tmdb2026.client));
+
+        // TMDB 2026 search card DOM (<div data-object-id=...>) & collectGalleryLogos zh-CN rank
+        tmdb2026.hits =
+                "<div class='comp:media-card tight' data-object-id='65d9b00b'>"
+                        + "<a data-media-type='tv' href='/tv/247291?language=zh-CN'><h2><span>大王别慌张</span></h2></a>"
+                        + "<span class='release_date'>2024 年 02 月 24 日</span>"
+                        + "<p>熊猫小仙玲玲的爆笑故事。</p></div>";
+        List<TvPublicLogoGallery.WebSearchHit> searchHits =
+                TvPublicLogoGallery.searchPublicWorks("大王别慌张", tmdb2026.client);
+        if (searchHits.isEmpty() || !"247291".equals(searchHits.get(0).tmdbId))
+            throw new AssertionError("TMDB 2026 data-object-id search card not parsed");
+        List<TvPublicLogoGallery.LogoChoice> choices =
+                TvPublicLogoGallery.listLogoCandidatesById("tv", "247291", tmdb2026.client);
+        if (choices.size() < 2
+                || !"zh".equals(choices.get(0).language)
+                || !"CN".equals(choices.get(0).region)
+                || choices.get(0).rank != 50
+                || choices.get(0).width != 1317)
+            throw new AssertionError("TMDB 2026 BCP-47 zh-CN logo metadata not parsed");
+
+        // Adversarial QA regressions (P1-1..P1-6):
+        // P1-1: BCP-47 script subtags (zh-Hans, zh-Hant, zh-Hans-CN, zh-Hant-TW)
+        String[] hans = TvPublicLogoGallery.parseLanguageAndRegion("zh-Hans", "");
+        String[] hant = TvPublicLogoGallery.parseLanguageAndRegion("zh-Hant", "");
+        String[] hansSg = TvPublicLogoGallery.parseLanguageAndRegion("zh-Hans-SG", "");
+        String[] hantHk = TvPublicLogoGallery.parseLanguageAndRegion("zh-Hant-HK", "");
+        if (!"zh".equals(hans[0])
+                || !"CN".equals(hans[1])
+                || !"zh".equals(hant[0])
+                || !"TW".equals(hant[1])
+                || !"SG".equals(hansSg[1])
+                || !"HK".equals(hantHk[1]))
+            throw new AssertionError("BCP-47 script subtags not parsed accurately");
+
+        // P1-2 & P1-3: Preserve uppercase English acronyms & strip bracketed TV seasons cleanly
+        if (!"CCTV".equals(TvPublicLogoGallery.stripTvSeasonQualifier("CCTV"))
+                || !"MATRIX".equals(TvPublicLogoGallery.stripTvSeasonQualifier("MATRIX"))
+                || !"GEN V".equals(TvPublicLogoGallery.stripTvSeasonQualifier("GEN V"))
+                || !"大王别慌张".equals(TvPublicLogoGallery.stripTvSeasonQualifier("大王别慌张（第二季）"))
+                || !"Silo".equals(TvPublicLogoGallery.stripTvSeasonQualifier("Silo (Season 2)")))
+            throw new AssertionError("stripTvSeasonQualifier corrupted acronym or left brackets");
+
+        // P1-4: Movie sequel "流浪地球 第二部" without year must NOT steal Part 1 ClearLogo
+        tmdb2026.hits = film("movie", 301, "流浪地球", "The Wandering Earth", "2019");
+        expect("", TvPublicLogoGallery.find("流浪地球 第二部", "", false, tmdb2026.client));
+
+        // P1-5: Chinese TMDB-2026 card without img[alt] still resolves via data-image-url
+        tmdb2026.hits = film("tv", 247291, "大王别慌张", "The Great Nobody", "2024");
+        tmdb2026.chinese =
+                gallery(
+                        "<li class='card' data-image-kind='title_logo' data-language='zh-Hans-CN'"
+                                + " data-image-url='"
+                                + CDN
+                                + "original/no_alt_cn.png'></li>");
+        expect(
+                CDN + "w500/no_alt_cn.png",
+                TvPublicLogoGallery.find("大王别慌张（第二季）", "2026", true, tmdb2026.client));
+
+        // P1-6: Nested / poster-only data-object-id before heading card must not poison seenCardIds
+        tmdb2026.hits =
+                "<div data-object-id='wrap'><div data-object-id='poster_only'>"
+                        + "<a data-media-type='tv' href='/tv/247291?language=zh-CN'><img src='/t/p/w94/p.jpg'></a></div>"
+                        + "<div class='comp:media-card tight' data-object-id='65d9b00b'>"
+                        + "<a data-media-type='tv' href='/tv/247291?language=zh-CN'><h2><span>大王别慌张</span></h2></a>"
+                        + "<span class='release_date'>2024 年 02 月 24 日</span><p>简介</p></div></div>";
+        List<TvPublicLogoGallery.WebSearchHit> nestedHits =
+                TvPublicLogoGallery.searchPublicWorks("大王别慌张", tmdb2026.client);
+        if (nestedHits.size() != 1 || !"247291".equals(nestedHits.get(0).tmdbId))
+            throw new AssertionError("Nested data-object-id poisoned seenCardIds");
+
         System.out.println(
                 "Public title-logo matching, languages, CDN restrictions and retry checks passed.");
     }

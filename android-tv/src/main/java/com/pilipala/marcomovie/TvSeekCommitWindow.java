@@ -2,7 +2,8 @@ package com.pilipala.marcomovie;
 
 /** Read the committed point using the existing gesture's budget. Times are monotonic. */
 final class TvSeekCommitWindow {
-    private long started = -1, expires;
+    private volatile long started = -1;
+    private long expires;
     private boolean indexStarted, frameStarted, displayed;
 
     void open(long now, boolean readingIndex, boolean readingExactFrame) {

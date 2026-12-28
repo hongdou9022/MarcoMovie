@@ -86,6 +86,7 @@ public final class WebViewJsEngine implements SourceEngine {
     private final ConcurrentHashMap<String, PendingSlot> pending = new ConcurrentHashMap<>();
     private final AtomicInteger callIds = new AtomicInteger(1);
     private WebView webView;
+    private volatile TvWebViewCompat.GuardToken initGuardToken;
     private volatile boolean closed;
 
     static boolean shouldFallbackFromJsError(Throwable error) {
@@ -143,6 +144,10 @@ public final class WebViewJsEngine implements SourceEngine {
         if (JsEngine.isQuickJsBytecode(sourceCode)) {
             throw new IOException("QuickJS 字节码脚本无法在 WebView 引擎执行");
         }
+        TvWebViewCompat.ProbeResult wvProbe = TvWebViewCompat.probe(app);
+        if (!wvProbe.safeForJsFallback) {
+            throw new IOException("WebView JS 兜底已自动保护停用：" + wvProbe.statusSummary());
+        }
         try {
             initWebView();
             JSONObject cfg = new JSONObject();
@@ -188,8 +193,16 @@ public final class WebViewJsEngine implements SourceEngine {
         final PendingSlot ready = new PendingSlot();
         main.post(
                 () -> {
+                    if (closed) {
+                        ready.completeExceptionally(new IOException("WebView JS 引擎已关闭"));
+                        return;
+                    }
+                    TvWebViewCompat.GuardToken guard = null;
                     try {
-                        WebView wv = new WebView(app);
+                        guard = TvWebViewCompat.acquireNativeGuard(app, "webview_js_init");
+                        initGuardToken = guard;
+                        WebView wv = new WebView(TvWebViewCompat.resolveSafeWebViewContext(app));
+                        TvWebViewCompat.applyLegacySafety(wv);
                         WebSettings settings = wv.getSettings();
                         settings.setJavaScriptEnabled(true);
                         settings.setDomStorageEnabled(true);
@@ -208,14 +221,25 @@ public final class WebViewJsEngine implements SourceEngine {
                                 "utf-8",
                                 null);
                     } catch (Throwable error) {
+                        if (TvWebViewCompat.isFatalWebViewThrowable(error)) {
+                            TvWebViewCompat.recordWebViewCrash(app, error.getMessage());
+                        }
+                        releaseInitGuard();
                         ready.completeExceptionally(error);
                     }
                 });
         try {
             ready.get(10000L);
         } catch (Exception e) {
+            releaseInitGuard();
             throw new IOException("WebView JS 环境初始化失败：" + e.getMessage(), e);
         }
+    }
+
+    private void releaseInitGuard() {
+        TvWebViewCompat.GuardToken token = initGuardToken;
+        initGuardToken = null;
+        if (token != null) token.close();
     }
 
     private WebViewClient createWebViewClient(PendingSlot ready, String cryptoJs, String hostJs) {
@@ -274,20 +298,30 @@ public final class WebViewJsEngine implements SourceEngine {
             if (ready.isDone()) return;
             if (Build.VERSION.SDK_INT >= 19) {
                 view.evaluateJavascript(
-                        cryptoJs + "\n;" + hostJs + "\n;'ready';", val -> ready.complete("ok"));
+                        cryptoJs + "\n;" + hostJs + "\n;'ready';",
+                        val -> {
+                            releaseInitGuard();
+                            ready.complete("ok");
+                        });
             } else {
+                releaseInitGuard();
                 ready.completeExceptionally(new IOException("WebView API 版本过低"));
             }
         }
     }
 
     private final class Api26WebViewClient extends BaseWebViewClient {
+        private final PendingSlot readySlot;
+
         Api26WebViewClient(PendingSlot ready, String cryptoJs, String hostJs) {
             super(ready, cryptoJs, hostJs);
+            this.readySlot = ready;
         }
 
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            releaseInitGuard();
+            readySlot.completeExceptionally(new IOException("WebView JS 渲染进程已异常退出"));
             failAllPending("WebView JS 渲染进程已异常退出");
             close();
             return true;
@@ -579,6 +613,7 @@ public final class WebViewJsEngine implements SourceEngine {
     public void close() {
         if (closed) return;
         closed = true;
+        releaseInitGuard();
         ACTIVE.remove(proxyKey);
         failAllPending("WebView JS 引擎已关闭");
         main.post(
@@ -589,6 +624,15 @@ public final class WebViewJsEngine implements SourceEngine {
                         try {
                             wv.stopLoading();
                             wv.loadUrl("about:blank");
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            if (wv.getParent() instanceof android.view.ViewGroup) {
+                                ((android.view.ViewGroup) wv.getParent()).removeView(wv);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        try {
                             wv.destroy();
                         } catch (Throwable ignored) {
                         }

@@ -1997,7 +1997,8 @@ final class ImmersivePoster extends FrameLayout {
             }
             if (cachedDoubanId.isEmpty()) {
                 String cId = DOUBAN_SUBJECT_ID_CACHE.get(normTarget + "#" + cleanYear);
-                if (cId == null || cId.isEmpty()) cId = DOUBAN_SUBJECT_ID_CACHE.get(normTarget + "#");
+                if (cId == null || cId.isEmpty())
+                    cId = DOUBAN_SUBJECT_ID_CACHE.get(normTarget + "#");
                 cachedDoubanId = WatchHistory.sanitizeDoubanId(cId);
             }
             cachedMeta = DOUBAN_META_CACHE.get(normTarget + "#" + cleanYear);

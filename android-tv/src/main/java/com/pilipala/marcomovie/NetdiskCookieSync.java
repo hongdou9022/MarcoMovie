@@ -24,13 +24,13 @@ import java.util.Map;
  * Cross-source netdisk credential vault & synchronizer for Android TV.
  *
  * <p>Only after the user confirms sharing, harvests cookies/refresh tokens from spider storage
- * (loose {@code TV/}
- * text files, unified JSON files such as {@code tokenm.json}/{@code pan_config.json}/{@code
- * wex.json}/{@code config.json}, and spider-owned {@code SharedPreferences}), persists them into a
- * global vault ({@code marco_netdisk_vault}), and mirrors them across every added source, spider
- * storage flavor, QuickJS per-site storage, and in-memory {@link Cms.Site#ext} JSON payloads so
- * users can deliberately share one login across sources. Startup and source initialization must
- * not call this synchronizer: two sources may intentionally use different accounts.
+ * (loose {@code TV/} text files, unified JSON files such as {@code tokenm.json}/{@code
+ * pan_config.json}/{@code wex.json}/{@code config.json}, and spider-owned {@code
+ * SharedPreferences}), persists them into a global vault ({@code marco_netdisk_vault}), and mirrors
+ * them across every added source, spider storage flavor, QuickJS per-site storage, and in-memory
+ * {@link Cms.Site#ext} JSON payloads so users can deliberately share one login across sources.
+ * Startup and source initialization must not call this synchronizer: two sources may intentionally
+ * use different accounts.
  */
 final class NetdiskCookieSync {
     static final String VAULT_PREF_NAME = "marco_netdisk_vault";
@@ -397,8 +397,10 @@ final class NetdiskCookieSync {
         return isValidCredentialForDrive(driveKey, s) ? s : "";
     }
 
-    /** Read only the provider selected in the active QR flow. A rewritten file with unchanged
-     * login data is not evidence of a new login. Keep fingerprints for the baseline, never log them. */
+    /**
+     * Read only the provider selected in the active QR flow. A rewritten file with unchanged login
+     * data is not evidence of a new login. Keep fingerprints for the baseline, never log them.
+     */
     static Map<String, String> qrLoginRecords(Context ctx, String drive, boolean verifiedPanStore) {
         Map<String, String> records = new LinkedHashMap<>();
         if (ctx == null
@@ -570,6 +572,109 @@ final class NetdiskCookieSync {
             clearQuarkRestoredAccountsReflectively();
         }
         return outgoing;
+    }
+
+    /**
+     * Rotates a session-refreshed cookie (such as Quark/UC {@code __puus} refreshed from an active
+     * {@code __pus} login) in place without expanding grants to any previously unapproved site.
+     */
+    static boolean rotateExistingCredentialInPlace(
+            Context ctx, String driveKey, String previousValue, String refreshedValue) {
+        if (ctx == null || driveKey == null || previousValue == null || refreshedValue == null) {
+            return false;
+        }
+        String drive = driveKey.trim().toLowerCase(Locale.ROOT);
+        if (!("quark".equals(drive) || "uc".equals(drive))) return false;
+        String prev = previousValue.trim();
+        String next = normalizeCredentialValue(drive, refreshedValue);
+        if (prev.isEmpty() || next.isEmpty() || prev.equals(next)) return false;
+        Map<String, String> prevCookies = parseSimpleCookieMap(prev);
+        Map<String, String> nextCookies = parseSimpleCookieMap(next);
+        String prevPus = prevCookies.get("__pus");
+        String nextPus = nextCookies.get("__pus");
+        String normPrevPus = prevPus == null ? "" : prevPus.trim();
+        String normNextPus = nextPus == null ? "" : nextPus.trim();
+        if (!normPrevPus.equals(normNextPus)) {
+            return false;
+        }
+        Context app = ctx.getApplicationContext();
+        if (app == null) app = ctx;
+        String prevSha = sha256(prev);
+        String nextSha = sha256(next);
+        boolean rotated = false;
+        SharedPreferences prefs = app.getSharedPreferences(VAULT_PREF_NAME, Context.MODE_PRIVATE);
+        synchronized (VAULT_LOCK) {
+            String stored = prefs.getString(KEY_CRED_PREFIX + drive, "").trim();
+            if (!prev.equals(stored)) return false;
+            SharedPreferences.Editor edit =
+                    prefs.edit()
+                            .putString(KEY_CRED_PREFIX + drive, next)
+                            .putLong(KEY_TS_PREFIX + drive, nextRevision(prefs, drive));
+            if ("quark".equals(drive)) {
+                String stCsha = prefs.getString(KEY_QUARK_ST_COOKIE_SHA, "");
+                String prevHex = sha256HexLower(prev);
+                String nextHex = sha256HexLower(next);
+                if (!prevHex.isEmpty() && prevHex.equals(stCsha) && !nextHex.isEmpty()) {
+                    edit.putString(KEY_QUARK_ST_COOKIE_SHA, nextHex);
+                }
+            }
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                if (!entry.getKey().startsWith("share_") || !(entry.getValue() instanceof String)) {
+                    continue;
+                }
+                try {
+                    JSONObject grant = new JSONObject((String) entry.getValue());
+                    if (prevSha.equals(grant.optString(drive))) {
+                        grant.put(drive, nextSha);
+                        edit.putString(entry.getKey(), grant.toString());
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            edit.apply();
+            rotated = true;
+        }
+        if (rotated) {
+            CREDENTIAL_MUTATION_EPOCH.incrementAndGet();
+            lastPanMirrorFingerprint = "";
+            if (app.getFilesDir() != null) {
+                try {
+                    File tvDir = new File(app.getFilesDir(), "TV");
+                    String[] targets = writeTargetsForDrive(drive);
+                    if (targets != null) {
+                        byte[] nextBytes = next.getBytes(StandardCharsets.UTF_8);
+                        for (String name : targets) {
+                            File f = new File(tvDir, name);
+                            if (f.isFile() && prev.equals(readTextFile(f, 64 * 1024).trim())) {
+                                try (FileOutputStream fos = new FileOutputStream(f, false)) {
+                                    fos.write(nextBytes);
+                                }
+                            }
+                        }
+                    }
+                    if (new File(tvDir, "cloud-drive.json").isFile()
+                            || new File(tvDir, "Cloud-drive.txt").isFile()) {
+                        writeCloudDriveConfigFiles(tvDir, readVaultMap(app));
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return rotated;
+    }
+
+    private static Map<String, String> parseSimpleCookieMap(String header) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (header == null || header.isEmpty()) return out;
+        for (String part : header.split(";")) {
+            String trimmed = part.trim();
+            int eq = trimmed.indexOf('=');
+            if (eq <= 0) continue;
+            String k = trimmed.substring(0, eq).trim().toLowerCase(Locale.ROOT);
+            String v = trimmed.substring(eq + 1).trim();
+            if (!k.isEmpty()) out.put(k, v);
+        }
+        return out;
     }
 
     static Map<String, String> readVaultMap(Context ctx) {
@@ -758,7 +863,7 @@ final class NetdiskCookieSync {
         }
     }
 
-    private static String driveForJsonOrPrefKey(String rawKey) {
+    static String driveForJsonOrPrefKey(String rawKey) {
         if (rawKey == null) return null;
         String k = rawKey.trim().toLowerCase(Locale.ROOT);
         if (k.isEmpty()) return null;
@@ -819,7 +924,7 @@ final class NetdiskCookieSync {
         return null;
     }
 
-    private static boolean isCredentialLikeKey(String rawKey) {
+    static boolean isCredentialLikeKey(String rawKey) {
         if (rawKey == null) return false;
         String k = rawKey.trim().toLowerCase(Locale.ROOT);
         return k.contains("cookie")
@@ -1072,6 +1177,20 @@ final class NetdiskCookieSync {
         }
     }
 
+    private static String extractAliRefreshTokenInline(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.startsWith("{")) {
+            try {
+                JSONObject obj = new JSONObject(s);
+                String rt = obj.optString("refresh_token", "").trim();
+                if (!rt.isEmpty()) return rt;
+            } catch (Throwable ignored) {
+            }
+        }
+        return s;
+    }
+
     private static String extractCookieParam(String cookie, String name) {
         if (cookie == null || name == null || name.isEmpty()) return "";
         for (String part : cookie.split(";")) {
@@ -1216,6 +1335,10 @@ final class NetdiskCookieSync {
             case "quark":
             case "uc":
             case "baidu":
+            case "ali":
+            case "115":
+            case "139":
+            case "pikpak":
                 return "." + drive;
             case "189":
                 return ".tianyi";
@@ -1256,8 +1379,8 @@ final class NetdiskCookieSync {
 
     /**
      * Mirrors confirmed vaulted credentials into DuoDuo/Pan JSON cache files (such as {@code
-     * DuoDuo/.quark}, {@code DuoDuo/.uc}, {@code DuoDuo/.baidu}) so Pan-based spiders (WoGG/OK/etc.)
-     * never stay stuck on stale on-disk cookies after explicit user sync.
+     * DuoDuo/.quark}, {@code DuoDuo/.uc}, {@code DuoDuo/.baidu}) so Pan-based spiders
+     * (WoGG/OK/etc.) never stay stuck on stale on-disk cookies after explicit user sync.
      */
     static int mirrorVaultToPanDirs(Map<String, String> vault, List<File> panDirs) {
         if (vault == null || vault.isEmpty() || panDirs == null || panDirs.isEmpty()) return 0;
@@ -1305,7 +1428,7 @@ final class NetdiskCookieSync {
                 return writeTextIfChanged(file, root.toString());
             }
             if ("baidu".equals(drive)) {
-                if (!acceptsPanLogin("baidu", cred)) return false;
+                if (!acceptsPanPlaybackLogin("baidu", cred)) return false;
                 String bduss = extractCookieParam(cred, "BDUSS");
                 String stoken = extractCookieParam(cred, "STOKEN");
                 String baiduid = extractCookieParam(cred, "BAIDUID");
@@ -1319,13 +1442,13 @@ final class NetdiskCookieSync {
                 if (same) return false;
                 user.put("cookie", cred);
                 user.put("bduss", bduss);
-                user.put("stoken", stoken);
+                if (!stoken.isEmpty()) user.put("stoken", stoken);
                 if (!baiduid.isEmpty()) user.put("baiduid", baiduid);
                 if (!ptoken.isEmpty()) user.put("ptoken", ptoken);
                 JSONObject cookiesObj = user.optJSONObject("cookies");
                 if (cookiesObj != null) {
                     cookiesObj.put("BDUSS", bduss);
-                    cookiesObj.put("STOKEN", stoken);
+                    if (!stoken.isEmpty()) cookiesObj.put("STOKEN", stoken);
                     if (!baiduid.isEmpty()) cookiesObj.put("BAIDUID", baiduid);
                     if (!ptoken.isEmpty()) cookiesObj.put("PTOKEN", ptoken);
                 }
@@ -1333,19 +1456,51 @@ final class NetdiskCookieSync {
                 root.remove("vip_type");
                 return writeTextIfChanged(file, root.toString());
             }
-            if ("189".equals(drive) || "123".equals(drive) || "thunder".equals(drive)) {
-                if (!acceptsPanLogin(drive, cred)) return false;
-                JSONObject login = new JSONObject(cred);
-                String username = login.optString("username", "").trim();
-                String password = login.optString("password", "").trim();
-                JSONObject target = "189".equals(drive) ? root : root.optJSONObject("user");
-                if (target == null) target = new JSONObject();
-                if (username.equals(target.optString("username", "").trim())
-                        && password.equals(target.optString("password", "").trim())) {
+            if ("ali".equals(drive)) {
+                String rt = extractAliRefreshTokenInline(cred);
+                if (rt.isEmpty()) return false;
+                JSONObject user = root.optJSONObject("user");
+                if (user == null) user = new JSONObject();
+                if (rt.equals(user.optString("refresh_token", "").trim())
+                        && rt.equals(root.optString("token", "").trim())) {
                     return false;
                 }
-                target.put("username", username);
-                target.put("password", password);
+                user.put("refresh_token", rt);
+                user.put("token", rt);
+                root.put("user", user);
+                root.put("token", rt);
+                return writeTextIfChanged(file, root.toString());
+            }
+            if ("115".equals(drive) || "139".equals(drive)) {
+                JSONObject user = root.optJSONObject("user");
+                if (user == null) user = new JSONObject();
+                if (cred.equals(user.optString("cookie", "").trim())) return false;
+                user.put("cookie", cred);
+                root.put("user", user);
+                return writeTextIfChanged(file, root.toString());
+            }
+            if ("189".equals(drive)
+                    || "123".equals(drive)
+                    || "thunder".equals(drive)
+                    || "pikpak".equals(drive)) {
+                JSONObject target = "189".equals(drive) ? root : root.optJSONObject("user");
+                if (target == null) target = new JSONObject();
+                if (acceptsPanLogin(drive, cred)) {
+                    JSONObject login = new JSONObject(cred);
+                    String username = login.optString("username", "").trim();
+                    String password = login.optString("password", "").trim();
+                    if (username.equals(target.optString("username", "").trim())
+                            && password.equals(target.optString("password", "").trim())) {
+                        return false;
+                    }
+                    target.put("username", username);
+                    target.put("password", password);
+                } else {
+                    if (cred.equals(target.optString("cookie", "").trim())) {
+                        return false;
+                    }
+                    target.put("cookie", cred);
+                }
                 if (!"189".equals(drive)) root.put("user", target);
                 return writeTextIfChanged(file, root.toString());
             }
@@ -1586,6 +1741,26 @@ final class NetdiskCookieSync {
                 || lower.contains("tv_nav_custom")
                 || lower.contains("series_scrape")
                 || lower.contains("marco_player_hud")
+                || lower.equals("tv_nas_workspace")
+                || lower.equals("tv_home_sections_v1")
+                || lower.equals("tv_artwork_credentials")
+                || lower.equals("tv_cache_policy")
+                || lower.equals("tv_netdisk_order_v1")
+                || lower.equals("tv_tmdb_artwork")
+                || lower.equals("fnos.accounts")
+                || lower.equals("marco_remote_v1")
+                || lower.equals("marco_onboarding_local")
+                || lower.equals("marco_remote_notice")
+                || lower.equals("movie_secure_credentials")
+                || lower.equals("pan_search_hub")
+                || lower.equals("tv_online_subtitle_api")
+                || lower.equals("tv_spider_boot_guard")
+                || lower.equals("private-lock")
+                || lower.equals("live_channel_order")
+                || lower.equals("live_state")
+                || lower.equals("local_drive_library")
+                || lower.equals("startup_boot_guard_v1")
+                || lower.equals("updates")
                 || lower.equals("sputils")
                 || lower.equals("guazi_auth")
                 || lower.equals("ff_sp")
@@ -1615,10 +1790,10 @@ final class NetdiskCookieSync {
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /**
-     * One-time startup self-healing for spider-private encrypted SharedPreferences (such as
-     * {@code spUtils.quark_ck} / {@code spUtils.uc_ck}) previously overwritten with plain
-     * {@code key=value} cookies by older sync builds, and for non-plain ciphertext/non-Alipan
-     * tokens previously harvested into {@code marco_netdisk_vault}.
+     * One-time startup self-healing for spider-private encrypted SharedPreferences (such as {@code
+     * spUtils.quark_ck} / {@code spUtils.uc_ck}) previously overwritten with plain {@code
+     * key=value} cookies by older sync builds, and for non-plain ciphertext/non-Alipan tokens
+     * previously harvested into {@code marco_netdisk_vault}.
      */
     static void repairPoisonedSpiderPrefs(Context ctx) {
         if (ctx == null || !POISONED_PREFS_REPAIRED.compareAndSet(false, true)) return;
@@ -2029,7 +2204,8 @@ final class NetdiskCookieSync {
                 {"139", "yd", "cookie"},
                 {"123", "pan123", "cookie"},
                 {"pikpak", "pikpak", "cookie"},
-                {"thunder", "xunlei", "cookie"}
+                {"thunder", "xunlei", "cookie"},
+                {"bili", "bili", "cookie"}
             };
             for (String[] entry : panEntries) {
                 String cred = vault.get(entry[0]);
@@ -2117,7 +2293,8 @@ final class NetdiskCookieSync {
                 {"139", "yd", "cookie"},
                 {"123", "pan123", "cookie"},
                 {"pikpak", "pikpak", "cookie"},
-                {"thunder", "xunlei", "cookie"}
+                {"thunder", "xunlei", "cookie"},
+                {"bili", "bili", "cookie"}
             };
             for (String[] entry : panEntries) {
                 if (!entry[0].equals(driveKey)) continue;
@@ -2352,20 +2529,35 @@ final class NetdiskCookieSync {
         return rawExt;
     }
 
+    static boolean isCloudDriveEmptyTargetApi(String siteApi) {
+        if (siteApi == null) return false;
+        String low = siteApi.trim().toLowerCase(Locale.ROOT);
+        if (low.endsWith("guard")) {
+            low = low.substring(0, low.length() - 5);
+        }
+        return "csp_wogg".equals(low)
+                || "csp_mydrive".equals(low)
+                || "csp_mypan".equals(low)
+                || "csp_mogg".equals(low)
+                || "csp_muou".equals(low)
+                || "csp_kuilei".equals(low)
+                || "csp_shangzhen".equals(low)
+                || "csp_mianfei".equals(low)
+                || "csp_zhizhen".equals(low)
+                || "csp_erxiao".equals(low)
+                || "csp_ouge".equals(low)
+                || PanSearchSupport.isPushOrPanSearchApi(siteApi);
+    }
+
     static Object rewriteSiteExtForRuntime(
             Object rawExt,
             String siteName,
             String siteApi,
             Map<String, String> vault,
             int localProxyPort) {
-        boolean isGuardSite = siteApi != null && siteApi.toLowerCase(Locale.ROOT).endsWith("guard");
-        boolean isCloudDriveEmptyGuard =
-                "csp_WoGGGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MyDriveGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MoggGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MuOuGuard".equalsIgnoreCase(siteApi);
+        boolean isCloudDriveEmptyTarget = isCloudDriveEmptyTargetApi(siteApi);
         if (rawExt == null) {
-            if (isCloudDriveEmptyGuard && localProxyPort > 0 && hasCloudDriveAccount(vault)) {
+            if (isCloudDriveEmptyTarget && localProxyPort > 0 && hasCloudDriveAccount(vault)) {
                 rawExt = new JSONObject();
             } else {
                 return null;
@@ -2426,16 +2618,12 @@ final class NetdiskCookieSync {
             String raw, String siteApi, Map<String, String> vault, int localProxyPort) {
         if (raw == null || localProxyPort <= 0) return raw;
         String trimmed = raw.trim();
-        boolean isGuardSite = siteApi != null && siteApi.toLowerCase(Locale.ROOT).endsWith("guard");
-        boolean isCloudDriveEmptyGuard =
-                "csp_WoGGGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MyDriveGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MoggGuard".equalsIgnoreCase(siteApi)
-                        || "csp_MuOuGuard".equalsIgnoreCase(siteApi);
+        boolean isCspSite = siteApi != null && siteApi.toLowerCase(Locale.ROOT).startsWith("csp_");
+        boolean isCloudDriveEmptyTarget = isCloudDriveEmptyTargetApi(siteApi);
         boolean hasCloudDrive = hasCloudDriveAccount(vault);
         String cloudDriveUrl = "http://127.0.0.1:" + localProxyPort + "/file/TV/cloud-drive.json";
         if (trimmed.isEmpty()) {
-            if (isCloudDriveEmptyGuard && hasCloudDrive) {
+            if (isCloudDriveEmptyTarget && hasCloudDrive) {
                 try {
                     return new JSONObject().put("Cloud-drive", cloudDriveUrl).toString();
                 } catch (Throwable ignored) {
@@ -2481,7 +2669,7 @@ final class NetdiskCookieSync {
                         changed = true;
                     }
                 }
-                if (isGuardSite && hasCloudDrive && !hasCloudDriveField) {
+                if (isCspSite && hasCloudDrive && !hasCloudDriveField) {
                     obj.put("Cloud-drive", cloudDriveUrl);
                     changed = true;
                 }
@@ -2817,7 +3005,49 @@ final class NetdiskCookieSync {
                                 + site.ext);
     }
 
+    private static volatile String lastPanMirrorFingerprint = "";
+
+    static boolean isPanAutoGrantSite(Cms.Site site) {
+        return PanSearchHub.isManagedSite(site)
+                || PanSearchSupport.isPushSite(site)
+                || PanSearchSupport.isPanSearchSite(site);
+    }
+
+    static boolean hasSitesNeedingSyncConfirmation(Context ctx, Cms.Config config) {
+        if (ctx == null || config == null || config.sites == null || config.sites.isEmpty()) {
+            return false;
+        }
+        Map<String, String> vault = readVaultMap(ctx);
+        if (vault.isEmpty()) return false;
+        try {
+            SharedPreferences prefs =
+                    ctx.getApplicationContext()
+                            .getSharedPreferences(VAULT_PREF_NAME, Context.MODE_PRIVATE);
+            Map<String, ?> snapshot = prefs.getAll();
+            Map<String, String> vaultShas = new LinkedHashMap<>();
+            for (Map.Entry<String, String> e : vault.entrySet()) {
+                vaultShas.put(e.getKey(), sha256(e.getValue()));
+            }
+            for (Cms.Site site : config.sites) {
+                if (site == null || isPanAutoGrantSite(site)) continue;
+                Object rawGrant = snapshot.get(grantKey(config, site));
+                if (!(rawGrant instanceof String)) return true;
+                JSONObject grant = new JSONObject((String) rawGrant);
+                for (Map.Entry<String, String> ve : vaultShas.entrySet()) {
+                    if (!ve.getValue().equals(grant.optString(ve.getKey(), ""))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     static Map<String, String> approvedCredentials(Context ctx, Cms.Config config, Cms.Site site) {
+        if (ctx != null && isPanAutoGrantSite(site)) {
+            return readVaultMap(ctx);
+        }
         Map<String, String> approved = new LinkedHashMap<>();
         if (config == null || site == null) return approved;
         try {
@@ -2841,13 +3071,53 @@ final class NetdiskCookieSync {
         return approved;
     }
 
+    /**
+     * Ensures vaulted netdisk cookies are mirrored into runtime files ({@code files/TV/*.txt},
+     * {@code cloud-drive.json}, {@code tokenm.json}, {@code DuoDuo/.*}, {@code NewWexFnw}, CatPaw,
+     * and DRPY/Python caches) whenever a pan-search or {@code push_agent} spider runs, so newly
+     * scanned drives (UC, Baidu, Ali, 115, 189, 139, 123, Thunder, PikPak) work immediately in
+     * PanSearch without requiring a separate manual sync click.
+     */
+    static void ensureVaultMirrorsForPanSearch(Context ctx, Map<String, String> vault) {
+        if (ctx == null || vault == null || vault.isEmpty()) return;
+        Context app = ctx.getApplicationContext();
+        if (app == null) app = ctx;
+        StringBuilder sig = new StringBuilder();
+        for (String drive : SUPPORTED_DRIVES) {
+            String v = vault.get(drive);
+            if (v != null && !v.isEmpty()) {
+                sig.append(drive).append('=').append(sha256(v)).append(';');
+            }
+        }
+        String fp = sig.toString();
+        if (fp.isEmpty() || fp.equals(lastPanMirrorFingerprint)) return;
+        synchronized (SYNC_LOCK) {
+            if (fp.equals(lastPanMirrorFingerprint)) return;
+            try {
+                List<File> primaryDirs = buildPrimaryTvDirs(app);
+                List<File> secondaryDirs = buildSecondaryWriteDirs(app);
+                List<File> harvestDirs = buildHarvestDirs(app);
+                mirrorVaultToDirectories(vault, primaryDirs, secondaryDirs, harvestDirs);
+                mirrorVaultToPanDirs(vault, buildPanCacheDirs(app));
+                mirrorToWexPreferences(app, vault);
+                mirrorToExistingSpiderSharedPrefs(app, listSpiderPrefXmlFiles(app), vault);
+                if (app.getFilesDir() != null) {
+                    mirrorToCatPawConfig(app.getFilesDir(), vault);
+                    mirrorToDrpyAndPythonCaches(app.getFilesDir(), vault);
+                }
+                lastPanMirrorFingerprint = fp;
+            } catch (Throwable err) {
+                AppLog.w("NetdiskCookieSync", "PanSearch runtime vault mirror failed", err);
+            }
+        }
+    }
+
     static Object approvedExt(Context ctx, Cms.Config config, Cms.Site site) {
-        return rewriteSiteExtForRuntime(
-                site.ext,
-                site.name,
-                site.api,
-                approvedCredentials(ctx, config, site),
-                ProxyAddress.port);
+        Map<String, String> approved = approvedCredentials(ctx, config, site);
+        if (ctx != null && !approved.isEmpty() && isPanAutoGrantSite(site)) {
+            ensureVaultMirrorsForPanSearch(ctx, approved);
+        }
+        return rewriteSiteExtForRuntime(site.ext, site.name, site.api, approved, ProxyAddress.port);
     }
 
     static Object panFileExt(Context ctx, Object original, Map<String, String> approved) {
@@ -2860,10 +3130,15 @@ final class NetdiskCookieSync {
             String[][] fields = {
                 {"quark", "quark"},
                 {"uc", "uc"},
+                {"uc_tv", "uc_token"},
                 {"baidu", "baidu"},
+                {"ali", "ali"},
+                {"115", "115"},
                 {"189", "tianyi"},
+                {"139", "yidong"},
                 {"123", "p123"},
-                {"thunder", "xunlei"}
+                {"thunder", "xunlei"},
+                {"pikpak", "pikpak"}
             };
             for (String[] field : fields) {
                 String drive = field[0];
@@ -2881,18 +3156,27 @@ final class NetdiskCookieSync {
 
     static boolean acceptsPanPlaybackLogin(String drive, String value) {
         if (acceptsPanLogin(drive, value)) return true;
-        if (("quark".equals(drive) || "uc".equals(drive))
-                && isValidCredentialForDrive(drive, value)) {
+        if (value == null || value.isEmpty() || !isValidCredentialForDrive(drive, value)) {
+            return false;
+        }
+        if ("quark".equals(drive) || "uc".equals(drive)) {
             return java.util.regex.Pattern.compile("(?:^|;\\s*)__puus=[^;\\s]+")
                     .matcher(value)
                     .find();
         }
-        if ("baidu".equals(drive) && isValidCredentialForDrive(drive, value)) {
+        if ("baidu".equals(drive)) {
             return java.util.regex.Pattern.compile("(?:^|;\\s*)BDUSS=[^;\\s]+")
                     .matcher(value)
                     .find();
         }
-        return false;
+        return "ali".equals(drive)
+                || "uc_tv".equals(drive)
+                || "115".equals(drive)
+                || "139".equals(drive)
+                || "189".equals(drive)
+                || "123".equals(drive)
+                || "thunder".equals(drive)
+                || "pikpak".equals(drive);
     }
 
     private static boolean acceptsPanLogin(String drive, String value) {
@@ -3908,8 +4192,82 @@ final class NetdiskCookieSync {
                                 null,
                                 "quark".equals(drive) ? pairedQuarkTicket : "")
                         >= 0L;
-        if (saved) CREDENTIAL_MUTATION_EPOCH.incrementAndGet();
+        if (saved) {
+            CREDENTIAL_MUTATION_EPOCH.incrementAndGet();
+            lastPanMirrorFingerprint = "";
+        }
         return saved;
+    }
+
+    /**
+     * Rotates an existing drive credential in-place (such as Aliyun Drive refresh-token rotation)
+     * while preserving all previously granted sites' authorization fingerprints and refreshing
+     * runtime mirrors.
+     */
+    static boolean rotateDirectDriveCredential(MainActivity a, String driveKey, String rawCred) {
+        if (a == null || driveKey == null) return false;
+        String drive = driveKey.trim().toLowerCase(Locale.ROOT);
+        if (!java.util.Arrays.asList(SUPPORTED_DRIVES).contains(drive)) return false;
+        String login = normalizeCredentialValue(drive, rawCred);
+        if (login.isEmpty()) return false;
+        SharedPreferences prefs = a.getSharedPreferences(VAULT_PREF_NAME, Context.MODE_PRIVATE);
+        boolean changed = false;
+        synchronized (VAULT_LOCK) {
+            String stored = prefs.getString(KEY_CRED_PREFIX + drive, "");
+            if (login.equals(stored)) return true;
+            String oldSha = stored.isEmpty() ? "" : sha256(stored);
+            String newSha = sha256(login);
+            SharedPreferences.Editor edit = prefs.edit();
+            long revision = nextRevision(prefs, drive);
+            edit.putString(KEY_CRED_PREFIX + drive, login)
+                    .putLong(KEY_TS_PREFIX + drive, revision)
+                    .putString(KEY_MIRROR_PREFIX + drive, newSha);
+            Map<String, ?> all = prefs.getAll();
+            for (Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k == null || !k.startsWith("share_") || !(e.getValue() instanceof String)) {
+                    continue;
+                }
+                try {
+                    JSONObject grant = new JSONObject((String) e.getValue());
+                    if (grant.has(drive)
+                            && (oldSha.isEmpty() || oldSha.equals(grant.optString(drive)))) {
+                        grant.put(drive, newSha);
+                        edit.putString(k, grant.toString());
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            edit.apply();
+            changed = true;
+        }
+        if (changed) {
+            CREDENTIAL_MUTATION_EPOCH.incrementAndGet();
+            lastPanMirrorFingerprint = "";
+            mirrorVaultToRuntimeCachesAsync(a);
+        }
+        return changed;
+    }
+
+    /**
+     * Asynchronously mirrors the latest vaulted credentials into runtime files ({@code files/TV/},
+     * {@code DuoDuo/}, {@code cloud-drive.json}, CatPaw/DRPY/Python caches) and evicts idle VOD
+     * engines so interactive QR logins take effect immediately in PanSearch and push playback.
+     */
+    static void mirrorVaultToRuntimeCachesAsync(final MainActivity a) {
+        if (a == null || a.isFinishing() || a.worker == null) return;
+        a.worker.execute(
+                () -> {
+                    try {
+                        Map<String, String> vault = readVaultMap(a);
+                        if (vault.isEmpty()) return;
+                        lastPanMirrorFingerprint = "";
+                        ensureVaultMirrorsForPanSearch(a, vault);
+                        SourceController.evictIdleVodEnginesForCookieSync(a);
+                    } catch (Throwable err) {
+                        AppLog.w("NetdiskCookieSync", "Async runtime cache mirror failed", err);
+                    }
+                });
     }
 
     static void purgeDriveCredentialsEverywhere(
@@ -4024,7 +4382,8 @@ final class NetdiskCookieSync {
         try {
             JSONObject record = new JSONObject(readTextFile(file, 64 * 1024));
             JSONObject user = "189".equals(drive) ? record : record.getJSONObject("user");
-            if (outgoing.equals(user.optString("cookie"))) deleteFileQuietly(file);
+            if (outgoing.equals(user.optString("cookie"))
+                    || outgoing.equals(user.optString("token"))) deleteFileQuietly(file);
             else if (outgoing.startsWith("{")) {
                 JSONObject login = new JSONObject(outgoing);
                 if (!user.optString("username").isEmpty()

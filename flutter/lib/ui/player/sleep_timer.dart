@@ -176,24 +176,28 @@ class SleepTimerWarningBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveReduce = reduceTransparency ||
+    final win = isWindowsDesktopUi;
+    final effectiveReduce = win ||
+        reduceTransparency ||
         IosLiquidGlassBridge.reduceTransparency ||
         GlassworkBackdrop.reduceTransparency.value ||
         GlassworkBackdrop.intensity.value <= 0.02 ||
         MediaQuery.highContrastOf(context);
-    final bgColor =
-        effectiveReduce ? const Color(0xF51E1E22) : const Color(0xCC16161C);
-    final borderColor = Colors.white.withValues(
-      alpha: effectiveReduce ? 0.45 : 0.24,
-    );
+    final bgColor = win
+        ? const Color(0xF51A1B1F)
+        : (effectiveReduce ? const Color(0xF51E1E22) : const Color(0xCC16161C));
+    final borderColor = win
+        ? const Color(0x28FFF7EB)
+        : Colors.white.withValues(alpha: effectiveReduce ? 0.45 : 0.24);
+    final btnRadius = win ? 6.0 : 999.0;
 
     return Container(
       key: const Key('sleep-timer-warning-banner'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: borderColor, width: 0.8),
+        borderRadius: BorderRadius.circular(win ? 10 : 999),
+        border: Border.all(color: borderColor, width: win ? 1.0 : 0.8),
         boxShadow: const [
           BoxShadow(
             color: Color(0x4D000000),
@@ -230,7 +234,7 @@ class SleepTimerWarningBanner extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             minimumSize: const Size(0, 26),
             color: AppleColors.systemBlue,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(btnRadius),
             onPressed: onExtend15m,
             child: const Text(
               '延长15分',
@@ -246,8 +250,8 @@ class SleepTimerWarningBanner extends StatelessWidget {
             key: const Key('sleep-timer-cancel'),
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
             minimumSize: const Size(0, 26),
-            color: const Color(0x33FFFFFF),
-            borderRadius: BorderRadius.circular(999),
+            color: win ? const Color(0xFF28292F) : const Color(0x33FFFFFF),
+            borderRadius: BorderRadius.circular(btnRadius),
             onPressed: onCancel,
             child: const Text(
               '取消',

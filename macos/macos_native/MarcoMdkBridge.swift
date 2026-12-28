@@ -648,6 +648,9 @@ final class MarcoMdkEngine: @unchecked Sendable {
   private var lastPaused: Bool = true
   private var lastAudioId: String = "0"
   private var lastSubId: String = "0"
+  private var autoMountSubtitles: Bool = true
+  private var didAutoSelectSubForLoad: Bool = false
+  private var userManuallySelectedSub: Bool = false
   private var currentAspectMode: MarcoAspectMode = .contain
 
   var callbacks = MarcoEngineCallbacks()
@@ -908,7 +911,8 @@ final class MarcoMdkEngine: @unchecked Sendable {
     aspectMode: MarcoAspectMode,
     speed: Double,
     volume: Double,
-    muted: Bool
+    muted: Bool,
+    autoMountSubtitles: Bool = true
   ) {
     let trimmedUrl = resolution.playUrl.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedUrl.isEmpty else {
@@ -930,7 +934,10 @@ final class MarcoMdkEngine: @unchecked Sendable {
     lastBuffering = false
     lastPaused = true
     lastAudioId = "0"
-    lastSubId = "0"
+    self.autoMountSubtitles = autoMountSubtitles
+    didAutoSelectSubForLoad = false
+    userManuallySelectedSub = false
+    lastSubId = autoMountSubtitles ? "auto" : "no"
     currentAspectMode = aspectMode
     stateLock.unlock()
 
@@ -1005,8 +1012,8 @@ final class MarcoMdkEngine: @unchecked Sendable {
         "avformat.protocol_whitelist",
         value: "udp,rtp,tcp,tls,data,file,http,https,crypto"
       )
-      handle.setProperty("subtitle", value: "1")
-      handle.setProperty("cc", value: "1")
+      handle.setProperty("subtitle", value: autoMountSubtitles ? "1" : "0")
+      handle.setProperty("cc", value: autoMountSubtitles ? "1" : "0")
 
       self.stateLock.lock()
       let staleBeforeMedia = (self.loadGeneration != gen) || self.isShuttingDown
@@ -1125,6 +1132,7 @@ final class MarcoMdkEngine: @unchecked Sendable {
 
   func selectSubtitleTrack(_ trackId: String) {
     stateLock.lock()
+    userManuallySelectedSub = true
     lastSubId = trackId
     stateLock.unlock()
     controlQueue.async { [weak self] in
@@ -1498,7 +1506,8 @@ final class MarcoMdkEngine: @unchecked Sendable {
 
     stateLock.lock()
     let activeAid = lastAudioId
-    let activeSid = lastSubId
+    var activeSid = lastSubId
+    let shouldAutoMountSub = autoMountSubtitles && !didAutoSelectSubForLoad && !userManuallySelectedSub
     stateLock.unlock()
 
     // Audio tracks (`sizeof(mdkAudioStreamInfo) == 40` on LP64)
@@ -1570,6 +1579,29 @@ final class MarcoMdkEngine: @unchecked Sendable {
             isDefault: i == 0,
             isSelected: activeSid == idStr || (activeSid == "auto" && i == 0)
           )
+        )
+      }
+    }
+
+    if !subList.isEmpty && shouldAutoMountSub,
+       let best = MarcoSubtitleAutoSelector.selectBestTrack(from: subList) {
+      let bestIdx = Int32(best.id) ?? 0
+      stateLock.lock()
+      didAutoSelectSubForLoad = true
+      lastSubId = best.id
+      stateLock.unlock()
+      activeSid = best.id
+      handle.setProperty("subtitle", value: "1")
+      handle.setActiveTracks(type: MDK_MEDIA_TYPE_SUBTITLE, tracks: [bestIdx])
+      subList = subList.map { track in
+        MarcoTrackInfo(
+          id: track.id,
+          title: track.title,
+          language: track.language,
+          codec: track.codec,
+          isImage: track.isImage,
+          isDefault: track.isDefault,
+          isSelected: track.id == best.id
         )
       }
     }

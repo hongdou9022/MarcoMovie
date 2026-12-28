@@ -834,7 +834,13 @@ class CloudMediaLease {
       final lower = entry.key.toLowerCase();
       if (!includeCookie && lower == 'cookie') continue;
       if (_provider == CloudMediaProvider.ali &&
-          const {'cookie', 'authorization', 'x-share-token'}.contains(lower)) {
+          const {
+            'cookie',
+            'authorization',
+            'x-share-token',
+            'x-signature',
+            'x-device-id',
+          }.contains(lower)) {
         continue;
       }
       target[entry.key] = entry.value;

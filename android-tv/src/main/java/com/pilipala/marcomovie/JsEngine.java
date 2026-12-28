@@ -52,8 +52,7 @@ public final class JsEngine implements SourceEngine {
     private final Map<String, String> modules = new HashMap<>();
     private final Object approvedExt;
     private final Map<String, String> approvedNetdiskCredentials;
-    private final CookieManager cookies =
-            new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
+    private final TvSpiderHttpGate.SessionScope httpSession = TvSpiderHttpGate.GLOBAL.newSession();
     private QuickJSContext context;
     private QuickJsDeadline nativeDeadline;
     private final long operationTimeoutMillis;
@@ -261,10 +260,13 @@ public final class JsEngine implements SourceEngine {
         if (s.api == null) return false;
         if (s.api.trim().toLowerCase(Locale.ROOT).startsWith("csp_")) return false;
         if (s.api.startsWith("file://")) {
-            return s.api.split("[?#]", 2)[0].toLowerCase(Locale.ROOT).matches(".*\\.(m?js|py)");
+            String lowerClean = stripQueryAndFragment(s.api).toLowerCase(Locale.ROOT);
+            return lowerClean.endsWith(".js")
+                    || lowerClean.endsWith(".mjs")
+                    || lowerClean.endsWith(".py");
         }
         if (Cms.isHttp(s.api)) {
-            String clean = s.api.split("[?#]", 2)[0];
+            String clean = stripQueryAndFragment(s.api);
             String lowerClean = clean.toLowerCase(Locale.ROOT);
             if (lowerClean.endsWith(".jar")) return false;
             try {
@@ -276,6 +278,14 @@ public final class JsEngine implements SourceEngine {
             return true;
         }
         return false;
+    }
+
+    private static String stripQueryAndFragment(String raw) {
+        if (raw == null) return "";
+        int q = raw.indexOf('?');
+        int h = raw.indexOf('#');
+        int cut = q < 0 ? h : (h < 0 ? q : Math.min(q, h));
+        return cut >= 0 ? raw.substring(0, cut) : raw;
     }
 
     static boolean hasRecognizedScriptExtension(String api) {
@@ -384,25 +394,26 @@ public final class JsEngine implements SourceEngine {
 
     JsEngine(Application application, Cms.Config config, Cms.Site selected, long timeoutMillis)
             throws Exception {
-        if (timeoutMillis < 100 || timeoutMillis > 45000)
-            throw new IllegalArgumentException("Invalid source operation deadline");
-        operationTimeoutMillis = timeoutMillis;
-        app = application;
-        site = selected;
-        approvedExt = NetdiskCookieSync.approvedExt(app, config, site);
-        approvedNetdiskCredentials = NetdiskCookieSync.approvedCredentials(app, config, site);
-        storage = app.getSharedPreferences("js-source-" + hash(site.key), 0);
-        if (!eligible(site)) throw new IOException("这个来源不是支持的 JavaScript 模块地址");
         try {
+            if (timeoutMillis < 100 || timeoutMillis > 45000)
+                throw new IllegalArgumentException("Invalid source operation deadline");
+            operationTimeoutMillis = timeoutMillis;
+            app = application;
+            site = selected;
+            approvedExt = NetdiskCookieSync.approvedExt(app, config, site);
+            approvedNetdiskCredentials = NetdiskCookieSync.approvedCredentials(app, config, site);
+            storage = app.getSharedPreferences("js-source-" + hash(site.key), 0);
+            if (!eligible(site)) throw new IOException("这个来源不是支持的 JavaScript 模块地址");
             execute(
                     () -> {
                         initialize();
                         return null;
                     });
-        } catch (Exception e) {
+        } catch (Throwable e) {
             failedOperation = true;
             close();
-            throw e;
+            if (e instanceof Exception) throw (Exception) e;
+            throw new IOException(e);
         }
     }
 
@@ -600,12 +611,11 @@ public final class JsEngine implements SourceEngine {
                 site.ext instanceof JSONObject && ((JSONObject) site.ext).has("_mm_entrySource");
         if (checkedScript)
             modules.put(site.api, Cms.optSafeString((JSONObject) site.ext, "_mm_entrySource", ""));
-        String spiderOptions =
-                new JSONObject()
-                        .put(
-                                "rawExtension",
-                                site.ext instanceof String ? site.ext : JSONObject.NULL)
-                        .toString();
+        Object rawExtCandidate =
+                !inlinePython && !checkedScript && approvedExt instanceof String
+                        ? approvedExt
+                        : (site.ext instanceof String ? site.ext : JSONObject.NULL);
+        String spiderOptions = new JSONObject().put("rawExtension", rawExtCandidate).toString();
         LocalSourcePackage.PythonPackage pythonPackage =
                 !inlinePython
                                 && site.api
@@ -1162,10 +1172,11 @@ public final class JsEngine implements SourceEngine {
             throw new IOException("CatVod 请求方法不能携带正文");
         for (int redirect = 0; redirect < 6; redirect++) {
             checkBudget();
+            if (httpSession.isCancelled()) {
+                throw new InterruptedIOException("JS 网络会话已取消");
+            }
             if (catvod && System.nanoTime() >= requestDeadline)
                 throw new SocketTimeoutException("CatVod 请求超时");
-            HttpURLConnection connection = ProxyAddress.openHttpConnection(next);
-            connection.setInstanceFollowRedirects(false);
             int remaining =
                     (int)
                             Math.max(
@@ -1178,141 +1189,164 @@ public final class JsEngine implements SourceEngine {
                             1,
                             Math.min(
                                     remaining, Math.min(requested > 0 ? requested : 15000, 20000)));
-            connection.setConnectTimeout(timeout);
-            connection.setReadTimeout(timeout);
-            connection.setRequestMethod(method);
-            connection.setRequestProperty("User-Agent", Cms.USER_AGENT);
-            boolean explicitAuthorization = false;
-            if (inputHeaders != null) {
-                Iterator<String> keys = inputHeaders.keys();
-                while (keys.hasNext()) {
-                    String key = keys.next(), v = inputHeaders.optString(key);
-                    if (!key.contains("\r")
-                            && !key.contains("\n")
-                            && !v.contains("\r")
-                            && !v.contains("\n")) {
-                        connection.setRequestProperty(key, v);
-                        if (key.equalsIgnoreCase("Authorization")) explicitAuthorization = true;
-                    }
-                }
-            }
-            if (!explicitAuthorization && urlAuthorization != null)
-                connection.setRequestProperty("Authorization", urlAuthorization);
-            URI uri = next.toURI();
-            if (forwardCookies)
-                for (Map.Entry<String, List<String>> h :
-                        cookies.get(uri, new HashMap<>()).entrySet())
-                    if (!h.getValue().isEmpty()
-                            && connection.getRequestProperty(h.getKey()) == null)
-                        connection.setRequestProperty(
-                                h.getKey(), android.text.TextUtils.join("; ", h.getValue()));
-            ScheduledFuture<?> transportDeadline = null;
-            try {
-                RequestScope.attach(connection);
-                if (catvod)
-                    transportDeadline =
-                            REQUEST_TIMEOUTS.schedule(
-                                    connection::disconnect, remaining, TimeUnit.MILLISECONDS);
-                if (body != null && !method.equals("GET") && !method.equals("HEAD")) {
-                    connection.setDoOutput(true);
-                    try (OutputStream output = connection.getOutputStream()) {
-                        output.write(body);
-                    }
-                }
-                int code = connection.getResponseCode();
-                if (!catvod) cookies.put(uri, connection.getHeaderFields());
-                if (Arrays.asList(301, 302, 303, 307, 308).contains(code)
-                        && opts.optInt("redirect", 1) != 0) {
-                    String location = connection.getHeaderField("Location");
-                    if (location == null) throw new IOException("JS 重定向缺少地址");
-                    URL redirected = new URL(next, location);
-                    if (!Cms.isHttp(redirected.toString())) throw new IOException("JS 重定向协议不支持");
-                    if (redirected.getUserInfo() != null)
-                        throw new IOException("JS 重定向地址不能包含用户名密码");
-                    boolean sameOrigin =
-                            next.getProtocol().equalsIgnoreCase(redirected.getProtocol())
-                                    && next.getHost().equalsIgnoreCase(redirected.getHost())
-                                    && (next.getPort() < 0 ? next.getDefaultPort() : next.getPort())
-                                            == (redirected.getPort() < 0
-                                                    ? redirected.getDefaultPort()
-                                                    : redirected.getPort());
-                    if (!sameOrigin) {
-                        urlAuthorization = null;
-                        forwardCookies = false;
-                        if (inputHeaders != null) {
-                            JSONObject forwarded = new JSONObject();
-                            Iterator<String> keys = inputHeaders.keys();
-                            while (keys.hasNext()) {
-                                String key = keys.next();
-                                if (!key.equalsIgnoreCase("Authorization")
-                                        && !key.equalsIgnoreCase("Proxy-Authorization")
-                                        && !key.equalsIgnoreCase("Cookie")
-                                        && !key.equalsIgnoreCase("Cookie2"))
-                                    forwarded.put(key, inputHeaders.opt(key));
-                            }
-                            inputHeaders = forwarded;
+            try (TvSpiderHttpGate.Permit ignoredPermit =
+                    TvSpiderHttpGate.GLOBAL.acquire(httpSession, timeout)) {
+                checkBudget();
+                HttpURLConnection connection = ProxyAddress.openHttpConnection(next);
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(timeout);
+                connection.setReadTimeout(timeout);
+                connection.setRequestMethod(method);
+                connection.setRequestProperty("User-Agent", Cms.USER_AGENT);
+                boolean explicitAuthorization = false;
+                if (inputHeaders != null) {
+                    Iterator<String> keys = inputHeaders.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next(), v = inputHeaders.optString(key);
+                        if (!key.contains("\r")
+                                && !key.contains("\n")
+                                && !v.contains("\r")
+                                && !v.contains("\n")) {
+                            connection.setRequestProperty(key, v);
+                            if (key.equalsIgnoreCase("Authorization")) explicitAuthorization = true;
                         }
                     }
-                    next = redirected;
-                    if (code == 303 || code == 302 && method.equals("POST")) {
-                        method = "GET";
-                        body = null;
+                }
+                if (!explicitAuthorization && urlAuthorization != null)
+                    connection.setRequestProperty("Authorization", urlAuthorization);
+                URI uri = next.toURI();
+                if (forwardCookies && connection.getRequestProperty("Cookie") == null) {
+                    String scopedCookie =
+                            httpSession.cookies().cookieHeaderFor(uri, System.currentTimeMillis());
+                    if (!scopedCookie.isEmpty()) {
+                        connection.setRequestProperty("Cookie", scopedCookie);
                     }
-                    continue;
                 }
-                JSONObject headers = new JSONObject();
-                for (Map.Entry<String, List<String>> h : connection.getHeaderFields().entrySet())
-                    if (h.getKey() != null)
-                        headers.put(
-                                h.getKey().toLowerCase(Locale.ROOT),
-                                android.text.TextUtils.join(", ", h.getValue()));
-                byte[] bytes;
-                InputStream stream =
-                        code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                String compression = connection.getContentEncoding();
-                if (stream != null && "gzip".equalsIgnoreCase(compression))
-                    stream = new java.util.zip.GZIPInputStream(stream);
-                else if (stream != null && "deflate".equalsIgnoreCase(compression))
-                    stream = new java.util.zip.InflaterInputStream(stream);
-                if (stream == null) bytes = new byte[0];
-                else
-                    try (InputStream in = stream) {
-                        bytes = read(in, catvod ? 6 * 1024 * 1024 : 8 * 1024 * 1024);
+                ScheduledFuture<?> transportDeadline = null;
+                AutoCloseable abortReg = httpSession.registerAbortHook(connection::disconnect);
+                try {
+                    if (httpSession.isCancelled()) {
+                        throw new InterruptedIOException("JS 网络会话已取消");
                     }
-                if (catvod && System.nanoTime() >= requestDeadline)
-                    throw new SocketTimeoutException("CatVod 请求超时");
-                JSONObject response = new JSONObject();
-                response.put("code", code);
-                response.put("headers", headers);
-                response.put("url", next.toString());
-                if (opts.optInt("buffer", 0) == 2)
-                    response.put("content", Base64.encodeToString(bytes, Base64.NO_WRAP));
-                else if (opts.optInt("buffer", 0) == 1) {
-                    JSONArray numbers = new JSONArray();
-                    for (byte b : bytes) numbers.put(b & 255);
-                    response.put("content", numbers);
-                } else {
-                    String encoding = opts.optString("encoding", "UTF-8");
-                    java.util.regex.Matcher charset =
-                            java.util.regex.Pattern.compile(
-                                            "charset=([^;\\s]+)",
-                                            java.util.regex.Pattern.CASE_INSENSITIVE)
-                                    .matcher(headers.optString("content-type"));
-                    if (charset.find()) encoding = charset.group(1).replace("\"", "");
-                    if (!Charset.isSupported(encoding)) encoding = "UTF-8";
-                    response.put("content", new String(bytes, encoding));
+                    RequestScope.attach(connection);
+                    if (catvod)
+                        transportDeadline =
+                                REQUEST_TIMEOUTS.schedule(
+                                        connection::disconnect, remaining, TimeUnit.MILLISECONDS);
+                    if (body != null && !method.equals("GET") && !method.equals("HEAD")) {
+                        connection.setDoOutput(true);
+                        try (OutputStream output = connection.getOutputStream()) {
+                            output.write(body);
+                        }
+                    }
+                    int code = connection.getResponseCode();
+                    if (!catvod) {
+                        Map<String, List<String>> respHeaders = connection.getHeaderFields();
+                        httpSession
+                                .cookies()
+                                .storeResponseCookies(uri, respHeaders, System.currentTimeMillis());
+                    }
+                    if (Arrays.asList(301, 302, 303, 307, 308).contains(code)
+                            && opts.optInt("redirect", 1) != 0) {
+                        String location = connection.getHeaderField("Location");
+                        if (location == null) throw new IOException("JS 重定向缺少地址");
+                        URL redirected = new URL(next, location);
+                        if (!Cms.isHttp(redirected.toString()))
+                            throw new IOException("JS 重定向协议不支持");
+                        if (redirected.getUserInfo() != null)
+                            throw new IOException("JS 重定向地址不能包含用户名密码");
+                        boolean sameOrigin =
+                                next.getProtocol().equalsIgnoreCase(redirected.getProtocol())
+                                        && next.getHost().equalsIgnoreCase(redirected.getHost())
+                                        && (next.getPort() < 0
+                                                        ? next.getDefaultPort()
+                                                        : next.getPort())
+                                                == (redirected.getPort() < 0
+                                                        ? redirected.getDefaultPort()
+                                                        : redirected.getPort());
+                        if (!sameOrigin) {
+                            urlAuthorization = null;
+                            forwardCookies = false;
+                            if (inputHeaders != null) {
+                                JSONObject forwarded = new JSONObject();
+                                Iterator<String> keys = inputHeaders.keys();
+                                while (keys.hasNext()) {
+                                    String key = keys.next();
+                                    if (!key.equalsIgnoreCase("Authorization")
+                                            && !key.equalsIgnoreCase("Proxy-Authorization")
+                                            && !key.equalsIgnoreCase("Cookie")
+                                            && !key.equalsIgnoreCase("Cookie2"))
+                                        forwarded.put(key, inputHeaders.opt(key));
+                                }
+                                inputHeaders = forwarded;
+                            }
+                        }
+                        next = redirected;
+                        if (code == 303 || code == 302 && method.equals("POST")) {
+                            method = "GET";
+                            body = null;
+                        }
+                        continue;
+                    }
+                    JSONObject headers = new JSONObject();
+                    for (Map.Entry<String, List<String>> h :
+                            connection.getHeaderFields().entrySet())
+                        if (h.getKey() != null)
+                            headers.put(
+                                    h.getKey().toLowerCase(Locale.ROOT),
+                                    android.text.TextUtils.join(", ", h.getValue()));
+                    byte[] bytes;
+                    InputStream stream =
+                            code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+                    String compression = connection.getContentEncoding();
+                    if (stream != null && "gzip".equalsIgnoreCase(compression))
+                        stream = new java.util.zip.GZIPInputStream(stream);
+                    else if (stream != null && "deflate".equalsIgnoreCase(compression))
+                        stream = new java.util.zip.InflaterInputStream(stream);
+                    if (stream == null) bytes = new byte[0];
+                    else
+                        try (InputStream in = stream) {
+                            bytes = read(in, catvod ? 6 * 1024 * 1024 : 8 * 1024 * 1024);
+                        }
+                    if (catvod && System.nanoTime() >= requestDeadline)
+                        throw new SocketTimeoutException("CatVod 请求超时");
+                    JSONObject response = new JSONObject();
+                    response.put("code", code);
+                    response.put("headers", headers);
+                    response.put("url", next.toString());
+                    if (opts.optInt("buffer", 0) == 2)
+                        response.put("content", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                    else if (opts.optInt("buffer", 0) == 1) {
+                        JSONArray numbers = new JSONArray();
+                        for (byte b : bytes) numbers.put(b & 255);
+                        response.put("content", numbers);
+                    } else {
+                        String encoding = opts.optString("encoding", "UTF-8");
+                        java.util.regex.Matcher charset =
+                                java.util.regex.Pattern.compile(
+                                                "charset=([^;\\s]+)",
+                                                java.util.regex.Pattern.CASE_INSENSITIVE)
+                                        .matcher(headers.optString("content-type"));
+                        if (charset.find()) encoding = charset.group(1).replace("\"", "");
+                        if (!Charset.isSupported(encoding)) encoding = "UTF-8";
+                        response.put("content", new String(bytes, encoding));
+                    }
+                    return response.toString();
+                } finally {
+                    try {
+                        abortReg.close();
+                    } catch (Throwable ignored) {
+                    }
+                    if (transportDeadline != null) {
+                        transportDeadline.cancel(false);
+                        // API 23-compatible removal avoids retaining completed connections
+                        // (and their buffers) until the original operation deadline.
+                        if (transportDeadline instanceof Runnable)
+                            REQUEST_TIMEOUTS.remove((Runnable) transportDeadline);
+                    }
+                    RequestScope.detach(connection);
+                    connection.disconnect();
                 }
-                return response.toString();
-            } finally {
-                if (transportDeadline != null) {
-                    transportDeadline.cancel(false);
-                    // API 23-compatible removal avoids retaining completed connections
-                    // (and their buffers) until the original operation deadline.
-                    if (transportDeadline instanceof Runnable)
-                        REQUEST_TIMEOUTS.remove((Runnable) transportDeadline);
-                }
-                RequestScope.detach(connection);
-                connection.disconnect();
             }
         }
         throw new IOException("JS 请求重定向过多");
@@ -1558,6 +1592,43 @@ public final class JsEngine implements SourceEngine {
         return normalizePlayerResult(call("play", flag, id, new JSONArray()));
     }
 
+    @Override
+    public boolean supportsCustomAction() {
+        try {
+            String res =
+                    execute(
+                            () ->
+                                    Boolean.TRUE.equals(
+                                                    context.evaluate(
+                                                            "typeof globalThis.__movieSpider==='object'"
+                                                                    + "&&globalThis.__movieSpider!==null"
+                                                                    + "&&typeof globalThis.__movieSpider.action==='function'",
+                                                            "has-action.js"))
+                                            ? "1"
+                                            : "0");
+            return "1".equals(res);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public String action(String action) throws Exception {
+        return execute(
+                () -> {
+                    JSONArray a = new JSONArray().put(action == null ? "" : action);
+                    String invocation =
+                            "(()=>{const fn=__movieSpider['action'];"
+                                    + "if(typeof fn!=='function')throw new Error('Spider API is missing: action');"
+                                    + "return Promise.resolve(fn.apply(__movieSpider,"
+                                    + a.toString()
+                                    + ")).then(v=>v==null?'':(typeof v==='string'?v:JSON.stringify(v)));})()";
+                    Object result = evaluateSettled(context, invocation, "source-action.js");
+                    checkBudget();
+                    return result instanceof String ? (String) result : "";
+                });
+    }
+
     /** DRPY may retain its sniff flag after lazy has already resolved a media URL. */
     static String normalizePlayerResult(String response) throws JSONException {
         JSONObject result = new JSONObject(response);
@@ -1744,8 +1815,11 @@ public final class JsEngine implements SourceEngine {
             if (closed) return;
             closed = true;
             ACTIVE.remove(proxyKey, this);
-            CURRENT.remove(site.key, this);
+            if (site != null && site.key != null) {
+                CURRENT.remove(site.key, this);
+            }
         }
+        httpSession.cancelAll();
         OperationState running = activeOperation;
         boolean destroySource = initialized && catvodModule && !failedOperation && running == null;
         if (running != null) running.cancel();

@@ -259,6 +259,24 @@ public final class LaneEChecks {
                                     "SecureStorage.clearWebdavPass",
                                     "TmdbArtwork.configure")));
 
+    private static final Set<String> WHITELISTED_TV_NATIVE_CRASH_GUARD_METHODS =
+            Collections.unmodifiableSet(
+                    new HashSet<>(
+                            Arrays.asList(
+                                    "TvSpiderBootGuard.commit",
+                                    "TvSpiderBootGuard.promoteUncleanBootIfAny",
+                                    "TvSpiderBootGuard.beginJarInit",
+                                    "TvSpiderBootGuard.markJarHealthy",
+                                    "TvSpiderBootGuard.cancelJarInit",
+                                    "TvSpiderBootGuard.recordJarFailure",
+                                    "TvSpiderBootGuard.clearAll",
+                                    "TvSpiderBootGuard.clearJarLocked",
+                                    "TvWebViewCompat.isDisabledByCrashGuard",
+                                    "TvWebViewCompat.beginNativeGuard",
+                                    "TvWebViewCompat.releaseRefcountedGuard",
+                                    "TvWebViewCompat.recordWebViewCrash",
+                                    "TvWebViewCompat.resetCrashGuard")));
+
     private static final class CommitSite {
         final String classAndMethod;
         final String methodBody;
@@ -452,7 +470,8 @@ public final class LaneEChecks {
             }
             if (workerCommit(site)
                     || backupRestoreCommit(site)
-                    || WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)) {
+                    || WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)
+                    || WHITELISTED_TV_NATIVE_CRASH_GUARD_METHODS.contains(site.classAndMethod)) {
                 continue;
             }
             violations.add(site.classAndMethod + ":" + site.lineNumber + " -> " + site.lineText);
@@ -489,7 +508,9 @@ public final class LaneEChecks {
                     } else if (backupRestoreCommit(site)) {
                         allowedBackupRestoreCount++;
                     } else if (workerCommit(site)
-                            || WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)) {
+                            || WHITELISTED_SECURE_STORAGE_METHODS.contains(site.classAndMethod)
+                            || WHITELISTED_TV_NATIVE_CRASH_GUARD_METHODS.contains(
+                                    site.classAndMethod)) {
                         allowedSecureStorageCount++;
                     } else {
                         violations.add(

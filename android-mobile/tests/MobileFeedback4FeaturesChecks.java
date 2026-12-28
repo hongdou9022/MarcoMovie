@@ -115,21 +115,28 @@ public final class MobileFeedback4FeaturesChecks {
         String clean1 =
                 OnlineSubtitleDanmakuService.defaultOnlineSubtitleQuery(
                         "[4K臻彩] 庆余年 第二季 【国语中字】 蓝光原盘");
-        check("庆余年 第二季".equals(clean1), "F1: defaultOnlineSubtitleQuery strips quality/edition modifiers (got=" + clean1 + ")");
+        check(
+                "庆余年 第二季".equals(clean1),
+                "F1: defaultOnlineSubtitleQuery strips quality/edition modifiers (got="
+                        + clean1
+                        + ")");
 
         String clean2 =
-                OnlineSubtitleDanmakuService.defaultOnlineSubtitleQuery(
-                        "沙丘2 (2024) [HDR] 未删减版");
+                OnlineSubtitleDanmakuService.defaultOnlineSubtitleQuery("沙丘2 (2024) [HDR] 未删减版");
         check(
                 clean2.contains("沙丘2") && !clean2.contains("HDR") && !clean2.contains("未删减"),
-                "F1: defaultOnlineSubtitleQuery strips trailing HDR/uncut modifiers (got=" + clean2 + ")");
+                "F1: defaultOnlineSubtitleQuery strips trailing HDR/uncut modifiers (got="
+                        + clean2
+                        + ")");
 
         String manual =
                 OnlineSubtitleDanmakuService.normalizeManualSubtitleQuery(
                         "  Breaking   Bad\tS01E01\n");
         check(
                 "Breaking Bad S01E01".equals(manual),
-                "F1: normalizeManualSubtitleQuery preserves intentional season/episode tokens (got=" + manual + ")");
+                "F1: normalizeManualSubtitleQuery preserves intentional season/episode tokens (got="
+                        + manual
+                        + ")");
 
         String resolvedManual =
                 OnlineSubtitleDanmakuService.resolveOnlineSubtitleQuery("Dune 2021 HDR", true);
@@ -153,7 +160,8 @@ public final class MobileFeedback4FeaturesChecks {
                         && controlsSrc.contains("REMEMBERED_SUBTITLE_QUERIES")
                         && controlsSrc.contains("void showMobileSubtitleSheet(int initialTab)")
                         && controlsSrc.contains("showMobileSubtitleSheet(tab);")
-                        && controlsSrc.contains("searchOnlineSubtitlesAsync(\n                            a,\n                            typed,\n                            true,")
+                        && controlsSrc.contains(
+                                "searchOnlineSubtitlesAsync(\n                            a,\n                            typed,\n                            true,")
                         && subSvcSrc.contains("defaultOnlineSubtitleQuery(")
                         && subSvcSrc.contains("normalizeManualSubtitleQuery("),
                 "F1 wiring: PlaybackControls exposes editable title input, manual search trigger, session memory, and unified HUD routing");
@@ -180,8 +188,7 @@ public final class MobileFeedback4FeaturesChecks {
                                         Prefs.sanitizeMobileSetting(
                                                 Prefs.MOBILE_SEARCH_PINNED_SITES,
                                                 "{\"o:abc\":[\"s1\"]}"))
-                        && Prefs.sanitizeMobileSetting(
-                                        Prefs.MOBILE_SEARCH_PINNED_SITES, "not-json")
+                        && Prefs.sanitizeMobileSetting(Prefs.MOBILE_SEARCH_PINNED_SITES, "not-json")
                                 == null,
                 "F2: Prefs.sanitizeMobileSetting validates HISTORY_CROSS_SOURCE_MERGE and MOBILE_SEARCH_PINNED_SITES");
 
@@ -212,8 +219,7 @@ public final class MobileFeedback4FeaturesChecks {
         }
         boolean foundTmdbToggle = false;
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.search("使用 TMDB")) {
-            if ("ms-tmdb-enabled".equals(e.key)
-                    && e.subPage == MobileSettingsIndex.SUB_SERVICES) {
+            if ("ms-tmdb-enabled".equals(e.key) && e.subPage == MobileSettingsIndex.SUB_SERVICES) {
                 foundTmdbToggle = true;
             }
         }
@@ -237,7 +243,8 @@ public final class MobileFeedback4FeaturesChecks {
                         && !settingsSrc.contains("\"ms-grp-contact\"")
                         && settingsSrc.contains("showTmdbPersonalApiSheet(shell.a, saved, false,")
                         && settingsSrc.contains("showTmdbPersonalApiSheet(a, saved, true,")
-                        && settingsSrc.contains("showRatingSettingsSheet(\n                                        a, () -> reloadPreservingScroll(shell, sv), false)")
+                        && settingsSrc.contains(
+                                "showRatingSettingsSheet(\n                                        a, () -> reloadPreservingScroll(shell, sv), false)")
                         && ratingsSrc.contains("final boolean showApiShortcuts"),
                 "F2 wiring: root overview and settings sub-sheets eliminate duplicate entries to the same pages");
     }
@@ -253,7 +260,9 @@ public final class MobileFeedback4FeaturesChecks {
         cfg.sites.addAll(Arrays.asList(s1, s2, s3, s4));
         String scopeA = MobileSearchPage.configScopeKey("https://sub.example/a.json", cfg);
         String scopeB = MobileSearchPage.configScopeKey("https://sub.example/b.json", cfg);
-        check(!scopeA.equals(scopeB), "F3: distinct subscriptions produce distinct pinned-source scopes");
+        check(
+                !scopeA.equals(scopeB),
+                "F3: distinct subscriptions produce distinct pinned-source scopes");
 
         Set<String> pinnedA = new LinkedHashSet<>(Arrays.asList("quark_4k", "baidu_hd"));
         Set<String> pinnedB = new LinkedHashSet<>(Collections.singletonList("cms_fast"));
@@ -275,13 +284,15 @@ public final class MobileFeedback4FeaturesChecks {
                 "F3: clearing one scope preserves other scopes");
 
         Set<String> withStale =
-                new LinkedHashSet<>(Arrays.asList("quark_4k", "deleted_old_site", "hidden_nonsearch"));
+                new LinkedHashSet<>(
+                        Arrays.asList("quark_4k", "deleted_old_site", "hidden_nonsearch"));
         Set<String> eff = MobileSearchPage.resolveEffectiveSelectedSiteKeys(withStale, cfg.sites);
         check(
                 eff.size() == 1 && eff.contains("quark_4k"),
                 "F3: resolveEffectiveSelectedSiteKeys strips stale and non-searchable site keys");
 
-        List<Cms.Site> onlyPinned = MobileSearchPage.filterSitesByPinnedSelection(available, pinnedA);
+        List<Cms.Site> onlyPinned =
+                MobileSearchPage.filterSitesByPinnedSelection(available, pinnedA);
         check(
                 onlyPinned.size() == 2
                         && "quark_4k".equals(onlyPinned.get(0).key)
@@ -382,7 +393,8 @@ public final class MobileFeedback4FeaturesChecks {
                         && enriched.updated == 20_000L,
                 "F4: WatchHistory.enrichIdentity backfills TMDB/Douban IDs without mutating position or timestamp");
 
-        // 4B: Matching rules (TMDB alias, Douban subject, title+season fallback, and conflict guards)
+        // 4B: Matching rules (TMDB alias, Douban subject, title+season fallback, and conflict
+        // guards)
         WatchHistory.Entry enInterstellar =
                 historyEntry(
                         "site_en",
@@ -455,16 +467,46 @@ public final class MobileFeedback4FeaturesChecks {
 
         WatchHistory.Entry s1Entry =
                 historyEntry(
-                        "site_a", "s1", "庆余年 第一季", "直连", "第5集", 4, 500_000, 2_700_000, 10_000L,
-                        "tv:95932", "25853071", "2019");
+                        "site_a",
+                        "s1",
+                        "庆余年 第一季",
+                        "直连",
+                        "第5集",
+                        4,
+                        500_000,
+                        2_700_000,
+                        10_000L,
+                        "tv:95932",
+                        "25853071",
+                        "2019");
         WatchHistory.Entry s2Entry =
                 historyEntry(
-                        "site_b", "s2", "庆余年 第二季", "夸克", "第5集", 4, 800_000, 2_700_000, 20_000L,
-                        "tv:95932", "34937650", "2024");
+                        "site_b",
+                        "s2",
+                        "庆余年 第二季",
+                        "夸克",
+                        "第5集",
+                        4,
+                        800_000,
+                        2_700_000,
+                        20_000L,
+                        "tv:95932",
+                        "34937650",
+                        "2024");
         WatchHistory.Entry s2Alias =
                 historyEntry(
-                        "site_c", "s2c", "庆余年2 [4K HDR]", "百度", "第5集", 4, 1_100_000, 2_700_000, 30_000L,
-                        "", "", "");
+                        "site_c",
+                        "s2c",
+                        "庆余年2 [4K HDR]",
+                        "百度",
+                        "第5集",
+                        4,
+                        1_100_000,
+                        2_700_000,
+                        30_000L,
+                        "",
+                        "",
+                        "");
         check(
                 CrossSourceHistoryMerger.matchKind(
                                 CrossSourceHistoryMerger.extractIdentity(s1Entry),
@@ -481,12 +523,12 @@ public final class MobileFeedback4FeaturesChecks {
         // Remake year conflict guard
         WatchHistory.Entry remake1983 =
                 historyEntry(
-                        "site_a", "r1", "射雕英雄传", "直连", "第1集", 0, 100_000, 2_700_000, 10_000L,
-                        "", "", "1983");
+                        "site_a", "r1", "射雕英雄传", "直连", "第1集", 0, 100_000, 2_700_000, 10_000L, "",
+                        "", "1983");
         WatchHistory.Entry remake2017 =
                 historyEntry(
-                        "site_b", "r2", "射雕英雄传", "夸克", "第1集", 0, 200_000, 2_700_000, 20_000L,
-                        "", "", "2017");
+                        "site_b", "r2", "射雕英雄传", "夸克", "第1集", 0, 200_000, 2_700_000, 20_000L, "",
+                        "", "2017");
         check(
                 CrossSourceHistoryMerger.matchKind(
                                 CrossSourceHistoryMerger.extractIdentity(remake1983),
@@ -535,7 +577,13 @@ public final class MobileFeedback4FeaturesChecks {
         List<WatchHistory.Entry> historyAfterSubway = Collections.singletonList(seeded);
         CrossSourceHistoryMerger.BookmarkMatchResult detailMatch =
                 CrossSourceHistoryMerger.findBestBookmarkForVideo(
-                        historyAfterSubway, quarkSite, quarkVideo, "tv:197067", "26647087", "2023", true);
+                        historyAfterSubway,
+                        quarkSite,
+                        quarkVideo,
+                        "tv:197067",
+                        "26647087",
+                        "2023",
+                        true);
         check(
                 detailMatch != null
                         && detailMatch.fromCrossSource
@@ -592,7 +640,14 @@ public final class MobileFeedback4FeaturesChecks {
                         50_000L,
                         ep5Resume.bookmark);
         Cms.Episode lowEp5 = ep("第5集", "https://cdn.example/ep5.m3u8");
-        Cms.Line lowLine = line("极速直连", ep("第1集", "u1"), ep("第2集", "u2"), ep("第3集", "u3"), ep("第4集", "u4"), lowEp5);
+        Cms.Line lowLine =
+                line(
+                        "极速直连",
+                        ep("第1集", "u1"),
+                        ep("第2集", "u2"),
+                        ep("第3集", "u3"),
+                        ep("第4集", "u4"),
+                        lowEp5);
         Cms.Video lowVideo = video("vid_100", "三体", "2023", lowLine);
         List<WatchHistory.Entry> bothHistory = Arrays.asList(quarkNewer, seeded);
         CrossSourceHistoryMerger.EpisodeResumeMatch backToMobile =

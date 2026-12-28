@@ -875,6 +875,7 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
     private var currentVideos: [CmsVideo] = []
     private var cinemaColorByVideoId: [String: UIColor] = [:]
     private var imageTokens: [PosterImageLoadToken] = []
+    private var textlessTokens: [UUID] = []
     private var liveRefreshTask: Task<Void, Never>?
     private var logoPrewarmTask: Task<Void, Never>?
 
@@ -2396,6 +2397,8 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
     private func cancelAllImageLoads() {
         imageTokens.forEach { $0.cancel() }
         imageTokens.removeAll()
+        textlessTokens.forEach { PosterImageLoader.shared.cancelTextlessKeyArtLoad($0) }
+        textlessTokens.removeAll()
     }
 
     private func rebuildSlabLayers() {
@@ -2407,6 +2410,8 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
 
         let expectedPreset = activePresetId
         let fallbackTint = activePresetCinemaAccent()
+        let tmdbKey = store.storage.tmdbApiKey()
+        let isDemoMode = store.isSimulatorDemoMode
 
         for (index, video) in currentVideos.enumerated() {
             let slab = StudioPosterSlab3DLayer()
@@ -2415,13 +2420,45 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
             helixTransformLayer.addSublayer(slab)
             slabLayers.append(slab)
 
-            // Fast-path sync memory cache hit
-            if let cached = PosterImageLoader.shared.cachedImage(
-                urlString: video.poster,
-                isPrivate: false,
-                title: video.title,
-                year: video.year
-            ) {
+            let lookupTitle = CanonicalTitleCleaner.clean(video.title).trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveTitle = lookupTitle.isEmpty
+                ? video.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                : lookupTitle
+            let lookupYear = CanonicalTitleCleaner.extractYear(from: video.title, fallbackYear: video.year)
+            let animeDecision = AnimeContextResolver.resolve(video: video, override: nil)
+            let wantMotionComic = animeDecision.isMotionComic
+            let isAnime = animeDecision.isAnime
+
+            // 1. 0ms Pure Textless Key-Art memory cache hit (prevents titled posters from overlapping focusTitleView ClearLogo)
+            if !effectiveTitle.isEmpty,
+               let cachedTextless = PosterImageLoader.shared.cachedTextlessKeyArt(
+                   title: effectiveTitle,
+                   year: lookupYear,
+                   preferPortrait: true,
+                   wantMotionComic: wantMotionComic,
+                   isAnime: isAnime,
+                   allowCleanBackdropRescue: false
+               )
+            {
+                slab.setPosterImage(cachedTextless)
+                extractAndApplyCinemaColor(
+                    from: cachedTextless,
+                    video: video,
+                    slabIndex: index,
+                    expectedPreset: expectedPreset,
+                    onlyIfMissing: false
+                )
+                continue
+            }
+
+            if (isDemoMode || effectiveTitle.isEmpty),
+               let cached = PosterImageLoader.shared.cachedImage(
+                   urlString: video.poster,
+                   isPrivate: false,
+                   title: video.title,
+                   year: video.year
+               )
+            {
                 slab.setPosterImage(cached)
                 extractAndApplyCinemaColor(
                     from: cached,
@@ -2433,7 +2470,7 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
                 continue
             }
 
-            // Instant high-craft studio placeholder prevents blank rectangles offline
+            // Instant high-craft textless studio placeholder prevents blank rectangles offline
             let placeholder = PosterImageLoader.makeStudioPlaceholder(
                 title: video.title,
                 subtitle: video.remarks,
@@ -2451,30 +2488,78 @@ public final class StudioRibbonHelixViewController: UIViewController, UIGestureR
                 onlyIfMissing: true
             )
 
-            // Load crisp 1400px posters into standard card bucket (never polluting .heroUhd)
-            if let token = PosterImageLoader.shared.loadImage(
-                urlString: video.poster,
-                isPrivate: false,
-                title: video.title,
-                year: video.year,
-                preferHighRes: false,
-                maxPixelDimension: 1400
-            ) { [weak self] loaded in
+            let startFallbackPosterLoad: () -> Void = { [weak self] in
                 guard let self = self,
                       self.activePresetId == expectedPreset,
-                      index < self.slabLayers.count,
-                      let loaded = loaded
+                      index < self.slabLayers.count
                 else { return }
-                self.slabLayers[index].setPosterImage(loaded)
-                self.extractAndApplyCinemaColor(
-                    from: loaded,
-                    video: video,
-                    slabIndex: index,
-                    expectedPreset: expectedPreset,
-                    onlyIfMissing: false
-                )
-            } {
-                imageTokens.append(token)
+                if let token = PosterImageLoader.shared.loadImage(
+                    urlString: video.poster,
+                    isPrivate: false,
+                    title: video.title,
+                    year: video.year,
+                    preferHighRes: false,
+                    maxPixelDimension: 1400
+                ) { [weak self] loaded in
+                    guard let self = self,
+                          self.activePresetId == expectedPreset,
+                          index < self.slabLayers.count,
+                          let loaded = loaded
+                    else { return }
+                    self.slabLayers[index].setPosterImage(loaded)
+                    self.extractAndApplyCinemaColor(
+                        from: loaded,
+                        video: video,
+                        slabIndex: index,
+                        expectedPreset: expectedPreset,
+                        onlyIfMissing: false
+                    )
+                } {
+                    self.imageTokens.append(token)
+                }
+            }
+
+            if !isDemoMode && !effectiveTitle.isEmpty {
+                let trimmedPoster = video.poster.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedBackdrop = video.backdropUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanBackdrop: String? = (!trimmedBackdrop.isEmpty && trimmedBackdrop != trimmedPoster)
+                    ? trimmedBackdrop
+                    : nil
+                let textlessToken = PosterImageLoader.shared.loadTextlessKeyArt(
+                    title: effectiveTitle,
+                    year: lookupYear,
+                    preferPortrait: true,
+                    tmdbApiKey: tmdbKey,
+                    maxPixelDimension: 1600,
+                    videoId: video.id,
+                    videoBackdropUrl: cleanBackdrop,
+                    hasOriginalPoster: !trimmedPoster.isEmpty,
+                    wantMotionComic: wantMotionComic,
+                    isAnime: isAnime,
+                    allowCleanBackdropRescue: false
+                ) { @MainActor [weak self] cleanImage in
+                    guard let self = self,
+                          self.activePresetId == expectedPreset,
+                          index < self.slabLayers.count
+                    else { return }
+                    guard let cleanImage = cleanImage else {
+                        startFallbackPosterLoad()
+                        return
+                    }
+                    self.slabLayers[index].setPosterImage(cleanImage)
+                    self.extractAndApplyCinemaColor(
+                        from: cleanImage,
+                        video: video,
+                        slabIndex: index,
+                        expectedPreset: expectedPreset,
+                        onlyIfMissing: false
+                    )
+                }
+                if let textlessToken = textlessToken {
+                    textlessTokens.append(textlessToken)
+                }
+            } else {
+                startFallbackPosterLoad()
             }
         }
     }

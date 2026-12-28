@@ -25,6 +25,13 @@ import 'test_storage_helper.dart';
 
 class _WiringNativePlatform extends Fake implements NativePlayer {
   final List<(String key, String value)> properties = [];
+  void Function(int)? select;
+
+  @override
+  Future<String> getProperty(String property,
+          {bool waitForInitialization = true}) async =>
+      properties.lastWhere((pair) => pair.$1 == property,
+          orElse: () => (property, '')).$2;
 
   @override
   Future<void> setProperty(
@@ -33,6 +40,7 @@ class _WiringNativePlatform extends Fake implements NativePlayer {
     bool waitForInitialization = true,
   }) async {
     properties.add((property, value));
+    if (property == 'playlist-pos') select?.call(int.parse(value));
   }
 }
 
@@ -42,7 +50,7 @@ class _WiringPlayerState extends Fake implements PlayerState {
   @override
   int? get height => 1080;
   @override
-  Playlist get playlist => const Playlist([]);
+  Playlist playlist = const Playlist([]);
   @override
   bool get playing => true;
   @override
@@ -64,6 +72,9 @@ class _WiringPlayerState extends Fake implements PlayerState {
 }
 
 class _WiringPlayerStream extends Fake implements PlayerStream {
+  final paramsCtrl = StreamController<VideoParams>.broadcast();
+  @override
+  Stream<VideoParams> get videoParams => paramsCtrl.stream;
   final widthCtrl = StreamController<int?>.broadcast();
   final heightCtrl = StreamController<int?>.broadcast();
   final trackCtrl = StreamController<Track>.broadcast();
@@ -101,6 +112,7 @@ class _WiringPlayerStream extends Fake implements PlayerStream {
 
   Future<void> close() async {
     await Future.wait([
+      paramsCtrl.close(),
       widthCtrl.close(),
       heightCtrl.close(),
       trackCtrl.close(),
@@ -117,6 +129,11 @@ class _WiringPlayerStream extends Fake implements PlayerStream {
 }
 
 class _WiringFakeNativePlayer extends Fake implements Player {
+  _WiringFakeNativePlayer() {
+    native.select = (index) {
+      _state.playlist = Playlist(_state.playlist.medias, index: index);
+    };
+  }
   final _WiringNativePlatform native = _WiringNativePlatform();
   final _WiringPlayerState _state = _WiringPlayerState();
   final _WiringPlayerStream _stream = _WiringPlayerStream();
@@ -132,13 +149,26 @@ class _WiringFakeNativePlayer extends Fake implements Player {
 
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
-    if (playable is Media) opened.add(playable);
+    if (playable is Media) {
+      opened.add(playable);
+      _state.playlist = Playlist([playable]);
+    }
     _stream.widthCtrl.add(1920);
     _stream.heightCtrl.add(1080);
     _stream.durationCtrl.add(const Duration(minutes: 10));
     _stream.positionCtrl.add(const Duration(seconds: 20));
     _stream.playingCtrl.add(true);
     _stream.bufferingCtrl.add(false);
+  }
+
+  @override
+  Future<void> add(Media media) async {
+    _state.playlist = Playlist([..._state.playlist.medias, media]);
+  }
+
+  @override
+  Future<void> remove(int index) async {
+    _state.playlist = Playlist([..._state.playlist.medias]..removeAt(index));
   }
 
   @override
@@ -170,13 +200,22 @@ class _StaticShellClient extends CmsClient {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const windowChannel = MethodChannel('window_manager');
+  const placement = MethodChannel('marco_movie/windows_window_bounds');
+  final operations = <String>[];
   const webviewJsChannel = MethodChannel('marco_movie/webview_js');
 
   setUp(() {
+    operations.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(placement, (call) async {
+      operations.add(call.method);
+      return true;
+    });
     OhosRuntime.resetForTesting();
     WindowsTrayService.resetForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(windowChannel, (call) async {
+      operations.add(call.method);
       if (call.method == 'isFullScreen') return false;
       if (call.method == 'isMaximized') return false;
       return null;
@@ -184,6 +223,8 @@ void main() {
   });
 
   tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(placement, null);
     debugDefaultTargetPlatformOverride = null;
     OhosRuntime.resetForTesting();
     WindowsTrayService.resetForTesting();
@@ -192,6 +233,80 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(webviewJsChannel, null);
   });
+
+  testWidgets(
+    'Windows prepares one item, cancels on backward seek and advances equal-duration episodes',
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    (tester) async {
+      final storage = await initTestStorage();
+      final appearance = WindowsAppearance(Directory.systemTemp);
+      addTearDown(appearance.dispose);
+      final player = _WiringFakeNativePlayer();
+      final confirmed = <int>[];
+      await tester.pumpWidget(MaterialApp(
+        builder: (_, child) =>
+            WindowsAppearanceScope(controller: appearance, child: child!),
+        home: PlayerScreen(
+          site: const CmsSite(key: 'local', name: '本地', type: 1,
+              api: 'https://source.example/api', isPrivate: true),
+          video: const CmsVideo(id: 'series', title: '测试剧集', lines: [
+            CmsLine(name: '本地', episodes: [
+              CmsEpisode(name: '第01集', url: 'file:///tmp/ep1.mp4'),
+              CmsEpisode(name: '第02集', url: 'file:///tmp/ep2.mp4'),
+              CmsEpisode(name: '第03集', url: 'file:///tmp/ep3.mp4'),
+            ]),
+          ]),
+          initialLineIndex: 0,
+          initialEpisodeIndex: 0,
+          storage: storage,
+          debugPlayer: player,
+          debugVideoSurface: const ColoredBox(color: Colors.black),
+          onPlaybackConfirmed: (episode) => confirmed.add(episode.episodeIndex),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byKey(const Key('windows-pip-toggle')));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.binding.setSurfaceSize(const Size(360, 203));
+      await tester.pump();
+      final drag = find.byKey(const Key('windows-pip-drag'));
+      expect(drag, findsOneWidget);
+      expect(find.byKey(const Key('desktop-more-button')), findsNothing);
+      await tester.drag(drag, const Offset(35, 35));
+      await tester.pump();
+      await tester.binding.setSurfaceSize(null);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(drag, findsNothing);
+      expect(operations, containsAllInOrder([
+        'enterPictureInPicture', 'startDragging', 'leavePictureInPicture',
+      ]));
+      expect(player.opened, hasLength(1));
+      Future<void> position(int seconds) async {
+        player._stream.positionCtrl.add(Duration(seconds: seconds));
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await position(570);
+      expect(player.state.playlist.medias, hasLength(2));
+      await position(100);
+      expect(player.state.playlist.medias, hasLength(1));
+      for (final index in [2, 3]) {
+        await position(570);
+        await position(582);
+        expect(player.state.playlist.medias, hasLength(2));
+        player._stream.completedCtrl.add(true);
+        await tester.pump(const Duration(milliseconds: 150));
+        // No extra playing, width, height or duration events for identical media.
+        await position(1);
+        expect(player.state.playlist.medias.single.uri, endsWith('ep$index.mp4'));
+        expect(player.opened, hasLength(1));
+        expect(confirmed.last, index - 1);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+      await player.dispose();
+    },
+  );
 
   testWidgets(
     'PlayerScreen applies Windows balancedHq HDR quality instead of bilinear and exposes HUD controls',
@@ -269,6 +384,18 @@ void main() {
         player.native.properties.where((p) => p == ('scale', 'bilinear')),
         isEmpty,
       );
+
+      // Exercise UHD -> HD changes without reopening or disabling HDR.
+      final beforeUhd = player.native.properties.length;
+      player._stream.paramsCtrl.add(const VideoParams(dw: 3840, dh: 2160));
+      await tester.pump();
+      final changes = player.native.properties.skip(beforeUhd);
+      expect(changes, contains(('cscale', 'bilinear')));
+      expect(changes, contains(('dscale', 'bilinear')));
+      expect(changes.where((p) => p.$1 == 'hdr-compute-peak' || p.$1 == 'hwdec'), isEmpty);
+      player._stream.paramsCtrl.add(const VideoParams(dw: 1920, dh: 1080));
+      await tester.pump();
+      expect(changes, contains(('dscale', 'mitchell')));
 
       // Verify HUD exposes Windows 0.7.0 quality & loudness quick buttons
       expect(find.byKey(const Key('desktop-video-quality-button')), findsOneWidget);
@@ -373,6 +500,7 @@ void main() {
         findsNothing,
       );
       expect(find.byKey(const ValueKey('windows-settings-video-quality')), findsOneWidget);
+      expect(find.byKey(const ValueKey('windows-seamless-episodes')), findsOneWidget);
       expect(find.byKey(const ValueKey('windows-settings-audio-loudness')), findsOneWidget);
       expect(find.byKey(const ValueKey('windows-settings-hls-ad-strip')), findsOneWidget);
 

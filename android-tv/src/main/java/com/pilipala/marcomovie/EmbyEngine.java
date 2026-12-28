@@ -40,14 +40,163 @@ final class EmbyEngine implements SourceEngine {
         final String token;
         final String device;
         final String account;
+        final String userAgent;
 
-        EmbySession(String base, String user, String token, String device, String account) {
+        EmbySession(
+                String base,
+                String user,
+                String token,
+                String device,
+                String account,
+                String userAgent) {
             this.base = base;
             this.user = user;
             this.token = token;
             this.device = device;
             this.account = account;
+            this.userAgent = sanitizeEmbyUserAgent(userAgent);
         }
+
+        String effectiveUserAgent() {
+            return userAgent.isEmpty() ? "MarcoMovie/1.0" : userAgent;
+        }
+
+        String authHeader() {
+            return buildEmbyAuthHeader(userAgent, device, token);
+        }
+    }
+
+    static String sanitizeEmbyUserAgent(String rawUa) {
+        if (rawUa == null) return "";
+        String cleaned = rawUa.replace('\r', ' ').replace('\n', ' ').replace('"', '\'').trim();
+        if (cleaned.length() > 256) cleaned = cleaned.substring(0, 256).trim();
+        return cleaned;
+    }
+
+    private static String sanitizeEmbyHeaderAttr(String raw) {
+        if (raw == null) return "";
+        String cleaned =
+                raw.replace('\r', ' ')
+                        .replace('\n', ' ')
+                        .replace('"', '\'')
+                        .replace("\\", "")
+                        .trim();
+        if (cleaned.length() > 256) cleaned = cleaned.substring(0, 256).trim();
+        return cleaned;
+    }
+
+    static String deriveEmbyClientName(String userAgent) {
+        String ua = sanitizeEmbyUserAgent(userAgent);
+        if (ua.isEmpty()) return "Marco Movie";
+        String lower = ua.toLowerCase(Locale.ROOT);
+        if (lower.contains("senplayer")) return "SenPlayer";
+        if (lower.contains("infuse")) return "Infuse-Direct";
+        if (lower.contains("vidhub")) return "VidHub";
+        if (lower.contains("forward")) return "Forward";
+        if (lower.contains("afusekt")) return "AfuseKt";
+        if (lower.contains("yamby")) return "Yamby";
+        if (lower.contains("hills")) return "Hills";
+        if (lower.contains("fileball")) return "Fileball";
+        int slash = ua.indexOf('/');
+        String head = sanitizeEmbyHeaderAttr(slash > 0 ? ua.substring(0, slash) : ua);
+        if (head.length() >= 2
+                && head.length() <= 40
+                && !head.toLowerCase(Locale.ROOT).startsWith("mozilla")) {
+            return head;
+        }
+        return "Marco Movie";
+    }
+
+    static String buildEmbyAuthHeader(String userAgent, String device, String token) {
+        String client = sanitizeEmbyHeaderAttr(deriveEmbyClientName(userAgent));
+        if (client.isEmpty()) client = "Marco Movie";
+        String dev = sanitizeEmbyHeaderAttr(device);
+        if (dev.isEmpty()) dev = "marco-tv";
+        String tok = sanitizeEmbyHeaderAttr(token);
+        return "MediaBrowser Client=\""
+                + client
+                + "\", Device=\"Android\", DeviceId=\""
+                + dev
+                + "\", Version=\"1.0.0\""
+                + (tok.isEmpty() ? "" : ", Token=\"" + tok + "\"");
+    }
+
+    static JSONObject loginWithOptionalUserAgent(
+            String address, String name, String password, String device, String rawUserAgent)
+            throws Exception {
+        String customUa = sanitizeEmbyUserAgent(rawUserAgent);
+        if (customUa.isEmpty()) {
+            return EmbyLibrary.login(address, name, password, device);
+        }
+        String trimmed = address == null ? "" : address.trim().replaceAll("/+$", "");
+        if (trimmed.isEmpty()) throw new IOException("请输入 Emby 服务器地址");
+        boolean rawHasScheme = trimmed.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*");
+        String bareRoot = rawHasScheme ? trimmed : ("http://" + trimmed);
+        int webIdx = bareRoot.toLowerCase(Locale.US).indexOf("/web/");
+        if (webIdx > 0) bareRoot = bareRoot.substring(0, webIdx).replaceAll("/+$", "");
+        else if (bareRoot.toLowerCase(Locale.US).endsWith("/web")) {
+            bareRoot = bareRoot.substring(0, bareRoot.length() - 4).replaceAll("/+$", "");
+        }
+        boolean userSpecifiedEmby = bareRoot.toLowerCase(Locale.US).endsWith("/emby");
+        List<String> candidates = new ArrayList<>();
+        if (userSpecifiedEmby) {
+            candidates.add(bareRoot);
+        } else {
+            candidates.add(bareRoot + "/emby");
+            candidates.add(bareRoot);
+        }
+        URL bareUrl = new URL(bareRoot);
+        if (!rawHasScheme
+                && bareUrl.getPort() < 0
+                && "http".equalsIgnoreCase(bareUrl.getProtocol())) {
+            String host8096 =
+                    new URL("http", bareUrl.getHost(), 8096, bareUrl.getPath())
+                            .toExternalForm()
+                            .replaceAll("/+$", "");
+            if (!userSpecifiedEmby) candidates.add(host8096 + "/emby");
+            candidates.add(host8096);
+        }
+        JSONObject authBody =
+                new JSONObject()
+                        .put("Username", name == null ? "" : name)
+                        .put("Pw", password == null ? "" : password);
+        String activeBase = candidates.get(0);
+        JSONObject response = null;
+        Exception lastErr = null;
+        for (int i = 0; i < candidates.size(); i++) {
+            String cand = candidates.get(i);
+            try {
+                response =
+                        executeEmbyJsonRequest(
+                                cand + "/Users/AuthenticateByName",
+                                customUa,
+                                device,
+                                "",
+                                authBody,
+                                1024 * 1024);
+                activeBase = cand;
+                break;
+            } catch (Exception err) {
+                lastErr = err;
+                String msg = err.getMessage();
+                if (msg != null && msg.contains("拒绝访问")) throw err;
+            }
+        }
+        if (response == null) {
+            if (lastErr != null) throw lastErr;
+            throw new IOException("无法连接到 Emby 服务器");
+        }
+        String token = response.optString("AccessToken", "").trim();
+        if (token.isEmpty()) throw new IOException("Emby 未返回登录凭据");
+        JSONObject userObj = response.optJSONObject("User");
+        String userId = validateSegment(userObj == null ? "" : userObj.optString("Id", ""));
+        return new JSONObject()
+                .put("base", activeBase)
+                .put("bareRoot", !activeBase.toLowerCase(Locale.US).endsWith("/emby"))
+                .put("token", token)
+                .put("device", device)
+                .put("user", userId)
+                .put("userAgent", customUa);
     }
 
     private final Context appContext;
@@ -80,19 +229,88 @@ final class EmbyEngine implements SourceEngine {
     }
 
     public String home() throws Exception {
+        EmbySession sess = loadSession();
+        if (sess != null && !sess.userAgent.isEmpty()) {
+            JSONArray views =
+                    fetchEmbyJson(sess, "/Users/" + sess.user + "/Views", 2 * 1024 * 1024)
+                            .optJSONArray("Items");
+            JSONArray groups = new JSONArray();
+            if (views != null) {
+                for (int i = 0; i < views.length(); i++) {
+                    JSONObject row = views.optJSONObject(i);
+                    if (row == null) continue;
+                    String id = row.optString("Id", "").trim();
+                    if (id.isEmpty()) continue;
+                    groups.put(
+                            new JSONObject()
+                                    .put("type_id", id)
+                                    .put("type_name", row.optString("Name")));
+                }
+            }
+            return new JSONObject().put("class", groups).put("list", new JSONArray()).toString();
+        }
         return library.home().toString();
     }
 
     public String homeVideos() throws Exception {
+        EmbySession sess = loadSession();
+        if (sess != null && !sess.userAgent.isEmpty()) {
+            return listWithSession(sess, "", "", 1).toString();
+        }
         return library.list("", "", 1).toString();
     }
 
     public String category(String id, int page) throws Exception {
+        EmbySession sess = loadSession();
+        if (sess != null && !sess.userAgent.isEmpty()) {
+            return listWithSession(sess, id == null ? "" : id, "", page).toString();
+        }
         return library.list(id, "", page).toString();
     }
 
     public String search(String term, int page) throws Exception {
+        EmbySession sess = loadSession();
+        if (sess != null && !sess.userAgent.isEmpty()) {
+            return listWithSession(sess, "", term == null ? "" : term, page).toString();
+        }
         return library.list("", term, page).toString();
+    }
+
+    private static JSONObject listWithSession(
+            EmbySession sess, String parent, String query, int page) throws Exception {
+        final int pageSize = 40;
+        int safePage = Math.max(1, page);
+        int start = (safePage - 1) * pageSize;
+        String path =
+                "/Users/"
+                        + sess.user
+                        + "/Items?Recursive=true&IncludeItemTypes=Movie,Series,Video&Fields=Overview,ProductionYear,CommunityRating&Limit="
+                        + pageSize
+                        + "&StartIndex="
+                        + start;
+        if (parent != null && !parent.isEmpty()) {
+            path += "&ParentId=" + validateSegment(parent);
+        }
+        if (query != null && !query.isEmpty()) {
+            path += "&SearchTerm=" + URLEncoder.encode(query, "UTF-8");
+        }
+        JSONObject response = fetchEmbyJson(sess, path, 4 * 1024 * 1024);
+        JSONArray rows = response.optJSONArray("Items");
+        JSONArray cards = new JSONArray();
+        int rowLen = rows == null ? 0 : rows.length();
+        for (int i = 0; i < rowLen; i++) {
+            JSONObject r = rows.optJSONObject(i);
+            if (r != null) cards.put(buildCard(r, sess));
+        }
+        return new JSONObject()
+                .put("list", cards)
+                .put("page", safePage)
+                .put(
+                        "pagecount",
+                        Math.max(
+                                safePage,
+                                (response.optInt("TotalRecordCount", start + rowLen) + pageSize - 1)
+                                        / pageSize));
     }
 
     public String detail(String id) throws Exception {
@@ -140,9 +358,7 @@ final class EmbyEngine implements SourceEngine {
                     cacheItemMetadata(ep, variants);
                     records.add(
                             new EmbyMediaSourcePicker.EpisodeRecord(
-                                    epId,
-                                    EmbyMediaSourcePicker.formatEpisodeLabel(ep),
-                                    variants));
+                                    epId, EmbyMediaSourcePicker.formatEpisodeLabel(ep), variants));
                 }
                 start += episodes.length();
                 if (start >= page.optInt("TotalRecordCount", start)) break;
@@ -153,9 +369,7 @@ final class EmbyEngine implements SourceEngine {
             cacheItemMetadata(item, variants);
             records.add(
                     new EmbyMediaSourcePicker.EpisodeRecord(
-                            safeId,
-                            EmbyMediaSourcePicker.formatEpisodeLabel(item),
-                            variants));
+                            safeId, EmbyMediaSourcePicker.formatEpisodeLabel(item), variants));
         }
 
         List<EmbyMediaSourcePicker.BuiltLine> builtLines =
@@ -195,14 +409,18 @@ final class EmbyEngine implements SourceEngine {
             String token = sess.optString("token", "").trim();
             String device = sess.optString("device", "marco-tv").trim();
             if (device.isEmpty()) device = "marco-tv";
-            if (base.isEmpty() || user.isEmpty() || token.isEmpty() || !user.matches("[a-zA-Z0-9_-]+")) {
+            if (base.isEmpty()
+                    || user.isEmpty()
+                    || token.isEmpty()
+                    || !user.matches("[a-zA-Z0-9_-]+")) {
                 return null;
             }
             String account =
                     library != null && library.accountId() != null && !library.accountId().isEmpty()
                             ? library.accountId()
                             : EmbyLibrary.accountKey(sess);
-            return new EmbySession(base, user, token, device, account);
+            String ua = sess.optString("userAgent", "").trim();
+            return new EmbySession(base, user, token, device, account, ua);
         } catch (Throwable ignored) {
             return null;
         }
@@ -236,14 +454,25 @@ final class EmbyEngine implements SourceEngine {
 
     private static JSONObject fetchEmbyJson(EmbySession sess, String path, int maxBytes)
             throws Exception {
-        String currentUrl = sess.base + path;
+        return executeEmbyJsonRequest(
+                sess.base + path, sess.userAgent, sess.device, sess.token, null, maxBytes);
+    }
+
+    private static JSONObject executeEmbyJsonRequest(
+            String initialUrl,
+            String customUserAgent,
+            String device,
+            String token,
+            JSONObject postBody,
+            int maxBytes)
+            throws Exception {
+        String currentUrl = initialUrl;
         URI originUri = new URI(currentUrl);
-        String authHeader =
-                "MediaBrowser Client=\"Marco Movie\", Device=\"Android\", DeviceId=\""
-                        + sess.device
-                        + "\", Version=\"1.0.0\", Token=\""
-                        + sess.token
-                        + "\"";
+        String authHeader = buildEmbyAuthHeader(customUserAgent, device, token);
+        String uaHeader =
+                sanitizeEmbyUserAgent(customUserAgent).isEmpty()
+                        ? "MarcoMovie/1.0"
+                        : sanitizeEmbyUserAgent(customUserAgent);
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
             try {
@@ -252,9 +481,19 @@ final class EmbyEngine implements SourceEngine {
                 conn.setReadTimeout(15000);
                 conn.setRequestProperty("Authorization", authHeader);
                 conn.setRequestProperty("X-Emby-Authorization", authHeader);
-                conn.setRequestProperty("User-Agent", "MarcoMovie/1.0");
-                conn.setRequestProperty("X-Emby-Token", sess.token);
+                conn.setRequestProperty("User-Agent", uaHeader);
+                if (token != null && !token.isEmpty()) {
+                    conn.setRequestProperty("X-Emby-Token", token);
+                }
                 conn.setRequestProperty("Accept", "application/json");
+                if (postBody != null) {
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    conn.setDoOutput(true);
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(postBody.toString().getBytes("UTF-8"));
+                    }
+                }
                 int status = conn.getResponseCode();
                 if (status == 301
                         || status == 302
@@ -273,7 +512,7 @@ final class EmbyEngine implements SourceEngine {
                     continue;
                 }
                 if (status == 401 || status == 403) {
-                    throw new IOException("Emby 拒绝访问，请检查账号或重新登录");
+                    throw new IOException("Emby 拒绝访问，请检查账号、密码或客户端 User-Agent 白名单");
                 }
                 if (status < 200 || status >= 300) {
                     throw new IOException("Emby 请求失败（HTTP " + status + "）");
@@ -287,9 +526,7 @@ final class EmbyEngine implements SourceEngine {
                         out.write(buf, 0, n);
                     }
                 }
-                return out.size() == 0
-                        ? new JSONObject()
-                        : new JSONObject(out.toString("UTF-8"));
+                return out.size() == 0 ? new JSONObject() : new JSONObject(out.toString("UTF-8"));
             } finally {
                 conn.disconnect();
             }
@@ -335,7 +572,8 @@ final class EmbyEngine implements SourceEngine {
                 EPISODE_VERSIONS_CACHE.clear();
             }
             EPISODE_VERSIONS_CACHE.put(
-                    siteApi + "|" + itemId, Collections.unmodifiableList(new ArrayList<>(variants)));
+                    siteApi + "|" + itemId,
+                    Collections.unmodifiableList(new ArrayList<>(variants)));
         }
         JSONArray sources = item.optJSONArray("MediaSources");
         if (sources == null) return;
@@ -715,12 +953,7 @@ final class EmbyEngine implements SourceEngine {
         if (!wantedSourceId.equals(itemId)) body.put("MediaSourceId", wantedSourceId);
 
         String endpoint = base + "/Items/" + itemId + "/PlaybackInfo";
-        String authHeader =
-                "MediaBrowser Client=\"Marco Movie\", Device=\"Android\", DeviceId=\""
-                        + device
-                        + "\", Version=\"1.0.0\", Token=\""
-                        + token
-                        + "\"";
+        String authHeader = sess.authHeader();
         HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
@@ -729,6 +962,7 @@ final class EmbyEngine implements SourceEngine {
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Authorization", authHeader);
             conn.setRequestProperty("X-Emby-Authorization", authHeader);
+            conn.setRequestProperty("User-Agent", sess.effectiveUserAgent());
             conn.setRequestProperty("X-Emby-Token", token);
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -818,14 +1052,186 @@ final class EmbyEngine implements SourceEngine {
                             .put("PlaySessionId", playSessionId)
                             .put("PlayMethod", "Transcode")
                             .put("CanSeek", true);
+            JSONObject hdr = new JSONObject().put("X-Emby-Token", token);
+            if (!sess.userAgent.isEmpty()) {
+                hdr.put("User-Agent", sess.userAgent);
+                hdr.put("X-Emby-Authorization", sess.authHeader());
+            }
             return new JSONObject()
                     .put("parse", 0)
                     .put("url", finalUrl)
-                    .put("header", new JSONObject().put("X-Emby-Token", token))
+                    .put("header", hdr)
                     .put("embySession", metadata);
         } finally {
             conn.disconnect();
         }
+    }
+
+    private JSONObject resolvePlayback(String id, boolean legacyPlayer) throws Exception {
+        EmbySession sess = loadSession();
+        if (sess == null || sess.userAgent.isEmpty()) {
+            return library.resolve(id, legacyPlayer);
+        }
+        String[] parsed = extractEmbyItemAndSourceId(id);
+        if (parsed == null) {
+            throw new IOException("Emby 播放地址与账户不匹配");
+        }
+        URI original = new URI(id);
+        String prefix = new URI(sess.base).getPath() + "/Videos/";
+        if (!id.startsWith(sess.base + "/Videos/") || !original.getPath().startsWith(prefix)) {
+            throw new IOException("Emby 播放地址与账户不匹配");
+        }
+        String itemId = validateSegment(parsed[0]);
+        String wanted = parsed[1];
+        JSONObject profile =
+                new JSONObject()
+                        .put("Name", deriveEmbyClientName(sess.userAgent))
+                        .put("MaxStreamingBitrate", 80000000)
+                        .put(
+                                "DirectPlayProfiles",
+                                new JSONArray()
+                                        .put(
+                                                new JSONObject()
+                                                        .put("Type", "Video")
+                                                        .put(
+                                                                "Container",
+                                                                legacyPlayer
+                                                                        ? "mp4,m4v"
+                                                                        : "mp4,m4v,mkv,mov,ts,m2ts,webm,avi,flv")
+                                                        .put(
+                                                                "VideoCodec",
+                                                                legacyPlayer
+                                                                        ? "h264"
+                                                                        : "h264,hevc,h265,vp9,av1,mpeg4,mpeg2video,vc1")
+                                                        .put(
+                                                                "AudioCodec",
+                                                                legacyPlayer
+                                                                        ? "aac,mp3"
+                                                                        : "aac,mp3,ac3,eac3,dts,truehd,flac,opus,vorbis,pcm,alac")))
+                        .put(
+                                "TranscodingProfiles",
+                                new JSONArray()
+                                        .put(
+                                                new JSONObject()
+                                                        .put("Type", "Video")
+                                                        .put("Container", "ts")
+                                                        .put("Protocol", "hls")
+                                                        .put("VideoCodec", "h264")
+                                                        .put("AudioCodec", "aac")
+                                                        .put("Context", "Streaming")
+                                                        .put("MaxAudioChannels", "2")
+                                                        .put("MinSegments", 1)));
+        JSONObject body =
+                new JSONObject()
+                        .put("UserId", sess.user)
+                        .put("IsPlayback", true)
+                        .put("AutoOpenLiveStream", false)
+                        .put("EnableDirectPlay", !legacyPlayer)
+                        .put("EnableDirectStream", true)
+                        .put("EnableTranscoding", true)
+                        .put("MaxStreamingBitrate", 80000000)
+                        .put("DeviceProfile", profile);
+        if (!wanted.equals(itemId)) body.put("MediaSourceId", wanted);
+        JSONObject info =
+                executeEmbyJsonRequest(
+                        sess.base + "/Items/" + itemId + "/PlaybackInfo",
+                        sess.userAgent,
+                        sess.device,
+                        sess.token,
+                        body,
+                        1024 * 1024);
+        if (!info.optString("ErrorCode").isEmpty()) {
+            throw new IOException("Emby 无法为当前账号或设备提供播放方案");
+        }
+        JSONArray sources = info.optJSONArray("MediaSources");
+        JSONObject source = null;
+        if (sources != null) {
+            for (int i = 0; i < sources.length(); i++) {
+                JSONObject candidate = sources.optJSONObject(i);
+                if (candidate != null && wanted.equals(candidate.optString("Id"))) {
+                    source = candidate;
+                    break;
+                }
+            }
+        }
+        if (source == null && wanted.equals(itemId) && sources != null && sources.length() > 0) {
+            source = sources.optJSONObject(0);
+        }
+        if (source == null || source.optString("Id").isEmpty()) {
+            throw new IOException("Emby 未返回所选媒体版本");
+        }
+        if (source.optBoolean("RequiresOpening")) {
+            throw new IOException("当前 Emby 资源需要实时流打开协议");
+        }
+        String playSessionId = info.optString("PlaySessionId", "").trim();
+        String sourceId = source.getString("Id");
+        if (playSessionId.isEmpty()) throw new IOException("Emby 播放会话缺失");
+        boolean direct =
+                source.optBoolean("SupportsDirectStream")
+                        || source.optBoolean("SupportsDirectPlay");
+        java.util.Map<String, String> params = new java.util.LinkedHashMap<>();
+        String stream;
+        if (direct) {
+            stream = sess.base + "/Videos/" + itemId + "/stream";
+            params.put("Static", "true");
+        } else {
+            if (!source.optBoolean("SupportsTranscoding")
+                    || source.optString("TranscodingUrl").isEmpty()) {
+                throw new IOException("Emby 没有可用的直连或转码方案");
+            }
+            URI target =
+                    new URL(new URL(sess.base + "/"), source.getString("TranscodingUrl"))
+                            .toURI()
+                            .normalize();
+            URI server = new URI(sess.base);
+            if (!server.getScheme().equalsIgnoreCase(target.getScheme())
+                    || !server.getAuthority().equalsIgnoreCase(target.getAuthority())
+                    || target.getUserInfo() != null
+                    || !target.getPath().startsWith(prefix)) {
+                throw new IOException("Emby 转码地址与服务器不匹配");
+            }
+            String rawQuery = target.getRawQuery();
+            if (rawQuery != null && !rawQuery.isEmpty()) {
+                for (String entry : rawQuery.split("&")) {
+                    String[] pair = entry.split("=", 2);
+                    String k = URLDecoder.decode(pair[0], "UTF-8");
+                    if (k.equalsIgnoreCase("api_key") || k.equalsIgnoreCase("x-emby-token")) {
+                        continue;
+                    }
+                    params.put(k, pair.length == 2 ? URLDecoder.decode(pair[1], "UTF-8") : "");
+                }
+            }
+            stream =
+                    new URI(target.getScheme(), target.getAuthority(), target.getPath(), null, null)
+                            .toString();
+        }
+        params.put("MediaSourceId", sourceId);
+        params.put("PlaySessionId", playSessionId);
+        params.put("DeviceId", sess.device);
+        StringBuilder qs = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : params.entrySet()) {
+            if (qs.length() > 0) qs.append('&');
+            qs.append(URLEncoder.encode(e.getKey(), "UTF-8"))
+                    .append('=')
+                    .append(URLEncoder.encode(e.getValue(), "UTF-8"));
+        }
+        JSONObject metadata =
+                new JSONObject()
+                        .put("ItemId", itemId)
+                        .put("MediaSourceId", sourceId)
+                        .put("PlaySessionId", playSessionId)
+                        .put("PlayMethod", direct ? "DirectStream" : "Transcode")
+                        .put("CanSeek", true);
+        JSONObject headers =
+                new JSONObject()
+                        .put("X-Emby-Token", sess.token)
+                        .put("User-Agent", sess.userAgent)
+                        .put("X-Emby-Authorization", sess.authHeader());
+        return new JSONObject()
+                .put("parse", 0)
+                .put("url", stream + "?" + qs)
+                .put("header", headers)
+                .put("embySession", metadata);
     }
 
     public String player(String flag, String id) throws Exception {
@@ -845,7 +1251,7 @@ final class EmbyEngine implements SourceEngine {
                 AppLog.w("EmbyEngine", "dv5 forced transcode failed", err);
             }
             try {
-                JSONObject legacy = library.resolve(id, true);
+                JSONObject legacy = resolvePlayback(id, true);
                 JSONObject session = legacy.optJSONObject("embySession");
                 String method = session != null ? session.optString("PlayMethod", "") : "";
                 AppLog.i("EmbyEngine", "dv5 pre-route legacy PlayMethod=" + method);
@@ -858,13 +1264,13 @@ final class EmbyEngine implements SourceEngine {
             } catch (Throwable err) {
                 AppLog.w("EmbyEngine", "dv5 legacy transcode unavailable", err);
             }
-            JSONObject direct = library.resolve(id, false);
+            JSONObject direct = resolvePlayback(id, false);
             direct.put("_dvProfile5Detected", true);
             direct.put("_embyTranscodeUnavailable", true);
             direct.put("_dvGlToneMap", true);
             return attachEmbyVersions(direct, id).toString();
         }
-        return attachEmbyVersions(library.resolve(id, false), id).toString();
+        return attachEmbyVersions(resolvePlayback(id, false), id).toString();
     }
 
     String playerLegacy(String id) throws Exception {
@@ -874,7 +1280,7 @@ final class EmbyEngine implements SourceEngine {
         } catch (Throwable err) {
             AppLog.w("EmbyEngine", "playerLegacy forced transcode failed", err);
         }
-        return attachEmbyVersions(library.resolve(id, true), id).toString();
+        return attachEmbyVersions(resolvePlayback(id, true), id).toString();
     }
 
     public boolean requiresExternalRuntime() {

@@ -436,6 +436,7 @@ public final class OnlineSubtitleSearchService: @unchecked Sendable {
         let allSecrets = [credentials.assrtToken, credentials.openSubtitlesApiKey, credentials.customApiKey]
         let resolvedTarget = try await resolveDownloadTarget(
             for: candidate,
+            episodeIndex: episodeIndex,
             credentials: credentials,
             secretsToRedact: allSecrets
         )
@@ -1016,6 +1017,7 @@ public final class OnlineSubtitleSearchService: @unchecked Sendable {
 
     private func resolveDownloadTarget(
         for candidate: OnlineSubtitleCandidate,
+        episodeIndex: Int? = nil,
         credentials: OnlineSubtitleCredentials,
         secretsToRedact: [String]
     ) async throws -> ResolvedDownloadTarget {
@@ -1073,26 +1075,20 @@ public final class OnlineSubtitleSearchService: @unchecked Sendable {
             else {
                 throw MarcoError.networkFailure("射手网字幕详情为空")
             }
-            let fileName = Self.firstNonEmpty(
+            let fallbackFileName = Self.firstNonEmpty(
                 Self.cleanText(first["filename"]),
                 Self.cleanText(first["native_name"]),
                 candidate.title
             )
-            let resolvedUrl: String = {
-                let direct = Self.cleanText(first["url"])
-                if !direct.isEmpty { return direct }
-                if let fileList = first["filelist"] as? [[String: Any]] {
-                    for f in fileList {
-                        let u = Self.cleanText(f["url"])
-                        if !u.isEmpty { return u }
-                    }
-                }
-                return ""
-            }()
-            guard !resolvedUrl.isEmpty else {
-                throw MarcoError.networkFailure("该条射手网记录未提供可下载文件链接")
+            let picked = Self.selectBestAssrtDownloadEntry(
+                from: first,
+                fallbackFileName: fallbackFileName,
+                episodeIndex: episodeIndex
+            )
+            guard !picked.url.isEmpty else {
+                throw MarcoError.networkFailure("该条射手网记录仅包含 RAR/7Z 归档且无直链字幕文件，请选择其他条目")
             }
-            return ResolvedDownloadTarget(urlString: resolvedUrl, fileNameHint: fileName, headers: [:])
+            return ResolvedDownloadTarget(urlString: picked.url, fileNameHint: picked.fileName, headers: [:])
 
         case .openSubtitles:
             guard let fileId = candidate.openSubtitlesFileId else {
@@ -1748,5 +1744,83 @@ public final class OnlineSubtitleSearchService: @unchecked Sendable {
             if !trimmed.isEmpty { return trimmed }
         }
         return ""
+    }
+
+    /// Selects the best downloadable subtitle target from an ASSRT `/v1/sub/detail` record,
+    /// prioritizing direct `.ass`/`.ssa`/`.srt`/`.vtt` entries inside `filelist` (matched by `episodeIndex`
+    /// and Chinese/bilingual hints) before falling back to `first["url"]` (and skipping `.rar`/`.7z` archives).
+    public static func selectBestAssrtDownloadEntry(
+        from first: [String: Any],
+        fallbackFileName: String,
+        episodeIndex: Int? = nil
+    ) -> (url: String, fileName: String) {
+        let supportedDirectExts: Set<String> = ["ass", "ssa", "srt", "vtt"]
+        let unsupportedArchiveExts: Set<String> = ["rar", "7z"]
+
+        if let fileList = first["filelist"] as? [[String: Any]], !fileList.isEmpty {
+            var bestScore = Int.min
+            var bestEntry: (url: String, fileName: String)?
+            for f in fileList {
+                let rawUrl = cleanText(f["url"])
+                guard !rawUrl.isEmpty else { continue }
+                let entryName = firstNonEmpty(cleanText(f["f"]), cleanText(f["filename"]), rawUrl)
+                let ext = fileExtensionLower(from: entryName.isEmpty ? rawUrl : entryName)
+                guard !unsupportedArchiveExts.contains(ext) else { continue }
+
+                var score = 0
+                if supportedDirectExts.contains(ext) {
+                    score += 100
+                    switch ext {
+                    case "ass", "ssa": score += 20
+                    case "srt": score += 15
+                    case "vtt": score += 10
+                    default: break
+                    }
+                } else if ext == "zip" || ext == "gz" {
+                    score += 40
+                } else {
+                    continue
+                }
+
+                let lower = entryName.lowercased()
+                if lower.contains("双语") || lower.contains("简英") || lower.contains("中英")
+                    || lower.contains("chs&eng") || lower.contains("chs.eng") || lower.contains("bilingual")
+                {
+                    score += 30
+                } else if lower.contains("chs") || lower.contains("简体") || lower.contains("简中")
+                    || lower.contains("zh-cn") || lower.contains(".sc.")
+                {
+                    score += 22
+                } else if lower.contains("cht") || lower.contains("繁体") || lower.contains("zh-tw") {
+                    score += 14
+                }
+
+                if let targetEp = episodeIndex, targetEp > 0,
+                   let detectedEp = extractEpisodeNumber(from: entryName)
+                {
+                    score += (detectedEp == targetEp) ? 65 : -45
+                }
+
+                if score > bestScore {
+                    bestScore = score
+                    bestEntry = (rawUrl, entryName.isEmpty ? fallbackFileName : entryName)
+                }
+            }
+            if let picked = bestEntry {
+                return picked
+            }
+        }
+
+        let directUrl = cleanText(first["url"])
+        if !directUrl.isEmpty {
+            let directExt = firstNonEmpty(
+                fileExtensionLower(from: directUrl),
+                fileExtensionLower(from: fallbackFileName)
+            )
+            if !unsupportedArchiveExts.contains(directExt) {
+                return (directUrl, fallbackFileName)
+            }
+        }
+        return ("", fallbackFileName)
     }
 }

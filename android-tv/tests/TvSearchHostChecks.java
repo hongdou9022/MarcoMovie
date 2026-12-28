@@ -57,15 +57,18 @@ public final class TvSearchHostChecks {
             if ("CatalogScreen".equals(owner)) {
                 String detailHost =
                         new String(
-                                java.nio.file.Files.readAllBytes(ownerFile.resolveSibling("TvDetailHost.java")),
+                                java.nio.file.Files.readAllBytes(
+                                        ownerFile.resolveSibling("TvDetailHost.java")),
                                 StandardCharsets.UTF_8);
                 int methodStart = detailHost.indexOf("static List<Cms.Video> searchCardMatches(");
                 int methodEnd = detailHost.indexOf("\n    }", methodStart);
                 routesThroughSelector =
-                        source.contains("(site, q) -> TvDetailHost.searchCardMatches(a, ctx, site, work, q)")
+                        source.contains(
+                                        "(site, q) -> TvDetailHost.searchCardMatches(a, ctx, site, work, q)")
                                 && methodStart >= 0
                                 && methodEnd > methodStart
-                                && detailHost.substring(methodStart, methodEnd)
+                                && detailHost
+                                        .substring(methodStart, methodEnd)
                                         .contains("TvNativeCheckClient.fetchPage(");
             }
             check(

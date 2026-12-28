@@ -457,6 +457,120 @@ struct MarcoEngineCallbacks {
   var onDolbyVisionDetected: ((String) -> Void)?
 }
 
+// MARK: - Unified Embedded Subtitle Auto-Selection Policy (Chinese-First)
+
+enum MarcoSubtitleAutoSelector {
+  private static let simplifiedTokens: [String] = [
+    "simplified", "chs", "zh-hans", "zh_hans", "zh-cn", "zh_cn", "hans", "gb",
+    "china", "mainland", "prc", "cmn-hans",
+    "简", "简体", "简中", "简日", "简英", "简体中文", "中英", "双语", "双语字幕",
+  ]
+  private static let explicitTraditionalTokens: [String] = [
+    "traditional", "hong kong", "hongkong", "taiwan", "cantonese", "yue",
+    "cht", "zh-hant", "zh_hant", "zh-tw", "zh_tw", "zh-hk", "zh_hk", "hant", "big5",
+    "繁", "繁体", "繁中", "繁日", "繁英", "繁体中文", "正体", "香港", "台湾", "粤语",
+  ]
+  private static let genericChineseTokens: [String] = [
+    "chi", "zho", "zh", "chinese", "中文", "中字", "国语", "汉语",
+  ]
+  private static let englishTokens: [String] = [
+    "eng", "en", "english", "英文", "英语",
+  ]
+  private static let lowPriorityTokens: [String] = [
+    "forced", "commentary", "sdh", "signs", "songs", "评论", "特效",
+  ]
+
+  static func isSimplifiedChineseTrack(title: String, language: String) -> Bool {
+    let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let combined = "\(lang) \(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    if matchesAny(combined, tokens: simplifiedTokens) || lang == "sc" {
+      return true
+    }
+    return false
+  }
+
+  static func isChineseTrack(title: String, language: String) -> Bool {
+    let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let combined = "\(lang) \(title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    if matchesAny(combined, tokens: simplifiedTokens) { return true }
+    if matchesAny(combined, tokens: explicitTraditionalTokens) { return true }
+    if matchesAny(combined, tokens: genericChineseTokens) { return true }
+    return lang == "sc" || lang == "tc" || lang == "zh" || lang == "chi" || lang == "zho"
+  }
+
+  static func score(title: String, language: String, isDefault: Bool) -> Int {
+    let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let ttl = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let combined = "\(lang) \(ttl)"
+
+    var pts = 10
+    if matchesAny(combined, tokens: simplifiedTokens) || lang == "sc" {
+      pts += 500
+    } else if matchesAny(combined, tokens: explicitTraditionalTokens) || lang == "tc" {
+      pts += 240
+    } else if matchesAny(combined, tokens: genericChineseTokens)
+        || lang == "zh" || lang == "chi" || lang == "zho" {
+      pts += 320
+    } else if matchesAny(combined, tokens: englishTokens) {
+      pts += 80
+    }
+
+    if isDefault {
+      pts += 60
+    }
+    if matchesAny(combined, tokens: lowPriorityTokens) {
+      pts -= 40
+    }
+    return pts
+  }
+
+  static func selectBestTrack(from tracks: [MarcoTrackInfo]) -> MarcoTrackInfo? {
+    let concrete = tracks.filter {
+      let id = $0.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return !id.isEmpty && id != "no" && id != "auto"
+    }
+    guard !concrete.isEmpty else { return nil }
+    var best = concrete[0]
+    var bestScore = score(title: best.title, language: best.language, isDefault: best.isDefault)
+    for track in concrete.dropFirst() {
+      let s = score(title: track.title, language: track.language, isDefault: track.isDefault)
+      if s > bestScore {
+        best = track
+        bestScore = s
+      }
+    }
+    return best
+  }
+
+  private static func matchesAny(_ text: String, tokens: [String]) -> Bool {
+    guard !text.isEmpty else { return false }
+    for token in tokens {
+      if token.contains(" ") {
+        if text.contains(token) {
+          return true
+        }
+      } else if token.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == "-" || $0 == "_") }) {
+        if text == token
+            || text.hasPrefix("\(token) ")
+            || text.hasSuffix(" \(token)")
+            || text.contains(" \(token) ")
+            || text.contains("[\(token)]")
+            || text.contains("(\(token))")
+            || text.contains(".\(token).")
+            || text.contains("_\(token)_")
+            || text.contains("-\(token)-")
+            || text.contains("\(token)_")
+            || text.contains("_\(token)") {
+          return true
+        }
+      } else if text.contains(token) {
+        return true
+      }
+    }
+    return false
+  }
+}
+
 // MARK: - Native libmpv Engine (VideoToolbox + HDR BT.2390 + ASS/PGS + Anime4K)
 
 final class MarcoLibmpvEngine {
@@ -487,6 +601,7 @@ final class MarcoLibmpvEngine {
   private var pendingResumeSec: Double = 0
   private var currentIsLive: Bool = false
   private var isActivePlayback: Bool = false
+  private var awaitingFileStartForCurrentLoad: Bool = false
   private var didEmitEndedForCurrentLoad: Bool = false
   private var didReportDolbyVisionForCurrentLoad: Bool = false
   private var lastReportedDuration: Double = 0
@@ -560,7 +675,12 @@ final class MarcoLibmpvEngine {
     library.setOptionString(mpv, name: "hdr-compute-peak", value: "no")
     library.setOptionString(mpv, name: "gamut-mapping-mode", value: "perceptual")
 
-    // ASS/SSA & Blu-ray PGS bitmap subtitles
+    // ASS/SSA & Blu-ray PGS bitmap subtitles (Chinese-first language priority)
+    library.setOptionString(
+      mpv,
+      name: "slang",
+      value: "zh,zho,chi,chs,zh-cn,zh-hans,sc,cht,zh-tw,zh-hant,tc,eng,en"
+    )
     library.setOptionString(mpv, name: "sub-auto", value: "fuzzy")
     library.setOptionString(mpv, name: "sub-ass", value: "yes")
     library.setOptionString(mpv, name: "sub-ass-override", value: "scale")
@@ -637,7 +757,8 @@ final class MarcoLibmpvEngine {
     aspectMode: MarcoAspectMode,
     speed: Double,
     volume: Double,
-    shaderPaths: [String]
+    shaderPaths: [String],
+    autoMountSubtitles: Bool = true
   ) {
     let trimmedUrl = resolution.playUrl.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedUrl.isEmpty else {
@@ -654,6 +775,7 @@ final class MarcoLibmpvEngine {
       : 0.0
     currentIsLive = resolution.isLive
     isActivePlayback = true
+    awaitingFileStartForCurrentLoad = true
     didEmitEndedForCurrentLoad = false
     didReportDolbyVisionForCurrentLoad = false
     lastReportedDuration = 0
@@ -664,7 +786,7 @@ final class MarcoLibmpvEngine {
     lastGamma = ""
     lastColormatrix = ""
     lastAid = "auto"
-    lastSid = "auto"
+    lastSid = autoMountSubtitles ? "auto" : "no"
     stateLock.unlock()
 
     applyHeaders(resolution.headers)
@@ -681,8 +803,10 @@ final class MarcoLibmpvEngine {
     setGlslShaders(shaderPaths)
 
     _ = withActiveHandle { mpv in
-      // Clear any previous episode's external audio file option before loadfile.
+      // Clear any previous episode's external audio file & reset subtitle track policy before loadfile.
       library.setPropertyString(mpv, name: "audio-files", value: "")
+      library.setPropertyString(mpv, name: "sub-visibility", value: autoMountSubtitles ? "yes" : "no")
+      library.setPropertyString(mpv, name: "sid", value: autoMountSubtitles ? "auto" : "no")
       library.setPropertyBool(mpv, name: "pause", value: false)
       library.commandAsync(mpv, args: ["loadfile", trimmedUrl, "replace"])
     }
@@ -975,6 +1099,7 @@ final class MarcoLibmpvEngine {
   func stop() {
     stateLock.lock()
     isActivePlayback = false
+    awaitingFileStartForCurrentLoad = true
     pendingExternalAudioUrl = ""
     pendingResumeSec = 0
     didEmitEndedForCurrentLoad = true
@@ -1063,11 +1188,13 @@ final class MarcoLibmpvEngine {
     switch event.event_id {
     case MPV_EVENT_START_FILE:
       stateLock.lock()
+      awaitingFileStartForCurrentLoad = false
       didEmitEndedForCurrentLoad = false
       stateLock.unlock()
 
     case MPV_EVENT_FILE_LOADED:
       stateLock.lock()
+      awaitingFileStartForCurrentLoad = false
       let externalAudio = pendingExternalAudioUrl
       pendingExternalAudioUrl = ""
       let resumeSec = pendingResumeSec
@@ -1135,8 +1262,12 @@ final class MarcoLibmpvEngine {
   ) {
     stateLock.lock()
     let active = isActivePlayback
+    let awaitingStart = awaitingFileStartForCurrentLoad
     stateLock.unlock()
     guard active else { return }
+    if awaitingStart && (name == "time-pos" || name == "duration" || name == "eof-reached") {
+      return
+    }
 
     switch name {
     case "time-pos":
@@ -1502,6 +1633,7 @@ final class MarcoAvPlayerFallbackEngine: NSObject {
   private var desiredSpeed: Double = 1.0
   private var pendingResumeSec: Double = 0.0
   private var currentIsLive: Bool = false
+  private var autoMountSubtitles: Bool = true
   private var trackLoadTask: Task<Void, Never>?
 
   private var audioGroup: AVMediaSelectionGroup?
@@ -1560,7 +1692,8 @@ final class MarcoAvPlayerFallbackEngine: NSObject {
   func load(
     resolution: MarcoPlaybackResolution,
     speed: Double,
-    volume: Double
+    volume: Double,
+    autoMountSubtitles: Bool = true
   ) {
     cleanupCurrentItemObservers()
     loadGeneration += 1
@@ -1582,6 +1715,7 @@ final class MarcoAvPlayerFallbackEngine: NSObject {
     }
 
     currentIsLive = resolution.isLive
+    self.autoMountSubtitles = autoMountSubtitles
     desiredSpeed = resolution.isLive ? 1.0 : min(4.0, max(0.25, speed))
     pendingResumeSec = (!resolution.isLive && resolution.resumePositionMs > 1000)
       ? Double(resolution.resumePositionMs) / 1000.0
@@ -1740,6 +1874,37 @@ final class MarcoAvPlayerFallbackEngine: NSObject {
         }
         if nominalFps > 0 {
           self.playbackClock.updateVideoFps(nominalFps)
+        }
+        if self.autoMountSubtitles,
+           let group = self.legibleGroup,
+           !self.legibleOptions.isEmpty {
+          let currentSelected = item.currentMediaSelection.selectedMediaOption(in: group)
+          let mappedForScoring = self.legibleOptions.enumerated().map { idx, opt in
+            MarcoTrackInfo(
+              id: String(idx + 1),
+              title: opt.displayName,
+              language: opt.extendedLanguageTag ?? "",
+              codec: "",
+              isImage: false,
+              isDefault: opt == group.defaultOption,
+              isSelected: opt == currentSelected
+            )
+          }
+          if let best = MarcoSubtitleAutoSelector.selectBestTrack(from: mappedForScoring),
+             let bestIdx = Int(best.id),
+             bestIdx >= 1,
+             bestIdx <= self.legibleOptions.count {
+            let bestOpt = self.legibleOptions[bestIdx - 1]
+            let shouldOverride = currentSelected == nil
+              || (MarcoSubtitleAutoSelector.isChineseTrack(title: best.title, language: best.language)
+                && !MarcoSubtitleAutoSelector.isChineseTrack(
+                  title: currentSelected?.displayName ?? "",
+                  language: currentSelected?.extendedLanguageTag ?? ""
+                ))
+            if shouldOverride {
+              item.select(bestOpt, in: group)
+            }
+          }
         }
         self.emitCurrentTracks(item: item)
       }
@@ -2096,6 +2261,9 @@ final class MarcoPlayerController: ObservableObject {
   private var timelinePublishTask: Task<Void, Never>?
   private var playbackMaintenanceTask: Task<Void, Never>?
   private var isTornDown: Bool = false
+  private var isAwaitingEpisodeOpen: Bool = false
+  private var hasManualSubtitleSelectionForCurrentLoad: Bool = false
+  private var didAutoSelectSubtitleForCurrentLoad: Bool = false
 
   private var lastViewportSize: CGSize = .zero
   private var lastHudVisibleForSubPos: Bool = true
@@ -2170,20 +2338,20 @@ final class MarcoPlayerController: ObservableObject {
       onPositionChanged: nil,
       onDurationChanged: { [weak self] dur in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           self.handleDurationUpdate(dur)
         }
       },
       onBufferedPositionChanged: nil,
       onPausedChanged: { [weak self] paused in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           self.handlePausedUpdate(paused)
         }
       },
       onBufferingChanged: { [weak self] buffering in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           if self.isBuffering != buffering {
             self.isBuffering = buffering
             self.syncTimelinePublishingState()
@@ -2217,16 +2385,17 @@ final class MarcoPlayerController: ObservableObject {
       },
       onTracksChanged: { [weak self] audios, subs, activeAid, activeSid in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           self.audioTracks = audios
           self.subtitleTracks = subs
           self.activeAudioTrackId = activeAid
           self.activeSubtitleTrackId = activeSid
+          self.maybeAutoMountEmbeddedSubtitle(tracks: subs, activeSid: activeSid)
         }
       },
       onVideoParamsChanged: { [weak self] w, h, codec, hdr in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           let dimsChanged = (self.videoWidth != w || self.videoHeight != h)
           self.videoWidth = w
           self.videoHeight = h
@@ -2241,7 +2410,7 @@ final class MarcoPlayerController: ObservableObject {
       onCacheSpeedChanged: nil,
       onFileLoaded: { [weak self] in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           self.isLoading = false
           self.errorMessage = nil
           self.syncTimelinePublishingState()
@@ -2250,7 +2419,7 @@ final class MarcoPlayerController: ObservableObject {
       },
       onFirstFrameReady: { [weak self] in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           if !self.hasFirstFrame {
             self.hasFirstFrame = true
           }
@@ -2264,7 +2433,7 @@ final class MarcoPlayerController: ObservableObject {
       },
       onPlaybackEnded: { [weak self] in
         Task { @MainActor [weak self] in
-          guard let self = self, !self.isTornDown, self.backendKind == sourceBackend else { return }
+          guard let self = self, !self.isTornDown, !self.isAwaitingEpisodeOpen, self.backendKind == sourceBackend else { return }
           self.handlePlaybackEnded()
         }
       },
@@ -2372,6 +2541,34 @@ final class MarcoPlayerController: ObservableObject {
 
   // MARK: - Open & Media Session Control
 
+  /// Atomically freezes and stops the active playback session BEFORE switching to
+  /// another episode so no late maintenance tick, pause event, or EOF from the
+  /// previous episode can ever report stale progress under the new episode index.
+  func prepareForEpisodeSwitch() {
+    isAwaitingEpisodeOpen = true
+    cancelSkipCountdownInternal(markHandled: false)
+    stopPlaybackMaintenanceTimer()
+    libmpvEngine?.stop()
+    mdkEngine?.stop()
+    avFallbackEngine?.stop()
+    playbackClock.reset(initialPosition: 0, playbackRate: speed)
+    timelineState.reset(initialPosition: 0)
+    isPlaying = false
+    isBuffering = false
+    isLoading = true
+    hasFirstFrame = false
+    audioTracks = []
+    subtitleTracks = []
+    activeAudioTrackId = "auto"
+    activeSubtitleTrackId = "auto"
+    hasManualSubtitleSelectionForCurrentLoad = false
+    didAutoSelectSubtitleForCurrentLoad = false
+    lastReportedProgressTimestamp = 0
+    wakeLock.setActive(false)
+    syncTimelinePublishingState()
+    onClockDiscontinuity?()
+  }
+
   func open(
     resolution: MarcoPlaybackResolution,
     settings: MarcoSettings,
@@ -2456,6 +2653,11 @@ final class MarcoPlayerController: ObservableObject {
     let resolvedAspect = MarcoAspectMode(rawValue: settings.defaultAspectMode) ?? .contain
     let resolvedPreset = MarcoAnime4kPreset(rawValue: settings.anime4kPreset) ?? .off
     let resolvedSpeed = resolution.isLive ? 1.0 : min(4.0, max(0.25, settings.playSpeed))
+    let autoMountSubs = settings.autoMountEmbeddedSubtitles
+
+    isAwaitingEpisodeOpen = false
+    hasManualSubtitleSelectionForCurrentLoad = false
+    didAutoSelectSubtitleForCurrentLoad = false
 
     aspectMode = resolvedAspect
     anime4kPreset = backendKind == .libmpv ? resolvedPreset : .off
@@ -2501,7 +2703,8 @@ final class MarcoPlayerController: ObservableObject {
           aspectMode: resolvedAspect,
           speed: resolvedSpeed,
           volume: volume,
-          muted: isMuted
+          muted: isMuted,
+          autoMountSubtitles: autoMountSubs
         )
       } else if let mpv = libmpvEngine {
         backendKind = .libmpv
@@ -2513,13 +2716,19 @@ final class MarcoPlayerController: ObservableObject {
           aspectMode: resolvedAspect,
           speed: resolvedSpeed,
           volume: volume,
-          shaderPaths: resolvedPreset == .off ? [] : shaderPaths
+          shaderPaths: resolvedPreset == .off ? [] : shaderPaths,
+          autoMountSubtitles: autoMountSubs
         )
         mpv.setMuted(isMuted)
         reapplySubtitleLiftIfPossible()
       } else if let av = avFallbackEngine {
         backendKind = .avPlayer
-        av.load(resolution: resolution, speed: resolvedSpeed, volume: volume)
+        av.load(
+          resolution: resolution,
+          speed: resolvedSpeed,
+          volume: volume,
+          autoMountSubtitles: autoMountSubs
+        )
         av.setMuted(isMuted)
       }
 
@@ -2533,19 +2742,30 @@ final class MarcoPlayerController: ObservableObject {
           aspectMode: resolvedAspect,
           speed: resolvedSpeed,
           volume: volume,
-          shaderPaths: resolvedPreset == .off ? [] : shaderPaths
+          shaderPaths: resolvedPreset == .off ? [] : shaderPaths,
+          autoMountSubtitles: autoMountSubs
         )
         mpv.setMuted(isMuted)
         reapplySubtitleLiftIfPossible()
       } else if let av = avFallbackEngine {
         backendKind = .avPlayer
-        av.load(resolution: resolution, speed: resolvedSpeed, volume: volume)
+        av.load(
+          resolution: resolution,
+          speed: resolvedSpeed,
+          volume: volume,
+          autoMountSubtitles: autoMountSubs
+        )
         av.setMuted(isMuted)
       }
 
     case .avPlayer:
       if let av = avFallbackEngine {
-        av.load(resolution: resolution, speed: resolvedSpeed, volume: volume)
+        av.load(
+          resolution: resolution,
+          speed: resolvedSpeed,
+          volume: volume,
+          autoMountSubtitles: autoMountSubs
+        )
         av.setMuted(isMuted)
       }
     }
@@ -2803,7 +3023,55 @@ final class MarcoPlayerController: ObservableObject {
     }
   }
 
-  func selectSubtitleTrack(_ trackId: String) {
+  private func maybeAutoMountEmbeddedSubtitle(
+    tracks: [MarcoTrackInfo],
+    activeSid: String
+  ) {
+    guard !tracks.isEmpty,
+          !hasManualSubtitleSelectionForCurrentLoad,
+          !didAutoSelectSubtitleForCurrentLoad,
+          (currentSettingsSnapshot?.autoMountEmbeddedSubtitles ?? true) else {
+      return
+    }
+    guard let best = MarcoSubtitleAutoSelector.selectBestTrack(from: tracks) else {
+      return
+    }
+    let normalizedSid = activeSid.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let currentSelected: MarcoTrackInfo?
+    if normalizedSid == "no" || normalizedSid == "false" {
+      currentSelected = nil
+    } else {
+      currentSelected = tracks.first(where: { $0.isSelected })
+        ?? tracks.first(where: { $0.id == activeSid })
+    }
+
+    let needsMount: Bool
+    if let current = currentSelected {
+      let bestScore = MarcoSubtitleAutoSelector.score(
+        title: best.title,
+        language: best.language,
+        isDefault: best.isDefault
+      )
+      let currentScore = MarcoSubtitleAutoSelector.score(
+        title: current.title,
+        language: current.language,
+        isDefault: current.isDefault
+      )
+      needsMount = best.id != current.id && bestScore > currentScore
+    } else {
+      needsMount = true
+    }
+
+    didAutoSelectSubtitleForCurrentLoad = true
+    if needsMount {
+      selectSubtitleTrack(best.id, isManual: false)
+    }
+  }
+
+  func selectSubtitleTrack(_ trackId: String, isManual: Bool = true) {
+    if isManual {
+      hasManualSubtitleSelectionForCurrentLoad = true
+    }
     activeSubtitleTrackId = trackId
     switch backendKind {
     case .libmpv:
@@ -2813,10 +3081,12 @@ final class MarcoPlayerController: ObservableObject {
     case .avPlayer:
       avFallbackEngine?.selectSubtitleTrack(trackId)
     }
-    if trackId == "no" {
-      flashStatusHint("字幕已关闭", durationSeconds: 1.5)
-    } else if let match = subtitleTracks.first(where: { $0.id == trackId }) {
-      flashStatusHint("字幕：\(match.displayLabel)", durationSeconds: 1.8)
+    if isManual {
+      if trackId == "no" {
+        flashStatusHint("字幕已关闭", durationSeconds: 1.5)
+      } else if let match = subtitleTracks.first(where: { $0.id == trackId }) {
+        flashStatusHint("字幕：\(match.displayLabel)", durationSeconds: 1.8)
+      }
     }
   }
 

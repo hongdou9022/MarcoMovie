@@ -2236,10 +2236,12 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         }
         let primaryLogosEmpty = ((primaryRoot?["logos"] as? [[String: Any]]) ?? []).isEmpty
         let primaryBackdropsEmpty = ((primaryRoot?["backdrops"] as? [[String: Any]]) ?? []).isEmpty
+        let primaryPosters = (primaryRoot?["posters"] as? [[String: Any]]) ?? []
+        let primaryHasTextlessPoster = primaryPosters.contains { Self.normalizedIso639Language($0["iso_639_1"]) == nil }
 
         var finalData: Data? = primaryData
 
-        if (primaryData == nil || primaryLogosEmpty || primaryBackdropsEmpty),
+        if (primaryData == nil || primaryLogosEmpty || primaryBackdropsEmpty || !primaryHasTextlessPoster),
            let parentTitle = Self.stripSeasonSuffix(from: effectiveTitle),
            !Task.isCancelled
         {
@@ -2253,11 +2255,27 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                     {
                         mergedRoot["logos"] = parentLogos
                     }
-                    if ((mergedRoot["posters"] as? [[String: Any]]) ?? []).isEmpty,
+                    let existingPosters = (mergedRoot["posters"] as? [[String: Any]]) ?? []
+                    if existingPosters.isEmpty,
                        let parentPosters = parentRoot["posters"] as? [[String: Any]],
                        !parentPosters.isEmpty
                     {
                         mergedRoot["posters"] = parentPosters
+                    } else if !primaryHasTextlessPoster,
+                              let parentPosters = parentRoot["posters"] as? [[String: Any]],
+                              !parentPosters.isEmpty
+                    {
+                        let parentTextless = parentPosters.filter { Self.normalizedIso639Language($0["iso_639_1"]) == nil }
+                        if !parentTextless.isEmpty {
+                            var combined: [[String: Any]] = []
+                            var seenPaths = Set<String>()
+                            for item in parentTextless + existingPosters {
+                                if let fp = item["file_path"] as? String, seenPaths.insert(fp).inserted {
+                                    combined.append(item)
+                                }
+                            }
+                            mergedRoot["posters"] = combined
+                        }
                     }
                     if ((mergedRoot["backdrops"] as? [[String: Any]]) ?? []).isEmpty,
                        let parentBackdrops = parentRoot["backdrops"] as? [[String: Any]],
@@ -2522,14 +2540,28 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             ]
         )
         let defaultLogosUrl = Self.makeOfficialWebUrl(path: "/\(match.mediaType)/\(match.id)/images/logos")
+        let xxPostersUrl = includePosters
+            ? Self.makeOfficialWebUrl(
+                path: "/\(match.mediaType)/\(match.id)/images/posters",
+                queryItems: [URLQueryItem(name: "image_language", value: "xx")]
+            )
+            : nil
         let postersUrl = includePosters
             ? Self.makeOfficialWebUrl(path: "/\(match.mediaType)/\(match.id)/images/posters")
+            : nil
+        let xxBackdropsUrl = includePosters
+            ? Self.makeOfficialWebUrl(
+                path: "/\(match.mediaType)/\(match.id)/images/backdrops",
+                queryItems: [URLQueryItem(name: "image_language", value: "xx")]
+            )
             : nil
         let backdropsUrl = includePosters
             ? Self.makeOfficialWebUrl(path: "/\(match.mediaType)/\(match.id)/images/backdrops")
             : nil
 
-        let (zhLogosHtml, defaultLogosHtml, postersHtml, backdropsHtml): (String?, String?, String?, String?) = await withTaskGroup(
+        let (zhLogosHtml, defaultLogosHtml, xxPostersHtml, postersHtml, xxBackdropsHtml, backdropsHtml): (
+            String?, String?, String?, String?, String?, String?
+        ) = await withTaskGroup(
             of: (String, String?).self
         ) { group in
             if let zhUrl = zhLogosUrl {
@@ -2552,6 +2584,16 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                     return ("logos", html)
                 }
             }
+            if let xxPUrl = xxPostersUrl {
+                group.addTask { [self] in
+                    let html = await self.fetchReadOnlyWebHtml(
+                        url: xxPUrl,
+                        session: session,
+                        overrideTimeoutSeconds: imagesTimeout
+                    )
+                    return ("posters_xx", html)
+                }
+            }
             if let pUrl = postersUrl {
                 group.addTask { [self] in
                     let html = await self.fetchReadOnlyWebHtml(
@@ -2560,6 +2602,16 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                         overrideTimeoutSeconds: imagesTimeout
                     )
                     return ("posters", html)
+                }
+            }
+            if let xxBUrl = xxBackdropsUrl {
+                group.addTask { [self] in
+                    let html = await self.fetchReadOnlyWebHtml(
+                        url: xxBUrl,
+                        session: session,
+                        overrideTimeoutSeconds: imagesTimeout
+                    )
+                    return ("backdrops_xx", html)
                 }
             }
             if let bUrl = backdropsUrl {
@@ -2574,15 +2626,19 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             }
             var zhLRes: String?
             var lRes: String?
+            var xxPRes: String?
             var pRes: String?
+            var xxBRes: String?
             var bRes: String?
             for await (kind, html) in group {
                 if kind == "logos_zh" { zhLRes = html }
                 if kind == "logos" { lRes = html }
+                if kind == "posters_xx" { xxPRes = html }
                 if kind == "posters" { pRes = html }
+                if kind == "backdrops_xx" { xxBRes = html }
                 if kind == "backdrops" { bRes = html }
             }
-            return (zhLRes, lRes, pRes, bRes)
+            return (zhLRes, lRes, xxPRes, pRes, xxBRes, bRes)
         }
 
         guard !Task.isCancelled else { return nil }
@@ -2596,8 +2652,33 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
                 logos.append(entry)
             }
         }
-        let posters: [[String: Any]] = postersHtml.map { Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "posters") } ?? []
-        var backdrops: [[String: Any]] = backdropsHtml.map { Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "backdrops") } ?? []
+        let xxParsedPosters: [[String: Any]] = xxPostersHtml.map {
+            Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "posters", forceTextlessLanguage: true)
+        } ?? []
+        let defaultParsedPosters: [[String: Any]] = postersHtml.map {
+            Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "posters", defaultIso639WhenUntagged: "zh")
+        } ?? []
+        var posters: [[String: Any]] = []
+        var seenPosterPaths = Set<String>()
+        for entry in xxParsedPosters + defaultParsedPosters {
+            if let fp = entry["file_path"] as? String, seenPosterPaths.insert(fp).inserted {
+                posters.append(entry)
+            }
+        }
+
+        let xxParsedBackdrops: [[String: Any]] = xxBackdropsHtml.map {
+            Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "backdrops", forceTextlessLanguage: true)
+        } ?? []
+        let defaultParsedBackdrops: [[String: Any]] = backdropsHtml.map {
+            Self.parseReadOnlyTmdbImagesPage(html: $0, kind: "backdrops")
+        } ?? []
+        var backdrops: [[String: Any]] = []
+        var seenBackdropPaths = Set<String>()
+        for entry in xxParsedBackdrops + defaultParsedBackdrops {
+            if let fp = entry["file_path"] as? String, seenBackdropPaths.insert(fp).inserted {
+                backdrops.append(entry)
+            }
+        }
 
         let detailTimeout = Self.remainingTimeoutSeconds(until: deadline)
         let hasDetailBudget = detailTimeout.map { $0 > 0.1 } ?? true
@@ -3052,7 +3133,9 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
     /// standard TMDB `/images` JSON entries (`file_path`, `iso_639_1`, optional `iso_3166_1`, `width`, `height`).
     public static func parseReadOnlyTmdbImagesPage(
         html: String,
-        kind: String
+        kind: String,
+        forceTextlessLanguage: Bool = false,
+        defaultIso639WhenUntagged: String? = nil
     ) -> [[String: Any]] {
         guard !html.isEmpty else { return [] }
         let kindLower = kind.lowercased()
@@ -3171,6 +3254,8 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             }
         }
 
+        let trimmedFallbackIso = defaultIso639WhenUntagged?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
         var entries: [[String: Any]] = []
         entries.reserveCapacity(orderedPaths.count)
 
@@ -3179,13 +3264,32 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             let lang = extractReadOnlyImageLanguage(from: info.snippet)
             let dims = extractReadOnlyImageDimensions(from: info.snippet) ?? info.compositeDims
 
+            let resolvedIsoValue: Any
+            let resolvedRegion: String?
+            if forceTextlessLanguage {
+                resolvedIsoValue = NSNull()
+                resolvedRegion = nil
+            } else if let explicitIso = lang.iso639, !explicitIso.isEmpty {
+                resolvedIsoValue = explicitIso
+                resolvedRegion = lang.iso3166
+            } else if lang.isExplicitlyTextless {
+                resolvedIsoValue = NSNull()
+                resolvedRegion = nil
+            } else if let fallbackIso = trimmedFallbackIso, !fallbackIso.isEmpty {
+                resolvedIsoValue = fallbackIso
+                resolvedRegion = nil
+            } else {
+                resolvedIsoValue = NSNull()
+                resolvedRegion = nil
+            }
+
             var entry: [String: Any] = [
                 "file_path": path,
-                "iso_639_1": lang.iso639 ?? NSNull(),
+                "iso_639_1": resolvedIsoValue,
                 "vote_average": 5.0,
                 "vote_count": 1,
             ]
-            if let region = lang.iso3166, !region.isEmpty {
+            if let region = resolvedRegion, !region.isEmpty {
                 entry["iso_3166_1"] = region
             }
             if let (w, h) = dims {
@@ -3292,7 +3396,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
 
     private static func extractReadOnlyImageLanguage(
         from snippet: String
-    ) -> (iso639: String?, iso3166: String?) {
+    ) -> (iso639: String?, iso3166: String?, isExplicitlyTextless: Bool) {
         let range = NSRange(snippet.startIndex..., in: snippet)
 
         if let optMatch = webSelectedOptionRegex.firstMatch(in: snippet, range: range) {
@@ -3312,31 +3416,31 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
 
         let plainLower = decodeBasicHtmlEntities(stripWebHtmlTags(snippet)).lowercased()
         if plainLower.contains("no language") || plainLower.contains("无语言") {
-            return (nil, nil)
+            return (nil, nil, true)
         }
         if plainLower.contains("zh-cn") || plainLower.contains("zh_cn") || plainLower.contains("简体中文") {
-            return ("zh", "CN")
+            return ("zh", "CN", false)
         }
         if plainLower.contains("zh-sg") || plainLower.contains("zh_sg") {
-            return ("zh", "SG")
+            return ("zh", "SG", false)
         }
         if plainLower.contains("zh-tw") || plainLower.contains("zh_tw") || plainLower.contains("繁体中文") {
-            return ("zh", "TW")
+            return ("zh", "TW", false)
         }
         if plainLower.contains("zh-hk") || plainLower.contains("zh_hk") || plainLower.contains("cantonese") || plainLower.contains("粤语") {
-            return ("zh", "HK")
+            return ("zh", "HK", false)
         }
         if plainLower.contains("chinese") || plainLower.contains("mandarin") || plainLower.contains("中文") {
-            return ("zh", nil)
+            return ("zh", nil, false)
         }
         if plainLower.contains("english") || plainLower.contains("英语") {
-            return ("en", nil)
+            return ("en", nil, false)
         }
         if plainLower.contains("japanese") || plainLower.contains("日语") {
-            return ("ja", nil)
+            return ("ja", nil, false)
         }
         if plainLower.contains("korean") || plainLower.contains("韩语") {
-            return ("ko", nil)
+            return ("ko", nil, false)
         }
 
         let plainRange = NSRange(plainLower.startIndex..., in: plainLower)
@@ -3345,44 +3449,47 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         {
             return mapLanguageTag(String(plainLower[tokenRange]))
         }
-        return (nil, nil)
+        return (nil, nil, false)
     }
 
-    private static func mapLanguageTag(_ raw: String) -> (iso639: String?, iso3166: String?) {
+    private static func mapLanguageTag(_ raw: String) -> (iso639: String?, iso3166: String?, isExplicitlyTextless: Bool) {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if cleaned.isEmpty || cleaned == "xx" || cleaned == "null" || cleaned == "none"
+        if cleaned == "xx" || cleaned == "null" || cleaned == "none"
             || cleaned == "no language" || cleaned == "无语言"
         {
-            return (nil, nil)
+            return (nil, nil, true)
+        }
+        if cleaned.isEmpty {
+            return (nil, nil, false)
         }
         if cleaned == "zh-cn" || cleaned == "zh_cn" || cleaned == "cn" {
-            return ("zh", "CN")
+            return ("zh", "CN", false)
         }
         if cleaned == "zh-sg" || cleaned == "zh_sg" {
-            return ("zh", "SG")
+            return ("zh", "SG", false)
         }
         if cleaned == "zh-tw" || cleaned == "zh_tw" || cleaned == "tw" {
-            return ("zh", "TW")
+            return ("zh", "TW", false)
         }
         if cleaned == "zh-hk" || cleaned == "zh_hk" || cleaned == "hk" || cleaned == "yue" {
-            return ("zh", "HK")
+            return ("zh", "HK", false)
         }
         if cleaned == "zh" || cleaned.hasPrefix("zh-") || cleaned == "chinese" || cleaned == "mandarin" {
-            return ("zh", nil)
+            return ("zh", nil, false)
         }
         if cleaned == "en" || cleaned.hasPrefix("en-") || cleaned == "english" {
-            return ("en", nil)
+            return ("en", nil, false)
         }
         if cleaned == "ja" || cleaned.hasPrefix("ja-") || cleaned == "japanese" {
-            return ("ja", nil)
+            return ("ja", nil, false)
         }
         if cleaned == "ko" || cleaned.hasPrefix("ko-") || cleaned == "korean" {
-            return ("ko", nil)
+            return ("ko", nil, false)
         }
         if cleaned.count == 2 && cleaned.allSatisfy({ $0.isASCII && $0.isLetter }) {
-            return (cleaned, nil)
+            return (cleaned, nil, false)
         }
-        return (nil, nil)
+        return (nil, nil, false)
     }
 
     private static func extractReadOnlyImageDimensions(from snippet: String) -> (Int, Int)? {
@@ -3483,13 +3590,144 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
     /// - When `preferPortrait == true && requirePureTextlessPortrait == true`: ONLY selects entries
     ///   in `posters[]` where `iso_639_1` is `nil`/`NSNull`/empty (pure textless) AND
     ///   `Double(height) >= Double(width) * 1.12` (never returns text-bearing posters or landscape stills).
+    /// Returns up to `limit` quality-ranked TMDB key-art file paths (`posters` / `backdrops`).
+    /// When `requirePureTextless == true`, strictly excludes all language-tagged (`iso_639_1 != nil`, e.g.
+    /// `zh`/`ja`/`en`) posters and backdrops across every posture bucket and anime flag so burned-in title
+    /// posters never collide with `CinemaDepthTitleView` ClearLogo (`艺术字`).
+    public static func selectTopTextlessKeyArtPaths(
+        fromImagesJson root: [String: Any],
+        preferPortrait: Bool,
+        requirePureTextlessPortrait: Bool = false,
+        requirePureTextless: Bool = false,
+        preferAnime: Bool = false,
+        targetAspectRatio: Double? = nil,
+        limit: Int = 4
+    ) -> [String] {
+        let clampedLimit = max(1, limit)
+        let rawPosters = (root["posters"] as? [[String: Any]]) ?? []
+        let rawBackdrops = (root["backdrops"] as? [[String: Any]]) ?? []
+
+        let hasExplicitAspect = (targetAspectRatio != nil && targetAspectRatio!.isFinite && targetAspectRatio! > 0.0)
+        let resolvedBucket: HeroArtworkAspectBucket = hasExplicitAspect
+            ? HeroArtworkAspectBucket.classify(aspectRatio: targetAspectRatio!)
+            : (preferPortrait ? .portrait : .landscape)
+        let resolvedTargetAspect: Double = hasExplicitAspect
+            ? min(max(targetAspectRatio!, 0.25), 4.0)
+            : (preferPortrait ? (2.0 / 3.0) : (16.0 / 9.0))
+
+        func sortByQuality(_ items: [KeyArtCandidate]) -> [KeyArtCandidate] {
+            items.sorted { lhs, rhs in
+                if lhs.qualityScore != rhs.qualityScore {
+                    return lhs.qualityScore > rhs.qualityScore
+                }
+                if lhs.width != rhs.width {
+                    return lhs.width > rhs.width
+                }
+                return lhs.index < rhs.index
+            }
+        }
+
+        if preferPortrait && requirePureTextlessPortrait {
+            let posterCandidates = extractKeyArtCandidates(
+                from: rawPosters,
+                isBackdrop: false,
+                targetAspect: resolvedTargetAspect,
+                allowNearSquareRange: false,
+                minLandscapeAspect: 1.35
+            )
+            let strictTextlessPosters = sortByQuality(
+                posterCandidates.filter { $0.isTextless && $0.isStrictPortraitAspect }
+            )
+            return Array(strictTextlessPosters.map(\.filePath).prefix(clampedLimit))
+        }
+
+        if requirePureTextless {
+            switch resolvedBucket {
+            case .portrait:
+                let posterCandidates = extractKeyArtCandidates(
+                    from: rawPosters,
+                    isBackdrop: false,
+                    targetAspect: resolvedTargetAspect,
+                    allowNearSquareRange: false,
+                    minLandscapeAspect: 1.35
+                )
+                let strictTextless = sortByQuality(
+                    posterCandidates.filter { $0.isTextless && $0.isStrictPortraitAspect }
+                )
+                let relaxedTextless = sortByQuality(
+                    posterCandidates.filter { $0.isTextless && !$0.isStrictPortraitAspect }
+                )
+                return Array((strictTextless + relaxedTextless).map(\.filePath).prefix(clampedLimit))
+
+            case .nearSquare:
+                let posterCandidates = extractKeyArtCandidates(
+                    from: rawPosters,
+                    isBackdrop: false,
+                    targetAspect: resolvedTargetAspect,
+                    allowNearSquareRange: true,
+                    minLandscapeAspect: 1.25
+                )
+                let textlessPosters = sortByQuality(posterCandidates.filter { $0.isTextless })
+                if !textlessPosters.isEmpty {
+                    return Array(textlessPosters.map(\.filePath).prefix(clampedLimit))
+                }
+                let fallbackBackdropCandidates = extractKeyArtCandidates(
+                    from: rawBackdrops,
+                    isBackdrop: true,
+                    targetAspect: resolvedTargetAspect,
+                    allowNearSquareRange: true,
+                    minLandscapeAspect: 1.25
+                )
+                let textlessBackdrops = sortByQuality(fallbackBackdropCandidates.filter { $0.isTextless })
+                return Array(textlessBackdrops.map(\.filePath).prefix(clampedLimit))
+
+            case .landscape:
+                let minLandscape = hasExplicitAspect ? 1.25 : 1.35
+                let backdropCandidates = extractKeyArtCandidates(
+                    from: rawBackdrops,
+                    isBackdrop: true,
+                    targetAspect: resolvedTargetAspect,
+                    allowNearSquareRange: false,
+                    minLandscapeAspect: minLandscape
+                )
+                let textlessBackdrops = sortByQuality(backdropCandidates.filter { $0.isTextless })
+                return Array(textlessBackdrops.map(\.filePath).prefix(clampedLimit))
+            }
+        }
+
+        if let single = selectBestTextlessKeyArtPath(
+            fromImagesJson: root,
+            preferPortrait: preferPortrait,
+            requirePureTextlessPortrait: requirePureTextlessPortrait,
+            requirePureTextless: false,
+            preferAnime: preferAnime,
+            targetAspectRatio: targetAspectRatio
+        ) {
+            return [single]
+        }
+        return []
+    }
+
     public static func selectBestTextlessKeyArtPath(
         fromImagesJson root: [String: Any],
         preferPortrait: Bool,
         requirePureTextlessPortrait: Bool = false,
+        requirePureTextless: Bool = false,
         preferAnime: Bool = false,
         targetAspectRatio: Double? = nil
     ) -> String? {
+        if requirePureTextless {
+            return selectTopTextlessKeyArtPaths(
+                fromImagesJson: root,
+                preferPortrait: preferPortrait,
+                requirePureTextlessPortrait: requirePureTextlessPortrait,
+                requirePureTextless: true,
+                preferAnime: preferAnime,
+                targetAspectRatio: targetAspectRatio,
+                limit: 1
+            ).first
+        }
+
         let rawPosters = (root["posters"] as? [[String: Any]]) ?? []
         let rawBackdrops = (root["backdrops"] as? [[String: Any]]) ?? []
 
@@ -3614,6 +3852,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
         year: String? = nil,
         preferPortrait: Bool = true,
         requirePureTextlessPortrait: Bool = false,
+        requirePureTextless: Bool = false,
         preferredImageSize: TmdbImageSize = .hero,
         apiKey: String,
         session: URLSession,
@@ -3646,6 +3885,7 @@ public final class TmdbNetworkCoordinator: @unchecked Sendable {
             fromImagesJson: imagesRoot,
             preferPortrait: preferPortrait,
             requirePureTextlessPortrait: requirePureTextlessPortrait,
+            requirePureTextless: requirePureTextless,
             preferAnime: preferAnime,
             targetAspectRatio: targetAspectRatio
         ) else {

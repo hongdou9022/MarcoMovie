@@ -156,7 +156,31 @@ public final class MediaDiskCache {
                 return false;
             }
         }
+        if (isSignedBiliCdnUrl(url)) {
+            return false;
+        }
         return true;
+    }
+
+    static boolean isSignedBiliCdnUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.contains("/upgcxcode/")) return true;
+        try {
+            String host = new URI(url).getHost();
+            if (host != null) {
+                String h = host.toLowerCase(Locale.ROOT);
+                if (h.equals("bilivideo.com")
+                        || h.endsWith(".bilivideo.com")
+                        || h.equals("bilivideo.cn")
+                        || h.endsWith(".bilivideo.cn")
+                        || h.endsWith(".hdslb.com")) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     public String register(String url, Map<String, String> headers) {
@@ -941,8 +965,7 @@ public final class MediaDiskCache {
                         meta.rangeSupported = false;
                         return meta;
                     }
-                    int expectedFirstLen =
-                            (int) Math.min((long) BLOCK_SIZE, meta.contentLength);
+                    int expectedFirstLen = (int) Math.min((long) BLOCK_SIZE, meta.contentLength);
                     if (maxBytes > 0
                             && expectedFirstLen > 0
                             && firstBlock.length == expectedFirstLen) {

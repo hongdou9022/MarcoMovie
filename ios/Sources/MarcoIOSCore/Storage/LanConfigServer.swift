@@ -795,16 +795,22 @@ public final class LanConfigServer: @unchecked Sendable {
           <input id="backupFile" type="file" accept=".json,.txt,.m3u,.m3u8,application/json,text/plain,audio/x-mpegurl,application/vnd.apple.mpegurl">
           <button id="uploadBtn" type="button" onclick="pushFile()">上传并导入本地文件</button>
           <div id="uploadStatusBox" class="status"></div>
-          <label>4. 推送 4K 网盘 Cookie / 刷新令牌（仅存系统钥匙串）</label>
+          <label id="netdiskSectionLabel">4. 推送 4K 网盘 Cookie / 刷新令牌（仅存系统钥匙串）</label>
           <select id="netdiskDrive">
             <option value="quark">夸克网盘 (__pus / __puus)</option>
             <option value="uc">UC 网盘 (__pus)</option>
             <option value="baidu">百度网盘 (BDUSS)</option>
             <option value="ali">阿里云盘 (refreshToken)</option>
             <option value="115">115 网盘 (UID / CID / SEID)</option>
+            <option value="xunlei">迅雷云盘 (Cookie / refresh_token)</option>
+            <option value="guangya">光鸭网盘 (Token / Cookie)</option>
+            <option value="tianyi">天翼云盘 189 (COOKIE_LOGIN_USER)</option>
+            <option value="yidong">中国移动云盘 139 (ORCHES-C-TOKEN / authorization)</option>
+            <option value="pan123">123 云盘 (authorToken / Cookie)</option>
+            <option value="pikpak">PikPak (refresh_token / access_token)</option>
           </select>
-          <textarea id="netdiskCred" style="min-height:76px;margin-top:8px" placeholder="粘贴对应网盘 Cookie 或阿里云盘 refreshToken"></textarea>
-          <button type="button" onclick="pushNetdisk()">推送网盘凭据</button>
+          <textarea id="netdiskCred" style="min-height:76px;margin-top:8px" placeholder="粘贴对应网盘 Cookie、access_token 或 refresh_token 一键同步至设备"></textarea>
+          <button type="button" onclick="pushNetdisk()">推送网盘凭据并同步</button>
           <div id="statusBox" class="status"></div>
           <label>多端双向同步接口地址</label>
           <code>\(safeUrl)</code>
@@ -813,6 +819,25 @@ public final class LanConfigServer: @unchecked Sendable {
         const basePath = location.pathname.replace(/\\/$/, '');
         const pushEndpoint = basePath + '/push';
         const netdiskEndpoint = basePath + '/netdisk';
+        (function autoFocusRequestedDrive() {
+          try {
+            const params = new URLSearchParams(location.search || '');
+            const reqDrive = (params.get('drive') || '').trim().toLowerCase();
+            if (!reqDrive) return;
+            const sel = document.getElementById('netdiskDrive');
+            if (!sel) return;
+            for (let i = 0; i < sel.options.length; i++) {
+              if (sel.options[i].value === reqDrive) {
+                sel.selectedIndex = i;
+                const lbl = document.getElementById('netdiskSectionLabel');
+                if (lbl) lbl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                const area = document.getElementById('netdiskCred');
+                if (area) area.focus();
+                break;
+              }
+            }
+          } catch (_) {}
+        })();
         function renderBox(id, msg, isErr) {
           const box = document.getElementById(id);
           if (!box) return;

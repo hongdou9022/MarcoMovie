@@ -23,7 +23,7 @@ class _RefreshFlight {
 /// Automatically disabled when [OhosRuntime.isOhos] is true.
 class DanmuSegmentCache extends ChangeNotifier {
   static const int windowDurationMs = 30000;
-  static const int maxCommentLifetimeMs = 12000;
+  static const int maxCommentLifetimeMs = 15200;
   static const int prefetchOffsetMs = 18000;
   static const int maxCachedWindows = 24;
   static const int maxWindowItems = 1500;
@@ -79,6 +79,7 @@ class DanmuSegmentCache extends ChangeNotifier {
       effectiveMs < 0 ? 0 : effectiveMs ~/ windowDurationMs;
 
   int get timeOffsetMs => _timeOffsetMs;
+  int get bindingGeneration => _bindGeneration;
   int get sessionEpoch => _sessionEpoch;
   int get session410RefreshCount => _session410RefreshCount;
   int get cachedWindowCount => _windowCache.length;
@@ -107,13 +108,16 @@ class DanmuSegmentCache extends ChangeNotifier {
   }
 
   void setBlockFilter(DanmuBlockFilter filter) {
+    if (identical(_blockFilter, filter)) return;
     _blockFilter = filter;
     _invalidateSnapshotCache();
     if (!_disposed) notifyListeners();
   }
 
   void setTimeOffsetMs(int offsetMs) {
-    _timeOffsetMs = offsetMs.clamp(-30000, 30000);
+    final next = offsetMs.clamp(-30000, 30000);
+    if (_timeOffsetMs == next) return;
+    _timeOffsetMs = next;
     _invalidateSnapshotCache();
     if (!_disposed) notifyListeners();
   }
@@ -220,10 +224,9 @@ class DanmuSegmentCache extends ChangeNotifier {
     _seeking = false;
     _invalidateSnapshotCache();
 
-    if (_boundEpisodeId.isEmpty) {
-      if (!_disposed) notifyListeners();
-      return;
-    }
+    // Clear the old overlay immediately, including when the new request fails.
+    notifyListeners();
+    if (_disposed || gen != _bindGeneration || _boundEpisodeId.isEmpty) return;
 
     final token = DanmuCancelToken();
     _openToken = token;

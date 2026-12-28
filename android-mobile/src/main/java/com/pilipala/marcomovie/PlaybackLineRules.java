@@ -271,6 +271,8 @@ final class PlaybackLineRules {
             }
 
             Cms.Line copy = new Cms.Line();
+            // Push-expanded file IDs belong to the resolver, even after a rename or sort.
+            copy.playbackSite = orig.playbackSite;
             copy.rawName = raw;
             copy.lineId = id;
             String alias = "";

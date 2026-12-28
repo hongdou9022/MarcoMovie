@@ -89,6 +89,11 @@ final class MobileFloatingMiniPlayer {
         return cur != null ? cur.blurayLeaseId : "";
     }
 
+    static String activeSiteKey(MainActivity a) {
+        MobileFloatingMiniPlayer cur = getActive(a);
+        return (cur != null && cur.site != null && cur.site.key != null) ? cur.site.key : "";
+    }
+
     static void onActivityStop(MainActivity a, boolean keepBgPlay) {
         MobileFloatingMiniPlayer cur = getActive(a);
         if (cur != null) cur.handleActivityStop(keepBgPlay);
@@ -309,7 +314,10 @@ final class MobileFloatingMiniPlayer {
         this.activeDoubanId =
                 (site != null && video != null)
                         ? CrossSourceHistoryMerger.resolveDoubanId(
-                                a, site, video, MobileDetailScreen.activeDoubanIdForVideo(site, video))
+                                a,
+                                site,
+                                video,
+                                MobileDetailScreen.activeDoubanIdForVideo(site, video))
                         : "";
         String yr =
                 (site != null && video != null)
@@ -437,8 +445,7 @@ final class MobileFloatingMiniPlayer {
                         }
                     }
                 });
-        cardView.addView(
-                videoOutput, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        cardView.addView(videoOutput, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         cardView.addOnLayoutChangeListener(
                 (v, l, t, r, b, ol, ot, or, ob) -> {
                     if (closed) return;
@@ -464,8 +471,7 @@ final class MobileFloatingMiniPlayer {
         expandBtn.setBackground(a.bg(0x52000000, 999));
         MobileIcons.IconView expIc =
                 MobileIcons.create(a, MobileIcons.IC_FULLSCREEN, 13f, Color.WHITE);
-        expandBtn.addView(
-                expIc, new FrameLayout.LayoutParams(a.dp(13), a.dp(13), Gravity.CENTER));
+        expandBtn.addView(expIc, new FrameLayout.LayoutParams(a.dp(13), a.dp(13), Gravity.CENTER));
         MobileMotion.bindPress(expandBtn, 0.90f);
         expandBtn.setOnClickListener(v -> expandToOrigin());
         topBar.addView(expandBtn, new LinearLayout.LayoutParams(a.dp(26), a.dp(26)));
@@ -489,8 +495,7 @@ final class MobileFloatingMiniPlayer {
         closeBtn.setBackground(a.bg(0x52000000, 999));
         MobileIcons.IconView closeIc =
                 MobileIcons.create(a, MobileIcons.IC_CLOSE, 12f, Color.WHITE);
-        closeBtn.addView(
-                closeIc, new FrameLayout.LayoutParams(a.dp(12), a.dp(12), Gravity.CENTER));
+        closeBtn.addView(closeIc, new FrameLayout.LayoutParams(a.dp(12), a.dp(12), Gravity.CENTER));
         MobileMotion.bindPress(closeBtn, 0.90f);
         closeBtn.setOnClickListener(v -> close(true, true));
         topBar.addView(closeBtn, new LinearLayout.LayoutParams(a.dp(26), a.dp(26)));
@@ -529,8 +534,7 @@ final class MobileFloatingMiniPlayer {
         if (isLiveStream()) {
             progressTrack.setVisibility(View.GONE);
         }
-        cardView.addView(
-                progressTrack, new FrameLayout.LayoutParams(-1, a.dp(2f), Gravity.BOTTOM));
+        cardView.addView(progressTrack, new FrameLayout.LayoutParams(-1, a.dp(2f), Gravity.BOTTOM));
 
         bindDragAndTapGestures();
         bindPlayerListeners();
@@ -618,6 +622,11 @@ final class MobileFloatingMiniPlayer {
 
     private void bindPlayerListeners() {
         if (player == null) return;
+        try {
+            player.setRepeatOne(
+                    a != null && a.prefs != null && a.prefs.getInt(Prefs.REPEAT_MODE, 0) == 1);
+        } catch (Throwable ignored) {
+        }
         player.setOnVideoSizeChangedListener(
                 (mp, w, h) -> {
                     if (closed || w <= 0 || h <= 0) return;
@@ -635,7 +644,8 @@ final class MobileFloatingMiniPlayer {
                 });
         player.setOnCompletionListener(
                 mp -> {
-                    if (closed) return;
+                    if (closed || player != mp || playbackErrored) return;
+                    PlaybackController.finishCloudTransfer(a, resolvedEpisode, player);
                     completed = true;
                     saveHistoryProgress(true);
                     syncPlayIcon(false);
@@ -661,8 +671,7 @@ final class MobileFloatingMiniPlayer {
     }
 
     private void bindDragAndTapGestures() {
-        final int touchSlop =
-                Math.max(a.dp(6), ViewConfiguration.get(a).getScaledTouchSlop());
+        final int touchSlop = Math.max(a.dp(6), ViewConfiguration.get(a).getScaledTouchSlop());
         final GestureDetector detector =
                 new GestureDetector(
                         a,
@@ -759,15 +768,15 @@ final class MobileFloatingMiniPlayer {
                 Math.max(
                         minT,
                         Math.min(maxT, hostH - cardHeightPx - a.navigationBarHeight() - a.dp(88)));
-        int clampedL =
-                targetLeft < 0 ? defaultLeft : Math.max(minL, Math.min(maxL, targetLeft));
-        int clampedT =
-                targetTop < 0 ? defaultTop : Math.max(minT, Math.min(maxT, targetTop));
+        int clampedL = targetLeft < 0 ? defaultLeft : Math.max(minL, Math.min(maxL, targetLeft));
+        int clampedT = targetTop < 0 ? defaultTop : Math.max(minT, Math.min(maxT, targetTop));
         savedCardLeftPx = clampedL;
         savedCardTopPx = clampedT;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) cardView.getLayoutParams();
         if (lp == null) {
-            lp = new FrameLayout.LayoutParams(cardWidthPx, cardHeightPx, Gravity.TOP | Gravity.LEFT);
+            lp =
+                    new FrameLayout.LayoutParams(
+                            cardWidthPx, cardHeightPx, Gravity.TOP | Gravity.LEFT);
         }
         if (updateSize) {
             lp.width = cardWidthPx;
@@ -831,8 +840,7 @@ final class MobileFloatingMiniPlayer {
         }
         ViewGroup decor = (ViewGroup) win.getDecorView();
         FrameLayout.LayoutParams cardLp =
-                new FrameLayout.LayoutParams(
-                        cardWidthPx, cardHeightPx, Gravity.TOP | Gravity.LEFT);
+                new FrameLayout.LayoutParams(cardWidthPx, cardHeightPx, Gravity.TOP | Gravity.LEFT);
         overlayHost.addView(cardView, cardLp);
         decor.addView(overlayHost, new FrameLayout.LayoutParams(-1, -1));
         applyClampedCardPosition(-1, -1, true);
@@ -1122,8 +1130,7 @@ final class MobileFloatingMiniPlayer {
             if (Build.VERSION.SDK_INT >= 21) {
                 UiCompat.setClipToOutline(cardView, false);
             }
-            FrameLayout.LayoutParams fullLp =
-                    new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER);
+            FrameLayout.LayoutParams fullLp = new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER);
             cardView.setTranslationX(0f);
             cardView.setTranslationY(0f);
             cardView.setLayoutParams(fullLp);
@@ -1403,7 +1410,9 @@ final class MobileFloatingMiniPlayer {
                 a.cancelActiveTransition();
                 MainActivity.Screen screen =
                         new MainActivity.Screen(
-                                () -> PlaybackController.playerPage(a, site, video, resolvedEpisode));
+                                () ->
+                                        PlaybackController.playerPage(
+                                                a, site, video, resolvedEpisode));
                 screen.player = true;
                 a.openScreenNow(screen, a.current == null || !a.current.player);
                 enteredPlayerPage = a.current != null && a.current.player;
@@ -1534,7 +1543,10 @@ final class MobileFloatingMiniPlayer {
                             }
                         }
                     };
-            if (animateOut && !MobileMotion.isReduced(a) && card != null && host.isAttachedToWindow()) {
+            if (animateOut
+                    && !MobileMotion.isReduced(a)
+                    && card != null
+                    && host.isAttachedToWindow()) {
                 card.animate().cancel();
                 card.animate()
                         .alpha(0f)
@@ -1544,7 +1556,8 @@ final class MobileFloatingMiniPlayer {
                         .setListener(
                                 new android.animation.AnimatorListenerAdapter() {
                                     @Override
-                                    public void onAnimationEnd(android.animation.Animator animation) {
+                                    public void onAnimationEnd(
+                                            android.animation.Animator animation) {
                                         card.animate().setListener(null);
                                         removeHostOnce.run();
                                     }

@@ -167,7 +167,8 @@ final class CatPawSettings {
                                                     web.stopLoading();
                                                     web.loadUrl("about:blank");
                                                     if (web.getParent() instanceof ViewGroup) {
-                                                        ((ViewGroup) web.getParent()).removeView(web);
+                                                        ((ViewGroup) web.getParent())
+                                                                .removeView(web);
                                                     }
                                                     web.destroy();
                                                 } catch (Throwable ignored) {

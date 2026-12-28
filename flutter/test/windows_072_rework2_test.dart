@@ -624,7 +624,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+        await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('windows-search-input')),
@@ -698,7 +698,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1. Search shows 2 work cards (A+B merged as 2 个来源, C remake separate) in BOTH Grid & List!
-        await tester.tap(find.byTooltip('搜索影片 · Ctrl+K'));
+        await tester.tap(find.byTooltip('搜索影片 · Ctrl+F'));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('windows-search-input')),

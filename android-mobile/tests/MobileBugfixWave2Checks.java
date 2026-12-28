@@ -158,8 +158,10 @@ public final class MobileBugfixWave2Checks {
                                 .equals(
                                         MpvPlayer.selectInitialHwdecMode(
                                                 0, true, false, false, "", ""))
-                        && "no".equals(
-                                MpvPlayer.selectInitialHwdecMode(2, false, true, false, "", "")),
+                        && "no"
+                                .equals(
+                                        MpvPlayer.selectInitialHwdecMode(
+                                                2, false, true, false, "", "")),
                 "Bug1: SDR cached/online streams start on zero-copy mediacodec while HDR/Anime4K/SW keep copy/no");
         check(
                 MpvPlayer.isLocalMediaUri("file:///storage/emulated/0/Android/data/cache/ep1.m3u8")
@@ -580,38 +582,26 @@ public final class MobileBugfixWave2Checks {
                         && MobileDetailScreen.resolveEpisodeNumberForStill(
                                         libvioSp, 11, 0, "Q-求婚大作战-长泽雅美")
                                 == -1
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        dotsAac, 0, 0, "太阳的后裔")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(dotsAac, 0, 0, "太阳的后裔")
                                 == 2
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        groupTail, 0, 0, "太阳的后裔")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(groupTail, 0, 0, "太阳的后裔")
                                 == 2
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        cjkTech, 0, 0, "太阳的后裔")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(cjkTech, 0, 0, "太阳的后裔")
                                 == 2
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        bracketEp, 0, 0, "太阳的后裔")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(bracketEp, 0, 0, "太阳的后裔")
                                 == 2
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        techBefore, 0, 0, "狂飙")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(techBefore, 0, 0, "狂飙")
                                 == 2
                         && MobileDetailScreen.resolveEpisodeNumberForStill(
                                         singleDigitSep, 0, 0, "求婚大作战")
                                 == 2
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        yearEp, 0, 0, "请回答1988")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(yearEp, 0, 0, "请回答1988")
                                 == 1
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        ff10, 0, 0, "速度与激情10")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(ff10, 0, 0, "速度与激情10")
                                 == 1
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        dune2, 0, 0, "沙丘2")
-                                == 1
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        h265Ep, 0, 0, "狂飙")
-                                == 1
-                        && MobileDetailScreen.resolveEpisodeNumberForStill(
-                                        trailer02, 1, 0, "某剧")
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(dune2, 0, 0, "沙丘2") == 1
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(h265Ep, 0, 0, "狂飙") == 1
+                        && MobileDetailScreen.resolveEpisodeNumberForStill(trailer02, 1, 0, "某剧")
                                 == -1,
                 "Bug3E: resolveEpisodeNumberForStill extracts real episode numbers from netdisk filenames");
 
@@ -813,11 +803,14 @@ public final class MobileBugfixWave2Checks {
     }
 
     private static void checkBug6AutoScrollCatalogPagination(File srcRoot) throws Exception {
-        // 1. Cms.listing parses explicit pagecount, total/limit fallback, XML recordcount/pagesize, and omitted pagecount
+        // 1. Cms.listing parses explicit pagecount, total/limit fallback, XML recordcount/pagesize,
+        // and omitted pagecount
         Cms.Listing explicitJson =
-                Cms.listing("{\"page\":1,\"pagecount\":5,\"list\":[{\"vod_id\":\"1\",\"vod_name\":\"片1\"}]}");
+                Cms.listing(
+                        "{\"page\":1,\"pagecount\":5,\"list\":[{\"vod_id\":\"1\",\"vod_name\":\"片1\"}]}");
         Cms.Listing derivedJson =
-                Cms.listing("{\"page\":1,\"total\":95,\"limit\":20,\"list\":[{\"vod_id\":\"2\",\"vod_name\":\"片2\"}]}");
+                Cms.listing(
+                        "{\"page\":1,\"total\":95,\"limit\":20,\"list\":[{\"vod_id\":\"2\",\"vod_name\":\"片2\"}]}");
         Cms.Listing omittedJson =
                 Cms.listing("{\"page\":1,\"list\":[{\"vod_id\":\"3\",\"vod_name\":\"片3\"}]}");
         Cms.Listing derivedXml =
@@ -835,7 +828,8 @@ public final class MobileBugfixWave2Checks {
                         && derivedXml.hasExplicitPageCount,
                 "Bug6: Cms.listing parses explicit pagecount, derives pages from total/limit & XML recordcount/pagesize, and flags omitted pagecount");
 
-        // 2. resolveHomeListingWithOrigin remembers first-category fallback ID for seamless page 2+ on 推荐
+        // 2. resolveHomeListingWithOrigin remembers first-category fallback ID for seamless page 2+
+        // on 推荐
         SourceEngine fallbackEng =
                 new SourceEngine() {
                     @Override
@@ -878,14 +872,22 @@ public final class MobileBugfixWave2Checks {
 
         // 3. Auto-pagination decision gate & bottom scroll proximity
         check(
-                MobileHomePage.canAutoLoadNextPage(false, true, false, false, false, 1, 5, true, false, 20)
-                        && !MobileHomePage.canAutoLoadNextPage(false, true, false, false, false, 5, 5, true, false, 20)
-                        && MobileHomePage.canAutoLoadNextPage(false, true, false, false, false, 1, 1, false, true, 12)
-                        && !MobileHomePage.canAutoLoadNextPage(false, true, false, false, false, 1, 1, false, false, 12)
-                        && !MobileHomePage.canAutoLoadNextPage(true, true, false, false, false, 1, 5, true, true, 20)
-                        && !MobileHomePage.canAutoLoadNextPage(false, true, true, false, false, 1, 5, true, true, 20)
-                        && !MobileHomePage.canAutoLoadNextPage(false, true, false, true, false, 1, 5, true, true, 20)
-                        && !MobileHomePage.canAutoLoadNextPage(false, true, false, false, true, 1, 5, true, true, 20),
+                MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, false, false, 1, 5, true, false, 20)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, false, false, 5, 5, true, false, 20)
+                        && MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, false, false, 1, 1, false, true, 12)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, false, false, 1, 1, false, false, 12)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                true, true, false, false, false, 1, 5, true, true, 20)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                false, true, true, false, false, 1, 5, true, true, 20)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, true, false, 1, 5, true, true, 20)
+                        && !MobileHomePage.canAutoLoadNextPage(
+                                false, true, false, false, true, 1, 5, true, true, 20),
                 "Bug6: canAutoLoadNextPage gates explicit pages, implicit spider probing, config sites, in-flight, exhausted, and failed states");
 
         check(
@@ -933,12 +935,14 @@ public final class MobileBugfixWave2Checks {
                 MpvPlayer.isUnsafeGpuNextMaliPlatform(37, "O1_asic", "O1", "XRING O1", false)
                         && MpvPlayer.isUnsafeGpuNextMaliPlatform(37, "mt6991", "dash", "", false)
                         && MpvPlayer.isUnsafeGpuNextMaliPlatform(36, "unknown", "unknown", "", true)
-                        && !MpvPlayer.isUnsafeGpuNextMaliPlatform(36, "qcom", "sun", "SM8750", false)
+                        && !MpvPlayer.isUnsafeGpuNextMaliPlatform(
+                                36, "qcom", "sun", "SM8750", false)
                         && !MpvPlayer.isUnsafeGpuNextMaliPlatform(35, "O1_asic", "O1", "", true),
                 "Wave3 Mali guard: flags Android 16+ Mali/Immortalis/XRING/Dimensity without touching Adreno or Android <=15");
         check(
                 "gpu".equals(MpvPlayer.selectSafeInitialVo(true, true, true, true))
-                        && "gpu-next".equals(MpvPlayer.selectSafeInitialVo(true, false, true, false))
+                        && "gpu-next"
+                                .equals(MpvPlayer.selectSafeInitialVo(true, false, true, false))
                         && "gpu".equals(MpvPlayer.selectSafeInitialVo(true, false, false, false)),
                 "Wave3 Mali guard: selectSafeInitialVo forces vo=gpu on Android 16+ Mali and preserves gpu-next elsewhere");
 
@@ -956,7 +960,7 @@ public final class MobileBugfixWave2Checks {
         JSONObject dashMedia = new JSONObject();
         check(
                 PlaybackController.annotateDashMpvCompatibility(
-                        "https://stream.example.invalid/hdr.mpd", dashMedia)
+                                "https://stream.example.invalid/hdr.mpd", dashMedia)
                         && dashMedia.optBoolean(PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_DASH),
                 "Wave3 DASH routing: annotateDashMpvCompatibility marks media");
         PlaybackController.EnginePlan dashPlan =
@@ -1054,7 +1058,8 @@ public final class MobileBugfixWave2Checks {
                         && retainedCfg.sites.size() == 2,
                 "Issue #297: retainDepotsAfterMerge preserves multi-warehouse directory so 切换子仓库 stays visible");
 
-        // 7. Issue #296 / #274 / #266: WebDAV sync deduplicates TV+Mobile duplicates & tombstones superseded key
+        // 7. Issue #296 / #274 / #266: WebDAV sync deduplicates TV+Mobile duplicates & tombstones
+        // superseded key
         WatchHistory.Entry tvEntry = new WatchHistory.Entry();
         tvEntry.site = "csp_demo::a1b2c3d4";
         tvEntry.id = "vod100";
@@ -1086,7 +1091,8 @@ public final class MobileBugfixWave2Checks {
                 synced.historyCount == 1
                         && syncedList.size() == 1
                         && "第2集".equals(syncedList.get(0).episode)
-                        && "https://img.example.invalid/poster.jpg".equals(syncedList.get(0).poster),
+                        && "https://img.example.invalid/poster.jpg"
+                                .equals(syncedList.get(0).poster),
                 "Issue #296: WebDAV merge collapses TV/Mobile duplicate into 1 entry and backfills poster");
         // Re-merging the stale TV snapshot must NOT resurrect the old duplicate
         CloudSync.MergeResult resynced =
@@ -1111,7 +1117,11 @@ public final class MobileBugfixWave2Checks {
                         WatchHistory.upsert("[]", tvNewer), "[]", "", null, false, 3_000L);
         CloudSync.MergeResult newerSynced =
                 CloudSync.merge(
-                        resynced.historyJson, "[]", resynced.tombstonesJson, tvNewerPayload, 3_500L);
+                        resynced.historyJson,
+                        "[]",
+                        resynced.tombstonesJson,
+                        tvNewerPayload,
+                        3_500L);
         List<WatchHistory.Entry> newerList = WatchHistory.read(newerSynced.historyJson);
         check(
                 newerSynced.historyCount == 1
@@ -1119,7 +1129,8 @@ public final class MobileBugfixWave2Checks {
                         && "第3集".equals(newerList.get(0).episode),
                 "Issue #296: newer TV play still supersedes earlier mobile progress cleanly");
 
-        // 8. Static wiring: #315 light-mode catalog contrast, Settings sheet flicker fix, #321 clarity
+        // 8. Static wiring: #315 light-mode catalog contrast, Settings sheet flicker fix, #321
+        // clarity
         String imgSrc = readUtf8(new File(srcRoot, "ImageLoader.java"));
         String catSrc = readUtf8(new File(srcRoot, "CatalogScreen.java"));
         String sheetSrc = readUtf8(new File(srcRoot, "MobileBottomSheet.java"));
@@ -1143,26 +1154,39 @@ public final class MobileBugfixWave2Checks {
         check(
                 settingsSrc.contains("随播放控件显示或隐藏")
                         && indexSrc.contains("随播放控件")
-                        && inlineSrc.contains("MobileDetailScreen.syncActiveEpisodeHighlight(a, line, ep);"),
+                        && inlineSrc.contains(
+                                "MobileDetailScreen.syncActiveEpisodeHighlight(a, line, ep);"),
                 "Issues #321 & #301: clear follow-controls hint/search index and inline episode highlight sync wired");
 
         // 9. Adversarial audit regressions (Wave 3 hardening)
         // 9a. MobileInlinePlayer API 23/24/25 SurfaceView guard + playbackErrored loop guard
         check(
-                !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(23, false, false, false, false, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(24, false, true, false, false, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(25, false, true, false, false, false, 0, false)
-                        && MobileInlinePlayer.shouldSwitchInlineToSurfaceView(26, false, true, false, false, false, 0, false)
-                        && MobileInlinePlayer.shouldSwitchInlineToSurfaceView(24, false, false, false, false, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, true, false, false, false, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, false, false, true, false, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, false, false, false, true, false, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, false, false, false, false, true, 0, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, false, false, false, false, false, 1, false)
-                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(34, false, false, false, false, false, 0, true),
+                !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                23, false, false, false, false, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                24, false, true, false, false, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                25, false, true, false, false, false, 0, false)
+                        && MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                26, false, true, false, false, false, 0, false)
+                        && MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                24, false, false, false, false, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, true, false, false, false, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, false, false, true, false, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, false, false, false, true, false, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, false, false, false, false, true, 0, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, false, false, false, false, false, 1, false)
+                        && !MobileInlinePlayer.shouldSwitchInlineToSurfaceView(
+                                34, false, false, false, false, false, 0, true),
                 "Audit 9a: shouldSwitchInlineToSurfaceView guards API 23, API 24-25 SystemPlayer, MPV, mini/PiP, and compatible output");
 
-        // 9b. isMpvPlannedForVideoOutput precedence matches planEngine (TRY_MPV_FALLBACK > _systemFallback/_softwareFallback)
+        // 9b. isMpvPlannedForVideoOutput precedence matches planEngine (TRY_MPV_FALLBACK >
+        // _systemFallback/_softwareFallback)
         JSONObject tryMpvAfterSys =
                 new JSONObject()
                         .put("_systemFallback", true)
@@ -1196,7 +1220,8 @@ public final class MobileBugfixWave2Checks {
                                 false),
                 "Audit 9b: isMpvPlannedForVideoOutput matches planEngine precedence for TRY_MPV_FALLBACK vs _systemFallback/_softwareFallback");
 
-        // 9c. Query-param DASH skips MediaDiskCache & fallback ladder skips TRY_MPV_FALLBACK on DASH
+        // 9c. Query-param DASH skips MediaDiskCache & fallback ladder skips TRY_MPV_FALLBACK on
+        // DASH
         check(
                 !MediaDiskCache.isCacheableDirectUrl(
                                 "https://stream.example.invalid/play?format=mpd&id=1", null)
@@ -1208,9 +1233,9 @@ public final class MobileBugfixWave2Checks {
         JSONObject kcacheDashMedia = new JSONObject();
         check(
                 PlaybackController.annotateDashMpvCompatibility(
-                        "https://stream.example.invalid/play?type=mpd",
-                        "http://127.0.0.1:9978/kcache/abc123",
-                        kcacheDashMedia)
+                                "https://stream.example.invalid/play?type=mpd",
+                                "http://127.0.0.1:9978/kcache/abc123",
+                                kcacheDashMedia)
                         && kcacheDashMedia.optBoolean(
                                 PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_DASH),
                 "Audit 9c: 3-arg annotateDashMpvCompatibility checks raw URL even when effective URL is proxied");
@@ -1253,7 +1278,8 @@ public final class MobileBugfixWave2Checks {
                                 PlaybackController.MEDIA_KEY_TRY_MPV_FALLBACK),
                 "Audit 9c: inline netdisk recovery never queues TRY_MPV_FALLBACK on DASH streams");
 
-        // 9d. #297 retainDepotsAfterMerge keeps deleted depots from previous.raw, supports bare arrays,
+        // 9d. #297 retainDepotsAfterMerge keeps deleted depots from previous.raw, supports bare
+        // arrays,
         //     and SubscriptionManager.preserveWarehouseMetadata retains _marco_depots on refresh
         String rawWith4Depots =
                 "{\"_marco_warehouse\":\"https://depot.example.invalid/root.json\","
@@ -1287,8 +1313,7 @@ public final class MobileBugfixWave2Checks {
                 "{\"sites\":[{\"key\":\"s1\",\"name\":\"源1\",\"type\":1,\"api\":\"https://api.example.invalid/a\"}]}";
         String preservedRefresh =
                 SubscriptionManager.preserveWarehouseMetadata(rebuiltMergedJson, rawWith4Depots);
-        Cms.Config preservedParsed =
-                Cms.parseConfig(preservedRefresh, "merged://sub_test");
+        Cms.Config preservedParsed = Cms.parseConfig(preservedRefresh, "merged://sub_test");
         check(
                 preservedParsed.depots.length() == 3
                         && "https://depot.example.invalid/root.json"
@@ -1296,7 +1321,8 @@ public final class MobileBugfixWave2Checks {
                 "Audit 9d: SubscriptionManager.preserveWarehouseMetadata keeps _marco_depots across merged refresh");
 
         // 9e. #296 CloudSync: unrelated shows with same base site + numeric vod_id never collide,
-        //     clock-skew loser tombstone never kills newer mobile plays, and syncHistory=false never leaks hist: tombs
+        //     clock-skew loser tombstone never kills newer mobile plays, and syncHistory=false
+        // never leaks hist: tombs
         WatchHistory.Entry showA = new WatchHistory.Entry();
         showA.site = "depot0::csp_AppYsV2";
         showA.id = "1234";
@@ -1312,14 +1338,14 @@ public final class MobileBugfixWave2Checks {
         showB.position = 200_000;
         showB.updated = 2_000L;
         String collidingLocal = WatchHistory.upsert(WatchHistory.upsert("[]", showA), showB);
-        CloudSync.MergeResult noFalseDrop =
-                CloudSync.merge(collidingLocal, "[]", "", null, 3_000L);
+        CloudSync.MergeResult noFalseDrop = CloudSync.merge(collidingLocal, "[]", "", null, 3_000L);
         check(
                 noFalseDrop.historyCount == 2
                         && !noFalseDrop.tombstonesJson.contains("depot0::csp_AppYsV2"),
                 "Audit 9e: unrelated shows sharing base site + numeric vod_id are preserved without tombstoning");
 
-        // Clock skew: TV clock fast (+300s) wins over Mobile (+60s); Mobile later plays Ep3 at +120s
+        // Clock skew: TV clock fast (+300s) wins over Mobile (+60s); Mobile later plays Ep3 at
+        // +120s
         WatchHistory.Entry tvFast = new WatchHistory.Entry();
         tvFast.site = "csp_clock::11223344";
         tvFast.id = "42";
@@ -1342,8 +1368,7 @@ public final class MobileBugfixWave2Checks {
                         WatchHistory.upsert("[]", mobEp2), "[]", "", tvFastPayload, 1_065_000L);
         CloudSync.Tombstones skewTombs = CloudSync.Tombstones.read(skewFirst.tombstonesJson);
         check(
-                skewFirst.historyCount == 1
-                        && skewTombs.get("hist:" + mobEp2.key()) == 1_060_000L,
+                skewFirst.historyCount == 1 && skewTombs.get("hist:" + mobEp2.key()) == 1_060_000L,
                 "Audit 9e: superseded sibling is tombstoned at loser's own timestamp (clock-skew safe)");
         WatchHistory.Entry mobEp3 = new WatchHistory.Entry();
         mobEp3.site = "csp_clock";
@@ -1367,8 +1392,7 @@ public final class MobileBugfixWave2Checks {
         // syncHistory == false must never write hist: tombstones
         String dupLocalHist = WatchHistory.upsert(WatchHistory.upsert("[]", tvEntry), mobEntry);
         CloudSync.MergeResult subOnlyMerge =
-                CloudSync.merge(
-                        dupLocalHist, "[]", "", null, true, false, null, 5_000L);
+                CloudSync.merge(dupLocalHist, "[]", "", null, true, false, null, 5_000L);
         check(
                 !subOnlyMerge.tombstonesJson.contains("hist:"),
                 "Audit 9e: syncHistory=false never pollutes tombstonesJson with hist: tombstones");
@@ -1386,7 +1410,8 @@ public final class MobileBugfixWave2Checks {
         check(
                 mainSrc.contains("!isTvDevice() ? mobilePalette().textSecondary : MUTED")
                         && mainSrc.contains("!isTvDevice() ? mobilePalette().textPrimary : WHITE")
-                        && ctrlSrc.contains("!a.isTvDevice() ? a.mobilePalette().textSecondary : MainActivity.MUTED")
+                        && ctrlSrc.contains(
+                                "!a.isTvDevice() ? a.mobilePalette().textSecondary : MainActivity.MUTED")
                         && ctrlSrc.contains("SubscriptionManager.isMergedOrigin(origin)"),
                 "Audit 9f: Light-mode renderPage/paragraph/loading contrast & merged origin protection wired");
         check(
@@ -1396,7 +1421,8 @@ public final class MobileBugfixWave2Checks {
                         && inlineSrc.contains("playbackErrored = true;")
                         && inlineSrc.contains("&& !playbackErrored")
                         && netdiskLibSrc.contains("boolean sleptFor404 = false;")
-                        && netdiskLibSrc.contains("boolean resavedFor404 = false;")
+                        && !netdiskLibSrc.contains("resavedFor404")
+                        && netdiskLibSrc.contains("boolean refreshedFor412 = false;")
                         && netdiskLibSrc.contains("if (!guard.isCurrent()) return null;"),
                 "Audit 9f: Detail rebind/multipage/line-hop, inline failure loop guard, and Quark 404/412 retry budget wired");
 
@@ -1428,7 +1454,8 @@ public final class MobileBugfixWave2Checks {
                                 == PlaybackController.ENGINE_MEDIA3,
                 "Audit 10b: isMpvPlannedForVideoOutput matches planEngine when only FORCE_MPV_SOFTWARE_DOVI remains");
 
-        // 10c. Order-independent equal-timestamp cross-device tie-breaking never causes mutual tombstoning
+        // 10c. Order-independent equal-timestamp cross-device tie-breaking never causes mutual
+        // tombstoning
         WatchHistory.Entry tieTv = new WatchHistory.Entry();
         tieTv.site = "csp_tie::a1b2c3d4";
         tieTv.id = "777";
@@ -1472,7 +1499,8 @@ public final class MobileBugfixWave2Checks {
                         && tieReconverged.historyCount == 1,
                 "Audit 10c: order-independent tie-breaker elects identical winner on all devices without mutual tombstoning");
 
-        // 10d. Cross-video episode isolation: generic line name + "第2集" with distinct URLs never collide
+        // 10d. Cross-video episode isolation: generic line name + "第2集" with distinct URLs never
+        // collide
         Cms.Video vidA = new Cms.Video();
         Cms.Line lineA = new Cms.Line();
         lineA.name = "量子资源";
@@ -1508,11 +1536,13 @@ public final class MobileBugfixWave2Checks {
                         && subMgrSrc.contains("preserveWarehouseMetadata(parsed.raw, activeRaw)")
                         && chromeSrc.contains("a.mobilePlayerOverlay.refreshSafeInsets()")
                         && overlaySrc.contains("void refreshSafeInsets()")
-                        && imgSrc.contains("MobileTheme.withAlpha(p.isDark ? 0x0A0B0E : p.bgCanvas, veilAlpha)")
+                        && imgSrc.contains(
+                                "MobileTheme.withAlpha(p.isDark ? 0x0A0B0E : p.bgCanvas, veilAlpha)")
                         && catSrc.contains("CrossSourceHistoryMerger.matchingKeysForRemoval(")
                         && sheetSrc.contains("SYSTEM_UI_FLAG_LIGHT_STATUS_BAR")
                         && sheetSrc.contains("sheet.getHeight() + bottomMargin")
-                        && settingsSrc.contains("if (!UiCompat.isAttached(sv)) {\n                return;"),
+                        && settingsSrc.contains(
+                                "if (!UiCompat.isAttached(sv)) {\n                return;"),
                 "Audit 10e: Round 2 fixes wired across inline launch, quality failover, refresh, insets, light veil, history removal, bottom sheet, and settings scroll");
 
         // 11. Round 3 adversarial audit regressions
@@ -1551,7 +1581,11 @@ public final class MobileBugfixWave2Checks {
         CloudSync.MergeResult dev2Res = CloudSync.merge(dev2Local, "[]", "", duneTvPayload, 4_100L);
         CloudSync.MergeResult reconvergedDune =
                 CloudSync.merge(
-                        dev1Res.historyJson, "[]", dev1Res.tombstonesJson, dev2Res.payloadJson, 4_200L);
+                        dev1Res.historyJson,
+                        "[]",
+                        dev1Res.tombstonesJson,
+                        dev2Res.payloadJson,
+                        4_200L);
         check(
                 dev1Res.historyCount == 2
                         && dev2Res.historyCount == 2
@@ -1611,9 +1645,11 @@ public final class MobileBugfixWave2Checks {
                 null, qEp, new JSONObject().put("url", "https://stream.example.invalid/sdr.mp4"));
         check(
                 !qEp.media.optBoolean(PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_DASH)
-                        && !qEp.media.optBoolean(PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_LOCAL_HLS)
+                        && !qEp.media.optBoolean(
+                                PlaybackController.MEDIA_KEY_MPV_INCOMPATIBLE_LOCAL_HLS)
                         && !qEp.media.optBoolean(PlaybackController.MEDIA_KEY_PROACTIVE_DOVI_MPV)
-                        && !qEp.media.optBoolean(PlaybackController.MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI)
+                        && !qEp.media.optBoolean(
+                                PlaybackController.MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI)
                         && !qEp.media.optBoolean(PlaybackController.MEDIA_KEY_TRY_MPV_FALLBACK),
                 "Audit 11b: applyCandidateHeaders clears stale DASH/HLS/DoVi/fallback flags on quality switch");
 
@@ -1627,11 +1663,13 @@ public final class MobileBugfixWave2Checks {
                         && playCtrlSrc.contains("oldSurface.listen(null);")
                         && playCtrlSrc.contains("oldSurface.release();")
                         && diskCacheSrc.contains("synchronized (activeServingKeys)")
-                        && diskCacheSrc.contains("boolean isDash = !isHls && looksLikeDashPayload(ct, firstBlock);")
+                        && diskCacheSrc.contains(
+                                "boolean isDash = !isHls && looksLikeDashPayload(ct, firstBlock);")
                         && cspSrc.contains("&& upstream != 404")
                         && cspSrc.contains("|| directQuarkStatus == 404")
                         && netdiskLibSrc.contains("boolean usedTranscoded = false;")
-                        && netdiskLibSrc.contains("if (!usedTranscoded && fileNameLower.endsWith(\".iso\"))")
+                        && netdiskLibSrc.contains(
+                                "if (!usedTranscoded && fileNameLower.endsWith(\".iso\"))")
                         && subMgrSrc.contains("if (rebuildBundles.size() == activeMembers.size())"),
                 "Audit 11c: Round 3 fixes wired across cookie-sync serial, fullscreen swap, disk cache, CspEngine 404, PersonalNetdiskLibrary guard/.iso, and SubscriptionManager");
 
@@ -1673,12 +1711,14 @@ public final class MobileBugfixWave2Checks {
         check(
                 posterBackfillRes.changed
                         && "https://img.example.invalid/santi.jpg"
-                                .equals(WatchHistory.read(posterBackfillRes.historyJson).get(0).poster),
+                                .equals(
+                                        WatchHistory.read(posterBackfillRes.historyJson)
+                                                .get(0)
+                                                .poster),
                 "Audit 12a: backfilling poster/title marks MergeResult.changed == true");
 
         // 12b. SubscriptionManager.preserveWarehouseMetadata wraps bare JSON site array [...]
-        String bareRefresh =
-                "[{\"key\":\"s1\",\"name\":\"S1-v2\",\"type\":3,\"api\":\"csp_S1\"}]";
+        String bareRefresh = "[{\"key\":\"s1\",\"name\":\"S1-v2\",\"type\":3,\"api\":\"csp_S1\"}]";
         String barePreserved =
                 SubscriptionManager.preserveWarehouseMetadata(bareRefresh, rawWith4Depots);
         Cms.Config bareParsed =
@@ -1710,17 +1750,22 @@ public final class MobileBugfixWave2Checks {
                         && !hdrEp.headers.containsKey("User-Agent"),
                 "Audit 12c: applyCandidateHeaders preserves episode-level headers and applies case-insensitive candidate overrides");
 
-        // 12d. Static wiring checks for CspEngine HLS lease release, MediaDiskCache exact block guard,
-        //      and PersonalNetdiskLibrary trimQuarkTempFolderBestEffort guard
+        // 12d. Static wiring checks for CspEngine HLS lease release, MediaDiskCache exact block
+        // guard,
+        //      and PersonalNetdiskLibrary scoped transfer cleanup
         check(
-                cspSrc.contains("if (HlsStreamProxy.looksLikeHls(next.upstreamUrl, \"\"))")
-                        && cspSrc.contains("proxy.releaseLease(next);")
-                        && diskCacheSrc.contains("cached != null && cached.length >= expectedBlockLen")
-                        && diskCacheSrc.contains("catch (java.io.FileNotFoundException prunedConcurrently)")
+                netdiskLibSrc.contains("HlsStreamProxy.looksLikeHls(lease.upstreamUrl, \"\")")
+                        && netdiskLibSrc.contains("if (hls) proxy.releaseLease(lease);")
+                        && diskCacheSrc.contains(
+                                "cached != null && cached.length >= expectedBlockLen")
+                        && diskCacheSrc.contains(
+                                "catch (java.io.FileNotFoundException prunedConcurrently)")
                         && diskCacheSrc.contains("firstBlock.length == expectedFirstLen")
                         && diskCacheSrc.contains("firstBlock.length == BLOCK_SIZE")
+                        && !netdiskLibSrc.contains("trimQuarkTempFolderBestEffort")
                         && netdiskLibSrc.contains(
-                                "httpRequest(\"GET\", url, quarkCookieHeaders(cookies, false), null, cookies);\n            if (!guard.isCurrent()) return;"),
+                                "!r.matches(page.items.get(0)) || !guard.isCurrent()")
+                        && netdiskLibSrc.contains("new JSONArray().put(r.fid)"),
                 "Audit 12d: Round 4 fixes wired across Quark HLS handoff, MediaDiskCache truncation/TOCTOU guards, and temp-folder deletion guard");
     }
 }

@@ -44,6 +44,11 @@ class EpisodeManualCalibration {
   final int? episodeNumber;
   final bool isSpecial;
   final String workTitle;
+  final String workSource;
+  final String workSubjectId;
+  final String episodeTitle;
+  final String episodeSummary;
+  final String episodeCoverUrl;
   final String danmuBoundEpisodeId;
   final String danmuSourceOrigin;
   final String danmuAnimeId;
@@ -56,6 +61,11 @@ class EpisodeManualCalibration {
     this.episodeNumber,
     this.isSpecial = false,
     this.workTitle = '',
+    this.workSource = '',
+    this.workSubjectId = '',
+    this.episodeTitle = '',
+    this.episodeSummary = '',
+    this.episodeCoverUrl = '',
     this.danmuBoundEpisodeId = '',
     this.danmuSourceOrigin = '',
     this.danmuAnimeId = '',
@@ -74,6 +84,10 @@ class EpisodeManualCalibration {
       (episodeNumber == null || episodeNumber! <= 0) &&
       (seasonNumber == null || seasonNumber! <= 0) &&
       workTitle.trim().isEmpty &&
+      workSubjectId.trim().isEmpty &&
+      episodeTitle.trim().isEmpty &&
+      episodeSummary.trim().isEmpty &&
+      episodeCoverUrl.trim().isEmpty &&
       danmuBoundEpisodeId.trim().isEmpty;
 
   EpisodeManualCalibration copyWith({
@@ -83,6 +97,11 @@ class EpisodeManualCalibration {
     bool clearEpisodeNumber = false,
     bool? isSpecial,
     String? workTitle,
+    String? workSource,
+    String? workSubjectId,
+    String? episodeTitle,
+    String? episodeSummary,
+    String? episodeCoverUrl,
     String? danmuBoundEpisodeId,
     String? danmuSourceOrigin,
     String? danmuAnimeId,
@@ -98,6 +117,11 @@ class EpisodeManualCalibration {
           clearEpisodeNumber ? null : (episodeNumber ?? this.episodeNumber),
       isSpecial: isSpecial ?? this.isSpecial,
       workTitle: workTitle ?? this.workTitle,
+      workSource: workSource ?? this.workSource,
+      workSubjectId: workSubjectId ?? this.workSubjectId,
+      episodeTitle: episodeTitle ?? this.episodeTitle,
+      episodeSummary: episodeSummary ?? this.episodeSummary,
+      episodeCoverUrl: episodeCoverUrl ?? this.episodeCoverUrl,
       danmuBoundEpisodeId: clearDanmuBinding
           ? ''
           : (danmuBoundEpisodeId ?? this.danmuBoundEpisodeId),
@@ -122,6 +146,14 @@ class EpisodeManualCalibration {
           'episodeNumber': episodeNumber,
         if (isSpecial) 'isSpecial': true,
         if (workTitle.trim().isNotEmpty) 'workTitle': workTitle.trim(),
+        if (workSource.trim().isNotEmpty) 'workSource': workSource.trim(),
+        if (workSubjectId.trim().isNotEmpty)
+          'workSubjectId': workSubjectId.trim(),
+        if (episodeTitle.trim().isNotEmpty) 'episodeTitle': episodeTitle.trim(),
+        if (episodeSummary.trim().isNotEmpty)
+          'episodeSummary': episodeSummary.trim(),
+        if (episodeCoverUrl.trim().isNotEmpty)
+          'episodeCoverUrl': episodeCoverUrl.trim(),
         if (danmuBoundEpisodeId.trim().isNotEmpty)
           'danmuBoundEpisodeId': danmuBoundEpisodeId.trim(),
         if (danmuSourceOrigin.trim().isNotEmpty)
@@ -144,6 +176,11 @@ class EpisodeManualCalibration {
       episodeNumber: e != null && e > 0 ? e : null,
       isSpecial: json['isSpecial'] == true,
       workTitle: (json['workTitle'] ?? '').toString().trim(),
+      workSource: (json['workSource'] ?? '').toString().trim(),
+      workSubjectId: (json['workSubjectId'] ?? '').toString().trim(),
+      episodeTitle: (json['episodeTitle'] ?? '').toString().trim(),
+      episodeSummary: (json['episodeSummary'] ?? '').toString().trim(),
+      episodeCoverUrl: (json['episodeCoverUrl'] ?? '').toString().trim(),
       danmuBoundEpisodeId:
           (json['danmuBoundEpisodeId'] ?? '').toString().trim(),
       danmuSourceOrigin: (json['danmuSourceOrigin'] ?? '').toString().trim(),
@@ -300,6 +337,41 @@ class LineEpisodeScrapeResult {
       maxEpisodeNumber != null &&
       regularCount >= 2 &&
       (maxEpisodeNumber! - minEpisodeNumber! + 1) > regularCount;
+
+  /// Returns missing positive episode numbers between `minEpisodeNumber` (or 1
+  /// when episodes start > 1) and `maxEpisodeNumber`, capped at 24 entries.
+  List<int> get missingEpisodeNumbers {
+    if (regularCount == 0 || maxEpisodeNumber == null) return const <int>[];
+    final maxEp = maxEpisodeNumber!;
+    if (maxEp <= 1 || maxEp > 2000) return const <int>[];
+    final present = <int>{};
+    for (final info in byOriginalIndex) {
+      final n = info.resolvedEpisodeNumber;
+      if (n != null && n > 0) {
+        present.add(n);
+        if (info.endEpisodeNumber != null &&
+            info.endEpisodeNumber! > n &&
+            info.endEpisodeNumber! - n <= 6) {
+          for (var k = n + 1; k <= info.endEpisodeNumber!; k++) {
+            present.add(k);
+          }
+        }
+      }
+    }
+    if (present.isEmpty) return const <int>[];
+    // Report gaps starting from 1 when series looks like a partial season pack
+    // (e.g. only E03, E05, E08 present), or from minEpisodeNumber for high-numbered seasons.
+    final startEp =
+        (minEpisodeNumber != null && minEpisodeNumber! <= 15) ? 1 : (minEpisodeNumber ?? 1);
+    final missing = <int>[];
+    for (var n = startEp; n <= maxEp; n++) {
+      if (!present.contains(n)) {
+        missing.add(n);
+        if (missing.length >= 24) break;
+      }
+    }
+    return missing;
+  }
 
   ScrapedEpisodeInfo? infoForOriginalIndex(int index) {
     if (index < 0 || index >= byOriginalIndex.length) return null;
@@ -620,7 +692,7 @@ class SeriesScraper {
 
   static final math.Random _rng = math.Random();
   static final HttpClient _client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 5)
+    ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 20)
     ..maxConnectionsPerHost = 10
     ..autoUncompress = true;
@@ -728,14 +800,31 @@ class SeriesScraper {
     return s;
   }
 
+  static String _stripNestedBrackets(String input) {
+    var s = input;
+    final innermostRe = RegExp(r'[\(（\[【][^\(\)（）\[\]【】]*[\)）\]】]');
+    for (int i = 0; i < 4; i++) {
+      final next = s.replaceAll(innermostRe, ' ');
+      if (next == s) break;
+      s = next;
+    }
+    return s.replaceAll(RegExp(r'[\(\)（）\[\]【】]'), ' ');
+  }
+
   /// Cleans a series title for comparison while normalizing sequel Roman
   /// numerals and stripping broadcast suffixes (`年番1`, `动态漫画`, quality tags,
   /// trailing year). Call [isMotionComicText] BEFORE calling this.
   static String normalizeWorkCoreTitle(String rawTitle) {
-    var s = rawTitle
-        .replaceAll(RegExp(r'<[^>]+>'), '')
-        .replaceAll(RegExp(r'_360百科.*$|-360百科.*$|_百度百科.*$'), '')
-        .replaceAll(RegExp(r'[\(（\[【].*?[\)）\]】]'), '')
+    var s = _stripNestedBrackets(
+      rawTitle
+          .replaceAll(RegExp(r'<[^>]+>'), '')
+          .replaceAll(RegExp(r'\s*from\s+[A-Za-z0-9_.\-]+\s*$', caseSensitive: false), '')
+          .replaceAll(RegExp(r'_360百科.*$|-360百科.*$|_百度百科.*$'), ''),
+    )
+        .replaceAll(
+          RegExp(r'(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])'),
+          '',
+        )
         .replaceAll(_motionComicRe, '')
         .replaceAll(
           RegExp(
@@ -745,13 +834,13 @@ class SeriesScraper {
         )
         .replaceAll(
           RegExp(
-            r'[\s·\-—:：]*(?:年番\s*[0-9一二三四五六七八九十]*|第[0-9一二三四五六七八九十百零〇]+[季部集期篇章话])',
+            r'[\s·\-—:：]*(?:最终季|年番\s*[0-9一二三四五六七八九十]*|第[0-9一二三四五六七八九十百零〇]+[季部集期篇章话])',
           ),
           '',
         )
         .replaceAll(
           RegExp(
-            r'(?:^|[\s·\-—:：_]+)(?:Season[\s._\-]*0*\d{1,2}|[Ss]0*\d{1,2})(?=$|[\s·\-—:：_\(（\[【])',
+            r'(?:^|[\s·\-—:：_]+)(?:(?:The\s+)?Final\s+Season|Season[\s._\-]*0*\d{1,2}|[Ss]0*\d{1,2})(?=$|[\s·\-—:：_\(（\[【])',
             caseSensitive: false,
           ),
           '',
@@ -771,6 +860,11 @@ class SeriesScraper {
         )
         .replaceAll(RegExp(r'(?:19|20)\d{2}\s*$'), '')
         .trim();
+    s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceFirstMapped(
+      RegExp(r'^(.{2,18}?)\s+\1(?=\s|$)', caseSensitive: false),
+      (m) => m.group(1)!,
+    );
     s = normalizeSequelNumerals(s);
     return s
         .replaceAll(RegExp(r'[《》〈〉「」『』"“”\x27‘’：:·—\-\s_!！?？,，.。]'), '')
@@ -820,15 +914,19 @@ class SeriesScraper {
   );
 
   static final RegExp _techNoiseRe = RegExp(
-    r'\[\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*\]|'
-    r'\(\s*\d+(?:\.\d+)?\s*[KMGT]?B\s*\)|'
+    r'\[\s*\d+(?:\.\d+)?\s*[KMGT]?i?B\s*\]|'
+    r'\(\s*\d+(?:\.\d+)?\s*[KMGT]?i?B\s*\)|'
+    r'(?<![A-Za-z0-9])\d+(?:\.\d+)?\s*(?:GB|MB|KB|TB|GiB|MiB)(?![A-Za-z0-9])|'
     r'(?<![A-Za-z0-9])(?:'
+    r'4K60|2160[pP]60|1080[pP]60|720[pP]60|'
     r'4K|8K|2K|UHD|FHD|HD|BD|BluRay|Blu-?Ray|WEB-?DL|WEBRip|BDRip|HDRip|DVDRip|REMUX|'
-    r'2160[pP]|1440[pP]|1080[pPiI]|720[pP]|576[pP]|480[pP]|360[pP]|'
+    r'2160[pP]|1440[pP]|1080[pPiI]|720[pP]|576[pP]|480[pP]|360[pP]|60[pP]|120[pP]|'
     r'(?:24|25|30|50|60|120)\s*(?:fps|帧|Hz)|'
-    r'(?:8|10|12)\s*bit|'
+    r'(?:8|10|12)\s*bit|Hi10[pP]?|Ma10[pP]?|YUV420P10|'
     r'[HxXx]\.?26[45]|HEVC|AVC|AV1|VP9|MPEG[24]|'
-    r'HDR10\+?|HDR|SDR|DoVi|DV|Dolby|Atmos|DDP\s*5\.1|DD\s*5\.1|DTS(?:-?HD)?|AAC\s*2\.0|FLAC|AC3|5\.1|7\.1|2\.0|'
+    r'HDR10\+?|HDR|HLG|SDR|DoVi|DV[58]?|Dolby|Atmos|'
+    r'DDP\.?\s*[257]\.[01]|DD\.?\s*[257]\.[01]|DTS(?:-?HD)?|AAC\.?\s*2\.0|FLAC|AC3|EAC3|5\.1\.2|7\.1\.4|5\.1|7\.1|2\.0|'
+    r'NF|AMZN|DSNP|MGTV|'
     r'60帧|120帧|高帧率|高码率?|臻彩|杜比视界|杜比|原盘|蓝光|超清|高清|国粤双语|国语|粤语|中字|双语|简繁|内封|内嵌|无水印|官中'
     r')(?![A-Za-z0-9])',
     caseSensitive: false,
@@ -1184,6 +1282,34 @@ class SeriesScraper {
     return null;
   }
 
+  static ({String dir, String base}) _splitInlinePath(String raw) {
+    var norm = raw.trim().replaceAll('\\', '/');
+    while (norm.endsWith('/')) {
+      norm = norm.substring(0, norm.length - 1);
+    }
+    if (norm.isEmpty) return (dir: '', base: '');
+    final slash = norm.lastIndexOf('/');
+    if (slash < 0) return (dir: '', base: norm);
+    return (
+      dir: norm.substring(0, slash).trim(),
+      base: norm.substring(slash + 1).trim(),
+    );
+  }
+
+  static bool _isRangeOrBatchFolderSegment(String segment) {
+    final s = segment.trim();
+    if (s.isEmpty) return true;
+    // Match batch/range folders like `158-`, `01-50`, `101~200集`, `合集1-100`
+    if (RegExp(r'^\d{1,4}\s*[-~至到]\s*$').hasMatch(s)) return true;
+    if (RegExp(r'^\d{1,4}\s*[-~至到]\s*\d{1,4}(?:\s*[集话話回])?$').hasMatch(s)) {
+      return true;
+    }
+    if (RegExp(r'(?:合集|全集|打包|网盘|资源|夸克|阿里|迅雷|百度)').hasMatch(s)) {
+      return true;
+    }
+    return false;
+  }
+
   static ({
     int? season,
     int? ep,
@@ -1200,6 +1326,113 @@ class SeriesScraper {
     String seriesTitle = '',
     Set<int> constantNumbers = const {},
     String sharedPrefix = '',
+    ({int min, int max})? preferredEpisodeRange,
+    Set<int> occupiedEpisodes = const {},
+  }) {
+    final split = _splitInlinePath(rawName);
+    final inlineDir = split.dir;
+    final trimmed = split.base.isNotEmpty ? split.base : rawName.trim();
+    final inlineDirSeason =
+        inlineDir.isNotEmpty ? _extractDirectorySeason(inlineDir) : null;
+
+    final primary = _parseSingleTokenSignals(
+      trimmed,
+      seriesTitle: seriesTitle,
+      constantNumbers: constantNumbers,
+      sharedPrefix: sharedPrefix,
+      preferredEpisodeRange: preferredEpisodeRange,
+      occupiedEpisodes: occupiedEpisodes,
+    );
+
+    if (primary.isSpecial ||
+        primary.isVarietyDate ||
+        primary.ep != null) {
+      return (
+        season: primary.season ?? inlineDirSeason,
+        ep: primary.ep,
+        endEp: primary.endEp,
+        isSpecial: primary.isSpecial,
+        specialTag: primary.specialTag,
+        cleanSpecialLabel: primary.cleanSpecialLabel,
+        confidence: primary.confidence,
+        hasExplicitMarker: primary.hasExplicitMarker,
+        isVarietyDate: primary.isVarietyDate,
+        varietyLabel: primary.varietyLabel,
+      );
+    }
+
+    // If basename carries no episode signal (e.g. `158/video.mkv` or
+    // `EP12/index.m3u8`), inspect the immediate parent folder segment unless
+    // it looks like a batch/range folder (`158-`, `01-50`).
+    if (inlineDir.isNotEmpty) {
+      final segments = inlineDir
+          .split('/')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (segments.isNotEmpty) {
+        final parentSeg = segments.last;
+        if (!_isRangeOrBatchFolderSegment(parentSeg)) {
+          final parentSig = _parseSingleTokenSignals(
+            parentSeg,
+            seriesTitle: seriesTitle,
+            constantNumbers: const {},
+            sharedPrefix: '',
+            preferredEpisodeRange: preferredEpisodeRange,
+            occupiedEpisodes: occupiedEpisodes,
+          );
+          if (parentSig.isSpecial ||
+              parentSig.isVarietyDate ||
+              parentSig.ep != null) {
+            return (
+              season: primary.season ?? parentSig.season ?? inlineDirSeason,
+              ep: parentSig.ep,
+              endEp: parentSig.endEp,
+              isSpecial: parentSig.isSpecial,
+              specialTag: parentSig.specialTag,
+              cleanSpecialLabel: parentSig.cleanSpecialLabel,
+              confidence: math.min(parentSig.confidence, 0.88),
+              hasExplicitMarker: parentSig.hasExplicitMarker,
+              isVarietyDate: parentSig.isVarietyDate,
+              varietyLabel: parentSig.varietyLabel,
+            );
+          }
+        }
+      }
+    }
+
+    return (
+      season: primary.season ?? inlineDirSeason,
+      ep: primary.ep,
+      endEp: primary.endEp,
+      isSpecial: primary.isSpecial,
+      specialTag: primary.specialTag,
+      cleanSpecialLabel: primary.cleanSpecialLabel,
+      confidence: primary.confidence,
+      hasExplicitMarker: primary.hasExplicitMarker,
+      isVarietyDate: primary.isVarietyDate,
+      varietyLabel: primary.varietyLabel,
+    );
+  }
+
+  static ({
+    int? season,
+    int? ep,
+    int? endEp,
+    bool isSpecial,
+    String specialTag,
+    String cleanSpecialLabel,
+    double confidence,
+    bool hasExplicitMarker,
+    bool isVarietyDate,
+    String varietyLabel,
+  }) _parseSingleTokenSignals(
+    String rawName, {
+    String seriesTitle = '',
+    Set<int> constantNumbers = const {},
+    String sharedPrefix = '',
+    ({int min, int max})? preferredEpisodeRange,
+    Set<int> occupiedEpisodes = const {},
   }) {
     final trimmed = rawName.trim();
     final work = _stripFileExtension(trimmed);
@@ -1265,7 +1498,7 @@ class SeriesScraper {
 
     // Pattern A: SxxExx / Sxx.Exx / Sxx-EPxx (highest precision)
     final seMatch = RegExp(
-      r'(?:^|[^A-Za-z0-9])[Ss]0*(\d{1,2})[\s._\-]*[Ee][Pp]?0*(\d{1,4})(?:\s*[-~]\s*[Ee]?[Pp]?0*(\d{1,4}))?(?![0-9])',
+      r'(?:^|[^A-Za-z0-9])[Ss]0*(\d{1,2})[\s._\-]*[Ee][Pp]?0*(\d{1,4})(?:\s*[-~]\s*[Ee]?[Pp]?0*(\d{1,4}))?(?:[vV]\d)?(?![0-9])',
     ).firstMatch(withoutSeries);
     if (seMatch != null) {
       seasonNum = int.tryParse(seMatch.group(1)!) ?? seasonNum;
@@ -1275,6 +1508,26 @@ class SeriesScraper {
       }
       confidence = 1.0;
       explicitMarker = true;
+    }
+
+    // Pattern A2: Standard `1x05` / `02x12` season-x-episode syntax
+    if (rawEp == null) {
+      final xMatch = RegExp(
+        r'(?:^|[^A-Za-z0-9])0*(\d{1,2})\s*[xX]\s*0*(\d{1,4})(?:\s*[-~]\s*0*(\d{1,4}))?(?:[vV]\d)?(?![0-9A-Za-z])',
+      ).firstMatch(withoutSeries);
+      if (xMatch != null) {
+        final s = int.tryParse(xMatch.group(1)!);
+        final e = int.tryParse(xMatch.group(2)!);
+        if (s != null && s > 0 && s <= 50 && e != null && e >= 0 && e <= 3000) {
+          seasonNum = s;
+          rawEp = e;
+          if (xMatch.group(3) != null) {
+            endEp = int.tryParse(xMatch.group(3)!);
+          }
+          confidence = 0.98;
+          explicitMarker = true;
+        }
+      }
     }
 
     // Pattern B: Chinese explicit `第180集` / `第01-02集` / `第12话` / `第一百八十集`
@@ -1292,8 +1545,38 @@ class SeriesScraper {
       }
     }
 
-    // Strip technical noise & release years before looser numeric patterns.
+    // Pattern B2: Bare Chinese episode suffix (`158集`, `05话`), excluding `全40集`/`共40集`
+    if (rawEp == null) {
+      final withoutTotals = withoutSeries.replaceAll(
+        RegExp(r'(?:全|共)\s*\d{1,4}\s*[集话話回]'),
+        ' ',
+      );
+      final bareCnEp = RegExp(
+        r'(?<![0-9])0*(\d{1,4})(?:\s*[-~至到]\s*0*(\d{1,4}))?\s*[集话話回](?![0-9])',
+      ).firstMatch(withoutTotals);
+      if (bareCnEp != null) {
+        final n = int.tryParse(bareCnEp.group(1)!);
+        if (n != null && n >= 0 && n <= 3000) {
+          rawEp = n;
+          if (bareCnEp.group(2) != null) {
+            endEp = int.tryParse(bareCnEp.group(2)!);
+          }
+          confidence = 0.95;
+          explicitMarker = true;
+        }
+      }
+    }
+
+    // Strip ISO/dotted release dates, total counts, technical noise & release
+    // years before looser numeric patterns.
     final denoised = withoutSeries
+        .replaceAll(
+          RegExp(
+            r'(?<![0-9])(?:19[5-9]\d|20[0-3]\d)[-._/](?:0?[1-9]|1[0-2])[-._/](?:0?[1-9]|[12]\d|3[01])(?![0-9])',
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'(?:全|共)\s*\d{1,4}\s*[集话話回]'), ' ')
         .replaceAll(_techNoiseRe, ' ')
         .replaceAll(
           RegExp(r'(?<![0-9])(?:19[5-9]\d|20[0-3]\d)(?![0-9])'),
@@ -1310,10 +1593,10 @@ class SeriesScraper {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
-    // Pattern C: Explicit `EP180` / `E180` / `E01-E02`
+    // Pattern C: Explicit `Episode 12` / `EP180` / `Ep.12` / `E180` / `E01-E02` / `#12`
     if (rawEp == null) {
       final epPrefixMatch = RegExp(
-        r'(?:^|[\s._\-\[\(【（])(?:EP|Ep|ep|E)\s*0*(\d{1,4})(?:\s*[-~]\s*(?:EP|Ep|ep|E)?0*(\d{1,4}))?(?![0-9A-Za-z])',
+        r'(?:^|[\s._\-\[\(【（])(?:Episode|EP|Ep|ep|E)\.?\s*0*(\d{1,4})(?:\s*[-~]\s*(?:Episode|EP|Ep|ep|E)?\.?\s*0*(\d{1,4}))?(?:[vV]\d)?(?![0-9A-Za-z])',
       ).firstMatch(denoised);
       if (epPrefixMatch != null) {
         rawEp = int.tryParse(epPrefixMatch.group(1)!);
@@ -1321,6 +1604,19 @@ class SeriesScraper {
           endEp = int.tryParse(epPrefixMatch.group(2)!);
         }
         confidence = 0.95;
+        explicitMarker = true;
+      }
+    }
+    if (rawEp == null) {
+      final hashMatch = RegExp(
+        r'(?:^|[\s._\-\[\(【（])#0*(\d{1,4})(?:\s*[-~]\s*#?0*(\d{1,4}))?(?:[vV]\d)?(?![0-9A-Za-z])',
+      ).firstMatch(denoised);
+      if (hashMatch != null) {
+        rawEp = int.tryParse(hashMatch.group(1)!);
+        if (hashMatch.group(2) != null) {
+          endEp = int.tryParse(hashMatch.group(2)!);
+        }
+        confidence = 0.92;
         explicitMarker = true;
       }
     }
@@ -1347,44 +1643,92 @@ class SeriesScraper {
     }
 
     // Pattern E: Bracketed episode number (`[180]`, `【05】`, `(12完)`)
+    // Skip trailing OS/netdisk copy suffixes like `158 (2)` when another
+    // standalone number already precedes the parenthesized small integer.
     if (rawEp == null) {
       final bracketMatches = RegExp(
-        r'[\[\(【（]\s*0*(\d{1,4})\s*(?:[-~]\s*0*(\d{1,4})\s*)?(?:集|话|完|完结|END|v\d)?\s*[\]\)】）]',
+        r'([\[\(【（])\s*0*(\d{1,4})\s*(?:[-~]\s*0*(\d{1,4})\s*)?(?:集|话|完|完结|END|v\d)?\s*[\]\)】）]',
         caseSensitive: false,
       ).allMatches(denoised);
       for (final m in bracketMatches) {
-        final n = int.tryParse(m.group(1)!);
-        if (n != null && n >= 0 && n <= 3000 && !constantNumbers.contains(n)) {
-          rawEp = n;
-          if (m.group(2) != null) endEp = int.tryParse(m.group(2)!);
-          confidence = 0.90;
-          explicitMarker = true;
-          break;
+        final openBracket = m.group(1)!;
+        final n = int.tryParse(m.group(2)!);
+        if (n == null || n < 0 || n > 3000 || constantNumbers.contains(n)) {
+          continue;
         }
+        final isTrailingCopySuffix = (openBracket == '(' || openBracket == '（') &&
+            m.group(3) == null &&
+            n >= 1 &&
+            n <= 9 &&
+            m.end == denoised.length &&
+            RegExp(r'(?<![0-9A-Za-z])\d{1,4}(?![0-9A-Za-z])')
+                .hasMatch(denoised.substring(0, m.start));
+        if (isTrailingCopySuffix) {
+          continue;
+        }
+        rawEp = n;
+        if (m.group(3) != null) endEp = int.tryParse(m.group(3)!);
+        confidence = 0.90;
+        explicitMarker = true;
+        break;
       }
     }
 
-    // Pattern F: Delimited or standalone episode number (`180 4K.mp4`, `01.mp4`)
+    // Pattern F: Delimited or standalone episode number (`180 4K.mp4`, `01.mp4`, `158v2.mkv`)
     if (rawEp == null) {
       final numMatches = RegExp(
-        r'(?<![0-9A-Za-z])0*(\d{1,4})(?:\s*[-~]\s*0*(\d{1,4}))?(?![0-9A-Za-z])',
+        r'(?<![0-9A-Za-z])0*(\d{1,4})(?:\s*[-~]\s*0*(\d{1,4}))?(?:[vV]\d)?(?![0-9A-Za-z])',
       ).allMatches(denoised).toList();
-      final filtered = <({int n, int? end, int pos})>[];
+      final allParsed = <({int n, int? end, int pos})>[];
+      final freqInToken = <int, int>{};
       for (final m in numMatches) {
         final n = int.tryParse(m.group(1)!);
         if (n == null || n < 0 || n > 3000) continue;
-        if (constantNumbers.contains(n)) continue;
         final e = m.group(2) != null ? int.tryParse(m.group(2)!) : null;
-        filtered.add((n: n, end: e, pos: m.start));
+        allParsed.add((n: n, end: e, pos: m.start));
+        freqInToken[n] = (freqInToken[n] ?? 0) + 1;
       }
+
+      // Skip constant numbers only when another candidate exists, OR skip only
+      // the first occurrence if the number appears multiple times (e.g. `2_02`).
+      final seenConst = <int>{};
+      final filtered = <({int n, int? end, int pos})>[];
+      for (final item in allParsed) {
+        if (constantNumbers.contains(item.n)) {
+          if (allParsed.length == 1) {
+            // Never discard the sole number in a standalone filename like `158.mkv`
+            filtered.add(item);
+          } else if ((freqInToken[item.n] ?? 0) > 1 && seenConst.contains(item.n)) {
+            filtered.add(item);
+          } else {
+            seenConst.add(item.n);
+          }
+          continue;
+        }
+        filtered.add(item);
+      }
+
       if (filtered.isNotEmpty) {
-        final picked = filtered.last;
+        var picked = filtered.last;
+        if (filtered.length > 1 && preferredEpisodeRange != null) {
+          final lo = preferredEpisodeRange.min - 20;
+          final hi = preferredEpisodeRange.max + 20;
+          final inRange = filtered
+              .where((c) => c.n >= lo && c.n <= hi && !occupiedEpisodes.contains(c.n))
+              .toList();
+          if (inRange.length == 1) {
+            picked = inRange.first;
+          } else if (inRange.isNotEmpty) {
+            picked = inRange.last;
+          }
+        }
         rawEp = picked.n;
         endEp = picked.end;
-        confidence =
-            RegExp(r'^0*\d{1,4}(?:\s*[-~]\s*0*\d{1,4})?$').hasMatch(denoised)
-                ? 0.92
-                : 0.82;
+        confidence = RegExp(
+          r'^0*\d{1,4}(?:\s*[-~]\s*0*\d{1,4})?(?:[vV]\d)?$',
+        ).hasMatch(denoised)
+            ? 0.92
+            : (filtered.length == 1 ? 0.85 : 0.78);
       }
     }
 
@@ -1584,6 +1928,8 @@ class SeriesScraper {
     Map<String, String> runtimeContainerTags = const {},
     Set<int> constantNumbers = const {},
     String sharedPrefix = '',
+    ({int min, int max})? preferredEpisodeRange,
+    Set<int> occupiedEpisodes = const {},
   }) {
     final stableKey = stableEpisodeKey(episode);
     final origFileName = _extractOriginalFileName(episode);
@@ -1725,6 +2071,8 @@ class SeriesScraper {
             seriesTitle: seriesTitle,
             constantNumbers: constantNumbers,
             sharedPrefix: sharedPrefix,
+            preferredEpisodeRange: preferredEpisodeRange,
+            occupiedEpisodes: occupiedEpisodes,
           )
         : null;
     final bool hasDistinctOrigFile = origFileName.isNotEmpty &&
@@ -1735,6 +2083,8 @@ class SeriesScraper {
             seriesTitle: seriesTitle,
             constantNumbers: constantNumbers,
             sharedPrefix: sharedPrefix,
+            preferredEpisodeRange: preferredEpisodeRange,
+            occupiedEpisodes: occupiedEpisodes,
           )
         : null;
 
@@ -2158,27 +2508,29 @@ class SeriesScraper {
       );
     }
 
-    // 1. Find shared prefix and numbers that appear in >= 80% of filenames
-    // (e.g. franchise number `2` in `斗罗大陆2_01.mp4`, `斗罗大陆2_02.mp4`, ...).
-    final strippedNames = episodes
+    // 1. Find shared prefix and constant franchise/batch numbers ONLY from the
+    // filename basenames (never letting parent netdisk folders like
+    // `X-仙-N/158-/` poison episode `158.mkv`!).
+    final strippedBasenames = episodes
         .map((e) {
           final basis = e.nameIsGenerated
               ? _extractOriginalFileName(e)
               : (e.name.trim().isNotEmpty
                   ? e.name.trim()
                   : _extractOriginalFileName(e));
+          final baseOnly = _splitInlinePath(basis).base;
           return _stripSeriesTitleFromEpisode(
-            _stripFileExtension(basis),
+            _stripFileExtension(baseOnly.isNotEmpty ? baseOnly : basis),
             seriesTitle,
           );
         })
         .toList(growable: false);
 
     String sharedPrefix = '';
-    if (strippedNames.length >= 3) {
-      var prefix = strippedNames.first;
-      for (int i = 1; i < strippedNames.length && prefix.isNotEmpty; i++) {
-        final cur = strippedNames[i];
+    if (strippedBasenames.length >= 3) {
+      var prefix = strippedBasenames.first;
+      for (int i = 1; i < strippedBasenames.length && prefix.isNotEmpty; i++) {
+        final cur = strippedBasenames[i];
         int j = 0;
         final limit = math.min(prefix.length, cur.length);
         while (j < limit && prefix.codeUnitAt(j) == cur.codeUnitAt(j)) {
@@ -2196,12 +2548,29 @@ class SeriesScraper {
     final constantNumbers = <int>{};
     if (episodes.length >= 4) {
       final numFreq = <int, int>{};
-      for (final raw in strippedNames) {
-        final denoised = raw.replaceAll(_techNoiseRe, ' ');
+      final soleNumberTokens = <int>{};
+      for (final raw in strippedBasenames) {
+        var withoutPrefix = raw;
+        if (sharedPrefix.length >= 2 &&
+            withoutPrefix.startsWith(sharedPrefix) &&
+            withoutPrefix.length > sharedPrefix.length) {
+          withoutPrefix = withoutPrefix.substring(sharedPrefix.length).trim();
+        }
+        final denoised = withoutPrefix
+            .replaceAll(
+              RegExp(
+                r'(?<![0-9])(?:19[5-9]\d|20[0-3]\d)[-._/](?:0?[1-9]|1[0-2])[-._/](?:0?[1-9]|[12]\d|3[01])(?![0-9])',
+              ),
+              ' ',
+            )
+            .replaceAll(_techNoiseRe, ' ');
         final uniqueNums = <int>{};
         for (final m in RegExp(r'(?<![0-9])\d{1,4}(?![0-9])').allMatches(denoised)) {
           final n = int.tryParse(m.group(0)!);
           if (n != null) uniqueNums.add(n);
+        }
+        if (uniqueNums.length == 1) {
+          soleNumberTokens.add(uniqueNums.first);
         }
         for (final n in uniqueNums) {
           numFreq[n] = (numFreq[n] ?? 0) + 1;
@@ -2209,7 +2578,7 @@ class SeriesScraper {
       }
       final threshold = (episodes.length * 0.8).ceil();
       for (final entry in numFreq.entries) {
-        if (entry.value >= threshold) {
+        if (entry.value >= threshold && !soleNumberTokens.contains(entry.key)) {
           constantNumbers.add(entry.key);
         }
       }
@@ -2245,6 +2614,59 @@ class SeriesScraper {
         regularInfos.add(info);
       } else {
         unparsedIndices.add(i);
+      }
+    }
+
+    // 2a. Line-level disambiguation for ambiguous multi-number basenames
+    // (confidence < 0.85, e.g. `仙逆 158 (2).mkv` among `155..162`): re-evaluate
+    // with the sibling range established by high-confidence items so numbers
+    // genuinely present in the filename beat trailing copy suffixes like `(2)`.
+    final highConfEps = regularInfos
+        .where((r) => r.confidence >= 0.85 && r.rawEpisodeNumber != null)
+        .map((r) => r.rawEpisodeNumber!)
+        .toList();
+    if (highConfEps.length >= 2) {
+      highConfEps.sort();
+      final range = (min: highConfEps.first, max: highConfEps.last);
+      final occupied = highConfEps.toSet();
+      var updatedAny = false;
+      for (int i = 0; i < scraped.length; i++) {
+        final cur = scraped[i];
+        if (cur.hasManualOverride ||
+            cur.isSpecial ||
+            cur.needsConfirmation ||
+            cur.confidence >= 0.85) {
+          continue;
+        }
+        final ep = episodes[i];
+        final stableKey = stableEpisodeKey(ep);
+        final re = scrapeEpisode(
+          ep,
+          originalIndex: i,
+          seriesTitle: seriesTitle,
+          episodeOffset: episodeOffset,
+          manualCalibration: episodeCalibrations[stableKey],
+          legacyManualEpisodeOverride: manualOverrides[ep.name],
+          runtimeContainerTags:
+              runtimeContainerTags[stableKey] ?? const <String, String>{},
+          constantNumbers: constantNumbers,
+          sharedPrefix: sharedPrefix,
+          preferredEpisodeRange: range,
+          occupiedEpisodes: occupied,
+        );
+        if (re.resolvedEpisodeNumber != null &&
+            re.resolvedEpisodeNumber != cur.resolvedEpisodeNumber) {
+          scraped[i] = re;
+          occupied.add(re.rawEpisodeNumber!);
+          updatedAny = true;
+        }
+      }
+      if (updatedAny) {
+        regularInfos
+          ..clear()
+          ..addAll(
+            scraped.where((s) => !s.isSpecial && s.resolvedEpisodeNumber != null),
+          );
       }
     }
 
@@ -2319,10 +2741,18 @@ class SeriesScraper {
       scrambled = true;
     }
 
+    final distinctSeasons = regularInfos
+        .map((r) => r.seasonNumber)
+        .whereType<int>()
+        .where((s) => s > 0)
+        .toSet();
+    final hasMultiSeasons = distinctSeasons.length >= 2;
     final sortedRegular = List<ScrapedEpisodeInfo>.from(regularInfos)
       ..sort((a, b) {
-        final sCmp = (a.seasonNumber ?? 0).compareTo(b.seasonNumber ?? 0);
-        if (sCmp != 0) return sCmp;
+        if (hasMultiSeasons) {
+          final sCmp = (a.seasonNumber ?? 0).compareTo(b.seasonNumber ?? 0);
+          if (sCmp != 0) return sCmp;
+        }
         final eCmp = (a.effectiveEpisodeNumber ?? 0)
             .compareTo(b.effectiveEpisodeNumber ?? 0);
         if (eCmp != 0) return eCmp;
@@ -2355,7 +2785,7 @@ class SeriesScraper {
   }
 
   static final RegExp _derivativeWorkMarkerRe = RegExp(
-    r'外传|番外|前传|后传|后篇|剧场版|特别篇|总集篇|电影版|'
+    r'外传|番外|前传|后传|前篇|后篇|完结篇|剧场版|特别篇|总集篇|电影版|真人版|合集篇|速览版|速看版|名场面|速通|'
     r'(?<![A-Za-z])(?:OVA|OAD|SP|Movie|Spin-?off|Side\s*Story|Gaiden|Another\s*Story|Extra)(?![A-Za-z])',
     caseSensitive: false,
   );
@@ -2542,7 +2972,7 @@ class SeriesScraper {
   static Future<String?> _getText(
     Uri uri, {
     required Map<String, String> headers,
-    Duration timeout = const Duration(milliseconds: 3500),
+    Duration timeout = const Duration(milliseconds: 6500),
   }) async {
     HttpClientRequest? req;
     try {
@@ -2597,7 +3027,7 @@ class SeriesScraper {
                   preferTv: preferTv,
                   maxResults: 10,
                 )
-                .timeout(const Duration(seconds: 5));
+                .timeout(const Duration(seconds: 10));
             for (final m in matches) {
               final isTv = m.mediaType == 'tv';
               final isMc = isMotionComicText(
@@ -2626,8 +3056,9 @@ class SeriesScraper {
         }(),
 
       if (!inFlutterTest) ...[
-        // 1. Douban Rexxar weixin search
+        // 1. Douban Rexxar weixin search + `subject_suggest` reliable fallback
         () async {
+          final seenDoubanIds = <String>{};
           final body = await _getText(
             Uri.https('m.douban.com', '/rexxar/api/v2/search/weixin', {
               'q': q,
@@ -2640,61 +3071,133 @@ class SeriesScraper {
               'Accept': 'application/json',
             },
           );
-          if (body == null) return;
-          try {
-            final decoded = jsonDecode(body);
-            if (decoded is! Map) return;
-            final subjects = decoded['subjects'];
-            final items = (subjects is Map ? subjects['items'] : null) ??
-                decoded['items'];
-            if (items is! List) return;
-            for (final entry in items.whereType<Map>()) {
-              final target = entry['target'] is Map
-                  ? Map<String, dynamic>.from(entry['target'] as Map)
-                  : Map<String, dynamic>.from(entry);
-              final type = (entry['target_type'] ?? target['type'] ?? '')
-                  .toString()
-                  .toLowerCase();
-              if (type != 'movie' && type != 'tv') continue;
-              final id = (target['id'] ?? '').toString().trim();
-              final title = (target['title'] ?? '').toString().trim();
-              if (id.isEmpty || title.isEmpty) continue;
-              final year = (target['year'] ?? '').toString().trim();
-              final cardSub = (target['card_subtitle'] ?? '').toString().trim();
-              final isMc = isMotionComicText(title, extraContext: cardSub);
-              final isAnime = cardSub.contains('动画') || cardSub.contains('动漫');
-              final badge = isMc
-                  ? '动态漫画'
-                  : (isAnime ? '动漫' : (type == 'tv' ? '剧集' : '电影'));
-              final ratingMap = target['rating'];
-              final rawRating =
-                  ratingMap is Map ? ratingMap['value'] : target['rating'];
-              final rating = rawRating is num
-                  ? rawRating.toDouble()
-                  : double.tryParse('$rawRating');
-              final pic = target['pic'];
-              final rawCover = (target['cover_url'] ??
-                      (pic is Map ? (pic['large'] ?? pic['normal'] ?? '') : ''))
-                  .toString()
-                  .trim();
-              doubanList.add(
-                SeriesScrapeCandidate(
-                  source: 'douban',
-                  subjectId: id,
-                  title: title,
-                  subtitle: cardSub,
-                  year: year,
-                  isTv: type == 'tv',
-                  isMotionComic: isMc,
-                  mediaBadge: badge,
-                  posterUrl: _upgradeCoverUrl(rawCover),
-                  rating: (rating != null && rating >= 2.0 && rating <= 10.0)
-                      ? rating
-                      : null,
-                ),
-              );
+          if (body != null) {
+            try {
+              final decoded = jsonDecode(body);
+              if (decoded is Map) {
+                final subjects = decoded['subjects'];
+                final items = (subjects is Map ? subjects['items'] : null) ??
+                    decoded['items'];
+                if (items is List) {
+                  for (final entry in items.whereType<Map>()) {
+                    final target = entry['target'] is Map
+                        ? Map<String, dynamic>.from(entry['target'] as Map)
+                        : Map<String, dynamic>.from(entry);
+                    final type = (entry['target_type'] ?? target['type'] ?? '')
+                        .toString()
+                        .toLowerCase();
+                    if (type != 'movie' && type != 'tv') continue;
+                    final id = (target['id'] ?? '').toString().trim();
+                    final title = (target['title'] ?? '').toString().trim();
+                    if (id.isEmpty || title.isEmpty || !seenDoubanIds.add(id)) {
+                      continue;
+                    }
+                    final year = (target['year'] ?? '').toString().trim();
+                    final cardSub =
+                        (target['card_subtitle'] ?? '').toString().trim();
+                    final isMc =
+                        isMotionComicText(title, extraContext: cardSub);
+                    final isAnime =
+                        cardSub.contains('动画') || cardSub.contains('动漫');
+                    final badge = isMc
+                        ? '动态漫画'
+                        : (isAnime ? '动漫' : (type == 'tv' ? '剧集' : '电影'));
+                    final ratingMap = target['rating'];
+                    final rawRating = ratingMap is Map
+                        ? ratingMap['value']
+                        : target['rating'];
+                    final rating = rawRating is num
+                        ? rawRating.toDouble()
+                        : double.tryParse('$rawRating');
+                    final pic = target['pic'];
+                    final rawCover = (target['cover_url'] ??
+                            (pic is Map
+                                ? (pic['large'] ?? pic['normal'] ?? '')
+                                : ''))
+                        .toString()
+                        .trim();
+                    doubanList.add(
+                      SeriesScrapeCandidate(
+                        source: 'douban',
+                        subjectId: id,
+                        title: title,
+                        subtitle: cardSub.isNotEmpty
+                            ? '$cardSub · 豆瓣'
+                            : '豆瓣',
+                        year: year,
+                        isTv: type == 'tv',
+                        isMotionComic: isMc,
+                        mediaBadge: badge,
+                        posterUrl: _upgradeCoverUrl(rawCover),
+                        rating:
+                            (rating != null && rating >= 2.0 && rating <= 10.0)
+                                ? rating
+                                : null,
+                      ),
+                    );
+                  }
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (doubanList.isEmpty) {
+            final suggestBody = await _getText(
+              Uri.https('movie.douban.com', '/j/subject_suggest', {'q': q}),
+              headers: {
+                'User-Agent': _desktopUa,
+                'Referer': 'https://movie.douban.com/',
+                'Cookie': bidCookie,
+                'Accept': 'application/json',
+              },
+            );
+            if (suggestBody != null) {
+              try {
+                final decoded = jsonDecode(suggestBody);
+                if (decoded is List) {
+                  for (final item in decoded.whereType<Map>().take(10)) {
+                    final id = (item['id'] ?? '').toString().trim();
+                    final title = (item['title'] ?? '').toString().trim();
+                    final type = (item['type'] ?? '').toString().toLowerCase();
+                    if (id.isEmpty ||
+                        title.isEmpty ||
+                        (type != 'movie' && type != 'tv') ||
+                        !seenDoubanIds.add(id)) {
+                      continue;
+                    }
+                    final epRaw = (item['episode'] ?? '').toString().trim();
+                    final epCount = int.tryParse(epRaw);
+                    final isTv =
+                        type == 'tv' || (epCount != null && epCount > 1);
+                    final year = (item['year'] ?? '').toString().trim();
+                    final subTitle = (item['sub_title'] ?? '').toString().trim();
+                    final isMc =
+                        isMotionComicText(title, extraContext: subTitle);
+                    final cover =
+                        _upgradeCoverUrl((item['img'] ?? '').toString());
+                    doubanList.add(
+                      SeriesScrapeCandidate(
+                        source: 'douban',
+                        subjectId: id,
+                        title: title,
+                        subtitle: [
+                          if (subTitle.isNotEmpty && subTitle != title) subTitle,
+                          if (epCount != null && epCount > 0) '共 $epCount 集',
+                          '豆瓣',
+                        ].join(' · '),
+                        year: year,
+                        isTv: isTv,
+                        isMotionComic: isMc,
+                        mediaBadge: isMc ? '动态漫画' : (isTv ? '剧集' : '电影'),
+                        posterUrl: cover,
+                        episodeCount: epCount,
+                      ),
+                    );
+                  }
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
+          }
         }(),
 
         // 2. Bangumi Open API (great for anime & donghua)
@@ -2846,29 +3349,35 @@ class SeriesScraper {
     ]);
 
     final combined = <SeriesScrapeCandidate>[
-      ...tmdbList,
-      ...doubanList,
-      ...biliList,
-      ...bangumiList,
+      ...tmdbList.take(8),
+      ...doubanList.take(8),
+      ...biliList.take(6),
+      ...bangumiList.take(8),
     ];
 
     final filtered = combined.where((c) {
       return switch (filter) {
         'motion_comic' => c.isMotionComic,
         'standard' => !c.isMotionComic,
+        'tv' => c.isTv && !c.isMotionComic,
         'movie' => !c.isTv && !c.isMotionComic,
         _ => true,
       };
     }).toList();
 
-    if (tmdbList.isNotEmpty && filtered.length > 1) {
+    final queryPrefersTv =
+        filter == 'tv' || TmdbArtworkService.inferPreferTv(q);
+
+    if (filtered.length > 1) {
       final targetNorm = normalizeWorkCoreTitle(q);
       double rankScore(SeriesScrapeCandidate c) {
         var score = 0.0;
         final titleNorm = normalizeWorkCoreTitle(c.title);
         final subNorm = normalizeWorkCoreTitle(c.subtitle);
         if (targetNorm.isNotEmpty) {
-          if (titleNorm == targetNorm || subNorm == targetNorm) {
+          if (c.title.trim().toLowerCase() == q.toLowerCase()) {
+            score += 115.0;
+          } else if (titleNorm == targetNorm || subNorm == targetNorm) {
             score += 100.0;
           } else if (titleNorm.startsWith(targetNorm) ||
               targetNorm.startsWith(titleNorm) ||
@@ -2877,16 +3386,21 @@ class SeriesScraper {
             score += 50.0;
           }
         }
+        if (queryPrefersTv && c.isTv) {
+          score += 35.0;
+        } else if (filter == 'movie' && !c.isTv) {
+          score += 35.0;
+        }
         if (c.posterUrl.isNotEmpty) score += 12.0;
         if (c.backdropUrl.isNotEmpty) score += 10.0;
         if (c.rating != null && c.rating! > 0) {
           score += math.min(5.0, c.rating! / 2.0);
         }
         score += switch (c.source) {
-          'tmdb' => 5.0,
-          'douban' => 4.0,
+          'tmdb' => 6.0,
+          'douban' => 5.0,
           'bilibili' => 3.0,
-          'bangumi' => 2.0,
+          'bangumi' => 2.5,
           _ => 0.0,
         };
         return score;
@@ -3109,12 +3623,23 @@ class SeriesScraper {
     }
 
     final cleanTitle = TmdbArtworkService.cleanSearchTitle(title);
-    final query = cleanTitle.isNotEmpty ? cleanTitle : cleanSearchTitle(title);
-    if (query.isEmpty) return null;
+    final baseQuery = cleanTitle.isNotEmpty ? cleanTitle : cleanSearchTitle(title);
+    if (baseQuery.isEmpty) return null;
 
-    final targetCore = normalizeWorkCoreTitle(query);
+    final targetSeason = TmdbArtworkService.extractSeasonHint(title);
+    final query = (targetSeason != null && targetSeason > 0)
+        ? '$baseQuery 第$targetSeason季'
+        : baseQuery;
+
+    final targetCore = normalizeWorkCoreTitle(baseQuery);
     final targetYear = TmdbArtworkService.extractYearHint(title, year);
     final targetIsMotionComic = isMotionComicText(title);
+    final rawLower = title.toLowerCase();
+    final targetWantsLiveAction =
+        rawLower.contains('真人') || rawLower.contains('live action');
+    final targetWantsMovieSpinoff = rawLower.contains('剧场版') ||
+        rawLower.contains('电影版') ||
+        rawLower.contains('总集篇');
     final bidCookie = 'bid=${_randomBid()}';
     final sw = Stopwatch()..start();
 
@@ -3165,6 +3690,33 @@ class SeriesScraper {
           score += 55.0;
         } else {
           return -500.0;
+        }
+      }
+      final candAllLower = '$candTitle $extraContext'.toLowerCase();
+      if (!targetWantsLiveAction &&
+          (candAllLower.contains('真人版') || candAllLower.contains('真人电影'))) {
+        score -= 75.0;
+      }
+      if (!targetWantsMovieSpinoff &&
+          (candAllLower.contains('剧场版') ||
+              candAllLower.contains('总集篇') ||
+              candAllLower.contains('电影版'))) {
+        score -= 45.0;
+      }
+      if (targetSeason != null && targetSeason > 0) {
+        final candSeason = TmdbArtworkService.extractSeasonHint(candTitle);
+        final candIsFinalSeason =
+            candTitle.contains('最终季') || candAllLower.contains('final season');
+        if (candSeason == targetSeason) {
+          score += 50.0;
+        } else if (candSeason == null && targetSeason == 1 && candIsTv) {
+          score += 20.0;
+        } else if (candIsFinalSeason && targetSeason >= 4 && candIsTv) {
+          score += 35.0;
+        } else if (candSeason != null && candSeason != targetSeason) {
+          score -= 55.0;
+        } else if (!candIsTv) {
+          score -= 40.0;
         }
       }
       final tYear = int.tryParse(targetYear);
@@ -3394,6 +3946,240 @@ class SeriesScraper {
           'User-Agent': _mobileUa,
         },
         doubanId: matchedId,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Extracts a positive numeric TMDB ID from `'tv:233856'`, `'movie:123'`,
+  /// `'tmdb:tv:233856'`, or `'233856'`. Returns `0` if invalid.
+  static int parseTmdbNumericId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 0;
+    final direct = int.tryParse(trimmed);
+    if (direct != null && direct > 0) return direct;
+    final parts = trimmed.split(':');
+    for (int i = parts.length - 1; i >= 0; i--) {
+      final v = int.tryParse(parts[i].trim());
+      if (v != null && v > 0) return v;
+    }
+    return 0;
+  }
+
+  /// Directly fetches main-series episodes from Bangumi API v0 by [subjectId],
+  /// paginating in batches of 100 so long-running series (150+ episodes) get
+  /// complete per-episode titles, descriptions, and air dates.
+  static Future<
+      Map<int, ({String title, String summary, String coverUrl, String airDate})>>
+      fetchBangumiSubjectEpisodes(
+    String subjectId, {
+    int maxEpisode = 200,
+    http.Client? client,
+  }) async {
+    final sid = subjectId.trim();
+    if (sid.isEmpty) return const {};
+    if (Platform.environment.containsKey('FLUTTER_TEST') && client == null) {
+      return const {};
+    }
+    final rawItems = <({
+      int ep,
+      int sort,
+      int fallback,
+      String title,
+      String summary,
+      String airDate,
+    })>[];
+    final cap = maxEpisode.clamp(100, 600);
+    int offset = 0;
+    int pages = 0;
+    while (offset < cap && pages < 6) {
+      pages++;
+      final uri = Uri.parse(
+        'https://api.bgm.tv/v0/episodes?subject_id=${Uri.encodeQueryComponent(sid)}&type=0&limit=100&offset=$offset',
+      );
+      final body = await _fetchDoubanText(
+        uri,
+        headers: const <String, String>{
+          'User-Agent': 'MarcoMovie/1.0 (https://github.com)',
+          'Accept': 'application/json',
+        },
+        timeout: const Duration(milliseconds: 8500),
+        client: client,
+      );
+      if (body == null || body.isEmpty) break;
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is! Map) break;
+        final data = decoded['data'];
+        if (data is! List || data.isEmpty) break;
+        final total = (decoded['total'] as num?)?.toInt() ?? 0;
+        for (int i = 0; i < data.length; i++) {
+          final ep = data[i];
+          if (ep is! Map) continue;
+          final epVal = (ep['ep'] is num) ? (ep['ep'] as num).toInt() : 0;
+          final sortVal = (ep['sort'] is num) ? (ep['sort'] as num).toInt() : 0;
+          final nameCn = (ep['name_cn'] ?? '').toString().trim();
+          final name = (ep['name'] ?? '').toString().trim();
+          final desc = (ep['desc'] ?? '').toString().trim();
+          final airDate = (ep['airdate'] ?? '').toString().trim();
+          rawItems.add((
+            ep: epVal,
+            sort: sortVal,
+            fallback: offset + i + 1,
+            title: nameCn.isNotEmpty ? nameCn : name,
+            summary: desc,
+            airDate: airDate,
+          ));
+        }
+        offset += data.length;
+        if (data.length < 100 || (total > 0 && offset >= total)) break;
+      } catch (_) {
+        break;
+      }
+    }
+
+    if (rawItems.isEmpty) return const {};
+    final maxEpVal = rawItems.fold<int>(0, (p, e) => e.ep > p ? e.ep : p);
+    final maxSortVal = rawItems.fold<int>(0, (p, e) => e.sort > p ? e.sort : p);
+    final useAbsoluteSort = maxSortVal > maxEpVal &&
+        maxEpisode > maxEpVal &&
+        rawItems.any((e) => e.sort == maxEpisode || e.sort >= maxEpisode);
+
+    final out =
+        <int, ({String title, String summary, String coverUrl, String airDate})>{};
+    for (final item in rawItems) {
+      final numKey = useAbsoluteSort
+          ? (item.sort > 0 ? item.sort : (item.ep > 0 ? item.ep : item.fallback))
+          : (item.ep > 0 ? item.ep : (item.sort > 0 ? item.sort : item.fallback));
+      out[numKey] = (
+        title: item.title,
+        summary: item.summary,
+        coverUrl: '',
+        airDate: item.airDate,
+      );
+    }
+    return out;
+  }
+
+  /// Directly fetches official episode titles, summaries, and 16:9 covers from
+  /// Bilibili PGC season detail by [seasonId].
+  static Future<
+      Map<int, ({String title, String summary, String coverUrl, String airDate})>>
+      fetchBilibiliSeasonEpisodes(
+    String seasonId, {
+    http.Client? client,
+  }) async {
+    final sid = seasonId.trim();
+    if (sid.isEmpty) return const {};
+    if (Platform.environment.containsKey('FLUTTER_TEST') && client == null) {
+      return const {};
+    }
+    final uri = Uri.parse(
+      'https://api.bilibili.com/pgc/view/web/season?season_id=${Uri.encodeQueryComponent(sid)}',
+    );
+    final body = await _fetchDoubanText(
+      uri,
+      headers: const <String, String>{
+        'User-Agent': _desktopUa,
+        'Referer': 'https://www.bilibili.com/',
+        'Cookie': _biliCookie,
+        'Accept': 'application/json',
+      },
+      timeout: const Duration(milliseconds: 3500),
+      client: client,
+    );
+    if (body == null || body.isEmpty) return const {};
+    final out =
+        <int, ({String title, String summary, String coverUrl, String airDate})>{};
+    try {
+      final decoded = jsonDecode(body);
+      final result = decoded is Map ? decoded['result'] : null;
+      final eps = result is Map ? result['episodes'] : null;
+      if (eps is! List) return out;
+      for (int i = 0; i < eps.length; i++) {
+        final ep = eps[i];
+        if (ep is! Map) continue;
+        final badge = (ep['badge'] ?? '').toString().trim();
+        final rawTitle = (ep['title'] ?? '').toString().trim();
+        if (badge == '预告' || _specialKeywordRe.hasMatch(rawTitle)) continue;
+        final numMatch = RegExp(r'\d+').firstMatch(rawTitle);
+        final epNum = int.tryParse(numMatch?.group(0) ?? '') ?? (i + 1);
+        final longTitle = (ep['long_title'] ?? '')
+            .toString()
+            .replaceAll(RegExp(r'<[^>]+>'), '')
+            .trim();
+        final shareCopy = (ep['share_copy'] ?? '').toString().trim();
+        final cover = _upgradeCoverUrl((ep['cover'] ?? '').toString());
+        String airDate = '';
+        if (ep['pub_time'] is num && (ep['pub_time'] as num).toInt() > 0) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(
+            (ep['pub_time'] as num).toInt() * 1000,
+          );
+          airDate =
+              '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+        }
+        out[epNum] = (
+          title: longTitle,
+          summary: shareCopy.length >= 8 && shareCopy != longTitle ? shareCopy : '',
+          coverUrl: cover,
+          airDate: airDate,
+        );
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Directly fetches authoritative Douban TV metadata (`title`, `episodesCount`,
+  /// `intro`, `posterUrl`, `year`) by Douban [subjectId].
+  static Future<
+      ({
+        String title,
+        int episodeCount,
+        String intro,
+        String posterUrl,
+        String year,
+      })?> fetchDoubanTvOverview(
+    String subjectId, {
+    http.Client? client,
+  }) async {
+    final sid = subjectId.trim();
+    if (sid.isEmpty) return null;
+    if (Platform.environment.containsKey('FLUTTER_TEST') && client == null) {
+      return null;
+    }
+    final uri = Uri.parse('https://m.douban.com/rexxar/api/v2/tv/$sid');
+    final body = await _fetchDoubanText(
+      uri,
+      headers: <String, String>{
+        'User-Agent': _mobileUa,
+        'Referer': 'https://m.douban.com/movie/subject/$sid/',
+        'Cookie': 'bid=${_randomBid()}',
+        'Accept': 'application/json',
+      },
+      timeout: const Duration(milliseconds: 3500),
+      client: client,
+    );
+    if (body == null || body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      final title = (decoded['title'] ?? '').toString().trim();
+      final intro = (decoded['intro'] ?? '').toString().trim();
+      final year = (decoded['year'] ?? '').toString().trim();
+      final epCount = (decoded['episodes_count'] as num?)?.toInt() ?? 0;
+      final pic = decoded['pic'];
+      final rawCover = (pic is Map
+              ? (pic['large'] ?? pic['normal'] ?? '')
+              : (decoded['cover_url'] ?? ''))
+          .toString()
+          .trim();
+      return (
+        title: title,
+        episodeCount: epCount,
+        intro: intro,
+        posterUrl: _upgradeCoverUrl(rawCover),
+        year: year,
       );
     } catch (_) {
       return null;

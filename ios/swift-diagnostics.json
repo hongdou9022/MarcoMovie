@@ -1,0 +1,26 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "ios-swift",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^([^:]+\\.swift):([0-9]+)(?::[0-9]+)?: error: (.+)$",
+          "file": 1,
+          "line": 2,
+          "message": 3
+        }
+      ]
+    },
+    {
+      "owner": "ios-xctest",
+      "severity": "error",
+      "pattern": [
+        {
+          "regexp": "^Test Case ['‘](.+)['’] failed \\(",
+          "message": 1
+        }
+      ]
+    }
+  ]
+}

@@ -1573,45 +1573,78 @@ public final class TvStabilityBehaviorChecks {
         // while preserving literal English/numeric searches (NBA, F1, A24, 007, 2012, LETTERS mode)
         check(
                 "Numeric-initials classifier accepts pinyin-origin sequel queries (zl2/qyn2/lldq2/sdyjq10)",
-                GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("qyn2", PinyinKeyboardModel.Mode.PINYIN, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("lldq2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("sdyjq10", PinyinKeyboardModel.Mode.NUMBERS, true));
+                GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "qyn2", PinyinKeyboardModel.Mode.PINYIN, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "lldq2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "sdyjq10", PinyinKeyboardModel.Mode.NUMBERS, true));
         check(
                 "Numeric-initials classifier preserves literal English, short codes, years, and LETTERS/remote inputs",
-                !GlobalSearchScreen.isNumericInitialsQuery("nba", PinyinKeyboardModel.Mode.PINYIN, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("f1", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("a24", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("007", PinyinKeyboardModel.Mode.NUMBERS, false)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("2012", PinyinKeyboardModel.Mode.NUMBERS, false)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2024", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.LETTERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.NUMBERS, false));
+                !GlobalSearchScreen.isNumericInitialsQuery(
+                                "nba", PinyinKeyboardModel.Mode.PINYIN, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "f1", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "a24", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "007", PinyinKeyboardModel.Mode.NUMBERS, false)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "2012", PinyinKeyboardModel.Mode.NUMBERS, false)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2024", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.LETTERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, false));
         check(
                 "Switching from PINYIN initials to 123 enters transitional guard instead of flashing literal letters",
-                GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.LETTERS, false)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.PINYIN, true));
+                GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.LETTERS, false)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.PINYIN, true));
         check(
                 "Auto-search waits for in-flight suggestionWork on composing/numeric-initials queries and proceeds immediately once predictedFor matches or callback settles",
-                GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "qy", true, false, false, "", true)
-                        && GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "", true)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "zl2", true)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "", false)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "nba", false, false, false, "", true));
-        long d2Rapid = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qy", true, false, false, true);
-        long d3Rapid = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qyn", true, false, false, true);
-        long d123 = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qyn", false, false, true, true);
-        long dZl2 = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "zl2", false, true, false, true);
-        long dCommitted = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "战狼2", false, false, false, true);
-        long dNonTv = GlobalSearchScreen.computeTvAutoSearchDelayMs(false, "qy", true, false, false, true);
+                GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "qy", true, false, false, "", true)
+                        && GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "", true)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "zl2", true)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "", false)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "nba", false, false, false, "", true));
+        long d2Rapid =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qy", true, false, false, true);
+        long d3Rapid =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "qyn", true, false, false, true);
+        long d123 =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "qyn", false, false, true, true);
+        long dZl2 =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "zl2", false, true, false, true);
+        long dCommitted =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "战狼2", false, false, false, true);
+        long dNonTv =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        false, "qy", true, false, false, true);
         check(
                 "Adaptive TV auto-search debounce throttles 2-3 char composing & 123 transition while keeping numeric-initials & committed queries responsive",
                 d2Rapid >= 1000L
                         && d3Rapid >= 800L
                         && d123 >= 1100L
-                        && dZl2 >= 480L && dZl2 <= 600L
+                        && dZl2 >= 480L
+                        && dZl2 <= 600L
                         && dCommitted <= 520L
                         && dNonTv == 650L);
     }

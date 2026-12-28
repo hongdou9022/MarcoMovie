@@ -71,6 +71,12 @@ final class MobileSettingsIndex {
                 "首页 顶栏 底部 底栏 导航 样式 风格 导航样式 经典悬浮 经典 悬浮 灵动胶囊 灵动 胶囊 切换 三键 多仓 换源 配置 旧版");
         add(
                 SUB_APPEARANCE,
+                "ms-pill-swipe-mode",
+                "外观与导航",
+                "灵动丸卡片切换方式",
+                "灵动丸 灵动胶囊 卡片 堆叠 切换 轮换 上滑 下滑 上一张 下一张 手势 方向");
+        add(
+                SUB_APPEARANCE,
                 "ms-home-sections",
                 "外观与导航",
                 "首页栏目与展示",
@@ -79,6 +85,12 @@ final class MobileSettingsIndex {
         add(SUB_APPEARANCE, "ms-card-subtitle", "外观与导航", "海报下方信息显示", "副标题 角标 海报 标题 清晰度");
 
         // Cluster 2: 内容与观影 — 片源与直播 (subPage = 1)
+        add(
+                SUB_SOURCES,
+                "ms-wallet-hub",
+                "片源与直播",
+                "源与资源卡包 (3D 卡包中心)",
+                "卡包 3d卡包 源与网盘中心 订阅源 直播源 网盘 云盘 资源库 媒体库 双指捏合 wallet");
         add(SUB_SOURCES, "ms-url-import", "片源与直播", "导入订阅或片源", "粘贴 剪贴板 多仓 zip 本地 文件 订阅源 导入 配置");
         add(SUB_SOURCES, "ms-switch-site", "片源与直播", "默认首页片源", "换源 站点 默认源 片源");
         add(
@@ -93,6 +105,12 @@ final class MobileSettingsIndex {
                 "片源与直播",
                 "订阅源与多仓管理",
                 "多仓 子仓 删除子仓 恢复子仓 批量删除 仓库 订阅 历史配置 合并");
+        add(
+                SUB_SOURCES,
+                "ms-module-manager",
+                "片源与直播",
+                "模块管理",
+                "模块 模块管理 猫源 catpaw node py python cpython drpy quickjs js jar spider 爬虫 按需 安装 修复 卸载 清理");
         add(SUB_SOURCES, "ms-sub-auto", "片源与直播", "每日自动更新订阅", "自动更新 刷新 订阅 静默");
         add(SUB_SOURCES, "ms-sub-refresh-now", "片源与直播", "立即刷新订阅源", "刷新 拉取 更新 订阅");
         add(SUB_SOURCES, "ms-live-import", "片源与直播", "电视直播源管理", "直播 频道 iptv m3u txt json");
@@ -139,6 +157,12 @@ final class MobileSettingsIndex {
                 "mpv media3 exo ijk 系统 智能推荐 高画质影院 内核 播放器");
         add(SUB_PLAYBACK, "ms-auto-switch-kernel", "播放与触控手势", "起播失败自动切核", "切核 回退 备用 内核");
         add(SUB_PLAYBACK, "ms-decoder-mode", "播放与触控手势", "视频解码方式", "硬解 软解 hw sw 解码");
+        add(
+                SUB_PLAYBACK,
+                "ms-motion-interp",
+                "播放与触控手势",
+                "视频插帧 (60帧流畅)",
+                "插帧 60帧 补帧 帧率 流畅 25帧 24帧 60fps 动态插帧 motion interpolation");
         add(SUB_PLAYBACK, "ms-hdr-tone", "播放与触控手势", "HDR 亮暗自适应 (MPV)", "hdr 色调映射 mpv libplacebo");
         add(SUB_PLAYBACK, "ms-anime4k", "播放与触控手势", "动漫超分增强 (Anime4K)", "anime4k 超分 动漫 mpv");
         add(SUB_PLAYBACK, "ms-letterbox", "播放与触控手势", "上下黑边柔光填充", "黑边 虚化 氛围 宽银幕");
@@ -146,11 +170,11 @@ final class MobileSettingsIndex {
         add(SUB_PLAYBACK, "ms-picture-effect", "播放与触控手势", "画面色彩风格", "画质 色彩 明亮 影院 柔和");
         add(SUB_PLAYBACK, "ms-audio-effect", "播放与触控手势", "音频均衡音效", "音效 均衡器 低音 人声 影院");
         add(SUB_PLAYBACK, "ms-aspect", "播放与触控手势", "默认画面比例", "比例 铺满 16:9 4:3 裁切");
-        add(SUB_PLAYBACK, "ms-play-speed", "播放与触控手势", "默认播放倍速", "默认速度 倍速 1.5x 2x");
+        add(SUB_PLAYBACK, "ms-play-speed", "播放与触控手势", "默认播放倍速", "默认速度 倍速 滑动 1.5x 2x 3x 4x 5x");
         add(SUB_PLAYBACK, "ms-buffer-sec", "播放与触控手势", "网络预缓冲时长", "缓冲 卡顿 秒数 内存");
         add(SUB_PLAYBACK, "ms-swipe-swap", "播放与触控手势", "互换左右滑动手势", "手势 左手 右手 亮度 音量 互换");
         add(SUB_PLAYBACK, "ms-src-bright", "播放与触控手势", "按片源记忆亮度", "亮度 记忆 屏幕");
-        add(SUB_PLAYBACK, "ms-long-speed", "播放与触控手势", "长按加速倍速", "长按 倍速 2x 3x 4x 快进");
+        add(SUB_PLAYBACK, "ms-long-speed", "播放与触控手势", "长按加速倍速", "长按 倍速 滑动 2x 3x 4x 5x 快进");
         add(SUB_PLAYBACK, "ms-vert-ep", "播放与触控手势", "上下滑动切换上下集", "双指 换集 上下滑 短剧 竖屏 防误触");
         add(
                 SUB_PLAYBACK,
@@ -278,11 +302,7 @@ final class MobileSettingsIndex {
                 "ai 找片 推荐 选片 今晚看什么 电影 电视剧");
         addAiOnly(SUB_SERVICES, "ms-ai-clean-search", "媒体库、刮削与 AI", "AI 净化搜索片名", "ai 搜索 净化 片名");
         addAiOnly(
-                SUB_SERVICES,
-                "ms-ai-translate-sub",
-                "媒体库、刮削与 AI",
-                "全片 AI 双语字幕",
-                "ai 字幕 翻译 双语 全片");
+                SUB_SERVICES, "ms-ai-translate-sub", "媒体库、刮削与 AI", "全片 AI 双语字幕", "ai 字幕 翻译 双语 全片");
         addAiOnly(
                 SUB_SERVICES,
                 "ms-ai-py-audit",

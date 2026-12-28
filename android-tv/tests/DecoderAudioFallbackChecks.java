@@ -353,6 +353,7 @@ public final class DecoderAudioFallbackChecks {
                 "Media3 & MPV avoid platform android.media.audiofx; SystemPlayer keeps fallback");
 
         verifyInAppAudioEffectProcessor();
+        verifyExoPassthroughCapabilityMerge();
 
         System.out.println("DecoderAudioFallbackChecks OK (" + checks + " checks)");
     }
@@ -457,5 +458,52 @@ public final class DecoderAudioFallbackChecks {
         } catch (AudioProcessor.UnhandledAudioFormatException e) {
             throw new AssertionError("Float PCM rejected unexpectedly", e);
         }
+    }
+
+    private static void verifyExoPassthroughCapabilityMerge() {
+        // 1. When Media3 already reports every OS-verified encoding, return null to keep dynamic
+        // AudioCapabilitiesReceiver
+        check(
+                DecoderRenderersFactory.selectMergedPassthroughEncodings(
+                                new int[] {C.ENCODING_AC3, C.ENCODING_E_AC3, C.ENCODING_E_AC3_JOC},
+                                new int[] {C.ENCODING_AC3, C.ENCODING_E_AC3, C.ENCODING_E_AC3_JOC})
+                        == null,
+                "selectMergedPassthroughEncodings returns null when Media3 already covers all verified encodings");
+
+        // 2. When Media3 misses Hisense VIDAA speaker-routed AC3/E-AC3/E-AC3_JOC (e.g. API <29 or
+        // non-TV UiMode),
+        //    return PCM_16BIT + verified encodings so ExoPlayer opens direct passthrough tracks
+        // cleanly
+        int[] mergedVidaa =
+                DecoderRenderersFactory.selectMergedPassthroughEncodings(
+                        new int[] {32, C.ENCODING_AC3, C.ENCODING_E_AC3, C.ENCODING_E_AC3_JOC},
+                        new int[0]);
+        check(
+                mergedVidaa != null
+                        && mergedVidaa.length == 4
+                        && mergedVidaa[0] == C.ENCODING_PCM_16BIT
+                        && mergedVidaa[1] == C.ENCODING_AC3
+                        && mergedVidaa[2] == C.ENCODING_E_AC3
+                        && mergedVidaa[3] == C.ENCODING_E_AC3_JOC,
+                "selectMergedPassthroughEncodings merges PCM_16BIT + AC3/E-AC3/E-AC3_JOC and filters vendor-only encoding 32");
+
+        // 3. Normalizes Android API 34 ENCODING_DTS_HD_MA (29) to Media3 C.ENCODING_DTS_HD (8)
+        int[] mergedDtsMa =
+                DecoderRenderersFactory.selectMergedPassthroughEncodings(
+                        new int[] {TvHardwareCapability.ENCODING_DTS_HD_MA_VAL},
+                        new int[] {C.ENCODING_AC3});
+        check(
+                mergedDtsMa != null
+                        && mergedDtsMa.length == 3
+                        && mergedDtsMa[0] == C.ENCODING_PCM_16BIT
+                        && mergedDtsMa[1] == C.ENCODING_AC3
+                        && mergedDtsMa[2] == C.ENCODING_DTS_HD,
+                "selectMergedPassthroughEncodings normalizes DTS-HD MA (29) to C.ENCODING_DTS_HD while keeping existing AC3");
+
+        // 4. Empty OS-verified list never overrides Media3 AudioCapabilities
+        check(
+                DecoderRenderersFactory.selectMergedPassthroughEncodings(new int[0], new int[0])
+                        == null,
+                "selectMergedPassthroughEncodings never overrides when no OS-verified encodings exist");
     }
 }

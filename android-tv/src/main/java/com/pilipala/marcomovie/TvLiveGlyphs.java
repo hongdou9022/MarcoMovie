@@ -8,8 +8,19 @@ import android.view.View;
 /** TV-safe icons drawn on a 24 by 24 grid. */
 final class TvLiveGlyphs extends View {
     enum Icon {
-        STAR, STAR_OUTLINE, PLAY, SIGNAL, HISTORY, REORDER, SEARCH, MORE, QR, REFRESH,
-        CHEVRON_DOWN, CHEVRON_RIGHT, CHECK
+        STAR,
+        STAR_OUTLINE,
+        PLAY,
+        SIGNAL,
+        HISTORY,
+        REORDER,
+        SEARCH,
+        MORE,
+        QR,
+        REFRESH,
+        CHEVRON_DOWN,
+        CHEVRON_RIGHT,
+        CHECK
     }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
