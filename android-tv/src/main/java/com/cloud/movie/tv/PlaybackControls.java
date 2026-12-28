@@ -990,11 +990,7 @@ final class PlaybackControls {
 
                     @Override
                     public void onTvMediaKey(int keyCode) {
-                        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                                || (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && !a.playing)
-                                || (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && a.playing)) {
-                            a.togglePlayback();
-                        }
+                        PlaybackController.handleMediaPlaybackKey(a, keyCode);
                         a.showControls(true);
                     }
 
