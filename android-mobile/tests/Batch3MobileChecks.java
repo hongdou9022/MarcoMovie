@@ -864,20 +864,31 @@ public final class Batch3MobileChecks {
         String inlineSrc =
                 readUtf8(new File(srcRoot, "MobileInlinePlayer.java")).replaceAll("\\s+", " ");
         check(
-                inlineSrc.contains(
-                        "startEpisode(site, video, activeLine, next, tmdbId, isTv, seasonNum, epNum + 1)"),
+                inlineSrc.contains("Math.max(1, epNum - idx) : epNum + 1")
+                        && inlineSrc.contains(
+                                "startEpisode(site, video, activeLine, next, tmdbId, isTv, seasonNum, nextNumber)"),
                 "P3 wiring: MobileInlinePlayer.stepNextEpisode preserves tmdbId/isTv/seasonNum/epNum");
     }
 
     // -------------------------------------------------------------------------
-    // P4: MDBList private-storage wording, live token check & zero log leakage
+    // P4: Administrator-managed MDBList settings, live token check & zero log leakage
     // -------------------------------------------------------------------------
     private static void testP4MdblistWordingAndSecrets(File srcRoot) throws Exception {
         String settings = readUtf8(new File(srcRoot, "MobileSettingsScreen.java"));
+        String account = readUtf8(new File(srcRoot, "MobileAccountPage.java"));
+        String ratings = readUtf8(new File(srcRoot, "TrackingRatingService.java"));
+        String keyReader = ratings.substring(ratings.indexOf("private static String mdblistKey("),
+                ratings.indexOf("static boolean hasMdblistKey("));
         check(
-                !settings.contains("仅保存在本机加密偏好中")
-                        && settings.contains("保存在本机应用私有偏好中，不加密，不随系统备份或云同步上传"),
-                "P4: MobileSettingsScreen MDBList wording matches actual unencrypted private SharedPreferences");
+                settings.contains("MobileAccountPage.openMedia(a)")
+                        && settings.contains("TmdbService.website(a).revision")
+                        && account.contains("影视元数据由网站管理员统一配置，所有账号共用")
+                        && !settings.contains("仅保存在本机加密偏好中")
+                        && !settings.contains("SECRET_MDBLIST_API_KEY"),
+                "P4: metadata settings point to the administrator-managed website configuration");
+        check(keyReader.contains("TmdbService.website(a)") && keyReader.contains("return w.listKey;")
+                        && !keyReader.contains("getString("),
+                "P4: MDBList consumes the website key without a local preferences fallback");
 
         final String testToken = "TEST_MDB_SECRET_987654";
         HttpServer mdbServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1401,9 +1412,15 @@ public final class Batch3MobileChecks {
                 "P6: WatchHistory.Entry strips non-shareUrl / signed proxy URLs before persistence");
 
         String detailSrc = readUtf8(new File(srcRoot, "MobileDetailScreen.java"));
+        int recovery = detailSrc.indexOf("trySameSiteRecoverRef[0] =");
+        String sameSite = detailSrc.substring(recovery,
+                detailSrc.indexOf("if (ready == null && MobileCuratedDiscovery.isCuratedSite(s))", recovery));
         check(
-                detailSrc.contains("trySameSiteRecoverRef") && detailSrc.contains("enqueueUpsert"),
-                "P6: MobileDetailScreen implements silent same-site WatchHistory recovery and rebinding");
+                sameSite.contains("MobileHistoryRecovery.sameWork(openingBookmark, finalVideo)")
+                        && sameSite.contains("HistoryResumeMatcher.matchEpisode(finalVideo, openingBookmark) != null")
+                        && sameSite.contains("a.historyFallbackBookmark = rebound")
+                        && !sameSite.contains("enqueueUpsert"),
+                "P6: same-site recovery binds the matching work and episode without saving before playback");
     }
 
     public static void main(String[] args) throws Exception {

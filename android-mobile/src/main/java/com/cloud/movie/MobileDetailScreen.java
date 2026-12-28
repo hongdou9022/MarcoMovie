@@ -6876,12 +6876,18 @@ final class MobileDetailScreen {
                 String id = best.id;
                 String key = context.engineEpoch + ":" + site.key.length() + ":" + site.key + id;
                 String raw = a.detailCache.get(key);
-                if (raw == null) raw = a.detailFlights.get(key, () -> engine.detail(id));
+                if (raw == null) {
+                    raw = a.detailFlights.get(key, () -> {
+                        if (!context.matches(a.config, a.privateMode, a.engineEpoch))
+                            throw new java.io.IOException("详情上下文已失效");
+                        return engine.detail(id);
+                    });
+                }
                 List<Cms.Video> result = Cms.listing(raw).videos;
                 if (result.isEmpty()) return null;
                 detailed = result.get(0);
                 RequestScope.checkCurrent();
-                if (!context.matchesSession(a.config, a.privateMode)) return null;
+                if (!context.matches(a.config, a.privateMode, a.engineEpoch)) return null;
                 if (hasPlayableLines(detailed)) {
                     a.detailCache.put(key, raw);
                 }

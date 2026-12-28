@@ -1878,6 +1878,12 @@ final class MobileSearchPage {
                 };
         updateModePills.run();
 
+        final HorizontalScrollView suggestions = new HorizontalScrollView(a);
+        suggestions.setHorizontalScrollBarEnabled(false);
+        suggestions.setTag("search-pinyin-suggestions");
+        suggestions.setVisibility(View.GONE);
+        controls.addView(suggestions, new LinearLayout.LayoutParams(-1, -2));
+
         // 2. History chips + status row
         final LinearLayout historySection = a.vertical();
         historySection.setPadding(0, a.dp(10), 0, a.dp(4));
@@ -2470,26 +2476,7 @@ final class MobileSearchPage {
                         HorizontalScrollView hsv = new HorizontalScrollView(a);
                         hsv.setHorizontalScrollBarEnabled(false);
                         hsv.setPadding(0, a.dp(8), 0, 0);
-                        LinearLayout pills = a.row();
-                        for (final String kw : hist) {
-                            TextView chip = a.text(kw, 12.5f, p.textPrimary);
-                            chip.setMinWidth(a.dp(48));
-                            chip.setMinHeight(a.dp(48));
-                            chip.setGravity(Gravity.CENTER);
-                            chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
-                            chip.setBackground(MobileTheme.subtleBg(a, 999));
-                            MobileMotion.bindPress(chip, 0.94f);
-                            chip.setOnClickListener(
-                                    v -> {
-                                        input.setText(kw);
-                                        input.setSelection(kw.length());
-                                        runSearch[0].run();
-                                    });
-                            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                            lp.rightMargin = a.dp(8);
-                            pills.addView(chip, lp);
-                        }
-                        hsv.addView(pills);
+                        hsv.addView(titleChips(a, input, hist, runSearch[0]));
                         historySection.addView(hsv);
                     }
                 };
@@ -2696,8 +2683,11 @@ final class MobileSearchPage {
                     coordinator.start(searchable, q);
                 };
 
+        final LocalSuggestions local = new LocalSuggestions(
+                a, owner, input, suggestions, () -> runSearch[0].run());
         runSearch[0] =
                 () -> {
+                    local.clear();
                     final String q = input.getText().toString().trim();
                     if (q.isEmpty()) {
                         MobileMotion.shakeInvalid(input);
@@ -2771,6 +2761,8 @@ final class MobileSearchPage {
                 };
         fuzzyPill.setOnClickListener(switchMode);
         exactPill.setOnClickListener(switchMode);
+        input.addTextChangedListener(local);
+        input.addOnAttachStateChangeListener(local);
         goBtn.setOnClickListener(v -> runSearch[0].run());
         input.setOnEditorActionListener(
                 (v, actionId, event) -> {
@@ -2847,6 +2839,106 @@ final class MobileSearchPage {
                             }
                         });
             }
+        }
+    }
+
+    private static LinearLayout titleChips(
+            MainActivity a, EditText input, List<String> titles, Runnable submit) {
+        MobileTheme.Palette p = MobileTheme.of(a);
+        LinearLayout pills = a.row();
+        for (final String kw : titles) {
+            TextView chip = a.text(kw, 12.5f, p.textPrimary);
+            chip.setMinWidth(a.dp(48));
+            chip.setMinHeight(a.dp(48));
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(a.dp(13), a.dp(6), a.dp(13), a.dp(6));
+            chip.setBackground(MobileTheme.subtleBg(a, 999));
+            MobileMotion.bindPress(chip, 0.94f);
+            chip.setOnClickListener(
+                    v -> {
+                        input.setText(kw);
+                        input.setSelection(kw.length());
+                        submit.run();
+                    });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = a.dp(8);
+            pills.addView(chip, lp);
+        }
+        return pills;
+    }
+
+    /** Offline suggestions never rewrite a literal search or launch a source request while typing. */
+    private static final class LocalSuggestions
+            implements android.text.TextWatcher, View.OnAttachStateChangeListener, Runnable {
+        private final MainActivity a;
+        private final MainActivity.Screen owner;
+        private final EditText input;
+        private final HorizontalScrollView strip;
+        private final Runnable submit;
+        private int sequence;
+
+        LocalSuggestions(MainActivity a, MainActivity.Screen owner, EditText input,
+                HorizontalScrollView strip, Runnable submit) {
+            this.a = a;
+            this.owner = owner;
+            this.input = input;
+            this.strip = strip;
+            this.submit = submit;
+        }
+
+        void clear() {
+            sequence++;
+            a.ui.removeCallbacks(this);
+            strip.removeAllViews();
+            strip.setVisibility(View.GONE);
+        }
+
+        @Override public void onViewDetachedFromWindow(View v) { clear(); }
+        @Override public void onViewAttachedToWindow(View v) {}
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+        @Override
+        public void afterTextChanged(android.text.Editable s) {
+            clear();
+            if (s.length() >= 2 && s.length() <= 48 && input.hasFocus()) {
+                a.ui.postDelayed(this, 150);
+            }
+        }
+
+        private boolean active() {
+            return owner == a.current && !a.switchingPrivacy && !a.isFinishing()
+                    && !a.isDestroyed() && UiCompat.isAttached(input);
+        }
+
+        @Override
+        public void run() {
+            if (!active()) return;
+            String query = input.getText().toString().trim().replace("'", "").replace("’", "");
+            if (!query.matches("(?=.*[a-zA-Z])[a-zA-Z0-9 ]{2,48}")) return;
+            final int request = sequence;
+            final TvSearchContext space = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+            a.phoneticWork.execute(() -> {
+                if (a.phonetic == null) {
+                    try {
+                        a.phoneticReady.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException cancelled) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                PhoneticSearchIndex index = a.phonetic;
+                if (index == null) return;
+                List<String> hits = index.suggestTitles(query, 6, true);
+                if (hits.isEmpty()) return;
+                a.ui.post(() -> {
+                    if (sequence != request || !active() || a.phonetic != index
+                            || !space.matches(a.config, a.privateMode, a.engineEpoch)) return;
+                    strip.addView(titleChips(a, input, hits, submit));
+                    strip.scrollTo(0, 0);
+                    strip.setVisibility(View.VISIBLE);
+                });
+            });
         }
     }
 

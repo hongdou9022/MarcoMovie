@@ -1,0 +1,348 @@
+package com.cloud.movie;
+
+import java.io.*;
+import java.net.SocketTimeoutException;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class MobileFlightEpisodeChecks {
+    private static int count;
+
+    private static void check(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        count++;
+    }
+
+    private static final class Call extends FutureTask<String> {
+        final Thread thread = new Thread(this);
+        Call(Callable<String> call) {
+            super(call);
+            thread.setDaemon(true);
+            thread.start();
+        }
+        void joined() throws Exception {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (System.nanoTime() < end) {
+                Thread.State state = thread.getState();
+                if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) return;
+                if (isDone()) break;
+                Thread.sleep(1);
+            }
+            throw new AssertionError("waiter did not join");
+        }
+        String result() throws Exception { return get(3, TimeUnit.SECONDS); }
+        Throwable failure() throws Exception {
+            try { result(); }
+            catch (ExecutionException error) { return error.getCause(); }
+            throw new AssertionError("expected failure");
+        }
+    }
+
+    private static final class Race {
+        final SingleFlight<String> flight = new SingleFlight<>();
+        final CountDownLatch release = new CountDownLatch(1);
+        final Call owner;
+        final AtomicInteger retries = new AtomicInteger();
+        Race(Exception error) throws Exception {
+            CountDownLatch entered = new CountDownLatch(1);
+            owner = new Call(() -> flight.get("epoch:site", () -> {
+                entered.countDown();
+                release.await();
+                if (error != null) throw error;
+                return "original";
+            }));
+            if (!entered.await(3, TimeUnit.SECONDS)) throw new AssertionError("owner did not enter");
+        }
+        Call join(RequestScope scope, Callable<String> replacement) throws Exception {
+            Call waiter = new Call(() -> scope.call(() -> flight.get("epoch:site", () -> {
+                retries.incrementAndGet();
+                return replacement.call();
+            })));
+            waiter.joined();
+            return waiter;
+        }
+    }
+
+    private static void flights() throws Exception {
+        for (Exception error : new Exception[] { new InterruptedException(),
+                new CancellationException(), new InterruptedIOException("Request cancelled"),
+                new SocketTimeoutException("timeout"), new InterruptedIOException("timeout"),
+                new InterruptedIOException("unknown IO"), new TimeoutException(), new IOException() }) {
+            Race race = new Race(error);
+            boolean retry = error instanceof InterruptedException
+                    || error instanceof CancellationException || "Request cancelled".equals(error.getMessage());
+            Call waiter = race.join(new RequestScope(), () -> "replacement");
+            race.release.countDown();
+            check(race.owner.failure() == error, "original leader must not silently retry");
+            check(retry ? waiter.result().equals("replacement") : waiter.failure() == error,
+                    "failure classification " + error);
+            check(race.retries.get() == (retry ? 1 : 0), "retry count " + error);
+        }
+
+        Race cancelled = new Race(new InterruptedException());
+        RequestScope scope = new RequestScope();
+        Call gone = cancelled.join(scope, () -> "revoked");
+        scope.cancel();
+        check(gone.failure() instanceof InterruptedIOException, "scope cancellation without interrupt");
+        Call interested = cancelled.join(new RequestScope(), () -> "alive");
+        cancelled.release.countDown();
+        check(interested.result().equals("alive") && cancelled.retries.get() == 1,
+                "cancelled waiter never retries or evicts a live owner");
+
+        Race late = new Race(null);
+        RequestScope budget = new RequestScope();
+        budget.configureSearchBudget(500);
+        Call shortWait = late.join(budget, () -> "expired");
+        check(shortWait.failure() instanceof SocketTimeoutException, "deadline while owner still active");
+        Call longWait = late.join(new RequestScope(), () -> "wrong");
+        late.release.countDown();
+        check(longWait.result().equals("original") && late.retries.get() == 0, "expiry preserves original");
+
+        Race timed = new Race(new InterruptedException());
+        RequestScope original = new RequestScope();
+        original.configureSearchBudget(5000);
+        long deadline = original.deadlineNano;
+        Call replacement = timed.join(original, () -> {
+            if (RequestScope.current() != original || original.deadlineNano != deadline)
+                throw new AssertionError("retry must keep the same absolute deadline");
+            throw new InterruptedException();
+        });
+        timed.release.countDown();
+        check(replacement.failure() instanceof InterruptedException && timed.retries.get() == 1,
+                "second interruption must be final");
+
+        Race interrupted = new Race(null);
+        Call stopped = interrupted.join(new RequestScope(), () -> "obsolete");
+        stopped.thread.interrupt();
+        check(stopped.failure() instanceof InterruptedException, "waiting thread interrupted");
+        interrupted.release.countDown();
+        check(interrupted.owner.result().equals("original") && interrupted.retries.get() == 0,
+                "waiting thread does not affect owner");
+
+        Race shared = new Race(null);
+        Call one = shared.join(new RequestScope(), () -> "first");
+        Call two = shared.join(new RequestScope(), () -> "second");
+        shared.owner.thread.interrupt();
+        check(shared.owner.failure() instanceof InterruptedException, "actual leader interrupt");
+        check(one.result().equals(two.result()) && shared.retries.get() == 1,
+                "simultaneous waiters must share one replacement");
+        check("new".equals(shared.flight.get("epoch:site", () -> "new")),
+                "completed retry never becomes a cache");
+
+        Race expiring = new Race(new CancellationException());
+        RequestScope expired = new RequestScope();
+        expired.configureSearchBudget(3000);
+        Call over = expiring.join(expired, () -> "late");
+        expired.deadlineNano = System.nanoTime() - 1;
+        expiring.release.countDown();
+        check(over.failure() instanceof SocketTimeoutException && expiring.retries.get() == 0,
+                "budget expires just before retry");
+
+        Race revoked = new Race(new CancellationException());
+        App a = new App();
+        TvSearchContext context = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
+        AtomicInteger network = new AtomicInteger();
+        Engine engine = id -> { network.incrementAndGet(); return id; };
+        String id = "vod";
+        Call stale = revoked.join(new RequestScope(), () -> { /* DETAIL */ });
+        a.engineEpoch++;
+        revoked.release.countDown();
+        check(stale.failure() instanceof IOException && network.get() == 0, "stale engine never contacted");
+    }
+
+    interface Engine { String detail(String id); }
+
+    // Only Android, player and persistence boundaries are replaced. Methods below are from production.
+    static final class Cms {
+        static class Site { String key = "site"; }
+        static class Video { String id = "vod", title = "season", poster = ""; }
+        static class Episode {
+            String name, url;
+            Episode(String n, String u) { name = n; url = u; }
+        }
+        static class Line {
+            List<Episode> episodes = new ArrayList<>();
+            String rawName() { return "source"; }
+            String lineId() { return "line"; }
+        }
+    }
+    static final class Prefs {
+        static final int AUTO_NEXT = 1, REPEAT_MODE = 2;
+        int mode;
+        boolean auto = true;
+        int getInt(int key, int fallback) { return mode; }
+        boolean getBoolean(int key, boolean fallback) { return auto; }
+    }
+    static final class App {
+        Object config = new Object();
+        boolean privateMode, switchingPrivacy;
+        int engineEpoch, resumeAt, observed, writes, savedIndex, savedPos, intro, pushes;
+        Prefs prefs = new Prefs();
+        App ui = this;
+        App historyPersistence() { return this; }
+        void removeCallbacks(Runnable r) {}
+        void post(Runnable r) {}
+    }
+    interface Completion { void end(MoviePlayer mp); }
+    static final class MoviePlayer {
+        int pos = 60000, dur = 60000, starts, seeks;
+        Completion completion;
+        int getDuration() { return dur; }
+        int getCurrentPosition() { return pos; }
+        void setOnCompletionListener(Completion end) { completion = end; }
+        void seekTo(int target) { pos = target; seeks++; }
+        void start() { starts++; }
+    }
+    static final class ViewingLibrary {
+        static void observeFrame(App a, String site, String id, String name, MoviePlayer mp, boolean end) {
+            if (end) a.observed++;
+        }
+    }
+    static final class PlaybackControls {
+        static int getVideoIntro(App a, Object site, Object video) { return a.intro; }
+    }
+    static final class NetdiskStore { static String detectLineDriveKey(Object line) { return ""; } }
+    static final class MobileDynamicPill { static void markPlaybackReturned() {} }
+    static final class CloudSyncDialog { static void scheduleAutoPush(App a, boolean force) { a.pushes++; } }
+    static final class WatchHistory {
+        static class Entry { int index, pos; String resumeAnchor; }
+        static Entry buildPlaybackEntry(Object... args) {
+            Entry entry = new Entry();
+            entry.index = (int) args[9];
+            entry.pos = (int) args[10];
+            return entry;
+        }
+        static void enqueueUpsert(App a, Entry value, boolean force) {
+            a.writes++;
+            a.savedIndex = value.index;
+            a.savedPos = value.pos;
+        }
+    }
+    static final class Danmu {
+        int cancels, settled = -1;
+        void cancel(Object site, Object video, Object episode) { cancels++; }
+        void seekSettled(int target) { settled = target; }
+    }
+    static final long CHECKPOINT_INTERVAL_MS = 15000L;
+    /* POLICY */
+    final ProgressCheckpointPolicy checkpointPolicy = new ProgressCheckpointPolicy();
+    final App a = new App();
+    final Cms.Site site = new Cms.Site();
+    final Cms.Video video = new Cms.Video();
+    final Cms.Line activeLine = new Cms.Line();
+    final Danmu danmu = new Danmu();
+    final Runnable ticker = () -> {};
+    MoviePlayer player = new MoviePlayer();
+    Cms.Episode rawEpisode;
+    int loadSerial, tmdbId = 92, seasonNum = 3, epNum = 7, resumeFloor, lastKnownPosMs, lastKnownDurMs;
+    int switched, targetNumber;
+    long lastManualSwitchMs;
+    String resumeAnchor, activeTmdbKey, activeDoubanId, activeMediaYear;
+    WatchHistory.Entry matchedSavedBookmark;
+    boolean prepared = true, isTv = true, closed, completed, restarting, playbackErrored, userPaused;
+    boolean closingWithTransition, pausedForBackground, playing;
+    void syncPlayPauseVisual(boolean active) { playing = active; }
+    void bind(MoviePlayer mp, int serial) { /* BIND */ }
+    void startEpisode(Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep,
+                      int id, boolean tv, int season, int number) {
+        /* OUTGOING */
+        if (id != tmdbId || !tv || season != seasonNum || a.resumeAt != 0)
+            throw new AssertionError("lost metadata or stale resume");
+        rawEpisode = ep;
+        targetNumber = number;
+        switched++;
+        loadSerial++;
+        player = null;
+    }
+    /* RESOLVE */
+    /* COMPLETE */
+    /* FLUSH */
+    /* SAVE */
+
+    MobileFlightEpisodeChecks() {
+        activeLine.episodes.add(new Cms.Episode("A", "same"));
+        activeLine.episodes.add(new Cms.Episode("B", "same"));
+        activeLine.episodes.add(new Cms.Episode("B", "third"));
+        rawEpisode = new Cms.Episode(" B ", " same ");
+        a.resumeAt = 10000;
+        bind(player, loadSerial);
+    }
+
+    static void episodes() {
+        MobileFlightEpisodeChecks c = new MobileFlightEpisodeChecks();
+        Cms.Line line = c.activeLine;
+        check(resolveEpisodeIndex(line, c.rawEpisode) == 1, "name and URL intersect uniquely");
+        check(resolveEpisodeIndex(line, new Cms.Episode("B", "")) == -1, "duplicate names");
+        check(resolveEpisodeIndex(line, new Cms.Episode(null, "same")) == -1, "duplicate URLs");
+        check(resolveEpisodeIndex(line, new Cms.Episode("A", "renewed")) == 0, "renewed URL");
+        check(resolveEpisodeIndex(line, new Cms.Episode("A", "third")) == -1, "conflicting identities");
+        check(resolveEpisodeIndex(line, new Cms.Episode("renamed", "third")) == 2, "renamed episode");
+        line.episodes.add(c.rawEpisode);
+        check(resolveEpisodeIndex(line, c.rawEpisode) == 3, "object identity beats duplicates");
+        check(resolveEpisodeIndex(line, new Cms.Episode("B", "same")) == -1, "copied duplicate pair");
+        check(resolveNextEpisodeIndex(-1, 3, true, 2) == -1
+                && resolveNextEpisodeIndex(3, 3, true, 2) == -1, "bad indexes never wrap");
+
+        c = new MobileFlightEpisodeChecks();
+        MoviePlayer old = c.player;
+        old.completion.end(old);
+        old.completion.end(old);
+        check(c.switched == 1 && c.targetNumber == 8 && c.rawEpisode == c.activeLine.episodes.get(2),
+                "advance one episode despite stale completion");
+        check(c.a.observed == 1 && c.a.writes == 1 && c.a.savedIndex == 1 && c.a.pushes == 1
+                && c.danmu.cancels == 1, "outgoing identity, history and danmu recorded once");
+
+        c = new MobileFlightEpisodeChecks();
+        c.a.prefs.auto = false;
+        c.player.completion.end(c.player);
+        c.player.completion.end(c.player);
+        c.flushHistoryProgress();
+        check(c.switched == 0 && c.completed && c.userPaused && c.a.writes == 1 && c.a.observed == 1,
+                "disabled auto-next settles once including exit");
+        check(c.stepNextEpisode(true) && c.a.writes == 1, "manual next independent of auto-next");
+        c = new MobileFlightEpisodeChecks();
+        c.a.prefs.mode = 1;
+        c.a.intro = 8;
+        c.player.completion.end(c.player);
+        c.player.completion.end(c.player);
+        check(!c.completed && c.playing && c.player.pos == 8000 && c.player.starts == 1
+                && c.danmu.settled == 8000 && c.a.savedPos == 60000 && c.a.writes == 1
+                && c.switched == 0 && c.a.resumeAt == 0, "loop current, reset danmu after settling");
+        check(c.stepNextEpisode(true), "manual next overrides repeat-one");
+
+        c = new MobileFlightEpisodeChecks();
+        c.rawEpisode = c.activeLine.episodes.get(2);
+        c.epNum = 8;
+        c.a.prefs.auto = false;
+        c.a.prefs.mode = 2;
+        check(c.hasNextEpisode(), "list repeat exposes manual wrap");
+        c.player.completion.end(c.player);
+        check(c.rawEpisode == c.activeLine.episodes.get(0) && c.targetNumber == 6,
+                "list wrap preserves season offset");
+        c = new MobileFlightEpisodeChecks();
+        c.activeLine.episodes.clear();
+        c.activeLine.episodes.add(c.rawEpisode);
+        c.a.prefs.mode = 2;
+        c.a.intro = 100;
+        c.player.completion.end(c.player);
+        check(!c.hasNextEpisode() && c.player.starts == 1 && c.player.pos == 0 && c.a.writes == 1,
+                "one-item list repeat uses existing player and clamps intro");
+
+        c = new MobileFlightEpisodeChecks();
+        c.player.pos = 28000;
+        c.a.prefs.auto = false;
+        c.player.completion.end(c.player);
+        check(c.a.observed == 0 && c.a.savedPos == 28000, "preserve partial progress on early end");
+        c = new MobileFlightEpisodeChecks();
+        c.a.privateMode = true;
+        c.player.completion.end(c.player);
+        check(c.a.writes == 0 && c.a.pushes == 0, "no private history submission");
+    }
+
+    public static void main(String[] args) throws Exception {
+        flights();
+        episodes();
+        System.out.println("PASS " + count + " SingleFlight and inline playback checks");
+    }
+}

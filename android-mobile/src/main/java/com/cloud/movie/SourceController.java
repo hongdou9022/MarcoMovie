@@ -1043,8 +1043,10 @@ final class SourceController {
         // Already-initialized engines (including TV CSP/JS/CatPaw sites) may safely prefetch while
         // idle so pressing OK opens the detail page immediately.
         final SourceEngine source;
+        final TvSearchContext prefetchContext;
         synchronized (a.engines) {
             source = a.engines.get(site.key);
+            prefetchContext = new TvSearchContext(a.config, a.privateMode, a.engineEpoch);
         }
         if (source == null) return;
         if (a.detailPrefetch != null && !a.detailPrefetch.isDone()) return;
@@ -1052,7 +1054,7 @@ final class SourceController {
                 && !video.lines.isEmpty()
                 && video.description != null
                 && !video.description.trim().isEmpty()) return;
-        final int epoch = a.engineEpoch;
+        final int epoch = prefetchContext.engineEpoch;
         final boolean privateAtStart = a.privateMode;
         final String id = video.id;
         final String key = epoch + ":" + site.key.length() + ":" + site.key + id;
@@ -1074,6 +1076,9 @@ final class SourceController {
                                         a.detailFlights.get(
                                                 key,
                                                 () -> {
+                                                    if (!prefetchContext.matches(
+                                                            a.config, a.privateMode, a.engineEpoch))
+                                                        throw new IOException("预取上下文已失效");
                                                     String cached = a.detailCache.networkDetail(key);
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
@@ -1081,8 +1086,10 @@ final class SourceController {
                                                             SourceGate.measured(
                                                                     phases,
                                                                     () -> source.detail(id));
+                                                    RequestScope.checkCurrent();
                                                     if (fetched != null
-                                                            && epoch == a.engineEpoch
+                                                            && prefetchContext.matches(
+                                                                    a.config, a.privateMode, a.engineEpoch)
                                                             && !Cms.listing(fetched)
                                                                     .videos
                                                                     .isEmpty()
@@ -1165,6 +1172,10 @@ final class SourceController {
                                             a.detailFlights.get(
                                                     key,
                                                     () -> {
+                                                        if (ticket != a.generation
+                                                                || !detailContext.matches(
+                                                                        a.config, a.privateMode, a.engineEpoch))
+                                                            throw new IOException("详情上下文已失效");
                                                         String cached = a.detailCache.networkDetail(key);
                                                         if (cached != null) return cached;
                                                         SourceEngine source =

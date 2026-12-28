@@ -122,6 +122,7 @@ final class MobileInlinePlayer {
     private boolean startPaused;
     private boolean userPaused;
     private boolean completed;
+    private boolean restarting;
     private boolean playbackErrored;
     private boolean isoProbeInFlight;
     private boolean inSystemPip;
@@ -194,7 +195,7 @@ final class MobileInlinePlayer {
             new Runnable() {
                 @Override
                 public void run() {
-                    if (closed || player == null || !prepared) return;
+                    if (closed || player == null || !prepared || completed) return;
                     try {
                         if (a.foreground && !userPaused && !pausedForBackground && !userSeeking)
                             MobileVodRecovery.resume(player);
@@ -202,6 +203,14 @@ final class MobileInlinePlayer {
                         int pos = player.getCurrentPosition();
                         updateBufferingStatus(player.isBuffering());
                         int dur = player.getDuration();
+                        if (restarting) {
+                            // Ignore the old end frame until the loop's seek actually takes effect.
+                            if (!player.isPlaying() || (dur > 0 && pos >= dur)) {
+                                a.ui.postDelayed(this, 250);
+                                return;
+                            }
+                            restarting = false;
+                        }
                         danmu.syncSpeed(player);
                         if(site!=null&&video!=null&&rawEpisode!=null){MobileLineJournal.observe(a,player,site.key,video.id,activeLine,rawEpisode.name,1); ViewingLibrary.observeFrame(a,site.key,video.id,rawEpisode.name,player,false);}
                     if (pos > 0) lastKnownPosMs = pos;
@@ -243,9 +252,11 @@ final class MobileInlinePlayer {
                             }
                             applyInlineAspect();
                         }
+                        int repeatMode = a.prefs.getInt(Prefs.REPEAT_MODE, 0);
                         boolean autoNext = a.prefs.getBoolean(Prefs.AUTO_NEXT, true);
                         IntroSkipEvaluator.Decision decision =
-                                skipEvaluator.evaluate(pos, dur, hasNextEpisode(), autoNext);
+                                skipEvaluator.evaluate(pos, dur, repeatMode != 1 && hasNextEpisode(),
+                                        autoNext || repeatMode == 2);
                         if (decision.action == IntroSkipEvaluator.ACTION_SEEK
                                 && decision.targetMs >= 0L) {
                             player.seekTo((int) decision.targetMs);
@@ -257,7 +268,7 @@ final class MobileInlinePlayer {
                             if (!decision.toastMessage.isEmpty()) {
                                 a.toast(decision.toastMessage);
                             }
-                            if (stepNextEpisode()) {
+                            if (stepNextEpisode(false)) {
                                 return;
                             }
                         }
@@ -582,7 +593,7 @@ final class MobileInlinePlayer {
                         16f,
                         "下一集",
                         0x00000000,
-                        this::stepNextEpisode);
+                        () -> stepNextEpisode(true));
         nextEpBtn.setVisibility(View.GONE);
         bottomBar.addView(
                 nextEpBtn, new LinearLayout.LayoutParams(activity.dp(30), activity.dp(30)));
@@ -629,7 +640,7 @@ final class MobileInlinePlayer {
                                 entry.site = site.key;
                                 entry.id = video.id;
                                 entry.episode = rawEpisode.name;
-                                entry.index = activeLine.episodes.indexOf(rawEpisode);
+                                entry.index = resolveEpisodeIndex(activeLine, rawEpisode);
                                 resumeFloor = 0;
                                 ViewingLibrary.userSeek(a, entry, target);
                             }
@@ -1658,10 +1669,43 @@ final class MobileInlinePlayer {
         return shouldContinuePlaybackInBackground(a.foreground, inPip, bgPref);
     }
 
+    static int resolveEpisodeIndex(Cms.Line line, Cms.Episode episode) {
+        if (line == null || line.episodes == null || episode == null) return -1;
+        int direct = line.episodes.indexOf(episode);
+        if (direct >= 0) return direct;
+
+        String name = episode.name == null ? "" : episode.name.trim();
+        String url = episode.url == null ? "" : episode.url.trim();
+        // A refreshed line may reuse a URL for multiple episodes or change signed URLs.
+        // -1 means no match and -2 means more than one match. Never pick the first tie.
+        int byName = -1, byUrl = -1, both = -1;
+        for (int i = 0; i < line.episodes.size(); i++) {
+            Cms.Episode item = line.episodes.get(i);
+            if (item == null) continue;
+            boolean sameName = !name.isEmpty() && item.name != null && name.equals(item.name.trim());
+            boolean sameUrl = !url.isEmpty() && item.url != null && url.equals(item.url.trim());
+            if (sameName) byName = byName == -1 ? i : -2;
+            if (sameUrl) byUrl = byUrl == -1 ? i : -2;
+            if (sameName && sameUrl) both = both == -1 ? i : -2;
+        }
+        if (both >= 0) return both;
+        if (byUrl >= 0 && byName == -1) return byUrl;
+        if (byName >= 0 && byUrl == -1) return byName;
+        return -1;
+    }
+
+    static int resolveNextEpisodeIndex(
+            int currentIdx, int episodeCount, boolean autoNext, int repeatMode) {
+        if (currentIdx < 0 || currentIdx >= episodeCount || repeatMode == 1) return -1;
+        if (!autoNext && repeatMode != 2) return -1;
+        if (currentIdx + 1 < episodeCount) return currentIdx + 1;
+        return repeatMode == 2 ? 0 : -1;
+    }
+
     private boolean hasNextEpisode() {
-        if (activeLine == null || rawEpisode == null || activeLine.episodes == null) return false;
-        int idx = activeLine.episodes.indexOf(rawEpisode);
-        return idx >= 0 && idx + 1 < activeLine.episodes.size();
+        int idx = resolveEpisodeIndex(activeLine, rawEpisode);
+        return idx >= 0 && activeLine.episodes.size() > 1
+                && (idx + 1 < activeLine.episodes.size() || a.prefs.getInt(Prefs.REPEAT_MODE, 0) == 2);
     }
 
     void onActivityStop(boolean keepBgPlay) {
@@ -1924,8 +1968,9 @@ final class MobileInlinePlayer {
         if (this.activeMediaYear.isEmpty() && v != null) {
             this.activeMediaYear = WatchHistory.sanitizeMediaYear(v.year);
         }
-        if (a.resumeAt==0 && a.prefs.getBoolean("cloudtv.resume",true) && line!=null && ep!=null) {
-            int position=ViewingLibrary.resume(a,s.key,v.id,ep.name,Math.max(0,line.episodes.indexOf(ep)));
+        int episodeIndex = resolveEpisodeIndex(line, ep);
+        if (a.resumeAt == 0 && a.prefs.getBoolean("cloudtv.resume", true) && episodeIndex >= 0) {
+            int position = ViewingLibrary.resume(a, s.key, v.id, ep.name, episodeIndex);
             if(position>0)a.resumeAt=position;
         }
         if (a.resumeAt == 0 && savedMatch != null && savedMatch.resumePositionMs > 0) {
@@ -1940,8 +1985,8 @@ final class MobileInlinePlayer {
         if (a.historyRecovery != null && a.historyRecovery.owns(s.key, v)) a.historyRecovery.tag(ep);
         resumeFloor = ep != null && ep.media != null && s.key != null && s.key.startsWith("ct@")
                 ? MobileTransferClock.resumeFloor(a.resumeAt, ep.media.optInt("_al14TransferAnchorMs", -1)) : 0;
-        resumeAnchor = line == null || ep == null ? null : ViewingLibrary.mobileResumeAnchor(
-                a, s.key, v.id, ep.name, Math.max(0, line.episodes.indexOf(ep)), Math.max(a.resumeAt, resumeFloor));
+        resumeAnchor = episodeIndex < 0 ? null : ViewingLibrary.mobileResumeAnchor(
+                a, s.key, v.id, ep.name, episodeIndex, Math.max(a.resumeAt, resumeFloor));
         a.inlinePlayer = this;
         a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -2827,12 +2872,7 @@ final class MobileInlinePlayer {
                     if (closed || serial != loadSerial || player != mp) {
                         return;
                     }
-                    if(site!=null && video!=null && rawEpisode!=null && mp.getDuration()>0 && mp.getCurrentPosition()>=mp.getDuration()-1500) ViewingLibrary.observeFrame(a,site.key,video.id,rawEpisode.name,mp,true);
-                    if (!stepNextEpisode()) {
-                        completed = true;
-                        userPaused = true;
-                        syncPlayPauseVisual(false);
-                    }
+                    handleInlineCompletion(mp);
                 });
         final boolean[] renewing = {false};
         mp.setOnErrorListener(
@@ -3161,23 +3201,62 @@ final class MobileInlinePlayer {
                 });
     }
 
-    private boolean stepNextEpisode() {
-        if (!a.prefs.getBoolean(Prefs.AUTO_NEXT, true)
-                || activeLine == null
-                || rawEpisode == null) {
-            return false;
+    private void handleInlineCompletion(MoviePlayer mp) {
+        if (!prepared || completed || restarting || closingWithTransition || playbackErrored) return;
+        int duration = mp.getDuration();
+        if (site != null && video != null && rawEpisode != null && duration > 0
+                && mp.getCurrentPosition() >= duration - 1500) {
+            ViewingLibrary.observeFrame(a, site.key, video.id, rawEpisode.name, mp, true);
         }
-        int idx = activeLine.episodes.indexOf(rawEpisode);
-        if (idx >= 0 && idx + 1 < activeLine.episodes.size()) {
-            flushHistoryProgress();
-            Cms.Episode next = activeLine.episodes.get(idx + 1);
-            a.resumeAt = 0;
-            lastManualSwitchMs = 0;
-            startEpisode(site, video, activeLine, next, tmdbId, isTv, seasonNum, epNum + 1);
-            lastManualSwitchMs = 0;
-            return true;
+        boolean canPlay = !userPaused && !pausedForBackground;
+        // startEpisode already checkpoints the outgoing episode before cancelling its danmu.
+        if (canPlay && stepNextEpisode(false)) return;
+        flushHistoryProgress();
+        completed = true;
+        a.ui.removeCallbacks(ticker);
+        int repeatMode = a.prefs.getInt(Prefs.REPEAT_MODE, 0);
+        boolean repeatCurrent = repeatMode == 1 || (repeatMode == 2
+                && resolveEpisodeIndex(activeLine, rawEpisode) == 0 && activeLine.episodes.size() == 1);
+        if (canPlay && repeatCurrent) {
+            int intro = Math.max(0, PlaybackControls.getVideoIntro(a, site, video));
+            int target = intro * 1000L < duration - 1000L ? intro * 1000 : 0;
+            try {
+                mp.seekTo(target);
+                danmu.seekSettled(target);
+                mp.start();
+                restarting = true;
+                completed = false;
+                lastKnownPosMs = target;
+                a.resumeAt = resumeFloor = 0;
+                resumeAnchor = null;
+                syncPlayPauseVisual(true);
+                a.ui.post(ticker);
+                return;
+            } catch (Exception ignored) {
+                // Keep the replay button available if this engine cannot restart in place.
+            }
         }
-        return false;
+        userPaused = true;
+        syncPlayPauseVisual(false);
+    }
+
+    private boolean stepNextEpisode(boolean manual) {
+        int idx = resolveEpisodeIndex(activeLine, rawEpisode);
+        if (idx < 0) return false;
+        int repeatMode = a.prefs.getInt(Prefs.REPEAT_MODE, 0);
+        int nextIdx = resolveNextEpisodeIndex(idx, activeLine.episodes.size(),
+                manual || a.prefs.getBoolean(Prefs.AUTO_NEXT, true),
+                manual && repeatMode == 1 ? 0 : repeatMode);
+        if (nextIdx < 0 || nextIdx == idx) return false;
+        Cms.Episode next = activeLine.episodes.get(nextIdx);
+        if (next == null || next == rawEpisode) return false;
+        // Preserve any season numbering offset when a list wraps back to its first episode.
+        int nextNumber = nextIdx == 0 ? Math.max(1, epNum - idx) : epNum + 1;
+        a.resumeAt = 0;
+        lastManualSwitchMs = 0;
+        startEpisode(site, video, activeLine, next, tmdbId, isTv, seasonNum, nextNumber);
+        lastManualSwitchMs = 0;
+        return true;
     }
 
     private void togglePlayPause() {
@@ -3275,7 +3354,7 @@ final class MobileInlinePlayer {
                 NetdiskStore.detectLineDriveKey(activeLine),
                 rawEpisode.name,
                 rawEpisode.url != null ? rawEpisode.url : "",
-                activeLine.episodes.indexOf(rawEpisode),
+                resolveEpisodeIndex(activeLine, rawEpisode),
                 pos,
                 dur,
                 System.currentTimeMillis(),
@@ -3286,7 +3365,7 @@ final class MobileInlinePlayer {
     }
 
     void flushHistoryProgress() {
-        if (player == null && lastKnownPosMs <= 0) return;
+        if (completed || restarting || (player == null && lastKnownPosMs <= 0)) return;
         try {
             int pos = 0;
             int dur = 0;
@@ -3465,7 +3544,7 @@ final class MobileInlinePlayer {
     }
 
     private void saveHistoryProgress(int pos, int dur, boolean force) {
-        if (a.privateMode || a.switchingPrivacy) {
+        if (completed || restarting || a.privateMode || a.switchingPrivacy) {
             return;
         }
         if (site == null
@@ -3507,7 +3586,7 @@ final class MobileInlinePlayer {
                         NetdiskStore.detectLineDriveKey(activeLine),
                         rawEpisode.name,
                         epUrl,
-                        activeLine.episodes.indexOf(rawEpisode),
+                        resolveEpisodeIndex(activeLine, rawEpisode),
                         pos,
                         dur,
                         now,
@@ -3638,6 +3717,7 @@ final class MobileInlinePlayer {
     }
 
     private void releaseInternalPlayer(boolean preserveLeasesForHandoff) {
+        restarting = false;
         preparation.clear(a.ui);
         if (pendingSwitch != null) {
             a.ui.removeCallbacks(pendingSwitch);
