@@ -1952,7 +1952,8 @@ extension _WindowsShell on _AdaptiveShellState {
                       if (itemCount == 0) {
                         return _windowsEmpty(
                             isHistory ? '还没有观看记录' : '收藏喜欢的影片',
-                            '找到一部喜欢的影片，开始观看或加入收藏。',
+                            isHistory ? '打开一部影片，开始观看后可从这里继续播放。'
+                                : '在影片详情页或播放窗口顶部点击爱心，即可加入收藏。',
                             action: () => _windowsNavigate('discover'),
                             button: '去发现');
                       }

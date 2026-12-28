@@ -26,6 +26,7 @@ import 'local_media_proxy.dart';
 import 'macos_window_bounds.dart';
 import 'mdk_platform_player.dart';
 import 'models.dart';
+import 'media_library_connectors.dart' show AlistNasLibrary;
 import 'quark_account.dart';
 import 'netdisk_session.dart';
 import 'ohos_runtime.dart';
@@ -1967,12 +1968,17 @@ class StorageService {
   List<CmsSite> get windowsAlistMounts {
     if (!Platform.isWindows) return const [];
     final mounts = <CmsSite>[];
+    final generation = windowsAccountChanged.value;
+    final revision = windowsMountsChanged.value;
     try {
       for (final item in windowsFolderLinks.entries) {
         final id = item.key.substring(6);
         if (_prefs.getString('alist.account.$id') == null) continue;
-        mounts.add(CmsSite(key:'desktop_${item.key}_${windowsCatalog?.owner ?? 'local'}',
-            name:item.value,type:1,api:'alist://account/$id'));
+        final site = CmsSite(key:'desktop_${item.key}_${windowsCatalog?.owner ?? 'local'}',
+            name:item.value,type:1,api:'alist://account/$id');
+        mounts.add(AlistNasLibrary.bindWindowsShortcut(site, () =>
+            generation == windowsAccountChanged.value &&
+            revision == windowsMountsChanged.value));
       }
     } catch (_) {
       // A malformed shortcut list must not prevent access to manual mounts.

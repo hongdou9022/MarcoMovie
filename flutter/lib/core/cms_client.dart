@@ -298,6 +298,7 @@ class CmsClient {
   static Future<T> _withDrives<T>(CmsSite site, Future<T> Function() run) {
     final StorageService? session;
     try {
+      if (Platform.isWindows) AlistNasLibrary.checkWindowsShortcut(site);
       session = StorageService.windowsStorageFor(site);
     } on StateError catch (e, stack) {
       return Future<T>.error(e, stack);

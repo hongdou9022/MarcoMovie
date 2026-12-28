@@ -302,8 +302,23 @@ class _WindowsMountSettingsState extends State<WindowsMountSettings> {
   bool busy = false;
   String? error;
   late final scope = widget.storage.windowsMountScope;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.storage.windowsAccountChanged.addListener(_accountChanged);
+  }
+
+  void _accountChanged() {
+    for (final field in fields) {
+      field.clear();
+    }
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.storage.windowsAccountChanged.removeListener(_accountChanged);
     for (final f in fields) {
       f.dispose();
     }
@@ -348,7 +363,8 @@ class _WindowsMountSettingsState extends State<WindowsMountSettings> {
             label: fields[4].text,
             group: '个人目录',
             isPrivate: false,
-            localScope: '$scope|');
+            localScope: '$scope|',
+            current: () => mounted && scope == storage.windowsMountScope);
         if (!mounted || scope != storage.windowsMountScope) return;
         await storage.setWindowsFolderLink(entry.id, entry.name);
         if (mounted) {

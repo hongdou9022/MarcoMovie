@@ -1319,7 +1319,25 @@ class AlistNasLibrary {
   final String token;
   final String rootPath;
 
-  const AlistNasLibrary._(this.base, this.token, this.rootPath);
+  final bool Function()? _current;
+  const AlistNasLibrary._(this.base, this.token, this.rootPath, [this._current]);
+
+  static final _shortcuts = Expando<bool Function()>();
+  static CmsSite bindWindowsShortcut(CmsSite site, bool Function() current) {
+    _shortcuts[site] = current;
+    return site;
+  }
+
+  static void checkWindowsShortcut(CmsSite site) {
+    if (Platform.isWindows && site.key.startsWith('desktop_alist_') &&
+        _shortcuts[site]?.call() != true) {
+      throw StateError('账号或挂载已更改，请重新打开目录');
+    }
+  }
+
+  void _checkCurrent() {
+    if (_current?.call() == false) throw StateError('账号或挂载已更改，请重新打开目录');
+  }
 
   static Future<SubscriptionEntry> login(
     String address, {
@@ -1330,11 +1348,12 @@ class AlistNasLibrary {
     required String group,
     required bool isPrivate,
     String localScope = '',
+    bool Function()? current,
   }) async {
     final base = ExternalMediaLibrary._validateHttpBase(address, 'AList / OpenList');
     var token = '';
     final cleanRoot = rootPath.trim().isEmpty ? '/' : rootPath.trim();
-    final probe = AlistNasLibrary._(base, '', cleanRoot);
+    final probe = AlistNasLibrary._(base, '', cleanRoot, current);
     if (username.trim().isNotEmpty) {
       final auth = await probe._post('/api/auth/login', {
         'username': username.trim(),
@@ -1345,7 +1364,7 @@ class AlistNasLibrary {
         throw StateError('AList / OpenList 登录未返回有效令牌，请检查账号和密码');
       }
     }
-    final authed = AlistNasLibrary._(base, token, cleanRoot);
+    final authed = AlistNasLibrary._(base, token, cleanRoot, current);
     await authed._listDir(authed.rootPath, page: 1);
     final key = sha256
         .convert(utf8.encode('${localScope}alist|$base|${authed.rootPath}|${username.trim()}'))
@@ -1354,7 +1373,8 @@ class AlistNasLibrary {
         ? 'AList · ${label.trim()}'
         : 'AList / OpenList · ${base.host}';
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
+    authed._checkCurrent();
+    final saved = await prefs.setString(
       'alist.account.$key',
       jsonEncode({
         'base': base.toString(),
@@ -1362,6 +1382,7 @@ class AlistNasLibrary {
         'rootPath': authed.rootPath,
       }),
     );
+    if (localScope.isNotEmpty && !saved) throw StateError('未保存挂载信息');
     final api = '${ExternalMediaLibrary.alistPrefix}$key';
     return SubscriptionEntry(
       id: 'alist_$key',
@@ -1380,6 +1401,7 @@ class AlistNasLibrary {
   }
 
   static Future<AlistNasLibrary> open(CmsSite site) async {
+    checkWindowsShortcut(site);
     final key = site.api.substring(ExternalMediaLibrary.alistPrefix.length);
     final raw =
         (await SharedPreferences.getInstance()).getString('alist.account.$key');
@@ -1389,6 +1411,7 @@ class AlistNasLibrary {
       Uri.parse(map['base'].toString()),
       map['token']?.toString() ?? '',
       map['rootPath']?.toString() ?? '/',
+      _shortcuts[site],
     );
   }
 
@@ -1396,6 +1419,7 @@ class AlistNasLibrary {
     String path,
     Map<String, dynamic> body,
   ) async {
+    _checkCurrent();
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     final deadline =
         Timer(const Duration(seconds: 15), () => client.close(force: true));
@@ -1408,6 +1432,7 @@ class AlistNasLibrary {
         bodyBytes: utf8.encode(jsonEncode(body)),
         serviceLabel: 'AList / OpenList',
         configureRequest: (req) {
+          _checkCurrent();
           req.headers.contentType = ContentType.json;
           if (token.isNotEmpty) {
             req.headers.set('Authorization', token);
@@ -1419,6 +1444,7 @@ class AlistNasLibrary {
         if (bytes.length + chunk.length > 4 * 1024 * 1024) break;
         bytes.addAll(chunk);
       }
+      _checkCurrent();
       final text = utf8.decode(bytes, allowMalformed: true);
       final dynamic decoded;
       try {

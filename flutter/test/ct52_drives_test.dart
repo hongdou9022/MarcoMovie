@@ -163,8 +163,15 @@ void main() {
     expect(storage.exportSyncPayload(), isNot(contains('合成剧.mp4')));
     expect(storage.getFavorites(), isEmpty);
     expect(storage.windowsFileFavorites(mount), contains(file.id));
+    final opened = await AlistNasLibrary.open(mount);
+    final detail = await client.fetchDetail(mount, file);
     storage.useWindowsCatalog(WindowsCatalog('other'));
     expect(storage.windowsAlistMounts, isEmpty);
+    await expectLater(client.fetchCategory(mount, '', 1), throwsStateError);
+    await expectLater(client.fetchDetail(mount, file), throwsStateError);
+    await expectLater(
+        opened.resolve(detail.lines.first.episodes.first), throwsStateError);
+    expect(paths, ['/media', '/media', '/media/资料']);
     expect(storage.isFavorite(mount.key, file.id), false);
     expect(storage.getWatchHistory(windowsSite: mount.key), isEmpty);
     storage.useWindowsCatalog(null);

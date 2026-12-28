@@ -1802,6 +1802,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (Platform.isWindows && widget.site.subscriptionId.startsWith('cloudtv-managed:')) {
       _windowsLiveOrigin = widget.storage.windowsCatalog?.liveById(widget.site.subscriptionId);
       widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
+    } else if (Platform.isWindows && widget.site.key.startsWith('desktop_') &&
+        (widget.site.api.startsWith('cloudlib://account/') ||
+            widget.site.api.startsWith('alist://account/'))) {
+      widget.storage.windowsAccountChanged.addListener(_leaveExpiredWindowsSession);
     }
     _activeVideo = WoggSource.normalizeCachedVideoLabels(
       widget.site,
@@ -5907,7 +5911,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     final profile = widget.storage.windowsCatalog;
     if (profile != null &&
         (_activeSite.subscriptionId == profile.subscription ||
-         _activeSite.subscriptionId.startsWith('${profile.subscription}:'))) return;
+         _activeSite.subscriptionId.startsWith('${profile.subscription}:'))) {
+      return;
+    }
     _exitPlayer();
   }
 
@@ -6742,8 +6748,6 @@ class _PlayerScreenState extends State<PlayerScreen>
   void dispose() {
     if (Platform.isWindows) {
       widget.storage.windowsFavoritesChanged.removeListener(_refreshWindowsFavorite);
-    }
-    if (Platform.isWindows) {
       widget.storage.windowsAccountChanged.removeListener(_leaveExpiredWindowsSession);
     }
     _releaseRootTabSuppression?.call();
