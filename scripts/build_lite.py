@@ -131,7 +131,8 @@ def build():
  key=resolve_signing_key(ROOT/'lite', fallback_dirs=(ROOT/'android-tv', ROOT/'android-mobile'))
  run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','sign','--min-sdk-version','14','--ks',key,'--ks-key-alias',signing_key_alias(),'--ks-pass','env:MARCOMOVIE_STORE_PASSWORD','--key-pass','env:MARCOMOVIE_KEY_PASSWORD','--out',apk,BUILD/'aligned.apk')
  signature=run(exe(JDK/'bin','java'),'-jar',SDK/'lib/apksigner.jar','verify','--min-sdk-version','14','--verbose','--print-certs',apk,capture=True)
- cert=re.search(r'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)',signature)
+ signature_plain=re.sub(r'\x1b\[[0-9;]*m','',signature)
+ cert=re.search(r'certificate SHA-256 digest:\s*([0-9a-fA-F]{64})',signature_plain)
  signer=cert.group(1).lower() if cert else ''
  expected=os.environ.get('MARCOMOVIE_EXPECTED_SIGNER_SHA256',RELEASE_SIGNER_SHA256 if os.environ.get('MARCOMOVIE_RELEASE')=='1' else '').strip().lower()
  if expected and signer!=expected:raise RuntimeError(f'Lite APK signer certificate mismatch: got {signer!r}, expected {expected!r}')
