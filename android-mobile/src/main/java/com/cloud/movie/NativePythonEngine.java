@@ -116,6 +116,10 @@ public final class NativePythonEngine implements SourceEngine {
         synchronized (INIT_LOCK) {
             if (nativeAvailable == null) {
                 try {
+                    // The bundled CPython and extension modules import functions added in API 24.
+                    if (Build.VERSION.SDK_INT == 23) {
+                        System.loadLibrary("marco_python_compat23");
+                    }
                     for (String dep :
                             new String[] {"crypto_python", "ssl_python", "sqlite3_python"}) {
                         try {

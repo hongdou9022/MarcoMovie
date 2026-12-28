@@ -91,13 +91,16 @@ class RuntimeBuild(unittest.TestCase):
             patch.multiple(runtime, CACHE=self.cache, DEPS_CACHE=self.cache, PURE_DEPS=deps,
                            TARGETS=targets, STDLIB=std, PYTHON_VERSION=version),
             patch.object(runtime, 'toolchain', return_value=self.root),
+            patch.object(runtime, 'build_compat', side_effect=lambda ndk, path, abi: abi.encode('ascii')),
             patch.object(runtime, 'inspect_elf', return_value={'bits': 64, 'compatible_16kb': True}),
             patch('subprocess.run', side_effect=clang),
             patch('urllib.request.urlopen', side_effect=AssertionError('download')),
             patch('time.time', return_value=1730000000 if alternate else 1200000000),
             redirect_stdout(io.StringIO()),
         ):
-            _, assets = runtime.build_for_module(self.root, abis, stamp_at_packaging=deferred)
+            libs, assets = runtime.build_for_module(self.root, abis, stamp_at_packaging=deferred)
+            for abi in abis:
+                self.assertEqual(libs[f'lib/{abi}/libmarco_python_compat23.so'], abi.encode('ascii'))
         return {p.name: p.read_bytes() for p in (assets / 'python-native').iterdir()}
 
     def test_zip_bytes_ignore_clock_metadata_and_order(self):

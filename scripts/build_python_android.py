@@ -8,6 +8,7 @@ import urllib.request
 import zipfile
 from build_catpaw_android import toolchain
 from native_elf import inspect_elf
+from build_python_compat import SONAME as COMPAT_SONAME, build_compat
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / 'tools/python-android'
@@ -282,6 +283,7 @@ def build_for_module(module_dir: Path, abis=('armeabi-v7a',), *, stamp_at_packag
                 continue
             abi_libs[so.name] = so.read_bytes()
         abi_libs['libmarco_python.so'] = out_so.read_bytes()
+        abi_libs[COMPAT_SONAME] = build_compat(ndk, build_dir, abi)
 
         if abi == 'arm64-v8a':
             for name, data in abi_libs.items():

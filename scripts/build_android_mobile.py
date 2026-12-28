@@ -214,6 +214,7 @@ def verify_mobile_python_apk(apk: Path, abis=None):
             for library in (
                 'libpython3.11.so',
                 'libmarco_python.so',
+                'libmarco_python_compat23.so',
                 'libcrypto_python.so',
                 'libssl_python.so',
                 'libsqlite3_python.so',

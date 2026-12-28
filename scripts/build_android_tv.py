@@ -319,6 +319,9 @@ def build_one_abi(abi):
     run(exe(SDK, 'zipalign'), '-c', '4', apk, capture=True)
     badging = run(exe(SDK, 'aapt'), 'dump', 'badging', apk, capture=True)
     with zipfile.ZipFile(apk) as signed:
+        compat = f'lib/{abi}/libmarco_python_compat23.so'
+        if signed.namelist().count(compat) != 1 or signed.read(compat) != python_tv_libs[compat]:
+            raise RuntimeError(f'Signed TV APK missing or mismatched Python compatibility library: {abi}')
         if (packaged_runtime_seed(signed, ABIS) != runtime_seed
                 or signed.read(TV_PYTHON_STAMP) != tv_python_stamp(signed, runtime_seed)):
             raise RuntimeError('Signed TV Python runtime differs from packaged resources')
