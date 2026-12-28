@@ -148,6 +148,7 @@ final class TvDanmuProvider implements DanmuProvider {
         if ("builtin:tencent".equals(origin)) return "腾讯视频";
         if ("builtin:iqiyi".equals(origin)) return "爱奇艺";
         if ("builtin:youku".equals(origin)) return "优酷";
+        if ("builtin:imgo".equals(origin) || "builtin:mgtv".equals(origin)) return "芒果TV";
         if ("builtin:bilibili".equals(origin)) return "哔哩哔哩";
         if ("builtin:360".equals(origin)) return "360 影视";
         return "内置平台";
@@ -262,7 +263,10 @@ final class TvDanmuProvider implements DanmuProvider {
             if(group==null){group=new ArrayList<>();groups.put(show.origin,group);}
             group.add(show);
         }
-        List<Candidate> matches=new ArrayList<>();
+        // Compare distinct pages, not directory entries. A duplicate from the 360
+        // catalogue must not consume one of the TV's three window attempts.
+        Map<String,Candidate> pages=new LinkedHashMap<>();
+        String wanted=TvDanmuMatch.episodeLabel(query.title,query.episodeTitle);
         for(List<Show> group:groups.values()){
             List<String> names=new ArrayList<>(),years=new ArrayList<>();
             for(Show show:group){names.add(show.name);years.add(show.year);}
@@ -272,16 +276,29 @@ final class TvDanmuProvider implements DanmuProvider {
             try {
                 List<Candidate> choices=listEpisodes(show.origin,show.id,token);
                 List<String> labels=new ArrayList<>();
-                for(Candidate item:choices)labels.add(TvDanmuMatch.episodeLabel(show.name,item.episodeTitle));
-                String wanted=TvDanmuMatch.episodeLabel(query.title,query.episodeTitle);
-                int found=TvDanmuMatch.episode(wanted,season,year,labels,movie?query.title:"");
+                Map<String,String> seen=new HashMap<>();
+                Set<String> conflicts=new HashSet<>();
+                for(Candidate item:choices){
+                    if((labels.size()&31)==0)token.throwIfCancelled();
+                    String label=TvDanmuMatch.episodeLabel(show.name,item.episodeTitle);
+                    String prior=seen.put(item.boundEpisodeId,label);
+                    if(prior!=null && !prior.equals(label))conflicts.add(item.boundEpisodeId);
+                    labels.add(label.equals(prior)?"":label);
+                }
+                int expected=season>0?season:TvDanmuMatch.season(show.name,"");
+                int found=TvDanmuMatch.episode(wanted,expected,year,labels,movie?query.title:"");
                 if(found<0)continue;
                 Candidate picked=choices.get(found);
-                matches.add(new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
+                if(conflicts.contains(picked.boundEpisodeId))continue;
+                Link link=urls.get(picked.boundEpisodeId);
+                if(link==null)continue;
+                Candidate prior=pages.get(link.url);
+                if(prior==null || "builtin:360".equals(prior.sourceOrigin))
+                    pages.put(link.url,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
             } catch(IOException failed){token.throwIfCancelled();}
         }
         token.throwIfCancelled();
-        return matches;
+        return new ArrayList<>(pages.values());
     }
 
     Candidate saved(String keyword, String ref, CancellationToken token) throws IOException {

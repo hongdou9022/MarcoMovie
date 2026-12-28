@@ -6,6 +6,7 @@ import android.util.Log;
 import com.cloud.movie.tv.DanmuProvider.Candidate;
 import com.cloud.movie.tv.DanmuProvider.CancellationToken;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -23,6 +24,9 @@ final class TvDanmuPlayback {
 
     private static final class Job {
         final String key;
+        final String title, label;
+        final int year;
+        final List<String> hints;
         final long epoch;
         final DanmuOwnership.RequestContext owner;
         final CancellationToken token = new CancellationToken();
@@ -42,10 +46,15 @@ final class TvDanmuPlayback {
                     ? "phase=source-paused" : "phase=source-failed");
         }
 
-        Job(String key, long epoch, DanmuOwnership.RequestContext owner) {
+        Job(String key, long epoch, DanmuOwnership.RequestContext owner, String title, String label,
+                int year, List<String> hints) {
             this.owner = owner;
             this.key = key;
             this.epoch = epoch;
+            this.title = title;
+            this.label = label;
+            this.year = year;
+            this.hints = hints;
         }
     }
 
@@ -194,6 +203,19 @@ final class TvDanmuPlayback {
         attach(owner, site, video, line, ep, position, cfg.timeOffsetMs, null);
     }
 
+    // Copy text only, on the owner thread. Never infer a period from a truncated
+    // catalogue. Keep the TV's existing 1000-row limit and parse on its worker.
+    private static List<String> issueHints(Cms.Video video, Cms.Line selected) {
+        if (video.lines.size() < 2 || !video.lines.contains(selected)) return Collections.emptyList();
+        List<String> rows = new ArrayList<>();
+        for (Cms.Line line : video.lines) {
+            if (line == selected) continue;
+            if (line.episodes.size() > 1000 - rows.size()) return Collections.emptyList();
+            for (Cms.Episode item : line.episodes) rows.add(item.name);
+        }
+        return rows;
+    }
+
     CancellationToken attach(DanmuOwnership.RequestContext owner, Cms.Site site, Cms.Video video,
             Cms.Line line, Cms.Episode ep, long position, long offset, Ready callback) {
         if (!DanmuOwnership.GLOBAL.isCurrentOwner(owner) || !available(site, video, ep)) return null;
@@ -201,7 +223,24 @@ final class TvDanmuPlayback {
         String key = key(site, video, ep);
         int window = DanmuSegmentCache.computeFetchWindowIndex(
                 DanmuSegmentCache.computeEffectiveMs(position, offset));
+        String saved = bindings().getString(key, "");
+        String raw = video.title == null ? "" : video.title.trim();
+        SeriesScrapeStore.OverrideRecord edit = SeriesScrapeStore.load(a, site.key, video.id, raw);
+        String title = edit != null && !edit.danmuTitleOverride.isEmpty()
+                ? edit.danmuTitleOverride : raw;
+        String label = ep.name == null ? "" : ep.name;
+        int idx = line == null ? -1 : line.episodes.indexOf(ep);
+        if (edit != null && idx >= 0 && (edit.episodeNumberOverrides.containsKey(idx)
+                || edit.episodeOffset != 0)) {
+            int corrected = TvSeriesScraper.resolveDanmuEpisodeNumber(title, line.episodes, idx, edit);
+            if (corrected > 0) label = "第" + corrected + "集";
+        }
+        int year = TvDanmuMatch.releaseYear(title, video.year);
+        List<String> hints = saved.isEmpty() && idx >= 0 && TvDanmuMatch.dated(label)
+                ? issueHints(video, line) : Collections.emptyList();
         if (current != null && current.owner.matches(owner) && current.key.equals(key)
+                && current.year == year && current.title.equals(title) && current.label.equals(label)
+                && current.hints.equals(hints)
                 && !current.token.isCancelled() && current.window == window
                 && (!current.finished || (current.result != null && p.canReopen(current.result.boundEpisodeId)))) {
             Job job = current;
@@ -212,32 +251,25 @@ final class TvDanmuPlayback {
             return job.token;
         }
         stop();
-        String saved = bindings().getString(key, "");
-        String raw = video.title == null ? "" : video.title.trim();
-        SeriesScrapeStore.OverrideRecord edit = SeriesScrapeStore.load(a, site.key, video.id, raw);
-        String title = edit != null && !edit.danmuTitleOverride.isEmpty()
-                ? edit.danmuTitleOverride : raw;
         if (saved.isEmpty() && !TvDanmuProvider.searchable(title)) return null;
-        String label = ep.name == null ? "" : ep.name;
-        int idx = line == null ? -1 : line.episodes.indexOf(ep);
-        if (edit != null && idx >= 0 && (edit.episodeNumberOverrides.containsKey(idx)
-                || edit.episodeOffset != 0)) {
-            int corrected = TvSeriesScraper.resolveDanmuEpisodeNumber(title, line.episodes, idx, edit);
-            if (corrected > 0) label = "第" + corrected + "集";
-        }
-        Job job = new Job(key, generation, owner);
+        Job job = new Job(key, generation, owner, title, label, year, hints);
         job.ready = callback;
         current = job;
-        int year = video.year != null && video.year.matches("[12][0-9]{3}") ? Integer.parseInt(video.year) : 0;
         boolean movie = (video.tmdbMovieId != null && !video.tmdbMovieId.isEmpty())
                 || (idx >= 0 && line.episodes.size() == 1 && ((video.genre != null
                         && video.genre.contains("电影")) || TvSeriesScraper.isSingleMovieLine(title, line.episodes, idx)));
-        DanmuProvider.MatchQuery query = new DanmuProvider.MatchQuery(title, label, 0, 0L, 0, movie, "", "");
         job.window = window;
         trace("phase=start");
         workers.execute(() -> {
             Candidate chosen = null;
             try {
+                job.token.throwIfCancelled();
+                String target = TvDanmuMatch.withIssue(title, job.label, year, hints);
+                if (target == null) {
+                    finish(job, site, video, ep, null);
+                    return;
+                }
+                DanmuProvider.MatchQuery query = new DanmuProvider.MatchQuery(title, target, 0, 0L, 0, movie, "", "");
                 int split = saved.indexOf('\n');
                 TvDanmuProvider.Progress progress = snapshot -> {
                     if (job.token.isCancelled() || job.finished || workers.isShutdown()) return;
@@ -288,7 +320,7 @@ final class TvDanmuPlayback {
                 // low-memory TVs the search and window scripts may share one VM.
                 chosen = job.preview;
                 int bestCount = chosen == null ? -1 : job.count;
-                int attempts = chosen == null ? 0 : 1;
+                int attempts = chosen == null && job.failedPreview == null ? 0 : 1;
                 for (Candidate candidate : p.cachedFirst(candidates, window, DENSE_WINDOW)) {
                     if (candidate == null || attempts >= 3) break;
                     job.token.throwIfCancelled();
@@ -336,7 +368,9 @@ final class TvDanmuPlayback {
         Ready callback = job.ready;
         job.ready = null;
         if (callback == null || current != job || job.token.isCancelled()
-                || CloudTvTvStation.of(a).generation() != job.epoch || !available(site, video, ep)) return;
+                || CloudTvTvStation.of(a).generation() != job.epoch || !available(site, video, ep)
+                || !job.key.equals(key(site, video, ep))
+                || job.year != TvDanmuMatch.releaseYear(job.title, video.year)) return;
         if (DanmuOwnership.GLOBAL.isCurrentOwner(job.owner))
             callback.complete(catalog, job.result, job.result == null && job.sourceFailed);
     }

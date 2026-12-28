@@ -266,6 +266,122 @@ public final class TvDanmuProviderChecks {
                 "URL, path and credential-like query never reach Engine");
     }
 
+    private static final String SHOW = "后会友期";
+
+    private static void variety(int expected, String label, String... rows) {
+        int actual = TvDanmuMatch.episode(TvDanmuMatch.episodeLabel(SHOW, label), 0, 2026, Arrays.asList(rows));
+        check(expected == actual, SHOW + " " + label + " -> " + actual + " in " + Arrays.toString(rows));
+    }
+
+    private static void varietyDates() throws IOException {
+        for (String[] official : Arrays.asList(
+                new String[] {"2026-10-22 第1期", "2026-10-22 第2期", "2026-10-29 第3期上", "2026-10-29 第3期下"},
+                new String[] {"【imgo】 2026-10-22 第1期：副标题", "【imgo】 2026-10-22 第2期：相聚",
+                        "【imgo】 2026-10-29 第3期上：话需讲清楚", "【imgo】 2026-10-29 第3期下：再见"})) {
+            variety(0, "第1期", official);
+            variety(0, "20261022第1期", official);
+            variety(0, "第20261022期第01期", official);
+            variety(0, "2026-10-22 第1期 正片", official);
+            variety(1, "20261022(第2期)", official);
+            variety(1, "第2期", official);
+            variety(2, "第3期上", official);
+            variety(2, "20261029第3期上", official);
+            variety(2, "20261029(第3期上)", official);
+            variety(3, "20261029第3期下", official);
+            for (String unknown : Arrays.asList("20261022", "20261022上", "20261022-01", "1", "2",
+                    "20261023(抢鲜版)", "20261023(加更版)", "20261030加更版第2期")) {
+                variety(-1, unknown, official);
+            }
+        }
+        List<String> lines = Arrays.asList("20261022(第1期)", "20261022(第2期)", "20261023(抢鲜版)",
+                "20261023(加更版)", "20261029(第3期上)", "20261029第3期下", "20261030加更版第2期");
+        check(TvDanmuMatch.withIssue(SHOW, "20261022", 2026, lines) == null,
+                "An ambiguous day cannot borrow either of its two issues");
+        check(TvDanmuMatch.releaseYear(SHOW, "２０２６年") == 2026, "Full-width release year");
+        for (String label : Arrays.asList("1", "2", "20261022上", "20261022-01", "20261023加更版",
+                "第3期上", "20261029", "20261030加更版第2期")) {
+            check(label.equals(TvDanmuMatch.withIssue(SHOW, label, 2026, lines)),
+                    "No invented issue for " + label);
+        }
+        String upper = TvDanmuMatch.withIssue(SHOW, "261029（上）", 2026, lines);
+        String lower = TvDanmuMatch.withIssue(SHOW, "2026年10月29日下", 2026, lines);
+        variety(1, upper, "第3期下", "第3期上：重逢");
+        variety(0, lower, "第3期下：再见", "第3期上");
+        for (String unsafe : Arrays.asList("20261029第3期下", "20261029第3期上(二)",
+                "20261029第3期上加更版", "第二季20261029第3期上", "20261029第3期上 20261105")) {
+            check("20261029上".equals(TvDanmuMatch.withIssue(SHOW, "20261029上", 2026, Arrays.asList(unsafe))),
+                    "Reject incompatible clue " + unsafe);
+        }
+        check("20261029上".equals(TvDanmuMatch.withIssue(SHOW, "20261029上", 2026,
+                Arrays.asList("20261029第3期上", "20261105第3期上"))), "Reject issue reused on two dates");
+        variety(0, "20261022(第1期)", "第1期", "第2期 20261022");
+        variety(1, "20261022(第1期)", "第2期", "第1期");
+        variety(0, "20261022第2期", "第2期", "第1期");
+        variety(1, "第20261022期第01期", "20261022第2期", "2026-10-22 第1期 正片");
+        variety(1, "2026-10-22 第1期 正片", "第2期", "第1期：出发");
+        variety(0, "第1期", "20261022(第1期)", "20261022(第2期)");
+        variety(1, "20261029(第3期上)", "第3期下", "第3期上：相聚");
+        variety(0, "20261029第3期下", "第3期（下）", "第3期上");
+        variety(0, "第3期上", "20261029(第3期上)", "20261029(第3期下)");
+        variety(0, "后会友期 2026-12-03[上]", "第8期上：出发 20261203", "第8期下 20261203");
+        variety(1, "20261022第1期", "第1期", "20261022(第1期)");
+        variety(-1, "20261022", "20261022(第1期)", "20261022(第2期)");
+        variety(-1, "20261022上", "第1期", "第2期");
+        variety(-1, "20261022-01", "第1期", "20261022第1期", "20261022");
+        variety(-1, "1", "第1期", "20261022(第1期)");
+        variety(-1, "2", "第2期", "20261022(第2期)");
+        variety(-1, "第3期", "20261029(第3期下)", "20261029(第3期上)");
+        variety(-1, "20261029第3期上", "第3期下", "第3期上(一)", "第3期上：加更版");
+        variety(-1, "20261022第1期", "第1期", "第1期 20261029");
+        variety(-1, "20261022第1期", "第1期", "第1期：另一条");
+        variety(-1, "20261030加更版第2期", "第2期", "20261030第2期", "20261030抢鲜版第2期");
+        variety(1, "20261023(抢鲜版)", "20261023(加更版)", "20261023抢鲜版");
+        variety(0, "20261023(加更版)", "20261023加更版", "20261023抢鲜版");
+        variety(-1, "第3期上", "别的节目 第3期上");
+        check(SHOW.equals(TvDanmuMatch.query("【4K HDR】《后会友期》（2026）[更新至第8期]")),
+                "Search strips known badges but preserves the programme name");
+        check(TvDanmuMatch.series(SHOW, 0, 2026, Arrays.asList("后会友期 沉浸版", "后会友期（2025）"), null) < 0,
+                "Edition and year conflicts stay separate");
+        CancellationToken token = new CancellationToken();
+        int[] calls = new int[3];
+        TvDanmuProvider source = new TvDanmuProvider(new TvDanmuProvider.Engine() {
+            public boolean supportsWindow(String url) { return true; }
+            public JSONObject call(String method, JSONObject args, long timeout, CancellationToken t) {
+                if ("search".equals(method)) {
+                    calls[0]++;
+                    check(SHOW.equals(args.getString("keyword")), "Only the clean show name reaches search");
+                    return json("success", true, "animes", new JSONArray()
+                            .put(show("360", 1).put("animeTitle", SHOW))
+                            .put(show("youku", 2).put("animeTitle", SHOW))
+                            .put(show("iqiyi", 3).put("animeTitle", SHOW)));
+                }
+                if ("detail".equals(method)) {
+                    calls[1]++;
+                    boolean conflicting = args.getInt("animeId") == 3;
+                    JSONArray episodes = new JSONArray()
+                            .put(json("episodeTitle", "第3期下", "url", conflicting ? "same" : "lower"))
+                            .put(json("episodeTitle", "第3期上：重逢", "url", conflicting ? "same" : "upper"))
+                            .put(json("episodeTitle", "第3期上：重逢", "url", conflicting ? "same" : "upper"));
+                    return json("success", true, "bangumi", json("animeTitle", SHOW, "episodes", episodes));
+                }
+                if (!"window".equals(method)) throw new AssertionError(method);
+                check((calls[2]++ == 0 ? "upper" : "lower").equals(args.getString("url")), "Correct half loaded");
+                return PARTS[0];
+            }
+        });
+        for (String label : Arrays.asList(upper, lower, upper)) {
+            List<Candidate> options = source.match(new MatchQuery("《后会友期》 [4K HDR]", label, 99, 0),
+                    2026, false, token);
+            check(options.size() == 1 && "builtin:youku".equals(options.get(0).sourceOrigin),
+                    "Duplicate row, mirror and two halves pointing to the same page cannot take extra attempts");
+            source.fetchWindow(source.openSession(options.get(0).boundEpisodeId, token), 0, token);
+        }
+        check(Arrays.equals(calls, new int[] {1, 3, 2}), "One search, distinct half windows, warm replay");
+        List<Candidate> manual = source.listEpisodes("builtin:360", "1", token);
+        check(manual.size() == 3 && source.saved(SHOW, manual.get(0).boundEpisodeId, token).sourceOrigin.equals("builtin:360"),
+                "Automatic deduplication preserves the complete manual catalogue and pinned origin");
+    }
+
     private static void onlySegments() throws IOException {
         Fixture f = new Fixture();
         CancellationToken t = new CancellationToken();
@@ -527,6 +643,7 @@ public final class TvDanmuProviderChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        varietyDates();
         manualFastPath();
         boundedCache();
         earlyGroup();
