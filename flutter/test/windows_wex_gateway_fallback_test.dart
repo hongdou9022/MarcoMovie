@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:marco_movie/core/catpaw_host.dart';
 import 'package:marco_movie/core/cms_client.dart';
+import 'package:marco_movie/core/search_source_notice.dart';
 import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/spider_gateway.dart';
 import 'package:marco_movie/core/spider_plugin_registry.dart';
@@ -118,6 +119,16 @@ void main() {
   setUp(() => registry.setGatewayConfig(_gateway));
   tearDown(registry.resetForTesting);
   group('CT121 Windows WEX', () {
+    test('pairing guidance is shown only for compatible unpaired sites', () {
+      const error = DrpySourceException('drpy_crypto_invalid', 'private');
+      expect(searchSourceNotice(error, site: _source), isNot(contains('配对')));
+      registry.setGatewayConfig(const SpiderGatewayConfig());
+      expect(searchSourceNotice(error, site: _source), contains('蜘蛛扩展与网关'));
+      expect(searchSourceNotice(error, site: _source.copyWith(isPrivate: true)),
+          isNot(contains('配对')));
+      expect(searchSourceNotice(const WindowsGatewayException()), contains('配对设备'));
+    });
+
     test(
       'one paired fallback per failed operation, then play the returned native ID',
       () async {
@@ -248,6 +259,7 @@ void main() {
           _source.copyWith(api: 'csp_Dm84Guard'),
           _source.copyWith(jar: '$_jar?token=private'),
           _source.copyWith(ext: '{"cookie":"private"}'),
+          _source.copyWith(ext: '{"config":"private&code=secret"}'),
           _source.copyWith(
             ext: '{"config":"https://private@library.invalid/test"}',
           ),

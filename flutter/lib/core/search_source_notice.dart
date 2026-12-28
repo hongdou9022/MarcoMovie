@@ -3,10 +3,12 @@ import 'dart:io' show Platform;
 import 'models.dart';
 
 import 'catpaw_host.dart';
+import 'cms_client.dart' show CmsClient, WindowsGatewayException;
 
 /// User-facing search failures use trusted messages, never server response text,
 /// subscription addresses, or download credentials.
-String searchSourceNotice(Object error) {
+String searchSourceNotice(Object error, {CmsSite? site}) {
+  if (error is WindowsGatewayException) return error.message;
   if (error is DrpySourceException) {
     if (error.code == 'drpy_verification_required') {
       return '需要完成网站验证码，暂时无法搜索';
@@ -15,6 +17,11 @@ String searchSourceNotice(Object error) {
       return '原站连接失败，当前片源暂时不可用';
     }
     if (Platform.isWindows) {
+      if (site != null &&
+          const {'drpy_crypto_invalid', 'drpy_source_response'}.contains(error.code) &&
+          CmsClient.canSuggestWindowsGateway(site)) {
+        return '本机暂不兼容，可在「设置 → 蜘蛛扩展与网关」配对安卓设备';
+      }
       switch (error.code) {
         case 'drpy_crypto_invalid':
           return '此片源的加密协议暂不兼容，请更换片源';

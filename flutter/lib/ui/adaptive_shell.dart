@@ -4168,7 +4168,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             if (!mounted || epoch != _searchEpoch) return;
             setState(() {
               _searchNotices['${site.subscriptionId}:${site.key}'] =
-                  '${_searchSourceLabel(site)}：${searchSourceNotice(error)}';
+                  '${_searchSourceLabel(site)}：${searchSourceNotice(error, site: site)}';
               if (CmsClient.needsSourceVerification(site, error)) {
                 _searchVerificationSites['${site.subscriptionId}:${site.key}'] = site;
               }
@@ -4243,7 +4243,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     } catch (error) {
       if (!mounted || epoch != _searchEpoch) return;
       setState(() {
-        _searchNotices[key] = '${_searchSourceLabel(site)}：${searchSourceNotice(error)}';
+        _searchNotices[key] = '${_searchSourceLabel(site)}：${searchSourceNotice(error, site: site)}';
         if (!CmsClient.needsSourceVerification(site, error)) _searchVerificationSites.remove(key);
       });
     }

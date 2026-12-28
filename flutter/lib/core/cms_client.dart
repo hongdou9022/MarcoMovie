@@ -1393,17 +1393,21 @@ class CmsClient {
   static int _nextWexId = 0;
   static final _wexOwners = Expando<String>();
 
+  static bool _wexVod(CmsSite site) =>
+      Platform.isWindows && site.type == 3 && !site.isEffectivelyPrivate &&
+      const {'wexguazi-v1', 'wexjuxiafan-v1', 'wexappv7-v1'}
+          .contains(CspBridge.guardAdapterFor(site)) &&
+      GuardSource.supports(site) && !CspBridge.isPanOrNetdiskSite(site);
+
+  static bool canSuggestWindowsGateway(CmsSite site) =>
+      _wexVod(site) && !site.isExtTooLarge && _wexScope(site) == null &&
+      _shareableWexSite(site);
+
   static String? _wexScope(CmsSite site) {
-    if (!Platform.isWindows || site.type != 3 || site.isEffectivelyPrivate) {
-      return null;
-    }
+    if (!_wexVod(site)) return null;
     final registry = SpiderPluginRegistry.instance;
     final gateway = registry.gatewayConfig;
-    if (!gateway.enabled || gateway.token.trim().isEmpty ||
-        !const {'wexguazi-v1', 'wexjuxiafan-v1', 'wexappv7-v1'}
-            .contains(CspBridge.guardAdapterFor(site)) ||
-        !GuardSource.supports(site) || CspBridge.isPanOrNetdiskSite(site) ||
-        !registry.canGatewayHandle(site)) {
+    if (gateway.token.trim().isEmpty || !registry.canGatewayHandle(site)) {
       return null;
     }
     final account = StorageService.windowsStorageFor(site)?.windowsAccountChanged.value;
@@ -1438,9 +1442,7 @@ class CmsClient {
       final proxy = ext['proxyImg'];
       if (proxy != null && proxy is! bool && proxy is! num) return false;
       if (config != null && (config is! String ||
-          (config.contains('://') && !publicUrl(config)) ||
-          RegExp(r'authorization|cookie|bearer\s|token["\s]*[=:]|password',
-              caseSensitive: false).hasMatch(config))) {
+          !(RegExp(r'^[a-zA-Z0-9_.-]{1,80}$').hasMatch(config) || publicUrl(config)))) {
         return false;
       }
     }
@@ -1459,10 +1461,17 @@ class CmsClient {
     _checkWexScope(site, scope);
     final String raw;
     try {
-      raw = await _callSpiderGateway(site, action, params);
+      // A cold Android plugin may still be loading after the normal 20s.
+      raw = await SpiderGatewayClient.invoke(
+        SpiderPluginRegistry.instance.gatewayConfig,
+        site: site, action: action, params: params, client: _http,
+        timeout: Duration(seconds: action == 'search' || action == 'detail' ? 30 : 20),
+      );
+    } on SpiderGatewayTimeout {
+      throw TimeoutException('网关读取片源超时');
     } on FormatException {
       // A gateway's error body may echo its request or device credentials.
-      throw const FormatException('蜘蛛网关执行失败，请检查网关配对和插件版本');
+      throw const WindowsGatewayException();
     }
     _checkWexScope(site, scope);
     return raw;
@@ -4797,7 +4806,9 @@ class CmsClient {
         final abort = Completer<void>();
         requests.add(abort);
         final perSiteTimeout = Duration(
-          seconds: (_usesJs(site) || site.isCatPaw) ? 20 : 12,
+          seconds: _wexScope(site) != null && _shareableWexSite(site)
+              ? 35
+              : (_usesJs(site) || site.isCatPaw) ? 20 : 12,
         );
         final response = hit != null
             ? Future.value(CmsListing(videos: hit))
@@ -4830,6 +4841,10 @@ class CmsClient {
     pump();
     return controller.stream;
   }
+}
+
+class WindowsGatewayException extends FormatException {
+  const WindowsGatewayException() : super('网关未能读取片源，请检查配对设备和线路配置');
 }
 
 enum _CloudShareOutcomeKind {

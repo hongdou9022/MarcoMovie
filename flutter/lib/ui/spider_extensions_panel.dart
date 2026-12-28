@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -200,7 +201,7 @@ class _SpiderExtensionsPanelState extends State<SpiderExtensionsPanel> {
       setState(() {
         _gatewayStatusOk = false;
         _gatewayStatusText =
-            '未发现局域网网关。请在 Android 端「设置 → 订阅与账号 → 局域网蜘蛛网关」开启服务，或手动填写地址。';
+            '未发现局域网网关。请在安卓手机「设置 → 局域网 → 局域网爬虫网关」开启服务，或手动填写地址。';
       });
       return;
     }
@@ -649,7 +650,9 @@ class _SpiderExtensionsPanelState extends State<SpiderExtensionsPanel> {
         IosSettingsGroup(
           header: '方案二：自建蜘蛛网关（进阶可选 · 零官方服务器）',
           footer:
-              '需要 Android 的插件由配对的手机或盒子执行。两台设备连入同一局域网，打开 Android 端蜘蛛网关，在这里填入地址和令牌。',
+              Platform.isWindows
+                  ? '手机和电脑连接同一局域网，使用相同的网站线路。在安卓手机「设置 → 局域网 → 局域网爬虫网关」开启服务，填写地址和令牌，测试连接后保存。启用后，瓜子、下饭等线路在本机适配失败时会把线路配置和查询交给配对设备。'
+                  : '需要 Android 的插件由配对的手机或盒子执行。两台设备连入同一局域网，打开 Android 端蜘蛛网关，在这里填入地址和令牌。',
           children: [
             IosSettingsSwitchRow(
               key: const ValueKey('spider-gateway-switch'),
@@ -1173,7 +1176,7 @@ class SpiderExtensionsGuidePage extends StatelessWidget {
                       _buildFaqRow(
                         question: '打开网关后，本来能直接播的线路会变慢吗？',
                         answer:
-                            '不会。系统严格遵循「本机优先」原则：本机已适配的 100+ 线路永远直接走本机，绝不经过网关。',
+                            '本机能够正常读取的线路仍在本机处理。需要安卓插件的线路或 Windows 上部分不兼容的线路才会使用已启用的网关。',
                       ),
                       _buildFaqRow(
                         question: '通过网关看 4K 电影会很耗家庭上传带宽吗？',

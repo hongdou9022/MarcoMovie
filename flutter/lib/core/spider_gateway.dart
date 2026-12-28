@@ -7,6 +7,10 @@ import 'package:http/io_client.dart';
 import 'models.dart';
 import 'spider_plugin_registry.dart';
 
+class SpiderGatewayTimeout extends FormatException {
+  const SpiderGatewayTimeout() : super('蜘蛛网关请求超时，请检查局域网 Android 端或自建服务状态');
+}
+
 /// Health report returned by a user-owned BYO Spider Gateway (`GET /marco-gateway/v1/health`).
 class SpiderGatewayHealth {
   final bool ok;
@@ -290,7 +294,7 @@ class SpiderGatewayClient {
       }
       return rawText;
     } on TimeoutException {
-      throw const FormatException('蜘蛛网关请求超时，请检查局域网 Android 端或自建服务状态');
+      throw const SpiderGatewayTimeout();
     } on FormatException {
       rethrow;
     } catch (e) {
