@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 /** A fresh, deadline-bound QuickJS context on the caller's worker. No storage, plugins or eval API. */
 final class MobileDanmuScript {
-    private static final String SHA256 = "13c4df8a026967b4c5a46755ab2e6bc28d711d04d8aee93fae58b3aab89ac4c9";
+    private static final String SHA256 = "60a11938b8d8223f39b952b7e5a3d35d722e0e57280f54d8bcb5f00501ebe855";
     private static final String FAILED = "{\"error\":\"danmu request failed\"}";
     private static final String BRIDGE =
             "globalThis.__ctRun=(method,json)=>{const e=globalThis.OmniDanmakuEngine;"

@@ -121,10 +121,28 @@ function ctMobileWindows(data, parts, startMs, endMs) {
             for (const item of window) comments.push(item);
             continue;
         }
-        // Retain temporal coverage within an overloaded window, including its endpoints.
+        // A uniform stride across the whole window can discard every comment in a quiet
+        // second. Give each occupied second a share, then reuse the spare capacity.
         window.sort((a, b) => a.time - b.time);
-        const stride = (window.length - 1) / (limit - 1);
-        for (let i = 0; i < limit; i++) comments.push(window[Math.round(i * stride)]);
+        const groups = [];
+        for (let start = 0; start < window.length;) {
+            const sec = Math.floor(Math.round(window[start].time * 1000) / 1000);
+            let stop = start + 1;
+            while (stop < window.length && Math.round(window[stop].time * 1000) < (sec + 1) * 1000) stop++;
+            groups.push({start, size: stop - start});
+            start = stop;
+        }
+        let remaining = limit;
+        const bySize = groups.slice().sort((a, b) => a.size - b.size);
+        for (let i = 0; i < bySize.length; i++) {
+            const group = bySize[i];
+            group.take = Math.min(group.size, Math.floor(remaining / (bySize.length - i)));
+            remaining -= group.take;
+        }
+        for (const {start, size, take} of groups) {
+            const stride = take > 1 ? (size - 1) / (take - 1) : 0;
+            for (let i = 0; i < take; i++) comments.push(window[start + Math.round(i * stride)]);
+        }
     }
     // At most 12 x 1,500 comments cross the bridge. An unaligned or split
     // window cannot promise adjacent coverage to the Java cache.

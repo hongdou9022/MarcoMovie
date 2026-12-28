@@ -22,7 +22,7 @@ UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(
 # The executable mobile danmu asset must match its reviewed digest AND pass the URL scan.
 # Keep the original private-value checks and restrict additional HTTPS origins to these files.
 MOBILE_DANMU_SCRIPT = 'android-mobile/src/main/assets/local_danmaku/engine.js'
-MOBILE_DANMU_SHA256 = '13c4df8a026967b4c5a46755ab2e6bc28d711d04d8aee93fae58b3aab89ac4c9'
+MOBILE_DANMU_SHA256 = '60a11938b8d8223f39b952b7e5a3d35d722e0e57280f54d8bcb5f00501ebe855'
 MOBILE_DANMU_HOSTS = {
     MOBILE_DANMU_SCRIPT: {
         'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',

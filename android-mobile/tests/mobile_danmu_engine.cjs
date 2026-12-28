@@ -267,6 +267,18 @@ async function nativeWindow() {
     assert.equal(crowded.comments[0].text, "0");
     assert.equal(crowded.comments[1499].text, "20999");
 
+    // A burst must not remove whole seconds of the quieter half of the window.
+    const uneven = [];
+    for (let i = 0; i < 6000; i++) uneven.push(encode(690000 + i * 2, "dense" + i));
+    for (let i = 0; i < 15; i++) uneven.push(encode(705000 + i * 1000, "sparse" + i));
+    binary = Buffer.concat(uneven.reverse()).toString("base64");
+    const sampled = await native({url, startMs: 690000, endMs: 720000});
+    assert.equal(sampled.comments.length, 1500);
+    assert.equal(sampled.comments.filter(row => row.text.startsWith("sparse")).length, 15);
+    assert.equal(sampled.comments[0].text, "dense0");
+    assert.equal(sampled.comments[1499].text, "sparse14");
+    assert.ok(sampled.comments.every((row, n, list) => !n || row.time > list[n - 1].time));
+
     // Straddle a real segment edge. Keep [start, end) and do not cache the two
     // partial responses as if we had returned every other 30-second window.
     split = {
