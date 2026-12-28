@@ -522,9 +522,15 @@ void main() {
         23000);
     final site = v2.catalog.config.sites.single;
     const video = CmsVideo(id: 'sample', title: '分季合辑');
+    expect(v2.playbackMedia(h(12345, episode: '第17集')), second['mediaId']);
+    expect(v2.playbackMedia(firstCard), media['mediaId']);
+    expect(v2.playbackMedia(h(12345, episode: '第32集')), isNull);
+    var favoriteEvents = 0;
+    v2.onFavoritesChanged = () => favoriteEvents++;
     expect(await v2.toggle(site, video, media: media['mediaId']), true);
     await sendAction();
     expect(v2.favorites, hasLength(2));
+    expect(favoriteEvents, 1);
     await v2.toggle(site, video, media: second['mediaId'], removeOnly: true);
     await v2.remove(firstCard.key, entry: firstCard);
     await sendAction();

@@ -136,6 +136,7 @@ class StorageService {
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
   final windowsAccountChanged = ValueNotifier<int>(0);
   final windowsDrivesChanged = ValueNotifier<int>(0);
+  final windowsFavoritesChanged = ValueNotifier<int>(0);
   final windowsMountsChanged = ValueNotifier<int>(0);
   static final _windowsSessions = Expando<StorageService>();
   static int? windowsDriveRevision(CmsSite site) {
@@ -185,7 +186,9 @@ class StorageService {
         };
       }
       windowsLibrary?.active = false;
+      windowsLibrary?.onFavoritesChanged = null;
       windowsLibrary = library;
+      library?.onFavoritesChanged = () => windowsFavoritesChanged.value++;
     }
     _windowsCatalog = value;
     _invalidateConfigCache();
@@ -4843,6 +4846,9 @@ class StorageService {
           }
         }
         rethrow;
+      }
+      if (windows && generation == windowsAccountChanged.value) {
+        windowsFavoritesChanged.value++;
       }
       if (!forPrivate && !file && !(windows && site.api.startsWith('alist://account/'))) {
         final tombs = _readSyncTombstones();

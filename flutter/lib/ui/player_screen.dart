@@ -1982,6 +1982,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       _activeVideo.id,
       forPrivate: _activeSite.isEffectivelyPrivate,
     );
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.addListener(_refreshWindowsFavorite);
+      _isFavorite = _readWindowsFavorite();
+    }
     _liveCompanionGroupNotifier.value = widget.initialLiveChannel?.group ?? '';
     if (_canUseIosAvPlayerEngine) {
       final avCtrl = widget.debugIosAvPlayerController ?? IosAvPlayerController();
@@ -4988,6 +4992,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ? _sourceAbort!
         : (_sourceAbort = Completer<void>());
     final session = ++_playSession;
+    if (Platform.isWindows) _isFavorite = _readWindowsFavorite();
     final routes=widget.storage.windowsCatalog?.routes;
     _windowsAttempt=routes!=null&&!_isLiveStream && widget.storage.windowsLibrary?.owns(_activeSite.key)==true?
         WindowsRouteAttempt(routes,_activeSite.key,_activeVideo.id,_currentLine,_currentEpisode.name):null;
@@ -6074,15 +6079,45 @@ class _PlayerScreenState extends State<PlayerScreen>
     _showHud('已退出投屏，恢复本机播放');
   }
 
+  String? _windowsFavoriteMedia() {
+    final lib = widget.storage.windowsLibrary;
+    if (lib == null || !lib.owns(_activeSite.key) || _lines.isEmpty ||
+        _currentLine.episodes.isEmpty) return null;
+    return lib.playbackMedia(WatchHistoryEntry(
+      site: _activeSite.key, id: _activeVideo.id, title: _activeVideo.title,
+      episode: _currentEpisode.name, index: _episodeIndex,
+    ));
+  }
+
+  bool _readWindowsFavorite() {
+    final media = _windowsFavoriteMedia();
+    if (media != null) {
+      return widget.storage.windowsLibrary!.isFavorite(
+          '${_activeSite.key}\n${_activeVideo.id}', media: media);
+    }
+    return widget.storage.isFavorite(_activeSite.key, _activeVideo.id,
+        forPrivate: _activeSite.isEffectivelyPrivate);
+  }
+
+  void _refreshWindowsFavorite() {
+    if (!mounted) return;
+    final value = _readWindowsFavorite();
+    if (value != _isFavorite) setState(() => _isFavorite = value);
+  }
+
   Future<void> _handleFavoriteTap(Rect? anchorRect) async {
     final site = _activeSite, video = _activeVideo;
     final generation = widget.storage.windowsAccountChanged.value;
+    final media = Platform.isWindows ? _windowsFavoriteMedia() : null;
     bool current() => mounted && (!Platform.isWindows ||
+        media == _windowsFavoriteMedia() &&
         (generation == widget.storage.windowsAccountChanged.value &&
         _activeSite.key == site.key && _activeVideo.id == video.id));
     final bool next;
     try {
-      next = await widget.storage.toggleFavorite(site, video);
+      next = media == null
+          ? await widget.storage.toggleFavorite(site, video)
+          : await widget.storage.windowsLibrary!.toggle(site, video, media: media);
     } catch (error) {
       if (!Platform.isWindows) rethrow;
       if (current()) _showHud(error is FormatException ? error.message : '收藏未保存，请检查本机存储');
@@ -6090,6 +6125,11 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     if (!mounted || !current()) return;
     setState(() => _isFavorite = next);
+    if (Platform.isWindows) {
+      _showHud(next ? '已收藏' : '已取消收藏');
+      _scheduleHide();
+      return;
+    }
     if (next) {
       unawaited(
         FavoritePostcardFlightOverlay.show(
@@ -6691,6 +6731,9 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   void dispose() {
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.removeListener(_refreshWindowsFavorite);
+    }
     if (Platform.isWindows) {
       widget.storage.windowsAccountChanged.removeListener(_leaveExpiredWindowsSession);
     }
@@ -12933,6 +12976,9 @@ class _PlayerScreenState extends State<PlayerScreen>
         _winQualityController.isAvailableForPlayer(_player);
     return DesktopPlayerHud(
       embedded: widget.embedded,
+      isFavorite: _isFavorite,
+      onToggleFavorite: Platform.isWindows && !_isLiveStream
+          ? () => unawaited(_handleFavoriteTap(null)) : null,
       title: _displayTitle,
       playing: _playing,
       isLive: _isLiveStream,

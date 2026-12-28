@@ -686,6 +686,9 @@ class _DetailScreenState extends State<DetailScreen> {
       _video.id,
       forPrivate: _activeSite.isEffectivelyPrivate,
     );
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.addListener(_refreshWindowsFavorite);
+    }
     _loadScrapeOverride();
     _seedCachedExternalFields();
     _windowsHeroHasLandscape = !_activeSite.isEffectivelyPrivate &&
@@ -831,8 +834,19 @@ class _DetailScreenState extends State<DetailScreen> {
     return PlayerEnterTransition.decodePosterBytes(bytes);
   }
 
+  void _refreshWindowsFavorite() {
+    if (!mounted) return;
+    setState(() {
+      _isFavorite = widget.storage.isFavorite(_activeSite.key, _video.id,
+          forPrivate: _activeSite.isEffectivelyPrivate);
+    });
+  }
+
   @override
   void dispose() {
+    if (Platform.isWindows) {
+      widget.storage.windowsFavoritesChanged.removeListener(_refreshWindowsFavorite);
+    }
     if (_windowsDarkSurfaceApplied) {
       _windowsDarkSurfaceApplied = false;
       scheduleMicrotask(() {

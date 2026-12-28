@@ -127,6 +127,9 @@ class WindowsLibrary extends ChangeNotifier {
 
   List<WatchHistoryEntry> history = [];
   List<FavoriteEntry> favorites = [];
+  VoidCallback? onFavoritesChanged;
+  String? playbackMedia(WatchHistoryEntry h) =>
+      _candidates(h.key, 'play', h.toJson()).singleOrNull?['mediaId'];
   Iterable<Json> _values(String kind) sync* {
     for (final row in rows.values) {
       if (row['kind'] == kind && row['deleted'] != true) {
@@ -257,9 +260,18 @@ class WindowsLibrary extends ChangeNotifier {
     }
     history = hist.values.toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
+    final previous = favorites;
     favorites = fav.values.toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
-    if (active) notifyListeners();
+    if (active) {
+      if (previous.length != favorites.length ||
+          Iterable<int>.generate(previous.length).any((i) =>
+              previous[i].key != favorites[i].key ||
+              cardMedia(previous[i]) != cardMedia(favorites[i]))) {
+        onFavoritesChanged?.call();
+      }
+      notifyListeners();
+    }
   }
 
   bool owns(String site) => active && site.startsWith(catalog.prefix);

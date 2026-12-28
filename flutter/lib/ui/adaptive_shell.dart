@@ -1462,6 +1462,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       widget.storage.windowsAccountChanged.addListener(_onWindowsAccountChanged);
       widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
       widget.storage.windowsMountsChanged.addListener(_onWindowsMountsChanged);
+      widget.storage.windowsFavoritesChanged.addListener(_onWindowsMountsChanged);
     }
     widget.storage.historyCorruptionNotifier.addListener(_onHistoryCorruption);
     widget.storage.subscriptionsCorruptionNotifier.addListener(
@@ -3011,7 +3012,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       oldWidget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
       if (Platform.isWindows) {
         oldWidget.storage.windowsMountsChanged.removeListener(_onWindowsMountsChanged);
+        oldWidget.storage.windowsFavoritesChanged.removeListener(_onWindowsMountsChanged);
         widget.storage.windowsMountsChanged.addListener(_onWindowsMountsChanged);
+        widget.storage.windowsFavoritesChanged.addListener(_onWindowsMountsChanged);
         oldWidget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
         widget.storage.windowsDrivesChanged.addListener(_onWindowsDrivesChanged);
         oldWidget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
@@ -3082,6 +3085,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (Platform.isWindows) {
       widget.storage.windowsAccountChanged.removeListener(_onWindowsAccountChanged);
       widget.storage.windowsMountsChanged.removeListener(_onWindowsMountsChanged);
+      widget.storage.windowsFavoritesChanged.removeListener(_onWindowsMountsChanged);
       widget.storage.windowsDrivesChanged.removeListener(_onWindowsDrivesChanged);
     }
     unawaited(_flushPendingHistoryForCloseOrDispose());

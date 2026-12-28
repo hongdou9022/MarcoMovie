@@ -83,7 +83,12 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
     directory = WindowsDriveDirectory(widget.storage);
     widget.storage.windowsDrivesChanged.addListener(_expire);
     widget.storage.windowsMountsChanged.addListener(_expire);
+    widget.storage.windowsFavoritesChanged.addListener(_refreshFavorites);
     if (directory.roots.length == 1) _root(directory.roots.single);
+  }
+
+  void _refreshFavorites() {
+    if (mounted && directory.current) setState(() {});
   }
 
   void _expire() {
@@ -100,6 +105,7 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
   void dispose() {
     widget.storage.windowsDrivesChanged.removeListener(_expire);
     widget.storage.windowsMountsChanged.removeListener(_expire);
+    widget.storage.windowsFavoritesChanged.removeListener(_refreshFavorites);
     directory.close();
     super.dispose();
   }
@@ -185,7 +191,6 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
                   if (!directory.current) return;
                   try {
                     await widget.storage.toggleFavorite(site, item);
-                    if (mounted && directory.current) setState(() {});
                   } catch (_) {
                     if (mounted && directory.current)
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
