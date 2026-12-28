@@ -170,4 +170,47 @@ final class CloudTVSearchTests: XCTestCase {
             XCTAssertTrue(values.isEmpty)
         }
     }
+
+    #if DEBUG
+    private actor Gate {
+        private(set) var calls = 0
+        var ready = false
+        func release() { ready = true }
+        func run() async throws -> CloudTVDetailFlight.Output {
+            calls += 1
+            while !ready { try await Task.sleep(nanoseconds: 1_000_000) }
+            return (CmsVideo(id: "42", title: "示例"), false)
+        }
+    }
+
+    func testDetailLeaderCancellationLeavesOtherPageRunning() async throws {
+        let flights = CloudTVDetailFlight()
+        let gate = Gate()
+        let key = CloudTVDetailFlight.Key(site: site, video: CmsVideo(id: "42", title: "示例"),
+                                          context: CloudTVSearchContext(), storage: nil)
+        func waitFor(_ count: Int) async throws {
+            for _ in 0..<500 {
+                if await flights.waiterCount(key) == count { return }
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            throw CancellationError()
+        }
+        let leader = Task { try await flights.fetch(key) { try await gate.run() } }
+        defer { leader.cancel() }
+        try await waitFor(1)
+        let follower = Task { try await flights.fetch(key) { try await gate.run() } }
+        defer { follower.cancel() }
+        try await waitFor(2)
+        leader.cancel()
+        try await waitFor(1)
+        await gate.release()
+        do { _ = try await leader.value; XCTFail("Cancelled caller received a detail") }
+        catch is CancellationError {}
+        let result = try await follower.value
+        XCTAssertEqual(result.video.id, "42")
+        let calls = await gate.calls
+        XCTAssertEqual(calls, 1)
+        try await waitFor(0)
+    }
+    #endif
 }

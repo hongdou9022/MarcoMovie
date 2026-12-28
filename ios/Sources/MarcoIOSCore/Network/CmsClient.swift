@@ -268,6 +268,7 @@ public final class CmsClient: @unchecked Sendable {
     private var drpyHostsBySiteKey: [String: DrpySourceHost] = [:]
     private var inFlightScriptHostTasks: [String: (extFingerprint: String, token: UUID, task: Task<ScriptHost, Error>)] = [:]
     private var pythonSourceBySiteKey: [String: String] = [:]
+    private let detailFlights = CloudTVDetailFlight()
     private let detailCacheLock = NSLock()
     private var detailCache: [String: CachedDetailEntry] = [:]
     private var detailCacheOrder: [String] = []
@@ -521,8 +522,12 @@ public final class CmsClient: @unchecked Sendable {
         CspRuleEngines.clearCacheForTesting()
     }
 
+    private func detailKey(_ siteKey: String, _ videoId: String, revision: UInt64 = CloudTVScope.shared.driveRevision) -> String {
+        "\(revision)|\(siteKey.utf8.count):\(siteKey)\(videoId)"
+    }
+
     public func peekFreshCachedDetail(siteKey: String, videoId: String) -> CmsVideo? {
-        let key = "\(siteKey)|\(videoId)"
+        let key = detailKey(siteKey, videoId)
         detailCacheLock.lock()
         defer { detailCacheLock.unlock() }
         guard let entry = detailCache[key] else { return nil }
@@ -535,7 +540,7 @@ public final class CmsClient: @unchecked Sendable {
     }
 
     public func hasAuthoritativeEmptyDetail(siteKey: String, videoId: String) -> Bool {
-        let key = "\(siteKey)|\(videoId)"
+        let key = detailKey(siteKey, videoId)
         detailCacheLock.lock()
         defer { detailCacheLock.unlock() }
         guard let ts = detailEmptyCache[key] else { return false }
@@ -547,7 +552,7 @@ public final class CmsClient: @unchecked Sendable {
     }
 
     public func hasPendingDetailRetry(siteKey: String, videoId: String) -> Bool {
-        let key = "\(siteKey)|\(videoId)"
+        let key = detailKey(siteKey, videoId)
         detailCacheLock.lock()
         defer { detailCacheLock.unlock() }
         guard let ts = detailPendingRetryCache[key] else { return false }
@@ -558,8 +563,8 @@ public final class CmsClient: @unchecked Sendable {
         return true
     }
 
-    private func storeDetailCache(siteKey: String, videoId: String, video: CmsVideo, hadTransientShareError: Bool) {
-        let key = "\(siteKey)|\(videoId)"
+    private func storeDetailCache(revision: UInt64, siteKey: String, videoId: String, video: CmsVideo, hadTransientShareError: Bool) {
+        let key = detailKey(siteKey, videoId, revision: revision)
         let now = Date()
         detailCacheLock.lock()
         if video.lines.isEmpty && !hadTransientShareError {
@@ -578,6 +583,8 @@ public final class CmsClient: @unchecked Sendable {
         while detailCacheOrder.count > Self.detailCacheLimit {
             let evicted = detailCacheOrder.removeFirst()
             detailCache.removeValue(forKey: evicted)
+            detailEmptyCache.removeValue(forKey: evicted)
+            detailPendingRetryCache.removeValue(forKey: evicted)
         }
         detailCacheLock.unlock()
     }
@@ -3251,25 +3258,42 @@ public final class CmsClient: @unchecked Sendable {
         return try CmsParser.parseListing(lastBody)
     }
 
+    private func sharedRawDetail(site: CmsSite, video: CmsVideo, storage: IOSStorageManager?,
+                                 scope: CloudTVSearchContext) async throws -> CloudTVDetailFlight.Output {
+        guard site.subscriptionId.hasPrefix(CloudTVScope.prefix), !site.isExternalLibrarySite,
+              !site.isEffectivelyPrivate, !video.id.isEmpty else {
+            return try await fetchRawUnexpandedDetail(site: site, video: video, storage: storage)
+        }
+        guard scope.current, CloudTVScope.shared.accepts(site.subscriptionId) else { throw CancellationError() }
+        let key = CloudTVDetailFlight.Key(site: site, video: video, context: scope,
+                                          storage: storage.map { ObjectIdentifier($0) })
+        return try await detailFlights.fetch(key) { [self] in
+            try await fetchRawUnexpandedDetail(site: site, video: video, storage: storage)
+        }
+    }
+
     public func fetchDetail(
         site rawSite: CmsSite,
         video: CmsVideo,
         storage: IOSStorageManager? = nil,
         forceRefresh: Bool = false
     ) async throws -> CmsVideo {
+        let scope = CloudTVSearchContext()
         let site = await materializeEffectiveSite(rawSite, storage: storage)
+        try Task.checkCancellation()
+        guard scope.current, CloudTVScope.shared.accepts(site.subscriptionId) else { throw CancellationError() }
         if !forceRefresh, !video.id.isEmpty,
            let cached = peekFreshCachedDetail(siteKey: site.key, videoId: video.id),
            !hasPendingDetailRetry(siteKey: site.key, videoId: video.id)
         {
-            return sortDetailLines(cached, storage: storage)
+            return sortDetailLines(cached, storage: storage, subscription: site.subscriptionId)
         }
 
-        let (detailed, bypassShareExpansion) = try await fetchRawUnexpandedDetail(
-            site: site,
-            video: video,
-            storage: storage
+        let (detailed, bypassShareExpansion) = try await sharedRawDetail(
+            site: site, video: video, storage: storage, scope: scope
         )
+        try Task.checkCancellation()
+        guard scope.current else { throw CancellationError() }
         if bypassShareExpansion {
             return detailed
         }
@@ -3278,9 +3302,11 @@ public final class CmsClient: @unchecked Sendable {
         let (expanded, hadTransientShareError) = await CloudTVScope.$playbackSubscription.withValue(site.subscriptionId) {
             await expandMmShareLines(detailed, storage: storage)
         }
-        let sorted = sortDetailLines(expanded, storage: storage)
+        try Task.checkCancellation()
+        guard scope.current else { throw CancellationError() }
+        let sorted = sortDetailLines(expanded, storage: storage, subscription: site.subscriptionId)
         if !video.id.isEmpty {
-            storeDetailCache(siteKey: site.key, videoId: video.id, video: sorted, hadTransientShareError: hadTransientShareError)
+            storeDetailCache(revision: scope.drives, siteKey: site.key, videoId: video.id, video: sorted, hadTransientShareError: hadTransientShareError)
         }
         return sorted
     }
@@ -3296,19 +3322,22 @@ public final class CmsClient: @unchecked Sendable {
         stage1TimeoutSeconds: TimeInterval = 3.2,
         onRemainingExpanded: (@Sendable (CmsVideo) -> Void)? = nil
     ) async throws -> CmsVideo {
+        let scope = CloudTVSearchContext()
         let site = await materializeEffectiveSite(rawSite, storage: storage)
+        try Task.checkCancellation()
+        guard scope.current, CloudTVScope.shared.accepts(site.subscriptionId) else { throw CancellationError() }
         if !forceRefresh, !video.id.isEmpty,
            let cached = peekFreshCachedDetail(siteKey: site.key, videoId: video.id),
            !hasPendingDetailRetry(siteKey: site.key, videoId: video.id)
         {
-            return sortDetailLines(cached, storage: storage)
+            return sortDetailLines(cached, storage: storage, subscription: site.subscriptionId)
         }
 
-        let (detailed, bypassShareExpansion) = try await fetchRawUnexpandedDetail(
-            site: site,
-            video: video,
-            storage: storage
+        let (detailed, bypassShareExpansion) = try await sharedRawDetail(
+            site: site, video: video, storage: storage, scope: scope
         )
+        try Task.checkCancellation()
+        guard scope.current else { throw CancellationError() }
         if bypassShareExpansion {
             return detailed
         }
@@ -3317,8 +3346,10 @@ public final class CmsClient: @unchecked Sendable {
         let videoId = video.id
         let wrappedOnRemaining: (@Sendable (CmsVideo) -> Void)? = onRemainingExpanded.map { callback in
             { [weak self] mergedVideo in
+                guard scope.current else { return }
                 if let self = self, !videoId.isEmpty {
                     self.storeDetailCache(
+                        revision: scope.drives,
                         siteKey: siteKey,
                         videoId: videoId,
                         video: mergedVideo,
@@ -3338,10 +3369,13 @@ public final class CmsClient: @unchecked Sendable {
             onRemainingExpanded: wrappedOnRemaining
             )
         }
-        let sortedStage1 = sortDetailLines(stage1.video, storage: storage)
+        try Task.checkCancellation()
+        guard scope.current else { throw CancellationError() }
+        let sortedStage1 = sortDetailLines(stage1.video, storage: storage, subscription: site.subscriptionId)
         if !videoId.isEmpty {
             let pendingFull = stage1.hadTransientError || stage1.remainingShareCount > 0
             storeDetailCache(
+                revision: scope.drives,
                 siteKey: siteKey,
                 videoId: videoId,
                 video: sortedStage1,
@@ -3357,7 +3391,10 @@ public final class CmsClient: @unchecked Sendable {
               !site.isEffectivelyPrivate, !site.isExternalMediaLibrary else { throw CloudTVError.accountChanged }
         let effective = await materializeEffectiveSite(site, storage: storage)
         try Task.checkCancellation()
-        let result = try await fetchRawUnexpandedDetail(site: effective, video: CmsVideo(id: vod, title: ""), storage: storage)
+        let scope = CloudTVSearchContext()
+        let result = try await sharedRawDetail(site: effective, video: CmsVideo(id: vod, title: ""),
+                                               storage: storage, scope: scope)
+        guard scope.current else { throw CancellationError() }
         return result.video
     }
 
@@ -3732,8 +3769,12 @@ public final class CmsClient: @unchecked Sendable {
         }
 
         let shareClient = self.cloudShareClient
+        let revision = CloudTVScope.shared.driveRevision
+        let subscription = CloudTVScope.playbackSubscription
+        let sharePartition = "\(revision)|\(subscription.utf8.count):\(subscription)"
         let cookieLookup: (@Sendable (String) -> String?)? = storage.map { st in
             { driveKey in
+                guard revision == CloudTVScope.shared.driveRevision else { return nil }
                 let cred = st.netdiskCredential(for: driveKey)
                 return cred.isEmpty ? nil : cred
             }
@@ -3818,7 +3859,10 @@ public final class CmsClient: @unchecked Sendable {
                 case .expanded(let url, let episodes, let shareWarnings):
                     expandedByUrl[url] = episodes
                     detailCacheLock.lock()
-                    detailShareEpisodeCache[url] = episodes
+                    if revision == CloudTVScope.shared.driveRevision {
+                        if detailShareEpisodeCache.count >= Self.detailCacheLimit { detailShareEpisodeCache.removeAll() }
+                        detailShareEpisodeCache[sharePartition + url] = episodes
+                    }
                     detailCacheLock.unlock()
                     for w in shareWarnings where !w.isEmpty && !successWarnings.contains(w) {
                         successWarnings.append(w)
@@ -3830,7 +3874,7 @@ public final class CmsClient: @unchecked Sendable {
                 case .transientError(let url, let reason):
                     hadTransient = true
                     detailCacheLock.lock()
-                    let previous = detailShareEpisodeCache[url]
+                    let previous = detailShareEpisodeCache[sharePartition + url]
                     detailCacheLock.unlock()
                     if let previous = previous, !previous.isEmpty {
                         expandedByUrl[url] = previous
@@ -4042,10 +4086,11 @@ public final class CmsClient: @unchecked Sendable {
         return (sortedStage1, stage2Shares.count, stage1EffectiveTransient)
     }
 
-    private func sortDetailLines(_ video: CmsVideo, storage: IOSStorageManager?) -> CmsVideo {
+    private func sortDetailLines(_ video: CmsVideo, storage: IOSStorageManager?,
+                                 subscription: String = CloudTVScope.playbackSubscription) -> CmsVideo {
         guard video.lines.count > 1 else { return video }
         let prefs = storage?.preferences() ?? PlaybackPreferences()
-        let loggedIn = Set(storage?.loggedInNetdiskDrives() ?? [])
+        let loggedIn = Set(storage?.loggedInNetdiskDrives(subscription: subscription) ?? [])
         var copy = video
         copy.lines = Self.sortLinesByNetdiskPreference(
             video.lines,
