@@ -46,6 +46,14 @@ import 'web_media_resolver.dart';
 
 export 'doh_resolver.dart';
 
+typedef _DetailFlight = ({
+  Future<CmsVideo> future,
+  bool forceRefresh,
+  int reqId,
+  Completer<void>? owner,
+  int generation,
+});
+
 /// HTTP CMS client with TVBox `okhttp/3.15` User-Agent parity, system certificate validation for third-party
 /// CMS hosts, multi-depot (`urls`/`storeHouse`) resolution, and bounded concurrent search.
 class CmsClient {
@@ -2433,8 +2441,7 @@ class CmsClient {
   // the video as authoritatively delisted, yet still forces ordinary re-entry
   // and DetailScreen to bypass stale embedded card lines and re-query upstream.
   final Map<String, DateTime> _detailPendingRetryCache = {};
-  final Map<String, ({Future<CmsVideo> future, bool forceRefresh, int reqId})>
-      _detailInFlight = {};
+  final Map<String, _DetailFlight> _detailInFlight = {};
   // Tracks latest request ownership strictly while at least one request for a
   // cache key is in flight; entries are removed immediately when activeCount
   // drops to 0 so memory stays bounded to active requests only.
@@ -2583,6 +2590,7 @@ class CmsClient {
 
   Future<CmsVideo> _fetchDetail(CmsSite site, CmsVideo fallback, {
     required bool forceRefresh,
+    bool allowRecovery = true,
   }) async {
     _requireSourceAdapter(site);
     if (fallback.id.trim().isEmpty) {
@@ -2637,7 +2645,46 @@ class CmsClient {
     final existingFlight = _detailInFlight[cacheKey];
     final callerAbort = Zone.current[_cancelKey] as Completer<void>?;
     final canJoinExisting = existingFlight != null &&
+        (!Platform.isWindows || existingFlight.generation == _detailCacheGeneration) &&
         (!forceRefresh || existingFlight.forceRefresh);
+    if (canJoinExisting && Platform.isWindows) {
+      final wait = Stopwatch()..start();
+      final owner = existingFlight.owner;
+      try {
+        final joined = await Future.any([
+          existingFlight.future,
+          for (final abort in [callerAbort, owner])
+            if (abort != null)
+              abort.future.then<CmsVideo>((_) => throw StateError('片源加载已取消')),
+        ]);
+        return _mergeDetail(joined, fallback);
+      } catch (error) {
+        final remaining = timeout - wait.elapsed;
+        if (!allowRecovery || error is TimeoutException ||
+            owner?.isCompleted != true || _sourceCancelled() ||
+            remaining <= Duration.zero ||
+            existingFlight.generation != _detailCacheGeneration ||
+            _detailCacheKey(site, fallback) != cacheKey) rethrow;
+        // Only the first surviving caller retires the abandoned request.
+        // Others re-enter the map and join its replacement, even when the
+        // original network operation cannot be interrupted.
+        StorageService.windowsStorageFor(site);
+        if (identical(_detailInFlight[cacheKey], existingFlight)) {
+          _detailInFlight.remove(cacheKey);
+        }
+        final stop = Completer<void>();
+        final timer = Timer(remaining, () => stop.complete());
+        try {
+          return await runSourceOperation(
+            () => _fetchDetail(site, fallback, forceRefresh: forceRefresh,
+                allowRecovery: false),
+            cancellation: stop,
+          );
+        } finally {
+          timer.cancel();
+        }
+      }
+    }
     if (canJoinExisting) {
       try {
         final joined = await Future.any([
@@ -2671,8 +2718,7 @@ class CmsClient {
         ? Map<String, List<CmsEpisode>>.of(_detailShareCache[cacheKey]!)
         : null;
 
-    late final ({Future<CmsVideo> future, bool forceRefresh, int reqId})
-        flightEntry;
+    late final _DetailFlight flightEntry;
     final flight = () async {
       try {
         final CmsVideo fetched;
@@ -2694,6 +2740,9 @@ class CmsClient {
           }
           rethrow;
         }
+        if (Platform.isWindows && _sourceCancelled()) {
+          throw StateError('片源加载已取消');
+        }
         final partialDetailCb = Zone.current[_partialDetailKey]
             as void Function(CmsSite owner, CmsVideo partial)?;
         final expandResult = await _expandMmShareLines(
@@ -2707,7 +2756,8 @@ class CmsClient {
         final expanded = expandResult.video;
         final hasPlayable = expanded.lines.any((l) => l.episodes.isNotEmpty);
         final tracker = _detailFlightTracker[cacheKey];
-        final isLatest = cacheGen == _detailCacheGeneration &&
+        final isLatest = (!Platform.isWindows || !_sourceCancelled()) &&
+            cacheGen == _detailCacheGeneration &&
             tracker != null &&
             tracker.latestRequestId == reqId;
 
@@ -2824,7 +2874,8 @@ class CmsClient {
         }
       }
     }();
-    flightEntry = (future: flight, forceRefresh: forceRefresh, reqId: reqId);
+    flightEntry = (future: flight, forceRefresh: forceRefresh, reqId: reqId,
+        owner: Platform.isWindows ? callerAbort : null, generation: cacheGen);
     _detailInFlight[cacheKey] = flightEntry;
     try {
       return await flight;
