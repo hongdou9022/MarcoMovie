@@ -680,7 +680,7 @@ jobs:
   build-ios14:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
     name: ${{ github.event_name == 'workflow_dispatch' && 'Build iOS 15.0+ Native Compat (.ipa unsigned, Xcode 26 / iOS 15.0+ Universal)' || 'Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)' }}
-    needs: [verify-and-checks]
+    needs: [verify-and-checks, verify-ios-simulator]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 60
     env:
