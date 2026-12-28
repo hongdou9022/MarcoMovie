@@ -52,7 +52,9 @@ class _WindowsTitleSuggestionsState extends State<WindowsTitleSuggestions> {
     }
     if (oldWidget.controller != widget.controller ||
         oldWidget.submitted != widget.submitted ||
-        !listEquals(oldWidget.recent, widget.recent)) _changed();
+        !listEquals(oldWidget.recent, widget.recent)) {
+      _changed();
+    }
   }
 
   void _changed() {
@@ -62,12 +64,15 @@ class _WindowsTitleSuggestionsState extends State<WindowsTitleSuggestions> {
     if (_titles.isNotEmpty) setState(() => _titles = const []);
     if (value.isComposingRangeValid && !value.composing.isCollapsed ||
         value.text.trim() == widget.submitted ||
-        windowsTitleKey(value.text).isEmpty) return;
+        windowsTitleKey(value.text).isEmpty) {
+      return;
+    }
     _timer = Timer(const Duration(milliseconds: 150), () async {
       final result = await compute(
           suggestWindowsTitles, (text: value.text, recent: widget.recent));
-      if (mounted && _generation == generation)
+      if (mounted && _generation == generation) {
         setState(() => _titles = result);
+      }
     });
   }
 

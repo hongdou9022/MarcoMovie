@@ -2664,7 +2664,9 @@ class CmsClient {
             owner?.isCompleted != true || _sourceCancelled() ||
             remaining <= Duration.zero ||
             existingFlight.generation != _detailCacheGeneration ||
-            _detailCacheKey(site, fallback) != cacheKey) rethrow;
+            _detailCacheKey(site, fallback) != cacheKey) {
+          rethrow;
+        }
         // Only the first surviving caller retires the abandoned request.
         // Others re-enter the map and join its replacement, even when the
         // original network operation cannot be interrupted.

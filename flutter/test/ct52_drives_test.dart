@@ -80,6 +80,19 @@ void main() {
     final item = (await client.fetchCategory(site, '', 1)).videos.single;
     expect(await storage.toggleFavorite(site, item), true);
     expect(storage.isFavorite(site.key, item.id), true);
+    expect(storage.getFavorites(), isEmpty);
+    expect(storage.exportSyncPayload(), isNot(contains(item.id)));
+    await storage.upsertWatchHistory(WatchHistoryEntry(
+        site: site.key,
+        id: item.id,
+        title: item.title,
+        position: 12345,
+        duration: 60000,
+        updated: 100000));
+    expect(
+        storage.getWatchHistory(windowsSite: site.key).single.position, 12345);
+    expect(storage.getWatchHistory(), isEmpty);
+    expect(storage.exportSyncPayload(), isNot(contains(site.key)));
     expect(
         (await client.resolveEpisodeForPlayback(
                 site, item.lines.first.episodes.first))
@@ -88,6 +101,8 @@ void main() {
     expect(storage.getSubscriptions(), isEmpty);
     publish({});
     expect(dir.current, false);
+    expect(storage.getWatchHistory(windowsSite: site.key), isEmpty);
+    expect(storage.isFavorite(site.key, item.id), false);
     await expectLater(client.fetchCategory(site, '', 2),
         throwsA(isA<PersonalCloudException>()));
     await expectLater(
@@ -135,9 +150,25 @@ void main() {
         (await client.fetchCategory(mount, folder.id, 1)).videos.single;
     expect(file.id, '/media/资料/合成剧.mp4');
     expect(paths, ['/media', '/media', '/media/资料']);
+    expect(await storage.toggleFavorite(mount, file), true);
+    await storage.upsertWatchHistory(WatchHistoryEntry(
+        site: mount.key,
+        id: file.id,
+        title: file.title,
+        position: 4500,
+        duration: 120000,
+        updated: 100000));
+    expect(
+        storage.getWatchHistory(windowsSite: mount.key).single.position, 4500);
+    expect(storage.exportSyncPayload(), isNot(contains('合成剧.mp4')));
+    expect(storage.getFavorites(), isEmpty);
+    expect(storage.windowsFileFavorites(mount), contains(file.id));
     storage.useWindowsCatalog(WindowsCatalog('other'));
     expect(storage.windowsAlistMounts, isEmpty);
+    expect(storage.isFavorite(mount.key, file.id), false);
+    expect(storage.getWatchHistory(windowsSite: mount.key), isEmpty);
     storage.useWindowsCatalog(null);
+    expect(storage.isFavorite(mount.key, file.id), true);
     await storage.setWindowsFolderLink(entry.id, null);
     expect(WindowsDriveDirectory.available(storage), false);
   }, skip: !Platform.isWindows);

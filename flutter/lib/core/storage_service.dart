@@ -1971,14 +1971,17 @@ class StorageService {
       for (final item in windowsFolderLinks.entries) {
         final id = item.key.substring(6);
         if (_prefs.getString('alist.account.$id') == null) continue;
-        mounts.add(CmsSite(key:item.key,name:item.value,type:1,api:'alist://account/$id'));
+        mounts.add(CmsSite(key:'desktop_${item.key}_${windowsCatalog?.owner ?? 'local'}',
+            name:item.value,type:1,api:'alist://account/$id'));
       }
     } catch (_) {
       // A malformed shortcut list must not prevent access to manual mounts.
     }
     for (final entry in getSubscriptions()) {
       if (!entry.enabled || entry.isEffectivelyPrivate || entry.format != 'AList' ||
-          !entry.id.startsWith('alist_')) continue;
+          !entry.id.startsWith('alist_')) {
+        continue;
+      }
       final id = entry.id.substring(6);
       final raw = _prefs.getString('alist.account.$id');
       if (raw == null || id.isEmpty) continue;
@@ -4373,7 +4376,38 @@ class StorageService {
     }
   }
 
-  List<WatchHistoryEntry> getWatchHistory({bool forPrivate = false}) {
+  // Shortcuts have no subscription and must never contribute local paths
+  // or personal file IDs to the public history/favorites sync payload.
+  static final _shortcutSite = RegExp(
+      r'^desktop_(quark|uc|baidu|ali|alist_[0-9a-f]{64})_(.+)$');
+  bool _isWindowsShortcut(String site) =>
+      Platform.isWindows && _shortcutSite.hasMatch(site);
+
+  bool _shortcutAvailable(String site) {
+    final match = _shortcutSite.firstMatch(site);
+    if (match == null || match[2] != (windowsCatalog?.owner ?? 'local')) return false;
+    final provider = match[1]!;
+    return provider.startsWith('alist_')
+        ? windowsFolderLinks.containsKey(provider)
+        : isNetdiskLoggedIn(provider);
+  }
+
+  List<WatchHistoryEntry> _shortcutHistory(String site) {
+    final raw = _prefs.getString('windows.history.$site') ?? '[]';
+    return (jsonDecode(raw) as List)
+        .map((v) => WatchHistoryEntry.fromJson(v as Map<String,dynamic>))
+        .where((v) => v.site == site).toList();
+  }
+
+  List<WatchHistoryEntry> getWatchHistory({bool forPrivate = false, String? windowsSite}) {
+    if (windowsSite != null && _isWindowsShortcut(windowsSite)) {
+      if (!_shortcutAvailable(windowsSite)) return const [];
+      try {
+        return _shortcutHistory(windowsSite);
+      } on Object {
+        return const [];
+      }
+    }
     if(!forPrivate && windowsLibrary!=null)return windowsLibrary!.history;
     return _localHistory(forPrivate:forPrivate);
   }
@@ -4515,6 +4549,17 @@ class StorageService {
     bool triggerSync = true,
     bool? syncImmediate,
   }) {
+    if (_isWindowsShortcut(entry.site)) {
+      final revision = windowsDrivesChanged.value;
+      return _runSequentialMutation(() async {
+        if (revision != windowsDrivesChanged.value || !_shortcutAvailable(entry.site)) return;
+        final rows = CmsParser.upsertHistory(_shortcutHistory(entry.site), entry);
+        if (await _prefs.setString('windows.history.${entry.site}',
+            jsonEncode(rows.map((v) => v.toJson()).toList()))) {
+          watchHistoryRevision.value++;
+        }
+      });
+    }
     if(Platform.isWindows && entry.site.startsWith('ct@')){
       return windowsLibrary?.record(entry,event:immediate)??Future.value();
     }
@@ -4737,7 +4782,19 @@ class StorageService {
     }
   }
 
+  Set<String> _shortcutFavorites(String site) {
+    if (!_shortcutAvailable(site)) return const {};
+    try {
+      final raw = _prefs.getString('windows.favorites.$site') ?? '[]';
+      return (jsonDecode(raw) as List)
+          .map((v) => (v as Map)['id'] as String).toSet();
+    } on Object {
+      return const {};
+    }
+  }
+
   Set<String> windowsFileFavorites(CmsSite site) {
+    if (_isWindowsShortcut(site.key)) return _shortcutFavorites(site.key);
     final private = site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
     return _localFavorites(forPrivate: private)
         .where((f) => f.site == site.key).map((f) => f.id).toSet();
@@ -4748,6 +4805,7 @@ class StorageService {
     String videoId, {
     bool forPrivate = false,
   }) {
+    if (_isWindowsShortcut(siteKey)) return _shortcutFavorites(siteKey).contains(videoId);
     if(windowsLibrary?.owns(siteKey)==true)return windowsLibrary!.isFavorite('$siteKey\n$videoId');
     final effectivePrivate = forPrivate || _privateSiteKeySet().contains(siteKey);
     final target = '$siteKey\n$videoId';
@@ -4770,6 +4828,7 @@ class StorageService {
     }
     final windows = Platform.isWindows;
     final generation = windowsAccountChanged.value;
+    final shortcut = _isWindowsShortcut(site.key);
     final file = windows && video.id.startsWith('mmcloudlib://play?');
     final uri = file ? Uri.tryParse(video.id) : null;
     final provider = uri?.queryParameters['provider'] ?? '';
@@ -4780,6 +4839,9 @@ class StorageService {
     final config = configKey.isEmpty ? null : _prefs.getString(configKey);
     return _runSequentialMutation(() async {
       if (windows && generation != windowsAccountChanged.value) return false;
+      if (shortcut && !_shortcutAvailable(site.key)) {
+        throw const FormatException('目录或账号已更改，请重新打开');
+      }
       if (file && !removeOnly) {
         final account = uri?.queryParameters['account'] ?? '';
         final root = PersonalCloudLibrary.windowsRoot(site);
@@ -4797,7 +4859,8 @@ class StorageService {
       }
       final forPrivate =
           site.isEffectivelyPrivate || _privateSiteKeySet().contains(site.key);
-      final storageKey = forPrivate ? keyPrivateFavorites : keyFavorites;
+      final storageKey = shortcut ? 'windows.favorites.${site.key}'
+          : forPrivate ? keyPrivateFavorites : keyFavorites;
       final original = windows ? _prefs.getString(storageKey) : null;
       final raw = windows ? jsonDecode(original ?? '[]') as List : null;
       final current = raw == null ? _localFavorites(forPrivate: forPrivate).toList()
@@ -4850,7 +4913,7 @@ class StorageService {
       if (windows && generation == windowsAccountChanged.value) {
         windowsFavoritesChanged.value++;
       }
-      if (!forPrivate && !file && !(windows && site.api.startsWith('alist://account/'))) {
+      if (!forPrivate && !file && !shortcut) {
         final tombs = _readSyncTombstones();
         if (nowFav) {
           tombs['add:$targetKey'] = now;

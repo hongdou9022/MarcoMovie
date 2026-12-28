@@ -93,12 +93,13 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
 
   void _expire() {
     _generation++;
-    if (mounted)
+    if (mounted) {
       setState(() {
         _site = null;
         _trail.clear();
         _rows.clear();
       });
+    }
   }
 
   @override
@@ -192,9 +193,10 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
                   try {
                     await widget.storage.toggleFavorite(site, item);
                   } catch (_) {
-                    if (mounted && directory.current)
+                    if (mounted && directory.current) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                           const SnackBar(content: Text('收藏未保存，请检查授权或本机存储')));
+                    }
                   }
                 }));
   }
@@ -256,8 +258,9 @@ class _WindowsDriveBrowserState extends State<WindowsDriveBrowser> {
                               key: ValueKey(_trail.last.$1),
                               itemCount: _rows.length + 1,
                               itemBuilder: (context, i) {
-                                if (i < _rows.length)
+                                if (i < _rows.length) {
                                   return _entry(site, _rows[i], saved);
+                                }
                                 return Padding(
                                     padding: const EdgeInsets.all(18),
                                     child: Center(
@@ -324,8 +327,9 @@ class _WindowsMountSettingsState extends State<WindowsMountSettings> {
                         onPressed: () => Navigator.pop(c, true),
                         child: const Text('移除'))
                   ]));
-      if (!mounted || confirm != true || scope != storage.windowsMountScope)
+      if (!mounted || confirm != true || scope != storage.windowsMountScope) {
         return;
+      }
     }
     setState(() {
       busy = true;
@@ -333,7 +337,9 @@ class _WindowsMountSettingsState extends State<WindowsMountSettings> {
     });
     try {
       if (remove != null) {
-        await storage.setWindowsFolderLink(remove.key, null);
+        final id =
+            remove.api.substring(ExternalMediaLibrary.alistPrefix.length);
+        await storage.setWindowsFolderLink('alist_$id', null);
       } else {
         final entry = await AlistNasLibrary.login(fields[0].text.trim(),
             rootPath: fields[1].text,

@@ -2681,7 +2681,7 @@ class _DetailScreenState extends State<DetailScreen> {
   WatchHistoryEntry? _findBookmark([CmsVideo? currentVideo]) {
     if (_activeSite.isEffectivelyPrivate) return null;
     final video = currentVideo ?? _video;
-    final history = widget.storage.getWatchHistory();
+    final history = widget.storage.getWatchHistory(windowsSite: _activeSite.key);
     final library = widget.storage.windowsLibrary;
     if (library != null && library.owns(_activeSite.key) &&
         widget.windowsMedia != null && _activeSite.key == widget.site.key &&

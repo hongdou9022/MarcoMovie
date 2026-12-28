@@ -67,8 +67,9 @@ List<String> suggestWindowsTitles(WindowsTitleQuery request) {
     final weight = score * 4 +
         (preferred.contains(canonical) ? 2 : 0) +
         (entry.key == canonical ? 1 : 0);
-    if (weight > (scores[canonical]?.$1 ?? 0))
+    if (weight > (scores[canonical]?.$1 ?? 0)) {
       scores[canonical] = (weight, current);
+    }
   }
   final names = scores.keys.toList()
     ..sort((a, b) {

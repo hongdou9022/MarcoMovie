@@ -4493,7 +4493,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   WatchHistoryEntry? _historyForCurrentEpisode() {
     if (_activeSite.isEffectivelyPrivate) return null;
-    for (final entry in widget.storage.getWatchHistory()) {
+    for (final entry in widget.storage.getWatchHistory(windowsSite: _activeSite.key)) {
       if (!widget.storage.matchesHistorySite(entry, _activeSite) || entry.id != _activeVideo.id) continue;
       final wogg = WoggSource.supports(_activeSite);
       final library = widget.storage.windowsLibrary;
@@ -4996,7 +4996,8 @@ class _PlayerScreenState extends State<PlayerScreen>
         : (_sourceAbort = Completer<void>());
     final session = ++_playSession;
     if (Platform.isWindows) {
-      _windowsPlayingEpisode = _isLiveStream ? null : _currentEpisode;
+      _windowsPlayingEpisode = _isLiveStream || _lines.isEmpty ||
+          _currentLine.episodes.isEmpty ? null : _currentEpisode;
       _isFavorite = _readWindowsFavorite();
     }
     final routes=widget.storage.windowsCatalog?.routes;
@@ -6088,7 +6089,9 @@ class _PlayerScreenState extends State<PlayerScreen>
   String? _windowsFavoriteMedia() {
     final lib = widget.storage.windowsLibrary;
     if (lib == null || !lib.owns(_activeSite.key) || _lines.isEmpty ||
-        _currentLine.episodes.isEmpty) return null;
+        _currentLine.episodes.isEmpty) {
+      return null;
+    }
     return lib.playbackMedia(WatchHistoryEntry(
       site: _activeSite.key, id: _activeVideo.id, title: _activeVideo.title,
       episode: _currentEpisode.name, index: _episodeIndex,

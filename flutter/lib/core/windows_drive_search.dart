@@ -81,8 +81,9 @@ class WindowsDriveSearch {
           return null;
         }
       }
-      if (inner.startsWith('http://') || inner.startsWith('https://'))
+      if (inner.startsWith('http://') || inner.startsWith('https://')) {
         return _share(inner);
+      }
       return _labels(uri.host).firstOrNull;
     }
     if (uri.scheme == 'mmcloudlib') return uri.queryParameters['provider'];
@@ -95,16 +96,18 @@ class WindowsDriveSearch {
 
   static bool _stream(String text) {
     if (_scheme.hasMatch(text)) return true;
-    if (!text.startsWith('http://') && !text.startsWith('https://'))
+    if (!text.startsWith('http://') && !text.startsWith('https://')) {
       return false;
+    }
     return _media.hasMatch(Uri.tryParse(text)?.path ?? '') &&
         _share(text) == null;
   }
 
   static Set<String> _site(CmsSite site) {
     final api = site.api.toLowerCase();
-    if (_direct.hasMatch(site.name) || site.name.contains('直连'))
+    if (_direct.hasMatch(site.name) || site.name.contains('直连')) {
       return const {};
+    }
     final names = {
       ..._labels(site.name),
       ..._labels(site.originalKey ?? '', bare: false),
@@ -121,7 +124,9 @@ class WindowsDriveSearch {
         api.contains('mogg') ||
         api.contains('muou') ||
         site.name.contains('玩偶') ||
-        site.name.contains('木偶')) return _providers.keys.toSet();
+        site.name.contains('木偶')) {
+      return _providers.keys.toSet();
+    }
     return const {};
   }
 
@@ -149,7 +154,9 @@ class WindowsDriveSearch {
     final share = _share(video.id);
     if (share != null) return configured.contains(share);
     if (_direct.hasMatch(video.remarks) ||
-        _direct.hasMatch(video.searchPlayFrom)) return true;
+        _direct.hasMatch(video.searchPlayFrom)) {
+      return true;
+    }
     final from = _labels(video.searchPlayFrom);
     if (from.isNotEmpty) return from.any(configured.contains);
     final hints = _labels('${video.remarks} ${video.tag}', bare: false);
@@ -167,8 +174,10 @@ class WindowsDriveSearch {
     if (rows.isEmpty ||
         site.isExternalMediaLibrary ||
         site.isEmby ||
-        RegExp(r'^(?:alist|emby|plex|jellyfin|cloudlib)://').hasMatch(site.api))
+        RegExp(r'^(?:alist|emby|plex|jellyfin|cloudlib)://')
+            .hasMatch(site.api)) {
       return rows;
+    }
     final fallback = _site(site);
     return rows
         .where((video) => _visible(video, fallback))
