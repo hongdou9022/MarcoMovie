@@ -1,0 +1,252 @@
+        // Injected in CT-92's MoviePlayer. Use the production state callback and speed computation.
+        static class Player { static final int STATE_BUFFERING=2, STATE_READY=3, STATE_ENDED=4; }
+        boolean unsupportedVideo, exoSeekDiscontinuitySeen;
+        int bufferedUnderruns, audioRebuffers, pendingHlsResume, exoPendingSeekGen, prepares, ends, opens, seeks;
+        long minBufferedMs, lastRateTimeMs, lastRateBytesSample;
+        java.util.concurrent.atomic.AtomicLong transferredBytesTotal=new java.util.concurrent.atomic.AtomicLong();
+        MoviePlayer exo=this, loadControl=this, preparedListener=this, completionListener=this;
+        long getTotalBufferedDuration(){return 85600;}
+        void finishInitialTransfer(){}
+        int completedSeekGeneration(){return seeks;}
+        void confirmSeekCompleted(int next){seeks=next;}
+        void notifyFileOpened(){opens++;}
+        void onPrepared(MoviePlayer p){prepares++;}
+        void onCompletion(MoviePlayer p){ends++;}
+// CASES
+package com.cloud.movie.tv;
+import android.os.Handler;
+import android.os.Looper;
+import android.net.TrafficStats;
+import java.util.concurrent.*;
+import static com.cloud.movie.tv.Probe.MoviePlayer.Player.*;
+
+class Pressure extends Probe {
+    static final ThreadPoolExecutor worker=Pool.create();
+    static class Counts extends View {
+        int writes, changes, redraws, descriptions;
+        void setText(String value){writes++; super.setText(value);}
+        void setVisibility(int v){if(v!=visibility) changes++; super.setVisibility(v);}
+        void invalidate(){redraws++;}
+        void setContentDescription(String value){descriptions++; super.setContentDescription(value);}
+    }
+
+    static void deliver(MainActivity a, boolean loading){
+        a.player.main.jobs.remove().run();
+        PlayerChrome c=a.playerChrome;
+        check(c.buffering==loading && a.output.buffering==loading && c.loadingPill.visible()==loading
+                && c.brandLoader.active==loading && c.loadingSpeedMonitor.isRunning()==loading,"lost edge");
+        check(Handler.timers.size()==(loading?1:0),"speed ticker ownership");
+    }
+
+    static void oscillate(boolean queued) throws Exception {
+        MainActivity a=new MainActivity();
+        a.controlsVisible=true;
+        MoviePlayer p=a.player;
+        PlayerChrome c=a.playerChrome;
+        Counts title=new Counts(), speed=new Counts(), status=new Counts(), state=new Counts();
+        c.loadingText=title; c.loadingSpeedText=speed; a.playStatus=status; c.state=state;
+        speed.setText(NetworkSpeedMonitor.formatSpeedLabel(0)); speed.writes=0;
+        p.readySent=false;
+        p.transferCounterInstalled=true;
+        p.onPlaybackStateChanged(STATE_BUFFERING);
+        p.onPlaybackStateChanged(STATE_READY);
+        p.exoSeekDiscontinuitySeen=true;
+        p.exoPendingSeekGen=1;
+        p.bufferedUnderruns=1;
+        p.minBufferedMs=Long.MAX_VALUE;
+        if(!queued){
+            // Warm the actual engine counter, including a measured zero.
+            check(p.networkSpeedBytesPerSec()==-1,"first rate");
+            SystemClock.now+=600;
+            check(p.networkSpeedBytesPerSec()==0,"zero is valid");
+        }
+        long before=worker.getTaskCount();
+        for(int n=0;n<120;n++){
+            p.onPlaybackStateChanged(STATE_BUFFERING);
+            p.onPlaybackStateChanged(STATE_BUFFERING);
+            if(queued) p.onPlaybackStateChanged(STATE_READY);
+            deliver(a,true);
+            check(title.text.equals("正在缓冲…") && !status.visible() && !state.visible(),"loading UI");
+            if(!queued) p.onPlaybackStateChanged(STATE_READY);
+            deliver(a,false);
+            // READY can precede the worker's return. Drain before the next pair so
+            // pending UID requests cannot mask redundant baseline submissions.
+            if(baseline) Handler.deliver();
+            check(p.main.jobs.isEmpty() && !status.visible() && !state.visible(),"recovered UI");
+            check(state.description.equals("正在播放，确认暂停"),"playing description");
+            SystemClock.now+=50;
+        }
+        p.onPlaybackStateChanged(STATE_ENDED);
+        long submissions=worker.getTaskCount()-before;
+        System.out.printf("%s: edges=240 prepared=%d UID tasks=%d title=%d speed=%d status changes=%d redraws=%d%n",
+                queued?"queued READY":"measured engine",p.prepares,submissions,title.writes,speed.writes,status.changes,state.redraws);
+        if(queued){
+            System.out.println("Peak pool size after queued READY: "+worker.getLargestPoolSize());
+            check(worker.getLargestPoolSize()==(baseline?4:0),"cold pool expansion");
+        }
+        check(p.prepares==1 && p.opens==1 && p.ends==1 && p.seeks==1,"prepared, seek and completion");
+        check(p.audioRebuffers==120 && p.minBufferedMs==85600,"audio observations");
+        check(submissions==(baseline?120:0) && title.writes==(baseline?120:1)
+                && speed.writes==(baseline?120:0) && status.changes==(baseline?240:0)
+                && state.redraws==(baseline?240:1) && state.descriptions==state.redraws,"UI cost");
+        check(c.updates==0 && Handler.ui.isEmpty() && Handler.timers.isEmpty(),"no extra render or messages");
+    }
+
+    static void backlog() throws Exception {
+        MainActivity a=new MainActivity();
+        MoviePlayer p=a.player;
+        p.onPlaybackStateChanged(STATE_BUFFERING);
+        p.onPlaybackStateChanged(STATE_READY);
+        deliver(a,true);
+        // A subsequent real buffer starts before the UI handles the preceding READY.
+        p.onPlaybackStateChanged(STATE_BUFFERING);
+        deliver(a,false);
+        TrafficStats.rx=10000;
+        deliver(a,true);
+        if(baseline) Handler.deliver(); // obsolete first read, pending second baseline
+        Handler.deliver();
+        TrafficStats.rx=12400; SystemClock.now+=600;
+        Handler.fire(600); Handler.deliver();
+        check(a.playerChrome.loadingSpeedText.text.equals(NetworkSpeedMonitor.formatSpeedLabel(4000)),
+                "new buffer baseline");
+        p.onPlaybackStateChanged(STATE_ENDED);
+        deliver(a,false);
+        check(p.ends==1 && Handler.timers.isEmpty() && Handler.ui.isEmpty(),"end while buffering");
+    }
+
+    static void sustained() throws Exception {
+        MainActivity a=new MainActivity();
+        PlayerChrome c=a.playerChrome;
+        MoviePlayer p=a.player;
+        a.controlsVisible=true;
+        // A transfer listener alone is insufficient. The first tick may still need UID data.
+        p.transferCounterInstalled=true;
+        TrafficStats.rx=1000;
+        p.onPlaybackStateChanged(STATE_BUFFERING); deliver(a,true);
+        Handler.deliver(); // A genuine cold buffer must take a UID baseline immediately.
+        TrafficStats.rx=2200; SystemClock.now+=600;
+        Handler.fire(600); Handler.deliver();
+        check(c.loadingSpeedText.text.equals(NetworkSpeedMonitor.formatSpeedLabel(2000)),"UID fallback");
+        for(int i=0;i<90;i++){
+            SystemClock.now+=1000;
+            if(i==0) clock(a,0,0,null,null,null,null,null); else a.ui.fire();
+            check(c.loadingPill.visible() && c.buffering && a.ui.pending.size()==1,"buffering clock");
+        }
+        System.out.printf("90 buffering ticks: full=%d resolution=%d badges=%d header=%d%n",
+                c.updates,p.resolutions,p.badges,p.diagnostics);
+        check(c.updates==(baseline?180:90) && p.resolutions==(baseline?180:0)
+                && p.badges==(baseline?180:0) && p.diagnostics==12,"settled clock");
+        p.onPlaybackStateChanged(STATE_READY); deliver(a,false);
+        check(p.networkSpeedBytesPerSec()==0,"zero after an idle transfer");
+        p.onPlaybackStateChanged(STATE_BUFFERING); deliver(a,true);
+        if(baseline) Handler.deliver();
+        check(c.loadingSpeedText.text.equals(NetworkSpeedMonitor.formatSpeedLabel(0)),"reset visible speed");
+        SystemClock.now+=600; p.transferredBytesTotal.set(3072);
+        Handler.fire(600); Handler.deliver();
+        check(c.loadingSpeedText.text.equals(NetworkSpeedMonitor.formatSpeedLabel(5120)),"engine first tick");
+        p.onPlaybackStateChanged(STATE_READY); deliver(a,false);
+        c.modernTv=false; a.playing=false; p.transferCounterInstalled=false;
+        p.deliver(true,17); Handler.deliver();
+        check(c.loadingText.text.contains("17%") && c.loadingPill.description.contains("17%"),"percentage");
+        p.deliver(true,19);
+        check(c.loadingText.text.contains("19%") && c.loadingPill.description.contains("19%"),"updated percentage");
+        p.deliver(false,100);
+        check(c.state.visible() && c.state.description.equals("已暂停，确认继续"),"pause");
+        int badges=p.badges;
+        a.playing=true;
+        c.update();
+        check(!c.state.visible() && c.state.description.equals("正在播放，确认暂停"),"resume");
+        check(p.badges==badges+1,"classic badges");
+        c.modernTv=true; c.isLiveStream=true; c.update();
+        check(p.badges==badges+2,"live badges");
+        a.playbackSessionId++; a.ui.fire();
+        check(a.ui.pending.isEmpty() && Handler.ui.isEmpty() && Handler.timers.isEmpty(),"clock released");
+    }
+
+    static class SharedPreferences {
+        boolean enabled=true, override;
+        int writes;
+        boolean getBoolean(String key,boolean fallback){return enabled;}
+        SharedPreferences edit(){return this;}
+        SharedPreferences putBoolean(String key,boolean value){
+            check(Prefs.TV_SEEK_PREVIEW.equals(key),"gate key"); enabled=value; return this;
+        }
+        void apply(){writes++;}
+    }
+    static class Prefs {static final String TV_SEEK_PREVIEW="preview";}
+    static class Context {
+        SharedPreferences prefs=new SharedPreferences();
+        boolean isTvDevice(){return true;}
+    }
+    static class TvHardwareCapability {
+        static class Gate {
+            String prefKey=Prefs.TV_SEEK_PREVIEW;
+            boolean supported, marginal, dynamicPeripheral;
+        }
+        static class Report {
+            Gate seekPreview=new Gate();
+            Gate gateForPref(String key){return seekPreview;}
+        }
+        static Report report=new Report();
+        static int calls;
+        static Report probe(Context a){calls++;return report;}
+        static boolean isBorderlineOverrideEnabled(SharedPreferences prefs){return prefs.override;}
+        // GATES
+    }
+    static class TvSeekPreviewPreference {
+        interface Change {void enabled(boolean value);}
+        TvSeekPreviewPreference(SharedPreferences prefs,Change listener,boolean supported,boolean marginal){
+            check(!supported && !marginal,"preview binding");
+        }
+    }
+    void setSeekPreviewEnabled(boolean value){}
+    void bind(Context a){
+        TvSeekPreviewPreference seekPreviewPreference;
+        // BIND
+    }
+    static boolean more(Context a){
+        // MORE
+            return false;
+        }
+        return true;
+    }
+    static void menu(){
+        Context a=new Context();
+        new Pressure().bind(a);
+        for(int i=0;i<3;i++) check(!more(a),"locked");
+        int calls=TvHardwareCapability.calls;
+        System.out.printf("bind + 3 locked menus: probes=%d writes=%d%n", calls,a.prefs.writes);
+        check(calls==(baseline?8:4) && a.prefs.writes==1 && !a.prefs.enabled,"one fixed gate write");
+        TvHardwareCapability.Gate gate=TvHardwareCapability.report.seekPreview;
+        gate.marginal=true; a.prefs.override=true;
+        check(more(a) && !a.prefs.enabled,"unlock leaves disabled");
+        gate.marginal=false; gate.supported=true; a.prefs.enabled=true;
+        check(more(a) && a.prefs.enabled,"supported");
+        gate.supported=false; gate.dynamicPeripheral=true;
+        check(!more(a) && a.prefs.enabled && a.prefs.writes==1,"dynamic device");
+        check(!TvHardwareCapability.isEffectiveEnabled(a,a.prefs,gate.prefKey,true)
+                && a.prefs.enabled,"dynamic runtime gate");
+        gate.dynamicPeripheral=false;
+        check(!TvHardwareCapability.isEffectiveEnabled(a,a.prefs,gate.prefKey,true)
+                && !a.prefs.enabled && a.prefs.writes==2,"fixed runtime gate");
+    }
+
+    public static void main(String[] args) throws Exception {
+        baseline=Boolean.parseBoolean(args[0]);
+        Looper.getMainLooper();
+        Build.VERSION.SDK_INT=24; SystemClock.now=10000;
+        try {
+            oscillate(true);
+            oscillate(false);
+            backlog();
+            sustained();
+            menu();
+            check(!Looper.wrongThread && TrafficStats.mainCalls==0 && !TrafficStats.bad,"threading");
+        } finally {worker.shutdownNow();}
+    }
+}
+
+class Pool {
+    // POOL
+    static ThreadPoolExecutor create(){return boundedTvPool(4,"tv-worker");}
+}

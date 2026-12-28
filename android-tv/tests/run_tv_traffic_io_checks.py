@@ -148,6 +148,7 @@ class MainActivity {
 class View {
     int writes;
     String text;
+    String getText() { Looper.check(); return text == null ? "" : text; }
     void setText(String value) { Looper.check(); writes++; text = value; }
     void post(Runnable r) { r.run(); }
     void requestFocus() {}

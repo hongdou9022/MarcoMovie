@@ -620,6 +620,14 @@ public class MoviePlayer {
         }
     }
 
+    // Media3 posts both buffering edges from main. If READY is already queued, the
+    // monitor will stop before its first tick. A measured transfer counter also stays
+    // nonnegative for this preparation, so its first tick needs no UID fallback.
+    final boolean needsRebufferUidBaseline() {
+        if (getClass() != MoviePlayer.class || !readySent) return true;
+        return bufferingActive && (!transferCounterInstalled || lastMeasuredBytesPerSec < 0L);
+    }
+
     public long networkSpeedBytesPerSec() {
         if (!transferCounterInstalled) {
             return -1L;

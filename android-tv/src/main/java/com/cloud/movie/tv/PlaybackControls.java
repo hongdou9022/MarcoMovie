@@ -1046,14 +1046,13 @@ final class PlaybackControls {
         a.playbackLayer.addView(sleepWarningPill, sleepLp);
 
         timeline = new SeekBar(a);
-        seekPreviewPreference =
-                a.isTvDevice()
-                        ? new TvSeekPreviewPreference(
-                                a.prefs,
-                                this::setSeekPreviewEnabled,
-                                TvHardwareCapability.probe(a).seekPreview.supported,
-                                TvHardwareCapability.probe(a).seekPreview.marginal)
-                        : null;
+        if (a.isTvDevice()) {
+            TvHardwareCapability.Gate preview = TvHardwareCapability.probe(a).seekPreview;
+            seekPreviewPreference = new TvSeekPreviewPreference(
+                    a.prefs, this::setSeekPreviewEnabled, preview.supported, preview.marginal);
+        } else {
+            seekPreviewPreference = null;
+        }
         timeline.setTag("timeline");
         timeline.setBackgroundColor(Color.TRANSPARENT);
         UiCompat.setDefaultFocusHighlightEnabled(timeline, false);
@@ -7723,9 +7722,8 @@ final class PlaybackControls {
             final int tvSeekPrevIdx = tIdx++;
             TvHardwareCapability.Report moreHwReport = TvHardwareCapability.probe(a);
             TvHardwareCapability.Gate seekPrevGate = moreHwReport.seekPreview;
-            boolean seekPrevUnlocked = TvHardwareCapability.isGateUnlocked(seekPrevGate, a.prefs);
+            boolean seekPrevUnlocked = TvHardwareCapability.enforceGate(seekPrevGate, a.prefs, true);
             if (!seekPrevUnlocked) {
-                TvHardwareCapability.isEffectiveEnabled(a, a.prefs, Prefs.TV_SEEK_PREVIEW, true);
                 uiItems.add(
                         TvPlayerMoreSheet.Item.disabledToggle(
                                 tvSeekPrevIdx,

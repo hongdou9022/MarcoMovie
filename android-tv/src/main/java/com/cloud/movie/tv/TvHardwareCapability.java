@@ -716,6 +716,15 @@ final class TvHardwareCapability {
         }
     }
 
+    /** Enforce an already probed gate without querying the attached devices again. */
+    static boolean enforceGate(Gate gate, SharedPreferences prefs, boolean defaultValue) {
+        if (isGateUnlocked(gate, prefs)) return true;
+        if (!gate.dynamicPeripheral && prefs != null && prefs.getBoolean(gate.prefKey, defaultValue)) {
+            prefs.edit().putBoolean(gate.prefKey, false).apply();
+        }
+        return false;
+    }
+
     /**
      * Returns the effective runtime boolean for {@code prefKey}, enforcing hardware gates even if a
      * saved preference or restored backup previously stored {@code true}. Automatically persists
@@ -724,14 +733,7 @@ final class TvHardwareCapability {
     static boolean isEffectiveEnabled(
             Context context, SharedPreferences prefs, String prefKey, boolean defaultValue) {
         Gate gate = gateFor(context, prefKey);
-        if (gate != null && !isGateUnlocked(gate, prefs)) {
-            if (!gate.dynamicPeripheral
-                    && prefs != null
-                    && prefs.getBoolean(prefKey, defaultValue)) {
-                prefs.edit().putBoolean(prefKey, false).apply();
-            }
-            return false;
-        }
+        if (!enforceGate(gate, prefs, defaultValue)) return false;
         // Borderline features that were unlocked via explicit risk override default to OFF until
         // the user turns each individual switch on.
         boolean effectiveDefault =
