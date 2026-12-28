@@ -672,11 +672,11 @@ jobs:
 
   build-ios14:
     if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
-    name: Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)
-    runs-on: macos-15-intel
+    name: Build iOS 15.0+ Native Compat (.ipa unsigned, Xcode 26 / iOS 15.0+ Universal)
+    runs-on: macos-26-intel
     timeout-minutes: 60
     env:
-      MARCOMOVIE_IOS_MIN_TARGET: "14.0"
+      MARCOMOVIE_IOS_MIN_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -787,7 +787,7 @@ jobs:
           path: |
             ios/dist/*ios15*.ipa
             ios/dist/*ios15*.sha256
-      - name: Retain iOS 14 build diagnostics on failure
+      - name: Retain iOS 15 build diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
