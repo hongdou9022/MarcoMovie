@@ -29,10 +29,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -82,18 +80,7 @@ final class SpiderGatewayServer implements Closeable {
     volatile String lastActivity = "等待局域网设备连接…";
     volatile boolean closed;
 
-    private final ThreadPoolExecutor httpPool =
-            new ThreadPoolExecutor(
-                    2,
-                    8,
-                    30,
-                    TimeUnit.SECONDS,
-                    new LinkedBlockingQueue<Runnable>(32),
-                    r -> {
-                        Thread t = new Thread(r, "marco-spider-gw-http");
-                        t.setDaemon(true);
-                        return t;
-                    });
+    private final ThreadPoolExecutor httpPool = SpiderGatewayPool.create();
 
     SpiderGatewayServer(
             int requestedHttpPort,
