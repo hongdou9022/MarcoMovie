@@ -231,6 +231,10 @@ final class MobileDanmuPlayback {
             try {
                 job.token.throwIfCancelled();
                 String wanted = MobileDanmuMatch.withIssue(title, label, year, hints);
+                if (wanted == null && !hints.isEmpty()) {
+                    finish(job, site, video, ep, null);
+                    return;
+                }
                 DanmuProvider.MatchQuery query = new DanmuProvider.MatchQuery(title, wanted, 0, 0, 0L);
                 int split = saved.indexOf('\n');
                 List<Candidate> candidates = split > 0

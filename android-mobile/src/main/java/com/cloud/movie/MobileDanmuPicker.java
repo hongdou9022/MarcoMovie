@@ -305,6 +305,8 @@ final class MobileDanmuPicker {
             case "builtin:qiyi":
             case "builtin:iqiyi": return "爱奇艺";
             case "builtin:youku": return "优酷";
+            case "builtin:imgo":
+            case "builtin:mgtv": return "芒果TV";
             case "builtin:bilibili":
             case "builtin:bili": return "哔哩哔哩";
             default: return item.sourceOrigin.replace("builtin:", "");

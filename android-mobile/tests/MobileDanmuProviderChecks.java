@@ -329,6 +329,62 @@ public final class MobileDanmuProviderChecks {
                 "A decorated title shares one search with the clean name and ignores playlist position");
     }
 
+    private static void varietyCatalog() throws IOException {
+        String title = "后会友期";
+        List<String> clues = Arrays.asList("20261022(第1期)", "20261022(第2期)", "20261023(抢鲜版)",
+                "20261023(加更版)", "20261029(第3期上)", "20261029第3期下", "20261030加更版第2期");
+        check(MobileDanmuMatch.withIssue(title, "20261022", 2026, clues) == null,
+                "A date with two different issues cannot qualify a partial catalogue");
+        String[][] labels = {
+                {"第1期", "20261022第1期", "20261022(第1期)", "第20261022期第01期", "2026-10-22 第1期 正片"},
+                {"第2期", "20261022第2期", "20261022(第2期)"},
+                {"第3期上", "20261029第3期上", "20261029(第3期上)", "20261029上"},
+                {"第3期下", "20261029第3期下", "20261029(第3期下)", "261029下"}
+        };
+        for (boolean captions : new boolean[] {false, true}) {
+            String[] catalogue = captions
+                    ? new String[] {"【imgo】 2026-10-22 第1期：副标题", "【imgo】 2026-10-22 第2期：相聚",
+                            "【imgo】 2026-10-29 第3期上：话需讲清楚", "【imgo】 2026-10-29 第3期下：再见"}
+                    : new String[] {"2026-10-22 第1期", "2026-10-22 第2期", "2026-10-29 第3期上", "2026-10-29 第3期下"};
+            int[] calls = new int[2];
+            MobileDanmuProvider source = new MobileDanmuProvider(new MobileDanmuProvider.Engine() {
+                public boolean supportsWindow(String url) { return true; }
+                public JSONObject call(String method, JSONObject args, long timeout, CancellationToken token) {
+                    if ("search".equals(method)) {
+                        calls[0]++;
+                        check(title.equals(args.getString("keyword")), "The search keyword excludes episode hints");
+                        return json("success", true, "animes", new JSONArray().put(show("imgo", 1)
+                                .put("animeTitle", title + "(2026)【综艺】from imgo")));
+                    }
+                    if (!"detail".equals(method)) throw new AssertionError(method);
+                    calls[1]++;
+                    JSONArray episodes = new JSONArray();
+                    for (int i = catalogue.length - 1; i >= 0; --i)
+                        episodes.put(json("episodeTitle", catalogue[i], "url", "page" + i));
+                    return json("success", true, "bangumi", json("animeTitle", title, "episodes", episodes));
+                }
+            });
+            CancellationToken token = new CancellationToken();
+            for (int i = 0; i < labels.length; i++) for (String label : labels[i]) {
+                String query = MobileDanmuMatch.withIssue(title, label, 2026, clues);
+                List<Candidate> result = source.match(new MatchQuery(title, query, 90, 0), 2026, false, token);
+                check(result.size() == 1 && result.get(0).episodeTitle.equals(catalogue[i]),
+                        title + " " + label + " -> " + catalogue[i]);
+            }
+            for (String label : Arrays.asList("1", "2", "20261022上", "20261022-01", "20261029", "第3期",
+                    "20261023(抢鲜版)", "20261023(加更版)", "20261030加更版第2期", "第3期上(二)", "第3期上 花絮")) {
+                String query = MobileDanmuMatch.withIssue(title, label, 2026, clues);
+                check(source.match(new MatchQuery(title, query, 1, 0), 2026, false, token).isEmpty(),
+                        "Ambiguous or different edition cannot take a regular issue " + label);
+            }
+            check(calls[0] == 1 && calls[1] == 1, "All date and issue aliases use one search and catalogue");
+        }
+        check(MobileDanmuMatch.episode("20261029(第3期上)", 0, 2026,
+                Arrays.asList("第3期下", "第3期上：相聚")) == 1, "Captioned issue-only upper half fallback");
+        check(MobileDanmuMatch.episode("20261022第1期", 0, 2026,
+                Arrays.asList("第1期", "第2期 20261022")) == 0, "Two issues can share a broadcast day");
+    }
+
     private static void fullEpisodeAndParsing() throws IOException {
         Fixture f = new Fixture();
         CancellationToken t = new CancellationToken();
@@ -658,6 +714,7 @@ public final class MobileDanmuProviderChecks {
         matchAndResume();
         manualAndConservativeMatch();
         automaticCatalogues();
+        varietyCatalog();
         fullEpisodeAndParsing();
         warmPriorityAfterEviction();
         cancellation();

@@ -46,7 +46,7 @@ final class MobileDanmuMatch {
                     + "(?<![a-z])(?:episode|ep|e|#) *(\\d{1,5})(?!\\d))", Pattern.CASE_INSENSITIVE);
     private static final Pattern LEADING = Pattern.compile("^(\\d{1,5})(?=$|[ :、(上中下])");
     private static final Pattern PART = Pattern.compile(
-            "^ *(?:[(\\[【] *([上中下]) *[)\\]】]|([上中下])(?:半场|半|集|期|部|篇)?(?=$|[ :、,;。]))");
+            "^ *(?:[(\\[【] *([上中下]) *[)\\]】]|([上中下])(?:半场|半|集|期|部|篇)?(?=$|[ :、,;。)\\]】]))");
     private static final Pattern NUMBERED_TAIL = Pattern.compile(
             "^[ ._·:—-]+(\\d{1,3}[集话話期]?(?: *[上中下]| *\\([上中下]\\))?)$");
     private static final Pattern LABEL_TAIL = Pattern.compile(
@@ -57,6 +57,8 @@ final class MobileDanmuMatch {
     private static final Pattern ISSUE_SECTION = Pattern.compile(
             "((?:第 *)?" + DIGITS + " *期 *[上中下]) *\\( *(" + DIGITS + ") *\\)");
     private static final Pattern DATED_HALF = Pattern.compile("^([上中下]) *: *\\S");
+    private static final Pattern CAPTION = Pattern.compile(
+            "^[(\\[【]? *(?:第 *)?" + DIGITS + " *期 *(?:[(\\[【]? *[上中下] *[)\\]】]?)? *[)\\]】]? *: *\\S");
     private static final Pattern RANGE = Pattern.compile(
             "(?:\\d|[集期话話]) *(?:-|~|至|/|、|和|&|\\+|\\.) *(?:第|ep?)? *\\d|"
                     + "[上中下][() /]*[上中下]|合集|全集|合辑|全\\d+集",
@@ -64,7 +66,7 @@ final class MobileDanmuMatch {
     private static final Pattern SPECIAL = Pattern.compile(
             "七福陪看记|超前营业|超前彩蛋|直播回放|正片加码|还有加更|裸加更|首映篇|送机篇|陪看记|"
                     + "沉浸|纯享|回顾|花絮|番外|先导|预告|超前|加更|抢鲜|抢先|特辑|彩蛋|未删减|"
-                    + "导演剪辑|加长|删减|精编|精简版|助听版|特别篇|剧场版|解说|解读|(?<![a-z])(?:sp|ova|oad|pv|trailer)(?![a-z])",
+                    + "导演剪辑|加长|删减|精编|精简版|助听版|加友站|真心话|片段|特别篇|剧场版|解说|解读|(?<![a-z])(?:sp|ova|oad|pv|trailer)(?![a-z])",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\s]+");
     private static final Pattern SEPARATORS = Pattern.compile("[\\s.·_\\-—:《》()\\[\\]【】,、!?'\"“”‘’]+");
@@ -225,7 +227,7 @@ final class MobileDanmuMatch {
     private static final class Episode {
         int season, date, issue, index, section;
         String part = "", kind = "", detail = "";
-        boolean valid = true, datedHalf;
+        boolean valid = true, datedHalf, captionedIssue;
 
         Episode(String raw, int year) {
             season = seasonOf(raw);
@@ -285,9 +287,11 @@ final class MobileDanmuMatch {
                 }
             }
             if (index < 0 || issue < 0 || (index > 0 && issue > 0)) valid = false;
+            captionedIssue = issue > 0 && CAPTION.matcher(s).find();
             s = ORDINAL.matcher(s).replaceAll(" ");
             if (!part.isEmpty()) s = s.replace(part, "");
             detail = key(s);
+            if (issue > 0 && detail.equals("正片")) detail = "";
         }
 
         private void takePart(String label, int end) {
@@ -299,7 +303,7 @@ final class MobileDanmuMatch {
         }
 
         boolean plainIssue() {
-            return valid && index == 0 && section == 0 && kind.isEmpty() && detail.isEmpty();
+            return valid && index == 0 && section == 0 && kind.isEmpty() && (detail.isEmpty() || captionedIssue);
         }
 
         boolean accepts(Episode other, int expected) {
@@ -310,6 +314,10 @@ final class MobileDanmuMatch {
                 if (agree(issue, other.issue) < 0 || index != other.index) return false;
                 if (other.datedHalf && date == other.date && !part.isEmpty() && kind.isEmpty()
                         && other.issue == 0 && index == 0 && detail.isEmpty()) return true;
+                // A provider may append its own caption after a complete issue heading.
+                // An unqualified day alone cannot identify the programme within that day.
+                if (plainIssue() && other.plainIssue() && other.issue > 0
+                        && (issue == other.issue || (date == other.date && !part.isEmpty()))) return true;
                 return detail.equals(other.detail);
             }
             if (issue != other.issue || index != other.index) return false;
@@ -374,7 +382,9 @@ final class MobileDanmuMatch {
                     || !target.part.equals(other.part) || other.season > 0 && other.season != expected) continue;
             if (other.date != target.date) otherDates.add(other.issue);
             else issue = agree(issue, other.issue);
-            if (issue < 0) return label;
+            // One day can contain two different issues. Without a part even a partial
+            // catalogue containing just one of them cannot prove which was requested.
+            if (issue < 0) return target.part.isEmpty() ? null : label;
         }
         return issue > 0 && !otherDates.contains(issue) ? source + " 第" + issue + "期" : label;
     }
@@ -412,7 +422,9 @@ final class MobileDanmuMatch {
                 if (allowIssue && (other.season == 0 || other.season == expected)
                         && want.part.equals(other.part) && other.kind.isEmpty() && other.issue > 0) {
                     if (other.date != 0) {
-                        if ((other.date == want.date) != (other.issue == want.issue)) allowIssue = false;
+                        if (other.issue == want.issue && other.date != want.date
+                                || !want.part.isEmpty() && other.date == want.date && other.issue != want.issue)
+                            allowIssue = false;
                     } else if (other.issue == want.issue && other.plainIssue()) {
                         if (fallback >= 0) allowIssue = false;
                         else fallback = i;
