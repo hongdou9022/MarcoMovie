@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 /** A fresh, deadline-bound QuickJS context on the caller's worker. No storage, plugins or eval API. */
 final class TvDanmuScript {
-    private static final String SHA256 = "f15294ef386f91f0b63db08bd61b74885646f6dba71b282d8e6cfc5bc612ecf4";
+    private static final String SHA256 = "213225c1c620a7479f57322771ded7d7979a5989171bb01c2e4c184ebea659b5";
     private static final String FAILED = "{\"error\":\"danmu request failed\"}";
     private static final String BRIDGE =
             "globalThis.__ctRun=(method,json)=>{const e=globalThis.OmniDanmakuEngine;"
@@ -103,7 +103,8 @@ final class TvDanmuScript {
     private int sent;
     private volatile TvDanmuHttp.Unavailable unavailable;
     private String result;
-    private final java.util.ArrayDeque<String> pendingGroups = new java.util.ArrayDeque<>(4);
+    private static final int DIRECT_GROUPS = 5;
+    private final java.util.ArrayDeque<String> pendingGroups = new java.util.ArrayDeque<>(DIRECT_GROUPS);
 
     private TvDanmuScript(long deadline, DanmuProvider.CancellationToken token, boolean searching) {
         this.deadline = deadline;
@@ -134,7 +135,7 @@ final class TvDanmuScript {
         host.setProperty("log", (JSCallFunction) args -> null);
         if (progress != null) {
             host.setProperty("group", (JSCallFunction) args -> {
-                if (pendingGroups.size() < 4) pendingGroups.add(String.valueOf(args[0]));
+                if (pendingGroups.size() < DIRECT_GROUPS) pendingGroups.add(String.valueOf(args[0]));
                 return null;
             });
         }

@@ -38,7 +38,7 @@ final class TvDanmuRuntime {
         if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$")) return false;
         String host = URI.create(safe).getHost();
         return "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
-                || "v.youku.com".equals(host);
+                || "v.youku.com".equals(host) || "www.mgtv.com".equals(host);
     }
 
     // The catalogue and manual binding retain the original URL. Decode only
@@ -65,7 +65,7 @@ final class TvDanmuRuntime {
 
     private static boolean direct(String origin) {
         return "tencent".equals(origin) || "iqiyi".equals(origin)
-                || "bilibili".equals(origin) || "youku".equals(origin);
+                || "bilibili".equals(origin) || "youku".equals(origin) || "imgo".equals(origin);
     }
 
     static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
@@ -187,11 +187,17 @@ final class TvDanmuRuntime {
     private static String episodeUrl(String url) {
         if (url == null || url.length() > 4096) return null;
         try {
-            if (url.startsWith("http://")) url = "https://" + url.substring(7);
+            boolean upgraded = url.startsWith("http://");
+            if (upgraded) url = "https://" + url.substring(7);
             URI uri = URI.create(url);
             if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null
                     || uri.getPort() != -1 && uri.getPort() != 443) return null;
             String host = uri.getHost();
+            if ("www.mgtv.com".equals(host)) {
+                return !upgraded && host.equals(uri.getRawAuthority()) && uri.getRawQuery() == null
+                        && uri.getRawFragment() == null
+                        && uri.getRawPath().matches("/b/[1-9][0-9]{0,17}/[1-9][0-9]{0,17}\\.html") ? url : null;
+            }
             return "v.qq.com".equals(host) || "v.youku.com".equals(host)
                     || "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
                     ? url : null;

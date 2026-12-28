@@ -21,9 +21,9 @@ def replace(old, new):
     engine = engine.replace(old, new)
 
 
-# Use only the four direct providers and 360. The native host enforces its own allowlist.
-replace('SOURCE_ORDER:"douban,360,renren,hanjutv"', 'SOURCE_ORDER:"tencent,iqiyi,youku,bilibili,360"')
-replace('sourceOrder:["douban","360","renren","hanjutv"]', 'sourceOrder:["tencent","iqiyi","youku","bilibili","360"]')
+# Use only the five direct providers and 360. The native host enforces its own allowlist.
+replace('SOURCE_ORDER:"douban,360,renren,hanjutv"', 'SOURCE_ORDER:"tencent,iqiyi,youku,bilibili,imgo,360"')
+replace('sourceOrder:["douban","360","renren","hanjutv"]', 'sourceOrder:["tencent","iqiyi","youku","bilibili","imgo","360"]')
 replace('VOD_REQUEST_TIMEOUT:"10000"', 'VOD_REQUEST_TIMEOUT:"3000"')
 replace('TENCENT_CONCURRENCY:"8"', 'TENCENT_CONCURRENCY:"2"')
 replace('try{return await n()}finally{Tx()}', 'return await n()')
@@ -41,6 +41,7 @@ enabled = {
     "pbaccess.video.qq.com", "v.qq.com", "vv.video.qq.com", "dm.video.qq.com",
     "www.iqiyi.com", "pcw-api.iq.com", "pcw-api.iqiyi.com", "mesh.if.iqiyi.com", "cmts.iqiyi.com",
     "www.bilibili.com", "api.bilibili.com", "app.bilibili.com",
+    "mobileso.bz.mgtv.com", "pcweb.api.mgtv.com", "www.mgtv.com", "galaxy.bz.mgtv.com",
     "www.youku.com", "openapi.youku.com", "search.youku.com", "v.youku.com", "acs.youku.com",
 }
 
@@ -57,7 +58,7 @@ engine = re.sub(r'https?://(\$\{[^}]+\}|[A-Za-z0-9.:-]+)', allowed_url, engine)
 replace('D=await Promise.allSettled(M.map(x=>x.promise))',
         '''D=await Promise.allSettled(M.map(x=>Promise.race([x.promise,new Promise((_,reject)=>
 setTimeout(()=>reject(Error("timeout")),globalThis.__ctSearchMs))]).then(()=>{
-if(!["tencent","iqiyi","youku","bilibili"].includes(x.key)||typeof globalThis.DanmakuHost.group!=="function"||
+if(!["tencent","iqiyi","youku","bilibili","imgo"].includes(x.key)||typeof globalThis.DanmakuHost.group!=="function"||
 !x.animes.length||x.animes.length>48)return;
 try{
 const animes=ctSnapshot(x.animes,x.detailStore);
@@ -102,6 +103,31 @@ replace('async getEpisodeDanmuSegments(t){m("info","[iqiyi]',
         'async getEpisodeDanmuSegments(t,ctKnown){m("info","[iqiyi]')
 replace('i,s;try{let d=t.match(/v_', 'i,s;if(ctKnown){i=ctKnown}else try{let d=t.match(/v_')
 replace('if(!a&&s&&s!==i)', 'if(!a&&ctKnown)return this.getEpisodeDanmuSegments(t);if(!a&&s&&s!==i)')
+
+# Mango's V2/V3 search cards can represent different cuts of the same show. Retain their
+# individual titles and IDs. Use the original classifier, sorting and explicit t2 + t1 labels.
+replace('if(u.type==="mediaRebirthV2")for(let l of u.data){if(l.source&&l.source!=="imgo"||!l.clipId)',
+        'if(u&&["mediaRebirthV2","mediaRebirthV3"].includes(u.type)&&Array.isArray(u.data))'
+        'for(let l of u.data){if(!l||l.source&&l.source!=="imgo"||!ctMangoId(l.clipId)||'
+        'typeof l.title!=="string"||!l.title.trim()||c.some(row=>row.mediaId===String(l.clipId)))')
+start = engine.index('async getEpisodes(t){try{m("info",`[mango]')
+replace(engine[start:engine.index('let a=/^(.*?)(抢先', start)],
+        'async getEpisodes(t){try{let e=await ctMangoCatalogue(t);')
+replace('let a=/^(.*?)(抢先(看|版)|加更', 'let a=/^(.*?)(抢[先鲜]|加更')
+# A numbered issue's subtitle can mention a preview or contain an ordinary word ending
+# in 篇. Only the label before the colon identifies the cut. Keep the full display title.
+replace('陪看(记)?|.{3,}篇|影评', '陪看(记)?|特别篇|先导篇|影评')
+replace('a.test(l)?(m("info",`[mango]', 'a.test(l.split(/[：:]/,1)[0])?(m("info",`[mango]')
+start = engine.index('async _getMovieEpisode(t){try{m("info",`[mango]')
+replace(engine[start:engine.index('_processVarietyEpisodes(t){', start)],
+        'async _getMovieEpisode(t){return (await ctMangoCatalogue(t)).find(row=>String(row.isIntact)==="1")}')
+# The TV requests only the minutes intersecting its window. Drop the whole-show downloader,
+# the remote CDN selector, and the upstream catch-all that returns [] on transport failures.
+start = engine.index('async getEpisodeDanmu(t){m("info","[mango]')
+replace(engine[start:engine.index('formatComments(t){', start)],
+        'async getEpisodeDanmuSegments(t,start,end){return ctMangoSegments(t,start,end)}'
+        'async getEpisodeSegmentDanmu(t){return ctMangoItems(t)}')
+replace('let r=Rl(t.color_left),i=Rl(t.color_right)', 'let r=Rl(t.color_left||{}),i=Rl(t.color_right||{})')
 
 # Both paths use the same snapshot logic. The early path has its own source-local detail map.
 replace('async function Lh(', '''function ctSnapshot(rows,store){

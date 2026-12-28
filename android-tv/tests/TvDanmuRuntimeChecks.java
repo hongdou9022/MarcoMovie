@@ -236,15 +236,19 @@ public final class TvDanmuRuntimeChecks {
         multi.emit(mixed.toString());
         check(callbacks.get() == 2);
         java.util.Set<Long> ids = new java.util.HashSet<>();
-        for (String site : Arrays.asList("bilibili", "iqiyi", "youku", "tencent")) {
+        for (String site : Arrays.asList("bilibili", "iqiyi", "youku", "tencent", "imgo")) {
             JSONObject data = group(site, "sample");
+            if (site.equals("imgo")) {
+                data.getJSONArray("animes").getJSONObject(0).getJSONArray("__episodes")
+                        .getJSONObject(0).put("url", "https://www.mgtv.com/b/123/456.html");
+            }
             multi.emit(data.toString());
             multi.emit(data.toString());
             long earlyId = early.get().getJSONArray("animes").getJSONObject(0).getLong("animeId");
             check(ids.add(earlyId));
             check(multi.complete(data).getJSONArray("animes").getJSONObject(0).getLong("animeId") == earlyId);
         }
-        check(callbacks.get() == 6);
+        check(callbacks.get() == 7);
     }
 
     private static void segmentErrors() throws Exception {
@@ -284,6 +288,42 @@ public final class TvDanmuRuntimeChecks {
             } catch (TvDanmuHttp.Unavailable expected) {}
         }
         TvDanmuHttp.requireAvailable(URL);
+    }
+
+    private static void mangoPolicy() throws Exception {
+        String page = "https://www.mgtv.com/b/123/456.html";
+        check(TvDanmuRuntime.supportsWindow(page));
+        for (String bad : Arrays.asList(page + "?vid=2", page + "#more", page.replace("https:", "http:"),
+                page.replace("123", "0"), page.replace("456", "12x"), page.replace("/b/", "/a/"),
+                page.replace("/b/", "/b/../b/"), page.replace(".com", ".com:443")))
+            check(!TvDanmuRuntime.supportsWindow(bad));
+        String search = "https://mobileso.bz.mgtv.com/aphone/search/rebirth/v2?q=fixture";
+        String list = "https://pcweb.api.mgtv.com/variety/showlist?collection_id=123";
+        String minute = "https://galaxy.bz.mgtv.com/rdbarrage?vid=456&cid=123&time=60000";
+        for (String url : Arrays.asList(search, list, minute)) {
+            boolean searching = !minute.equals(url);
+            JSONObject headers = new JSONObject().put("Cookie", "reject").put("Authorization", "reject");
+            Request request = TvDanmuHttp.create(url, new JSONObject().put("headers", headers), 1000, searching)
+                    .request();
+            check(request.method().equals("GET") && request.header("Cookie") == null
+                    && request.header("Authorization") == null);
+            for (String denied : Arrays.asList(page, url.replace("?", "/extra?"), url + "#more",
+                    url.replace(".com/", ".com/bad/../"), url.replace("https:", "http:"),
+                    url.replace(".com/", ".com.invalid/"))) {
+                try {
+                    TvDanmuHttp.create(denied, new JSONObject(), 1000, searching);
+                    throw new AssertionError("unexpected Mango URL");
+                } catch (IOException expected) {}
+            }
+            try {
+                TvDanmuHttp.create(url, new JSONObject().put("method", "POST"), 1000, searching);
+                throw new AssertionError("unexpected Mango POST");
+            } catch (IOException expected) {}
+            try {
+                TvDanmuHttp.create(url, new JSONObject(), 1000, !searching);
+                throw new AssertionError("unexpected Mango stage");
+            } catch (IOException expected) {}
+        }
     }
 
     private static void networkPolicy() throws Exception {
@@ -343,6 +383,7 @@ public final class TvDanmuRuntimeChecks {
         progress();
         segmentErrors();
         networkPolicy();
+        mangoPolicy();
         requestMetrics();
         System.out.println("Tv danmu runtime checks passed");
     }

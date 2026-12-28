@@ -9,9 +9,11 @@ engine.js is adapted from the above AGPLv3 distribution. See LICENSE.danmu_api.
 The original copyright and license continue to apply.
 
 CloudTV TV changes, 2026-12-21
-- Search only Tencent, iQIYI, Youku, Bilibili and 360, with a bounded per-source wait.
+- Search only Tencent, iQIYI, Youku, Bilibili, Mango TV and 360, with a bounded per-source wait.
 - Emit complete direct platform groups while other sources finish the same search.
 - Fetch the current iQIYI, Youku or Bilibili playback segment through the bundled adapters.
+  Use Mango TV's separate collection IDs, dates and issue labels, fetching only the requested
+  minutes through its fixed public API without a remote CDN selector.
   Retain iQIYI public episode IDs in memory to avoid resolving the same page twice.
   The Android client also handles Tencent segments natively and reuses adjacent time windows.
 - Bound TV catalogue sizes, trim dense playback windows and use a separate TV script budget.

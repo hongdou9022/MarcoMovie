@@ -60,6 +60,84 @@ async function ct360Labels(provider, show, category, keyword) {
     }
 }
 
+function ctMangoId(value) {
+    return (typeof value === "string" || Number.isSafeInteger(value)) && /^[1-9]\d{0,17}$/.test(value);
+}
+
+// The first page is the current month (cur.m can be "0"). Other months and pages
+// belong to the same collection. Keep both halves of an issue, even on the same date.
+async function ctMangoCatalogue(cid) {
+    if (!ctMangoId(cid)) return [];
+    let budget = 12;
+    async function fetchPage(month, page) {
+        if (--budget < 0) throw Error("Mango catalogue limit");
+        const url = "https://pcweb.api.mgtv.com/variety/showlist?allowedRC=1&collection_id=" + cid +
+            "&month=" + month + "&page=" + page + "&_support=10000000";
+        const response = await $(url, {headers: {Referer: "https://www.mgtv.com/"}});
+        const body = typeof response.data === "string" ? JSON.parse(response.data) : response.data;
+        const data = body && body.data;
+        if (!data || !Array.isArray(data.list) || data.list.length > 1000 ||
+                (body.code != null && Number(body.code) !== 200) ||
+                (data.cur && data.cur.cid && String(data.cur.cid) !== cid) ||
+                (data.pageNo && Number(data.pageNo) !== page)) throw Error("Invalid Mango catalogue");
+        return data;
+    }
+    const first = await fetchPage("", 1);
+    const tabs = Array.isArray(first.tab_m) ? first.tab_m : [];
+    const current = first.cur && Number(first.cur.m) ? first.cur.m : tabs[0] && tabs[0].m;
+    const months = new Set([""]);
+    for (const tab of tabs) {
+        const month = String(tab && tab.m);
+        if (/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])$/.test(month) && month !== String(current)) months.add(month);
+    }
+    if (months.size > budget + 1) throw Error("Mango month limit");
+    const episodes = new Map();
+    for (const month of months) {
+        let data = month === "" ? first : await fetchPage(month, 1);
+        const pages = Number(data.pageSize) > 0 ? Math.ceil(Number(data.total) / data.pageSize) : 1;
+        for (let page = 1; ; page++) {
+            for (const row of data.list) {
+                if (!row || String(row.src_clip_id) !== cid || !ctMangoId(row.video_id)
+                        || String(row.isnew) === "2") continue;
+                const vid = String(row.video_id);
+                if (!episodes.has(vid)) episodes.set(vid, row);
+            }
+            if (episodes.size > 1000) throw Error("Mango episode limit");
+            if (!(page < pages)) break;
+            data = await fetchPage(month, page + 1);
+        }
+    }
+    return Array.from(episodes.values());
+}
+
+function ctMangoSegments(url, startMs, endMs) {
+    const page = /^https:\/\/www\.mgtv\.com\/b\/([1-9]\d{0,17})\/([1-9]\d{0,17})\.html$/.exec(url);
+    const segmentList = [];
+    if (page && endMs <= 86400000) {
+        for (let ms = Math.floor(startMs / 60000) * 60000; ms < endMs; ms += 60000) {
+            segmentList.push({type: "imgo", segment_start: ms / 1000, segment_end: ms / 1000 + 60,
+                url: "https://galaxy.bz.mgtv.com/rdbarrage?vid=" + page[2] + "&cid=" + page[1] + "&time=" + ms});
+        }
+    }
+    return {segmentList};
+}
+
+async function ctMangoItems(part) {
+    const response = await $(part.url);
+    const body = typeof response.data === "string" ? JSON.parse(response.data) : response.data;
+    const data = body && body.data;
+    const start = part.segment_start * 1000, end = part.segment_end * 1000;
+    if (!data || (body.status != null && String(body.status) !== "0") ||
+            (data.next != null && Number(data.next) !== end) ||
+            (data.interval != null && Number(data.interval) !== 60)) throw Error("Invalid Mango minute");
+    // A valid empty minute is returned as {interval:60,next:...,items:null}.
+    if (data.items === null && Number(data.next) === end && Number(data.interval) === 60) return [];
+    if (!Array.isArray(data.items)) throw Error("Invalid Mango comments");
+    return data.items.filter(row => row && typeof row.content === "string" && row.content.trim() &&
+        (Number.isSafeInteger(row.time) || typeof row.time === "string" && /^\d+$/.test(row.time)) &&
+        row.time >= start && row.time < end);
+}
+
 async function ctPlaybackWindow(params) {
     const {url, startMs, endMs} = params;
     const fail = {success: false, comments: []};
@@ -69,11 +147,13 @@ async function ctPlaybackWindow(params) {
         const host = new URL(url).hostname;
         const source = host === "www.iqiyi.com" ? yc :
                        host === "www.bilibili.com" ? or :
+                       host === "www.mgtv.com" ? bc :
                        host === "v.youku.com" ? gc : null;
         if (!source || url.includes("/combine?") || Nt(url).offset) return fail;
         const tvId = source === yc && typeof params.ctTvId === "string" &&
             /^[1-9]\d{0,17}$/.test(params.ctTvId) ? params.ctTvId : null;
-        const manifest = tvId ? await source.getEpisodeDanmuSegments(url, tvId)
+        const manifest = source === bc ? await source.getEpisodeDanmuSegments(url, startMs, endMs)
+                              : tvId ? await source.getEpisodeDanmuSegments(url, tvId)
                               : await source.getEpisodeDanmuSegments(url);
         const all = manifest && manifest.segmentList;
         if (!Array.isArray(all) || !all.length || all.length > 2000) return fail;
@@ -88,7 +168,12 @@ async function ctPlaybackWindow(params) {
         const data = await Promise.all(parts.map(async p => {
             const raw = await source.getEpisodeSegmentDanmu(p, {throwOnError: true});
             if (!Array.isArray(raw)) throw Error("Invalid segment");
-            return Fi(source.formatComments(raw), p.type);
+            const formatted = source.formatComments(raw);
+            // Fi rounds to centiseconds. An item at 59999 ms belongs to this minute.
+            if (source === bc) return formatted.map(row => ({
+                time: row.timepoint, text: row.content, mode: row.ct, color: row.color
+            }));
+            return Fi(formatted, p.type);
         }));
         const rows = [].concat(...data);
         // A TV may have only a small 32-bit heap. Keep dense segments inside JS,
@@ -105,9 +190,34 @@ async function ctPlaybackWindow(params) {
             }
             comments.sort((a, b) => a.time - b.time);
             if (comments.length > 600) {
-                const last = comments.length - 1;
+                // The bridge can carry 600 rows. A 30s window can overlap up to 31
+                // clock seconds. Reserve a fair share before sampling the busy seconds.
+                const offsets = [0];
+                for (let i = 1; i < comments.length; i++) {
+                    if (Math.floor(comments[i].time) !== Math.floor(comments[i-1].time)) offsets.push(i);
+                }
+                offsets.push(comments.length);
+                const sizes = offsets.slice(1).map((stop, i) => stop - offsets[i]);
+                let spare = 600;
+                let busy = sizes.length;
+                const ordered = sizes.slice().sort((a, b) => a - b);
+                for (const size of ordered) {
+                    if (size * busy > spare) break;
+                    spare -= size;
+                    busy--;
+                }
+                const cap = Math.floor(spare / busy);
+                let extra = spare % busy;
                 const sample = [];
-                for (let i = 0; i < 600; i++) sample.push(comments[Math.floor(i * last / 599)]);
+                for (let i = 0; i < sizes.length; i++) {
+                    const size = sizes[i];
+                    let take = Math.min(size, cap);
+                    if (size > cap && extra > 0) { take++; extra--; }
+                    for (let j = 0; j < take; j++) {
+                        const index = take === 1 ? 0 : Math.floor(j * (size - 1) / (take - 1));
+                        sample.push(comments[offsets[i] + index]);
+                    }
+                }
                 comments = sample;
             }
             return {success: true, comments};

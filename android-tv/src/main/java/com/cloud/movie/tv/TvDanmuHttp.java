@@ -106,6 +106,22 @@ final class TvDanmuHttp {
     private static boolean biliSegment(HttpUrl url) {
         return "api.bilibili.com".equals(url.host()) && "/x/v2/dm/web/seg.so".equals(url.encodedPath());
     }
+
+    // Mango episode pages are identifiers only. Do not accept CDN hosts supplied by a response.
+    private static boolean allowedMango(HttpUrl target, String raw, String method, boolean searching) {
+        if (!"GET".equals(method) || target.fragment() != null
+                || !raw.startsWith("https://" + target.host() + target.encodedPath() + "?")) return false;
+        switch (target.host()) {
+            case "mobileso.bz.mgtv.com":
+                return searching && "/aphone/search/rebirth/v2".equals(target.encodedPath());
+            case "pcweb.api.mgtv.com":
+                return searching && "/variety/showlist".equals(target.encodedPath());
+            case "galaxy.bz.mgtv.com":
+                return !searching && "/rdbarrage".equals(target.encodedPath());
+            default:
+                return false;
+        }
+    }
     private static final OkHttpClient CLIENT;
     static {
         Dispatcher dispatcher = new Dispatcher();
@@ -122,12 +138,13 @@ final class TvDanmuHttp {
     static Call create(String url, JSONObject options, long remaining, boolean searching) throws IOException {
         if (url.length() > 16384) throw new IOException("弹幕请求过长");
         HttpUrl target = HttpUrl.parse(url);
+        String method = options.optString("method", "GET").toUpperCase(Locale.ROOT);
         if (target == null || !target.isHttps() || target.port() != 443
                 || !target.username().isEmpty() || !target.password().isEmpty()
-                || !HOSTS.contains(target.host())) throw new IOException("不支持的弹幕地址");
+                || !(HOSTS.contains(target.host()) || allowedMango(target, url, method, searching)))
+            throw new IOException("不支持的弹幕地址");
         if (biliSegment(target)) BILI.check(System.nanoTime());
         Request.Builder request = new Request.Builder().url(target);
-        String method = options.optString("method", "GET").toUpperCase(Locale.ROOT);
         String type = "application/json";
         JSONObject headers = options.optJSONObject("headers");
         if (headers != null) {
