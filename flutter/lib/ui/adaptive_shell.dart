@@ -59,6 +59,7 @@ import '../core/windows_live.dart';
 import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
 import 'windows/windows_search_stats.dart';
 import 'windows/windows_drive_browser.dart';
+import 'windows/windows_title_suggestions.dart';
 import 'windows/windows_programs.dart';
 import 'windows_title_bar.dart';
 import '../core/wogg_source.dart';

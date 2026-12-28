@@ -3136,6 +3136,17 @@ extension _WindowsShell on _AdaptiveShellState {
                       onPressed: _openWindowsAiSearchDialog),
                 ],
               ])),
+          if (Platform.isWindows)
+            WindowsTitleSuggestions(
+              key: ValueKey(_privateSessionUnlocked),
+              controller: _searchController,
+              submitted: _searchPerformed ? _searchKeyword : '',
+              recent: _privateSessionUnlocked ? const [] : [
+                ...history.take(30),
+                for (final video in _homeVideos.take(70)) video.title,
+              ],
+              onSelect: (title) => _runGlobalSearch(title),
+            ),
           const SizedBox(height: 14),
           if (!_searchPerformed && history.isNotEmpty)
             Align(
