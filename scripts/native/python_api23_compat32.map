@@ -1,0 +1,10 @@
+{
+    global:
+        lockf64;
+        preadv64;
+        pwritev64;
+        prlimit;
+        if_nameindex;
+        if_freenameindex;
+    local: *;
+};
