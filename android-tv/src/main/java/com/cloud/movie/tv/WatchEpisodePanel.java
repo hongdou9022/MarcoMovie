@@ -71,13 +71,43 @@ final class WatchEpisodePanel extends Dialog {
                 : a.getResources().getDisplayMetrics().density;
         bg=tv ? 0xff1b2230 : 0xff171a23;
         reverse=a.prefs.getBoolean(Prefs.EPISODES_DESCENDING,false);
-        page=displayIndex(Math.max(0,current))/PAGE;
+        page=EpisodeSelection.pageFor(Math.max(0,current),count,reverse);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCancelable(true);
         setOwnerActivity(a);
     }
 
-    private int displayIndex(int i) { return reverse?count-1-i:i; }
+    /** One bounded side-sheet page. Focus, playback and tags all use the same source index. */
+    static final class Page {
+        final int[] indices;
+        final String[] labels;
+        final int columns;
+
+        Page(Cms.Video video, Cms.Line line, int page, boolean reverse) {
+            int total=line.episodes.size();
+            int start=EpisodeSelection.boundPage(page,total)*PAGE;
+            int size=Math.min(PAGE,total-start);
+            indices=new int[size];
+            labels=new String[size];
+            int cols=5;
+            for (int offset=0;offset<size;offset++) {
+                int index=reverse?total-1-start-offset:start+offset;
+                indices[offset]=index;
+                String name=WatchSpecs.clean(line.episodes.get(index).name);
+                if (TvSeriesScraper.namedIssue(video,name)) {
+                    labels[offset]=name;
+                    // The TV side sheet has 318 layout units after padding.
+                    cols=Math.min(cols,name.length()>14?1:2);
+                } else {
+                    String number=name.replaceFirst("^(?:第\\s*)?0*(\\d+)(?:\\s*[集话期])?$","$1");
+                    labels[offset]=number.isEmpty() || number.length()>4
+                            ? Integer.toString(index+1) : number;
+                }
+            }
+            columns=cols;
+        }
+    }
+
     private int px(float value) {return Math.max(1,Math.round(value*unit));}
     private LinearLayout.LayoutParams lp(int w,int h) {return new LinearLayout.LayoutParams(w,h);}
     private GradientDrawable tile(int color) {
@@ -148,7 +178,7 @@ final class WatchEpisodePanel extends Dialog {
         meta.addView(text("共 "+count+" 集",14,0xffaeb8c9,false),new LinearLayout.LayoutParams(0,-2,1));
         sort=action("",false,false,()->{
             reverse=!reverse;
-            page=displayIndex(Math.max(0,current))/PAGE;
+            page=EpisodeSelection.pageFor(Math.max(0,current),count,reverse);
             render(true);
         });
         sort.setTag("watch-episode-sort");
@@ -193,27 +223,33 @@ final class WatchEpisodePanel extends Dialog {
 
     private void render(boolean sorted) {
         sort.setText(reverse?"⇅  倒序":"⇅  正序");
-        int start=page*PAGE, end=Math.min(count,start+PAGE);
-        if (range!=null) range.setText((displayIndex(start)+1)+"–"+(displayIndex(end-1)+1));
+        Page visible=new Page(controls.video,line,page,reverse);
+        int end=visible.indices.length;
+        if (range!=null && end>0) range.setText((visible.indices[0]+1)+"–"+(visible.indices[end-1]+1));
         grid.removeAllViews();
         scroll.scrollTo(0,0);
         selection=null;
-        int cols=5;
+        int cols=visible.columns;
         List<TextView> cells=new ArrayList<>();
-        for (int r=start;r<end;r+=cols) {
+        for (int r=0;r<end;r+=cols) {
             LinearLayout row=new WatchEpisodeRow(a,cols);
             for(int c=0;c<cols;c++) {
                 LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,px(tv ? 40:44),1);
                 if (c>0) p.leftMargin=px(7);
                 int offset=r+c;
                 if (offset>=end) { row.addView(new View(a),p);continue; }
-                int index=displayIndex(offset);
+                int index=visible.indices[offset];
                 Cms.Episode episode=line.episodes.get(index);
                 String name=WatchSpecs.clean(episode.name);
-                String number=name.replaceFirst("^(?:第\\s*)?0*(\\d+)(?:\\s*[集话期])?$","$1");
-                if (number.isEmpty() || number.length()>4) number=Integer.toString(index+1);
                 boolean playing=index==current;
-                TextView item=action((playing?"▸ ":"")+number,playing,true,()->choose(index));
+                TextView item=action((playing?"▸ ":"")+visible.labels[offset],playing,true,()->choose(index));
+                if (cols<5) {
+                    item.setSingleLine(false);
+                    item.setMaxLines(3);
+                    item.setPadding(px(7),px(6),px(7),px(6));
+                    item.setMinimumHeight(p.height);
+                    p.height=-2;
+                }
                 item.setTag("watch-panel-episode-"+index);
                 item.setContentDescription((playing?"正在播放 ":"")+(name.isEmpty()?"第 "+(index+1)+" 集":name));
                 if (playing) selection=item;

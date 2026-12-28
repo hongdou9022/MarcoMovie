@@ -319,6 +319,11 @@ final class TvSeriesScraper {
     private static final Pattern VARIETY_DATE_CAPTURE_PATTERN =
             Pattern.compile(
                     "(?<![0-9])((?:19|20)\\d{2})[.\\-/]?(0[1-9]|1[0-2])[.\\-/]?(0[1-9]|[12]\\d|3[01])(?![0-9])");
+    private static final Pattern ISSUE_LABEL_MARKER = Pattern.compile(
+            "[0-9零〇一二三四五六七八九十百两兩]\\s*期|\\d{1,2}月\\d{1,2}日"
+                    + "|(?:19|20)\\d\\d[-./]\\d{1,2}[-./]\\d{1,2}"
+                    + "|加更|抢鲜版|搶鮮版|纯享|純享|先导片|先導片|嘉宾|嘉賓|[（(][上中下][）)]");
+    private static final Pattern VARIETY_CATEGORY = Pattern.compile("综艺|綜藝|真人秀|脱口秀|脫口秀");
     private static final Pattern TRAILING_NETDISK_FOLDER_AFTER_EXT =
             Pattern.compile(
                     "(?i)(\\.(?:mkv|mp4|m4v|avi|mov|ts|m2ts|flv|rmvb|wmv|webm|mpg|mpeg|vob|iso|strm|m3u8))\\s*(?:【[^】]*】|\\[[^\\]]*\\])+$");
@@ -1857,6 +1862,23 @@ final class TvSeriesScraper {
         return parts[1].isEmpty() ? parts[0] : (parts[0] + " · " + parts[1]);
     }
 
+    // Display only. Multiple issues and cuts can share a date. Keep the whole provider label
+    // together, without inferring anything from the source index or a neighbouring line.
+    static boolean namedIssue(Cms.Video video, String name) {
+        if (name == null || name.isEmpty()) return false;
+        if (VARIETY_DATE_CAPTURE_PATTERN.matcher(name).find()
+                || ISSUE_LABEL_MARKER.matcher(name).find()) return true;
+        if (video == null || !((video.genre != null && VARIETY_CATEGORY.matcher(video.genre).find())
+                || (video.tag != null && VARIETY_CATEGORY.matcher(video.tag).find()))) return false;
+        return !name.matches("(?:第\\s*)?\\d{1,5}(?:\\s*[集话話])?|播放|正片|HD|4K|1080P|超清");
+    }
+
+    static boolean singleIssue(Cms.Video video, Cms.Line line) {
+        if (line == null || line.episodes.size() != 1) return false;
+        Cms.Episode episode = line.episodes.get(0);
+        return episode != null && namedIssue(video, WatchSpecs.clean(episode.name));
+    }
+
     /**
      * Returns {@code {titlePart, specPart}} for two-line TV episode grid cards so resolution,
      * dynamic range, audio, and file size render cleanly on a secondary metadata line without
@@ -1867,7 +1889,10 @@ final class TvSeriesScraper {
         if (scraped == null) return new String[] {"", ""};
         String base = scraped.rawName;
         boolean scrapedFormatted = false;
-        if (scraped.manualOverride || !scraped.episodeTitle.isEmpty()) {
+        if (!scraped.manualOverride && namedIssue(null, scraped.rawName)) {
+            base = WatchSpecs.clean(scraped.rawName);
+            scrapedFormatted = true;
+        } else if (scraped.manualOverride || !scraped.episodeTitle.isEmpty()) {
             base = scraped.displayText();
             scrapedFormatted = true;
         } else if (scraped.isSpecial) {

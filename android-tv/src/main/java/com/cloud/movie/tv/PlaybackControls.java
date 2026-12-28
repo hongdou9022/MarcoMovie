@@ -2159,7 +2159,8 @@ final class PlaybackControls {
         if (nextBtn!=null)
             nextBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
         if (epBtn!=null)
-            epBtn.setVisibility(multiOrLive ? View.VISIBLE : View.GONE);
+            epBtn.setVisibility(multiOrLive || TvSeriesScraper.singleIssue(video, a.activeLine)
+                    ? View.VISIBLE : View.GONE);
         if (linesBtn instanceof ModernIconButton)
             linesBtn.setVisibility(hasLinesCapability(live) ? View.VISIBLE : View.GONE);
         if (introBtn instanceof ModernIconButton)
@@ -3434,7 +3435,8 @@ final class PlaybackControls {
         Cms.Line line = video.lines.get(l);
         int total = line.episodes.size();
         int current = episodeIndex();
-        if (a.isTvDevice() && total==1 && !"live".equals(site.key)) {
+        if (a.isTvDevice() && total==1 && !"live".equals(site.key)
+                && !TvSeriesScraper.singleIssue(video, line)) {
             chooseLine();
             return;
         }

@@ -36,6 +36,74 @@ public final class TvEpisodeMetadataChecks {
         return TvEpisodeMetadata.episodeNumbers(ep, scraped);
     }
 
+    private static void varietyIssueLabels() throws Exception {
+        String[] names = {
+            "第1期", "第2期", "第3期上", "第3期下", "第4期上",
+            "20261022(第1期)", "20261022(第2期)", "20261023(抢鲜版)", "20261023(加更版)",
+            "20261029(第3期上)", "20261022第1期", "20261022第2期", "20261029第3期上",
+            "20261029第3期下", "20261030加更版第2期", "第20261022期第01期",
+            "2026-10-22 第1期 正片", "20261022上", "20261022-01",
+            "2026年10月29日 第三期（下） 嘉宾小林"
+        };
+        StringBuilder play = new StringBuilder();
+        for (int i = 0; i < 53; i++) {
+            if (i > 0) play.append('#');
+            play.append(names[i % names.length]).append("$https://media.test/").append(i).append(".mp4");
+        }
+        Cms.Video show = parse(new JSONObject().put("vod_id", "fixture").put("vod_name", "后会友期")
+                .put("vod_play_from", "样本$$$序号")
+                .put("vod_play_url", play + "$$$1$https://media.test/a.mp4#2$https://media.test/b.mp4"));
+        Cms.Line line = show.lines.get(0);
+        expect(line.episodes.size() == 53 && "后会友期".equals(show.title), "CT-119 CMS input");
+        TvSeriesScraper.ScrapedLine scraped = TvSeriesScraper.scrapeLine(show.title, line.name, line.episodes, null);
+        for (int i = 0; i < names.length; i++) {
+            TvSeriesScraper.ScrapedEpisode item = scraped.atSourceIndex(i);
+            String label = TvSeriesScraper.formatGridEpisodeCardParts(item, false, true)[0];
+            expect(names[i].equals(label), "CT-119 detail " + label);
+            expect(TvSeriesScraper.formatGridEpisodeLabel(item, true, true).startsWith("● " + names[i]),
+                    "CT-119 text picker " + names[i]);
+            Cms.Episode ep = line.episodes.get(i);
+            ep.details = new JSONObject().put("episode_number", i + 1);
+            expect(names[i].equals(TvEpisodeFocusCard.numberLabel(label, ep, item)),
+                    "CT-119 metadata must not replace " + label);
+            String badge = TvEpisodeFocusCard.compactEpisodeBadge(label, ep, item);
+            expect(badge.isEmpty() || names[i].equals(badge), "CT-119 avoid partial date or E badge");
+        }
+        for (boolean reverse : new boolean[]{false, true}) {
+            for (int group = 0; group < 2; group++) {
+                WatchEpisodePanel.Page page = new WatchEpisodePanel.Page(show, line, group, reverse);
+                expect(page.indices.length == (group == 0 ? 50 : 3) && page.columns <= 2,
+                        "CT-119 retain page size and widen names");
+                for (int j = 0; j < page.indices.length; j++) {
+                    int pos = group * 50 + j;
+                    int original = reverse ? 52 - pos : pos;
+                    expect(page.indices[j] == original && EpisodeSelection.pageFor(original, 53, reverse) == group,
+                            "CT-119 selection and focus use the source index");
+                    expect(names[original % names.length].equals(page.labels[j])
+                                    && page.labels[j].equals(line.episodes.get(original).name),
+                            "CT-119 visible label " + original);
+                }
+            }
+        }
+        Cms.Line single = new Cms.Line();
+        single.episodes.add(line.episodes.get(8));
+        expect(TvSeriesScraper.singleIssue(show, single)
+                        && names[8].equals(new WatchEpisodePanel.Page(show, single, 0, false).labels[0]),
+                "CT-119 a single bonus issue can open the episode picker");
+        show.genre = "大陆综艺";
+        WatchEpisodePanel.Page numbers = new WatchEpisodePanel.Page(show, show.lines.get(1), 0, true);
+        expect(Arrays.equals(numbers.labels, new String[]{"2", "1"}) && numbers.columns == 5,
+                "CT-119 numeric source never borrows another line's dates or issues");
+        single.episodes.clear();
+        single.episodes.add(show.lines.get(1).episodes.get(0));
+        expect(!TvSeriesScraper.singleIssue(show, single), "CT-119 a single ordinal is not evidence of an issue");
+        show.genre = "电视剧";
+        single.episodes.get(0).name = "第009集";
+        WatchEpisodePanel.Page drama = new WatchEpisodePanel.Page(show, single, 0, false);
+        expect(drama.columns == 5 && "9".equals(drama.labels[0]), "CT-119 preserve ordinary episode numbers");
+        System.out.println("PASS CT-119 后会友期 CMS, detail, text picker, side sheet, 53 items both ways");
+    }
+
     private static void sourcePolicyTests() throws Exception {
         parsedSiteAccess();
         Cms.Site site = new Cms.Site();
@@ -846,6 +914,7 @@ public final class TvEpisodeMetadataChecks {
                         && single.frameUrls.size() == 1
                         && single.frameUrls.get(0).endsWith("/one-fallback.jpg"),
                 "a single per-episode frame survives alongside the primary still");
+        varietyIssueLabels();
         sourcePolicyTests();
         ordinarySourceMetadata();
         expect(

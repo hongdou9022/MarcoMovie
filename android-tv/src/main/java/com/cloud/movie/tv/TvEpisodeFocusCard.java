@@ -671,6 +671,9 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     static String compactEpisodeBadge(
             String displayNumber, Cms.Episode ep, TvSeriesScraper.ScrapedEpisode scraped) {
+        if (TvSeriesScraper.namedIssue(null, displayNumber)) {
+            return displayNumber.length() <= 7 ? displayNumber : "";
+        }
         if (scraped != null && scraped.episodeNumber > 0) {
             if (scraped.isSpecial) {
                 return "SP" + scraped.episodeNumber;
@@ -856,17 +859,19 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     private void presentText() {
         String displayNumber = numberLabel(label, episode, scraped);
+        boolean issue = TvSeriesScraper.namedIssue(video, displayNumber);
         String official = info.title;
         if (official.isEmpty() && scraped != null) official = scraped.episodeTitle;
         if (official.isEmpty() && !label.equals(displayNumber)) official = label;
         official = distinctTitle(displayNumber, official);
-        boolean distinct = !official.isEmpty();
+        boolean distinct = !issue && !official.isEmpty();
 
         String badge = compactEpisodeBadge(displayNumber, episode, scraped);
         thumbBadge.setText(badge);
         thumbBadge.setVisibility(badge.isEmpty() ? GONE : VISIBLE);
 
-        number.setText(displayNumber);
+        number.setMaxLines(issue ? 2 : 1);
+        number.setText(issue ? episodeHeading(displayNumber, official) : displayNumber);
         LayoutParams numLp = (LayoutParams) number.getLayoutParams();
         if (distinct) {
             if (numLp.weight != 0f || numLp.width != LayoutParams.WRAP_CONTENT) {
@@ -936,6 +941,7 @@ final class TvEpisodeFocusCard extends LinearLayout {
 
     static String numberLabel(
             String label, Cms.Episode ep, TvSeriesScraper.ScrapedEpisode scraped) {
+        if (TvSeriesScraper.namedIssue(null, label)) return label;
         if (scraped != null
                 && !scraped.episodeTitle.isEmpty()
                 && label.equals(scraped.cleanDisplayLabel + " · " + scraped.episodeTitle)) {

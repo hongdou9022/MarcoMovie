@@ -2307,7 +2307,8 @@ final class PlayerChrome {
             out = title;
         } else {
             boolean rawFilename =
-                    ep.length() > 26 || LOADING_RAW_RELEASE_PATTERN.matcher(ep).find();
+                    (ep.length() > 26 || LOADING_RAW_RELEASE_PATTERN.matcher(ep).find())
+                            && !TvSeriesScraper.namedIssue(null, ep);
             if (rawFilename) {
                 String epMarker = extractEpisodeMarker(ep);
                 String sizeTag = extractSizeTag(ep);
