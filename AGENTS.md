@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-28）
 
+- [CT-119～121 综艺期名、弹幕和 Windows 搜索](docs/client-upgrade/android-library/ct119-121.md) 代码到 `15d69673`。两端芒果正片与沉浸版分开，MuMu 核对《后会友期》四段弹幕和三种布局。Windows 本机适配失败时可使用已配对的手机网关。纯序号、柚子和太奇、真机播放见[待验证](docs/client-upgrade/android-library/待验证.md)。原网站、用户线路和版本保留。
+
 - [CT-118 网盘搜索与个人目录](docs/client-upgrade/android-library/ct118.md)。Android 双端按盘筛选，网盘和 AList 都无可浏览项时「我的」隐藏入口。TV 首页网盘页签默认隐藏。配置在设置内。主机 271 组及 MuMu 双端模拟挂载通过，真实网盘和家庭电视见[待验证](docs/client-upgrade/android-library/待验证.md)。
 
 - [CT-117 Android 上游移植](docs/client-upgrade/android-library/ct117.md)。上游截止 `b2aafe4d`，仅选择性移植。TV 列表、低内存、旧系统网页与解码、外接音频、分类防抖和回环媒体，移动端小平板、离线拼音、请求和切集，共享 CatPaw。未放开客户端订阅。真机验证见[待验证](docs/client-upgrade/android-library/待验证.md)。

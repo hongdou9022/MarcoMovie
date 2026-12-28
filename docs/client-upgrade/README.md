@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-119～121 综艺期名、弹幕和 Windows 搜索](android-library/ct119-121.md)。含《后会友期》双端实测、Windows 网关使用条件和五个本地包摘要。
+
 - [CT-118 网盘搜索与个人目录](android-library/ct118.md)。双端按盘筛选，空配置隐藏入口，TV 默认收起网盘页签。含开发包摘要及 MuMu 三种布局验证。
 
 - [CT-117 选择性移植 Android 上游改动](android-library/ct117.md)　旧电视兼容与外接音频、平板识别、切集与离线拼音、CatPaw。含验证边界和本地开发包摘要。
