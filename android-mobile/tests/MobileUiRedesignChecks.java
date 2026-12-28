@@ -611,15 +611,21 @@ public final class MobileUiRedesignChecks {
                                                         localTitles, "三体 第二季", "S01E03"))),
                 "HUD keeps titles aligned to the played episode; no cross-season fallback");
         Cms.Video show = new Cms.Video();
-        show.title = "周末见";
+        show.title = "后会友期";
         Cms.Episode issue = new Cms.Episode();
         for (String source : new String[] {
+                "第1期", "第2期", "第3期上", "第3期下", "第4期上",
+                "20261022(第1期)", "20261022(第2期)", "20261023(抢鲜版)", "20261023(加更版)",
+                "20261029(第3期上)", "20261022第1期", "20261022第2期", "20261029第3期上",
+                "20261029第3期下", "20261030加更版第2期", "第20261022期第01期",
+                "2026-10-22 第1期 正片", "20261022上", "20261022-01",
                 "20261218", "261218", "2026-12-18", "2026.12.18（下）", "2026年12月18日 嘉宾小夏",
                 "第03期", "第九期上（一）", "第九期下（二）", "会员加更版", "舞台纯享版",
                 "20261218 第九期（上） 这是足够长的节目标题用于验证净化后仍保留尾部嘉宾小林"
         }) {
             issue.name = source;
             check(source.equals(MobileEpisodeLabel.cell(show, source, 42, 4))
+                            && source.equals(MobileEpisodeLabel.cell(show, source, 42, 5))
                             && source.equals(MobileInlinePlayer.inlineTitle(show, issue, 43, true))
                             && (show.title + " · " + source).equals(PlayerChrome.formatMobileHeaderTitle(
                                     show.title, source, true, "按列表位置查到的剧名", 43))
@@ -628,6 +634,9 @@ public final class MobileUiRedesignChecks {
                     "CT-119: keep the source issue in pickers, inline view and HUD: " + source);
         }
         show.genre = "大陆综艺";
+        check("1".equals(MobileEpisodeLabel.cell(show, "1", 0, 4))
+                        && "2".equals(MobileEpisodeLabel.cell(show, "2", 1, 5)),
+                "CT-119: 后会友期 numeric-only sources cannot inherit another line's date or issue");
         issue.name = "小林和小夏的露营挑战";
         check(issue.name.equals(MobileEpisodeLabel.cell(show, issue.name, 7, 5))
                         && issue.name.equals(MobileInlinePlayer.inlineTitle(show, issue, 8, true)),
