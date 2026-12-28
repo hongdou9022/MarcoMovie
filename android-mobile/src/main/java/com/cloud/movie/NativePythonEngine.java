@@ -37,6 +37,14 @@ public final class NativePythonEngine implements SourceEngine {
     private static final long SEARCH_TIMEOUT_MS = 15_000L;
     private static final long OPERATION_TIMEOUT_MS = 30_000L;
     private static final int MAX_SHARED_WORKERS = 4;
+    // Mobile APK verifier requirements, plus imports used by android_runner during startup.
+    private static final String[] REQUIRED_EXTENSIONS = {
+        "_ssl", "_hashlib", "_json", "_sqlite3", "_ctypes", "zlib",
+        "_socket", "select", "math", "_random", "_struct", "binascii"
+    };
+    private static final String[] REQUIRED_PACKAGES = {
+        "requests", "urllib3", "certifi", "idna", "charset_normalizer", "soupsieve", "pyaes"
+    };
     private static final ConcurrentHashMap<String, NativePythonEngine> ACTIVE =
             new ConcurrentHashMap<>();
     private static final Object INIT_LOCK = new Object();
@@ -177,12 +185,35 @@ public final class NativePythonEngine implements SourceEngine {
 
     static boolean hasDynloadExtensions(File dynloadDir) {
         if (dynloadDir == null || !dynloadDir.isDirectory()) return false;
+        // Keep the any-extension contract without listing a healthy cache twice.
+        if (new File(dynloadDir, "_ssl.cpython-311.so").isFile()) return true;
         File[] files = dynloadDir.listFiles();
         if (files == null) return false;
         for (File f : files) {
             if (f != null && f.isFile() && f.getName().endsWith(".so")) return true;
         }
         return false;
+    }
+
+    private static boolean hasContent(File file) {
+        return file != null && file.isFile() && file.length() > 0;
+    }
+
+    private static boolean hasCoreFiles(File stdlibZip, File cacert, File runnerPy) {
+        return hasContent(stdlibZip) && hasContent(cacert) && hasContent(runnerPy);
+    }
+
+    private static boolean hasRequiredModules(File runnerDir, File siteDir, File dynloadDir) {
+        // base/__init__.py is an intentionally empty package marker.
+        if (!new File(runnerDir, "base/__init__.py").isFile()
+                || !hasContent(new File(runnerDir, "base/spider.py"))) return false;
+        for (String name : REQUIRED_PACKAGES) {
+            if (!hasContent(new File(siteDir, name + "/__init__.py"))) return false;
+        }
+        for (String name : REQUIRED_EXTENSIONS) {
+            if (!hasContent(new File(dynloadDir, name + ".cpython-311.so"))) return false;
+        }
+        return true;
     }
 
     static boolean needsRuntimeExtract(
@@ -195,12 +226,7 @@ public final class NativePythonEngine implements SourceEngine {
         return expectedStamp == null
                 || expectedStamp.isEmpty()
                 || !expectedStamp.equals(currentStamp)
-                || stdlibZip == null
-                || !stdlibZip.isFile()
-                || cacert == null
-                || !cacert.isFile()
-                || runnerPy == null
-                || !runnerPy.isFile()
+                || !hasCoreFiles(stdlibZip, cacert, runnerPy)
                 || !hasDynloadExtensions(dynloadDir);
     }
 
@@ -211,9 +237,17 @@ public final class NativePythonEngine implements SourceEngine {
             File root = new File(app.getFilesDir(), "python311");
             File versionFile = new File(root, ".version");
             String expectedVersion = readAssetText(app, "python-native/runtime-version.txt").trim();
+            if (expectedVersion.isEmpty()) throw new IOException("内置 Python 运行时版本为空");
             String abi = chooseDynloadAbi(app);
             String expectedStamp = cacheStamp(expectedVersion, abi);
-            String currentStamp = versionFile.isFile() ? readFileText(versionFile).trim() : "";
+            String currentStamp = "";
+            if (versionFile.isFile()) {
+                try {
+                    currentStamp = readFileText(versionFile).trim();
+                } catch (IOException ignored) {
+                    // An unreadable cache stamp cannot authorize reuse.
+                }
+            }
 
             File stdlibZip = new File(root, "stdlib-pyc.zip");
             File siteDir = new File(root, "site-packages");
@@ -222,39 +256,53 @@ public final class NativePythonEngine implements SourceEngine {
             File runnerPy = new File(runnerDir, "android_runner.py");
             File cacert = new File(siteDir, "certifi/cacert.pem");
 
-            if (needsRuntimeExtract(
-                    currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir)) {
-                makeWritableRecursive(root);
-                deleteRecursive(root);
-                root.mkdirs();
-                copyAssetToFile(app, "python-native/stdlib-pyc.zip", stdlibZip);
-                extractAssetZip(app, "python-native/site-packages.zip", siteDir);
-                extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
-                copyAssetToFile(app, "python-native/android_runner.py", runnerPy);
-                copyAssetToFile(
-                        app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
-                File baseInit = new File(runnerDir, "base/__init__.py");
-                if (!baseInit.exists()) {
-                    baseInit.getParentFile().mkdirs();
-                    writeBytes(baseInit, new byte[0]);
+            boolean rebuild =
+                    needsRuntimeExtract(
+                                    currentStamp, expectedStamp, stdlibZip, cacert, runnerPy, dynloadDir)
+                            || !hasRequiredModules(runnerDir, siteDir, dynloadDir);
+            try {
+                if (rebuild) {
+                    makeWritableRecursive(root);
+                    deleteRecursive(root);
+                    if (!root.mkdirs()) throw new IOException("无法重建内置 Python 运行时目录");
+                    copyAssetToFile(app, "python-native/stdlib-pyc.zip", stdlibZip);
+                    extractAssetZip(app, "python-native/site-packages.zip", siteDir);
+                    extractAssetZip(app, "python-native/lib-dynload-" + abi + ".zip", dynloadDir);
+                    copyAssetToFile(app, "python-native/android_runner.py", runnerPy);
+                    copyAssetToFile(
+                            app, "python-native/base/spider.py", new File(runnerDir, "base/spider.py"));
+                    writeBytes(new File(runnerDir, "base/__init__.py"), new byte[0]);
+                }
+            } finally {
+                // Reapply on reuse and protect any extensions written before an extraction error.
+                hardenDynloadPermissions(dynloadDir);
+            }
+            if (rebuild) {
+                if (!hasCoreFiles(stdlibZip, cacert, runnerPy)
+                        || !hasRequiredModules(runnerDir, siteDir, dynloadDir)) {
+                    throw new IOException("内置 Python 运行时文件不完整");
                 }
                 writeBytes(versionFile, expectedStamp.getBytes(StandardCharsets.UTF_8));
             }
-            hardenDynloadPermissions(dynloadDir);
 
-            byte[] initResultBytes =
-                    nativeInit(
-                            utf8(root.getAbsolutePath()),
-                            utf8(stdlibZip.getAbsolutePath()),
-                            utf8(dynloadDir.getAbsolutePath()),
-                            utf8(siteDir.getAbsolutePath()),
-                            utf8(runnerDir.getAbsolutePath()),
-                            utf8(cacert.getAbsolutePath()));
-            JSONObject status = parseEnvelope(initResultBytes);
-            if (!status.optBoolean("ok", false)) {
-                throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+            try {
+                byte[] initResultBytes =
+                        nativeInit(
+                                utf8(root.getAbsolutePath()),
+                                utf8(stdlibZip.getAbsolutePath()),
+                                utf8(dynloadDir.getAbsolutePath()),
+                                utf8(siteDir.getAbsolutePath()),
+                                utf8(runnerDir.getAbsolutePath()),
+                                utf8(cacert.getAbsolutePath()));
+                JSONObject status = parseEnvelope(initResultBytes);
+                if (!status.optBoolean("ok", false)) {
+                    throw new IOException("内置 Python 初始化失败：" + status.optString("error", "unknown"));
+                }
+                runtimeReady = true;
+            } finally {
+                // An import can still fail on a damaged, non-empty file. Rebuild on the next attempt.
+                if (!runtimeReady) versionFile.delete();
             }
-            runtimeReady = true;
         }
     }
 
