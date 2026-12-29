@@ -91,6 +91,44 @@ enum DanmuWindowChecks {
     static let scope = PortableDanmuCatalog.Scope(subscription:"window-fixture",session:1)
     static let enabled = DanmuSettings(enabled:true)
 
+    static func clock() throws {
+        var clock = DanmuPresentationClock()
+        clock.setRunning(true, at: 0)
+        // Two hours of wall time with 60 Hz frames and a player update every 250 ms.
+        for speed in [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0] {
+            clock.setRate(speed, at: 0)
+            var worst: Int64 = 0
+            for frame in 0...432_000 {
+                let time = Double(frame) / 60
+                let expected = Int64((Double(frame) * speed * 1_000 / 60).rounded())
+                if frame % 15 == 0 { _ = clock.submit(expected, at: time) }
+                worst = max(worst, abs(clock.position(at: time) - expected))
+            }
+            try check(worst <= 1, "rate \(speed), drift \(worst)")
+        }
+        clock.setRate(1.5, at: 0)
+        try check(clock.submit(0, at: 0, seek: true))
+        try check(clock.position(at: 0.289) < 434 && clock.position(at: 0.300) == 450)
+        clock.setRate(0.5, at: 0.300)
+        try check(clock.position(at: 0.400) == 500)
+        for i in 1...40 { clock.setRate(i.isMultiple(of: 2) ? 1.5 : 2, at: Double(i) + 1) }
+        try check(clock.position(at: 43) == 1_500, "rate changes bypassed stall limit")
+        try check(clock.submit(37_000, at: 44))
+        try check(!clock.submit(37_100, at: 44.1))
+        try check(clock.submit(37_050, at: 44.2, seek: true))
+        try check(clock.position(at: 44.2) == 37_050)
+        try check(clock.submit(19_000, at: 45))
+        try check(clock.position(at: 45) == 19_000)
+        clock.setRunning(false, at: 45.1)
+        try check(clock.position(at: 47) == 19_000)
+        _ = clock.submit(0, at: 48, seek: true)
+        clock.setRunning(true, at: 50)
+        try check(clock.position(at: 50) == 0 && clock.position(at: 50.3) == 450)
+        clock.clear()
+        try check(clock.position(at: 52) == 0)
+        try check(clock.submit(0, at: 52) && clock.position(at: 52) == 0)
+    }
+
     static func matrix(at url: URL) async throws {
         struct Sample: Decodable {
             let current: Int
@@ -417,6 +455,7 @@ enum DanmuWindowChecks {
 
 #if !CT124_PORTABLE
 final class DanmuWindowTests: XCTestCase {
+    func testLongPlaybackAndResume() throws { try DanmuWindowChecks.clock() }
     func testSharedMatrix() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

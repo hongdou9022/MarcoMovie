@@ -89,9 +89,8 @@ public final class DanmakuMetalLayerView: UIView {
     private var isExternallyPaused: Bool = false
     private var isAppBackgrounded: Bool = false
     private var isPlaybackPlaying: Bool = false
-    private var playbackAnchorMs: Int64 = 0
-    private var playbackAnchorHostTime: CFTimeInterval = 0
-    private var lastSubmittedPlaybackMs: Int64 = -1
+    private var clock = DanmuPresentationClock()
+    private var hasVisibleMode: Bool { settings.showScroll || settings.showTop || settings.showBottom }
 
     private var lifecycleObservers: [NSObjectProtocol] = []
 
@@ -211,42 +210,30 @@ public final class DanmakuMetalLayerView: UIView {
         }
     }
 
-    /// Synchronizes playback clock with the active player engine; automatically detects seeks.
+    func setPlaybackRate(_ rate: Float) {
+        clock.setRate(Double(rate), at: CACurrentMediaTime())
+    }
+
     public func updatePlaybackTime(ms: Int64, isPlaying: Bool) {
-        let now = CACurrentMediaTime()
-        let clampedMs = max(0, ms)
-        let prevMs = lastSubmittedPlaybackMs
-
-        let didJumpBackward = prevMs >= 0 && clampedMs < prevMs - 1_200
-        let didJumpForward = prevMs >= 0 && clampedMs > prevMs + 2_500
-
-        lastSubmittedPlaybackMs = clampedMs
-        playbackAnchorMs = clampedMs
-        playbackAnchorHostTime = now
-        isPlaybackPlaying = isPlaying
-
-        if didJumpBackward || didJumpForward {
-            recycleAllActiveNodes()
-            seekCursor(toMs: clampedMs)
-        } else if prevMs < 0 {
-            seekCursor(toMs: clampedMs)
-        }
-
-        updateDisplayLinkActivity()
+        updateClock(ms: ms, isPlaying: isPlaying, seek: false)
     }
 
     func seekPlaybackTime(ms: Int64, isPlaying: Bool) {
-        recycleAllActiveNodes()
-        lastSubmittedPlaybackMs = -1
-        updatePlaybackTime(ms: ms, isPlaying: isPlaying)
+        updateClock(ms: ms, isPlaying: isPlaying, seek: true)
+    }
+
+    private func updateClock(ms: Int64, isPlaying: Bool, seek: Bool) {
+        isPlaybackPlaying = isPlaying
+        if clock.submit(ms, at: CACurrentMediaTime(), seek: seek) {
+            recycleAllActiveNodes()
+            seekCursor(toMs: max(0, ms))
+        }
+        updateDisplayLinkActivity()
     }
 
     public func setPaused(_ paused: Bool) {
         guard isExternallyPaused != paused else { return }
         isExternallyPaused = paused
-        if !paused {
-            playbackAnchorHostTime = CACurrentMediaTime()
-        }
         updateDisplayLinkActivity()
     }
 
@@ -258,8 +245,7 @@ public final class DanmakuMetalLayerView: UIView {
         comments.removeAll()
         measuredSizes.removeAll()
         nextCommentIndex = 0
-        lastSubmittedPlaybackMs = -1
-        playbackAnchorMs = 0
+        clock.clear()
         recycleAllActiveNodes()
         updateDisplayLinkActivity()
     }
@@ -275,6 +261,7 @@ public final class DanmakuMetalLayerView: UIView {
             previousScrollTime = nil
         }
         if geometryChanged { measuredSizes.removeAll() }
+        let wasVisible = hasVisibleMode
         settings = newSettings
         blockFilter = DanmuBlockFilter(rules: newSettings.blockRules)
 
@@ -287,7 +274,7 @@ public final class DanmakuMetalLayerView: UIView {
             }
         }
         if blockRulesChanged { rebuildTracks() }
-        if hiddenModes || blockRulesChanged || offsetChanged || geometryChanged {
+        if wasVisible != hasVisibleMode || hiddenModes || blockRulesChanged || offsetChanged || geometryChanged {
             recycleAllActiveNodes()
             seekCursor(toMs: currentInterpolatedTimeMs())
         }
@@ -337,11 +324,10 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     private func updateDisplayLinkActivity() {
-        let shouldRun = isDanmakuEnabled
-            && !isExternallyPaused
-            && !isAppBackgrounded
-            && window != nil
-            && isPlaybackPlaying && (loadedCommentCount > 0 || !activeNodes.isEmpty)
+        let playing = isDanmakuEnabled && hasVisibleMode && isPlaybackPlaying
+            && !isExternallyPaused && !isAppBackgrounded
+        clock.setRunning(playing, at: CACurrentMediaTime())
+        let shouldRun = playing && window != nil && (loadedCommentCount > 0 || !activeNodes.isEmpty)
 
         if shouldRun {
             ensureDisplayLink()
@@ -375,7 +361,7 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     fileprivate func stepFrame(_ link: CADisplayLink) {
-        guard isDanmakuEnabled && isPlaybackPlaying && !isExternallyPaused && !isAppBackgrounded else {
+        guard isDanmakuEnabled && hasVisibleMode && isPlaybackPlaying && !isExternallyPaused && !isAppBackgrounded else {
             updateDisplayLinkActivity()
             return
         }
@@ -577,13 +563,7 @@ public final class DanmakuMetalLayerView: UIView {
     // MARK: - Clock & Binary Search Cursor
 
     private func currentInterpolatedTimeMs() -> Int64 {
-        guard isPlaybackPlaying && !isExternallyPaused else {
-            return playbackAnchorMs
-        }
-        let elapsedSec = max(0, CACurrentMediaTime() - playbackAnchorHostTime)
-        // Clamp extrapolation so a stalled engine doesn't run danmaku ahead indefinitely.
-        let clampedElapsedMs = Int64((min(elapsedSec, 1.5) * 1000.0).rounded())
-        return playbackAnchorMs + clampedElapsedMs
+        clock.position(at: CACurrentMediaTime())
     }
 
     private func seekCursor(toMs targetMs: Int64, minimum: Int64 = 0) {

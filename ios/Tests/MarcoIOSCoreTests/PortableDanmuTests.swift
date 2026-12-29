@@ -228,6 +228,7 @@ private enum PortableChecks {
     static func main() async throws {
         try PortableChecks.rendering()
         try PortableChecks.transport()
+        try DanmuWindowChecks.clock()
         try await DanmuWindowChecks.continuous()
         try await DanmuWindowChecks.protection()
         try await DanmuWindowChecks.lateResult()

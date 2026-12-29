@@ -211,7 +211,9 @@ public final class CinemaPlayerViewController: UIViewController,
     private var currentPositionMs: Int64 = 0
     private var currentDurationMs: Int64 = 0
     private var currentBufferedMs: Int64 = 0
-    private var currentRate: Float = 1.0
+    private var currentRate: Float = 1.0 {
+        didSet { danmakuView.setPlaybackRate(currentRate) }
+    }
     private var aspectMode: MarcoVideoAspectMode = .fit
     private var anime4kEnabled = false
     private var vocalLoudness: VocalLoudnessPreset = .off
@@ -12900,6 +12902,7 @@ public final class CinemaPlayerViewController: UIViewController,
         isPlaying = state.isPlaying
         playbackSession.isPlaying = state.isPlaying
         syncPlayPauseButtons(playing: state.isPlaying)
+        danmakuView.setPlaybackRate(state.rate)
         danmakuView.setPaused(!state.isPlaying)
         if state.trackSpec != currentTrackSpec && (state.trackSpec.width > 0 || state.trackSpec.height > 0 || state.trackSpec.videoCodec != nil) {
             currentTrackSpec = state.trackSpec
@@ -13150,6 +13153,7 @@ public final class CinemaPlayerViewController: UIViewController,
         self.isPlaying = isPlaying
         playbackSession.isPlaying = isPlaying
         syncPlayPauseButtons(playing: isPlaying)
+        danmakuView.setPlaybackRate(rate)
         danmakuView.setPaused(!isPlaying)
         if isPlaying {
             scheduleHudAutoHide()
