@@ -19,8 +19,12 @@ const _hidden = DanmuSettings(
 
 class _Fixture {
   final int a, b;
-  final bool lateB, extraOnly, exact, sameRange;
-  final String label;
+  final bool lateB, extraOnly, exact, sameRange, failMain;
+  final String label, currentLabel, programme;
+  final String? year;
+  final BuiltinReply current, alternative;
+  final List<BuiltinReply> Function(List<BuiltinReply>)? finalRows;
+  final sent = <BuiltinReply>[];
   final requests = <String>[], changes = <String>[], cancelled = <String>[];
   final delays = <String, Completer<void>>{};
   final distractors = <List<Object>>[];
@@ -34,8 +38,15 @@ class _Fixture {
       {this.a = 2,
       this.b = 80,
       this.lateB = false,
+      this.failMain = false,
       this.extraOnly = false,
       this.label = '第1集',
+      this.currentLabel = '第1集',
+      this.programme = '合成剧',
+      this.year = '2025',
+      this.current = const {},
+      this.alternative = const {},
+      this.finalRows,
       this.exact = true,
       this.sameRange = false}) {
     addTearDown(() {
@@ -46,16 +57,20 @@ class _Fixture {
 
   BuiltinReply show(String source) => {
         'source': source,
-        'title': '合成剧(2025)【电视剧】from $source',
+        'title':
+            '${source == 'A' ? '合成剧' : programme}${year == null ? '' : '($year)'}【电视剧】from $source',
+        if (year == '0') 'year': 0,
         if (source == 'A' || exact) 'auto': 0,
         'episodes': [
           {
             'url': 'https://fixture.invalid/$source',
-            'title': source == 'A' ? '第1集' : label
+            'title': source == 'A' ? currentLabel : label,
+            ...(source == 'A' ? current : alternative),
           }
         ]
       };
   Stream<BuiltinReply> run(BuiltinReply query, DanmuCancelToken token) async* {
+    sent.add(query);
     final extra = query['supplement'] == true;
     final name = query['method'] == 'search'
         ? (extra ? 'extra' : 'main')
@@ -79,8 +94,15 @@ class _Fixture {
           'group': [show('B')]
         };
       }
+      if (!extra && delays.containsKey('final')) await delays['final']!.future;
+      if (!extra && failMain) {
+        yield {
+          'done': {'failed': true}
+        };
+        return;
+      }
       yield {
-        'done': {'shows': rows}
+        'done': {'shows': extra ? rows : finalRows?.call(rows) ?? rows}
       };
       return;
     }
@@ -123,6 +145,206 @@ class _Fixture {
 
 void main() {
   group('CT125 actual Windows provider and playback cache', () {
+    final timelines = jsonDecode(
+            File('../scripts/fixtures/ct125/timeline.json').readAsStringSync())
+        as List;
+    for (final (i, entry) in timelines.indexed) {
+      test('timeline ${i + 1} uses only compatible episode rows', () async {
+        final f = _Fixture(
+            current: entry['current'], alternative: entry['alternative']);
+        final original = await f.bind();
+        expect(original.sourceOrigin, 'builtin:A');
+        await f.tick(18500);
+        expect(f.requests, ['main', 'A0', 'A1']);
+        await f.tick(31000);
+        final replace = entry['compatible'] as bool;
+        expect(f.changes, replace ? ['builtin:B'] : isEmpty);
+        expect(f.displayed(31000), hasLength(replace ? 80 : 2));
+        expect(f.displayed(31000),
+            everyElement(startsWith(replace ? 'B-' : 'A-')));
+        expect(f.requests.contains('B1'), replace);
+        for (final request in f.sent) {
+          expect(
+              request.keys,
+              everyElement(isIn(request['method'] == 'search'
+                  ? [
+                      'method',
+                      'title',
+                      'episode',
+                      'year',
+                      'movie',
+                      'generated',
+                      'supplement',
+                      'paused'
+                    ]
+                  : ['method', 'index', 'url', 'paused'])));
+        }
+      });
+    }
+    for (final year in [null, '0', '2024']) {
+      test('unknown or conflicting year $year cannot establish identity',
+          () async {
+        final f = _Fixture(year: year);
+        await f.bind();
+        await f.tick(31000);
+        expect(f.displayed(31000), hasLength(2));
+        expect(f.requests, isNot(contains('B1')));
+      });
+    }
+    for (final label in [
+      '第',
+      '第零集',
+      '第0集',
+      '1080P',
+      '4K',
+      '2025',
+      '1-2',
+      '1 2',
+      '2025010102期',
+      '20250229',
+      '第1集至第2集',
+      '片段1',
+    ]) {
+      test('two unreliable labels do not suffice: $label', () async {
+        final f = _Fixture(currentLabel: label, label: label);
+        await f.bind(
+            query: DanmuMatchQuery(
+                title: '合成剧',
+                episodeTitle: label,
+                episodeIndex: 1,
+                year: '2025'));
+        await f.tick(31000);
+        expect(f.changes, isEmpty);
+        expect(f.requests, isNot(contains('B1')));
+      });
+    }
+    test('matching rows for the wrong requested episode do not switch',
+        () async {
+      final f = _Fixture(currentLabel: '第2集', label: '第2集');
+      await f.bind();
+      await f.tick(31000);
+      expect(f.displayed(31000), hasLength(2));
+      expect(f.requests, isNot(contains('B1')));
+    });
+    test('different programmes with an exact index do not switch', () async {
+      final f = _Fixture(programme: '其他剧');
+      await f.bind();
+      await f.tick(31000);
+      expect(f.requests, isNot(contains('B1')));
+      expect(f.displayed(31000), hasLength(2));
+    });
+    test(
+        'timeline checks apply after automatic binding, not to first match or manual choice',
+        () async {
+      final f =
+          _Fixture(current: {'edition': '正片'}, alternative: {'edition': '特别版'});
+      final selected = await f.provider.select(_query, _settings, () => 31000);
+      expect(selected!.sourceOrigin, 'builtin:B');
+      final manual = (await f.provider.searchGroups(_query).first).first;
+      final pinned = await f.provider.select(_query, _settings, () => 31000,
+          savedId: manual.boundEpisodeId);
+      expect(pinned!.sourceOrigin, 'builtin:A');
+      final session = await f.provider.openSession(pinned.boundEpisodeId);
+      expect(await f.provider.fetchWindow(session, 1), hasLength(2));
+    });
+    for (final field in ['durationMs', 'introMs', 'edition', 'timelineId']) {
+      test('invalid $field cannot establish a shared timeline', () async {
+        final f = _Fixture(current: {field: null}, alternative: {field: null});
+        await f.bind();
+        await f.tick(31000);
+        expect(f.displayed(31000), hasLength(2));
+        expect(f.requests, isNot(contains('B1')));
+      });
+    }
+    for (final (current, alternative, compatible) in [
+      ('第01集', 'EP1', true),
+      ('第1期上', '第1期下', false),
+      ('第1期上', '第1期上', true),
+      ('20251022第1期上', '2025-10-22 第1期上', true),
+      ('20251022第1期上', '20251022第2期上', false),
+      ('20251022第1期上', '20251029第1期上', false),
+    ]) {
+      test('episode identity $current vs $alternative', () async {
+        final f = _Fixture(currentLabel: current, label: alternative);
+        await f.bind(
+            query: DanmuMatchQuery(
+                title: '合成剧',
+                year: '2025',
+                episodeTitle: current,
+                episodeIndex: 1));
+        await f.tick(31000);
+        expect(f.displayed(31000), hasLength(compatible ? 80 : 2));
+        expect(f.requests.contains('B1'), compatible);
+      });
+    }
+    for (final change in [
+      'missing A',
+      'missing B',
+      'ambiguous A',
+      'ambiguous B',
+      'changed A',
+      'changed B',
+      'changed both'
+    ]) {
+      test('a preview cannot overrule the final catalogue: $change', () async {
+        final f = _Fixture(finalRows: (rows) {
+          final result = <BuiltinReply>[];
+          for (final row in rows) {
+            final source = row['source'];
+            if (change == 'missing $source') continue;
+            final updated = {...row};
+            if (change == 'ambiguous $source') updated.remove('auto');
+            if (change == 'changed $source' || change == 'changed both') {
+              updated['episodes'] = [
+                {...row['episodes'].first as BuiltinReply, 'offsetMs': 3500}
+              ];
+            }
+            result.add(updated);
+          }
+          return result;
+        });
+        final a = await f.bind();
+        await f.tick(31000);
+        expect(f.requests, isNot(contains('B1')));
+        expect(f.cache.currentSession!.boundEpisodeId, a.boundEpisodeId);
+        expect(f.changes, isEmpty);
+        expect(f.displayed(31000), hasLength(2));
+      });
+    }
+    test('wait for the final catalogue on resume, keep A when it drops B',
+        () async {
+      final f = _Fixture(finalRows: (rows) => [rows.first]);
+      final done = f.delays['final'] = Completer();
+      await f.bind().timeout(const Duration(seconds: 2));
+      f.cache.onPlaybackTick(31000, playing: true);
+      await pumpEventQueue();
+      expect(f.displayed(31000), hasLength(2));
+      expect(f.requests, ['main', 'A0', 'A1', 'main']);
+      done.complete();
+      await f.cache.waitUntilIdle();
+      expect(f.requests, isNot(contains('B1')));
+      expect(f.displayed(31000), hasLength(2));
+    });
+    test('failed catalogue cannot promote a partial result', () async {
+      final f = _Fixture(failMain: true);
+      await f.bind();
+      await f.tick(31000);
+      expect(f.requests, ['main', 'A0', 'A1', 'main']);
+      expect(f.displayed(31000), hasLength(2));
+      expect(f.changes, isEmpty);
+    });
+    test('a late alternative must also match the first timeline', () async {
+      final f = _Fixture(lateB: true, current: {'offsetMs': 0});
+      final late = f.delays['late'] = Completer();
+      await f.bind();
+      f.cache.onPlaybackTick(31000, playing: true);
+      await pumpEventQueue();
+      expect(f.displayed(31000), hasLength(2));
+      late.complete();
+      await f.cache.waitUntilIdle();
+      expect(f.requests, isNot(contains('B1')));
+      expect(f.displayed(31000), hasLength(2));
+    });
     final cases = jsonDecode(File('../scripts/fixtures/ct125/reselection.json')
         .readAsStringSync()) as List;
     for (final c in cases) {

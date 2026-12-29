@@ -46,6 +46,7 @@ class WindowsDanmuWorker {
     final deadline = Timer(const Duration(seconds: 11), stop);
     final stderr = child.stderr.drain<void>();
     try {
+      var completed = false;
       token.throwIfCancelled();
       child.stdin.add(data);
       await child.stdin.close();
@@ -62,8 +63,10 @@ class WindowsDanmuWorker {
         final reply =
             line.length > 65536 ? await _parseLarge(line) : _parse(line);
         token.throwIfCancelled();
+        if (reply['done'] is Map) completed = true;
         yield reply;
       }
+      if (!completed) throw const FormatException('Incomplete danmu response');
     } finally {
       deadline.cancel();
       token.removeCancelHook(stop);

@@ -19,8 +19,9 @@ class _Episode {
   final String url;
   final String? tvId;
   final DanmuCandidate candidate;
-  final int? year;
-  _Episode(this.url, this.tvId, this.candidate, this.year);
+  final _TrackIdentity? identity;
+  final bool supplement;
+  _Episode(this.url, this.tvId, this.candidate, this.identity, this.supplement);
 }
 
 class _Coverage {
@@ -164,8 +165,8 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     _playing = null;
   }
 
-  Stream<BuiltinReply> _run(
-      BuiltinReply query, DanmuCancelToken? parent) async* {
+  Stream<BuiltinReply> _run(BuiltinReply query, DanmuCancelToken? parent,
+      {void Function()? onGroupsComplete}) async* {
     if (_closed) return;
     parent?.throwIfCancelled();
     final token = DanmuCancelToken();
@@ -188,11 +189,13 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
           }
         }
         if (done is Map) {
+          onGroupsComplete = null;
           if (done['failed'] != true) yield done as BuiltinReply;
         } else if (reply['group'] is List) {
           yield {'shows': reply['group'], 'partial': true};
         }
       }
+      if (!token.isCancelled) onGroupsComplete?.call();
     } catch (_) {
       parent?.throwIfCancelled();
       // Unavailable feeds are independent from the other sources and video.
@@ -239,10 +242,15 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
       if (q.seasonNumber != null) 'season': q.seasonNumber,
     };
     final seen = <String>{};
-    await for (final reply in _run(request, token)) {
+    final streamed = <_Episode>[];
+    await for (final reply in _run(request, token, onGroupsComplete: () {
+      // A group-only stream can finish normally. The packaged worker
+      // distinguishes a truncated subprocess response from normal EOF.
+      if (streamed.isNotEmpty) automatic?.finish(supplement, streamed);
+    })) {
       if (reply['shows'] is! List) continue;
-      if (reply['partial'] != true) automatic?.complete.add(supplement);
       final rows = <_Episode>[];
+      final exactRows = <_Episode>[];
       for (final show in reply['shows'] as List) {
         final source = prefix + (show['source'] as String);
         final name = show['title'] as String;
@@ -267,7 +275,8 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
           final url = row['url'] as String;
           final id = ids?[index] ?? 'ctdm:${_key(url)}';
           if (savedId.isNotEmpty && id != savedId) continue;
-          if (!seen.add(id)) continue;
+          final first = seen.add(id);
+          if (!first && automatic == null) continue;
           final candidate = DanmuCandidate(
             sourceOrigin: source,
             animeId: animeId,
@@ -276,19 +285,46 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
             episodeTitle: row['title'] as String,
             confidence: exact ? 1 : .5,
           );
-          final year = int.tryParse('${show['year'] ?? ''}') ??
-              int.tryParse(
-                  RegExp(r'\(((?:19|20)\d\d)\)').firstMatch(name)?.group(1) ??
-                      '');
-          final episode =
-              _Episode(url, row['tvId'] as String?, candidate, year);
+          final episode = _Episode(url, row['tvId'] as String?, candidate,
+              automatic?.identify(candidate, show, row), supplement);
+          if (automatic != null) exactRows.add(episode);
+          if (!first) continue;
           _remember(episode);
           rows.add(episode);
         }
       }
-      automatic?.remember(rows);
+      if (automatic != null) {
+        if (reply['partial'] == true) {
+          automatic.observe(exactRows);
+          streamed.addAll(rows.take(_Automatic.maxTracks - streamed.length));
+        } else {
+          automatic.finish(supplement, exactRows);
+        }
+      }
       if (rows.isNotEmpty) yield rows;
     }
+  }
+
+  // While loading the first window, keep reading the bounded automatic
+  // catalogue. An already available final snapshot must not be lost just
+  // because its URLs also appeared in a preview. A dense hit still returns
+  // immediately and cancels outstanding work through the selection token.
+  Stream<List<_Episode>> _readAhead(Stream<List<_Episode>> source) {
+    final groups = StreamController<List<_Episode>>(sync: true);
+    late final StreamSubscription<List<_Episode>> reader;
+    reader = source.listen((rows) {
+      // A lone preview cannot offer a replacement yet. Keep the existing
+      // early stop and resume its search only if a later window is sparse.
+      if (rows.length == 1) reader.pause();
+      groups.add(rows);
+    }, onError: groups.addError, onDone: groups.close);
+    groups.onResume = reader.resume;
+    groups.onCancel = () async {
+      // Complete in the caller's zone without waiting for an outstanding
+      // network read. The selection token also stops the worker process.
+      unawaited(reader.cancel().onError<DanmuCancelledException>((_, __) {}));
+    };
+    return groups.stream;
   }
 
   Stream<List<DanmuCandidate>> searchGroups(DanmuMatchQuery query,
@@ -381,8 +417,10 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     try {
       for (final extra in [false, true]) {
         var attempts = 0;
-        await for (final group in _catalog(query, extra, operation,
-            manual: false, savedId: savedId, automatic: automatic)) {
+        final source = _catalog(query, extra, operation,
+            manual: false, savedId: savedId, automatic: automatic);
+        await for (final group
+            in automatic == null ? source : _readAhead(source)) {
           for (final episode in group) {
             operation.throwIfCancelled();
             if (_closed) return null;

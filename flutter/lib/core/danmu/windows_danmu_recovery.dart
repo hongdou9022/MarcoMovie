@@ -31,12 +31,22 @@ class WindowsDanmuVisibility {
   }
 }
 
+typedef _EpisodeLabel = ({int? date, String part, String ordinal});
+typedef _TrackIdentity = ({
+  String title,
+  int year,
+  _EpisodeLabel label,
+  String timing
+});
+
 /// Only exact candidates from this automatic search are eligible. Manual
 /// searches share the page cache but never populate this shortlist.
 class _Automatic {
+  static const maxTracks = 24;
   final DanmuMatchQuery query;
   final WindowsDanmuVisibility initial;
-  final tracks = <String, _Episode>{};
+  // A null entry is a conflict. A later repeat must not revive the URL.
+  final _observed = <String, _Episode?>{};
   final complete = <bool>{};
   final resumed = <bool>{};
   final interrupted = <bool>{};
@@ -44,11 +54,42 @@ class _Automatic {
   String? selectedId;
   _Automatic(this.query, this.initial);
 
-  void remember(List<_Episode> group) {
+  static bool _sameRow(_Episode a, _Episode b) =>
+      a.supplement == b.supplement &&
+      a.candidate.sourceOrigin == b.candidate.sourceOrigin &&
+      a.tvId == b.tvId &&
+      a.identity != null &&
+      a.identity == b.identity;
+
+  void observe(List<_Episode> group) {
     for (final row in group) {
-      if (tracks.length >= 24) break;
-      tracks[row.url] = row;
+      final preview = _observed[row.url];
+      if (preview != null) {
+        if (!_sameRow(preview, row)) _observed[row.url] = null;
+      } else if (_observed.length < maxTracks &&
+          !_observed.containsKey(row.url)) {
+        _observed[row.url] = row;
+      }
     }
+  }
+
+  void finish(bool supplement, List<_Episode> exact) {
+    if (!complete.add(supplement)) return;
+    observe(exact);
+    final urls = exact.map((e) => e.url).toSet();
+    _observed.updateAll((url, row) =>
+        row?.supplement == supplement && !urls.contains(url) ? null : row);
+  }
+
+  Iterable<_Episode> get tracks => _observed.values
+      .whereType<_Episode>()
+      .where((row) => complete.contains(row.supplement));
+
+  bool confirmed(_Episode row) {
+    final known = _observed[row.url];
+    return known != null &&
+        complete.contains(row.supplement) &&
+        _sameRow(known, row);
   }
 
   // The protocol's auto index proves the work/season and episode. For a
@@ -58,47 +99,138 @@ class _Automatic {
     r'剪辑|删减|未删|加长|加更|特辑|特别|花絮|沉浸|会员|纯享|精编|精简|预告|先导|抢鲜|抢先|超前|彩蛋|短版|长版|番外|合集|合辑|上半场|下半场|预览|试看|未标集号|片头|片尾|偏移|时间轴|导演|剧场版|解说|重制|重映|cut\b|extended|trailer|preview|uncensored',
     caseSensitive: false,
   );
-  static final _tag = RegExp(r'^【[^】]+】\s*');
-  static final _digits = RegExp(r'\d+');
-  static final _punctuation = RegExp(r'[\s_.·:：\-（）()]+');
-  static String _fold(String value) => value
-      .toLowerCase()
-      .replaceFirst(_tag, '')
-      .replaceAll(_punctuation, '')
-      .replaceAllMapped(RegExp(r'(?<!\d)0+(?=\d)'), (_) => '');
+  static final _punctuation = RegExp(r'[\s_.·:：\-（）()《》]+');
+  static String _fold(String value) =>
+      value.toLowerCase().replaceAll(_punctuation, '');
 
-  static final _number = RegExp(r'^(?:第(\d{1,5})集|(?:ep?|#)?(\d{1,5}))$');
-  static String _episodeLabel(DanmuCandidate item) {
-    final name = _fold(item.animeTitle);
-    var label = _fold(item.episodeTitle);
+  static final _year = RegExp(r'^(?:19|20)\d{2}$');
+  static final _suffixYear = RegExp(r'\(((?:19|20)\d{2})\)(?=【|$)');
+  static final _date = RegExp(
+      r'^((?:19|20)\d{2})(?:(\d\d)(\d\d)|[-./年](\d{1,2})[-./月](\d{1,2})日?)(?!\d)期?');
+  static final _part = RegExp(r'(?:([上中下])|[（(]([上中下])[）)])$');
+  static final _number = RegExp(
+      r'^(?:第?(\d{1,5}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])([集话話期])|(?:episode|ep?|#)(\d{1,5})|(\d{1,3}))$');
+
+  // Validate before removing punctuation: 1-2, 1080p and a bare year must
+  // never become an episode number. Keep the date, issue and part separate.
+  static _EpisodeLabel? _episodeLabel(String raw, String title) {
+    if (RegExp(r'\d\s+\d').hasMatch(raw)) return null;
+    var label = raw.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    final name = title.toLowerCase().replaceAll(RegExp(r'\s+'), '');
     if (name.isNotEmpty && label.startsWith(name)) {
-      label = label.substring(name.length);
+      label =
+          label.substring(name.length).replaceFirst(RegExp(r'^[:：·_-]+'), '');
     }
-    final match = _number.firstMatch(label);
-    return match == null ? label : '#${match[1] ?? match[2]}';
+    final part = _part.firstMatch(label);
+    final section = part?[1] ?? part?[2] ?? '';
+    if (part != null) label = label.substring(0, part.start);
+    final date = _date.firstMatch(label);
+    int? day;
+    if (date != null) {
+      final y = int.parse(date[1]!);
+      final m = int.parse((date[2] ?? date[4])!);
+      final d = int.parse((date[3] ?? date[5])!);
+      final parsed = DateTime.utc(y, m, d);
+      if (parsed.month != m || parsed.day != d) return null;
+      day = y * 10000 + m * 100 + d;
+      label = label.substring(date.end);
+      if (label.isEmpty) return (date: day, part: section, ordinal: '');
+    }
+    final number = _number.firstMatch(label);
+    if (number == null || (date != null && number[2] == null)) return null;
+    final rawNumber = (number[1] ?? number[3] ?? number[4])!;
+    final n = int.tryParse(rawNumber) ?? rawNumber;
+    if (n == 0) return null;
+    final unit = number[2] == '期' ? '期' : '集';
+    return (date: day, part: section, ordinal: '$unit$n');
   }
 
-  bool trusted(_Episode episode) {
-    final item = episode.candidate;
-    final label = _episodeLabel(item);
-    return item.confidence == 1 &&
-        label.isNotEmpty &&
-        (_digits.hasMatch(label) || label.contains('第')) &&
-        !_uncertain.hasMatch(
-            '${query.title} ${query.episodeTitle} ${item.animeTitle} ${item.episodeTitle}');
+  // These are local comparisons only. Preserve field names and units even
+  // for zero offsets, and never treat an invalid value as an absent field.
+  static const _fields = [
+    'duration',
+    'durationMs',
+    'durationSec',
+    'offset',
+    'offsetMs',
+    'introMs',
+    'version',
+    'edition',
+    'timeline',
+    'timelineId',
+  ];
+  static String? _timing(Map row) {
+    final values = <String, Object>{};
+    for (final key in _fields) {
+      if (!row.containsKey(key)) continue;
+      final value = row[key];
+      if (value is num
+          ? !value.isFinite
+          : value is! String || value.trim().isEmpty) {
+        return null;
+      }
+      if (key.startsWith('duration') ||
+          key.startsWith('offset') ||
+          key == 'introMs') {
+        final n = num.tryParse(value.toString());
+        if (n == null ||
+            !n.isFinite ||
+            key.startsWith('duration') && n <= 0 ||
+            key == 'introMs' && n < 0) {
+          return null;
+        }
+      }
+      values[key] = value;
+    }
+    return jsonEncode(values);
   }
 
-  bool comparable(_Episode a, _Episode b) {
-    final x = a.candidate, y = b.candidate;
-    if (a.url == b.url ||
-        x.confidence != 1 ||
-        y.confidence != 1 ||
-        a.year != b.year ||
-        _fold(x.animeTitle) != _fold(y.animeTitle)) {
-      return false;
+  _TrackIdentity? identify(DanmuCandidate item, Map show, Map row) {
+    final raw = show['title'] as String;
+    final suffix = _suffixYear.firstMatch(raw)?[1];
+    final stamp = (show['year'] ?? suffix)?.toString();
+    final wanted = RegExp(r'^(?:19|20)\d\d').stringMatch(query.year);
+    if (item.confidence != 1 ||
+        stamp == null ||
+        !_year.hasMatch(stamp) ||
+        suffix != null && suffix != stamp ||
+        wanted != null && wanted != stamp ||
+        _uncertain.hasMatch(
+            '${query.title} ${query.episodeTitle} ${item.animeTitle} ${item.episodeTitle}')) {
+      return null;
     }
-    return trusted(b) && _episodeLabel(x) == _episodeLabel(y);
+    final name = item.animeTitle.replaceFirst(_suffixYear, '').trim();
+    final title = _fold(name);
+    final requested = query.title
+        .replaceFirst(WindowsDanmuProvider._suffix, '')
+        .replaceFirst(_suffixYear, '')
+        .trim();
+    if (title.isEmpty || title != _fold(requested)) return null;
+    final label = _episodeLabel(item.episodeTitle, name);
+    final target = _episodeLabel(query.episodeTitle, requested);
+    // A date-only request may have been disambiguated with local issue hints.
+    if (label == null ||
+        target == null ||
+        label.date != target.date ||
+        label.part != target.part ||
+        label.ordinal != target.ordinal &&
+            !(target.ordinal.isEmpty && label.ordinal.startsWith('期'))) {
+      return null;
+    }
+    final timing = _timing(row);
+    if (timing == null) return null;
+    return (title: title, year: int.parse(stamp), label: label, timing: timing);
   }
+
+  bool trusted(_Episode episode) =>
+      episode.identity != null &&
+      (!complete.contains(episode.supplement) || confirmed(episode));
+
+  bool comparable(_Episode a, _Episode b) =>
+      a.url != b.url &&
+      confirmed(a) &&
+      confirmed(b) &&
+      a.identity == b.identity;
 
   void record((int, String) key, _Episode track) {
     // A bounded history for seeks. Keep the winning source, never two tracks
@@ -140,7 +272,7 @@ extension WindowsDanmuRecovery on WindowsDanmuProvider {
     final key = (index, visibility.key);
     final prior = state.decisions[key];
     if (prior != null) {
-      if (prior.url == active.url) return null;
+      if (!state.comparable(active, prior)) return null;
       return _restore(prior, index, token);
     }
     if (rows == null) return null;
@@ -180,7 +312,7 @@ extension WindowsDanmuRecovery on WindowsDanmuProvider {
     Future<bool> consider(Iterable<_Episode> candidates) async {
       for (final other in candidates) {
         token.throwIfCancelled();
-        if (!tried.add(other.url) || !state.comparable(active, other)) continue;
+        if (!state.comparable(active, other) || !tried.add(other.url)) continue;
         remaining--;
         final data = await _load(other, index, token);
         token.throwIfCancelled();
@@ -201,7 +333,7 @@ extension WindowsDanmuRecovery on WindowsDanmuProvider {
     }
 
     try {
-      if (!await consider(state.tracks.values.toList())) {
+      if (!await consider(state.tracks.toList())) {
         for (final extra in [false, true]) {
           token.throwIfCancelled();
           // The initial dense hit may have cancelled a streaming catalogue
@@ -211,14 +343,14 @@ extension WindowsDanmuRecovery on WindowsDanmuProvider {
             continue;
           }
           loading = extra;
-          var stop = false;
-          await for (final group in _catalog(state.query, extra, token,
-              manual: false, automatic: state)) {
-            stop = await consider(group);
-            if (stop) break;
-          }
+          // Only the completed catalogue can approve a replacement. Its
+          // exact indices can change after more shows have been identified.
+          await _catalog(state.query, extra, token,
+                  manual: false, automatic: state)
+              .drain<void>();
           loading = null;
-          if (stop) break;
+          if (extra == active.supplement && !state.confirmed(active)) break;
+          if (await consider(state.tracks.toList())) break;
         }
       }
     } on DanmuCancelledException {
