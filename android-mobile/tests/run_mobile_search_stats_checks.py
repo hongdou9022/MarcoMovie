@@ -215,6 +215,57 @@ class Check {
             check(done.await(5,TimeUnit.SECONDS) && result.get()==expected,"outcome "+expected);
         }
     }
+    // Hold the exact point after the runner signals completion but before Job.run's finally.
+    // In the second ordering the worker owns the registry monitor when the timer tries to
+    // register. The worker can therefore leave before the timer acquires that monitor.
+    static void exitOrder(boolean exitFirst)throws Exception{
+        Cms.Site source=new Cms.Site();source.key="exit-order-"+exitFirst;
+        CountDownLatch entered=new CountDownLatch(1),returning=new CountDownLatch(1);
+        CountDownLatch signal=new CountDownLatch(1),leave=new CountDownLatch(1);
+        AtomicReference<Outcome> result=new AtomicReference<>();
+        AtomicInteger calls=new AtomicInteger();
+        try(SearchCoordinator c=new SearchCoordinator((s,q)->{
+            entered.countDown();signal.await();returning.countDown();leave.await();
+            return Collections.emptyList();
+        },(s,items,out)->{
+            if(Thread.holdsLock(SearchCoordinator.class))throw new AssertionError("listener inside registry lock");
+            calls.incrementAndGet();result.set(out);
+        })){
+            SearchCoordinator.Job job=c.new Job(source,"cancelled");
+            Thread worker=new Thread(()->{
+                if(exitFirst){synchronized(SearchCoordinator.class){job.run();}}
+                else job.run();
+            });
+            Thread timer=new Thread(()->job.finish(Collections.emptyList(),Outcome.TIMEOUT));
+            worker.setDaemon(true);timer.setDaemon(true);worker.start();
+            try{
+                check(entered.await(2,TimeUnit.SECONDS),"runner entered");
+                timer.start();
+                if(exitFirst){
+                    long limit=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                    while(timer.getState()!=Thread.State.BLOCKED && timer.isAlive() && System.nanoTime()<limit)
+                        Thread.yield();
+                    check(job.done.get() && timer.getState()==Thread.State.BLOCKED,"timer waiting to register");
+                }else{
+                    timer.join(2000);
+                    check(!timer.isAlive() && result.get()==Outcome.TIMEOUT,"timeout delivered while runner held");
+                    signal.countDown();
+                    check(returning.await(2,TimeUnit.SECONDS) && !job.exited.get()
+                            && SearchCoordinator.isSiteWedged(source.key),"completion signal precedes worker cleanup");
+                    run(source,Check::empty,2500,Outcome.BUSY);
+                    Cms.Site other=new Cms.Site();other.key="exit-order-independent";
+                    run(other,Check::empty,2500,Outcome.EMPTY);
+                }
+            }finally{
+                signal.countDown();leave.countDown();worker.join(2000);timer.join(2000);
+            }
+            check(!worker.isAlive() && !timer.isAlive() && result.get()==Outcome.TIMEOUT
+                    && calls.get()==1,"one timeout and no late result");
+            check(!SearchCoordinator.isSiteWedged(source.key),"stale registration after exit, exitFirst="+exitFirst);
+            run(source,()->{throw new SearchCoordinator.VerificationRequiredException();},2500,Outcome.VERIFICATION_REQUIRED);
+            System.out.println("PASS search exit order exitFirst="+exitFirst);
+        }
+    }
     static Runnable prompt(Cms.Site s)throws Exception{
         MobileSearchStatsSheet.show(a,new View());io(()->null);
         MobileWebsiteDialog list=MobileWebsiteDialog.shown;
@@ -411,6 +462,8 @@ class Check {
         System.out.println("CT84 mobile mixed: "+round.status()+" requests="+calls+" samples="+samples);
     }
     public static void main(String[] args)throws Exception{
+        exitOrder(false);
+        exitOrder(true);
         check(MobileSettingsIndex.hasUniqueKeys(),"settings key uniqueness");
         for(boolean tablet:new boolean[]{false,true}) {
             List<MobileSettingsIndex.Entry> found=MobileSettingsIndex.search("搜索源统计",tablet);
@@ -425,7 +478,13 @@ class Check {
         CountDownLatch late=new CountDownLatch(1);
         run(x,()->{try{Thread.sleep(4000);}catch(InterruptedException timer){}
             late.countDown();return hit();},120,Outcome.TIMEOUT);
+        long exitDeadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
         check(late.await(4,TimeUnit.SECONDS),"late result");
+        // The result signal is inside the runner. Wait for the real finally cleanup
+        // within the same budget before expecting a same-source verification attempt.
+        while(SearchCoordinator.isSiteWedged(x.key) && System.nanoTime()<exitDeadline)
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+        check(!SearchCoordinator.isSiteWedged(x.key),"timeout worker released the source");
         MobileSearchStats.Row row=read(x);
         check(row.total()==4 && row.hits==1 && row.empty==1 && row.failures==1 && row.timeouts==1,"2/4 + 1/4");
         check(row.responseMs>=10 && row.summary().contains("响应成功 2/4（50%）")
