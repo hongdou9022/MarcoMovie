@@ -152,28 +152,47 @@ final class RequestScope {
     }
 
     static Future<?> submit(ExecutorService executor, Runnable work) {
-        RequestScope scope = new RequestScope();
-        FutureTask<Void> task =
-                new FutureTask<Void>(
-                        () ->
-                                scope.call(
-                                        () -> {
-                                            work.run();
-                                            return null;
-                                        })) {
-                    @Override
-                    public boolean cancel(boolean interrupt) {
-                        if (isDone()) return false;
-                        // Publish cancellation before interrupting a delegate: catching
-                        // InterruptedException clears its thread flag and may otherwise let it
-                        // start a fallback request before FutureTask.cancel returns.
-                        scope.cancelled = true;
-                        boolean result = super.cancel(interrupt);
-                        if (result) scope.cancel();
-                        return result;
-                    }
-                };
+        RequestTask task = new RequestTask(executor, new RequestScope(), work);
         executor.execute(task);
         return task;
+    }
+
+    private static final class RequestTask extends FutureTask<Void> {
+        private final RequestScope scope;
+        private volatile ThreadPoolExecutor queuedIn;
+
+        RequestTask(ExecutorService executor, RequestScope scope, Runnable work) {
+            super(() -> scope.call(Executors.callable(work, null)));
+            this.scope = scope;
+            if (executor instanceof ThreadPoolExecutor) queuedIn = (ThreadPoolExecutor) executor;
+        }
+
+        @Override
+        public void run() {
+            // The worker has taken this task. Cancelling active work needn't scan the queue.
+            queuedIn = null;
+            super.run();
+        }
+
+        @Override
+        public boolean cancel(boolean interrupt) {
+            if (isDone()) return false;
+            // Publish cancellation before interrupting a delegate: catching
+            // InterruptedException clears its thread flag and may otherwise let it
+            // start a fallback request before FutureTask.cancel returns.
+            scope.cancelled = true;
+            if (!super.cancel(interrupt)) return false;
+            scope.cancel();
+            ThreadPoolExecutor pool = queuedIn;
+            if (pool != null) {
+                queuedIn = null;
+                try {
+                    pool.remove(this);
+                } catch (UnsupportedOperationException ignored) {
+                    // Custom queues may not support removal. FutureTask still suppresses work.
+                }
+            }
+            return true;
+        }
     }
 }

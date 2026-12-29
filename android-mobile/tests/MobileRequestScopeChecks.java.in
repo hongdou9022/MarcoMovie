@@ -1,0 +1,153 @@
+package com.cloud.movie;
+
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class MobileRequestScopeChecks {
+    /* PLAYER_POOL */
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            check(latch.await(5, TimeUnit.SECONDS), "worker timed out");
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void rapidSelection() throws Exception {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) PLAYER_RESOLVE;
+        CountDownLatch busy = new CountDownLatch(8), release = new CountDownLatch(1);
+        AtomicInteger old = new AtomicInteger(), current = new AtomicInteger();
+        Future<?>[] blockers = new Future<?>[8];
+        try {
+            check(pool.getMaximumPoolSize() == blockers.length, "mobile resolver size");
+            for (int i = 0; i < blockers.length; i++) {
+                blockers[i] = RequestScope.submit(pool, () -> {
+                    busy.countDown();
+                    await(release);
+                });
+            }
+            await(busy);
+            int peak = 0;
+            for (int i = 0; i < 128; i++) {
+                Future<?> obsolete = RequestScope.submit(pool, old::incrementAndGet);
+                check(obsolete.cancel(i % 2 == 0) && obsolete.isCancelled(), "cancel queued");
+                peak = Math.max(peak, pool.getQueue().size());
+                check(!obsolete.cancel(true), "duplicate cancel");
+            }
+            int retained = pool.getQueue().size();
+            Future<?> latest = RequestScope.submit(pool, current::incrementAndGet);
+            int pending = pool.getQueue().size();
+            boolean latestOnly = pool.getQueue().peek() == latest && pending == 1;
+            release.countDown();
+            for (Future<?> blocker : blockers) blocker.get(5, TimeUnit.SECONDS);
+            latest.get(5, TimeUnit.SECONDS);
+            pool.shutdown();
+            check(pool.awaitTermination(5, TimeUnit.SECONDS), "mobile pool did not drain");
+            System.out.printf("mobile busy=8 cancelled=128 retained=%d withLatest=%d old=%d latest=%d%n",
+                    retained, pending, old.get(), current.get());
+            check(peak == 0 && latestOnly, "cancelled requests retained while saturated");
+            check(old.get() == 0 && current.get() == 1 && !latest.cancel(false), "latest only");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static void activeRequest() throws Exception {
+        AtomicInteger removes = new AtomicInteger(), listeners = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>()) {
+            @Override public boolean remove(Runnable task) {
+                removes.incrementAndGet();
+                return super.remove(task);
+            }
+            @Override public void purge() { throw new AssertionError("purge"); }
+        };
+        CountDownLatch ready = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicInteger handoffs = new AtomicInteger();
+        try {
+            Future<?> active = RequestScope.submit(pool, () -> {
+                RequestScope.onCancel(listeners::incrementAndGet);
+                ready.countDown();
+                await(release);
+                if (!Thread.currentThread().isInterrupted() && RequestScope.current().cancelled)
+                    handoffs.incrementAndGet();
+            });
+            await(ready);
+            Future<?> valid = RequestScope.submit(pool, () ->
+                    check(!RequestScope.current().cancelled, "fresh scope"));
+            Future<?> queued = RequestScope.submit(pool, () -> { throw new AssertionError("obsolete"); });
+            check(active.cancel(false) && !active.cancel(true), "in-flight cancellation");
+            check(listeners.get() == 1 && removes.get() == 0, "do not scan for active request");
+            check(queued.cancel(true) && !queued.cancel(false), "queued cancellation");
+            check(removes.get() == 1 && pool.getQueue().size() == 1
+                    && pool.getQueue().peek() == valid, "leave other queued requests intact");
+            release.countDown();
+            valid.get(5, TimeUnit.SECONDS);
+            check(handoffs.get() == 1, "cancel(false) must let active work finish once");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static void delegatedExecutor() throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger old = new AtomicInteger();
+        try {
+            Future<?> holder = worker.submit(() -> await(release));
+            Future<?> cancelled = RequestScope.submit(worker, old::incrementAndGet);
+            check(cancelled.cancel(false), "wrapped executor cancellation");
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
+            IllegalStateException failure = new IllegalStateException("fixture");
+            Future<?> failed = RequestScope.submit(worker, () -> { throw failure; });
+            try {
+                failed.get(5, TimeUnit.SECONDS);
+                throw new AssertionError("missing worker exception");
+            } catch (ExecutionException expected) {
+                check(expected.getCause() == failure && !failed.cancel(true), "failure changed");
+            }
+            check(worker.submit(() -> RequestScope.current() == null).get(5, TimeUnit.SECONDS)
+                    && old.get() == 0, "wrapped executor reuse");
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+        }
+    }
+
+    private static void optionalRemoval() throws Exception {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>()) {
+            @Override public boolean remove(Runnable task) { throw new UnsupportedOperationException(); }
+        };
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger old = new AtomicInteger();
+        try {
+            Future<?> holder = pool.submit(() -> await(release));
+            Future<?> queued = RequestScope.submit(pool, old::incrementAndGet);
+            check(queued.cancel(true) && queued.isCancelled(), "unsupported queue removal");
+            release.countDown();
+            holder.get(5, TimeUnit.SECONDS);
+            pool.shutdown();
+            check(pool.awaitTermination(5, TimeUnit.SECONDS) && old.get() == 0, "cancel lost");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        rapidSelection();
+        activeRequest();
+        delegatedExecutor();
+        optionalRemoval();
+        System.out.println("Mobile request scope checks passed");
+    }
+}
