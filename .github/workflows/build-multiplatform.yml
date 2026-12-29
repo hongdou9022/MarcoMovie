@@ -165,8 +165,9 @@ jobs:
         working-directory: flutter
         run: |
           python prepare_platform.py
-          flutter pub get
-          flutter test test/conformance_test.dart test/harmonyos_and_tv_ui_test.dart test/harmonyos_candidate_review_test.dart test/ohos_metadata_stall_review_test.dart test/shared_backup_roundtrip_review_test.dart test/playback_startup_test.dart test/app_update_test.dart
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub test/conformance_test.dart test/harmonyos_and_tv_ui_test.dart test/harmonyos_candidate_review_test.dart test/ohos_metadata_stall_review_test.dart test/shared_backup_roundtrip_review_test.dart test/playback_startup_test.dart test/app_update_test.dart
+          git diff --exit-code -- pubspec.lock
       - name: Test HarmonyOS sources, device layouts and playback
         if: github.event_name == 'workflow_dispatch' && inputs.target == 'harmonyos'
         working-directory: flutter
@@ -368,6 +369,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+          java-package: "jdk"
+          architecture: "x64"
+      - name: Check Windows JNI build inputs and package verifier
+        run: |
+          if (-not $env:JAVA_HOME) { throw "Missing JAVA_HOME" }
+          foreach ($file in @("bin/javac.exe", "include/jni.h", "include/win32/jni_md.h", "lib/jvm.lib", "bin/server/jvm.dll")) {
+            $path = Join-Path $env:JAVA_HOME $file
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "Incomplete Windows JDK at $path"
+            }
+          }
+          & "$env:JAVA_HOME/bin/javac.exe" -version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python scripts/test_windows_package.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/setup-node@v4
         with:
           node-version: "22.22.3"
@@ -387,30 +410,39 @@ jobs:
         working-directory: flutter
         run: |
           python prepare_platform.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           flutter config --enable-windows-desktop
-          flutter create --platforms=windows --project-name=marco_movie .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          flutter create --platforms=windows --project-name=marco_movie --no-pub .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           python prepare_platform.py
-          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          flutter pub get --enforce-lockfile
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cmake -S packages/quickjs_engine/native -B packages/quickjs_engine/native/build -A x64
           if ($LASTEXITCODE -ne 0) { exit 1 }
           cmake --build packages/quickjs_engine/native/build --config Release --parallel 4
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          flutter test
+          flutter test --no-pub
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $editions = Get-Content edition-versions.json -Raw | ConvertFrom-Json
           $version = $editions.windows.versionName
           $buildNum = $editions.windows.buildNumber
-          flutter build windows --release --build-name="$version" --build-number="$buildNum"
+          flutter build windows --no-pub --release --build-name="$version" --build-number="$buildNum"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $releaseDir = "build/windows/x64/runner/Release"
+          # The jni plugin can silently omit its target if CMake cannot find the JVM.
+          $jvm = Select-String -Path build/windows/x64/CMakeCache.txt -Pattern '^JAVA_JVM_LIBRARY:FILEPATH=(.+)$'
+          if (-not $jvm -or (Resolve-Path -LiteralPath $jvm.Matches[0].Groups[1].Value).Path -ne (Resolve-Path "$env:JAVA_HOME/lib/jvm.lib").Path) {
+            throw "CMake did not use the configured JDK import library"
+          }
+          # The test manifest may contain absolute host paths. Always stage the release manifest.
+          Copy-Item "$releaseDir/data/flutter_assets/NativeAssetsManifest.json" "$releaseDir/native_assets.json" -Force
           $env:MARCOMOVIE_TEST_MPV = "$PWD/$releaseDir/libmpv-2.dll"
-          flutter test test/native_cloud_playback_test.dart test/challenger_empirical_m2_test.dart test/player_stream_cleanup_test.dart
+          flutter test --no-pub test/native_cloud_playback_test.dart test/challenger_empirical_m2_test.dart test/player_stream_cleanup_test.dart
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Remove-Item Env:MARCOMOVIE_TEST_MPV
           python ../scripts/prepare_catpaw_runtime.py --platform windows --destination "$releaseDir/data/node"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          & "$releaseDir/data/node/node.exe" test/ct124_windows_runner.cjs "$releaseDir/data/node/danmu"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           flutter test --no-pub test/ct124_windows_runtime_test.dart
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -426,6 +458,20 @@ jobs:
           $zipName = "MarcoMovie-$version-windows-x64.zip"
           Copy-Item "windows/runner/resources/app_icon.ico" "$releaseDir/MarcoMovie-$version.ico" -Force
           Compress-Archive -Path "$releaseDir/*" -DestinationPath "dist/$zipName" -Force
+          python ../scripts/verify_windows_package.py --release "$releaseDir" --zip "dist/$zipName"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Exercise the archived runtimes without adding Python caches to the installer input.
+          $bundle = Join-Path $env:RUNNER_TEMP "windows-runtime-check"
+          python -m zipfile -e "dist/$zipName" "$bundle"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$bundle/data/node/node.exe" test/ct124_windows_runner.cjs "$bundle/data/node/danmu"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:MARCOMOVIE_PYTHON_EXE = "$bundle/data/python/python.exe"
+          $env:MARCOMOVIE_TEST_MPV = "$bundle/libmpv-2.dll"
+          flutter test --no-pub test/desktop_python_bridge_test.dart test/native_windows_audio_loudness_test.dart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          git diff --exit-code -- pubspec.lock
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
           [System.IO.File]::WriteAllText("$PWD/dist/$zipName.sha256", "$hash  $zipName`n", [System.Text.Encoding]::ASCII)
           python ../scripts/platform_package_names.py --folder dist --platform windows --version "$version"

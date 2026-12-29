@@ -337,7 +337,7 @@ def verify_runtime(destination: Path) -> str:
     env['MARCO_POISON_PYTHONPATH'] = poison_dir
     env['PYTHONUTF8'] = '1'
     result = subprocess.run(
-        [str(python_exe), '-I', '-c', VERIFY_SNIPPET],
+        [str(python_exe), '-I', '-B', '-c', VERIFY_SNIPPET],
         cwd=str(destination),
         env=env,
         capture_output=True,
