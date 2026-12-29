@@ -1,5 +1,15 @@
 # 客户端验收用例
 
+## CT-125～132 回归入口
+
+- CT125-01 对照[分段样本](../../scripts/fixtures/ct125/reselection.json)和[时间轴样本](../../scripts/fixtures/ct125/timeline.json)。首段 A 有 45 条，第二段 A 有 2 条、B 有 80 条。B 晚到仍应能补齐，当前确认 29 条对 30 条时留在 A。手选、全隐藏、预取后切集和不同剪辑分别验证。
+- CT126-01 用 `python -B scripts/run_cloudtv_android_regression.py` 回放手机与 TV 分端检查。占满工作线程后取消 128 个排队任务，确认排队残留与旧回调均为零。确认运行中的原生播放器仍得到正确释放。
+- CT127-01 先运行 `python -B android-tv/tests/run_tv_playback_diagnostics_checks.py --host-only`。设备上按[隔离步骤](android-library/ct127-tv.md)观察空闲、含音轨、暂停和同画面无音轨。分开记录首帧、暂停生效、菜单按键、首次布局与获得焦点。
+- CT128-01 与 CT129-01 在完整 Git 历史中运行 `python -B android-tv/tests/run_tv_player_page_checks.py --compare-ref 6b550af8` 及 `python -B android-mobile/tests/run_mobile_player_handoff_checks.py`。核对换集后忽略旧重试、暂停意图、播放资源交接和退出释放。解码位置 71,200 毫秒时不得回写旧采样 70,250 毫秒。
+- CT130-01 运行 `python -B scripts/test_cloudtv_viewing_replay.py`。同账号手机收藏并看到 24 秒，TV 取消并重启，手机回读后没有残留。另核对账号切换、重复回执、离线重放和主动重播。
+- CT131-01 在 Windows 的搜索框和 Ctrl+K 中分别验证快线先出结果、慢线单独重试、失败反馈和旧请求晚到。切账号或更换关键词后旧结果不能进入新列表。见[桌面专项](android-library/ct131-windows-search.md)。
+- CT132-01 按[构建步骤](android-library/ct126-windows-build.md)校验 Windows 依赖锁、运行时及压缩包完整性。对照[服务端用例](../../.github/workflows/cloudtv-web.yml)在独立数据库运行双端合约，记录通过、失败和依赖设备的情况。
+
 ## CT-25 Web 管理台外观
 
 - CT25-01 在 `web/` 运行 `npm run build`、`npm test` 和 `node tests/admin-theme.browser.mjs`。验证主题默认值、切换、刷新、导航、窄屏表格、排序和取消删除。

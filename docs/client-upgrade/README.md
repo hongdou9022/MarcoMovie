@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-125～132 四端弹幕、播放交接和同步复核](android-library/ct125-132.md)。包括统一分段样本、电视输入与音频对照、手机进度保存、观影事件拆分、Windows 单线重试和自动回归。真机按[当前待验证清单](android-library/待验证.md#home)记录。
+
 - [CT-124 Windows、iPhone 和 iPad 弹幕](android-library/ct124.md)。含原 CT-51、CT-52 交接、同日分期与跨段回退对照、Windows 测试包校验和 Apple 验收边界。
 
 - [CT-123 Android 弹幕跨段合并、整秒排轨与跳转优先级](android-library/ct123.md)。含固定样本对照、MuMu 分段耗时、126 段跳转播放和四个开发包摘要。
