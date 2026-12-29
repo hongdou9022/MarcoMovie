@@ -23,6 +23,7 @@ actor PortableDanmuCatalog {
         let scope: Scope
         let url: String
         let tvId: String?
+        let timeline: PortableDanmuTimeline
     }
     private struct Entry {
         let page: Page
@@ -36,6 +37,20 @@ actor PortableDanmuCatalog {
         let complete: Bool
         let retryAfter: TimeInterval
         let expires: TimeInterval
+
+        func confirms(_ page: DanmuMatchCandidate) -> Bool {
+            complete && matches.contains(page)
+        }
+
+        // A source may nominate one auto row. A URL whose identity changed
+        // between a preview and completion must not reuse cached comments.
+        static func verified(_ rows: [DanmuMatchCandidate],
+                             previews: [DanmuMatchCandidate]) -> [DanmuMatchCandidate] {
+            let seen = Set(previews + rows)
+            let pages = Dictionary(grouping: seen, by: \.episodeId)
+            let sources = Dictionary(grouping: seen, by: \.sourceOrigin)
+            return rows.filter { pages[$0.episodeId]?.count == 1 && sources[$0.sourceOrigin]?.count == 1 }
+        }
     }
     // Only visibility affects density. Never retain credentials or style in a review key.
     private struct Review: Hashable {
@@ -61,7 +76,8 @@ actor PortableDanmuCatalog {
 
     init(engine: any PortableDanmuEngine) { self.engine = engine }
 
-    private static func choices(_ shows: [PortableDanmuShow], manual: Bool) -> [DanmuMatchCandidate] {
+    private static func choices(_ shows: [PortableDanmuShow], manual: Bool,
+                                supplement: Bool = false) -> [DanmuMatchCandidate] {
         var output = [DanmuMatchCandidate]()
         for show in shows {
             let episodes = manual ? show.episodes : show.exact.map { [$0] } ?? []
@@ -70,7 +86,11 @@ actor PortableDanmuCatalog {
                     animeTitle: show.title.contains("://") ? "未标片名" : show.title, episodeId: item.url,
                     episodeTitle: item.title.isEmpty || item.title.contains("://") ? "未标集号" : item.title)
                 candidate.portableTVId = item.tvId
-                candidate.portableYear = show.year > 0 ? show.year : nil
+                candidate.portableYear = show.year.flatMap { (1900...2099).contains($0) ? $0 : nil }
+                if !manual {
+                    candidate.portableTimeline = item.timeline
+                    candidate.portableSupplement = supplement
+                }
                 output.append(candidate)
             }
         }
@@ -141,7 +161,8 @@ actor PortableDanmuCatalog {
     func track(_ candidate: DanmuMatchCandidate, scope: Scope, index: Int) async throws -> DanmuTrack {
         try Task.checkCancellation()
         guard candidate.isPortable, (0..<2880).contains(index) else { throw PortableDanmuError.invalid }
-        let page = Page(scope: scope, url: candidate.episodeId, tvId: candidate.portableTVId)
+        let page = Page(scope: scope, url: candidate.episodeId, tvId: candidate.portableTVId,
+                        timeline: candidate.portableTimeline)
         let entry: Entry
         if let hit = cached(page, index: index) { entry = hit }
         else {
@@ -179,28 +200,78 @@ actor PortableDanmuCatalog {
         guard generation == operation else { throw CancellationError() }
     }
 
-    /// The protocol already requires a unique exact match. Replacing an active track
-    /// additionally requires compatible years, edition and segment labels. Strip only
-    /// known catalog presentation tags. Ambiguous edits remain available manually.
-    private static func compatible(_ a: DanmuMatchCandidate, _ b: DanmuMatchCandidate) -> Bool {
-        guard a.portableYear == b.portableYear else { return false }
+    // The protocol's unique auto index is necessary but a film label such as
+    // “正片” is not an episode identity. Keep this narrower than initial search.
+    private struct EpisodeKey: Equatable {
+        let date: Int?
+        let ordinal: String
+        let part: String
+
+        private static let pattern = try! NSRegularExpression(pattern:
+            #"^(?:(?:第|ep?)?((?:19|20)[0-9]{2}|[0-9]{2})(?:[-./年]?)([0-9]{2})[-./月]?([0-9]{2})日?期?)?"# +
+            #"(?:(?:第|episode|ep|e|#)?(0*[1-9][0-9]{0,4}|[一二两三四五六七八九十百千零〇]{1,6})([集话話期])?)?([上中下]?)$"#)
+
+        init?(_ label: String, title: String, year: Int) {
+            let value = label.hasPrefix(title) ? String(label.dropFirst(title.count)) : label
+            let text = value.replacingOccurrences(of: #"[\(【\[]([上中下])[\)】\]]"#, with: "$1",
+                                                  options: .regularExpression)
+                .replacingOccurrences(of: #"(?<=[期上中下]):[^:]+$"#, with: "", options: .regularExpression)
+            guard let match = Self.pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+            else { return nil }
+            func field(_ i: Int) -> String {
+                Range(match.range(at: i), in: text).map { String(text[$0]) } ?? ""
+            }
+            if let y = Int(field(1)), let m = Int(field(2)), let d = Int(field(3)) {
+                let full = field(1).count == 2 ? 2000 + y : y
+                guard (field(1).count == 4 || full == year),
+                      DateComponents(calendar: Calendar(identifier: .gregorian), year: full, month: m, day: d)
+                        .isValidDate else { return nil }
+                date = full * 10_000 + m * 100 + d
+            } else { date = nil }
+            let number = field(4)
+            guard date != nil || !number.isEmpty else { return nil }
+            if number.isEmpty { ordinal = "" }
+            else {
+                guard number != "零", number != "〇", !field(5).isEmpty || Int(number) != nil,
+                      !(number == text && number.count > 3) else { return nil }
+                ordinal = (field(5) == "期" ? "issue" : "episode") + (Int(number).map(String.init) ?? number)
+            }
+            part = field(6)
+        }
+    }
+
+    private static func compatible(_ a: DanmuMatchCandidate, _ b: DanmuMatchCandidate,
+                                   _ query: PortableDanmuQuery) -> Bool {
+        guard let year = a.portableYear, year == b.portableYear, query.year == nil || query.year == year,
+              a.portableTimeline.trusted, a.portableTimeline == b.portableTimeline else { return false }
         func label(_ raw: String) -> String {
             raw.precomposedStringWithCompatibilityMapping.lowercased()
                 .replacingOccurrences(of: #"【[^【】]{0,48}】\s*from\s+[\w.&+ -]+$"#, with:"",options:.regularExpression)
-                .replacingOccurrences(of: #"^【[a-z0-9]+】|\((?:19|20)\d\d\)$"#, with:"", options:.regularExpression)
+                .replacingOccurrences(of: #"^【[a-z0-9]+】"#, with:"", options:.regularExpression)
                 .filter { !$0.isWhitespace }
         }
-        func episode(_ name: String) -> String {
-            let value = label(name)
-            if value.range(of: #"^(?:第|ep)?0*[1-9]\d{0,4}[集话]?$"#, options:.regularExpression) != nil,
-               let ordinal = Int(value.filter(\.isNumber)) { return String(ordinal) }
-            return value
+        func name(_ raw: String) -> String {
+            let title = label(raw)
+            return title.hasSuffix("(\(year))") ? String(title.dropLast(6)) : title
         }
-        let title = label(a.animeTitle), name = episode(a.episodeTitle)
-        guard !title.isEmpty, !name.isEmpty, title == label(b.animeTitle), name == episode(b.episodeTitle),
-              title != "未标片名", name != "未标集号" else { return false }
-        return (title + name).range(of: #"剪辑|删减|加长|重制|导演版|抢先|预告|花絮|片头|时间轴|精简|cut|trailer|preview"#,
-                                     options: .regularExpression) == nil
+        let title = name(a.animeTitle)
+        guard !title.isEmpty, title != "未标片名", title == name(b.animeTitle), title == name(query.title ?? ""),
+              [a.animeTitle, b.animeTitle, a.episodeTitle, b.episodeTitle, query.episode ?? ""].allSatisfy({
+                  $0.range(of: #"(?i)剪辑|删减|加长|重制|导演版|抢先|抢鲜|预告|花絮|片头|时间轴|精简|精剪|加更|沉浸|纯享|cut|trailer|preview"#,
+                           options: .regularExpression) == nil
+              }) else { return false }
+        func key(_ text: String) -> EpisodeKey? { EpisodeKey(label(text), title: title, year: year) }
+        guard let current = key(a.episodeTitle), current == key(b.episodeTitle),
+              let wanted = key(query.episode ?? ""), wanted.part == current.part else { return false }
+        if current == wanted { return true }
+        // A date-only request can refer to an issue number via a local hint.
+        // Both candidate rows still have to agree on the exact same segment.
+        guard let date = wanted.date, current.date == nil || current.date == date,
+              current.ordinal.hasPrefix("issue") else { return false }
+        if !wanted.ordinal.isEmpty { return wanted.ordinal == current.ordinal }
+        let hints = query.hints.compactMap(key).filter { $0.part == current.part }
+        return hints.contains { $0.date == date && $0.ordinal == current.ordinal }
+            && !hints.contains { ($0.date == date) != ($0.ordinal == current.ordinal) }
     }
 
     func automatic(_ query: PortableDanmuQuery, scope: Scope, index: Int,
@@ -237,14 +308,17 @@ actor PortableDanmuCatalog {
             best = try? await track(current, scope: scope, index: index)
             try checkCurrent(operation)
             highest = best.map { score.count($0.comments) } ?? 0
-            if highest >= DanmuWindowScore.threshold { return best }
+            guard highest < DanmuWindowScore.threshold, Self.compatible(current, current, query) else { return best }
         }
         let required = max(DanmuWindowScore.threshold, highest * 2)
+        func confirmed(_ page: DanmuMatchCandidate) -> Bool {
+            searches[search(page.portableSupplement)]?.confirms(page) == true
+        }
         if let decision {
             // Replaying a previously compared window can reuse its winning page. A
             // failed comparison must not start a fresh search on each clock tick.
             if let winner = decision.1, !tried.contains(winner.episodeId),
-               bound.map({ Self.compatible($0, winner) }) ?? true,
+               bound.map({ confirmed($0) && confirmed(winner) && Self.compatible($0, winner, query) }) ?? true,
                let ready = try? await track(winner, scope: scope, index: index) {
                 try checkCurrent(operation)
                 let count = score.count(ready.comments)
@@ -262,16 +336,19 @@ actor PortableDanmuCatalog {
             try checkCurrent(operation)
         }
 
-        // Initial selection retains primary priority. For a bound page, exhaust
-        // known candidates before reopening an interrupted directory once.
+        // A preview is good enough to start playback. Before replacing a bound
+        // page, finish its own catalog first, even if the other one is cached.
+        let owner = bound?.portableSupplement ?? false
         let phases: [(supplement: Bool, refresh: Bool)] = bound == nil
             ? [(false,false), (false,true), (true,false), (true,true)]
-            : [(false,false), (true,false), (false,true), (true,true)]
+            : [owner, !owner].map { ($0, searches[search($0)]?.complete != true) }
         var remaining = [false: 3, true: 3]
         for (supplement, refresh) in phases {
             try checkCurrent(operation)
             let key = search(supplement)
             let hit = searches[key]
+            // Only the owner's final response may establish a missing confirmation.
+            if let bound, supplement != owner || !refresh, !confirmed(bound) { break }
             guard remaining[supplement, default: 0] > 0,
                   refresh ? (hit?.complete != true && (hit?.retryAfter ?? 0) <= now)
                           : hit?.matches.isEmpty == false else { continue }
@@ -282,10 +359,10 @@ actor PortableDanmuCatalog {
                 var request = query
                 request.supplement = supplement
                 let result = try? await engine.run(request) { group in
-                    if bound == nil { output.yield(.choices(Self.choices(group, manual: false))) }
+                    output.yield(.choices(Self.choices(group, manual: false, supplement: supplement)))
                 }
                 if !Task.isCancelled, let shows = result?.shows, result?.failed != true {
-                    output.yield(.directory(Self.choices(shows, manual: false)))
+                    output.yield(.directory(Self.choices(shows, manual: false, supplement: supplement)))
                 }
             }
             let timeout = Task {
@@ -301,7 +378,8 @@ actor PortableDanmuCatalog {
             }
             var found = [DanmuMatchCandidate]()
             var queued = [DanmuMatchCandidate]()
-            var complete = false
+            var previews = hit?.matches ?? []
+            var finalRows: [DanmuMatchCandidate]?
             var finished = false
             var inFlight = 0
             var expanded = false
@@ -309,15 +387,25 @@ actor PortableDanmuCatalog {
                 try checkCurrent(operation)
                 switch event {
                 case .choices(let group), .directory(let group):
+                    var candidates = group
+                    if case .choices = event, refresh {
+                        previews += group
+                        if bound != nil { continue phase }
+                    }
                     if case .directory = event {
-                        complete = true
+                        let verified = Directory.verified(group, previews: previews)
+                        finalRows = verified
                         found.removeAll()
                         queued.removeAll()
+                        if let bound {
+                            if supplement == owner && !verified.contains(bound) { break phase }
+                            candidates = verified
+                        }
                     }
-                    for candidate in group where !found.contains(where: { $0.episodeId == candidate.episodeId }) {
+                    for candidate in candidates where !found.contains(where: { $0.episodeId == candidate.episodeId }) {
                         found.append(candidate)
                         guard !tried.contains(candidate.episodeId) else { continue }
-                        if let bound, !Self.compatible(bound, candidate) { continue }
+                        if let bound, !Self.compatible(bound, candidate, query) { continue }
                         queued.append(candidate)
                     }
                 case .finished:
@@ -350,7 +438,9 @@ actor PortableDanmuCatalog {
             }
             try checkCurrent(operation)
             if refresh {
-                if !complete, let hit { found += hit.matches.filter { !found.contains($0) } }
+                let complete = finalRows != nil
+                if let finalRows { found = finalRows }
+                else if let hit { found += hit.matches.filter { !found.contains($0) } }
                 // Empty failures retain the existing short backoff. Only the final
                 // successful directory may suppress a later completion for five minutes.
                 searches[key] = Directory(matches: found, complete: complete,

@@ -75,7 +75,8 @@ class PortableDanmuTests(unittest.TestCase):
             ])
             build = subprocess.run(command, cwd=stage, capture_output=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr.decode("utf-8", errors="replace"))
-            matrix = IOS.parent / "scripts/fixtures/ct125/reselection.json"
-            run = subprocess.run([binary, matrix], cwd=stage, capture_output=True, timeout=30)
+            fixtures = IOS.parent / "scripts/fixtures/ct125"
+            run = subprocess.run([binary, fixtures / "reselection.json", fixtures / "timeline.json"],
+                                 cwd=stage, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", errors="replace"))
             self.assertIn(b"Swift CT124 OK", run.stdout)
