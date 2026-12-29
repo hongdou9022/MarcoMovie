@@ -510,6 +510,25 @@ public final class DanmuSettingsPanel {
         return copy;
     }
 
+    // Change appearance only. A preset must not re-enable hidden modes, reset the
+    // timing correction, or replace the user's colours, block list or bound source.
+    static DanmuConfig classicDisplay(DanmuConfig current) {
+        DanmuConfig.Builder b = current.toBuilder();
+        b.displayArea = 1f;
+        b.opacity = .9f;
+        b.fontSizeSp = 11.2f;
+        b.fontWeight = DEFAULT_FONT_WEIGHT;
+        b.speedMultiplier = 2f;
+        b.maxRows = 14;
+        return b.build();
+    }
+
+    private static boolean classicActive(DanmuConfig cfg) {
+        return cfg.displayArea == 1f && Math.abs(cfg.opacity - .9f) < .001f
+                && cfg.fontSizeSp == 11.2f && cfg.fontWeight == DEFAULT_FONT_WEIGHT
+                && cfg.speedMultiplier == 2f && cfg.maxRows == 14;
+    }
+
     public static DanmuConfig resetDisplayDefaults(DanmuConfig current) {
         if (current == null) return DanmuConfig.defaults(false);
         DanmuConfig def = DanmuConfig.defaults(current.tvProfile);
@@ -551,12 +570,17 @@ public final class DanmuSettingsPanel {
         return String.format(Locale.US, "%+.1fs", offsetMs / 1000.0);
     }
 
+    private static String fontSizeLabel(float size) {
+        return Math.abs(size - Math.round(size)) < .05f ? Math.round(size) + "sp"
+                : String.format(Locale.US, "%.1fsp", size);
+    }
+
     public static String formatCompactStatus(DanmuConfig config) {
         if (config == null) return "";
         return config.maxRows
                 + "行 · "
-                + Math.round(config.fontSizeSp)
-                + "sp · "
+                + fontSizeLabel(config.fontSizeSp)
+                + " · "
                 + formatSpeedShort(config.speedMultiplier)
                 + " · "
                 + formatAreaShort(config.displayArea);
@@ -1145,7 +1169,7 @@ public final class DanmuSettingsPanel {
         masterTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, isTv ? 14.5f : 14.5f);
         masterTitle.setTypeface(null, Typeface.BOLD);
         TextView masterSub = new TextView(context);
-        masterSub.setText("调整行数、字号、速度与透明度后立即生效");
+        masterSub.setText("样式调整立即生效");
         masterSub.setTextColor(th.textSecondary);
         masterSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, isTv ? 11.5f : 11.5f);
         masterSub.setSingleLine(true);
@@ -1242,6 +1266,11 @@ public final class DanmuSettingsPanel {
         final TextView offsetPlus =
                 makePill(context, "+0.5s", d, isTv, reducedMotion, PillStyle.SEGMENT, th);
 
+        LinearLayout presetTrack = makeSegmentTrack(context, d, th);
+        final TextView classic = makePill(context, "经典样式 · 小字全屏", d, isTv, reducedMotion, PillStyle.SEGMENT, th);
+        addSegmentPill(presetTrack, classic, d, isTv);
+        addControlRow(controlsCard, context, "快捷样式", null, presetTrack, d, isTv, false, th);
+
         // 1. 显示行数 (maxRows: mobile 1..14 linear slider, TV discrete presets)
         if (isTv) {
             LinearLayout rowTrack = makeSegmentTrack(context, d, th);
@@ -1253,10 +1282,10 @@ public final class DanmuSettingsPanel {
                 rowPills[i] = pill;
                 addSegmentPill(rowTrack, pill, d, true);
             }
-            addControlRow(controlsCard, context, "显示行数", rowsBadge, rowTrack, d, true, false, th);
+            addControlRow(controlsCard, context, "显示行数", rowsBadge, rowTrack, d, true, true, th);
         } else {
             addControlRow(
-                    controlsCard, context, "显示行数", rowsBadge, rowsSeekBar, d, false, false, th);
+                    controlsCard, context, "显示行数", rowsBadge, rowsSeekBar, d, false, true, th);
         }
 
         // 2. 字体大小 (fontSizeSp: mobile 10sp..30sp linear slider, TV discrete presets)
@@ -1800,6 +1829,8 @@ public final class DanmuSettingsPanel {
                             masterIosSwitch.setChecked(cfg.enabled, !reducedMotion);
                         }
                         controlsCard.setAlpha(cfg.enabled ? 1.0f : 0.72f);
+                        classic.setSelected(classicActive(cfg));
+                        stylePill(classic, classic.hasFocus(), d, isTv, reducedMotion, th);
                         for (int i = 0; i < fontStylePills.length; i++) {
                             fontStylePills[i].setSelected(i == cfg.fontStyle);
                             stylePill(
@@ -1991,11 +2022,7 @@ public final class DanmuSettingsPanel {
 
                         // Badges & live slider sync
                         rowsBadge.setText(cfg.maxRows + "行");
-                        if (Math.abs(cfg.fontSizeSp - Math.round(cfg.fontSizeSp)) < 0.05f) {
-                            fontBadge.setText(Math.round(cfg.fontSizeSp) + "sp");
-                        } else {
-                            fontBadge.setText(String.format(Locale.US, "%.1fsp", cfg.fontSizeSp));
-                        }
+                        fontBadge.setText(fontSizeLabel(cfg.fontSizeSp));
                         speedBadge.setText(formatSpeedShort(cfg.speedMultiplier));
                         opacityBadge.setText(Math.round(cfg.opacity * 100f) + "%");
                         areaBadge.setText(formatAreaShort(cfg.displayArea));
@@ -2198,6 +2225,13 @@ public final class DanmuSettingsPanel {
                     }
                 });
 
+        classic.setOnClickListener(v -> {
+            if (classicActive(state[0])) return;
+            state[0] = classicDisplay(state[0]);
+            persistAndNotify(context, state[0], listener);
+            refreshAll.run();
+        });
+
         // Reset display defaults (keeps custom server URLs & blocklist intact)
         resetBtn.setOnClickListener(
                 new View.OnClickListener() {
@@ -2311,12 +2345,7 @@ public final class DanmuSettingsPanel {
                             DanmuConfig cfg = state[0];
                             summaryLine.setText(formatConfigSummary(cfg));
                             rowsBadge.setText(cfg.maxRows + "行");
-                            if (Math.abs(cfg.fontSizeSp - Math.round(cfg.fontSizeSp)) < 0.05f) {
-                                fontBadge.setText(Math.round(cfg.fontSizeSp) + "sp");
-                            } else {
-                                fontBadge.setText(
-                                        String.format(Locale.US, "%.1fsp", cfg.fontSizeSp));
-                            }
+                            fontBadge.setText(fontSizeLabel(cfg.fontSizeSp));
                             fontWeightBadge.setText(
                                     formatFontWeightLabel(cfg.fontWeight) + " · " + cfg.fontWeight);
                             speedBadge.setText(formatSpeedShort(cfg.speedMultiplier));

@@ -27,7 +27,7 @@ import org.json.JSONObject;
 
 /** A fresh, deadline-bound QuickJS context on the caller's worker. No storage, plugins or eval API. */
 final class MobileDanmuScript {
-    private static final String SHA256 = "b5e0304bd229853edc22d16818e8737b7c5af2c0324178253e06b42ef11c3a43";
+    private static final String SHA256 = "93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374";
     private static final String FAILED = "{\"error\":\"danmu request failed\"}";
     private static final String BRIDGE =
             "globalThis.__ctRun=(method,json)=>{const e=globalThis.OmniDanmakuEngine;"
@@ -103,7 +103,8 @@ final class MobileDanmuScript {
     private int sent;
     private volatile MobileDanmuHttp.Unavailable unavailable;
     private String result;
-    private static final int DIRECT_PROVIDERS = 5;
+    // The primary pass can emit five groups and the separate supplemental pass six.
+    private static final int DIRECT_PROVIDERS = 6;
     private final java.util.ArrayDeque<String> pendingGroups = new java.util.ArrayDeque<>(DIRECT_PROVIDERS);
 
     private MobileDanmuScript(long deadline, DanmuProvider.CancellationToken token, boolean searching) {

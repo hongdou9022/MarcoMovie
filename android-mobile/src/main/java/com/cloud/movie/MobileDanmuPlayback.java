@@ -26,6 +26,8 @@ final class MobileDanmuPlayback {
         final long epoch;
         final int year;
         final List<String> hints;
+        final List<String> blockRules;
+        final boolean scroll, top, bottom;
         final CancellationToken token = new CancellationToken();
         Ready ready;
         Candidate result;
@@ -43,11 +45,24 @@ final class MobileDanmuPlayback {
                     ? "phase=source-paused" : "phase=source-failed");
         }
 
-        Job(String key, long epoch, int year, List<String> hints) {
+        Job(String key, long epoch, int year, List<String> hints, DanmuSettingsPanel.DanmuConfig settings) {
             this.key = key;
             this.epoch = epoch;
             this.year = year;
             this.hints = hints;
+            blockRules = settings.blockRules;
+            scroll = settings.showScroll;
+            top = settings.showTop;
+            bottom = settings.showBottom;
+        }
+
+        boolean sameFilters(DanmuSettingsPanel.DanmuConfig settings) {
+            return scroll == settings.showScroll && top == settings.showTop && bottom == settings.showBottom
+                    && blockRules.equals(settings.blockRules);
+        }
+
+        int count(List<DanmuProvider.DanmuItem> items, DanmuProvider.BlockFilter filter) {
+            return DanmuSegmentCache.enabledCount(items, 0, items.size(), filter, scroll, top, bottom);
         }
 
         boolean identifies(Cms.Site site, Cms.Video video, Cms.Episode ep) {
@@ -181,7 +196,7 @@ final class MobileDanmuPlayback {
         if (!cfg.enabled) return;
         if (!bound(site, video, ep) && (!cfg.serverUrls.isEmpty()
                 || !PlaybackControls.collectResolvedDanmakuUrls(a, site, video, ep, ep).isEmpty())) return;
-        attach(site, video, line, ep, position, cfg.timeOffsetMs, null);
+        attach(site, video, line, ep, position, cfg, null);
     }
 
     // Snapshot labels on the owner thread. Match them off-thread, and skip oversized
@@ -198,17 +213,43 @@ final class MobileDanmuPlayback {
         return labels;
     }
 
+    // Worker only. A verified local binding can rescue a translated title after an
+    // automatic miss. Never send its ID, scrape details or media URL to the engine.
+    private DanmuProvider.MatchQuery alternate(Job job, Cms.Site site, Cms.Video video,
+            DanmuProvider.MatchQuery query, boolean movie) throws IOException {
+        if (job.year <= 0 || !query.title.equals(video.title) || (video.genre != null
+                && (video.genre.contains("综艺") || video.genre.contains("真人秀")))) return null;
+        String label = MobileDanmuMatch.regularLabel(query.title, query.episodeTitle, job.year, movie);
+        if (label == null) return null;
+        job.token.throwIfCancelled();
+        JSONObject binding = MobileSeriesScrape.load(a, site, video);
+        job.token.throwIfCancelled();
+        if (binding == null || job.epoch != CloudTvSession.get(a).generation()
+                || !"tmdb".equalsIgnoreCase(binding.optString("provider"))
+                || !binding.optString("id").matches("[1-9][0-9]{0,9}")
+                || !(movie ? "movie" : "tv").equals(binding.optString("kind"))) return null;
+        String sourceId = movie ? video.tmdbMovieId : video.tmdbSeriesId;
+        if (sourceId != null && !sourceId.isEmpty() && !sourceId.equals(binding.optString("id"))) return null;
+        String name = binding.optString("title").trim();
+        if (!MobileDanmuProvider.searchable(name) || MobileDanmuMatch.query(name).isEmpty()
+                || MobileDanmuMatch.query(query.title).equalsIgnoreCase(MobileDanmuMatch.query(name))
+                || MobileDanmuMatch.releaseYear(name, binding.optString("year")) != job.year) return null;
+        int season = MobileDanmuMatch.season(query.title, query.episodeTitle);
+        if (season < 0 || season != MobileDanmuMatch.season(name, label)) return null;
+        return new DanmuProvider.MatchQuery(name, label, season, 0, 0L);
+    }
+
     CancellationToken attach(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode ep,
-            int position, long offset, Ready callback) {
+            int position, DanmuSettingsPanel.DanmuConfig settings, Ready callback) {
         if (!available(site, video, ep)) return null;
         MobileDanmuProvider p = provider();
         String key = key(site, video, ep);
-        int window = windowAt(position, offset);
+        int window = windowAt(position, settings.timeOffsetMs);
         int year = MobileDanmuMatch.releaseYear(video.title, video.year);
         String saved = bindings().getString(key, "");
         List<String> hints = saved.isEmpty() ? issueHints(video, line, ep) : Collections.emptyList();
         if (current != null && current.key.equals(key) && !current.token.isCancelled()
-                && current.year == year && current.hints.equals(hints)
+                && current.year == year && current.hints.equals(hints) && current.sameFilters(settings)
                 && current.window == window && (!current.finished || (current.result != null
                         && p.canReopen(current.result.boundEpisodeId)))) {
             current.ready = callback;
@@ -217,7 +258,7 @@ final class MobileDanmuPlayback {
         }
         stop();
         if (saved.isEmpty() && !MobileDanmuProvider.searchable(video.title)) return null;
-        Job job = new Job(key, generation, year, hints);
+        Job job = new Job(key, generation, year, hints, settings);
         job.ready = callback;
         current = job;
         String title = video.title, label = ep.name;
@@ -230,6 +271,7 @@ final class MobileDanmuPlayback {
             Candidate chosen = null;
             try {
                 job.token.throwIfCancelled();
+                DanmuProvider.BlockFilter filter = DanmuProvider.BlockFilter.compile(job.blockRules);
                 String wanted = MobileDanmuMatch.withIssue(title, label, year, hints);
                 if (wanted == null && !hints.isEmpty()) {
                     finish(job, site, video, ep, null);
@@ -255,7 +297,7 @@ final class MobileDanmuPlayback {
                                         try {
                                             DanmuProvider.EpisodeSession session =
                                                     p.openSession(fast.boundEpisodeId, job.token);
-                                            size = p.fetchWindow(session, window, job.token).size();
+                                            size = job.count(p.fetchWindow(session, window, job.token), filter);
                                         } catch (IOException failed) {
                                             job.failedPreview = fast.boundEpisodeId;
                                             job.failure(failed);
@@ -274,6 +316,14 @@ final class MobileDanmuPlayback {
                                 }
                             });
                         });
+                DanmuProvider.MatchQuery matched = query;
+                if (split <= 0 && candidates.isEmpty() && !job.finished) {
+                    DanmuProvider.MatchQuery fallback = alternate(job, site, video, query, movie);
+                    if (fallback != null) {
+                        matched = fallback;
+                        candidates = p.match(fallback, year, movie, job.token);
+                    }
+                }
                 trace("phase=matched count=" + candidates.size());
                 synchronized (job) {
                     if (job.settled || job.token.isCancelled()) return;
@@ -281,24 +331,34 @@ final class MobileDanmuPlayback {
                 }
                 chosen = job.sparsePreview;
                 int bestCount = chosen == null ? -1 : job.count;
-                for (Candidate candidate : p.cachedFirst(candidates, window, DENSE_WINDOW)) {
-                    if (candidate == null) break;
-                    job.token.throwIfCancelled();
-                    if (candidate.boundEpisodeId.equals(job.failedPreview)
-                            || (job.sparsePreview != null && candidate.boundEpisodeId.equals(
-                                    job.sparsePreview.boundEpisodeId))) continue;
-                    try {
-                        DanmuProvider.EpisodeSession session = p.openSession(candidate.boundEpisodeId, job.token);
-                        int count = p.fetchWindow(session, window, job.token).size();
-                        if (count > bestCount) {
-                            bestCount = count;
-                            job.count = count;
-                            chosen = candidate;
-                        }
-                        if (count >= DENSE_WINDOW) break;
-                    } catch (IOException unavailable) {
+                int extraAttempts = 0;
+                for (int pass = 0; pass < 2; pass++) {
+                    List<Candidate> batch = candidates;
+                    if (pass == 1) {
+                        if (split > 0 || candidates.isEmpty() || bestCount >= DENSE_WINDOW) break;
+                        batch = p.more(matched, year, movie, job.token, candidates);
+                        trace("phase=supplement count=" + batch.size());
+                    }
+                    for (Candidate candidate : p.cachedFirst(batch, window, DENSE_WINDOW)) {
+                        if (candidate == null || extraAttempts >= 3) break;
                         job.token.throwIfCancelled();
-                        job.failure(unavailable);
+                        if (candidate.boundEpisodeId.equals(job.failedPreview)
+                                || (job.sparsePreview != null && candidate.boundEpisodeId.equals(
+                                        job.sparsePreview.boundEpisodeId))) continue;
+                        if (pass == 1) extraAttempts++;
+                        try {
+                            DanmuProvider.EpisodeSession session = p.openSession(candidate.boundEpisodeId, job.token);
+                            int count = job.count(p.fetchWindow(session, window, job.token), filter);
+                            if (count > bestCount) {
+                                bestCount = count;
+                                job.count = count;
+                                chosen = candidate;
+                            }
+                            if (count >= DENSE_WINDOW) break;
+                        } catch (IOException unavailable) {
+                            job.token.throwIfCancelled();
+                            job.failure(unavailable);
+                        }
                     }
                 }
                 if (chosen != null) trace("phase=ready count=" + job.count);

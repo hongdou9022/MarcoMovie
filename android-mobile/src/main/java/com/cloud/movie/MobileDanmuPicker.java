@@ -60,6 +60,7 @@ final class MobileDanmuPicker {
     private String keyword;
     private List<Candidate> programs;
     private int programPosition;
+    private CancellationToken catalogRequest;
     private CancellationToken request;
     private boolean closed;
 
@@ -140,7 +141,7 @@ final class MobileDanmuPicker {
 
         programRow.addView(button("返回节目", palette.accent, () -> {
             if (!active()) return;
-            cancelRequest();
+            cancelEpisodes();
             showRows(programs, true);
         }));
         programTitle.setMaxLines(2);
@@ -194,7 +195,10 @@ final class MobileDanmuPicker {
 
     private void load(Candidate program, boolean refresh) {
         if (!active()) return;
-        cancelRequest();
+        if (program == null) {
+            cancelRequest();
+            programs = null;
+        } else cancelEpisodes();
         if (program != null) {
             heading.setText("选择本集弹幕");
             searchRow.setVisibility(View.GONE);
@@ -204,12 +208,14 @@ final class MobileDanmuPicker {
         message(program == null ? "正在搜索节目…" : "正在获取分集…", null);
         final String term = keyword;
         final CancellationToken token = new CancellationToken();
-        request = token;
+        if (program == null) catalogRequest = token;
+        else request = token;
         try {
             a.worker.execute(() -> {
                 if (token.isCancelled() || account != session.generation()) return;
                 try {
-                    List<Candidate> rows = program == null ? provider.programs(term, token, refresh)
+                    List<Candidate> rows = program == null ? provider.programs(term, token, refresh,
+                            first -> a.ui.post(() -> receivePrograms(token, first, false)))
                             : provider.listEpisodes(program.sourceOrigin, program.animeId, token);
                     a.ui.post(() -> receive(token, program, rows));
                 } catch (IOException | RuntimeException failed) {
@@ -221,16 +227,40 @@ final class MobileDanmuPicker {
         }
     }
 
+    private void receivePrograms(CancellationToken token, List<Candidate> rows, boolean done) {
+        if (catalogRequest != token || token.isCancelled() || !active()) return;
+        if (done) catalogRequest = null;
+        if (programs != null) {
+            // Append in place. The user may have scrolled or already opened the
+            // episode list, in which case the new choices are ready on return.
+            if (rows != null && rows.size() > programs.size()) {
+                programs.addAll(rows.subList(programs.size(), rows.size()));
+                if (searchRow.getVisibility() == View.VISIBLE && list.getAdapter() instanceof ArrayAdapter)
+                    ((ArrayAdapter<?>) list.getAdapter()).notifyDataSetChanged();
+            }
+            return;
+        }
+        if (rows == null || rows.isEmpty()) {
+            message((rows == null ? "加载失败" : "没有找到节目") + "，点此重试", () -> load(null, true));
+            return;
+        }
+        programs = rows;
+        showRows(programs, true);
+    }
+
     private void receive(CancellationToken token, Candidate program, List<Candidate> rows) {
+        if (program == null) {
+            receivePrograms(token, rows, true);
+            return;
+        }
         if (request != token || token.isCancelled() || !active()) return;
         request = null;
         if (rows == null || rows.isEmpty()) {
-            String error = rows == null ? "加载失败" : program == null ? "没有找到节目" : "暂无可选分集";
+            String error = rows == null ? "加载失败" : "暂无可选分集";
             message(error + "，点此重试", () -> load(program, true));
             return;
         }
-        if (program == null) programs = rows;
-        showRows(rows, program == null);
+        showRows(rows, false);
     }
 
     private void message(String text, Runnable retry) {
@@ -309,6 +339,17 @@ final class MobileDanmuPicker {
             case "builtin:mgtv": return "芒果TV";
             case "builtin:bilibili":
             case "builtin:bili": return "哔哩哔哩";
+            case "builtin:360": return "360 影视";
+            case "builtin:sohu": return "搜狐视频";
+            case "builtin:leshi": return "乐视视频";
+            case "builtin:migu": return "咪咕视频";
+            case "builtin:hanjutv": return "韩剧TV";
+            case "builtin:renren": return "人人视频";
+            case "builtin:aiyifan": return "爱壹帆";
+            case "builtin:douban-tencent": return "豆瓣 · 腾讯视频";
+            case "builtin:douban-iqiyi": return "豆瓣 · 爱奇艺";
+            case "builtin:douban-youku": return "豆瓣 · 优酷";
+            case "builtin:douban-bilibili": return "豆瓣 · 哔哩哔哩";
             default: return item.sourceOrigin.replace("builtin:", "");
         }
     }
@@ -332,6 +373,12 @@ final class MobileDanmuPicker {
     }
 
     private void cancelRequest() {
+        if (catalogRequest != null) catalogRequest.cancel();
+        catalogRequest = null;
+        cancelEpisodes();
+    }
+
+    private void cancelEpisodes() {
         if (request != null) request.cancel();
         request = null;
     }

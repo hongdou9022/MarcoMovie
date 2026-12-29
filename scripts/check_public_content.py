@@ -22,9 +22,13 @@ UPSTREAM_TEXT = json.loads((ROOT/'scripts/upstream-text-sha256.json').read_text(
 # The executable mobile danmu asset must match its reviewed digest AND pass the URL scan.
 # Keep the original private-value checks and restrict additional HTTPS origins to these files.
 MOBILE_DANMU_SCRIPT = 'android-mobile/src/main/assets/local_danmaku/engine.js'
-MOBILE_DANMU_SHA256 = 'b5e0304bd229853edc22d16818e8737b7c5af2c0324178253e06b42ef11c3a43'
+MOBILE_DANMU_SHA256 = '93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374'
 MOBILE_DANMU_HOSTS = {
     MOBILE_DANMU_SCRIPT: {
+        'm.douban.com', 'm.so.tv.sohu.com', 'tv.sohu.com', 'api.danmu.tv.sohu.com', 'pl.hd.sohu.com',
+        'so.le.com', 'www.le.com', 'd-api-m.le.com', 'hd-my.le.com', 'api.xiawen.tv', 'hxqapi.hiyun.tv',
+        'jadeite.migu.cn', 'v3-sc.miguvideo.com', 'webapi.miguvideo.com', 'api.pleasfun.com',
+        'api.rrmj.plus', 'static-dm.qwdjapp.com', 'api.tripdata.app', 'rankv21.tripdata.app', 'www.yfsp.tv',
         'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
         'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
         'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
@@ -33,12 +37,24 @@ MOBILE_DANMU_HOSTS = {
     },
     'android-mobile/src/main/java/com/cloud/movie/MobileDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
-    'android-mobile/src/main/java/com/cloud/movie/MobileDanmuProvider.java': {'www.iqiyi.com'},
+    'android-mobile/src/main/java/com/cloud/movie/MobileDanmuProvider.java': {'www.iqiyi.com', 'v.youku.com'},
+    'android-mobile/scripts/import_danmu.py': {'api.pleasfun.com', 'api.rrmj.plus'},
+    'android-mobile/scripts/danmu_fallback.js': {
+        'm.douban.com', 'tv.sohu.com', 'api.danmu.tv.sohu.com', 'pl.hd.sohu.com',
+        'www.le.com', 'd-api-m.le.com', 'hd-my.le.com', 'hxqapi.hiyun.tv', 'static-dm.qwdjapp.com',
+        'v3-sc.miguvideo.com', 'webapi.miguvideo.com',
+    },
     'android-mobile/scripts/danmu_window.js': {'pcweb.api.mgtv.com', 'www.mgtv.com', 'galaxy.bz.mgtv.com'},
     'android-mobile/tests/MobileDanmuRuntimeChecks.java': {
+        'webapi.miguvideo.com', 'tv.sohu.com', 'www.le.com', 'hxqapi.hiyun.tv', 'www.yfsp.tv',
+        'static-dm.qwdjapp.com', 'm.douban.com', 'd-api-m.le.com', 'pl.hd.sohu.com',
         'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
     },
-    'android-mobile/tests/mobile_danmu_engine.cjs': {'www.mgtv.com'},
+    'android-mobile/tests/MobileDanmuProviderChecks.java': {'v.youku.com'},
+    'android-mobile/tests/mobile_danmu_engine.cjs': {
+        'www.mgtv.com', 'm.douban.com', 'webapi.miguvideo.com', 'tv.sohu.com',
+        'hxqapi.hiyun.tv', 'static-dm.qwdjapp.com', 'www.le.com',
+    },
 }
 
 # The TV archive is reviewed independently. Its 32-bit window limits change the digest.

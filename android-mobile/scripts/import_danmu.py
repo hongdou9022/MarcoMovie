@@ -59,7 +59,32 @@ replace('if(u.type==="mediaRebirthV2")for(let l of u.data){if(l.source&&l.source
 for(let l of u.data){
 if(!l||l.source&&l.source!=="imgo"||!ctMobileMangoId(l.clipId)||typeof l.title!=="string"||
 c.some(item=>item.mediaId===String(l.clipId)))continue;''')
+# Supplementary search calls only the pinned client adapters. Omit inherited
+# installation identifiers, and require explicit episode metadata for automatic matches.
+engine, devices = re.subn(r'sid:"[A-Za-z0-9]+",copyrightTerminal:3', 'copyrightTerminal:3', engine)
+if devices != 1:
+    raise ValueError("Unexpected Migu identifier")
+engine, devices = re.subn(r'deviceId=t.deviceId\|\|"[^"]+",this.deviceInfo=t.deviceInfo\|\|"[^"]+"',
+                          'deviceId=t.deviceId||Ta("0123456789abcdef",16),this.deviceInfo=t.deviceInfo||"Android"', engine)
+if devices != 1:
+    raise ValueError("Unexpected Aiyifan identifier")
+replace('https://${this.API_CONFIG.WIN_HOST}/search/comprehensive/precise-mixed',
+        'https://api.pleasfun.com/search/comprehensive/precise-mixed')
+replace('https://${this.API_CONFIG.WEB_HOST}/m-station/drama/page',
+        'https://api.rrmj.plus/m-station/drama/page')
+replace('e.episodeNo)!=null?p:r+1,a=Number(s)', 'e.episodeNo)!=null?p:0,a=Number(s)')
+replace('serialNo:Number.isFinite(a)&&a>0?a:r+1', 'serialNo:Number.isFinite(a)&&a>0?a:0')
+replace('buildEpisodeLink(t,e){var a,o;', 'buildEpisodeLink(t,e){var a,o;if(!(t&&t.serialNo>0||e&&e.serialNo>0))return null;')
+replace('s.episodeTitle||s.title||`\\u7B2C${a+1}\\u96C6`', 's.episodeTitle||s.title||""')
+replace('if(!e)return{success:!0,animes:[]};let r=new URL("/api/v2/search/anime",mo)',
+        'if(!e)return{success:!0,animes:[]};if(t.ctSupplement===true)return await ctSupplement(e);'
+        'let r=new URL("/api/v2/search/anime",mo)')
+
 enabled = {
+    "m.douban.com", "jadeite.migu.cn", "v3-sc.miguvideo.com", "webapi.miguvideo.com",
+    "m.so.tv.sohu.com", "tv.sohu.com", "so.le.com", "www.le.com",
+    "hxqapi.hiyun.tv", "api.xiawen.tv", "api.pleasfun.com", "api.rrmj.plus",
+    "api.tripdata.app", "rankv21.tripdata.app", "www.yfsp.tv",
     "omni.invalid", "github.com",
     "api.so.360kan.com", "api.web.360kan.com",
     "pbaccess.video.qq.com", "v.qq.com", "vv.video.qq.com", "dm.video.qq.com",
@@ -156,6 +181,7 @@ for expression in ('(S.progress/1e3)', 'parseFloat(S.timepoint)', 'parseFloat(C[
 
 # This isolated method accepts a validated page URL, its optional iQIYI TV ID and a playback range.
 window = (mobile / "scripts/danmu_window.js").read_text("utf8")
+window = (mobile / "scripts/danmu_fallback.js").read_text("utf8") + "\n" + window
 replace('var Ox={async info(n)', '\n' + window + '\nvar Ox={async window(n){return xs(()=>ctPlaybackWindow(As(n)))},async info(n)')
 
 assets.mkdir(parents=True, exist_ok=True)

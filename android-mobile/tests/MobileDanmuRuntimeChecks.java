@@ -318,7 +318,65 @@ public final class MobileDanmuRuntimeChecks {
         MobileDanmuHttp.requireAvailable(URL);
     }
 
+    private static void supplementalPolicy() throws Exception {
+        MobileDanmuHttp.SearchPauses gate = new MobileDanmuHttp.SearchPauses();
+        okhttp3.HttpUrl title = MobileDanmuHttp.create("https://m.douban.com/rexxar/api/v2/search?q=one",
+                new JSONObject(), 1000, true).request().url();
+        okhttp3.HttpUrl other = title.newBuilder().query("q=two").build();
+        okhttp3.HttpUrl detail = title.newBuilder().encodedPath("/rexxar/api/v2/tv/123").build();
+        long sec = TimeUnit.SECONDS.toNanos(1);
+        gate.record(title, 502, 100, 0);
+        gate.record(detail, 403, 100, 0);
+        check(!gate.paused(title, sec));
+        gate.record(title, 403, 0, 0);
+        check(gate.paused(other, 59 * sec) && !gate.paused(detail, sec)
+                && !gate.paused(title, 60 * sec));
+        gate.record(title, 429, 180, sec);
+        gate.record(title, 403, 0, 2 * sec);
+        check(gate.paused(other, 180 * sec) && !gate.paused(title, 181 * sec));
+        // These are episode references and request-builder fixtures. No HTTP is sent.
+        for (String valid : Arrays.asList(
+                "https://webapi.miguvideo.com/gateway/live_barrage/videox/barrage/v2/list/12/34",
+                "https://tv.sohu.com/item/123.html?vid=456",
+                "https://www.le.com/ptv/vplay/123.html",
+                "https://hxqapi.hiyun.tv/api/danmu/playItem/list?pid=abc&eid=123",
+                "https://static-dm.qwdjapp.com/v1/produce/danmu/EPISODE/123",
+                "https://www.yfsp.tv/play/demo?id=fake&videoId=45&videoType=1")) {
+            check(MobileDanmuRuntime.supportsWindow(valid));
+            for (String bad : Arrays.asList(valid.replace("https:", "http:"), valid + "#bad",
+                    valid + "&extra=2", valid.replace("://", "://guest@"),
+                    valid.replace(".com/", ".com:443/").replace(".tv/", ".tv:443/")))
+                check(!MobileDanmuRuntime.supportsWindow(bad));
+        }
+        for (String target : Arrays.asList(
+                "https://m.douban.com/rexxar/api/v2/search?q=one",
+                "https://m.douban.com/rexxar/api/v2/tv/123?for_mobile=1",
+                "https://d-api-m.le.com/detail/episode?pid=12",
+                "https://pl.hd.sohu.com/videolist?playlistid=12",
+                "https://static-dm.qwdjapp.com/v1/produce/danmu/EPISODE/123",
+                "https://hxqapi.hiyun.tv/api/danmu/playItem/list?pid=test")) {
+            boolean searching = !target.contains("danmu");
+            JSONObject headers = new JSONObject().put("Authorization", "no").put("Cookie", "no")
+                    .put("DeviceId", "no").put("Host", "forbidden.invalid");
+            JSONObject input = new JSONObject().put("headers", headers);
+            Request request = MobileDanmuHttp.create(target, input, 1000, searching).request();
+            check(request.header("Cookie") == null && request.header("Authorization") == null
+                    && request.header("DeviceId") == null && request.header("Host") == null);
+            for (int i = 0; i < 4; i++) {
+                String page = i == 1 ? target + "#x" : i == 2 ? target.replaceFirst("/[^/]+\\?", "/ignored?")
+                        : target;
+                if (i == 2 && page.equals(target)) page += "/ignored";
+                try {
+                    MobileDanmuHttp.create(page, i == 3 ? new JSONObject().put("method", "POST") : input,
+                            1000, i == 0 ? !searching : searching);
+                    throw new AssertionError("Unexpected supplemental request " + i);
+                } catch (IOException expected) {}
+            }
+        }
+    }
+
     private static void networkPolicy() throws Exception {
+        supplementalPolicy();
         for (String allowed : Arrays.asList("https://mobileso.bz.mgtv.com/aphone/search/rebirth/v2?q=fixture",
                 "https://pcweb.api.mgtv.com/variety/showlist?collection_id=12345",
                 "https://galaxy.bz.mgtv.com/rdbarrage?vid=67890&cid=12345&time=60000")) {

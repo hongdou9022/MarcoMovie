@@ -5924,7 +5924,7 @@ final class PlaybackControls {
             activeDanmuServerSignature = lastObservedDanmuServerSignature = danmuServerSignature(cfg);
             int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
             danmuMatchToken = a.mobileDanmu.attach(site, video, a.activeLine, danmuEpisode(),
-                    position, cfg.timeOffsetMs, (builtin, best, failed) -> {
+                    position, cfg, (builtin, best, failed) -> {
                 if (serial != danmuSessionSerial || a.playbackControls != PlaybackControls.this
                         || danmaku.closed) return;
                 DanmuSettingsPanel.DanmuConfig latest = withSubscriptionDanmuServers(

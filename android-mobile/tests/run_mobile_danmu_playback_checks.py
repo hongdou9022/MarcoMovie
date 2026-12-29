@@ -53,7 +53,7 @@ import org.json.*;
 class Cms {
     static class Site { String key = "fixture"; }
     static class Video {
-        String id = "42", title = "星海实验室", year = "2026", tmdbMovieId, genre;
+        String id = "42", title = "星海实验室", year = "2026", tmdbMovieId, tmdbSeriesId, genre;
         List<Line> lines = new ArrayList<>();
     }
     static class Line {
@@ -74,6 +74,8 @@ class CloudTvSession {
 }
 class DanmuSettingsPanel {
     static class DanmuConfig {
+        List<String> blockRules = Collections.emptyList();
+        boolean showScroll=true, showTop=true, showBottom=true;
         boolean enabled = true;
         long timeOffsetMs;
         List<String> serverUrls = new ArrayList<>();
@@ -91,9 +93,13 @@ class Tasks implements Executor {
     void post(Runnable r) { execute(r); }
     void drain() { while (!pending.isEmpty()) pending.removeFirst().run(); }
 }
+class MobileSeriesScrape {
+    static JSONObject load(MainActivity a, Cms.Site site, Cms.Video video) { return a.binding; }
+}
 class MainActivity extends Context {
+    JSONObject binding;
     boolean privateMode, switchingPrivacy, previewFirst = true, deliveredEarly, failCatalog;
-    int firstCount, secondCount, searches;
+    int firstCount, secondCount, searches, extraSearches, extraCount;
     boolean variety, mirror;
     final Tasks worker = new Tasks(), ui = new Tasks();
     final SharedPreferences prefs = new SharedPreferences();
@@ -123,7 +129,15 @@ class MobileDanmuRuntime {
             CancellationToken token, MobileDanmuProvider.Progress progress) throws IOException {
         if (!"search".equals(method)) throw new AssertionError(method);
         MainActivity a = (MainActivity) context;
+        if (args.optBoolean("ctSupplement")) {
+            a.extraSearches++;
+            JSONArray other = new JSONArray();
+            if (a.extraCount > 0) other.put(show("sohu", 3));
+            return json("success", true, "animes", other);
+        }
         a.searches++;
+        if ("译名".equals(args.getString("keyword")))
+            return json("success", true, "animes", new JSONArray());
         if (!"星海实验室".equals(args.getString("keyword"))) throw new AssertionError(args);
         if (progress != null) {
             progress.group(json("success", true, "animes", new JSONArray().put(show("qq", 1))));
@@ -142,7 +156,7 @@ class MobileDanmuRuntime {
             CancellationToken token) throws IOException {
         MainActivity a = (MainActivity) context;
         if ("detail".equals(method)) {
-            String source = args.getInt("animeId") == 1 || a.mirror ? "qq" : "youku";
+            String source = args.getInt("animeId") == 3 ? "sohu" : args.getInt("animeId") == 1 || a.mirror ? "qq" : "youku";
             JSONArray episodes = new JSONArray();
             for (int n=1; n<=2; n++) episodes.put(json("episodeTitle",
                     a.variety ? "第3期" + (n == 1 ? "下" : "上") : "第" + n + "集",
@@ -151,14 +165,16 @@ class MobileDanmuRuntime {
         }
         if (!"window".equals(method)) throw new AssertionError(method);
         String url = args.getString("url");
+        boolean extra = url.contains("sohu.invalid");
         boolean first = url.startsWith("https://qq.invalid/");
-        int start = args.getInt("startMs"), count = first ? a.firstCount : a.secondCount;
-        a.requests.add((first ? "qq" : "youku") + "@" + start);
+        int start = args.getInt("startMs"), count = extra ? a.extraCount : first ? a.firstCount : a.secondCount;
+        a.requests.add((extra ? "sohu" : first ? "qq" : "youku") + "@" + start);
         if (count < 0) throw new IOException("fixture unavailable");
         JSONArray comments = new JSONArray();
         // A large neighboring slice must not inflate the active 30-second count.
         for (int i=0; i<50; i++) comments.put(json("time", 1 + i/10.0, "text", "earlier" + i));
-        for (int i=0; i<count; i++) comments.put(json("time", start/1000.0 + i/10.0, "text", "row" + i));
+        for (int i=0; i<count; i++) comments.put(json("time", start/1000.0 + i/10.0,
+                "mode", first ? 1 : 0, "text", (first ? "过滤" : "row") + i));
         return json("success", true, "comments", comments);
     }
 }
@@ -182,7 +198,7 @@ public final class MobileDanmuPlaybackChecks {
         System.out.println("PASS " + label);
     }
     CancellationToken attach(Cms.Episode ep) {
-        return playback.attach(site, video, line, ep, 61234, a.config.timeOffsetMs, (provider, item, failed) ->
+        return playback.attach(site, video, line, ep, 61234, a.config, (provider, item, failed) ->
                 a.replies.add(item == null ? "missing:" + failed : item.sourceOrigin + "/" + item.episodeTitle));
     }
     boolean pinned() { return playback.keepAutomatic(site, video, one); }
@@ -205,7 +221,34 @@ public final class MobileDanmuPlaybackChecks {
         check(fast.a.deliveredEarly && fast.pinned() && fast.a.requests.equals(Arrays.asList("qq@60000"))
                         && fast.a.replies.equals(Arrays.asList("builtin:qq/第1集")),
                 "A dense preview delivers before catalog completion and never delivers twice");
+        check(rich.a.extraSearches == 0 && fast.a.extraSearches == 0,
+                "No supplemental requests on a dense primary match");
+        MobileDanmuPlaybackChecks more = new MobileDanmuPlaybackChecks(2, 3);
+        more.a.extraCount = 88;
+        more.attach(more.one);
+        more.finish();
+        check(more.pinned() && more.a.extraSearches == 1 && more.a.searches == 1
+                        && more.a.requests.equals(Arrays.asList("qq@60000", "youku@60000", "sohu@60000"))
+                        && more.a.replies.equals(Arrays.asList("builtin:sohu/第1集")),
+                "Two sparse primary matches use the richer supplemental window exactly once");
         MobileDanmuPlaybackChecks sparse = run(3, 7);
+        for (boolean words : new boolean[] {true, false}) {
+            MobileDanmuPlaybackChecks blocked = new MobileDanmuPlaybackChecks(65, 42);
+            if (words) blocked.a.config.blockRules = Collections.singletonList("过滤");
+            else blocked.a.config.showBottom = false;
+            blocked.attach(blocked.one);
+            blocked.finish();
+            check(!blocked.a.deliveredEarly && blocked.a.extraSearches == 0
+                            && blocked.a.replies.equals(Arrays.asList("builtin:youku/第1集")),
+                    "Blocked and hidden preview rows do not count as usable comments");
+            blocked.a.config.blockRules = Collections.emptyList();
+            blocked.a.config.showBottom = true;
+            blocked.attach(blocked.one);
+            blocked.finish();
+            check(blocked.a.replies.equals(Arrays.asList("builtin:youku/第1集", "builtin:qq/第1集"))
+                            && blocked.a.requests.size() == 2,
+                    "After changing filters the same window is reconsidered without another download");
+        }
         check(!sparse.a.deliveredEarly && !sparse.pinned()
                         && sparse.a.replies.equals(Arrays.asList("builtin:youku/第1集")),
                 "All-sparse catalog keeps its best available window without pinning");
@@ -263,7 +306,7 @@ public final class MobileDanmuPlaybackChecks {
         manual.a.worker.drain();
         Candidate picked = manual.playback.provider().listEpisodes("builtin:qq", "1", auto).get(0);
         manual.playback.bind(manual.site, manual.video, manual.one, manual.video.title, picked);
-        manual.playback.attach(manual.site, manual.video, manual.line, manual.one, 61234, 0,
+        manual.playback.attach(manual.site, manual.video, manual.line, manual.one, 61234, manual.a.config,
                 (p, item, failed) -> manual.a.replies.add(item.boundEpisodeId));
         manual.finish();
         check(auto.isCancelled() && manual.a.replies.equals(Arrays.asList(picked.boundEpisodeId)),
@@ -275,7 +318,7 @@ public final class MobileDanmuPlaybackChecks {
             f.a.config.timeOffsetMs = offset;
             int position = offset > 0 ? 29500 : offset == -2000 ? 31000 : 1000;
             f.playback.warm(f.site, f.video, f.line, f.one, position);
-            f.playback.attach(f.site, f.video, f.line, f.one, position, offset,
+            f.playback.attach(f.site, f.video, f.line, f.one, position, f.a.config,
                     (p,item,failed) -> f.a.replies.add(item.episodeTitle));
             f.finish();
             check(f.a.requests.equals(Arrays.asList(offset > 0 ? "qq@30000" : "qq@0"))
@@ -351,7 +394,29 @@ public final class MobileDanmuPlaybackChecks {
             }
         }
     }
+    static void metadataAlias() {
+        for (String mode : Arrays.asList("exact", "year", "season", "id", "issue", "genre", "website")) {
+            MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(42, 37);
+            f.video.title = "译名";
+            f.a.binding = MobileDanmuRuntime.json("id", "7", "provider", "tmdb", "kind", "tv",
+                    "title", "星海实验室", "year", "2026");
+            if ("year".equals(mode)) f.a.binding.put("year", "2025");
+            if ("season".equals(mode)) f.a.binding.put("title", "星海实验室第二季");
+            if ("id".equals(mode)) f.video.tmdbSeriesId = "8";
+            if ("issue".equals(mode)) f.one.name = "20261022第1期";
+            if ("genre".equals(mode)) f.video.genre = "真人秀";
+            if ("website".equals(mode)) f.a.binding.put("title", "https://media.invalid/video");
+            f.attach(f.one);
+            f.finish();
+            boolean ok = "exact".equals(mode);
+            check(f.a.replies.equals(Arrays.asList(ok ? "builtin:qq/第1集" : "missing:false"))
+                            && f.a.searches == (ok ? 2 : 1) && f.a.requests.size() == (ok ? 1 : 0),
+                    "Locally bound name only on a regular, consistent match " + mode);
+        }
+    }
+
     public static void main(String[] args) throws IOException {
+        metadataAlias();
         selection();
         lifecycle();
         calibratedWindowAndWarmRetry();

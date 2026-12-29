@@ -7,6 +7,7 @@ import com.cloud.movie.DanmuProvider.DanmuItem;
 import com.cloud.movie.DanmuProvider.EpisodeSession;
 import com.cloud.movie.DanmuProvider.MatchQuery;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -69,6 +70,7 @@ public final class MobileDanmuProviderChecks {
 
         @Override public JSONObject search(JSONObject args, long timeout, CancellationToken token,
                 MobileDanmuProvider.Progress progress) throws IOException {
+            if (args.optBoolean("ctSupplement")) return json("success", true, "animes", new JSONArray());
             if (progress != null) progress.group(json("success", true,
                     "animes", new JSONArray().put(show("qq", 1))));
             return call("search", args, timeout, token);
@@ -351,6 +353,7 @@ public final class MobileDanmuProviderChecks {
                 public boolean supportsWindow(String url) { return true; }
                 public JSONObject call(String method, JSONObject args, long timeout, CancellationToken token) {
                     if ("search".equals(method)) {
+                        if (args.optBoolean("ctSupplement")) return json("success", true, "animes", new JSONArray());
                         calls[0]++;
                         check(title.equals(args.getString("keyword")), "The search keyword excludes episode hints");
                         return json("success", true, "animes", new JSONArray().put(show("imgo", 1)
@@ -709,7 +712,121 @@ public final class MobileDanmuProviderChecks {
                 "Cancelled groups cannot publish");
     }
 
+    private static void supplementaryCatalog() throws Exception {
+        String path = "https://v.youku.com/";
+        String page = path + "v_show/id_example==.html";
+        String id = MobileDanmuProvider.pageKey(page);
+        check(id.equals(MobileDanmuProvider.pageKey(path + "video?vid=example%3D%3d&refer=x&tpa=y"))
+                && id.equals(MobileDanmuProvider.pageKey(page + "?tpa=x&from=y&refer=z")),
+                "Youku path and 360 referral alias consume one probe");
+        for (String other : Arrays.asList("video?vid=example==&vid=other", "video?vid=example==&part=2",
+                "video?vid=other==", "v_show/id_example==.html?vid=other", "video?vid=example==#extra"))
+            check(!id.equals(MobileDanmuProvider.pageKey(path + other)), "Do not merge ambiguous pages");
+        int[] calls = new int[4];
+        boolean[] failed = new boolean[2];
+        boolean[] emptyFile = new boolean[1];
+        boolean[] malformed = new boolean[1];
+        boolean[] exactPrimary = new boolean[1];
+        MobileDanmuProvider.Engine engine = new MobileDanmuProvider.Engine() {
+            public boolean supportsWindow(String url) { return true; }
+            public JSONObject call(String method, JSONObject args, long timeout, CancellationToken token)
+                    throws IOException {
+                if ("search".equals(method)) {
+                    boolean extra = args.optBoolean("ctSupplement");
+                    calls[extra ? 1 : 0]++;
+                    if (failed[extra ? 1 : 0]) throw new IOException("unavailable catalog");
+                    JSONArray shows = new JSONArray();
+                    if (extra) shows.put(show("renren", 8));
+                    else shows.put(show("iqiyi", 7).put("animeTitle", exactPrimary[0] ? TITLE : TITLE + "番外"));
+                    return json("success", true, "animes", shows);
+                }
+                if ("detail".equals(method)) {
+                    calls[2]++;
+                    JSONArray episodes = new JSONArray().put(json("episodeTitle", "第1集",
+                            "url", "https://episode.invalid/" + args.getString("animeId")));
+                    return json("success", true, "bangumi", json("animeTitle", TITLE, "episodes", episodes));
+                }
+                if (!"window".equals(method)) throw new AssertionError(method);
+                calls[3]++;
+                if (malformed[0]) return json("success", true, "completeEpisode", true);
+                if (emptyFile[0]) return json("success", true, "comments", new JSONArray(), "completeEpisode", true);
+                return json("success", true, "comments", WHOLE.getJSONArray("comments"), "completeEpisode", true);
+            }
+        };
+        CancellationToken token = new CancellationToken();
+        MobileDanmuProvider p = new MobileDanmuProvider(engine);
+        List<Candidate> matches = p.match(FIRST, 2026, false, token);
+        check(matches.size() == 1 && "builtin:renren".equals(matches.get(0).sourceOrigin)
+                        && Arrays.equals(calls, new int[]{1, 1, 1, 0}), "Only exact episodes supplement a miss");
+        check(p.more(FIRST, 2026, false, token, matches).isEmpty() && calls[1] == 1,
+                "Do not probe the same supplemental page twice");
+        String ref = matches.get(0).boundEpisodeId;
+        EpisodeSession session = p.openSession(ref, token);
+        for (int w : new int[]{4, 1, 0, 7, 1}) {
+            if (w == 0) {
+                // Expire unrelated catalogue and window LRUs while playback still owns the episode.
+                for (String field : Arrays.asList("shows", "episodes", "urls", "sessions", "windows")) {
+                    java.lang.reflect.Field lru = MobileDanmuProvider.class.getDeclaredField(field);
+                    lru.setAccessible(true);
+                    Object cache = lru.get(p);
+                    java.lang.reflect.Method clear = cache.getClass().getDeclaredMethod("clear");
+                    clear.setAccessible(true);
+                    clear.invoke(cache);
+                }
+            }
+            List<DanmuItem> rows = p.fetchWindow(session, w, token);
+            check(rows.size() == PER_WINDOW && rows.get(0).timeMs == w * 30000L && calls[3] == 1,
+                    "Exact slice on a seek in a single document");
+        }
+        emptyFile[0] = true;
+        MobileDanmuProvider empty = new MobileDanmuProvider(engine);
+        EpisodeSession blank = empty.openSession(empty.match(FIRST, 2026, false, token).get(0).boundEpisodeId, token);
+        check(empty.fetchWindow(blank, 0, token).isEmpty() && empty.fetchWindow(blank, 99, token).isEmpty()
+                        && calls[3] == 2, "Do not download the same confirmed empty file on every seek");
+        emptyFile[0] = false;
+        MobileDanmuProvider retry = new MobileDanmuProvider(engine);
+        EpisodeSession retried = retry.openSession(retry.match(FIRST, 2026, false, token).get(0).boundEpisodeId, token);
+        malformed[0] = true;
+        try {
+            retry.fetchWindow(retried, 1, token);
+            throw new AssertionError("A missing comment array is not a valid empty episode");
+        } catch (IOException expected) {
+            malformed[0] = false;
+        }
+        check(retry.fetchWindow(retried, 1, token).size() == PER_WINDOW, "Retry the same window after bad data");
+        failed[0] = true;
+        MobileDanmuProvider fresh = new MobileDanmuProvider(engine);
+        Candidate rebound = fresh.saved(TITLE, ref, token);
+        check(rebound != null && ref.equals(rebound.boundEpisodeId)
+                        && fresh.match(FIRST, 2026, false, token).size() == 1,
+                "Primary outage cannot mask a valid pinned source or exact automatic match");
+        failed[0] = false;
+        failed[1] = true;
+        MobileDanmuProvider offline = new MobileDanmuProvider(engine);
+        check(offline.programs(TITLE, token).size() == 1, "Manual primary choices survive a supplemental outage");
+        failed[1] = false;
+        check(offline.programs(TITLE, token).size() == 2, "Transient failure cannot poison manual retry");
+        MobileDanmuProvider streaming = new MobileDanmuProvider(engine);
+        exactPrimary[0] = true;
+        int beforeExtra = calls[1];
+        List<List<Candidate>> early = new ArrayList<>();
+        List<Candidate> done = streaming.programs(TITLE, token, false, rows -> {
+            check(calls[1] == beforeExtra, "The picker can respond before supplemental network I/O");
+            early.add(rows);
+        });
+        check(early.size() == 1 && early.get(0).size() == 1 && done.size() == 2
+                        && early.get(0).get(0) == done.get(0) && calls[1] == beforeExtra + 1,
+                "The final picker only appends to the published prefix");
+        CancellationToken dismiss = new CancellationToken();
+        cancelled(() -> streaming.programs(TITLE, dismiss, true, rows -> dismiss.cancel()),
+                "Closing the picker after first results must cancel the supplement");
+        check(calls[1] == beforeExtra + 1, "Dismissed pickers do not start a new search");
+        token.cancel();
+        cancelled(() -> p.more(FIRST, 2026, false, token, matches), "Cancelled supplement cannot publish");
+    }
+
     public static void main(String[] args) throws Exception {
+        supplementaryCatalog();
         earlyGroup();
         matchAndResume();
         manualAndConservativeMatch();

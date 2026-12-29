@@ -52,6 +52,10 @@ final class MobileDanmuMatch {
     private static final Pattern LABEL_TAIL = Pattern.compile(
             "^[ ._·:—-]*(?=第 *" + DIGITS + " *[集话話期]|(?:episode|ep|e|#) *\\d|s\\d+ *e\\d)",
             Pattern.CASE_INSENSITIVE);
+    // Migu publishes labels such as 1022第1期. This is neither episode 1022
+    // nor evidence of the year in which the programme aired.
+    private static final Pattern MONTH_DAY_ISSUE =
+            Pattern.compile("^([0-9]{2})([0-9]{2})(?=第 *" + DIGITS + " *期)");
     private static final Pattern ZERO_BEFORE_ISSUE =
             Pattern.compile("^第 *0 *集 +(?=第 *" + DIGITS + " *期)");
     private static final Pattern ISSUE_SECTION = Pattern.compile(
@@ -177,6 +181,18 @@ final class MobileDanmuMatch {
         return new Title(title, release.find() ? number(release.group(1)) : 0).year;
     }
 
+    // A locally bound title is useful for an alternate translation. It must not
+    // turn a dated variety show, a special or an ambiguous label into an episode.
+    static String regularLabel(String title, String label, int year, boolean movie) {
+        if (label == null || label.length() > 512) return null;
+        String clean = episodeLabel(title, label);
+        if (movie && (clean.isEmpty() || FEATURE.matcher(clean).matches()
+                || key(clean).equals(key(query(title))))) return "正片";
+        Episode ep = new Episode(clean, year);
+        return ep.valid && ep.index > 0 && ep.date == 0 && ep.issue == 0 && ep.kind.isEmpty()
+                && ep.part.isEmpty() ? clean : null;
+    }
+
     /** Pass one platform's titles and optional parallel list of years or ISO start dates. */
     static int series(String title, int season, int year, List<String> names, List<String> years) {
         return series(title, season, year, names, years, "");
@@ -190,7 +206,7 @@ final class MobileDanmuMatch {
         String base = key(SEASON.matcher(want.name).replaceAll(""));
         if (base.isEmpty() || expected < 0 || want.year < 0) return -1;
         boolean firstSeason = expected == 1 && (FIRST_SEASON.matcher(want.name).find()
-                || seasonOf(want.name) == 0 && FIRST_EPISODE_SEASON.matcher(label).find());
+                || seasonOf(want.name) == 0 && FIRST_EPISODE_SEASON.matcher(text(label)).find());
         int selected = -1, best = 0;
         for (int i = 0; i < names.size(); ++i) {
             Matcher date = RELEASE.matcher(years == null ? "" : text(years.get(i)));
@@ -217,6 +233,10 @@ final class MobileDanmuMatch {
         if (shortDate && y != year) return -1;
         int field = shortDate ? 7 : m.group(2) != null ? 2 : 4;
         int month = number(m.group(field)), day = number(m.group(field + 1));
+        return calendarDate(y, month, day);
+    }
+
+    private static int calendarDate(int y, int month, int day) {
         if (month < 1 || month > 12 || day < 1) return -1;
         boolean leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
         boolean shortMonth = month == 4 || month == 6 || month == 9 || month == 11;
@@ -225,7 +245,7 @@ final class MobileDanmuMatch {
     }
 
     private static final class Episode {
-        int season, date, issue, index, section;
+        int season, date, monthDay, issue, index, section;
         String part = "", kind = "", detail = "";
         boolean valid = true, datedHalf, captionedIssue;
 
@@ -235,6 +255,13 @@ final class MobileDanmuMatch {
             // Some variety catalogues prefix every issue with 第0集. A numbered
             // subpart of an issue is significant even when all rows repeat the same title.
             s = ZERO_BEFORE_ISSUE.matcher(s).replaceFirst("");
+            Matcher shortDay = MONTH_DAY_ISSUE.matcher(s);
+            if (shortDay.find()) {
+                // Use a leap year for validation only. Do not invent a year.
+                monthDay = calendarDate(2000, number(shortDay.group(1)), number(shortDay.group(2))) % 10000;
+                if (monthDay <= 0) { valid = false; return; }
+                s = s.substring(shortDay.end());
+            }
             Matcher pieces = ISSUE_SECTION.matcher(s);
             while (pieces.find()) {
                 int n = number(pieces.group(2));
@@ -250,6 +277,10 @@ final class MobileDanmuMatch {
             }
             // Remove dates before checking ranges such as "01-03".
             s = DATE.matcher(s).replaceAll(" ").trim();
+            if (monthDay > 0 && date > 0) {
+                if (date % 10000 != monthDay) { valid = false; return; }
+                monthDay = 0;
+            }
             if (date < 0) valid = false; // Still collect explicit issue conflicts for the fallback.
             if (season < 0 || RANGE.matcher(s).find()) { valid = false; return; }
             // “上：标题 2024-01-06期” carries no ordinal. Only a full matching
@@ -309,6 +340,12 @@ final class MobileDanmuMatch {
         boolean accepts(Episode other, int expected) {
             if (!valid || !other.valid || (other.season > 0 && other.season != expected)) return false;
             if (!part.equals(other.part) || !kind.equals(other.kind) || section != other.section) return false;
+            if (monthDay > 0 || other.monthDay > 0) {
+                if (issue <= 0 || issue != other.issue || !plainIssue() || !other.plainIssue()) return false;
+                int left = monthDay > 0 ? monthDay : date % 10000;
+                int right = other.monthDay > 0 ? other.monthDay : other.date % 10000;
+                return left == 0 || left == right;
+            }
             if (date > 0 || other.date > 0) {
                 if (date != other.date && (date != 0 || issue == 0 || issue != other.issue)) return false;
                 if (agree(issue, other.issue) < 0 || index != other.index) return false;
@@ -421,7 +458,9 @@ final class MobileDanmuMatch {
                 hit = want.accepts(other, expected);
                 if (allowIssue && (other.season == 0 || other.season == expected)
                         && want.part.equals(other.part) && other.kind.isEmpty() && other.issue > 0) {
-                    if (other.date != 0) {
+                    if (other.monthDay != 0) {
+                        if (other.issue == want.issue) allowIssue = false;
+                    } else if (other.date != 0) {
                         if (other.issue == want.issue && other.date != want.date
                                 || !want.part.isEmpty() && other.date == want.date && other.issue != want.issue)
                             allowIssue = false;

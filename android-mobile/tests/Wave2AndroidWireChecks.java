@@ -540,6 +540,24 @@ public final class Wave2AndroidWireChecks {
         checkEq("14行 · 12sp · 1.5x · 全屏", DanmuSettingsPanel.formatCompactStatus(mobileDef),
                 "danmu.mobile.denseProfileSummary");
         checkEq(false, tvDef.enabled, "danmu.tv.defaultDisabled");
+        {
+            DanmuSettingsPanel.DanmuConfig.Builder prior = mobileDef.toBuilder();
+            prior.serverUrls = "https://example.invalid";
+            prior.timeOffsetMs = 500L;
+            prior.showBottom = false;
+            prior.blockRules.add("屏蔽样例");
+            DanmuSettingsPanel.DanmuConfig original = prior.build();
+            DanmuSettingsPanel.DanmuConfig preset = DanmuSettingsPanel.classicDisplay(original);
+            check(preset.maxRows == 14 && preset.displayArea == 1f && preset.fontSizeSp == 11.2f
+                            && preset.speedMultiplier == 2f && Math.abs(preset.opacity - .90f) < .001f,
+                    "danmu.mobile.classicDisplay");
+            check(!preset.enabled && !preset.showBottom && preset.timeOffsetMs == 500L
+                            && preset.serverUrls.equals(original.serverUrls) && preset.blockRules.size() == 1
+                            && preset.blockRules.equals(original.blockRules) && original.fontSizeSp == 12f,
+                    "danmu.mobile.classicPreservesFiltersTimingAndSource");
+            check(DanmuSettingsPanel.formatCompactStatus(preset).contains("11.2sp"),
+                    "danmu.mobile.classicExactSize");
+        }
         checkEq(
                 true,
                 mobileDef.createProvider().getConfiguredOrigins().isEmpty(),
@@ -1629,14 +1647,15 @@ public final class Wave2AndroidWireChecks {
                     BlockFilter.compile(
                             Arrays.asList("spoiler", "re:广告.*链接", "re:(微信|QQ|VX)\\d{4,}"));
             checkEq(3, regexFilter.ruleCount(), "m01.legacy.allThreeRulesCompiled");
-            view.setBlockFilter(regexFilter);
             view.setLegacyItems(items);
+            checkEq(80, view.directWindowCount(29999), "direct.currentWindowWithoutBlocks");
+            view.setBlockFilter(regexFilter);
+            checkEq(40, view.directWindowCount(29999), "direct.currentWindowExcludesBlockedRows");
 
             float inlineInset = DanmakuView.bottomInsetPx(405, 1.84375f, 0f);
             checkEq(11, DanmuSegmentCache.LayoutEngine.computeMaxRows(
                     405, 0f, inlineInset, 1f, 12f * 1.84375f, 14), "inline.compactPhoneRows");
             checkEq(104, (int) DanmakuView.bottomInsetPx(405, 2f, 52f), "inline.externalSubtitleInsetWins");
-            checkEq(items.size(), view.directWindowCount(29999), "direct.currentWindowCountsBeforeBlock");
             checkEq(0, view.directWindowCount(30000), "direct.noPreviousWindowLeak");
             long evalAfterLoad = regexFilter.getEvaluationCount();
             checkEq(items.size(), (int) evalAfterLoad, "m01.legacy.evaluatedOnceOnIngest");
@@ -1677,6 +1696,7 @@ public final class Wave2AndroidWireChecks {
             BlockFilter updatedFilter =
                     BlockFilter.compile(Collections.singletonList("re:正常本地弹幕.*2$"));
             view.setBlockFilter(updatedFilter);
+            checkEq(76, view.directWindowCount(29999), "direct.currentWindowReflectsUpdatedRules");
             long evalAfterUpdate = updatedFilter.getEvaluationCount();
             check(evalAfterUpdate >= items.size(), "m01.legacy.ruleChangeReEvaluatesOnce");
             for (int f = 0; f < 30; f++) {
@@ -1692,6 +1712,11 @@ public final class Wave2AndroidWireChecks {
                 check(!kept.text.endsWith(" 2"), "m01.legacy.newRegexRuleApplied");
             }
             check(sawRestoredSpoiler, "m01.legacy.removedRuleRestoresItems");
+            DanmuSettingsPanel.DanmuConfig.Builder hidden =
+                    DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
+            hidden.showScroll = false;
+            view.applyConfig(hidden.build());
+            checkEq(0, view.directWindowCount(29999), "direct.hiddenScrollDoesNotBlockSupplement");
         } finally {
             view.close();
         }

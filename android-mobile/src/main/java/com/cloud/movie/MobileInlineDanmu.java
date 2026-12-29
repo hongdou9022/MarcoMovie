@@ -117,7 +117,7 @@ final class MobileInlineDanmu {
         layer.addView(target, new FrameLayout.LayoutParams(-1, -1));
         syncSpeed(player);
         if (a.mobileDanmu.bound(site, video, raw)) {
-            loadBuiltin(target, player, site, video, line, raw, position);
+            loadBuiltin(target, player, site, video, line, raw, cfg, position);
             return;
         }
         List<String> urls = PlaybackControls.collectResolvedDanmakuUrls(a, site, video, raw, resolved);
@@ -151,7 +151,7 @@ final class MobileInlineDanmu {
                             int now = Math.max(0, player.getCurrentPosition());
                             int direct = target.directWindowCount(now);
                             if (cfg.serverUrls.isEmpty() && direct < MobileDanmuPlayback.DENSE_WINDOW) {
-                                loadBuiltin(target, player, site, video, line, raw, now, direct);
+                                loadBuiltin(target, player, site, video, line, raw, cfg, now, direct);
                             } else {
                                 a.mobileDanmu.cancel(site, video, raw);
                             }
@@ -165,19 +165,19 @@ final class MobileInlineDanmu {
             loadCustom(target, player, site, video, raw, cfg);
             return;
         }
-        loadBuiltin(target, player, site, video, line, raw, position);
+        loadBuiltin(target, player, site, video, line, raw, cfg, position);
     }
 
     private void loadBuiltin(DanmakuView target, MoviePlayer player, Cms.Site site,
-            Cms.Video video, Cms.Line line, Cms.Episode raw, int position) {
-        loadBuiltin(target, player, site, video, line, raw, position, -1);
+            Cms.Video video, Cms.Line line, Cms.Episode raw, DanmuConfig cfg, int position) {
+        loadBuiltin(target, player, site, video, line, raw, cfg, position, -1);
     }
 
     // Keep the direct stream playing during comparison. A failed or poor match
     // must not clear working comments or generate an unavailable message.
     private void loadBuiltin(DanmakuView target, MoviePlayer player, Cms.Site site,
-            Cms.Video video, Cms.Line line, Cms.Episode raw, int position, int direct) {
-        builtinRequest = a.mobileDanmu.attach(site, video, line, raw, position, target.timeOffsetMs, (provider, best, failed) -> {
+            Cms.Video video, Cms.Line line, Cms.Episode raw, DanmuConfig cfg, int position, int direct) {
+        builtinRequest = a.mobileDanmu.attach(site, video, line, raw, position, cfg, (provider, best, failed) -> {
             if (!active(target, raw)) return;
             if (direct >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(
                     player.getCurrentPosition(), target.timeOffsetMs, direct))) return;

@@ -27,10 +27,21 @@ final class MobileDanmuRuntime {
         void group(JSONObject snapshot);
     }
 
+    // No authority supplied by the catalogue is ever fetched as an arbitrary URL.
+    private static final java.util.regex.Pattern EXTRA_PAGE = java.util.regex.Pattern.compile(
+            "https://" + "(?:webapi\\.miguvideo\\.com/gateway/live_barrage/videox/barrage/v2/list/"
+            + "[1-9][0-9]{0,17}/[1-9][0-9]{0,17}"
+            + "|tv\\.sohu\\.com/item/[1-9][0-9]{0,17}\\.html\\?vid=[1-9][0-9]{0,17}"
+            + "|www\\.le\\.com/ptv/vplay/[1-9][0-9]{0,17}\\.html"
+            + "|static-dm\\.qwdjapp\\.com/v1/produce/danmu/EPISODE/[1-9][0-9]{0,17}"
+            + "|hxqapi\\.hiyun\\.tv/api/danmu/playItem/list\\?(?:pid=[\\w-]{1,92}(?:&eid=[\\w-]{1,92})?|eid=[\\w-]{1,92})"
+            + "|www\\.yfsp\\.tv/play/[\\w-]{1,80}\\?id=[\\w-]{1,80}&videoId=[1-9][0-9]{0,17}&videoType=[0-9]{1,3})");
+
     static boolean supportsWindow(String url) {
         if (MobileDanmuTencent.vid(url) != null) return true;
         String safe = episodeUrl(url);
         if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$")) return false;
+        if (EXTRA_PAGE.matcher(safe).matches()) return true;
         String host = URI.create(safe).getHost();
         return "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
                 || "v.youku.com".equals(host) || "www.mgtv.com".equals(host);
@@ -38,7 +49,9 @@ final class MobileDanmuRuntime {
 
     private static boolean direct(String origin) {
         return "tencent".equals(origin) || "iqiyi".equals(origin)
-                || "bilibili".equals(origin) || "youku".equals(origin) || "imgo".equals(origin);
+                || "bilibili".equals(origin) || "youku".equals(origin) || "imgo".equals(origin)
+                || "sohu".equals(origin) || "migu".equals(origin) || "leshi".equals(origin)
+                || "hanjutv".equals(origin) || "renren".equals(origin) || "aiyifan".equals(origin);
     }
 
     // 360 escapes the padding in /video?vid=...%3D%3D. Youku's metadata GET decodes it,
@@ -82,13 +95,15 @@ final class MobileDanmuRuntime {
                 if (key.isEmpty() || key.length() > 160 || key.contains("://"))
                     throw new IOException("搜索词无效");
                 input.put("keyword", key);
+                if (params.optBoolean("ctSupplement", false)) input.put("ctSupplement", true);
                 int season = params.optInt("season");
                 if (season > 0 && season <= 9999) input.put("season", season);
             } else if ("comments".equals(method) || "window".equals(method)) {
                 String url = episodeUrl(params.optString("url", ""));
                 if (url == null) throw new IOException("不支持的弹幕来源");
-                if ("comments".equals(method) && "www.mgtv.com".equals(URI.create(url).getHost()))
-                    throw new IOException("芒果TV 弹幕仅支持按分段加载");
+                if ("comments".equals(method) && (EXTRA_PAGE.matcher(url).matches()
+                        || "www.mgtv.com".equals(URI.create(url).getHost())))
+                    throw new IOException("该内置来源仅支持按分段加载");
                 MobileDanmuHttp.requireAvailable(url);
                 if ("window".equals(method)) {
                     long start = params.optLong("startMs", -1);
@@ -186,6 +201,7 @@ final class MobileDanmuRuntime {
 
     private static String episodeUrl(String url) {
         if (url == null || url.length() > 4096) return null;
+        if (EXTRA_PAGE.matcher(url).matches()) return url;
         try {
             boolean upgraded = url.startsWith("http://");
             if (upgraded) url = "https://" + url.substring(7);

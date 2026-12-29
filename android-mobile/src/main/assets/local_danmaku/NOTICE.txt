@@ -8,8 +8,12 @@ Original SHA-256 c5093406457902bf763d32f13a663ccc9daab9309704de5ce3f346b6656e3e7
 engine.js is adapted from the above AGPLv3 distribution. See LICENSE.danmu_api.
 The original copyright and license continue to apply.
 
-CloudTV mobile changes, 2026-12-21
-- Search Tencent, iQIYI, Youku, Bilibili, Mango TV and 360, with a bounded per-source wait.
+CloudTV mobile changes, 2026-12-29
+- Search Tencent, iQIYI, Youku, Bilibili, Mango TV and 360 first, with a bounded per-source wait.
+- Run a separate, bounded search for Migu, Sohu, LeTV, Renren, Hanju TV and Aiyifan.
+  Resolve selected Douban listings to known services by public ID. Never fetch a vendor URI.
+- Keep time-aligned segments and deduplicate shared comments between confirmed Hanju mirrors.
+  Sample single-file Renren and Aiyifan responses by time, up to 12,000 rows per episode.
 - Emit complete direct platform groups while other sources finish the same search.
 - Fetch the current iQIYI, Youku or Bilibili playback segment through the bundled adapters.
   Retain iQIYI public episode IDs in memory to avoid resolving the same page twice.

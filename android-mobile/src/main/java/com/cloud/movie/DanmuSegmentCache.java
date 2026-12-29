@@ -153,6 +153,20 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
+    // Match the renderer. A large window of blocked comments must not prevent a
+    // usable alternative. Only compare the active slice, never the backing file.
+    static int enabledCount(List<DanmuItem> items, int from, int to, BlockFilter filter,
+            boolean scroll, boolean top, boolean bottom) {
+        if (scroll && top && bottom && filter.isEmpty()) return to - from;
+        int count = 0;
+        for (int i = from; i < to; i++) {
+            DanmuItem row = items.get(i);
+            if ((row.mode == 4 ? bottom : row.mode == 5 ? top : scroll)
+                    && !filter.isBlocked(row.text)) count++;
+        }
+        return count;
+    }
+
     static List<DanmuItem> filterItems(List<DanmuItem> raw, BlockFilter filter) {
         if (raw == null || raw.isEmpty()) return Collections.emptyList();
         if (filter == null || filter.isEmpty()) return raw;

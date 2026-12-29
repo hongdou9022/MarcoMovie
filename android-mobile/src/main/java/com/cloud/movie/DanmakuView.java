@@ -834,11 +834,15 @@ class DanmakuView extends View implements AutoCloseable {
         nextLayoutTraceMs = 0L;
     }
 
-    // Compare raw counts in the same 30s interval, before user block rules.
+    // The loader already applied block rules. Only count enabled modes here, just
+    // as the worker does when it evaluates a built-in source for this interval.
     int directWindowCount(int position) {
         long start = (long) MobileDanmuPlayback.windowAt(position, timeOffsetMs)
                 * DanmuSegmentCache.WINDOW_DURATION_MS;
-        return firstAtOrAfter(legacyItems, start + 30000L) - firstAtOrAfter(legacyItems, start);
+        int from = firstAtOrAfter(filteredLegacyItems, start);
+        int to = firstAtOrAfter(filteredLegacyItems, start + DanmuSegmentCache.WINDOW_DURATION_MS);
+        return DanmuSegmentCache.enabledCount(filteredLegacyItems, from, to, BlockFilter.EMPTY,
+                showScroll, showTop, showBottom);
     }
 
     private static int firstAtOrAfter(List<DanmuItem> items, long time) {

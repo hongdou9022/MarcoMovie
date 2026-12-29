@@ -135,7 +135,7 @@ class Requests {
     boolean disabled;
     boolean bound(Object... args) { return false; }
     void cancel(Object... args) {}
-    CancellationToken attach(Cms.Site s,Cms.Video v,Cms.Line l,Cms.Episode e,int pos,long offset,Ready done) {
+    CancellationToken attach(Cms.Site s,Cms.Video v,Cms.Line l,Cms.Episode e,int pos,DanmuConfig cfg,Ready done) {
         reply = done;
         return disabled ? null : new CancellationToken();
     }

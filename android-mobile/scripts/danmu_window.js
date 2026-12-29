@@ -155,6 +155,34 @@ async function ctMobileEpisodeLabels(api, category, series) {
     }
 }
 
+// The input is sorted. Reserve a share for each occupied time bucket, then
+// redistribute unused capacity to the busiest ones. A quiet scene can otherwise
+// lose every comment when the opening credits are dense.
+function ctMobileSample(comments, limit, span) {
+    if (comments.length <= limit) return comments;
+    const bucket = row => Math.floor(Math.round(row.time * 1000) / span);
+    const groups = [], sample = [];
+    for (let start = 0; start < comments.length;) {
+        const sec = bucket(comments[start]);
+        let stop = start + 1;
+        while (stop < comments.length && bucket(comments[stop]) === sec) stop++;
+        groups.push({start, size: stop - start});
+        start = stop;
+    }
+    let remaining = limit;
+    const bySize = groups.slice().sort((a, b) => a.size - b.size);
+    for (let i = 0; i < bySize.length; i++) {
+        const group = bySize[i];
+        group.take = Math.min(group.size, Math.floor(remaining / (bySize.length - i)));
+        remaining -= group.take;
+    }
+    for (const {start, size, take} of groups) {
+        const stride = take > 1 ? (size - 1) / (take - 1) : 0;
+        for (let i = 0; i < take; i++) sample.push(comments[start + Math.round(i * stride)]);
+    }
+    return sample;
+}
+
 // Keep a complete segment for neighbouring seeks on mobile. The engine's
 // whole-episode normalizer stops at 20,000 inputs. Processing smaller batches
 // first keeps that cutoff from dropping all later windows of a busy segment.
@@ -183,28 +211,8 @@ function ctMobileWindows(data, parts, startMs, endMs) {
             for (const item of window) comments.push(item);
             continue;
         }
-        // A uniform stride across the whole window can discard every comment in a quiet
-        // second. Give each occupied second a share, then reuse the spare capacity.
         window.sort((a, b) => a.time - b.time);
-        const groups = [];
-        for (let start = 0; start < window.length;) {
-            const sec = Math.floor(Math.round(window[start].time * 1000) / 1000);
-            let stop = start + 1;
-            while (stop < window.length && Math.round(window[stop].time * 1000) < (sec + 1) * 1000) stop++;
-            groups.push({start, size: stop - start});
-            start = stop;
-        }
-        let remaining = limit;
-        const bySize = groups.slice().sort((a, b) => a.size - b.size);
-        for (let i = 0; i < bySize.length; i++) {
-            const group = bySize[i];
-            group.take = Math.min(group.size, Math.floor(remaining / (bySize.length - i)));
-            remaining -= group.take;
-        }
-        for (const {start, size, take} of groups) {
-            const stride = take > 1 ? (size - 1) / (take - 1) : 0;
-            for (let i = 0; i < take; i++) comments.push(window[start + Math.round(i * stride)]);
-        }
+        for (const item of ctMobileSample(window, limit, 1000)) comments.push(item);
     }
     // At most 12 x 1,500 comments cross the bridge. An unaligned or split
     // window cannot promise adjacent coverage to the Java cache.
@@ -218,6 +226,9 @@ async function ctPlaybackWindow(params) {
     if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
         startMs < 0 || endMs <= startMs || endMs - startMs > 30000) return fail;
     try {
+        if (endMs > 86400000) return fail;
+        const extra = await ctSupplementWindow(url, startMs, endMs);
+        if (extra) return extra;
         const host = new URL(url).hostname;
         const source = host === "www.iqiyi.com" ? yc :
                        host === "www.bilibili.com" ? or :
