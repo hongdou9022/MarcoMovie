@@ -271,7 +271,8 @@ class TvCheck {
                 journal.accept(site,Outcome.RESULT,true);done.countDown();
             },ms,7000)){
             c.start(Collections.singletonList(s),"fixture-query");
-            test(done.await(5,TimeUnit.SECONDS) && actual.get()==expected,"coordinator "+expected);
+            test(done.await(5,TimeUnit.SECONDS) && actual.get()==expected,
+                    "coordinator "+expected+" actual="+actual.get());
         }
     }
     static AppDialog.Pick confirm()throws Exception{
@@ -426,17 +427,28 @@ class TvCheck {
         search(x,()->{Thread.sleep(20);return page(1,"fixture-video");},2000,Outcome.RESULT);
         search(x,()->page(1,null),2000,Outcome.EMPTY);
         search(x,()->{throw new java.io.IOException();},2000,Outcome.FAILED);
-        CountDownLatch finished=new CountDownLatch(1);
-        search(x,()->{try{Thread.sleep(4500);}catch(InterruptedException timeout){}
-            finished.countDown();return page(1,"late");},150,Outcome.TIMEOUT);
-        test(finished.await(4,TimeUnit.SECONDS),"worker returned after timeout");
+        CountDownLatch interrupted=new CountDownLatch(1),release=new CountDownLatch(1);
+        long until;
+        try{
+            search(x,()->{
+                try{release.await();}catch(InterruptedException timeout){interrupted.countDown();}
+                release.await();
+                return page(1,"late");
+            },150,Outcome.TIMEOUT);
+            until=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+            test(interrupted.await(4,TimeUnit.SECONDS),"worker received timeout interrupt");
+            search(x,()->{throw new SearchCoordinator.VerificationRequiredException();},2000,Outcome.BUSY);
+        }finally{release.countDown();}
+        // The fetch lambda returns before response parsing and Job.run's finally.
+        while(SearchCoordinator.isSiteWedged(x.key) && System.nanoTime()<until)Thread.yield();
+        test(!SearchCoordinator.isSiteWedged(x.key),"worker returned after timeout");
+        search(x,()->{throw new SearchCoordinator.VerificationRequiredException();},2000,Outcome.VERIFICATION_REQUIRED);
         TvSearchStats.Source report=read(x);
         test(report.count()==4 && report.success==2 && report.hits==1 && report.failures==1 && report.timeouts==1,"four requests");
         test(report.detail().contains("响应成功 2/4（50%）") && report.detail().contains("命中 1/4（25%）")
                 && report.millis>=10 && report.detail().contains(Math.round(report.millis/2.0)+" 毫秒"),report.detail());
         String values=a.store.getAll().toString();
         test(!values.contains("fixture-") && !values.contains("同名"),"no names, accounts, addresses or terms");
-        search(x,()->{throw new SearchCoordinator.VerificationRequiredException();},2000,Outcome.VERIFICATION_REQUIRED);
         search(x,()->{throw new java.io.IOException("需验证码");},2000,Outcome.FAILED);
         search(x,()->{throw new CancellationException();},2000,Outcome.FAILED);
         search(x,()->"{\"msg\":\"请输入验证码\",\"list\":[]}",2000,Outcome.EMPTY);
