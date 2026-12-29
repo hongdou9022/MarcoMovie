@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.cloud.movie;
 
+import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.widget.FrameLayout;
 import com.cloud.movie.DanmuProvider.CancellationToken;
@@ -17,6 +18,9 @@ final class MobileInlineDanmu {
     private final MainActivity a;
     private final MobileInlinePlayer owner;
     private final CloudTvSession session;
+    private final SharedPreferences prefs;
+    private SharedPreferences.OnSharedPreferenceChangeListener settingsListener;
+    private boolean hidden, directLoaded;
     private long account;
     private boolean pip;
     DanmuViewport viewport;
@@ -33,6 +37,7 @@ final class MobileInlineDanmu {
         a = activity;
         this.owner = owner;
         session = CloudTvSession.get(a);
+        prefs = a.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE, MainActivity.MODE_PRIVATE);
         layer = new FrameLayout(a);
         toggle = new FrameLayout(a);
         toggle.setTag("inline-danmaku-toggle");
@@ -54,8 +59,7 @@ final class MobileInlineDanmu {
     boolean togglePreference(Cms.Episode raw) {
         // Full settings saves also rewrite the source list. Keep disabled origins intact.
         boolean enabled = !toggle.isSelected();
-        a.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE, MainActivity.MODE_PRIVATE)
-                .edit().putBoolean(DanmuSettingsPanel.KEY_ENABLED, enabled).apply();
+        prefs.edit().putBoolean(DanmuSettingsPanel.KEY_ENABLED, enabled).apply();
         updateButton(enabled);
         explicitEnable = enabled ? raw : null;
         a.toast(enabled ? "正在加载弹幕…" : "已关闭弹幕");
@@ -116,6 +120,37 @@ final class MobileInlineDanmu {
         target.applyConfig(cfg);
         layer.addView(target, new FrameLayout.LayoutParams(-1, -1));
         syncSpeed(player);
+        // Inline playback may remain mounted while the settings panel changes
+        // the filters. Observe the saved changes, never poll preferences on ticks.
+        hidden = !MobileDanmuPlayback.visible(cfg);
+        settingsListener = (preferences, key) -> {
+            if (!DanmuSettingsPanel.KEY_SHOW_SCROLL.equals(key) && !DanmuSettingsPanel.KEY_SHOW_TOP.equals(key)
+                    && !DanmuSettingsPanel.KEY_SHOW_BOTTOM.equals(key) && !DanmuSettingsPanel.KEY_BLOCK_RULES.equals(key)
+                    && !DanmuSettingsPanel.KEY_TIME_OFFSET_MS.equals(key)) return;
+            if (!active(target, raw)) return;
+            DanmuConfig latest = config(site);
+            boolean wasHidden = hidden;
+            hidden = !MobileDanmuPlayback.visible(latest);
+            target.applyConfig(latest);
+            if (hidden && !wasHidden) {
+                if (cache != null) {
+                    a.mobileDanmu.hide(site, video, raw);
+                } else {
+                    if (customRequest != null) customRequest.cancel();
+                    customRequest = null;
+                    a.mobileDanmu.cancel(site, video, raw);
+                }
+            } else if (!hidden && wasHidden && cache == null && !directLoaded) {
+                start(target, player, site, video, line, raw, resolved, latest, Math.max(0, player.getCurrentPosition()));
+            }
+        };
+        prefs.registerOnSharedPreferenceChangeListener(settingsListener);
+        if (hidden) a.mobileDanmu.cancel(site, video, raw);
+        else start(target, player, site, video, line, raw, resolved, cfg, position);
+    }
+
+    private void start(DanmakuView target, MoviePlayer player, Cms.Site site, Cms.Video video,
+            Cms.Line line, Cms.Episode raw, Cms.Episode resolved, DanmuConfig cfg, int position) {
         if (a.mobileDanmu.bound(site, video, raw)) {
             loadBuiltin(target, player, site, video, line, raw, cfg, position);
             return;
@@ -148,6 +183,7 @@ final class MobileInlineDanmu {
                                 next();
                                 return;
                             }
+                            directLoaded = true;
                             int now = Math.max(0, player.getCurrentPosition());
                             int direct = target.directWindowCount(now);
                             if (cfg.serverUrls.isEmpty() && direct < MobileDanmuPlayback.DENSE_WINDOW) {
@@ -186,6 +222,12 @@ final class MobileInlineDanmu {
                         : "未匹配到本集弹幕，可在全屏下手动匹配");
             } else {
                 bind(target, player, provider, best);
+                if (direct < 0 && cache != null) {
+                    DanmuSegmentCache attached = cache;
+                    a.mobileDanmu.watch(attached, best, site, video, raw,
+                            window -> active(target, raw) && target.playingWindow(attached, window),
+                            item -> target.switchedTrack());
+                }
             }
         });
         if (direct < 0 && builtinRequest == null && active(target, raw)) unavailable(target, "当前片源没有可用弹幕");
@@ -249,6 +291,9 @@ final class MobileInlineDanmu {
 
     // Decoder changes and full-screen handoffs may still use the current episode's warm job.
     void release() {
+        if (settingsListener != null) prefs.unregisterOnSharedPreferenceChangeListener(settingsListener);
+        settingsListener = null;
+        directLoaded = false;
         explicitEnable = null;
         notifyFailure = false;
         if (customRequest != null) customRequest.cancel();

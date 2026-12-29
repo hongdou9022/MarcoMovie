@@ -94,6 +94,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private EpisodeSession activeSession;
     private CancellationToken openSessionToken;
     private boolean openSessionInFlight;
+    private boolean deferredOpen;
+    private int visibleTypes = 7;
     private int pendingWindowAfterOpen = -1;
     private int backfillForWindow = -1;
     private int activePrefetchWindow = -1;
@@ -117,6 +119,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private boolean fastCurrCached = false;
     private boolean fastNextCached = false;
     private Listener listener;
+    private WindowListener windowListener;
+    private WindowSample sample;
+    private boolean playingWindow;
     private boolean closed = false;
 
     public DanmuSegmentCache(DanmuProvider provider) {
@@ -156,6 +161,75 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public void setListener(Listener listener) {
         synchronized (lock) {
             this.listener = listener;
+        }
+    }
+
+    // The automatic built-in selector is optional. Never signal simply because a
+    // neighbouring slice loaded. The listener only enqueues work on the UI thread.
+    interface WindowListener { void current(WindowSample window); }
+
+    static final class WindowSample {
+        final int index, types, count;
+        final BlockFilter filter;
+        final CancellationToken token = new CancellationToken();
+        private boolean pending = true;
+
+        WindowSample(int index, int types, BlockFilter filter, List<DanmuItem> filtered) {
+            this.index = index;
+            this.types = types;
+            this.filter = filter;
+            this.count = count(filtered);
+        }
+
+        int count(List<DanmuItem> filtered) {
+            return enabledCount(filtered, 0, filtered.size(), BlockFilter.EMPTY,
+                    (types & 1) != 0, (types & 2) != 0, (types & 4) != 0);
+        }
+    }
+
+    void watchCurrentWindow(WindowListener listener) {
+        synchronized (lock) {
+            if (closed) return;
+            cancelSampleLocked();
+            windowListener = listener;
+        }
+    }
+
+    private void cancelSampleLocked() {
+        if (sample != null) sample.token.cancel();
+        sample = null;
+    }
+
+    private void sampleCurrentLocked(int w) {
+        if (windowListener == null || !playingWindow || sample != null || seeking) return;
+        WindowEntry entry = windowCache.get(w);
+        if (entry == null) return;
+        sample = new WindowSample(w, visibleTypes, blockFilter, entry.filteredItems);
+        windowListener.current(sample);
+    }
+
+    // Commit the exact slice already compared by the worker, without a second
+    // bind/download or a frame containing the previous track's tail.
+    boolean finishComparison(WindowSample expected, EpisodeSession next,
+            List<DanmuItem> rows, List<DanmuItem> filtered) {
+        synchronized (lock) {
+            if (closed || sample != expected || expected.token.isCancelled() || !expected.pending)
+                return false;
+            expected.pending = false;
+            if (next == null) return false;
+            cancelInFlightLocked(true);
+            bindGeneration++;
+            boundEpisodeId = next.boundEpisodeId;
+            activeSession = next;
+            sessionEpoch = session410RefreshCount = 0;
+            activeRefreshFlight = null;
+            retried410Windows.clear();
+            retryAfterNanos.clear();
+            windowCache.clear();
+            totalCachedItems = 0;
+            backfillForWindow = expected.index;
+            putWindowLocked(expected.index, rows, filtered);
+            return true;
         }
     }
 
@@ -212,6 +286,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 return;
             }
             this.blockFilter = next;
+            cancelSampleLocked();
             this.filterGeneration++;
             for (WindowEntry entry : windowCache.values()) {
                 entry.filteredItems = filterItems(entry.rawItems, next);
@@ -223,6 +298,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public void setTimeOffsetMs(long offsetMs) {
         long clamped = Math.max(-30000L, Math.min(30000L, offsetMs));
         synchronized (lock) {
+            if (timeOffsetMs != clamped) cancelSampleLocked();
             this.timeOffsetMs = clamped;
         }
     }
@@ -233,14 +309,30 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
+    // Keep the selected session and cached rows when every type is hidden. Resume
+    // from the next real clock sample, never a seek or prefetch from before hiding.
+    void setVisibleTypes(boolean scroll, boolean top, boolean bottom) {
+        int mask = (scroll ? 1 : 0) | (top ? 2 : 0) | (bottom ? 4 : 0);
+        synchronized (lock) {
+            if (closed || visibleTypes == mask) return;
+            cancelSampleLocked();
+            visibleTypes = mask;
+            if (mask != 0) return;
+            deferredOpen |= openSessionInFlight;
+            bindGeneration++;
+            cancelInFlightLocked(true);
+            pendingWindowAfterOpen = -1;
+            seeking = false;
+        }
+    }
+
     public void bindSession(final String boundEpisodeId) {
-        final int gen;
-        final CancellationToken token;
         synchronized (lock) {
             if (closed) return;
+            cancelSampleLocked();
+            playingWindow = false;
             cancelInFlightLocked(true);
             this.bindGeneration++;
-            gen = this.bindGeneration;
             this.boundEpisodeId = boundEpisodeId == null ? "" : boundEpisodeId.trim();
             this.activeSession = null;
             this.sessionEpoch = 0;
@@ -254,14 +346,18 @@ public final class DanmuSegmentCache implements AutoCloseable {
             this.currentPinnedWindow = 0;
             this.pendingWindowAfterOpen = -1;
             this.seeking = false;
-            if (this.boundEpisodeId.isEmpty()) {
-                this.openSessionInFlight = false;
-                return;
-            }
-            token = new CancellationToken();
-            this.openSessionToken = token;
-            this.openSessionInFlight = true;
+            deferredOpen = !this.boundEpisodeId.isEmpty();
+            if (deferredOpen && visibleTypes != 0) openSessionLocked();
         }
+    }
+
+    private void openSessionLocked() {
+        deferredOpen = false;
+        final int gen = bindGeneration;
+        final String ref = boundEpisodeId;
+        final CancellationToken token = new CancellationToken();
+        openSessionToken = token;
+        openSessionInFlight = true;
         activeTasks.incrementAndGet();
         workerPool.execute(
                 new Runnable() {
@@ -269,7 +365,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     public void run() {
                         try {
                             EpisodeSession session =
-                                    provider.openSession(boundEpisodeId.trim(), token);
+                                    provider.openSession(ref, token);
                             Listener l;
                             int pendingW;
                             synchronized (lock) {
@@ -321,9 +417,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     public void onPlaybackTick(long rawPositionMs, boolean playing) {
         synchronized (lock) {
-            if (closed || boundEpisodeId.isEmpty()) return;
+            if (closed || visibleTypes == 0 || boundEpisodeId.isEmpty()) return;
+            if (deferredOpen) openSessionLocked();
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
             int w = computeFetchWindowIndex(effectiveMs);
+            playingWindow = playing;
+            if (sample != null && (!playing || sample.index != w)) cancelSampleLocked();
+            sampleCurrentLocked(w);
             if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
             if (w == currentPinnedWindow
                     && w == fastWindowIndex
@@ -351,6 +451,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             }
             long windowStartMs = (long) w * WINDOW_DURATION_MS;
             if (playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS) {
+                if (sample != null && sample.pending && !sample.token.isCancelled()) return;
                 // Submission order does not guarantee which worker acquires a serial
                 // reader first. Re-evaluate lookahead on the next playing frame.
                 if (!parallelWindows && inFlightWindows.containsKey(w)) return;
@@ -366,7 +467,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     public void onSeekInitiated() {
         synchronized (lock) {
-            if (closed) return;
+            if (closed || visibleTypes == 0) return;
+            cancelSampleLocked();
+            playingWindow = false;
             seeking = true;
             seekSequence++;
             cancelInFlightLocked(false);
@@ -377,7 +480,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
         final long seq;
         final int gen;
         synchronized (lock) {
-            if (closed) return;
+            if (closed || visibleTypes == 0) return;
+            cancelSampleLocked();
+            playingWindow = false;
             seeking = true;
             seekSequence++;
             seq = seekSequence;
@@ -549,7 +654,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     private void startWindowFetchLocked(
             final int windowIndex, final boolean isPrefetch, final int gen) {
-        if (activeSession == null || windowIndex < 0) return;
+        if (activeSession == null || visibleTypes == 0 || windowIndex < 0) return;
         if (windowCache.containsKey(windowIndex) || inFlightWindows.containsKey(windowIndex))
             return;
         Long retryAt = retryAfterNanos.get(windowIndex);
@@ -594,6 +699,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                                                     ? prefiltered
                                                     : filterItems(bounded, blockFilter);
                                     putWindowLocked(windowIndex, bounded, finalFiltered);
+                                    if (currentPinnedWindow == windowIndex) sampleCurrentLocked(windowIndex);
                                     l = listener;
                                 }
                             }
@@ -823,7 +929,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public boolean awaitIdle(long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
         synchronized (activeTasks) {
-            while (activeTasks.get() > 0 || hasPendingSeek()) {
+            while (hasPendingWork()) {
                 long rem = deadline - System.currentTimeMillis();
                 if (rem <= 0L) return false;
                 activeTasks.wait(Math.min(rem, 20L));
@@ -832,9 +938,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
-    private boolean hasPendingSeek() {
+    private boolean hasPendingWork() {
         synchronized (lock) {
-            return pendingSeekFuture != null && !pendingSeekFuture.isDone();
+            // The debounce task clears its future and submits the fetch under
+            // this lock. A split read can miss both halves of that handoff.
+            return activeTasks.get() > 0 || pendingSeekFuture != null && !pendingSeekFuture.isDone();
         }
     }
 
@@ -879,6 +987,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
         synchronized (lock) {
             if (closed) return;
             closed = true;
+            cancelSampleLocked();
+            windowListener = null;
             cancelInFlightLocked(true);
             windowCache.clear();
             invalidateFastWindowLocked();

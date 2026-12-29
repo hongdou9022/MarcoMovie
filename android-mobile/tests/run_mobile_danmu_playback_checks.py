@@ -100,12 +100,16 @@ class MainActivity extends Context {
     JSONObject binding;
     boolean privateMode, switchingPrivacy, previewFirst = true, deliveredEarly, failCatalog;
     int firstCount, secondCount, searches, extraSearches, extraCount;
-    boolean variety, mirror;
+    int laterFirst = Integer.MIN_VALUE;
+    String alternateSuffix = "";
+    int alternateOffset;
+    Runnable beforeSearchReturns;
+    boolean variety, mirror, ambiguous;
     final Tasks worker = new Tasks(), ui = new Tasks();
     final SharedPreferences prefs = new SharedPreferences();
     final CloudTvSession session = new CloudTvSession();
     final DanmuSettingsPanel.DanmuConfig config = new DanmuSettingsPanel.DanmuConfig();
-    final List<String> requests = new ArrayList<>(), replies = new ArrayList<>();
+    final List<String> requests = Collections.synchronizedList(new ArrayList<>()), replies = new ArrayList<>();
     Context getApplicationContext() { return this; }
     SharedPreferences getSharedPreferences(String key, int mode) { return prefs; }
     boolean isFinishing() { return false; }
@@ -146,11 +150,13 @@ class MobileDanmuRuntime {
                 a.worker.pending.removeLast().run();
                 a.ui.drain();
                 a.deliveredEarly = !a.replies.isEmpty();
+                if (a.beforeSearchReturns != null) a.beforeSearchReturns.run();
             }
         }
         if (a.failCatalog) throw new IOException("catalog timed out after progress");
-        return json("success", true, "animes", new JSONArray().put(show("qq", 1))
-                .put(show(a.mirror ? "360" : "youku", 2)));
+        JSONArray result = new JSONArray().put(show("qq", 1)).put(show(a.mirror ? "360" : "youku", 2));
+        if (a.ambiguous) result.put(show("qq", 4));
+        return json("success", true, "animes", result);
     }
     static JSONObject call(Context context, String method, JSONObject args, long timeout,
             CancellationToken token) throws IOException {
@@ -159,7 +165,9 @@ class MobileDanmuRuntime {
             String source = args.getInt("animeId") == 3 ? "sohu" : args.getInt("animeId") == 1 || a.mirror ? "qq" : "youku";
             JSONArray episodes = new JSONArray();
             for (int n=1; n<=2; n++) episodes.put(json("episodeTitle",
-                    a.variety ? "第3期" + (n == 1 ? "下" : "上") : "第" + n + "集",
+                    a.variety ? "第3期" + (n == 1 ? "下" : "上") : "第" + n + "集"
+                            + (source.equals("youku") ? a.alternateSuffix : ""),
+                    "offsetMs", source.equals("youku") ? a.alternateOffset : 0,
                     "url", "https://" + source + ".invalid/" + n));
             return json("success", true, "bangumi", json("animeTitle", "星海实验室", "episodes", episodes));
         }
@@ -168,18 +176,19 @@ class MobileDanmuRuntime {
         boolean extra = url.contains("sohu.invalid");
         boolean first = url.startsWith("https://qq.invalid/");
         int start = args.getInt("startMs"), count = extra ? a.extraCount : first ? a.firstCount : a.secondCount;
+        if (first && start > 0 && a.laterFirst != Integer.MIN_VALUE) count = a.laterFirst;
         a.requests.add((extra ? "sohu" : first ? "qq" : "youku") + "@" + start);
         if (count < 0) throw new IOException("fixture unavailable");
         JSONArray comments = new JSONArray();
         // A large neighboring slice must not inflate the active 30-second count.
-        for (int i=0; i<50; i++) comments.put(json("time", 1 + i/10.0, "text", "earlier" + i));
+        if (start > 0) for (int i=0; i<50; i++) comments.put(json("time", 1 + i/10.0, "text", "earlier" + i));
         for (int i=0; i<count; i++) comments.put(json("time", start/1000.0 + i/10.0,
                 "mode", first ? 1 : 0, "text", (first ? "过滤" : "row") + i));
         return json("success", true, "comments", comments);
     }
 }
 
-public final class MobileDanmuPlaybackChecks {
+public class MobileDanmuPlaybackChecks {
     final MainActivity a = new MainActivity();
     final MobileDanmuPlayback playback = new MobileDanmuPlayback(a);
     final Cms.Site site = new Cms.Site();
@@ -275,7 +284,7 @@ public final class MobileDanmuPlaybackChecks {
                 "Preview worker finishing after catalog selection cannot replace the result");
     }
     static void lifecycle() throws IOException {
-        for (String action : Arrays.asList("cancel", "reset", "disable", "account", "episode", "year", "label")) {
+        for (String action : Arrays.asList("cancel", "reset", "disable", "hidden", "account", "episode", "year", "label")) {
             MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(3, 40);
             CancellationToken first = f.attach(f.one);
             f.a.worker.drain();
@@ -285,6 +294,7 @@ public final class MobileDanmuPlaybackChecks {
                 case "cancel": f.playback.cancel(f.site, f.video, f.one); break;
                 case "reset": f.playback.reset(); break;
                 case "disable": f.a.config.enabled = false; break;
+                case "hidden": f.a.config.showScroll = f.a.config.showTop = f.a.config.showBottom = false; break;
                 case "account": f.a.session.epoch++; break;
                 case "year": f.video.year = "2025"; break;
                 case "label": f.one.name = "第2集"; break;
@@ -311,6 +321,46 @@ public final class MobileDanmuPlaybackChecks {
         manual.finish();
         check(auto.isCancelled() && manual.a.replies.equals(Arrays.asList(picked.boundEpisodeId)),
                 "Explicit sparse selection supersedes the pending dense automatic result");
+    }
+    static void hidden() throws Exception {
+        MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(45, 80);
+        f.a.config.showScroll = f.a.config.showTop = f.a.config.showBottom = false;
+        f.playback.warm(f.site, f.video, f.line, f.one, 0);
+        check(f.attach(f.one) == null && f.a.worker.pending.isEmpty() && f.a.searches == 0
+                        && f.a.extraSearches == 0 && f.a.requests.isEmpty() && f.a.config.enabled,
+                "All hidden blocks warm, attach and supplement without changing the preference");
+        f.a.config.showBottom = true;
+        f.attach(f.one);
+        f.finish();
+        MobileDanmuProvider provider = f.playback.provider();
+        Candidate picked = provider.listEpisodes("builtin:qq", "1", new CancellationToken()).get(0);
+        f.playback.bind(f.site, f.video, f.one, f.video.title, picked);
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L)) {
+            cache.setVisibleTypes(false, false, false);
+            cache.bindSession(picked.boundEpisodeId);
+            cache.onSeekInitiated();
+            cache.onSeekSettled(19900);
+            cache.onPlaybackTick(19900, true);
+            check(cache.awaitIdle(2000) && cache.getCurrentSession() == null && f.a.requests.size() == 1,
+                    "A selection made while hidden defers opening and lookahead");
+            cache.setVisibleTypes(false, false, true);
+            for (int i=0; i<60; i++) cache.onPlaybackTick(103000 + i, true);
+            check(cache.awaitIdle(2000) && f.a.requests.equals(Arrays.asList("qq@60000", "qq@90000")),
+                    "A single visible type resumes once at the new current window");
+            DanmuProvider.EpisodeSession active = cache.getCurrentSession();
+            cache.setVisibleTypes(false, false, false);
+            cache.onPlaybackTick(110000, true);
+            cache.onSeekSettled(150000);
+            cache.onPlaybackTick(160000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 2 && f.playback.bound(f.site, f.video, f.one)
+                            && cache.getCurrentSession() == active,
+                    "Hidden ticks and seeks keep the manual selection and suppress prefetch");
+            cache.setVisibleTypes(false, true, false);
+            cache.onPlaybackTick(163000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 3 && f.a.requests.get(2).equals("qq@150000")
+                            && cache.getCurrentSession() == active,
+                    "Restoring an existing selection never reloads its old window");
+        }
     }
     static void calibratedWindowAndWarmRetry() {
         for (int offset : new int[]{2000, -2000, -30000}) {
@@ -415,7 +465,231 @@ public final class MobileDanmuPlaybackChecks {
         }
     }
 
-    public static void main(String[] args) throws IOException {
+    // The same renderer stays attached across all the clock samples in a test.
+    static class Playing extends MobileDanmuPlaybackChecks implements AutoCloseable {
+        final DanmuSegmentCache cache = new DanmuSegmentCache(playback.provider(), 0L);
+        int position;
+        boolean playing = true;
+        Candidate original;
+        int switches;
+
+        Playing(int current, int alternative) {
+            super(45, alternative);
+            a.laterFirst = current;
+        }
+        void start() {
+            playback.attach(site, video, line, one, 0, a.config, (p, item, failed) -> {
+                a.replies.add(item.sourceOrigin);
+                original = item;
+                cache.bindSession(item.boundEpisodeId);
+                playback.watch(cache, item, site, video, one,
+                        w -> playing && MobileDanmuPlayback.windowAt(position, a.config.timeOffsetMs) == w,
+                        replacement -> switches++);
+                tick(0, true);
+            });
+            finish();
+        }
+        void clock(int ms, boolean play) {
+            position = ms;
+            playing = play;
+            cache.onPlaybackTick(ms, play);
+            try {
+                if (!cache.awaitIdle(2000)) throw new AssertionError("segment cache stalled");
+            } catch (InterruptedException interrupted) {
+                throw new AssertionError(interrupted);
+            }
+        }
+        void tick(int ms, boolean play) {
+            clock(ms, play);
+            a.ui.drain();
+            finish();
+        }
+        boolean unchanged() {
+            return switches == 0 && cache.getCurrentSession().boundEpisodeId.equals(original.boundEpisodeId);
+        }
+        @Override public void close() { cache.close(); }
+    }
+
+    static void continuous(String path) throws Exception {
+        JSONArray cases = new JSONArray(new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8));
+        for (int n=0; n<cases.length(); n++) {
+            JSONObject row = cases.getJSONObject(n);
+            int current = row.getInt("current"), alternative = row.getInt("alternative");
+            boolean replace = row.getBoolean("replace");
+            try (Playing f = new Playing(current, alternative)) {
+                f.start();
+                check(f.a.deliveredEarly && f.a.requests.equals(Arrays.asList("qq@0"))
+                                && f.a.replies.equals(Arrays.asList("builtin:qq")),
+                        "The first 45 rows do not wait for the rest of the catalogue");
+                f.tick(18500, true);
+                f.tick(29999, true);
+                f.tick(30001, false);
+                check(f.unchanged() && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000"))
+                                && f.a.extraSearches == 0,
+                        "Lookahead and pause cannot trigger reselection");
+                for (int i=0; i<20; ++i) f.tick(30050+i, true);
+                check(MobileDanmuPlayback.shouldReplace(current, alternative) == replace
+                                && f.unchanged() == !replace && f.switches == (replace ? 1 : 0)
+                                && f.cache.getTotalCachedItemCount() == (replace ? alternative : 45+current)
+                                && f.a.requests.size() == (current < 30 ? 3 : 2) && f.a.searches == 1,
+                        "One bind through the shared current-window case " + row);
+                if (replace) {
+                    for (DanmuProvider.DanmuItem comment : f.cache.visibleWindowSnapshot(30060))
+                        if (!comment.text.startsWith("row")) throw new AssertionError("mixed tracks");
+                }
+            }
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.a.beforeSearchReturns = () -> {
+                f.tick(18500, true);
+                f.tick(30010, true);
+                check(f.unchanged() && f.a.requests.size() == 2, "Keep playing A while the directory is pending");
+            };
+            f.start();
+            f.finish();
+            check(f.switches == 1 && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000", "youku@30000"))
+                            && f.a.searches == 1 && f.a.extraSearches == 0,
+                    "A late B joins the current sparse window without another attach, search or download");
+        }
+        try (Playing f = new Playing(2, 1)) {
+            f.a.extraCount = 80;
+            f.start();
+            f.tick(31000, true);
+            check(f.switches == 1 && f.a.extraSearches == 1
+                            && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000", "youku@30000", "sohu@30000")),
+                    "Try known alternatives before expanding a sparse catalogue once");
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.a.beforeSearchReturns = () -> {
+                f.a.beforeSearchReturns = null;
+                f.cache.setVisibleTypes(false, false, false);
+                f.playback.hide(f.site, f.video, f.one);
+                f.tick(19900, true);
+                f.tick(31000, true);
+            };
+            f.start();
+            check(f.unchanged() && f.a.searches == 1 && f.a.requests.equals(Arrays.asList("qq@0")),
+                    "Hiding a preview interrupts its still-running catalogue without discarding A");
+            f.cache.setVisibleTypes(true, true, true);
+            f.tick(31000, true);
+            f.tick(31010, true);
+            check(f.switches == 1 && f.a.searches == 2 && f.a.extraSearches == 0
+                            && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000", "youku@30000")),
+                    "An interrupted catalogue resumes once at the current sparse window");
+        }
+        try (Playing f = new Playing(2, -1)) {
+            f.start();
+            f.tick(31000, true);
+            f.tick(73000, true);
+            check(f.unchanged() && f.a.extraSearches == 1
+                            && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000", "youku@30000", "qq@60000")),
+                    "An unavailable alternative backs off across a rapid jump, without repeating catalogue probes");
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.start();
+            f.a.config.timeOffsetMs = 2500;
+            f.cache.setTimeOffsetMs(2500);
+            f.clock(27900, true);
+            f.a.ui.drain();
+            f.clock(47900, true);
+            check(f.a.requests.equals(Arrays.asList("qq@0", "qq@30000")),
+                    "New lookahead cannot claim the network ahead of a current comparison");
+            f.finish();
+            check(f.switches == 1 && f.a.requests.get(2).equals("youku@30000"),
+                    "The actual current window includes the configured time offset");
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.start();
+            f.clock(31000, true);
+            f.a.ui.drain();
+            f.cache.onSeekInitiated();
+            f.finish();
+            check(f.unchanged() && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000")),
+                    "Seeking cancels a queued check before it makes any request");
+            f.cache.onSeekSettled(31000);
+            f.tick(31000, true);
+            check(f.switches == 1 && f.a.requests.size() == 3,
+                    "A check cancelled before it began can run after the seek settles");
+        }
+    }
+
+    static void guarded() throws Exception {
+        for (String action : Arrays.asList("seek", "pause", "episode", "hidden", "private", "account",
+                "manual", "custom", "close", "block")) {
+            try (Playing f = new Playing(2, 80)) {
+                f.start();
+                f.clock(31000, true);
+                f.a.ui.drain();
+                f.a.worker.drain();
+                check(!f.a.ui.pending.isEmpty() && f.a.requests.size() == 3, "Hold the slow comparison reply");
+                switch (action) {
+                    case "seek": f.cache.onSeekInitiated(); f.cache.onSeekSettled(133000); break;
+                    case "pause": f.playing = false; break;
+                    case "episode": f.attach(f.two); break;
+                    case "hidden": f.cache.setVisibleTypes(false, false, false); break;
+                    case "private": f.a.privateMode = true; break;
+                    case "account": f.a.session.epoch++; break;
+                    case "manual": f.playback.bind(f.site, f.video, f.one, f.video.title, f.original); break;
+                    case "custom": f.a.config.serverUrls.add("user"); break;
+                    case "close": f.cache.close(); break;
+                    case "block": f.cache.setBlockFilter(DanmuProvider.BlockFilter.compile(Arrays.asList("row"))); break;
+                }
+                f.a.ui.drain();
+                check(f.unchanged(), "A slow comparison cannot overwrite after " + action);
+            }
+        }
+        for (String action : Arrays.asList("offset", "edition", "manual", "mirror", "ambiguous", "hidden")) {
+            try (Playing f = new Playing(2, 80)) {
+                switch (action) {
+                    case "offset": f.a.alternateOffset = 1234; break;
+                    case "edition": f.a.alternateSuffix = " 电视版"; break;
+                    case "manual":
+                        Candidate item = f.playback.provider().listEpisodes("builtin:qq", "1", new CancellationToken()).get(0);
+                        f.playback.bind(f.site, f.video, f.one, f.video.title, item);
+                        break;
+                    case "mirror": f.a.mirror = true; break;
+                    case "ambiguous": f.a.ambiguous = true; break;
+                }
+                f.start();
+                if ("hidden".equals(action)) f.cache.setVisibleTypes(false, false, false);
+                f.tick(32000, true);
+                check(f.unchanged() && !f.a.requests.contains("youku@30000")
+                                && (!"hidden".equals(action) || f.a.requests.size() == 1 && f.a.extraSearches == 0),
+                        "Do not fetch an ineligible alternate after " + action);
+            }
+        }
+        for (boolean block : new boolean[]{true, false}) {
+            try (Playing f = new Playing(2, 80)) {
+                f.start();
+                if (block) f.cache.setBlockFilter(DanmuProvider.BlockFilter.compile(Arrays.asList("row")));
+                else f.cache.setVisibleTypes(false, false, true);
+                f.tick(31000, true);
+                check(f.unchanged(), "A candidate with 80 unavailable rows cannot win");
+                f.cache.onSeekSettled(31000);
+                f.tick(31000, true);
+                check(f.unchanged() && f.a.extraSearches == 1 && f.a.requests.size() == 3,
+                        "Repeated ticks and seeks do not repeat checks for the same filter");
+                f.cache.setBlockFilter(DanmuProvider.BlockFilter.EMPTY);
+                f.cache.setVisibleTypes(true, true, true);
+                f.tick(31001, true);
+                check(f.switches == 1 && f.a.requests.size() == 3,
+                        "Changing the filter compares the cached candidate without another download");
+            }
+        }
+        try (Playing f = new Playing(45, 7)) {
+            f.start();
+            f.cache.setVisibleTypes(true, true, false);
+            f.tick(31000, true);
+            check(f.switches == 1 && f.cache.getTotalCachedItemCount() == 7,
+                    "A physically dense track with zero enabled rows can take a usable sparse replacement");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        continuous(args[0]);
+        guarded();
+        hidden();
         metadataAlias();
         selection();
         lifecycle();
@@ -445,6 +719,7 @@ def main() -> None:
         subprocess.run([
             tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + jar,
             "com.cloud.movie.MobileDanmuPlaybackChecks",
+            str(Path(__file__).resolve().parents[2] / "scripts/fixtures/ct125/reselection.json"),
         ], check=True, timeout=30)
 
 

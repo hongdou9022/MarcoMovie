@@ -1787,6 +1787,66 @@ public final class Wave2AndroidWireChecks {
         }
     }
 
+    private static void testPlayingDanmuWindow() throws Exception {
+        List<Integer> fetched = Collections.synchronizedList(new ArrayList<>());
+        List<Integer> observed = Collections.synchronizedList(new ArrayList<>());
+        DanmuProvider provider = new DanmuProvider() {
+            public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) { throw new AssertionError(); }
+            public List<Candidate> listEpisodes(String o, String id, CancellationToken t) { throw new AssertionError(); }
+            public EpisodeSession openSession(String id, CancellationToken t) {
+                return new EpisodeSession(id, true, null, null);
+            }
+            public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
+                fetched.add(w);
+                return Collections.singletonList(new DanmuItem("c" + w, w * 30000L, 1, 0xffffff, "row"));
+            }
+        };
+        MutablePlaybackClock clock = new MutablePlaybackClock(100, true);
+        RecordingDanmakuView view = new RecordingDanmakuView(new Context(), clock);
+        DanmuSettingsPanel.DanmuConfig.Builder cfg = DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
+        cfg.enabled = cfg.showScroll = true;
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L)) {
+            Canvas canvas = new Canvas();
+            view.layout(0, 0, 1280, 720);
+            view.dispatchAttachedToWindow();
+            view.applyConfig(cfg.build());
+            view.attachSegmentCache(cache);
+            cache.bindSession("selected");
+            cache.watchCurrentWindow(w -> {
+                observed.add(w.index);
+                cache.finishComparison(w, null, null, null);
+            });
+            view.draw(canvas);
+            check(cache.awaitIdle(2000) && observed.equals(Arrays.asList(0)), "danmu.clock.first");
+            clock.positionMs = 29950;
+            view.draw(canvas);
+            check(cache.awaitIdle(2000) && fetched.equals(Arrays.asList(0, 1)), "danmu.clock.lookahead");
+            SystemClock.advanceUptimeMs(250L);
+            view.draw(canvas);
+            check(observed.equals(Arrays.asList(0)), "danmu.clock.interpolationCannotSwitchEarly");
+            clock.positionMs = 30100;
+            view.draw(canvas);
+            check(observed.equals(Arrays.asList(0, 1)) && view.playingWindow(cache, 1),
+                    "danmu.clock.prefetchedWindowObservedOnlyOnEntry");
+            cfg.showScroll = cfg.showTop = cfg.showBottom = false;
+            view.applyConfig(cfg.build());
+            clock.positionMs = 79300;
+            view.draw(canvas);
+            check(!PlaybackControls.shouldApplyAsyncMatchResult(cfg.build(), cfg.build())
+                            && view.enabled && cache.awaitIdle(2000) && fetched.size() == 2,
+                    "danmu.clock.hiddenKeepsPreferenceWithoutFetching");
+            cfg.showScroll = true;
+            clock.positionMs = 104000;
+            view.applyConfig(cfg.build());
+            view.draw(canvas);
+            check(cache.awaitIdle(2000) && fetched.equals(Arrays.asList(0, 1, 3))
+                            && observed.equals(Arrays.asList(0, 1, 3)),
+                    "danmu.clock.restoreOnceAtRealPosition");
+        } finally {
+            view.close();
+        }
+    }
+
     private static void testDanmakuResumesAfterBufferingSeek() {
         Context ctx = new Context();
         MutablePlaybackClock clock = new MutablePlaybackClock(4_000, false);
@@ -2081,6 +2141,7 @@ public final class Wave2AndroidWireChecks {
         testM02NestedHardwareLayerGuard();
         testL03GlassFreezePreservesCachedMaterialWithoutSolidSnap();
         testM01DanmakuViewLegacyZeroRepeatFilterPerFrame();
+        testPlayingDanmuWindow();
         testDanmakuResumesAfterBufferingSeek();
         testFocusMotionReducedGuard();
         testTvV17EpisodeFileCaptionDecoding();
