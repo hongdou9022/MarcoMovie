@@ -509,6 +509,9 @@ internal final class EpisodeStillCardCell: UICollectionViewCell, UIPointerIntera
     ) {
         _ = seriesBackdropFallbackUrl
         applyHorizontalSingleMode(isHorizontalSingleCard)
+        let variety = DanmuEpisodeLabel.keep(episode.name)
+        titleLabel.numberOfLines = (isHorizontalSingleCard || variety) ? 2 : 1
+        titleLabel.lineBreakMode = variety ? .byCharWrapping : .byTruncatingTail
         let parsed = EpisodeScraperService.parseEpisodeBadges(
             name: episode.name,
             url: episode.url,
@@ -6986,7 +6989,9 @@ public final class VideoDetailViewController: UIViewController,
                 for: indexPath
             ) as! EpisodeIndexPillCell
             let pillTitle: String
-            if let num = scraped?.resolvedEpisodeNumber, num > 0 {
+            if DanmuEpisodeLabel.keep(ep.name) {
+                pillTitle = ep.name
+            } else if let num = scraped?.resolvedEpisodeNumber, num > 0 {
                 pillTitle = "\(num)"
             } else {
                 pillTitle = ep.name.count <= 6 ? ep.name : "\(origIdx + 1)"
@@ -7000,7 +7005,7 @@ public final class VideoDetailViewController: UIViewController,
             for: indexPath
         ) as! EpisodeStillCardCell
         let epNum = scraped?.resolvedEpisodeNumber ?? (origIdx + 1)
-        let meta = episodeMetaByNumber[epNum]
+        let meta = DanmuEpisodeLabel.keep(ep.name) ? nil : episodeMetaByNumber[epNum]
         let fallbackStill: String? = (!fallbackStillUrls.isEmpty)
             ? fallbackStillUrls[(max(0, epNum - 1)) % fallbackStillUrls.count]
             : nil
@@ -7067,10 +7072,12 @@ public final class VideoDetailViewController: UIViewController,
         let origIdx = pageIndices[indexPath.item]
         let scraped = scrapedLineResult.infoForOriginalIndex(origIdx)
         let text: String
-        if let num = scraped?.resolvedEpisodeNumber, num > 0 {
+        let name = line.episodes[origIdx].name
+        if DanmuEpisodeLabel.keep(name) {
+            text = name
+        } else if let num = scraped?.resolvedEpisodeNumber, num > 0 {
             text = "\(num)"
         } else {
-            let name = line.episodes[origIdx].name
             text = name.count <= 6 ? name : "\(origIdx + 1)"
         }
         let measured = (text as NSString).size(withAttributes: [

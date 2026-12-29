@@ -29,6 +29,7 @@ private final class DanmakuDisplayLinkProxy: NSObject {
 /// razor-sharp and stutter-free across iPhone ProMotion displays and iPad Split View.
 public final class DanmakuMetalLayerView: UIView {
     private struct ActiveDanmakuNode {
+        let id: String
         let layer: CATextLayer
         let mode: DanmuMode
         let laneIndex: Int
@@ -47,6 +48,9 @@ public final class DanmakuMetalLayerView: UIView {
     weak var subtitleObstacle: UIView?
     private var lastRows: Int?
     private var lastRenderedMs: Int64?
+    private var collisions = DanmuCollisionQueue()
+    private var previousScrollTime: Int?
+    private var currentWindow: (id: String, index: Int)?
     private var pins = [DanmuComment]()
     private var nextPinIndex = 0
     private static let topSafeInset: CGFloat = 10.0
@@ -170,7 +174,25 @@ public final class DanmakuMetalLayerView: UIView {
     // MARK: - Public API
 
     /// Replaces the loaded danmaku track with `comments` (auto-sorted by timestamp and filtered).
+    func loadWindow(_ track: DanmuTrack) {
+        guard let source = track.source, let index = track.window else {
+            load(comments: track.comments)
+            return
+        }
+        if currentWindow?.id == source.id, currentWindow?.index == index - 1 {
+            // Preserve live layers, including pending pins. Never replay the previous window's tail.
+            original = track.comments
+            rebuildTracks()
+            seekCursor(toMs: currentInterpolatedTimeMs(), minimum: Int64(index * 30_000))
+            updateDisplayLinkActivity()
+        } else {
+            load(comments: track.comments)
+        }
+        currentWindow = (source.id, index)
+    }
+
     public func load(comments newComments: [DanmuComment]) {
+        currentWindow = nil
         recycleAllActiveNodes()
         blockFilter = DanmuBlockFilter(rules: settings.blockRules)
         original = DanmuSegmentCache.normalized(newComments)
@@ -211,6 +233,12 @@ public final class DanmakuMetalLayerView: UIView {
         updateDisplayLinkActivity()
     }
 
+    func seekPlaybackTime(ms: Int64, isPlaying: Bool) {
+        recycleAllActiveNodes()
+        lastSubmittedPlaybackMs = -1
+        updatePlaybackTime(ms: ms, isPlaying: isPlaying)
+    }
+
     public func setPaused(_ paused: Bool) {
         guard isExternallyPaused != paused else { return }
         isExternallyPaused = paused
@@ -221,6 +249,7 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     public func clear() {
+        currentWindow = nil
         pins.removeAll()
         nextPinIndex = 0
         original.removeAll()
@@ -238,6 +267,11 @@ public final class DanmakuMetalLayerView: UIView {
         let blockRulesChanged = newSettings.blockRules != settings.blockRules
         let geometryChanged = newSettings.fontSize != settings.fontSize || newSettings.maxRows != settings.maxRows
             || newSettings.displayArea != settings.displayArea
+        if newSettings.showScroll != settings.showScroll || newSettings.showTop != settings.showTop ||
+            newSettings.showBottom != settings.showBottom || newSettings.speedMultiplier != settings.speedMultiplier {
+            collisions.clear()
+            previousScrollTime = nil
+        }
         if geometryChanged { measuredSizes.removeAll() }
         settings = newSettings
         blockFilter = DanmuBlockFilter(rules: newSettings.blockRules)
@@ -328,12 +362,12 @@ public final class DanmakuMetalLayerView: UIView {
     private var pitch: CGFloat { ceil(CGFloat(settings.fontSize) * 1.42) + 6 }
 
     private var usableRows: Int {
-        var bottom = Self.bottomSafeInset
+        var bottom = max(safeAreaInsets.bottom, Self.bottomSafeInset)
         if let obstacle = subtitleObstacle, !obstacle.isHidden, obstacle.window === window {
             let rect = convert(obstacle.bounds, from: obstacle)
             if rect.intersects(bounds) { bottom = max(bottom, bounds.maxY - rect.minY + 6) }
         }
-        return DanmuLanePlanner.rowCount(height: bounds.height, top: Self.topSafeInset,
+        return DanmuLanePlanner.rowCount(height: bounds.height, top: max(safeAreaInsets.top, Self.topSafeInset),
                                           bottom: bottom, area: settings.displayArea,
                                           pitch: pitch, limit: settings.maxRows)
     }
@@ -370,7 +404,12 @@ public final class DanmakuMetalLayerView: UIView {
             count += 1
         }
         if count < activeNodes.count { activeNodes.removeSubrange(count...) }
-        guard rows > 0, bounds.width > 40 else { lastRows = 0; return }
+        guard rows > 0, bounds.width > 40 else {
+            collisions.clear()
+            previousScrollTime = nil
+            lastRows = 0
+            return
+        }
         if lastRows == 0 { seekCursor(toMs: currentInterpolatedTimeMs()) }
         lastRows = rows
 
@@ -393,21 +432,29 @@ public final class DanmakuMetalLayerView: UIView {
             let start = Int64(candidate.timeMs)
             guard start <= now else { break }
             nextCommentIndex += 1
-            if now - start <= 1_200 {
-                spawnCommentIfPossible(candidate, now: now, start: now, rows: rows, allowWait: false)
+            guard settings.showScroll, now - start <= 1_200 else { continue }
+            let simultaneous = previousScrollTime == candidate.timeMs
+            previousScrollTime = candidate.timeMs
+            if !spawnCommentIfPossible(candidate, now: now, start: now, rows: rows, allowWait: false), simultaneous {
+                collisions.offer(candidate, now: now, rows: rows)
             }
         }
+        let occupied = activeNodes.contains { $0.mode != .scroll } ||
+            (nextPinIndex < pins.count && pins[nextPinIndex].timeMs <= Int(now)) ||
+            (nextCommentIndex < comments.count && comments[nextCommentIndex].timeMs <= Int(now))
+        var pending = collisions
+        pending.retry(now: now, rows: rows, hasPin: occupied) { item in
+            self.spawnCommentIfPossible(item, now: now, start: now, rows: rows, allowWait: false)
+        }
+        collisions = pending
     }
 
+    @discardableResult
     private func spawnCommentIfPossible(_ comment: DanmuComment, now: Int64, start: Int64,
-                                        rows: Int, allowWait: Bool) {
-        guard activeNodes.count < Self.maxSimultaneousActive else { return }
-        switch comment.mode {
-        case .scroll where !settings.showScroll: return
-        case .top where !settings.showTop: return
-        case .bottom where !settings.showBottom: return
-        default: break
-        }
+                                        rows: Int, allowWait: Bool) -> Bool {
+        guard settings.allows(comment.mode) else { return true }
+        if activeNodes.contains(where: { $0.id == comment.id }) { return true }
+        guard activeNodes.count < Self.maxSimultaneousActive else { return false }
 
         let fontSize = CGFloat(settings.fontSize)
         let attributed = makeAttributedText(for: comment, fontSize: fontSize)
@@ -425,7 +472,7 @@ public final class DanmakuMetalLayerView: UIView {
         }
         let itemWidth = ceil(measured.width) + 12.0
         let itemHeight = ceil(max(measured.height, fontSize * 1.32)) + 4.0
-        guard rows > 0, itemHeight <= pitch else { return }
+        guard rows > 0, itemHeight <= pitch else { return true }
         let scrolling = comment.mode == .scroll
         let seconds = max(4.2, min(11, 7.6 / max(0.5, settings.speedMultiplier)))
         let speed = scrolling ? (bounds.width + itemWidth) / CGFloat(seconds) : 0
@@ -437,18 +484,19 @@ public final class DanmakuMetalLayerView: UIView {
                            speed: node.velocityPxPerSec, remainingMs: node.endMs - now)
         }
         guard let placement = planner.placement(bottom: comment.mode == .bottom, allowWait: allowWait)
-        else { return }
-        let y = Self.topSafeInset + CGFloat(placement.row) * pitch
+        else { return false }
+        let y = max(safeAreaInsets.top, Self.topSafeInset) + CGFloat(placement.row) * pitch
         let x = scrolling ? bounds.width : floor((bounds.width - itemWidth) / 2)
         let textLayer = dequeueLayer()
         configure(layer: textLayer, attributedString: attributed, alignment: scrolling ? .left : .center)
         textLayer.isHidden = placement.waitMs > 0
         textLayer.frame = CGRect(x: x, y: y, width: itemWidth, height: itemHeight)
         activeNodes.append(ActiveDanmakuNode(
-            layer: textLayer, mode: comment.mode, laneIndex: placement.row, width: itemWidth,
+            id: comment.id, layer: textLayer, mode: comment.mode, laneIndex: placement.row, width: itemWidth,
             x: x, velocityPxPerSec: speed, startMs: scrolling ? now : start,
             contested: placement.waitMs > 0, visibleMs: now + placement.waitMs, endMs: end
         ))
+        return true
     }
 
     // MARK: - Layer Pool & Styling
@@ -496,6 +544,8 @@ public final class DanmakuMetalLayerView: UIView {
     }
 
     private func recycleAllActiveNodes() {
+        collisions.clear()
+        previousScrollTime = nil
         lastRenderedMs = nil
         guard !activeNodes.isEmpty else { return }
         CATransaction.begin()
@@ -512,7 +562,7 @@ public final class DanmakuMetalLayerView: UIView {
         let g = CGFloat((comment.colorRgb >> 8) & 0xFF) / 255.0
         let b = CGFloat(comment.colorRgb & 0xFF) / 255.0
         let fgColor = UIColor(red: r, green: g, blue: b, alpha: 1.0)
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: settings.fontSize == 11.2 ? .regular : .semibold)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: fgColor,
@@ -534,7 +584,7 @@ public final class DanmakuMetalLayerView: UIView {
         return playbackAnchorMs + clampedElapsedMs
     }
 
-    private func seekCursor(toMs targetMs: Int64) {
+    private func seekCursor(toMs targetMs: Int64, minimum: Int64 = 0) {
         let effectiveTargetMs = Int64(
             DanmuSegmentCache.computeEffectiveMs(
                 rawPositionMs: Int(targetMs),
@@ -546,7 +596,7 @@ public final class DanmakuMetalLayerView: UIView {
             var high = track.count
             while low < high {
                 let mid = (low + high) >> 1
-                if Int64(track[mid].timeMs) < threshold { low = mid + 1 } else { high = mid }
+                if Int64(track[mid].timeMs) < max(minimum, threshold) { low = mid + 1 } else { high = mid }
             }
             return low
         }

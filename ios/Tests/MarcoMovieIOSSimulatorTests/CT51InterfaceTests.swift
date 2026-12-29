@@ -97,6 +97,34 @@ final class CT51InterfaceTests: XCTestCase {
     }
 
     @MainActor
+    func testDanmuPickerAppendsWithoutLosingFilterOrScrollAndStopsOnClose() {
+        func item(_ n: Int) -> DanmuMatchCandidate {
+            DanmuMatchCandidate(sourceOrigin:"builtin:imgo",animeId:"fixture",animeTitle:"后会友期",
+                                episodeId:"https://fixture.invalid/\(n)",episodeTitle:n == 0 ? "" : "第\(n)期")
+        }
+        let picker = CloudTVDanmuPicker((0...120).map(item)) { _ in XCTFail("Appending must not select") }
+        picker.loadViewIfNeeded()
+        picker.view.frame = CGRect(x:0, y:0, width:320, height:400)
+        picker.view.layoutIfNeeded()
+        let first = picker.tableView(picker.tableView,cellForRowAt:IndexPath(row:0,section:0))
+        XCTAssertEqual(first.textLabel?.text,"未标集号")
+        XCTAssertFalse(first.detailTextLabel?.text?.contains("fixture.invalid") ?? true)
+        let search = picker.navigationItem.searchController!
+        search.searchBar.text = "第"
+        picker.updateSearchResults(for:search)
+        picker.tableView.layoutIfNeeded()
+        picker.tableView.contentOffset.y = 320
+        let position = picker.tableView.contentOffset
+        picker.append([item(121), item(0)])
+        XCTAssertEqual(picker.tableView.numberOfRows(inSection:0),121)
+        XCTAssertEqual(picker.tableView.contentOffset,position)
+        XCTAssertEqual(search.searchBar.text,"第")
+        picker.close()
+        picker.append([item(122)])
+        XCTAssertEqual(picker.tableView.numberOfRows(inSection:0),121)
+    }
+
+    @MainActor
     func testWeekSelectionIsReversibleAndIndependentOfLogin() {
         let initial = CloudTVSeries(title:"本机夹具",days:1)
         let page = CloudTVDayPicker(initial,labels:["一","二","三","四","五","六","日"]) { _,_ in
