@@ -103,7 +103,7 @@ final class PlaybackController {
                 liveTimeoutMs,
                 () -> {
                     if (resolveLiveStallTimeoutMs(a) <= 0L) return;
-                    if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready) {
+                    if (!ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                         return;
                     }
                     boolean stalled =
@@ -190,8 +190,7 @@ final class PlaybackController {
         Runnable resetTask =
                 () -> {
                     FULLSCREEN_LIVE_HEALTHY_RESETS.remove(a);
-                    if (isFullscreenSessionActive(a, ticket, sessionId)
-                            && a.player == ready
+                    if (ownsFullscreenPlayer(a, ticket, sessionId, ready)
                             && a.prepared
                             && a.playing
                             && !SeekCommitGuard.forHost(a).buffering) {
@@ -3370,7 +3369,7 @@ final class PlaybackController {
         surface.listen(
                 new VideoOutput.Listener() {
                     public void available(Surface value) {
-                        if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
+                        if (!ownsFullscreenPlayer(a, ticket, sessionId, ready))
                             return;
                         ready.setSurface(value);
                         if (surface.getWidth() > 0 && surface.getHeight() > 0) {
@@ -3379,25 +3378,25 @@ final class PlaybackController {
                     }
 
                     public void resized(int width, int height) {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.setSurfaceSize(width, height);
                         }
                     }
 
                     public void framePresented() {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.onSurfaceFramePresented();
                         }
                     }
 
                     public void visibilityChanged(boolean visible) {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.onSurfaceVisibilityChanged(visible);
                         }
                     }
 
                     public void destroyed() {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.setSurface(null);
                         }
                     }
@@ -3673,15 +3672,12 @@ final class PlaybackController {
                                                                     "baidu".equals(fsDrive),
                                                                     fsIso);
                                                     if (prepareTimeoutMs > 0L && !a.prepared
-                                                            && a.player == ready
-                                                            && isFullscreenSessionActive(a, ticket, sessionId)) {
+                                                            && ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                                                         a.fullscreenPreparation.watch(a.ui,
                                                                 () -> {
-                                                                    if (!isFullscreenSessionActive(
-                                                                                    a, ticket,
-                                                                                    sessionId)
+                                                                    if (!ownsFullscreenPlayer(
+                                                                                    a, ticket, sessionId, ready)
                                                                             || a.prepared
-                                                                            || a.player != ready
                                                                             || isFullscreenIsoProbeInFlight(
                                                                                     a, ready)) {
                                                                         return;
@@ -3788,6 +3784,35 @@ final class PlaybackController {
         }
     }
 
+    private interface FullscreenRetry {
+        void run(Cms.Line line, Cms.Episode episode);
+    }
+
+    // Snapshot the selected target when the failure occurs. A retry may recreate the
+    // decoder, so its owner is the session and selection, not the outgoing player.
+    private static void postFullscreenRetry(
+            MainActivity a, int ticket, int sessionId, long delayMs, FullscreenRetry action) {
+        Cms.Line line = a.activeLine;
+        Cms.Episode episode = a.activeEpisode;
+        Runnable retry = () -> {
+            if (isFullscreenRetrySessionActive(a, ticket, sessionId, line, episode)) {
+                action.run(line, episode);
+            }
+        };
+        if (delayMs > 0) a.ui.postDelayed(retry, delayMs);
+        else a.ui.post(retry);
+    }
+
+    private static void retryFullscreenEngine(
+            MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode resolved,
+            int ticket, int sessionId, int resumeAt, long delayMs) {
+        postFullscreenRetry(a, ticket, sessionId, delayMs, (line, episode) -> {
+            if (!swapFullscreenPlayerInPlace(a, s, v, resolved, resumeAt, false)) {
+                playerPage(a, s, v, resolved);
+            }
+        });
+    }
+
     private static void bindFullscreenRuntimeListeners(
             final MainActivity a,
             final Cms.Site s,
@@ -3836,19 +3861,23 @@ final class PlaybackController {
                     }
                 });
         MoviePlayer.OnBufferingListener buffering = buf -> {
-                    if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                    if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                         SeekCommitGuard.forHost(a).buffering = buf;
-                        if(s!=null&&!"live".equals(s.key))MobileVodRecovery.event(a,ready,s,buf,
-                            ()->isFullscreenSessionActive(a,ticket,sessionId)&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!SeekCommitGuard.forHost(a).isPendingSeek(),
-                            ()->{if(!MobileVodRecovery.budget(ep,android.os.SystemClock.elapsedRealtime(),false)||v==null||v.lines==null||a.activeLine==null)return;
-                                java.util.Set<String> seen=PlaybackLineSelection.tried(ep,a.activeLine);
-                                MobileLineJournal.observe(a,ready,s.key,v.id,a.activeLine,ep.name,2);
-                                for(Cms.Line alt:MobileLineJournal.ranked(a,s,v,a.activeLine,ep,v.lines)){if(alt==a.activeLine||seen.contains(PlaybackLineSelection.lineKey(alt)))continue;
-                                  Cms.Episode candidate=PlaybackLineSelection.sibling(alt,a.activeLine,a.activeEpisode==null?ep:a.activeEpisode);
-                                  if(candidate==null||!canAutoHopToLine(a,s,alt,candidate))continue;
-                                  PlaybackLineSelection.markHop(ep,a.activeLine,candidate);MobileVodRecovery.mark(candidate);a.resumeAt=MobileTransferClock.confirmed(ep,candidate,ready.getCurrentPosition(),ready.getDuration());
-                                  a.toast("线路持续卡顿，切换至 "+alt.name);rememberEpisodeOnBackStack(a,alt,candidate);resolveWithinRequest(a,s,v,alt,candidate);return;
-                                }});
+                        if (s != null && !"live".equals(s.key)) {
+                            MobileVodRecovery.event(a, ready, s, buf,
+                                    () -> ownsFullscreenPlayer(a, ticket, sessionId, ready) && a.foreground
+                                            && a.prepared && a.playing && !SeekCommitGuard.forHost(a).isPendingSeek(),
+                                    () -> {
+                                        Cms.Episode selected = a.activeEpisode == null ? ep : a.activeEpisode;
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterStall(
+                                                a, ready, s, v, a.activeLine, ep, selected, ep);
+                                        if (next == null) return;
+                                        a.resumeAt = next.commitStallHop(ready, ep, a.activeLine);
+                                        a.toast("线路持续卡顿，切换至 " + next.line.name);
+                                        rememberEpisodeOnBackStack(a, next.line, next.episode);
+                                        resolveWithinRequest(a, s, v, next.line, next.episode);
+                                    });
+                        }
                         if ("live".equals(s.key)) {
                             if (buf) {
                                 cancelFullscreenLiveHealthyReset(a);
@@ -3870,8 +3899,7 @@ final class PlaybackController {
         if (ready.isBuffering()) buffering.onBufferingChanged(true);
         ready.setOnPreparedListener(
                 mp -> {
-                    if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
-                        return;
+                    if (!ownsFullscreenPlayer(a, ticket, sessionId, ready)) return;
                     if (ep.media != null && ep.media.has("_liveAttemptId")
                             && !LiveController.ownsLiveAttempt(a, ep)) return;
                     a.fullscreenPreparation.clear(a.ui);
@@ -4038,16 +4066,8 @@ final class PlaybackController {
                         a.resumeAt = curPos;
                         if (a.isTvDevice()) a.toast("网络波动，正在断点续连…");
                         a.playStatus.setText("网络中断，正在断点续连…");
-                        final Cms.Line retryLine = a.activeLine;
-                        final Cms.Episode retryEp = a.activeEpisode;
-                        a.ui.postDelayed(
-                                () -> {
-                                    if (isFullscreenRetrySessionActive(
-                                            a, ticket, sessionId, retryLine, retryEp)) {
-                                        resolveWithinRequest(a, s, v, retryLine, retryEp);
-                                    }
-                                },
-                                450L);
+                        postFullscreenRetry(a, ticket, sessionId, 450L,
+                                (line, episode) -> resolveWithinRequest(a, s, v, line, episode));
                         return;
                     }
                     if (!"live".equals(s.key) && curDur>0 && curPos>=curDur-1500) ViewingLibrary.observeFrame(a,s.key,v.id,ep.name,ready,true);
@@ -4130,17 +4150,8 @@ final class PlaybackController {
                                         a.resumeAt = currentPos;
                                         if (a.isTvDevice()) a.toast("连接波动，正在刷新播放链接并续播…");
                                         a.playStatus.setText("连接波动，正在刷新播放链接…");
-                                        final Cms.Line retryLine = a.activeLine;
-                                        final Cms.Episode retryEp = a.activeEpisode;
-                                        a.ui.postDelayed(
-                                                () -> {
-                                                    if (isFullscreenRetrySessionActive(
-                                                            a, ticket, sessionId, retryLine,
-                                                            retryEp)) {
-                                                        resolveWithinRequest(a, s, v, retryLine, retryEp);
-                                                    }
-                                                },
-                                                500L);
+                                        postFullscreenRetry(a, ticket, sessionId, 500L,
+                                                (line, episode) -> resolveWithinRequest(a, s, v, line, episode));
                                         return;
                                     }
                                 }
@@ -4168,19 +4179,7 @@ final class PlaybackController {
                                                     a.resumeAt);
                                     if (a.isTvDevice()) a.toast("本地代理异常，已切换直连播放");
                                     a.playStatus.setText("本地代理异常，正在切换直连播放…");
-                                    final Cms.Line retryLine = a.activeLine;
-                                    final Cms.Episode retryEp = a.activeEpisode;
-                                    final int retryPos = a.resumeAt;
-                                    a.ui.post(
-                                            () -> {
-                                                if (isFullscreenRetrySessionActive(
-                                                        a, ticket, sessionId, retryLine, retryEp)) {
-                                                    if (!swapFullscreenPlayerInPlace(
-                                                            a, s, v, ep, retryPos, false)) {
-                                                        playerPage(a, s, v, ep);
-                                                    }
-                                                }
-                                            });
+                                    retryFullscreenEngine(a, s, v, ep, ticket, sessionId, a.resumeAt, 0L);
                                     return;
                                 }
                                 int bookmarkPos =
@@ -4211,24 +4210,8 @@ final class PlaybackController {
                                 if (kernelAction.action != FullscreenFallbackAction.ACTION_NONE) {
                                     a.resumeAt = kernelAction.resumeAtMs;
                                     a.playStatus.setText(kernelAction.statusText);
-                                    final Cms.Line retryLine = a.activeLine;
-                                    final Cms.Episode retryEp = a.activeEpisode;
-                                    final int retryPos = kernelAction.resumeAtMs;
-                                    Runnable runFallback =
-                                            () -> {
-                                                if (isFullscreenRetrySessionActive(
-                                                        a, ticket, sessionId, retryLine, retryEp)) {
-                                                    if (!swapFullscreenPlayerInPlace(
-                                                            a, s, v, ep, retryPos, false)) {
-                                                        playerPage(a, s, v, ep);
-                                                    }
-                                                }
-                                            };
-                                    if (kernelAction.delayMs > 0L) {
-                                        a.ui.postDelayed(runFallback, kernelAction.delayMs);
-                                    } else {
-                                        a.ui.post(runFallback);
-                                    }
+                                    retryFullscreenEngine(a, s, v, ep, ticket, sessionId,
+                                            kernelAction.resumeAtMs, kernelAction.delayMs);
                                     return;
                                 }
                                 if (tryAdvanceQualityOrLiveStream(a, ticket, sessionId, s, v, ep)) {
@@ -4246,31 +4229,14 @@ final class PlaybackController {
                                     int hopCount = ep.media.optInt("_lineHopCount", 0);
                                     if (curLineIdx >= 0
                                             && hopCount < Math.min(3, v.lines.size() - 1)) {
-                                        Cms.Line chosenHopLine = null;
-                                        Cms.Episode chosenHopEp = null;
                                         Cms.Episode refEp =
                                                 a.activeEpisode != null ? a.activeEpisode : ep;
-                                        java.util.Set<String> tried =
-                                                PlaybackLineSelection.tried(ep, a.activeLine);
-                                        for (Cms.Line candLine : MobileLineJournal.ranked(a,s,v,a.activeLine,refEp,v.lines)) {
-                                            if (candLine == null || candLine == a.activeLine
-                                                    || tried.contains(PlaybackLineSelection.lineKey(candLine)))
-                                                continue;
-                                            Cms.Episode candEp =
-                                                    findMatchingEpisode(
-                                                            candLine, a.activeLine, refEp);
-                                            if (candEp != null
-                                                    && canAutoHopToLine(a, s, candLine, candEp)) {
-                                                chosenHopLine = candLine;
-                                                chosenHopEp = candEp;
-                                                break;
-                                            }
-                                        }
-                                        final Cms.Line nextLine = chosenHopLine;
-                                        final Cms.Episode nextEp = chosenHopEp;
-                                        if (nextLine != null && nextEp != null) {
-                                            PlaybackLineSelection.markHop(ep, a.activeLine, nextEp);
-                                            MobileVodRecovery.mark(nextEp);
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterError(
+                                                a, s, v, a.activeLine, ep, refEp);
+                                        if (next != null) {
+                                            Cms.Line nextLine = next.line;
+                                            Cms.Episode nextEp = next.episode;
+                                            next.markHop(ep, a.activeLine);
                                             int anchor = !a.prepared && a.resumeAt > 0 ? a.resumeAt
                                                     : resolveFallbackResumePosition(currentPos, bookmarkPos, a.resumeAt);
                                             if (unavailable && !a.prepared && a.historyFallbackBookmark == null && a.historyRecovery == null) {
@@ -4279,19 +4245,10 @@ final class PlaybackController {
                                             a.resumeAt = MobileTransferClock.confirmed(ep, nextEp, anchor, mp.getDuration());
                                             a.playStatus.setText(
                                                     "当前线路异常，正在切换至 " + nextLine.name + "…");
-                                            final Cms.Line origLine = a.activeLine;
-                                            final Cms.Episode origEp = a.activeEpisode;
-                                            a.ui.post(
-                                                    () -> {
-                                                        if (isFullscreenRetrySessionActive(
-                                                                a, ticket, sessionId, origLine,
-                                                                origEp)) {
-                                                            rememberEpisodeOnBackStack(
-                                                                    a, nextLine, nextEp);
-                                                            resolveWithinRequest(
-                                                                    a, s, v, nextLine, nextEp);
-                                                        }
-                                                    });
+                                            postFullscreenRetry(a, ticket, sessionId, 0L, (line, episode) -> {
+                                                rememberEpisodeOnBackStack(a, nextLine, nextEp);
+                                                resolveWithinRequest(a, s, v, nextLine, nextEp);
+                                            });
                                             return;
                                         }
                                     }
@@ -5772,13 +5729,15 @@ final class PlaybackController {
      * {@link MobileRootShell}) or launches a newer playback session.
      */
     static boolean isFullscreenSessionActive(MainActivity a, int ticket, int sessionId) {
+        return currentFullscreenGeneration(a, ticket, sessionId) && a.current != null && a.current.player;
+    }
+
+    private static boolean currentFullscreenGeneration(MainActivity a, int ticket, int sessionId) {
         return a != null
                 && !a.isFinishing()
                 && !a.isDestroyed()
                 && a.generation == ticket
-                && a.fullscreenPlaybackSession == sessionId
-                && a.current != null
-                && a.current.player;
+                && a.fullscreenPlaybackSession == sessionId;
     }
 
     /**
@@ -5793,23 +5752,17 @@ final class PlaybackController {
             int sessionId,
             Cms.Line expectedLine,
             Cms.Episode expectedEpisode) {
-        if (a == null
-                || a.isFinishing()
-                || a.isDestroyed()
-                || a.generation != ticket
-                || a.fullscreenPlaybackSession != sessionId) {
-            return false;
-        }
-        if (a.current != null && !a.current.player) {
-            return false;
-        }
-        if (expectedLine != null && a.activeLine != expectedLine) {
-            return false;
-        }
-        if (expectedEpisode != null && a.activeEpisode != expectedEpisode) {
-            return false;
-        }
-        return true;
+        // A queued retry can outlive a transiently absent page. An explicitly
+        // different screen or a changed target must still revoke it.
+        return currentFullscreenGeneration(a, ticket, sessionId)
+                && (a.current == null || a.current.player)
+                && (expectedLine == null || a.activeLine == expectedLine)
+                && (expectedEpisode == null || a.activeEpisode == expectedEpisode);
+    }
+
+    private static boolean ownsFullscreenPlayer(
+            MainActivity a, int ticket, int sessionId, MoviePlayer expected) {
+        return isFullscreenSessionActive(a, ticket, sessionId) && a.player == expected;
     }
 
     /**

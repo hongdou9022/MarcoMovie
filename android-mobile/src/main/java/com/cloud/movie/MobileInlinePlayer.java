@@ -2584,10 +2584,7 @@ final class MobileInlinePlayer {
                                         applyInlineAspect();
         mp.setOnPreparedListener(
                                                 p -> {
-                                                    if (closed
-                                                            || a.isFinishing()
-                                                            || serial != loadSerial
-                                                            || player != mp) {
+                                                    if (!ownsInlinePlayer(mp, serial) || a.isFinishing()) {
                                                         return;
                                                     }
                                                     preparation.clear(a.ui);
@@ -2678,15 +2675,10 @@ final class MobileInlinePlayer {
                                     long prepareTimeoutMs =
                                             PlaybackController.resolveVodPrepareTimeoutMs(
                                                     streamDrive(), baiduReader, isoStream);
-                                    if (prepareTimeoutMs > 0L && !prepared && !closed
-                                            && serial == loadSerial && player == mp) {
+                                    if (prepareTimeoutMs > 0L && !prepared && ownsInlinePlayer(mp, serial)) {
                                         preparation.watch(a.ui,
                                                 () -> {
-                                                    if (closed
-                                                            || prepared
-                                                            || isoProbeInFlight
-                                                            || serial != loadSerial
-                                                            || player != mp) {
+                                                    if (prepared || isoProbeInFlight || !ownsInlinePlayer(mp, serial)) {
                                                         return;
                                                     }
                                                     releaseInternalPlayer();
@@ -2820,29 +2812,20 @@ final class MobileInlinePlayer {
         final Cms.Video videoSnap = video;
         final Cms.Line lineSnap = activeLine;
         MoviePlayer.OnBufferingListener buffering = buf -> {
-                if (closed || player != mp || serial != loadSerial) return;
+                if (!ownsInlinePlayer(mp, serial)) return;
                 updateBufferingStatus(buf);
                 MobileVodRecovery.event(a, mp, siteSnap, buf,
-                    () -> !closed && serial == loadSerial && player == mp && a.inlinePlayer == this
+                    () -> ownsInlinePlayer(mp, serial) && a.inlinePlayer == this
                             && a.foreground && prepared && !userPaused && !pausedForBackground && !userSeeking,
                     () -> {
-                        if (!MobileVodRecovery.budget(ep, android.os.SystemClock.elapsedRealtime(), false)
-                                || videoSnap == null || videoSnap.lines == null || lineSnap == null) return;
-                        java.util.Set<String> tried = PlaybackLineSelection.tried(ep, lineSnap);
-                        MobileLineJournal.observe(a, mp, siteSnap.key, videoSnap.id, lineSnap, ep.name, 2);
-                        for (Cms.Line alt : MobileLineJournal.ranked(a, siteSnap, videoSnap, lineSnap,
-                                rawEpisode, videoSnap.lines)) {
-                            if (alt == lineSnap || tried.contains(PlaybackLineSelection.lineKey(alt))) continue;
-                            Cms.Episode target = PlaybackLineSelection.sibling(alt, lineSnap, rawEpisode);
-                            if (target == null || !PlaybackController.canAutoHopToLine(a, siteSnap, alt, target)) continue;
-                            PlaybackLineSelection.markHop(ep, lineSnap, target);
-                            MobileVodRecovery.mark(target);
-                            int pos = MobileTransferClock.confirmed(ep, target, mp.getCurrentPosition(), mp.getDuration());
-                            a.toast("线路持续卡顿，切换至 " + alt.name);
-                            a.resumeAt = pos;
-                            startEpisode(siteSnap, videoSnap, alt, target, tmdbId, isTv, seasonNum, epNum, null, false);
-                            return;
-                        }
+                        MobileRecoveryTarget next = MobileRecoveryTarget.afterStall(
+                                a, mp, siteSnap, videoSnap, lineSnap, ep, rawEpisode, rawEpisode);
+                        if (next == null) return;
+                        int pos = next.commitStallHop(mp, ep, lineSnap);
+                        a.toast("线路持续卡顿，切换至 " + next.line.name);
+                        a.resumeAt = pos;
+                        startEpisode(siteSnap, videoSnap, next.line, next.episode,
+                                tmdbId, isTv, seasonNum, epNum, null, false);
                     });
         };
         mp.setOnBufferingListener(buffering);
@@ -2851,7 +2834,7 @@ final class MobileInlinePlayer {
         mp.bindSubtitles(subtitleView, null);
         mp.setOnTextTracksChangedListener(
                 () -> {
-                    if (!closed && serial == loadSerial && player == mp) {
+                    if (ownsInlinePlayer(mp, serial)) {
                         applyInlineRememberedSubtitleIfNeeded(mp, ep);
                     }
                 });
@@ -2861,9 +2844,7 @@ final class MobileInlinePlayer {
                 });
         mp.setOnVideoSizeChangedListener(
                 (p, w, h) -> {
-                    if (closed || serial != loadSerial || player != mp) {
-                        return;
-                    }
+                    if (!ownsInlinePlayer(mp, serial)) return;
                     if (w > 0 && h > 0) {
                         inlineVideoWidth = w;
                         inlineVideoHeight = h;
@@ -2873,15 +2854,13 @@ final class MobileInlinePlayer {
                 });
         mp.setOnCompletionListener(
                 p -> {
-                    if (closed || serial != loadSerial || player != mp) {
-                        return;
-                    }
+                    if (!ownsInlinePlayer(mp, serial)) return;
                     handleInlineCompletion(mp);
                 });
         final boolean[] renewing = {false};
         mp.setOnErrorListener(
                 (p, what, extra) -> {
-                    if (closed || serial != loadSerial || player != mp || isoProbeInFlight || renewing[0]) {
+                    if (!ownsInlinePlayer(mp, serial) || isoProbeInFlight || renewing[0]) {
                         return true;
                     }
                     String libraryHold=MobileVodRecovery.holdMessage(a,site,p,what);if(libraryHold!=null){showInlineFailure(libraryHold);return true;}
@@ -2902,9 +2881,7 @@ final class MobileInlinePlayer {
                     retryFromSource = rejected;
                     final Runnable continueInlineError =
                             () -> {
-                                if (closed || serial != loadSerial || player != mp) {
-                                    return;
-                                }
+                                if (!ownsInlinePlayer(mp, serial)) return;
                                 if (isBaiduDriveStream(ep) && what >= 2000 && what < 3000) {
                                     releaseInternalPlayer();
                                     showInlineFailure("百度线路未返回可播放的数据，点击重试或切换线路");
@@ -3067,31 +3044,15 @@ final class MobileInlinePlayer {
                                                     : 0;
                                     if (curLineIdx >= 0
                                             && hopCount < Math.min(3, video.lines.size() - 1)) {
-                                        Cms.Line nextLine = null;
-                                        Cms.Episode nextEp = null;
-                                        java.util.Set<String> triedLines=PlaybackLineSelection.tried(rawEpisode,activeLine);
-                                        for (Cms.Line candLine : MobileLineJournal.ranked(a,site,video,activeLine,rawEpisode,video.lines)) {
-                                            if (candLine == null || candLine == activeLine || triedLines.contains(PlaybackLineSelection.lineKey(candLine)))
-                                                continue;
-                                            Cms.Episode candEp =
-                                                    PlaybackController.findMatchingEpisode(
-                                                            candLine, activeLine, rawEpisode);
-                                            if (candEp != null
-                                                    && PlaybackController.canAutoHopToLine(
-                                                            a, site, candLine, candEp)) {
-                                                nextLine = candLine;
-                                                nextEp = candEp;
-                                                break;
-                                            }
-                                        }
-                                        if (nextEp != null
-                                                && nextLine != null
-                                                && nextLine != activeLine) {
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterError(
+                                                a, site, video, activeLine, rawEpisode, rawEpisode);
+                                        if (next != null) {
+                                            Cms.Line nextLine = next.line;
+                                            Cms.Episode nextEp = next.episode;
                                             if (nextEp.media == null) {
                                                 nextEp.media = new JSONObject();
                                             }
-                                            PlaybackLineSelection.markHop(rawEpisode,activeLine,nextEp);
-                                            MobileVodRecovery.mark(nextEp);
+                                            next.markHop(rawEpisode, activeLine);
                                             int position = captureResumePosition();
                                             if (!prepared && a.resumeAt > 0
                                                     && (a.historyRecovery != null || a.historyFallbackBookmark != null)) {
@@ -3174,9 +3135,7 @@ final class MobileInlinePlayer {
                                                     probeTarget, probeHeaders);
                                     a.ui.post(
                                             () -> {
-                                                if (closed || serial != loadSerial || player != mp) {
-                                                    return;
-                                                }
+                                                if (!ownsInlinePlayer(mp, serial)) return;
                                                 isoProbeInFlight = false;
                                                 if (detectedIso) {
                                                     try {
@@ -3203,6 +3162,12 @@ final class MobileInlinePlayer {
                     continueInlineError.run();
                     return true;
                 });
+    }
+
+    // A retained decoder can return to this layer with new listeners. Identity
+    // alone does not prove that a callback still belongs to the current load.
+    private boolean ownsInlinePlayer(MoviePlayer expected, int serial) {
+        return !closed && loadSerial == serial && player == expected;
     }
 
     private void handleInlineCompletion(MoviePlayer mp) {
@@ -3435,11 +3400,12 @@ final class MobileInlinePlayer {
             } catch (Exception ignored) {
             }
         }
-        // Clear ownership BEFORE detach() so detach() tears down inline UI without releasing live.
+        // The live position was saved above. After relinquishing the player a second
+        // checkpoint would use the older ticker sample and could rewind that save.
         this.player = null;
         this.prepared = false;
         this.activeEnginePlan = null;
-        detach(true);
+        detachLayer(true, true);
         return new PlaybackController.LivePlayerHandoff(
                 live,
                 s,
@@ -3515,20 +3481,11 @@ final class MobileInlinePlayer {
             a.activeLine = l;
             a.activeEpisode = raw;
             a.resumeAt = 0;
-            PlaybackController.LivePlayerHandoff staleHandoff = a.pendingLiveHandoff;
-            a.pendingLiveHandoff = handoff;
-            if (staleHandoff != null && staleHandoff != handoff) {
-                PlaybackController.cleanupOrphanedLiveHandoff(
-                        a,
-                        staleHandoff,
-                        handoff.cloudLeaseId,
-                        PlaybackController.extractEpisodeBlurayLeaseId(handoff.resolvedEpisode));
-            }
+            PlaybackController.setPendingLiveHandoff(a, handoff);
             PlaybackController.openPlayer(a, s, v, res);
             return;
         }
         if (res != null) {
-            flushHistoryProgress();
             detach(false, true);
             if (onClosed != null) onClosed.run();
             a.activeLine = l;
@@ -3818,7 +3775,11 @@ final class MobileInlinePlayer {
     }
 
     private void detach(boolean preserveLeasesForHandoff, boolean keepDanmuPreload) {
-        flushHistoryProgress();
+        if (!closed) flushHistoryProgress();
+        detachLayer(preserveLeasesForHandoff, keepDanmuPreload);
+    }
+
+    private void detachLayer(boolean preserveLeasesForHandoff, boolean keepDanmuPreload) {
         closed = true;
         if (!keepDanmuPreload) danmu.cancel(site, video, rawEpisode);
         closingWithTransition = false;

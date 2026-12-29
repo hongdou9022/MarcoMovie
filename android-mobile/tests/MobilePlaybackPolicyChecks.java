@@ -5,7 +5,55 @@ public final class MobilePlaybackPolicyChecks {
         if (!ok) throw new AssertionError();
     }
 
+    private static Cms.Line line(String id, String... labels) {
+        Cms.Line line = new Cms.Line();
+        line.lineId = line.name = id;
+        for (String label : labels) {
+            Cms.Episode episode = new Cms.Episode();
+            episode.name = label;
+            episode.url = "video";
+            line.episodes.add(episode);
+        }
+        return line;
+    }
+
+    private static void recoveryTarget() {
+        Cms.Line current = line("current", "第2集");
+        Cms.Episode selected = current.episodes.get(0);
+        Cms.Line tried = line("tried", "EP02");
+        Cms.Line blocked = line("blocked", "2");
+        Cms.Line preferred = line("preferred", "1", "EP02");
+        Cms.Line backup = line("backup", "第2集");
+        java.util.List<Cms.Line> ranked = java.util.Arrays.asList(null, current, tried,
+                line("wrong", "第3集"), line("ambiguous", "2", "EP02"), blocked, preferred, backup);
+        java.util.Set<String> seen = java.util.Collections.singleton("tried");
+        java.util.List<Cms.Line> checked = new java.util.ArrayList<>();
+        MobileRecoveryTarget result = MobileRecoveryTarget.first(current, selected, seen, ranked,
+                (candidate, episode) -> {
+                    checked.add(candidate);
+                    return candidate != blocked;
+                });
+        check(checked.equals(java.util.Arrays.asList(blocked, preferred)));
+        check(result != null && result.line == preferred && result.episode == preferred.episodes.get(1));
+        check(MobileRecoveryTarget.first(current, selected, seen, ranked, (l, e) -> false) == null);
+        check(MobileRecoveryTarget.first(current, selected, seen, ranked, (l, e) -> l == backup).line == backup);
+        check(!result.episode.media.has("_lineHopCount") && !result.episode.media.has("_triedLines"));
+
+        // The resolver may have renamed the failed media. Use its attempted lines
+        // but continue matching against the user's original episode selection.
+        Cms.Video video = new Cms.Video();
+        video.lines.addAll(java.util.Arrays.asList(current, tried, preferred, backup));
+        Cms.Episode resolved = new Cms.Episode();
+        resolved.name = "resolved";
+        PlaybackLineSelection.markHop(null, tried, resolved);
+        MobileRecoveryTarget retry = MobileRecoveryTarget.afterError(
+                null, null, video, current, resolved, selected);
+        check(retry != null && retry.line == preferred && retry.episode == preferred.episodes.get(1));
+        check(resolved.media.optInt("_lineHopCount") == 1 && !retry.episode.media.has("_lineHopCount"));
+    }
+
     public static void main(String[] args) throws Exception {
+        recoveryTarget();
         for (int mode = 0; mode <= 2; mode++) {
             check(MobilePlaybackPolicy.detailTapMode(mode, false) == mode);
             check(MobilePlaybackPolicy.detailTapMode(mode, true) == (mode == 2 ? 0 : mode));
