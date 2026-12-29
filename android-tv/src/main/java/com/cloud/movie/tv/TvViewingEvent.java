@@ -33,6 +33,7 @@ final class TvViewingEvent {
             return new TvViewingEvent(op, false, null);
         }
         if (previous != null && episode.equals(previous.optString("episodeId"))
+                && edition.equals(previous.optString("editionId", "main"))
                 && line.equals(previous.optString("lineId")) && !previous.optBoolean("hidden"))
             return UNCHANGED;
         JSONObject op = LibraryWire.op("history.update", media, revision).put("lineId", line)

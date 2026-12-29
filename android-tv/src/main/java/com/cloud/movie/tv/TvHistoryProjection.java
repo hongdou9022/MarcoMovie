@@ -47,7 +47,9 @@ final class TvHistoryProjection {
     boolean preserve(JSONObject sample, boolean current, JSONObject history, JSONObject progress,
             long ownAck, String canonical, String ref) throws JSONException {
         if (!current) {
-            if (history == null || progress == null || !canonical.equals(history.optString("episodeId")))
+            if (history == null || progress == null || !canonical.equals(history.optString("episodeId"))
+                    || !sample.getJSONObject("row").optString("cloudEdition", "main")
+                            .equals(history.optString("editionId", "main")))
                 return false;
             long rev = progress.optLong("_rev");
             if (rev > sample.optLong("observed") && rev != ownAck) return false;
