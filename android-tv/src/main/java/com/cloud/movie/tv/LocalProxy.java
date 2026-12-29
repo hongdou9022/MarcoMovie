@@ -345,6 +345,59 @@ public final class LocalProxy implements Closeable {
         return null;
     }
 
+    private static final java.util.regex.Pattern MEDIA_RANGE =
+            java.util.regex.Pattern.compile("(?i)bytes [0-9]+-[0-9]+/([0-9]+|\\*)");
+    private static final java.util.regex.Pattern MEDIA_LENGTH = java.util.regex.Pattern.compile("[0-9]+");
+
+    // Only single byte ranges can be spliced into the player's input or a cached block.
+    // Keep parseContentRange tolerant for diagnostics and legacy non-player routes.
+    static long[] checkedContentRange(Map<String, List<String>> headers, long knownTotal)
+            throws IOException {
+        return checkedContentRange(headerValues(headers, "Content-Range"),
+                headerValues(headers, "Content-Length"), knownTotal);
+    }
+
+    static long[] checkedContentRange(List<String> ranges, List<String> lengths, long knownTotal)
+            throws IOException {
+        if (ranges.size() != 1 || lengths.size() > 1) {
+            throw new IOException("Missing or ambiguous media range headers");
+        }
+        String value = ranges.get(0);
+        long[] range = parseContentRange(value);
+        if (range == null || !MEDIA_RANGE.matcher(value.trim()).matches()
+                || range[1] == Long.MAX_VALUE
+                || (range[2] >= 0 && range[1] >= range[2])
+                || (knownTotal >= 0 && (range[1] >= knownTotal
+                        || (range[2] >= 0 && range[2] != knownTotal)))) {
+            throw new IOException("Invalid or inconsistent media Content-Range");
+        }
+        if (!lengths.isEmpty()) {
+            String length = lengths.get(0);
+            try {
+                if (length == null || !MEDIA_LENGTH.matcher(length).matches()
+                        || Long.parseLong(length) != range[1] - range[0] + 1) {
+                    throw new IOException("Media length does not match Content-Range");
+                }
+            } catch (NumberFormatException overflow) {
+                throw new IOException("Invalid media length", overflow);
+            }
+        }
+        return range;
+    }
+
+    private static List<String> headerValues(Map<String, List<String>> headers, String name)
+            throws IOException {
+        List<String> values = null;
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (!name.equalsIgnoreCase(entry.getKey())) continue;
+            if (values != null || entry.getValue() == null) {
+                throw new IOException("Ambiguous media " + name);
+            }
+            values = entry.getValue();
+        }
+        return values == null ? Collections.emptyList() : values;
+    }
+
     private static long parseClientRequestedEnd(String rangeHeader) {
         if (rangeHeader == null) return -1L;
         String s = rangeHeader.trim();
