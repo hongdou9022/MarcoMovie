@@ -728,6 +728,9 @@ class DanmuLayer extends StatefulWidget {
   State<DanmuLayer> createState() => _DanmuLayerState();
 }
 
+bool get _windowsDanmu =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
 /// Monotonic sub-tick media clock interpolator that re-anchors smoothly whenever
 /// `playSpeed` changes (e.g. M2 long-press 2.0x boost release -> 1.0x), preventing
 /// backward jumps that would trigger [DanmuLayoutEngine.reset].
@@ -737,6 +740,12 @@ class DanmuClockInterpolator {
   Duration _anchorTickElapsed = Duration.zero;
   Duration _lastTickElapsed = Duration.zero;
   double _clampedPlaySpeed = 1.0;
+
+  // Windows keeps the last drawn position separate from the player sample.
+  // Feeding the rounded display value back into the anchor adds up at 1.5x.
+  final bool _windows = _windowsDanmu;
+  int _displayFloorMs = 0;
+  Duration _reportTick = Duration.zero;
 
   DanmuClockInterpolator({int initialPosMs = 0, double playSpeed = 1.0})
       : _lastReportedPosMs = initialPosMs,
@@ -750,6 +759,10 @@ class DanmuClockInterpolator {
     _anchorPosMs = rawPositionMs;
     _anchorTickElapsed = Duration.zero;
     _lastTickElapsed = Duration.zero;
+    if (_windows) {
+      _displayFloorMs = rawPositionMs;
+      _reportTick = Duration.zero;
+    }
   }
 
   void onTick(Duration elapsed) {
@@ -759,13 +772,22 @@ class DanmuClockInterpolator {
   void setPlaySpeed(double newSpeed, {required bool playing}) {
     final next = newSpeed.clamp(0.5, 2.0);
     if (playing) {
-      _anchorPosMs = currentPositionMs(playing: true);
+      _anchorPosMs =
+          _windows ? _windowsEstimate() : currentPositionMs(playing: true);
       _anchorTickElapsed = _lastTickElapsed;
     }
     _clampedPlaySpeed = next;
   }
 
   void onExternalPosition(int newPosMs, {required bool playing}) {
+    if (_windows) {
+      final delta = newPosMs - _lastReportedPosMs;
+      if (playing && delta == 0) return;
+      if (!playing || delta < 0 || delta > 1200) _displayFloorMs = newPosMs;
+      _anchorPosMs = _lastReportedPosMs = newPosMs;
+      _anchorTickElapsed = _reportTick = _lastTickElapsed;
+      return;
+    }
     if (!playing) {
       _lastReportedPosMs = newPosMs;
       _anchorPosMs = newPosMs;
@@ -784,8 +806,22 @@ class DanmuClockInterpolator {
     _anchorTickElapsed = _lastTickElapsed;
   }
 
+  int _windowsEstimate() {
+    // A speed change may move the anchor, but cannot renew a stalled sample.
+    final elapsed = (_lastTickElapsed - _anchorTickElapsed).inMicroseconds;
+    const horizon = Duration(milliseconds: 500);
+    final budget = horizon.inMicroseconds -
+        (_anchorTickElapsed - _reportTick).inMicroseconds;
+    final micros = math.max(0, math.min(elapsed, budget));
+    return _anchorPosMs + (micros * _clampedPlaySpeed / 1000).round();
+  }
+
   int currentPositionMs({required bool playing}) {
     if (!playing) return _lastReportedPosMs;
+    if (_windows) {
+      _displayFloorMs = math.max(_displayFloorMs, _windowsEstimate());
+      return _displayFloorMs;
+    }
     final dtMs = (_lastTickElapsed - _anchorTickElapsed).inMilliseconds;
     if (dtMs <= 0) return _anchorPosMs;
     final advance = math.min(1000, (dtMs * _clampedPlaySpeed).round());
@@ -795,7 +831,8 @@ class DanmuClockInterpolator {
 
 class _DanmuLayerState extends State<DanmuLayer>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  final DanmuLayoutEngine _layoutEngine = DanmuLayoutEngine(avoidMixedOverlap:!kIsWeb&&defaultTargetPlatform==TargetPlatform.windows);
+  final DanmuLayoutEngine _layoutEngine =
+      DanmuLayoutEngine(avoidMixedOverlap: _windowsDanmu);
   final DanmuTextPainterPool _painterPool = DanmuTextPainterPool();
   final ValueNotifier<int> _frameTick = ValueNotifier<int>(0);
   late final DanmuClockInterpolator _clock;
@@ -815,13 +852,20 @@ class _DanmuLayerState extends State<DanmuLayer>
   int get _externalPositionMs =>
       widget.positionListenable?.value ?? widget.positionMs;
 
+  bool _visible(DanmuSettings settings) =>
+      settings.effectiveEnabled && (!_windowsDanmu || settings.hasVisibleMode);
+
+  // Smooth drawing must not trigger a sparse-window review ahead of playback.
+  int get _cachePositionMs =>
+      _windowsDanmu ? _externalPositionMs : _interpolatedRawPositionMs();
+
   void _onExternalPositionListenableChanged() {
     final posMs = widget.positionListenable?.value;
     if (posMs == null || !mounted) return;
     _clock.onExternalPosition(posMs, playing: widget.playing);
     if (!widget.playing &&
         !OhosRuntime.isOhos &&
-        widget.settings.effectiveEnabled) {
+        _visible(widget.settings)) {
       widget.segmentCache?.onPlaybackTick(posMs, playing: false);
       _frameTick.value++;
     }
@@ -847,14 +891,15 @@ class _DanmuLayerState extends State<DanmuLayer>
 
   void _attachCache(DanmuSegmentCache? cache) {
     if (cache == null || cache.isDisposed) return;
+    if (_windowsDanmu) _layoutEpoch = cache.layoutEpoch;
     cache.addListener(_onCacheUpdated);
     cache.setVisibleModes(scroll: widget.settings.showScroll,
         top: widget.settings.showTop, bottom: widget.settings.showBottom);
     cache.setTimeOffsetMs(widget.settings.timeOffsetMs);
     cache.setBlockFilter(_blockFilter);
-    if (!OhosRuntime.isOhos && widget.settings.effectiveEnabled) {
+    if (!OhosRuntime.isOhos && _visible(widget.settings)) {
       cache.onPlaybackTick(
-        _clock.currentPositionMs(playing: widget.playing),
+        _cachePositionMs,
         playing: widget.playing,
       );
     }
@@ -879,6 +924,9 @@ class _DanmuLayerState extends State<DanmuLayer>
         oldCache.removeListener(_onCacheUpdated);
       }
       _layoutEngine.reset();
+      if (_windowsDanmu) {
+        _clock.onExternalPosition(_externalPositionMs, playing: false);
+      }
       _attachCache(widget.segmentCache);
       shouldRepaint = true;
     }
@@ -893,17 +941,18 @@ class _DanmuLayerState extends State<DanmuLayer>
     if (oldWidget.settings.timeOffsetMs != widget.settings.timeOffsetMs) {
       widget.segmentCache?.setTimeOffsetMs(widget.settings.timeOffsetMs);
       _layoutEngine.reset();
-      if (!OhosRuntime.isOhos && widget.settings.effectiveEnabled) {
+      if (!OhosRuntime.isOhos && _visible(widget.settings)) {
         widget.segmentCache?.onPlaybackTick(
-          _clock.currentPositionMs(playing: widget.playing),
+          _cachePositionMs,
           playing: widget.playing,
         );
       }
       shouldRepaint = true;
     }
 
-    if (_layoutEngine.avoidMixedOverlap && oldWidget.settings.effectiveEnabled &&
-        !widget.settings.effectiveEnabled) {
+    final wasVisible = _visible(oldWidget.settings);
+    final visible = _visible(widget.settings);
+    if (_windowsDanmu && wasVisible && !visible) {
       _layoutEngine.reset();
     }
     if (oldWidget.settings.showScroll != widget.settings.showScroll ||
@@ -934,20 +983,19 @@ class _DanmuLayerState extends State<DanmuLayer>
       _clock.onExternalPosition(widget.positionMs, playing: widget.playing);
       if (!widget.playing &&
           !OhosRuntime.isOhos &&
-          widget.settings.effectiveEnabled) {
+          _visible(widget.settings)) {
         widget.segmentCache?.onPlaybackTick(widget.positionMs, playing: false);
       }
       shouldRepaint = true;
     }
 
     if (oldWidget.playing != widget.playing ||
-        oldWidget.settings.enabled != widget.settings.enabled) {
+        oldWidget.settings.enabled != widget.settings.enabled ||
+        (_windowsDanmu && wasVisible != visible)) {
       _syncTickerState();
-      if (!oldWidget.settings.enabled &&
-          widget.settings.effectiveEnabled &&
-          !OhosRuntime.isOhos) {
+      if (!wasVisible && visible && !OhosRuntime.isOhos) {
         widget.segmentCache?.onPlaybackTick(
-          _clock.currentPositionMs(playing: widget.playing),
+          _cachePositionMs,
           playing: widget.playing,
         );
       }
@@ -965,6 +1013,7 @@ class _DanmuLayerState extends State<DanmuLayer>
     if (_layoutEngine.avoidMixedOverlap && epoch != _layoutEpoch) {
       _layoutEpoch = epoch;
       _layoutEngine.reset();
+      _clock.onExternalPosition(_externalPositionMs, playing: false);
     }
     if (mounted) _frameTick.value++;
   }
@@ -974,7 +1023,7 @@ class _DanmuLayerState extends State<DanmuLayer>
     if (ticker == null) return;
     final shouldRun = !OhosRuntime.isOhos &&
         !_appBackgrounded &&
-        widget.settings.effectiveEnabled &&
+        _visible(widget.settings) &&
         widget.playing;
     if (shouldRun && !ticker.isActive) {
       _clock.onTickerStarted(_externalPositionMs);
@@ -986,8 +1035,8 @@ class _DanmuLayerState extends State<DanmuLayer>
 
   void _onTick(Duration elapsed) {
     _clock.onTick(elapsed);
-    final rawPos = _interpolatedRawPositionMs();
-    widget.segmentCache?.onPlaybackTick(rawPos, playing: widget.playing);
+    widget.segmentCache
+        ?.onPlaybackTick(_cachePositionMs, playing: widget.playing);
     _frameTick.value++;
   }
 
@@ -1047,7 +1096,7 @@ class _DanmuLayerState extends State<DanmuLayer>
 
   @override
   Widget build(BuildContext context) {
-    if (OhosRuntime.isOhos || !widget.settings.effectiveEnabled) {
+    if (OhosRuntime.isOhos || !_visible(widget.settings)) {
       return const SizedBox.shrink();
     }
     final scaler = MediaQuery.textScalerOf(context).clamp(

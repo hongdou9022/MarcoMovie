@@ -56,8 +56,26 @@ function transport(request, signal) {
   });
 }
 
+// The shared matcher allows a missing subtitle on a numbered episode.
+// An explicit edit or timeline offset is not an optional subtitle.
+function cutMarkers(label) {
+  const text = String(label || "").normalize("NFKC").replace(/\s+/g,"").toLowerCase();
+  const markers = /剪辑版|\(剪辑\)|【剪辑】|\[剪辑\]|(?<=[集期话])剪辑$|(?:片头|时间轴)?偏移[+−-]?\d+(?:\.\d+)?(?:毫秒|秒|ms|s)?/g;
+  return (text.match(markers) || []).join("|");
+}
+
+function checkCuts(shows, requested) {
+  for (const show of shows) {
+    if (!Number.isInteger(show.auto)) continue;
+    const page = show.episodes[show.auto];
+    // Only revoke an automatic pick. The original list and manual IDs survive.
+    if (cutMarkers(page.title) !== requested) delete show.auto;
+  }
+}
+
 async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
   const search=query.method==="search";
+  const requestedCut=search ? cutMarkers(query.episode) : "";
   const end=Date.now()+(search?(query.supplement?4700:6500):9000);
   const runtime=vm.createContext({
     __ctRandom:n=>crypto.randomBytes(n).toString("base64"),
@@ -104,8 +122,14 @@ async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
         emit({pauses:chunk.pauses});
         pauses=nextPauses;
       }
-      for (const group of chunk.groups) emit({group});
-      if (chunk.result) return {...chunk.result,pauses:chunk.pauses};
+      for (const group of chunk.groups) {
+        checkCuts(group,requestedCut);
+        emit({group});
+      }
+      if (chunk.result) {
+        if (chunk.result.shows) checkCuts(chunk.result.shows,requestedCut);
+        return {...chunk.result,pauses:chunk.pauses};
+      }
       queue.push(...chunk.work);
       for (const id of chunk.abort) {
         if (inFlight.has(id)) {

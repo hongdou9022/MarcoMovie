@@ -20,7 +20,7 @@ const _hidden = DanmuSettings(
 class _Fixture {
   final int a, b;
   final bool lateB, extraOnly, exact, sameRange, failMain;
-  final String label, currentLabel, programme;
+  final String label, currentLabel, programme, primary;
   final String? year;
   final BuiltinReply current, alternative;
   final List<BuiltinReply> Function(List<BuiltinReply>)? finalRows;
@@ -43,6 +43,7 @@ class _Fixture {
       this.label = '第1集',
       this.currentLabel = '第1集',
       this.programme = '合成剧',
+      this.primary = '合成剧',
       this.year = '2025',
       this.current = const {},
       this.alternative = const {},
@@ -58,7 +59,7 @@ class _Fixture {
   BuiltinReply show(String source) => {
         'source': source,
         'title':
-            '${source == 'A' ? '合成剧' : programme}${year == null ? '' : '($year)'}【电视剧】from $source',
+            '${source == 'A' ? primary : programme}${year == null ? '' : '($year)'}【电视剧】from $source',
         if (year == '0') 'year': 0,
         if (source == 'A' || exact) 'auto': 0,
         'episodes': [
@@ -510,6 +511,67 @@ void main() {
         if (action == 'seek') {
           expect(f.displayed(61000), everyElement(startsWith('A-')));
         }
+      });
+    }
+    test('CT139 manual lower half survives a new provider, hiding and seek',
+        () async {
+      const query = DanmuMatchQuery(
+          title: '后会友期', year: '2026', episodeTitle: '20261029第3期上');
+      _Fixture catalogue() => _Fixture(
+          primary: query.title,
+          programme: query.title,
+          year: query.year,
+          currentLabel: '20261029第3期上',
+          label: '20261029第3期下',
+          exact: false,
+          a: 80,
+          b: 2);
+      final previous = catalogue();
+      final choices = await previous.provider.searchGroups(query).first;
+      final manual = choices.singleWhere((c) => c.episodeTitle.endsWith('下'));
+      expect(manual.confidence, lessThan(1));
+      previous.provider.close();
+
+      final f = catalogue();
+      final selected =
+          await f.bind(query: query, savedId: manual.boundEpisodeId);
+      expect(selected.episodeTitle, '20261029第3期下');
+      f.cache.setVisibleModes(scroll: false, top: false, bottom: false);
+      await f.tick(19000);
+      f.cache.onSeekChanged(31000);
+      await f.tick(31000);
+      expect(f.requests, ['main', 'B0']);
+      f.cache.setVisibleModes(scroll: true, top: false, bottom: false);
+      await f.tick(31000);
+      await f.tick(31100);
+      expect(f.displayed(31100), ['B-1-0', 'B-1-1']);
+      expect(f.requests, ['main', 'B0', 'B1']);
+      expect(f.cache.currentSession?.boundEpisodeId, manual.boundEpisodeId);
+      expect(f.changes, isEmpty);
+    });
+    for (final (label, edition, replace) in [
+      ('第1集', '正片', true),
+      ('第2集', '正片', false),
+      ('第1集', '剪辑', false),
+      ('第1集（加长版）', '正片', false),
+    ]) {
+      test('CT139 嫁金钗 第1集 sparse window vs $label $edition', () async {
+        const query = DanmuMatchQuery(
+            title: '嫁金钗', year: '2026', episodeTitle: '第1集');
+        final f = _Fixture(
+            primary: query.title,
+            programme: query.title,
+            year: query.year,
+            label: label,
+            current: {'edition': '正片'},
+            alternative: {'edition': edition});
+        await f.bind(query: query);
+        await f.tick(19000);
+        expect(f.requests, ['main', 'A0', 'A1']);
+        await f.tick(31000);
+        expect(f.requests.contains('B1'), replace);
+        expect(f.displayed(31000), hasLength(replace ? 80 : 2));
+        expect(f.changes, replace ? ['builtin:B'] : isEmpty);
       });
     }
     test('manual pin and restored ID never probe B', () async {
