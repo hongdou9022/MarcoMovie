@@ -107,6 +107,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private int currentPinnedWindow = 0;
     private int totalCachedItems = 0;
     private boolean seeking = false;
+    private boolean showScroll = true, showTop = true, showBottom = true;
+    private boolean suspended;
     private long seekSequence = 0L;
     private ScheduledFuture<?> pendingSeekFuture;
     private BlockFilter blockFilter = BlockFilter.EMPTY;
@@ -251,6 +253,23 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
+    // Hide all types without discarding the selected session, its windows or retry deadlines.
+    void setDisplayTypes(boolean scroll, boolean top, boolean bottom) {
+        synchronized (lock) {
+            if (closed || showScroll == scroll && showTop == top && showBottom == bottom) return;
+            showScroll = scroll;
+            showTop = top;
+            showBottom = bottom;
+            suspended = !scroll && !top && !bottom;
+            if (suspended) {
+                seekSequence++;
+                seeking = false;
+                pendingWindowAfterOpen = -1;
+                cancelInFlightLocked(false);
+            }
+        }
+    }
+
     public void setTimeOffsetMs(long offsetMs) {
         long clamped = Math.max(-30000L, Math.min(30000L, offsetMs));
         synchronized (lock) {
@@ -365,7 +384,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     public void onPlaybackTick(long rawPositionMs, boolean playing) {
         synchronized (lock) {
-            if (closed || boundEpisodeId.isEmpty()) return;
+            if (closed || suspended || boundEpisodeId.isEmpty()) return;
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
             int w = computeFetchWindowIndex(effectiveMs);
             if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
@@ -410,7 +429,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     public void onSeekInitiated() {
         synchronized (lock) {
-            if (closed) return;
+            if (closed || suspended) return;
             seeking = true;
             seekSequence++;
             cancelInFlightLocked(false);
@@ -421,7 +440,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         final long seq;
         final int gen;
         synchronized (lock) {
-            if (closed) return;
+            if (closed || suspended) return;
             seeking = true;
             seekSequence++;
             seq = seekSequence;
@@ -570,7 +589,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
     private void startWindowFetchLocked(
             final int windowIndex, final boolean isPrefetch, final int gen) {
-        if (activeSession == null || windowIndex < 0) return;
+        if (suspended || activeSession == null || windowIndex < 0) return;
         if (windowCache.containsKey(windowIndex) || inFlightWindows.containsKey(windowIndex))
             return;
         Long retryAt = retryAtNanos.get(windowIndex);
@@ -941,7 +960,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
     int currentWindowCount() {
         synchronized (lock) {
             WindowEntry entry = windowCache.get(currentPinnedWindow);
-            return closed || entry == null ? -1 : entry.rawItems.size();
+            if (closed || suspended || entry == null) return -1;
+            return enabledCount(entry.filteredItems, 0, entry.filteredItems.size(), BlockFilter.EMPTY,
+                    showScroll, showTop, showBottom);
         }
     }
 

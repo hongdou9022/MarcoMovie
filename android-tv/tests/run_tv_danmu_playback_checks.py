@@ -96,7 +96,7 @@ class MainActivity extends Context {
 }
 class TvDanmuHttp {static class Unavailable extends IOException {}}
 class TvDanmuRuntime {
-    int first,second,extra,extraSearches;
+    int first,second,extra,extraSearches,searches;
     boolean failCatalog,failSecond;
     final List<String> windows=new CopyOnWriteArrayList<>();
     final CountDownLatch preview=new CountDownLatch(1),catalog=new CountDownLatch(1);
@@ -109,6 +109,7 @@ class TvDanmuRuntime {
         TvDanmuRuntime f=((MainActivity)app).runtime;
         JSONObject reply=new JSONObject().put("success",true);
         if(method.equals("search")){
+            f.searches++;
             if(q.optBoolean("ctSupplement")){
                 f.extraSearches++;
                 JSONArray more=new JSONArray();
@@ -188,6 +189,36 @@ public class TvPlaybackProbe implements AutoCloseable {
         }
     }
     public static void main(String[] args)throws Exception{
+        try(TvPlaybackProbe test=new TvPlaybackProbe(2,3)){
+            DanmuSettingsPanel.DanmuConfig cfg=test.a.settings;
+            cfg.showScroll=cfg.showTop=cfg.showBottom=false;
+            test.playback.warm(test.owner,test.site,test.video,test.line,test.ep,0);
+            check(test.playback.attach(test.owner,test.site,test.video,test.line,test.ep,0,cfg,null)==null,
+                    "all types hidden must suppress attach");
+            check(test.runtime.searches==0 && test.runtime.windows.isEmpty(),"hidden warm cannot search");
+            cfg.showScroll=true;
+            test.start(29500);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
+            check(test.deliveries==1 && test.runtime.windows.equals(Arrays.asList("qq1","youku1")),
+                    "one visible type resumes at the effective position");
+            test.playback.bind(test.site,test.video,test.ep,test.video.title,test.selected);
+            try(DanmuSegmentCache cache=new DanmuSegmentCache(test.playback.provider(),0)){
+                cache.bindSession(test.selected.boundEpisodeId);
+                cache.onPlaybackTick(31000,true);
+                check(cache.awaitIdle(2000),"mount");
+                DanmuProvider.EpisodeSession mounted=cache.getCurrentSession();
+                test.runtime.windows.clear();
+                cache.setDisplayTypes(false,false,false);
+                cache.onPlaybackTick(53000,true);
+                cache.onSeekInitiated();cache.onSeekSettled(122000);cache.onPlaybackTick(142000,true);
+                check(cache.awaitIdle(2000) && test.runtime.windows.isEmpty(),"hidden seek, tick and prefetch");
+                check(cache.getCurrentSession()==mounted && test.playback.bound(test.site,test.video,test.ep),
+                        "hidden preserves the mounted and saved choice");
+                cache.setDisplayTypes(true,false,false);
+                for(int i=0;i<40;i++)cache.onPlaybackTick(134000,true);
+                check(cache.awaitIdle(2000) && test.runtime.windows.equals(Collections.singletonList("youku4")),
+                        "restore mounted window exactly once");
+            }
+        }
         try(TvPlaybackProbe test=new TvPlaybackProbe(30,150)){
             for(int mode=0;mode<2;mode++){
                 test.a.live=mode==0;

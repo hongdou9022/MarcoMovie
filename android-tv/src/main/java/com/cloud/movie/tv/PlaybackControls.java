@@ -4274,7 +4274,8 @@ final class PlaybackControls {
     }
 
     private boolean useBuiltin(DanmuSettingsPanel.DanmuConfig cfg) {
-        return cfg.enabled && builtinAvailable() && (cfg.serverUrls.isEmpty() || builtinBound());
+        return cfg.enabled && TvDanmuPlayback.hasVisibleType(cfg)
+                && builtinAvailable() && (cfg.serverUrls.isEmpty() || builtinBound());
     }
 
     private void builtinFailed(boolean showFeedback) {
@@ -4399,6 +4400,7 @@ final class PlaybackControls {
             return;
         }
         danmaku.applyConfig(cfg);
+        if (!TvDanmuPlayback.hasVisibleType(cfg)) return;
         if (useBuiltin(cfg)) {
             startBuiltinDanmu(cfg, showFeedback, false);
             return;
@@ -4698,6 +4700,19 @@ final class PlaybackControls {
             return;
         }
         if (a.isLive() || a.isCast() || localDanmuSelected) return;
+        if (!TvDanmuPlayback.hasVisibleType(config)) {
+            // Keep a mounted source and its selection. The view suspends its segment cache.
+            if (danmuSegmentCache != null) {
+                a.tvDanmu.suspend(danmuOwner);
+            } else {
+                ++danmuLoadSerial;
+                a.tvDanmu.cancel(danmuOwner);
+                if (danmuMatchToken != null) danmuMatchToken.cancel();
+                danmuMatchToken = null;
+                if (!danmakuLoaded) danmuStatus.reset(currentEpisodeDisplayLabel());
+            }
+            return;
+        }
         // The settings panel stores personal servers only. Keep subscription servers in the
         // effective configuration when changing a slider or toggling a per-series preference.
         config = playbackDanmuConfig();
@@ -4741,6 +4756,7 @@ final class PlaybackControls {
 
     private boolean shouldAutoLoadBundledDanmaku() {
         DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
+        if (!TvDanmuPlayback.hasVisibleType(cfg)) return false;
         if (cfg.enabled) return true;
         return a.prefs != null
                 && a.prefs.getBoolean(Prefs.DANMAKU_DEFAULT, true)
@@ -8362,6 +8378,7 @@ final class PlaybackControls {
 
     private void loadDanmakuCandidateChain(
             final List<String> candidates, final int index, final boolean showUserError) {
+        if (!TvDanmuPlayback.hasVisibleType(playbackDanmuConfig())) return;
         final int loadSer = ++danmuLoadSerial;
         a.tvDanmu.cancel(danmuOwner);
         closeSegmentedDanmuSession();
@@ -8463,6 +8480,10 @@ final class PlaybackControls {
 
     void retryCurrentEpisodeDanmu(boolean showFeedback) {
         if (!isDanmuOwnerStillActive(danmuOwner)) return;
+        if (!TvDanmuPlayback.hasVisibleType(playbackDanmuConfig())) {
+            if (showFeedback) a.toast("请先开启一种弹幕类型");
+            return;
+        }
         if (showFeedback) oneShotDanmu = true;
         localDanmuSelected = false;
         a.tvDanmu.cancel(danmuOwner);

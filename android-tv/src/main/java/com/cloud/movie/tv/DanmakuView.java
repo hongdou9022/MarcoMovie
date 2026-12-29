@@ -201,6 +201,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     void applyConfig(DanmuSettingsPanel.DanmuConfig config) {
         if (config == null) return;
+        boolean wasHidden = !showScroll && !showTop && !showBottom;
         boolean offsetChanged = timeOffsetMs != config.timeOffsetMs;
         tvMode = config.tvProfile;
         opacity = config.opacity;
@@ -219,17 +220,18 @@ final class DanmakuView extends View implements AutoCloseable {
         boolean filterChanged = !blockFilter.sameRules(nextFilter);
         blockFilter = nextFilter;
         if (segmentCache != null) {
+            segmentCache.setDisplayTypes(showScroll, showTop, showBottom);
             segmentCache.setTimeOffsetMs(timeOffsetMs);
             segmentCache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
-            if (offsetChanged) {
+            if ((offsetChanged || wasHidden) && config.enabled && TvDanmuPlayback.hasVisibleType(config)) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
             }
         }
         if (filterChanged) {
             rebuildFilteredLegacyItems();
         }
-        if (offsetChanged) {
+        if (offsetChanged || !TvDanmuPlayback.hasVisibleType(config)) {
             layoutEngine.reset();
         } else if (filterChanged) {
             layoutEngine.onBlockFilterChanged(blockFilter);
@@ -257,6 +259,7 @@ final class DanmakuView extends View implements AutoCloseable {
         frameItems.clear();
         layoutEngine.reset();
         if (cache != null) {
+            cache.setDisplayTypes(showScroll, showTop, showBottom);
             cache.setTimeOffsetMs(timeOffsetMs);
             cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
@@ -791,7 +794,7 @@ final class DanmakuView extends View implements AutoCloseable {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (!enabled || closed) return;
+        if (!enabled || closed || (!showScroll && !showTop && !showBottom)) return;
 
         boolean playing = clock.playing();
         if (playing) cancelPausedFrame();

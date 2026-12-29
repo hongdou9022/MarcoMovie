@@ -18,6 +18,11 @@ import org.json.JSONObject;
 final class TvDanmuPlayback {
     // Compare one effective 30 s window, never the size of the whole XML.
     static final int DENSE_WINDOW = 30;
+
+    static boolean hasVisibleType(DanmuSettingsPanel.DanmuConfig cfg) {
+        return cfg.showScroll || cfg.showTop || cfg.showBottom;
+    }
+
     interface Ready {
         void complete(TvDanmuProvider provider, Candidate candidate, boolean sourceFailed);
     }
@@ -190,6 +195,11 @@ final class TvDanmuPlayback {
         if (current != null && current.owner.matches(owner)) stop();
     }
 
+    void suspend(DanmuOwnership.RequestContext owner) {
+        // A preview may already be mounted while the full directory is still loading.
+        if (current != null && current.owner.matches(owner)) current.token.cancel();
+    }
+
     boolean dense(DanmuOwnership.RequestContext owner, int window) {
         Job job = current;
         return job != null && job.finished && job.result != null && job.window == window
@@ -209,7 +219,7 @@ final class TvDanmuPlayback {
         if (!available(site, video, ep)) return;
         String series = VideoSkipStore.recordKey(site.key, VideoSkipStore.videoKeyFrom(video, null));
         DanmuSettingsPanel.DanmuConfig cfg = DanmuSettingsPanel.loadConfig(a, true, series);
-        if (!cfg.enabled) return;
+        if (!cfg.enabled || !hasVisibleType(cfg)) return;
         if (!bound(site, video, ep) && (!cfg.serverUrls.isEmpty()
                 || (site.danmakuUrl != null && !site.danmakuUrl.trim().isEmpty())
                 || (a.config.danmakuUrls != null && !a.config.danmakuUrls.isEmpty())
@@ -233,7 +243,8 @@ final class TvDanmuPlayback {
 
     CancellationToken attach(DanmuOwnership.RequestContext owner, Cms.Site site, Cms.Video video,
             Cms.Line line, Cms.Episode ep, long position, DanmuSettingsPanel.DanmuConfig settings, Ready callback) {
-        if (!DanmuOwnership.GLOBAL.isCurrentOwner(owner) || !available(site, video, ep)) return null;
+        if (!settings.enabled || !hasVisibleType(settings)
+                || !DanmuOwnership.GLOBAL.isCurrentOwner(owner) || !available(site, video, ep)) return null;
         TvDanmuProvider p = provider();
         String key = key(site, video, ep);
         int window = DanmuSegmentCache.computeFetchWindowIndex(
