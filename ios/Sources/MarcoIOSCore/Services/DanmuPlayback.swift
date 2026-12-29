@@ -32,9 +32,11 @@ extension DanmuSegmentCache {
     }
 
     public static func normalized(_ items: [DanmuComment], limit: Int = maxTotalItems) -> [DanmuComment] {
-        var seen = Set<String>()
+        // Provider IDs can be reused in a later segment. Only identical records
+        // can be discarded before mode, lifetime and block filters are known.
+        var seen = Set<DanmuComment>()
         let sorted = items.filter {
-            !$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && seen.insert($0.id).inserted
+            !$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && seen.insert($0).inserted
         }.sorted { $0.timeMs != $1.timeMs ? $0.timeMs < $1.timeMs : $0.id < $1.id }
         return sample(sorted,limit:limit)
     }
@@ -73,6 +75,9 @@ enum DanmuIdentity {
 
     static func episode(_ raw: String) -> String? {
         let label = clean(raw)
+        if DanmuEpisodeLabel.keep(label), !label.isEmpty {
+            return "variety-" + label.filter { !$0.isWhitespace }
+        }
         if let key = CloudTVEpisode.key(label) { return key }
         guard label.range(of:#"预告|合集|花絮|番外|加更|彩蛋|剪辑|特辑|特别篇|[集期话\d]\s*[-~./至、]\s*(第|ep)?\d|[集期话]\s*[(]?[上中下]"#,options:.regularExpression) == nil,
               let part = label.range(of:#"^(?:第\s*\d{1,5}\s*[集期话]|ep-?\d{1,5}|s\d{1,3}e\d{1,5}|\d{1,5})(?=$|[\s:、])"#,options:.regularExpression) else { return nil }
@@ -157,6 +162,18 @@ public struct DanmuTrack: Sendable {
     public let comments: [DanmuComment]
     public let window: Int?
     var covered = Set<Int>()
+    public internal(set) var source: DanmuMatchCandidate?
+    public var needsFollowingWindow: Bool {
+        guard let window, window < 2879, source != nil else { return false }
+        return !covered.contains(window + 1)
+    }
+    public static func prefetchPosition(after index: Int, position: Int64, playing: Bool, settings: DanmuSettings) -> Int64? {
+        guard (0..<2879).contains(index), playing, settings.enabled,
+              settings.showTop || settings.showBottom || settings.showScroll,
+              window(position, settings) == index,
+              Int(position) + settings.timeOffsetMs >= index * 30_000 + 18_000 else { return nil }
+        return Int64((index + 1) * 30_000 - settings.timeOffsetMs)
+    }
     public init(comments:[DanmuComment], window:Int? = nil) {
         self.comments = comments
         self.window = window
@@ -203,6 +220,7 @@ actor DanmuHotTracks {
         if hit.window == nil || hit.window == window { return hit }
         var reused = DanmuTrack(comments:hit.comments, window:window)
         reused.covered = hit.covered
+        reused.source = hit.source
         return reused
     }
 
@@ -215,63 +233,108 @@ actor DanmuHotTracks {
 }
 
 extension DanmuService {
+    private func scopeForPortable(_ subscription: String) -> PortableDanmuCatalog.Scope {
+        .init(subscription: subscription, session: CloudTVScope.shared.sessionRevision)
+    }
+
+    public func manualMatches(title: String, settings: DanmuSettings, subscription: String,
+                              isPrivate: Bool, emit: @escaping @MainActor @Sendable ([DanmuMatchCandidate]) -> Void) async throws {
+        guard settings.enabled, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive,
+              CloudTVScope.shared.accepts(subscription) else { return }
+        let owner = scopeForPortable(subscription)
+        let deliver: @Sendable ([DanmuMatchCandidate]) async -> Void = { rows in
+            guard !Task.isCancelled, self.scopeForPortable(subscription) == owner,
+                  CloudTVScope.shared.accepts(subscription), !IOSStorageManager.shared.isPrivateSpaceActive else { return }
+            await emit(rows)
+        }
+        if !settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let rows = try await searchEpisodes(title: title, settings: settings, allOrigins: true)
+            try Task.checkCancellation()
+            await deliver(rows)
+            return
+        }
+        guard let request = PortableDanmuQuery.search(title: title, episode: "", year: "", season: nil,
+                                                     movie: false, generated: false, supplement: false) else { return }
+        try await portable.manual(request, emit: deliver)
+    }
+
     public func selectedTrack(_ candidate: DanmuMatchCandidate, settings: DanmuSettings, subscription: String,
                               positionMs: Int64, isPrivate: Bool) async throws -> DanmuTrack? {
-        guard Self.parseConfiguredOrigins(settings.serverUrls).contains(candidate.sourceOrigin),
-              CloudTVScope.shared.accepts(subscription) else { return nil }
+        guard settings.enabled, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive, CloudTVScope.shared.accepts(subscription) else { return nil }
+        if candidate.isPortable {
+            let scope = scopeForPortable(subscription)
+            let track = try await portable.track(candidate, scope: scope, index: DanmuTrack.window(positionMs, settings))
+            try Task.checkCancellation()
+            return scopeForPortable(subscription) == scope ? track : nil
+        }
+        guard Self.parseConfiguredOrigins(settings.serverUrls).contains(candidate.sourceOrigin) else { return nil }
         let key = DanmuHotTracks.Key(subscription:subscription,origin:candidate.sourceOrigin,
                                      episode:candidate.episodeId,settings:settings)
         let window = DanmuTrack.window(positionMs,settings)
-        if !isPrivate, let hit = await hotTracks.find(key,window:window) { return hit }
-        let loaded = try await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window)
+        if let hit = await hotTracks.find(key,window:window) { return hit }
+        var loaded = try await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window)
+        loaded.source = candidate
         try Task.checkCancellation()
         guard CloudTVScope.shared.accepts(subscription), loaded.window != nil || !loaded.comments.isEmpty else { return nil }
-        if !isPrivate { await hotTracks.save(loaded,key:key) }
+        await hotTracks.save(loaded,key:key)
         return loaded
     }
 
     public func automaticTrack(title: String, year: String, episode: CmsEpisode, settings: DanmuSettings,
-                               subscription: String, positionMs: Int64, isPrivate: Bool) async throws -> DanmuTrack? {
-        guard !episode.nameIsGenerated, DanmuIdentity.episode(episode.name) != nil,
-              CloudTVScope.shared.accepts(subscription) else { return nil }
+                               subscription: String, positionMs: Int64, isPrivate: Bool,
+                               season: Int? = nil, movie: Bool = false, hints: [String] = []) async throws -> DanmuTrack? {
+        guard settings.enabled, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive, !episode.nameIsGenerated, CloudTVScope.shared.accepts(subscription),
+              settings.showScroll || settings.showTop || settings.showBottom else { return nil }
+        if settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let request = PortableDanmuQuery.search(title: title, episode: episode.name, year: year,
+                season: season, movie: movie, generated: episode.nameIsGenerated, supplement: false, hints: hints) else { return nil }
+            let scope = scopeForPortable(subscription)
+            let track = try await portable.automatic(request, scope: scope,
+                                                    index: DanmuTrack.window(positionMs, settings), settings: settings)
+            try Task.checkCancellation()
+            return scope == scopeForPortable(subscription) ? track : nil
+        }
+        guard DanmuIdentity.episode(episode.name) != nil else { return nil }
         let query = DanmuHotTracks.Search(subscription:subscription,settings:settings,title:title,year:year,episode:episode.name)
         let matches: [DanmuMatchCandidate]
-        if !isPrivate, let previous = await hotTracks.lookup(query) { matches = previous }
+        if let previous = await hotTracks.lookup(query) { matches = previous }
         else {
             matches = try await searchEpisodes(title:title,settings:settings,year:year,episodeName:episode.name)
             try Task.checkCancellation()
             guard CloudTVScope.shared.accepts(subscription) else { return nil }
-            if !isPrivate { await hotTracks.remember(matches,for:query) }
+            await hotTracks.remember(matches,for:query)
         }
         let window = DanmuTrack.window(positionMs,settings)
-        var choices = [(DanmuHotTracks.Key,DanmuTrack?)]()
+        let score = DanmuWindowScore(index: window, settings: settings)
+        var choices = [(DanmuHotTracks.Key,DanmuTrack?,DanmuMatchCandidate)]()
         var seen = Set<String>()
         for candidate in matches where candidate.confidence >= 0.95 && seen.insert(candidate.sourceOrigin).inserted {
             let tied = matches.filter { $0.sourceOrigin == candidate.sourceOrigin && $0.confidence == candidate.confidence }
             guard Set(tied.map(\.id)).count == 1 else { continue }
             let key = DanmuHotTracks.Key(subscription:subscription,origin:candidate.sourceOrigin,
                                           episode:candidate.episodeId,settings:settings)
-            let hit = isPrivate ? nil : await hotTracks.find(key,window:window)
-            if let hit, hit.comments.lazy.filter({ $0.timeMs / 30_000 == window }).prefix(30).count >= 30 { return hit }
-            choices.append((key,hit))
+            let hit = await hotTracks.find(key,window:window)
+            if let hit, score.count(hit.comments) >= DanmuWindowScore.threshold { return hit }
+            choices.append((key,hit,candidate))
         }
         var sparse: DanmuTrack?
-        for (key,hit) in choices.prefix(3) {
+        var highest = -1
+        for (key,hit,candidate) in choices.prefix(3) {
             try Task.checkCancellation()
             let loaded: DanmuTrack
             if let hit { loaded = hit }
             else {
-                guard let track = try? await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window),
+                guard var track = try? await fetchTrack(origin:key.origin,episodeId:key.episode,settings:settings,window:window),
                       track.window != nil || !track.comments.isEmpty else { continue }
                 try Task.checkCancellation()
                 guard CloudTVScope.shared.accepts(subscription) else { return nil }
-                if !isPrivate { await hotTracks.save(track,key:key) }
+                track.source = candidate
+                await hotTracks.save(track,key:key)
                 loaded = track
             }
-            if loaded.window == nil || loaded.comments.contains(where: { $0.timeMs / DanmuSegmentCache.windowDurationMs == window }) {
-                return loaded
-            }
-            if sparse == nil { sparse = loaded }
+            let visible = score.count(loaded.comments)
+            if visible >= DanmuWindowScore.threshold { return loaded }
+            if visible > highest { sparse = loaded; highest = visible }
         }
         return sparse
     }

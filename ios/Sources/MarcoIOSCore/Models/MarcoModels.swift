@@ -6167,7 +6167,7 @@ public struct DanmuSettings: Codable, Hashable, Sendable {
         self.appSecret = appSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         self.opacity = min(max(opacity, 0.20), 1.00)
         self.displayArea = min(max(displayArea, 0.25), 1.00)
-        self.fontSize = min(max(fontSize, 14.0), 32.0)
+        self.fontSize = fontSize == 11.2 ? 11.2 : min(max(fontSize, 14.0), 32.0)
         self.speedMultiplier = min(max(speedMultiplier, 0.75), 1.50)
         self.timeOffsetMs = min(max(timeOffsetMs, -30_000), 30_000)
         self.showScroll = showScroll

@@ -14,6 +14,16 @@ public struct DanmuMatchCandidate: Equatable, Hashable, Identifiable, Sendable {
     public let episodeId: String
     public let episodeTitle: String
     public let confidence: Double
+    var portableTVId: String?
+    public var isPortable: Bool { sourceOrigin.hasPrefix("builtin:") }
+    public var sourceName: String {
+        guard isPortable else { return URL(string: sourceOrigin)?.host ?? "弹幕库" }
+        let source = String(sourceOrigin.dropFirst(8))
+        return ["tencent":"腾讯视频", "iqiyi":"爱奇艺", "youku":"优酷", "bilibili":"哔哩哔哩",
+                "imgo":"芒果 TV", "360":"360 影视", "360kan":"360 影视", "migu":"咪咕",
+                "sohu":"搜狐", "leshi":"乐视", "hanjutv":"韩剧 TV", "renren":"人人视频",
+                "aiyifan":"爱壹帆", "douban":"豆瓣"][source] ?? source
+    }
 
     public init(
         sourceOrigin: String,
@@ -1229,6 +1239,7 @@ public final class DanmuSegmentCache: @unchecked Sendable {
             for item in source {
                 if item.timeMs < minTimeMs { continue }
                 if item.timeMs > effectiveMs { break }
+                if item.mode != .scroll && effectiveMs - item.timeMs >= Int(DanmuLanePlanner.pinLifetimeMs) { continue }
                 if !filter.isEmpty && filter.shouldBlock(item.text) { continue }
                 if seen.insert(item.id).inserted {
                     out.append(item)
@@ -1549,7 +1560,7 @@ private final class DanmuNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @
 /// Clean-room DandanPlay Open API v2 compatible segmented & full-episode danmaku service,
 /// plus direct source-provided danmaku (XML / JSON / DPlayer / ArtPlayer / Bilibili) fetching.
 /// Security contracts:
-/// - Default `serverUrls` is strictly `""` (zero built-in third-party endpoints).
+/// - Empty serverUrls permits the isolated portable catalog for enabled public playback.
 /// - `appId`/`appSecret` signature headers are sent ONLY to explicitly authorized origins.
 /// - Cross-origin video CDN credentials (`Cookie`/`Authorization`/`Referer`/`User-Agent`) are
 ///   NEVER forwarded to source-provided danmaku hosts or cross-origin redirects.
@@ -1591,6 +1602,7 @@ public final class DanmuService: @unchecked Sendable {
 
     private let session: URLSession
     let hotTracks = DanmuHotTracks()
+    let portable = PortableDanmuCatalog(engine: PortableDanmuRunner())
     private let directSession: URLSession
     private let ownsSession: Bool
 

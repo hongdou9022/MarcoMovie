@@ -37,6 +37,9 @@ let resourcesReadmeExists = FileManager.default.fileExists(
 )
 
 var coreResources: [Resource] = [.copy("Resources/title-phrases.txt")]
+if FileManager.default.fileExists(atPath: packageDir.appendingPathComponent("Sources/MarcoIOSCore/Resources/portable-danmu").path) {
+    coreResources.append(.copy("Resources/portable-danmu"))
+}
 if jsHostExists {
     coreResources.append(.copy("Resources/js-host"))
 }
