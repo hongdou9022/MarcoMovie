@@ -13,6 +13,8 @@ final class PlaybackTrace {
         START("sdk mode"), CONTROL("p audio selected"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
         TIMEOUT("stage"), FAILED("stage"), OBSERVER_LOST(""),
         SEND("key up"), KEY("key up age repeat more dialog"), SENT("key up"),
+        BEFORE_MENU("window lineFree episodeFree bookmarkFree player controls"),
+        AFTER_MENU("hidden cleared window focus"),
         TOOLBAR("visible focused"), MORE("owner"), CREATED(""), SHOW(""), SHOWN("visible"),
         LAYOUT("w h"), FOCUS("present"), WINDOW("present"),
         MENU("owner showing laidOut focus window heading tab"), CLOSED(""), RETURNED(""),
@@ -134,6 +136,7 @@ final class PlaybackTrace {
             switch (event) {
                 case START: case CONTROL: case OUTPUT: case PAUSE: case TOOLBAR: case MENU:
                 case TIMEOUT: case FAILED: case OBSERVER_LOST: case PLAYER_ERROR: case TIMEOUT_CAUSE:
+                case BEFORE_MENU: case AFTER_MENU:
                 case DETACH: case RETURNED: case QUEUE: case STOP:
                     break;
                 default:
@@ -151,6 +154,26 @@ final class PlaybackTrace {
             return;
         }
         rows.add(new Row(SystemClock.uptimeMillis() - origin, event, values));
+    }
+
+    // The toolbar can be unavailable before a button even exists. Capture each
+    // precondition once. Keep the real visibility and requestFocus checks separate.
+    boolean beforeMenu(boolean window, boolean lineFree, boolean episodeFree,
+            boolean bookmarkFree, boolean player, boolean controls) {
+        add(Event.BEFORE_MENU, bit(window), bit(lineFree), bit(episodeFree),
+                bit(bookmarkFree), bit(player), bit(controls));
+        return window && lineFree && episodeFree && bookmarkFree && player && controls;
+    }
+
+    private int lastReturn = -1;
+
+    boolean afterMenu(boolean hidden, boolean cleared, boolean window, boolean focus) {
+        int bits = bit(hidden) | bit(cleared) << 1 | bit(window) << 2 | bit(focus) << 3;
+        if (bits != lastReturn) {
+            lastReturn = bits;
+            add(Event.AFTER_MENU, bit(hidden), bit(cleared), bit(window), bit(focus));
+        }
+        return hidden && cleared && window && focus;
     }
 
     /** Report every changed condition, including a focus or window lost after first layout. */

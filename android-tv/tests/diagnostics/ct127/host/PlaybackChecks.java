@@ -396,11 +396,31 @@ public final class PlaybackChecks {
         check(!full.contains("CONTROL") && full.contains("TOTAL underruns=1 states=0 errors=0"));
     }
 
+    private static void menuBoundaries() {
+        for (boolean control : new boolean[]{false, true}) {
+            PlaybackTrace trace = new PlaybackTrace(control);
+            for (int missing = 0; missing <= 6; missing++) {
+                check(trace.beforeMenu(missing != 0, missing != 1, missing != 2,
+                        missing != 3, missing != 4, missing != 5) == (missing == 6));
+            }
+            for (int missing = 0; missing <= 4; missing++) {
+                check(trace.afterMenu(missing != 0, missing != 1, missing != 2,
+                        missing != 3) == (missing == 4));
+            }
+            for (int i = 0; i < 300; i++) trace.afterMenu(true, true, true, true);
+            String data = trace.finish(10, true);
+            check(data.contains("BEFORE_MENU window=0 lineFree=1 episodeFree=1 bookmarkFree=1 player=1 controls=1"));
+            check(data.contains("AFTER_MENU hidden=1 cleared=1 window=1 focus=0"));
+            check(data.split("AFTER_MENU", -1).length == 6 && data.contains("dropped=0"));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
         parallel(sample);
         menu();
+        menuBoundaries();
         pressure();
         sampleBudget();
         timeoutCauses();

@@ -293,10 +293,10 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         }
         stage = 7;
         require(ui(() -> {
-            require(activity.hasWindowFocus() && activity.activeLine == null
-                    && activity.activeEpisode == null && activity.playingBookmark == null);
             owner = activity.playbackControls;
-            require(activity.player == movie);
+            require(trace.beforeMenu(activity.hasWindowFocus(), activity.activeLine == null,
+                    activity.activeEpisode == null, activity.playingBookmark == null,
+                    activity.player == movie, owner != null));
             if (media != null) media.snapshot(3);
             activity.showControls(true);
             View button = owner.buttons.get(TvPlayerToolbarOrder.KEY_MORE);
@@ -310,8 +310,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         await(9, 120000, this::ready);
         stage = 10;
         send(KeyEvent.KEYCODE_BACK);
-        await(10, 60000, () -> !dialog.isShowing() && owner.activeDialog == null
-                && activity.hasWindowFocus() && activity.getCurrentFocus() != null);
+        await(10, 60000, () -> trace.afterMenu(!dialog.isShowing(), owner.activeDialog == null,
+                activity.hasWindowFocus(), activity.getCurrentFocus() != null));
         stage = 11;
         require(ui(() -> {
             require(activity.playbackControls == owner && activity.player == movie);
