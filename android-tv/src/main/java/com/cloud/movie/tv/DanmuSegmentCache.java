@@ -71,6 +71,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     }
 
     private final DanmuProvider provider;
+    private final boolean parallelWindows;
     private final long seekDebounceMs;
     private final ExecutorService workerPool;
     private final ScheduledExecutorService scheduler;
@@ -126,6 +127,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public DanmuSegmentCache(DanmuProvider provider, long seekDebounceMs) {
         if (provider == null) throw new IllegalArgumentException("provider required");
         this.provider = provider;
+        this.parallelWindows = provider.supportsParallelWindows();
         this.seekDebounceMs = Math.max(0L, seekDebounceMs);
         java.util.concurrent.ThreadPoolExecutor wp =
                 new java.util.concurrent.ThreadPoolExecutor(
@@ -393,6 +395,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
             }
             long windowStartMs = (long) w * WINDOW_DURATION_MS;
             if (playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS) {
+                // Submission order does not guarantee which worker acquires a serial
+                // reader first. Re-evaluate lookahead on the next playing frame.
+                if (!parallelWindows && inFlightWindows.containsKey(w)) return;
                 int nextW = w + 1;
                 if (activePrefetchWindow == -1
                         && !windowCache.containsKey(nextW)

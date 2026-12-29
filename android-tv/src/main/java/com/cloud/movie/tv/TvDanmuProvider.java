@@ -460,6 +460,9 @@ final class TvDanmuProvider implements DanmuProvider {
         return matches;
     }
 
+    // The platform reader coalesces all windows behind one owner per episode.
+    @Override public boolean supportsParallelWindows() { return false; }
+
     @Override public List<DanmuItem> fetchWindow(EpisodeSession session,int index,CancellationToken token) throws IOException {
         token.throwIfCancelled();
         if(index<0 || index>=86400000/WINDOW)return Collections.emptyList();

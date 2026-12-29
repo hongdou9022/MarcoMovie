@@ -170,6 +170,34 @@ public final class TvDanmuProviderChecks {
         }
     }
 
+    private static void currentWindowBeforePrefetch() throws Exception {
+        Fixture f = new Fixture();
+        String ref = f.matches(FIRST).get(0).boundEpisodeId;
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(f.provider, 0)) {
+            cache.bindSession(ref);
+            check(cache.awaitIdle(3000), "Cold session ready before resuming playback");
+            // A late resume is already past the 60% threshold. Do not queue two
+            // contenders on the built-in provider's single reader for this episode.
+            cache.onPlaybackTick(139000, true);
+            check(cache.awaitIdle(3000) && f.windows == 1 && f.firstStart == 120000
+                            && cache.isWindowCached(4) && !cache.isWindowCached(5),
+                    "Current segment owns the reader on a cold resume");
+            cache.onPlaybackTick(139040, false);
+            check(cache.awaitIdle(3000) && f.windows == 1, "Pause suppresses deferred lookahead");
+            cache.onPlaybackTick(139080, true);
+            check(cache.awaitIdle(3000) && f.windows == 2 && cache.isWindowCached(5),
+                    "First playing frame after the current segment starts lookahead");
+            cache.onSeekInitiated();
+            cache.onSeekSettled(19000);
+            cache.onPlaybackTick(19000, true);
+            check(cache.awaitIdle(3000) && cache.isWindowCached(0),
+                    "Seek into a cold late segment always loads the target");
+            cache.onPlaybackTick(19040, true);
+            check(cache.awaitIdle(3000) && cache.isWindowCached(1) && f.windows == 4,
+                    "Seek still prefetches the following segment exactly once");
+        }
+    }
+
     private static void matchAndResume() throws Exception {
         Fixture f = new Fixture();
         List<Candidate> choices = f.matches(FIRST);
@@ -773,6 +801,7 @@ public final class TvDanmuProviderChecks {
         boundedCache();
         earlyGroup();
         matchAndResume();
+        currentWindowBeforePrefetch();
         manualAndConservativeMatch();
         onlySegments();
         cancellation();
