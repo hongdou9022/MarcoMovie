@@ -45,6 +45,7 @@ def main():
                         "static boolean returnToPortraitInline(", "static int resolveFallbackResumePosition(",
                         "static boolean isFullscreenSessionActive(", "private static boolean currentFullscreenGeneration(",
                         "static boolean isFullscreenRetrySessionActive(", "private static boolean ownsFullscreenPlayer("),
+        "RETRY": between(full, "private interface FullscreenRetry", "private static void bindFullscreenRuntimeListeners("),
         "FULL_END": between(full, "ready.setOnCompletionListener(", "final boolean[] renewing"),
         "FULL_PLAY": between(full, "boolean shouldPlay = a.foreground && handoff.playing;",
                              'if ("live".equals(s.key) && shouldPlay)'),

@@ -44,7 +44,7 @@ class MoviePlayer {
     interface Completion { void complete(MoviePlayer p); }
     Completion completion;
     int releases, disconnected, paused, starts, pos = 71200;
-    boolean playing = true, texture = true, visible = true, earlyEnd = true;
+    boolean playing = true, texture = true, visible = true;
     void setOnCompletionListener(Completion c) { completion = c; }
     void setOnPreparedListener(Object x) {}
     void setOnVideoSizeChangedListener(Object x) {}
@@ -128,6 +128,9 @@ class MainActivity {
     boolean foreground = true, restoringWatchPlayer, background, pip;
     int generation, playbackResolveSerial, fullscreenPlaybackSession, usableWidth, usableHeight, resumeAt;
     int saves, resolves, completions, freshStarts;
+    int swaps, swappedPosition, openedPages;
+    boolean canSwap;
+    Cms.Episode swappedEpisode, openedEpisode;
     Cms.Line activeLine = new Cms.Line();
     Cms.Episode activeEpisode = new Cms.Episode();
     String inlineReturnLeaseId = "", inlineReturnBlurayLeaseId = "";
@@ -210,6 +213,23 @@ class PlaybackController {
     static void cancelFullscreenLiveStallWatchdog(MainActivity a) {}
     static void cancelFullscreenLiveHealthyReset(MainActivity a) {}
     static boolean tryAdvanceQualityOrLiveStream(Object... args) { return false; }
+    static boolean swapFullscreenPlayerInPlace(MainActivity a, Cms.Site s, Cms.Video v,
+            Cms.Episode ep, int pos, boolean force) {
+        if (force) throw new AssertionError("unexpected forced retry");
+        a.swaps++;
+        a.swappedEpisode = ep;
+        a.swappedPosition = pos;
+        return a.canSwap;
+    }
+    static void playerPage(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        a.openedPages++;
+        a.openedEpisode = ep;
+    }
+    static void retry(MainActivity a, Cms.Episode resolved, long delayMs) {
+        retryFullscreenEngine(a, new Cms.Site(), new Cms.Video(), resolved, a.generation,
+                a.fullscreenPlaybackSession, a.resumeAt, delayMs);
+    }
+    /* RETRY */
     static void resolveWithinRequest(MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
         if (line != a.activeLine || ep != a.activeEpisode) throw new AssertionError("wrong retry target");
         a.resolves++;
@@ -356,6 +376,30 @@ public class MobilePlayerHandoffChecks {
             check(a.resolves == ("none".equals(change) ? 1 : 0), "full delayed resolve after " + change);
         }
     }
+    static void engineRetry() {
+        for (String change : Arrays.asList("swap", "reopen", "session", "episode", "line")) {
+            MainActivity a = new MainActivity();
+            Cms.Episode resolved = new Cms.Episode();
+            a.resumeAt = 30123;
+            a.canSwap = change.equals("swap");
+            long delay = a.canSwap ? 0 : 500;
+            PlaybackController.retry(a, resolved, delay);
+            check(a.ui.pending != null && a.ui.delay == delay && a.swaps == 0, "queued engine retry " + change);
+            a.resumeAt = 0;
+            if (change.equals("session")) a.fullscreenPlaybackSession++;
+            if (change.equals("episode")) a.activeEpisode = new Cms.Episode();
+            if (change.equals("line")) a.activeLine = new Cms.Line();
+            a.ui.run();
+            if (a.canSwap || change.equals("reopen")) {
+                check(a.swaps == 1 && a.swappedEpisode == resolved && a.swappedPosition == 30123,
+                        "retry uses captured position and resolved media");
+                check(a.canSwap ? a.openedPages == 0 : a.openedPages == 1 && a.openedEpisode == resolved,
+                        "reopen only on rejected swap");
+            } else {
+                check(a.swaps == 0 && a.openedPages == 0, "ignore stale engine retry " + change);
+            }
+        }
+    }
     static void cleanup() {
         MobilePlayerHandoffChecks f = new MobilePlayerHandoffChecks();
         f.inline.onActivityStop(true);
@@ -411,6 +455,7 @@ public class MobilePlayerHandoffChecks {
         new MobilePlayerHandoffChecks().roundTrip(true);
         new MobilePlayerHandoffChecks().roundTrip(false);
         callbacks();
+        engineRetry();
         cleanup();
         System.out.println("PASS mobile player handoff (" + checks + " checks)");
     }

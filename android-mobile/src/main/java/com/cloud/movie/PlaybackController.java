@@ -3784,6 +3784,35 @@ final class PlaybackController {
         }
     }
 
+    private interface FullscreenRetry {
+        void run(Cms.Line line, Cms.Episode episode);
+    }
+
+    // Snapshot the selected target when the failure occurs. A retry may recreate the
+    // decoder, so its owner is the session and selection, not the outgoing player.
+    private static void postFullscreenRetry(
+            MainActivity a, int ticket, int sessionId, long delayMs, FullscreenRetry action) {
+        Cms.Line line = a.activeLine;
+        Cms.Episode episode = a.activeEpisode;
+        Runnable retry = () -> {
+            if (isFullscreenRetrySessionActive(a, ticket, sessionId, line, episode)) {
+                action.run(line, episode);
+            }
+        };
+        if (delayMs > 0) a.ui.postDelayed(retry, delayMs);
+        else a.ui.post(retry);
+    }
+
+    private static void retryFullscreenEngine(
+            MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode resolved,
+            int ticket, int sessionId, int resumeAt, long delayMs) {
+        postFullscreenRetry(a, ticket, sessionId, delayMs, (line, episode) -> {
+            if (!swapFullscreenPlayerInPlace(a, s, v, resolved, resumeAt, false)) {
+                playerPage(a, s, v, resolved);
+            }
+        });
+    }
+
     private static void bindFullscreenRuntimeListeners(
             final MainActivity a,
             final Cms.Site s,
@@ -4034,16 +4063,8 @@ final class PlaybackController {
                         a.resumeAt = curPos;
                         if (a.isTvDevice()) a.toast("网络波动，正在断点续连…");
                         a.playStatus.setText("网络中断，正在断点续连…");
-                        final Cms.Line retryLine = a.activeLine;
-                        final Cms.Episode retryEp = a.activeEpisode;
-                        a.ui.postDelayed(
-                                () -> {
-                                    if (isFullscreenRetrySessionActive(
-                                            a, ticket, sessionId, retryLine, retryEp)) {
-                                        resolveWithinRequest(a, s, v, retryLine, retryEp);
-                                    }
-                                },
-                                450L);
+                        postFullscreenRetry(a, ticket, sessionId, 450L,
+                                (line, episode) -> resolveWithinRequest(a, s, v, line, episode));
                         return;
                     }
                     if (!"live".equals(s.key) && curDur>0 && curPos>=curDur-1500) ViewingLibrary.observeFrame(a,s.key,v.id,ep.name,ready,true);
@@ -4126,17 +4147,8 @@ final class PlaybackController {
                                         a.resumeAt = currentPos;
                                         if (a.isTvDevice()) a.toast("连接波动，正在刷新播放链接并续播…");
                                         a.playStatus.setText("连接波动，正在刷新播放链接…");
-                                        final Cms.Line retryLine = a.activeLine;
-                                        final Cms.Episode retryEp = a.activeEpisode;
-                                        a.ui.postDelayed(
-                                                () -> {
-                                                    if (isFullscreenRetrySessionActive(
-                                                            a, ticket, sessionId, retryLine,
-                                                            retryEp)) {
-                                                        resolveWithinRequest(a, s, v, retryLine, retryEp);
-                                                    }
-                                                },
-                                                500L);
+                                        postFullscreenRetry(a, ticket, sessionId, 500L,
+                                                (line, episode) -> resolveWithinRequest(a, s, v, line, episode));
                                         return;
                                     }
                                 }
@@ -4164,19 +4176,7 @@ final class PlaybackController {
                                                     a.resumeAt);
                                     if (a.isTvDevice()) a.toast("本地代理异常，已切换直连播放");
                                     a.playStatus.setText("本地代理异常，正在切换直连播放…");
-                                    final Cms.Line retryLine = a.activeLine;
-                                    final Cms.Episode retryEp = a.activeEpisode;
-                                    final int retryPos = a.resumeAt;
-                                    a.ui.post(
-                                            () -> {
-                                                if (isFullscreenRetrySessionActive(
-                                                        a, ticket, sessionId, retryLine, retryEp)) {
-                                                    if (!swapFullscreenPlayerInPlace(
-                                                            a, s, v, ep, retryPos, false)) {
-                                                        playerPage(a, s, v, ep);
-                                                    }
-                                                }
-                                            });
+                                    retryFullscreenEngine(a, s, v, ep, ticket, sessionId, a.resumeAt, 0L);
                                     return;
                                 }
                                 int bookmarkPos =
@@ -4207,24 +4207,8 @@ final class PlaybackController {
                                 if (kernelAction.action != FullscreenFallbackAction.ACTION_NONE) {
                                     a.resumeAt = kernelAction.resumeAtMs;
                                     a.playStatus.setText(kernelAction.statusText);
-                                    final Cms.Line retryLine = a.activeLine;
-                                    final Cms.Episode retryEp = a.activeEpisode;
-                                    final int retryPos = kernelAction.resumeAtMs;
-                                    Runnable runFallback =
-                                            () -> {
-                                                if (isFullscreenRetrySessionActive(
-                                                        a, ticket, sessionId, retryLine, retryEp)) {
-                                                    if (!swapFullscreenPlayerInPlace(
-                                                            a, s, v, ep, retryPos, false)) {
-                                                        playerPage(a, s, v, ep);
-                                                    }
-                                                }
-                                            };
-                                    if (kernelAction.delayMs > 0L) {
-                                        a.ui.postDelayed(runFallback, kernelAction.delayMs);
-                                    } else {
-                                        a.ui.post(runFallback);
-                                    }
+                                    retryFullscreenEngine(a, s, v, ep, ticket, sessionId,
+                                            kernelAction.resumeAtMs, kernelAction.delayMs);
                                     return;
                                 }
                                 if (tryAdvanceQualityOrLiveStream(a, ticket, sessionId, s, v, ep)) {
@@ -4275,19 +4259,10 @@ final class PlaybackController {
                                             a.resumeAt = MobileTransferClock.confirmed(ep, nextEp, anchor, mp.getDuration());
                                             a.playStatus.setText(
                                                     "当前线路异常，正在切换至 " + nextLine.name + "…");
-                                            final Cms.Line origLine = a.activeLine;
-                                            final Cms.Episode origEp = a.activeEpisode;
-                                            a.ui.post(
-                                                    () -> {
-                                                        if (isFullscreenRetrySessionActive(
-                                                                a, ticket, sessionId, origLine,
-                                                                origEp)) {
-                                                            rememberEpisodeOnBackStack(
-                                                                    a, nextLine, nextEp);
-                                                            resolveWithinRequest(
-                                                                    a, s, v, nextLine, nextEp);
-                                                        }
-                                                    });
+                                            postFullscreenRetry(a, ticket, sessionId, 0L, (line, episode) -> {
+                                                rememberEpisodeOnBackStack(a, nextLine, nextEp);
+                                                resolveWithinRequest(a, s, v, nextLine, nextEp);
+                                            });
                                             return;
                                         }
                                     }
