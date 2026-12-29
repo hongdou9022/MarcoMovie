@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-122 旧版弹幕差异与 Android 补齐](android-library/ct122.md)。含实际来源、匹配和过滤、经典样式、三种布局的密度和跳转对照，以及四个开发包摘要。
+
 - [CT-119～121 综艺期名、弹幕和 Windows 搜索](android-library/ct119-121.md)。含《后会友期》双端实测、Windows 网关使用条件和五个本地包摘要。
 
 - [CT-118 网盘搜索与个人目录](android-library/ct118.md)。双端按盘筛选，空配置隐藏入口，TV 默认收起网盘页签。含开发包摘要及 MuMu 三种布局验证。
