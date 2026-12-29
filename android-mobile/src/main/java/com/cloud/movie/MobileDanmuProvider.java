@@ -67,24 +67,60 @@ final class MobileDanmuProvider implements DanmuProvider {
     private final Recent<List<Candidate>> episodes = new Recent<>(20);
     private static final class Link {
         private static final String[] TIMING_FIELDS = {"version", "edition", "timeline", "timelineId", "offsetMs",
-                "offset", "durationMs", "durationSec", "duration", "introMs"};
-        final String url, tvId, timing;
+                "offset", "offsetSec", "timeOffsetMs", "durationMs", "durationSec", "duration",
+                "intro", "introMs", "introSec", "introDurationMs"};
+        final String url, tvId;
+        final Map<String,String> timing;
+        volatile Map<String,String> windowTiming = Collections.emptyMap();
 
         Link(String url, JSONObject row, String origin) {
             this.url = url;
-            // Keep optional edition/clock evidence local. Missing on one side
-            // and present on the other is insufficient for an automatic switch.
-            StringBuilder tags = null;
-            for (String field : TIMING_FIELDS) {
-                if (!row.has(field)) continue;
-                if (tags == null) tags = new StringBuilder();
-                String value = row.optString(field, "");
-                tags.append(field).append(':').append(value.length()).append(':').append(value);
-            }
-            timing = tags == null ? "" : tags.toString();
+            timing = timing(row);
             String id = row.optString("ctTvId", "");
             tvId = "builtin:iqiyi".equals(origin) && url.startsWith("https://www.iqiyi.com/")
                     && id.matches("[1-9][0-9]{0,17}") ? id : "";
+        }
+
+        // Preserve units. Missing on both sides is allowed, malformed explicit values are not.
+        static Map<String,String> timing(JSONObject row) {
+            Map<String,String> tags = null;
+            for (String field : TIMING_FIELDS) {
+                if (!row.has(field)) continue;
+                Object raw = row.opt(field);
+                if (!(raw instanceof Number || raw instanceof String)) return null;
+                String value = raw.toString().trim();
+                if (value.isEmpty() || value.length() > 128) return null;
+                if (field.startsWith("duration") || field.startsWith("intro")
+                        || field.startsWith("offset") || field.equals("timeOffsetMs")) {
+                    try {
+                        java.math.BigDecimal n = new java.math.BigDecimal(value);
+                        if ((field.startsWith("duration") && n.signum() <= 0)
+                                || (field.startsWith("intro") && n.signum() < 0)) return null;
+                        value = n.stripTrailingZeros().toString();
+                    } catch (NumberFormatException | ArithmeticException invalid) { return null; }
+                }
+                if (tags == null) tags = new HashMap<>();
+                tags.put(field, value);
+            }
+            return tags == null ? Collections.emptyMap() : Collections.unmodifiableMap(tags);
+        }
+
+        // A later slice (including prefetch) may add evidence, never erase a conflict.
+        synchronized void observe(Map<String,String> next) {
+            if (windowTiming == null || windowTiming.equals(next)) return;
+            if (next == null || windowTiming.isEmpty()) {
+                windowTiming = next;
+            } else if (!next.isEmpty()) {
+                Map<String,String> merged = new HashMap<>(windowTiming);
+                for (Map.Entry<String,String> field : next.entrySet()) {
+                    String previous = merged.put(field.getKey(), field.getValue());
+                    if (previous != null && !previous.equals(field.getValue())) {
+                        windowTiming = null;
+                        return;
+                    }
+                }
+                windowTiming = Collections.unmodifiableMap(merged);
+            }
         }
     }
 
@@ -94,8 +130,18 @@ final class MobileDanmuProvider implements DanmuProvider {
     private final Map<Candidate,Link> verified =
             Collections.synchronizedMap(new WeakHashMap<Candidate,Link>());
     private final Recent<EpisodeSession> sessions = new Recent<>(3);
+    private static final class Slice {
+        final List<DanmuItem> rows;
+        final Link source;
+
+        Slice(List<DanmuItem> rows, Link source) {
+            this.rows = rows;
+            this.source = source;
+        }
+    }
+
     // Two complete six-minute segments, or twelve one-minute segments.
-    private final Recent<List<DanmuItem>> windows = new Recent<>(24);
+    private final Recent<Slice> windows = new Recent<>(24);
     // A static document follows the active episode, not the five-minute catalogue
     // timer. Keep only the latest one, without extending the lifetime of its session.
     private final Map<EpisodeSession,List<DanmuItem>> documents =
@@ -354,7 +400,7 @@ final class MobileDanmuProvider implements DanmuProvider {
                 if(prior==null || "builtin:360".equals(prior.sourceOrigin)) {
                     Candidate hit=new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1);
                     pages.put(page,hit);
-                    if(!movie && year > 0 && year == MobileDanmuMatch.releaseYear(show.name,show.year)
+                    if(!movie && link.timing != null && year > 0 && year == MobileDanmuMatch.releaseYear(show.name,show.year)
                             && engine.supportsWindow(link.url)
                             && MobileDanmuMatch.sameEdition(query.title,query.episodeTitle,show.name,picked.episodeTitle,year))
                         verified.put(hit,link);
@@ -420,6 +466,23 @@ final class MobileDanmuProvider implements DanmuProvider {
                 && a.timing.equals(b.timing);
     }
 
+    // The platform may report duration or edition only when reading the comments.
+    // Compare actual sessions after both reads, including conflicting catalogue values.
+    boolean aligned(Candidate selected, EpisodeSession current, EpisodeSession alternative) {
+        Link expected = verified.get(selected);
+        Link left = activeUrls.get(current), right = activeUrls.get(alternative);
+        if (expected == null || left == null || right == null
+                || !selected.boundEpisodeId.equals(current.boundEpisodeId)
+                || !expected.timing.equals(left.timing) || !expected.timing.equals(right.timing)) return false;
+        Map<String,String> observed = left.windowTiming;
+        if (observed == null || !observed.equals(right.windowTiming)) return false;
+        for (Map.Entry<String,String> field : observed.entrySet()) {
+            String catalog = expected.timing.get(field.getKey());
+            if (catalog != null && !catalog.equals(field.getValue())) return false;
+        }
+        return true;
+    }
+
     EpisodeSession openVerified(Candidate item, CancellationToken token) throws IOException {
         Link link = verified.get(item);
         if (link == null) throw new IOException("弹幕来源已失效");
@@ -460,8 +523,8 @@ final class MobileDanmuProvider implements DanmuProvider {
     List<Candidate> cachedFirst(List<Candidate> matches, int index, int minimum) {
         if (matches.size() < 2) return matches;
         for (Candidate match : matches) {
-            List<DanmuItem> rows = windows.get(match.boundEpisodeId + "#" + index);
-            if (rows == null || rows.size() < minimum) continue;
+            Slice slice = windows.get(match.boundEpisodeId + "#" + index);
+            if (slice == null || slice.rows.size() < minimum) continue;
             if (sessions.get(match.boundEpisodeId) == null) {
                 // A slice can outlive its full episode. Reopening that URL would download
                 // the whole file before the already cached slice could be displayed.
@@ -477,6 +540,18 @@ final class MobileDanmuProvider implements DanmuProvider {
         return matches;
     }
 
+    // A cached slice can outlive its session and a catalogue refresh for the same URL.
+    private List<DanmuItem> cachedRows(EpisodeSession session, String key) {
+        Slice slice = windows.get(key);
+        if (slice == null) return null;
+        Link active = activeUrls.get(session);
+        if (active != null && active != slice.source) {
+            active.observe(slice.source != null && Objects.equals(active.timing, slice.source.timing)
+                    ? slice.source.windowTiming : null);
+        }
+        return slice.rows;
+    }
+
     // The platform reader coalesces all windows behind one owner per episode.
     @Override public boolean supportsParallelWindows() { return false; }
 
@@ -485,7 +560,7 @@ final class MobileDanmuProvider implements DanmuProvider {
         if(index<0 || index>=86400000/WINDOW)return Collections.emptyList();
         String ref=session.boundEpisodeId;
         String key=ref+"#"+index;
-        List<DanmuItem> cached=windows.get(key);
+        List<DanmuItem> cached=cachedRows(session,key);
         if(cached!=null){
             engine.trace("phase=provider-window cache=hit window="+index+" count="+cached.size());
             return cached;
@@ -502,7 +577,7 @@ final class MobileDanmuProvider implements DanmuProvider {
                 }
             }
             token.throwIfCancelled();
-            cached=windows.get(key);
+            cached=cachedRows(session,key);
             if(cached!=null){
                 engine.trace("phase=provider-window cache=joined window="+index+" count="+cached.size());
                 return cached;
@@ -540,6 +615,7 @@ final class MobileDanmuProvider implements DanmuProvider {
                         documents.put(session,source);
                     }
                 }
+                link.observe(Link.timing(reply));
                 long from=reply.optLong("rangeStartMs",-1),to=reply.optLong("rangeEndMs",-1);
                 if(from>=0 && from<=start && to>start && to<=86400000 && to-from<=360000){
                     first=(int)((from+WINDOW-1)/WINDOW);
@@ -565,9 +641,10 @@ final class MobileDanmuProvider implements DanmuProvider {
                 if(slice!=null)slice.add(item);
             }
             token.throwIfCancelled();
+            Link sourceLink=activeUrls.get(session);
             for(Map.Entry<Integer,List<DanmuItem>> entry:slices.entrySet()) {
                 entry.setValue(DanmuSegmentCache.boundWindowItems(entry.getValue()));
-                windows.put(ref+"#"+entry.getKey(),entry.getValue());
+                windows.put(ref+"#"+entry.getKey(),new Slice(entry.getValue(),sourceLink));
             }
             List<DanmuItem> result=slices.get(index);
             if(session.segmented) {

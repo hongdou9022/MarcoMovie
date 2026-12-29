@@ -160,6 +160,11 @@ final class MobileDanmuPlayback {
             return DanmuSegmentCache.enabledCount(items, 0, items.size(), filter, scroll, top, bottom);
         }
 
+        void confirm(WindowSample sample) {
+            window = sample.index;
+            count = sample.count;
+        }
+
         boolean identifies(Cms.Site site, Cms.Video video, Cms.Episode ep) {
             return key.equals(key(site, video, ep)) && year == MobileDanmuMatch.releaseYear(video.title, video.year);
         }
@@ -498,11 +503,14 @@ final class MobileDanmuPlayback {
             Cms.Episode ep, Playing playing, Switched switched) {
         Job job = current;
         MobileDanmuProvider p = catalog;
-        if (job == null || p == null || job.result != selected || !p.verified(selected)
+        if (job == null || p == null || selected == null || job.result != selected
                 || bound(site, video, ep)) return;
         cache.watchCurrentWindow(window -> {
             if (window.count >= DENSE_WINDOW) {
                 cache.finishComparison(window, null, null, null);
+                a.ui.post(() -> {
+                    if (active(job, site, video, ep, playing, window)) job.confirm(window);
+                });
                 return;
             }
             a.ui.post(() -> {
@@ -525,19 +533,34 @@ final class MobileDanmuPlayback {
     private void reconsider(Job job, MobileDanmuProvider p, DanmuSegmentCache cache,
             WindowSample window, Active active, Switched switched) {
         if (window.token.isCancelled()) return;
-        if (job.directory == null || !active.check()) {
+        if (!active.check()) {
             cache.finishComparison(window, null, null, null);
             return;
         }
+        // Even when the catalogue failed or the match lacks a verified year,
+        // the mounted track's own window can establish priority against late URLs.
+        if (job.directory == null || !p.verified(job.result)) {
+            cache.finishComparison(window, null, null, null);
+            job.confirm(window);
+            return;
+        }
         Candidate original = job.result;
+        EpisodeSession currentSession = cache.getCurrentSession();
         Runnable cancel = window.token::cancel;
         job.token.onCancel(cancel);
         a.worker.execute(() -> {
-            Replacement next = compare(p, job, original, window);
+            Replacement next = compare(p, job, original, currentSession, window);
             job.token.removeCancelHook(cancel);
             a.ui.post(() -> {
-                if (next == null || original != job.result || !active.check()) {
+                if (original != job.result || !active.check()) {
                     cache.finishComparison(window, null, null, null);
+                    return;
+                }
+                // Until comparison finishes, keep the last confirmed priority. A
+                // prefetched, cancelled or failed current slice cannot demote it.
+                if (next == null || !p.aligned(original, cache.getCurrentSession(), next.session)) {
+                    cache.finishComparison(window, null, null, null);
+                    job.confirm(window);
                     return;
                 }
                 if (cache.finishComparison(window, next.session, next.rows, next.filtered)) {
@@ -577,7 +600,8 @@ final class MobileDanmuPlayback {
         }
     }
 
-    private static Replacement compare(MobileDanmuProvider p, Job job, Candidate original, WindowSample w) {
+    private static Replacement compare(MobileDanmuProvider p, Job job, Candidate original,
+            EpisodeSession currentSession, WindowSample w) {
         Directory directory = job.directory;
         int attempts = 0;
         try {
@@ -595,7 +619,7 @@ final class MobileDanmuPlayback {
                         List<DanmuItem> rows = p.fetchWindow(session, w.index, w.token);
                         List<DanmuItem> filtered = DanmuSegmentCache.filterItems(rows, w.filter);
                         int count = w.count(filtered);
-                        if (shouldReplace(w.count, count))
+                        if (shouldReplace(w.count, count) && p.aligned(original, currentSession, session))
                             return new Replacement(item, session, rows, filtered, count);
                     } catch (IOException unavailable) {
                         w.token.throwIfCancelled();
