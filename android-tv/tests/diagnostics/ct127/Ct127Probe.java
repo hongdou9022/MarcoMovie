@@ -43,6 +43,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     private PlaybackControls owner;
     private MoviePlayer movie;
     private ProbeMedia media;
+    private PlaybackSoak soak;
     private Dialog dialog;
     private View panel;
     private int preparations, stage;
@@ -266,6 +267,34 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         return true;
     }
 
+    private static int rendered(androidx.media3.exoplayer.DecoderCounters counters) {
+        require(counters != null);
+        counters.ensureUpdated();
+        return counters.renderedOutputBufferCount;
+    }
+
+    private void soak() throws Exception {
+        stage = 13;
+        long deadline = SystemClock.uptimeMillis() + soak.timeoutMs();
+        MoviePlayer original = movie;
+        ProbeMedia initial = media;
+        for (;;) {
+            boolean done = ui(() -> {
+                require(!trace.failed() && activity.current.player && activity.player == original
+                        && movie == original && media == initial && preparations == 1
+                        && activity.prepared && original.hasRenderedFirstFrameOnCurrentSurface()
+                        && original.isPlaying() && initial.matchesTracks(true));
+                return soak.record(SystemClock.uptimeMillis(), original.getCurrentPosition(),
+                        rendered(initial.player.getAudioDecoderCounters()),
+                        rendered(initial.player.getVideoDecoderCounters()));
+            }, 60_000);
+            sendStatus(1, report(soak.report() + "\n"));
+            if (done) return;
+            if (SystemClock.uptimeMillis() >= deadline) throw new TimeoutException();
+            Thread.sleep(soak.nextDelayMs());
+        }
+    }
+
     private void runCase() throws Exception {
         stage = 1;
         getTargetContext().startActivity(new Intent(getTargetContext(), MainActivity.class)
@@ -285,6 +314,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
             send(KeyEvent.KEYCODE_BACK);
             await(5, 60000, () -> !activity.playbackControls.isFirstPlayGuideShowing());
         }
+        if (soak != null) soak();
         if (mode == Mode.paused) {
             stage = 6;
             send(KeyEvent.KEYCODE_MEDIA_PAUSE);
@@ -371,13 +401,18 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         boolean ok = false;
         try {
             String target = getTargetContext().getPackageName();
-            require(("local.ct127.tv".equals(target) || "local.al14.tv".equals(target))
+            require(("local.ct127.tv".equals(target) || "local.ct135.tv".equals(target)
+                    || "local.al14.tv".equals(target))
                     && "ct127".equals(args.getString("isolated")));
             mode = Mode.valueOf(args.getString("mode", ""));
             int port = Integer.parseInt(args.getString("port", "18127"));
             require(port >= 1024 && port <= 65535);
+            if (args.containsKey("soakSeconds")) {
+                require(mode == Mode.audio && !trace.control);
+                soak = new PlaybackSoak(Integer.parseInt(args.getString("soakSeconds")));
+            }
             fixture = Uri.parse("http://127.0.0.1:" + port
-                    + (mode == Mode.video ? "/ct127-v.mp4" : "/ct127-a.mp4"));
+                    + (soak != null ? "/ct135-long.mp4" : mode == Mode.video ? "/ct127-v.mp4" : "/ct127-a.mp4"));
             trace.add(START, Build.VERSION.SDK_INT, mode.ordinal());
             monitoring = true;
             watchdog.start();

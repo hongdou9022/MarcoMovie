@@ -116,7 +116,7 @@ def package(work, probe, deps, target, apk):
     android = deps[-1]
     manifest = work / "AndroidManifest.xml"
     manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-        package="local.ct127.probe">
+        package="{'local.ct135.probe' if target == 'local.ct135.tv' else 'local.ct127.probe'}">
         <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28"/>
         <application android:allowBackup="false"/>
         <instrumentation android:name="com.cloud.movie.tv.Ct127Probe" android:targetPackage="{target}"/>
@@ -143,7 +143,7 @@ def package(work, probe, deps, target, apk):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=["local.ct127.tv", "local.al14.tv"], default="local.ct127.tv")
+    parser.add_argument("--target", choices=["local.ct127.tv", "local.ct135.tv", "local.al14.tv"], default="local.ct127.tv")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--host-only", action="store_true",
                         help="compile and simulate without packaging an instrumentation APK")

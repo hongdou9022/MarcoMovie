@@ -415,6 +415,44 @@ public final class PlaybackChecks {
         }
     }
 
+    private static void continuousPlayback() {
+        PlaybackSoak soak = new PlaybackSoak(7200);
+        long start = 810000, position = 445;
+        check(soak.timeoutMs() == 9000000);
+        for (int n = 0; n <= 240; n++) {
+            // Wall time has reached two hours, media time is still one second short.
+            check(!soak.record(start + 30000L * n, position + 30000L * n - (n == 0 ? 0 : 1000),
+                    11 + 210 * n, 15 + 90 * n));
+            check(soak.nextDelayMs() == (n == 240 ? 1000 : 30000));
+        }
+        check(soak.record(start + 7201000, position + 7200000, 50500, 21700));
+        check(soak.report().contains("elapsed=7201000 advanced=7200000"));
+        check(soak.report().endsWith("complete=1"));
+        for (int invalid : new int[]{-1, 0, 86401, Integer.MAX_VALUE}) {
+            try {
+                new PlaybackSoak(invalid);
+                check(false);
+            } catch (IllegalArgumentException expected) {
+                checks++;
+            }
+        }
+        for (int bad = 0; bad < 6; bad++) {
+            PlaybackSoak sample = new PlaybackSoak(30);
+            check(!sample.record(1000, 5000, 2, 3));
+            try {
+                sample.record(bad == 0 ? 1000 : 31000, bad == 1 ? 5000 : bad == 2 ? 50000 : 35000,
+                        bad == 3 ? 2 : 55, bad == 4 ? 3 : bad == 5 ? 0 : 66);
+                check(false);
+            } catch (IllegalStateException expected) {
+                checks++;
+            }
+        }
+        PlaybackSoak fast = new PlaybackSoak(30);
+        check(!fast.record(400, 50, 3, 4));
+        check(!fast.record(29400, 30050, 33, 34));
+        check(fast.record(30400, 31000, 34, 35));
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
@@ -426,6 +464,7 @@ public final class PlaybackChecks {
         timeoutCauses();
         detachOrigin();
         control();
+        continuousPlayback();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
 }
