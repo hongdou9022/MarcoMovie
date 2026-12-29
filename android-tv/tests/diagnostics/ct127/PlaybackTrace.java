@@ -1,13 +1,16 @@
 package com.cloud.movie.tv;
 
 import android.os.SystemClock;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.util.StuckPlayerException;
+import androidx.media3.exoplayer.ExoTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 
 /** A single instrumentation run. Only a fixed vocabulary and numbers can leave the process. */
 final class PlaybackTrace {
     enum Event {
-        START("sdk mode"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
+        START("sdk mode"), CONTROL("p audio selected"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
         TIMEOUT("stage"), FAILED("stage"), OBSERVER_LOST(""),
         SEND("key up"), KEY("key up age repeat more dialog"), SENT("key up"),
         TOOLBAR("visible focused"), MORE("owner"), CREATED(""), SHOW(""), SHOWN("visible"),
@@ -20,6 +23,7 @@ final class PlaybackTrace {
         END("p r received"), INPUT("p fault r start end status first last total length received pos peek kind"),
         LOAD_ERROR("p fault task start length loaded kind http"),
         PLAYER_ERROR("p fault code kind pos buffered"),
+        TIMEOUT_CAUSE("p type depth stuck operation"),
         WAIT("posted delay"), QUEUE("samples max pending"), STOP("stage ok");
 
         final String[] fields;
@@ -28,12 +32,36 @@ final class PlaybackTrace {
         }
     }
 
+    final boolean control;
     private final long origin = SystemClock.uptimeMillis();
     private final List<Row> rows = new ArrayList<>();
     private int regular, priority, dropped, sent;
     private int samples, underruns, states, errors;
     private int lastMenu = -1;
     private long pendingAt = -1, maxWait;
+    private int preparation, audioSeen = -1, audioSelected = -1;
+
+    PlaybackTrace() {
+        this(false);
+    }
+
+    PlaybackTrace(boolean control) {
+        this.control = control;
+        // Unmeasured must not look like an observed absence of underruns or state changes.
+        if (control) underruns = states = -1;
+    }
+
+    synchronized void controlPrepare(int p) {
+        preparation = p;
+        audioSeen = audioSelected = -1;
+    }
+
+    /** Ever present / ever selected for this preparation. Release can deliver empty tracks. */
+    synchronized void controlTracks(int p, boolean audio, boolean selected) {
+        if (p != preparation) return;
+        audioSeen = Math.max(audioSeen, bit(audio));
+        audioSelected = Math.max(audioSelected, bit(selected));
+    }
 
     private static final class Row {
         final long ms;
@@ -51,8 +79,40 @@ final class PlaybackTrace {
         return yes ? 1 : 0;
     }
 
+    // Keep the original error row. Type 0 = no cause, 1 = Media3 stuck detector,
+    // 2 = ExoPlayer operation timeout, 3 = other. Depth 1 is the direct cause.
+    synchronized void playerError(int p, PlaybackException error, int fault, int kind,
+            long position, long buffered) {
+        add(Event.PLAYER_ERROR, p, fault, error.errorCode, kind, position, buffered);
+        if (error.errorCode != PlaybackException.ERROR_CODE_TIMEOUT) return;
+        Throwable cause = error.getCause();
+        for (int depth = 1; cause != null && depth <= 12; depth++, cause = cause.getCause()) {
+            if (cause instanceof StuckPlayerException) {
+                add(Event.TIMEOUT_CAUSE, p, 1, depth, ((StuckPlayerException) cause).stuckType, -1);
+                return;
+            }
+            if (cause instanceof ExoTimeoutException) {
+                add(Event.TIMEOUT_CAUSE, p, 2, depth, -1, ((ExoTimeoutException) cause).timeoutOperation);
+                return;
+            }
+        }
+        boolean missing = error.getCause() == null;
+        add(Event.TIMEOUT_CAUSE, p, missing ? 0 : 3, missing ? 0 : 1, -1, -1);
+    }
+
     synchronized void add(Event event, long... values) {
         if (values.length != event.fields.length) throw new AssertionError(event);
+        if (control) {
+            // No per-input, layout, wait or media stream in the final-only control report.
+            switch (event) {
+                case START: case CONTROL: case OUTPUT: case PAUSE: case TOOLBAR: case MENU:
+                case TIMEOUT: case FAILED: case OBSERVER_LOST: case PLAYER_ERROR: case TIMEOUT_CAUSE:
+                case RETURNED: case QUEUE: case STOP:
+                    break;
+                default:
+                    return;
+            }
+        }
         if (event == Event.UNDERRUN) underruns++;
         if (event == Event.STATE) states++;
         if (event == Event.PLAYER_ERROR) errors++;
@@ -91,6 +151,7 @@ final class PlaybackTrace {
 
     // Optional diagnostic mode only. Never hold this trace lock while sampling the main thread.
     synchronized long takeStackDelay() {
+        if (control) return -1;
         long now = SystemClock.uptimeMillis();
         if (pendingAt < 0 || now - pendingAt < 3000 || now < nextStackAt || stackCount >= 6) return -1;
         nextStackAt = now + 5000;
@@ -101,7 +162,7 @@ final class PlaybackTrace {
     synchronized void delivered() {
         if (pendingAt < 0) return;
         long delay = SystemClock.uptimeMillis() - pendingAt;
-        if (delay >= 750) add(Event.WAIT, pendingAt - origin, delay);
+        if (!control && delay >= 750) add(Event.WAIT, pendingAt - origin, delay);
         maxWait = Math.max(maxWait, delay);
         samples++;
         pendingAt = -1;
@@ -125,6 +186,7 @@ final class PlaybackTrace {
     }
 
     synchronized String finish(int stage, boolean ok) {
+        if (control) add(Event.CONTROL, preparation, audioSeen, audioSelected);
         add(Event.QUEUE, samples, maxWait, pendingAt < 0 ? -1 : SystemClock.uptimeMillis() - pendingAt);
         add(Event.STOP, stage, bit(ok));
         return drain() + "CT127 TOTAL underruns=" + underruns + " states=" + states
