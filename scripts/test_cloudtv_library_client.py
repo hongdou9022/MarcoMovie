@@ -118,6 +118,10 @@ def compile_client(work, edition, baseline, jar):
     (target / "Host.java").write_text(header + host.replace("        // FAVORITES", show), "utf8")
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
+    # Compile only collaborators used at this revision, including pre-extraction references.
+    components = ("TvViewingEvent", "TvViewingReceipt", "TvHistoryProjection") if tv else (
+        "MobileViewingEvent", "MobileViewingReceipt", "MobileHistoryProjection")
+    names.extend(name for name in components if name in code)
     deps = []
     for name in ("LibraryWire", "WatchResumeGate", binding, *names):
         java = target / (name + ".java")

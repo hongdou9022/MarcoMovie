@@ -8,7 +8,9 @@ root = Path(__file__).resolve().parents[1] / "src/main/java/com/cloud/movie/tv"
 library = (root / "ViewingLibrary.java").read_text("utf8")
 matcher = (root / "HistoryResumeMatcher.java").read_text("utf8")
 selection = (root / "PlaybackLineSelection.java").read_text("utf8")
-assert 'row.put("cloudEpisode",ep)' in library
+projection = (root / "TvHistoryProjection.java").read_text("utf8")
+assert "TvHistoryProjection.displayEpisode(row, ep)" in library
+assert 'row.put("cloudEpisode", episode)' in projection
 assert "resumeBindings = index;" in library
 assert "known.current(lib.owner, lib.generation)" in library
 assert "known.canBorrow(target, ref" in library

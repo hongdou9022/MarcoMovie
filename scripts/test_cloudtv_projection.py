@@ -140,6 +140,31 @@ class ProjectionCheck {
     static void require(boolean ok) {
         if (!ok) throw new AssertionError("episode conflict scope");
     }
+    void sameTitle() throws Exception {
+        JSONObject foreign=new JSONObject().put("site","ct@other@ct_library-only")
+                .put("id","first").put("title","Same show").put("position",47123);
+        raw.put(Prefs.WATCH_HISTORY,new JSONArray().put(foreign).toString());
+        for(String media:new String[]{"first","second","cut"}){
+            titles.put(media,new JSONObject().put("title","Same show"));
+            history.put(media,new JSONObject().put("mediaId",media)
+                    .put("editionId",media.equals("cut")?"short":"main")
+                    .put("episodeId",media.equals("second")?"s02-e1":"s01-e1")
+                    .put("watchedAt",media.equals("second")?300:media.equals("cut")?200:100));
+        }
+        favorites.put("cut",new JSONObject().put("mediaId","cut").put("addedAt",101));
+        for(int refresh=0;refresh<2;refresh++){
+            progressReads.clear();
+            JSONArray rows=project(2);
+            require(rows.length()==4 && rows.getJSONObject(0).similar(foreign));
+            require("second".equals(rows.getJSONObject(1).getString("cloudMedia")));
+            require("cut".equals(rows.getJSONObject(2).getString("cloudMedia")));
+            require("first".equals(rows.getJSONObject(3).getString("cloudMedia")));
+            require(progressReads.size()==3 && progressReads.containsAll(Arrays.asList(
+                    "first\nmain\ns01-e1","second\nmain\ns02-e1","cut\nshort\ns01-e1")));
+            JSONArray saved=new JSONArray(raw.getString(Prefs.FAVORITES,"[]"));
+            require(saved.length()==1 && saved.getJSONObject(0).getString("id").equals("cut"));
+        }
+    }
     void libraryOnly(boolean pendingEdit,boolean missing) throws Exception {
         String site=prefix+"library-only", ref=key("history",site,"work");
         JSONObject card=new JSONObject().put("site",site).put("id","work")
@@ -301,6 +326,8 @@ class ProjectionCheck {
         return time!=null ? time : row.optLong("updated",now);
     }
     public static void main(String[] args) throws Exception {
+        new ProjectionCheck().sameTitle();
+        System.out.println("Same-title season, cut, favorite and foreign account projections passed");
         for(boolean pending : new boolean[]{true,false})for(boolean missing : new boolean[]{false,true})
             new ProjectionCheck().libraryOnly(pending,missing);
         for(boolean pending : new boolean[]{true,false})new ProjectionCheck().libraryOnlyFavorite(pending);
@@ -353,17 +380,22 @@ for edition in ("mobile", "tv"):
         helpers += method(library, "boolean projectHidden(")
         helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
-        body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
+        body = body[body.index("Map<String,?> projectionState"):body.index("if(!WorkerPreferences.persist(ed))")]
         scope_java = Path(temp) / ("TvSourceEdition.java" if tv else "MobileEpisodeScope.java")
         scope_java.write_text((src / scope_java.name).read_text("utf8").split(";", 1)[1], "utf8")
-        helpers += method(library, "static JSONObject otherEpisodeHistory(")
-        helpers += method(library, "static boolean sameHistoryEpisode(")
-        assert "otherEpisodeHistory(intent,owner,index," in projection and "sameHistoryEpisode(row,other)" in projection
         test = PROBE.replace("BIND",binding).replace("MAPPING","ownerCard" if tv else "mapped")
+        policy = Path(temp) / ("TvHistoryProjection.java" if tv else "MobileHistoryProjection.java")
+        code = (src / policy.name).read_text("utf8").split(";", 1)[1]
+        assert f"new {policy.stem}(" in projection and "localHistory.keepLocal(row, local)" in projection
+        assert "otherEpisodeHistory(intent, owner, index," in code and "sameHistoryEpisode(row, other)" in code
+        policy.write_text(code, "utf8")
+        for name in ("otherEpisodeHistory", "sameHistoryEpisode"):
+            test = test.replace(name + "(", policy.stem + "." + name + "(")
         test = test.replace("MEDIAPROP","sampleMedia" if tv else "capturedMedia")
         test = test.replace("TARGETPROP","sampleTarget" if tv else "capturedEpisode")
         test = test.replace("PROJECT", body).replace("HELPERS", helpers + sort).replace("SharedPreferences.Editor", "Store")
         java.write_text(test.replace("CARD_REF",key), "utf8")
         print(edition, flush=True)
-        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java, scope_java, wire_java], check=True)
+        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java, scope_java,
+                        wire_java, policy], check=True)
         subprocess.run([BIN / "java", "-cp", temp + os.pathsep + str(jar), "ProjectionCheck"], check=True)

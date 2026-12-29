@@ -44,7 +44,7 @@ def run(before):
     files = ["WorkerPreferences", "LibraryWire", "TvSourceEdition", "TvManagedResumeBindings",
              "TvScopedLibrary"]
     if not before:
-        files.append("TvLibraryPreferences")
+        files.extend(["TvLibraryPreferences", "TvHistoryProjection"])
     with tempfile.TemporaryDirectory(prefix="tv-legacy-") as temp:
         out = Path(temp)
         cp = os.pathsep.join(map(str, [out, ensure_json_jar(), ensure_android_jar()]))

@@ -3,6 +3,7 @@
 Two separate JVMs exchange synthetic account snapshots through an isolated file.
 The Android preferences, UI, SQLite and transport boundaries are in memory.
 """
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -149,14 +150,22 @@ class ViewingLibrary {
     JSONObject envelope(long cursor,long seq,JSONArray ops)throws Exception{return LibraryWire.batch(cursor,seq,ops);}
     void noteOwnCheckpoint(SharedPreferences.Editor editor,JSONObject op,long rev){}
     void refresh(boolean full){throw new AssertionError();}
-    JSONObject request(String path,JSONObject request)throws Rejected{
+    boolean offline;
+    JSONObject accepted,reply;
+    JSONObject request(String path,JSONObject request)throws Rejected,IOException{
         must(path.equals("me/library/sync"),"transport escaped synthetic sync");
+        if(offline)throw new IOException("offline");
+        if(accepted!=null){
+            must(accepted.similar(request),"retry changed the accepted batch");
+            return new JSONObject(reply.toString());
+        }
         JSONObject receipt=new JSONObject().put("batchId",mismatch?"wrong":request.getString("batchId"))
                 .put("deviceSeq",request.getLong("deviceSeq")).put("appliedRevision",revision+1);
         return new JSONObject().put("receipt",receipt).put("op",request.getJSONArray("operations").getJSONObject(0));
     }
     void pages(boolean snapshot,JSONObject reply){
         if(mismatch)return;
+        if(accepted!=null && revision==reply.getJSONObject("receipt").getLong("appliedRevision"))return;
         JSONObject op=reply.getJSONObject("op");
         must("show".equals(op.getString("mediaId")),"wrong subject");
         if(op.getString("type").startsWith("progress.")){
@@ -300,8 +309,113 @@ class ViewingLibrary {
             must(!raw.contains(key)&&(find(kind,"show")!=null)==add,"wrong card state after "+kind+" receipt");
         }
     }
+    // A later edit can replace either member while an opening batch waits for its receipt.
+    void openingReceipt(boolean replaceTick)throws Exception{
+        reset(2);
+        raw.state.remove(pk);mirror=null;
+        String hk=pending+key("history",site,id),opening=LibraryWire.uuid();
+        SharedPreferences.Editor ed=raw.edit();
+        for(String kind:new String[]{"history","progress"})
+            must(stage(ed,kind,row(1,1200),false,revision,opening),"opening not queued");
+        ed.apply();
+        JSONObject flight=prepare(hk,get(hk));
+        JSONArray ops=flight.getJSONObject("request").getJSONArray("operations");
+        // The fixture has one synthetic binding and no v2 source database.
+        ops.getJSONObject(0).put("sourceId","source").put("sourceRevision",3);
+        combineOpening(flight,flight.getJSONObject("item"),ops);
+        must(ops.length()==2&&flight.getJSONArray("secondaries").length()==1,"opening not combined");
+        raw.state.put(setting+"flight",flight.toString());
+        String replaced=replaceTick?pk:hk;
+        ed=raw.edit();
+        must(stage(ed,replaceTick?"progress":"history",row(1,5300),false),"replacement not queued");
+        ed.apply();
+        String newer=raw.getString(replaced,null);
+        send(get(setting+"flight"));
+        must(newer.equals(raw.state.get(replaced))&&!raw.contains(replaceTick?hk:pk),
+                "opening receipt crossed pending stamps");
+        must(raw.getLong(setting+"own."+hk,-1)==16&&raw.getLong(setting+"own."+pk,-1)==16
+                &&ops.getJSONObject(1).getString("playSessionId").equals(raw.state.get(setting+"play."+pk))
+                &&!raw.contains(setting+"play."+hk)&&!raw.contains(setting+"flight"),"opening receipt ownership");
+    }
+    // Use the same edits on each platform. Keep the platform's distinct captured identity fields.
+    JSONObject boundaries()throws Exception{
+        openingReceipt(false);
+        openingReceipt(true);
+        reset(1);
+        Map<String,Object> initial=new HashMap<>(raw.state);
+        SharedPreferences.Editor ed=raw.edit();
+        record(a,"another",ed,Prefs.FAVORITES,new JSONArray(),new JSONArray().put(row(1,1000)));
+        record(a,owner,ed,Prefs.WATCH_HISTORY,new JSONArray(),
+                new JSONArray().put(row(1,1000).put("site","ct@another@ct_line")));
+        ed.apply();
+        must(raw.state.equals(initial),"foreign owner or site wrote to local queue");
+
+        for(String field:new String[]{"MEDIA_FIELD","TARGET_FIELD","cloudEdition","capturedSourceRevision"}){
+            reset(2);choose(2);
+            JSONObject decision=get(pk);
+            if(field.equals("cloudEdition"))decision.getJSONObject("row").put(field,"cut");
+            else if(field.equals("capturedSourceRevision"))decision.put(field,2);
+            else decision.put(field,field.equals("MEDIA_FIELD")?"other-season":"s02-e1");
+            raw.state.put(pk,decision.toString());
+            try{prepare(pk,get(pk));throw new AssertionError("stale target accepted: "+field);}
+            catch(IdentityHold expected){}
+            must(decision.toString().equals(raw.state.get(pk)),"target mismatch rewrote restart");
+        }
+
+        reset(1);
+        raw.state.remove(pk);
+        save(row(1,23000),row(1,26000),false);
+        String checkpoint=raw.getString(sk,null);
+        must(checkpoint!=null&&!raw.contains(pk),"timer entered the outbox");
+        String fk=pending+key("favorite",site,id);
+        ed=raw.edit();
+        record(a,owner,ed,Prefs.FAVORITES,new JSONArray(),new JSONArray().put(row(1,26000)));ed.apply();
+        JSONObject flight=prepare(fk,get(fk)),request=flight.getJSONObject("request");
+        JSONArray operations=request.getJSONArray("operations");
+        must(operations.length()==1&&"favorite.add".equals(operations.getJSONObject(0).getString("type")),
+                "favorite moved progress");
+        String frozen=flight.toString();
+        raw.state.put(setting+"flight",frozen);offline=true;
+        try{send(get(setting+"flight"));throw new AssertionError("offline acknowledged");}
+        catch(IOException expected){}finally{offline=false;}
+        must(frozen.equals(raw.state.get(setting+"flight"))&&seq==0&&raw.contains(fk),"offline lost flight");
+        accepted=new JSONObject(request.toString());
+        reply=new JSONObject().put("op",operations.getJSONObject(0)).put("receipt",new JSONObject()
+                .put("batchId",request.getString("batchId")).put("deviceSeq",1).put("appliedRevision",16));
+        ed=raw.edit();stage(ed,"favorite",row(1,26000),true);ed.apply();
+        String replacement=raw.getString(fk,null);
+        must(get(fk).getBoolean("remove"),"replacement not queued");
+        for(int i=0;i<2;i++){
+            // Lost persistence of the flight removal can redeliver the same accepted receipt.
+            raw.state.put(setting+"flight",frozen);
+            send(get(setting+"flight"));
+            must(!raw.contains(setting+"flight")&&seq==1&&revision==16&&replacement.equals(raw.state.get(fk)),
+                    "duplicate receipt consumed newer edit");
+            must(checkpoint.equals(raw.state.get(sk))&&!raw.contains(pk),"favorite uploaded timer sample");
+        }
+        accepted=null;reply=null;
+        JSONObject removal=prepare(fk,get(fk)).getJSONObject("request").getJSONArray("operations").getJSONObject(0);
+        must("favorite.remove".equals(removal.getString("type"))&&removal.getLong("baseRevision")==16,
+                "own receipt did not authorize newer remove");
+
+        reset(1);
+        mirror.put("completed",true);
+        JSONObject passive=get(pk).put("observed",revision);
+        passive.remove("conflict");raw.state.put(pk,passive.toString());
+        must(prepare(pk,get(pk))==null&&get(pk).has("conflict"),"completed episode restarted implicitly");
+        choose(2);
+        JSONObject restart=prepare(pk,get(pk));
+        JSONObject op=restart.getJSONObject("request").getJSONArray("operations").getJSONObject(0);
+        must("progress.restart".equals(op.getString("type"))&&op.getLong("positionMs")==0
+                &&op.getLong("sessionSeq")==1&&!"peer".equals(op.getString("playSessionId"))
+                &&!restart.getBoolean("follow"),"explicit restart lost");
+        op.remove("playSessionId"); // the only random field in this operation
+        return new JSONObject().put("restart",op).put("remove",removal).put("add",operations);
+    }
     public static void main(String[] args)throws Exception{
-        ViewingLibrary lib=new ViewingLibrary();lib.run();lib.reset(1);
+        ViewingLibrary lib=new ViewingLibrary();
+        if(args[0].equals("boundaries")){System.out.println(lib.boundaries());return;}
+        lib.run();lib.reset(1);
         Path transfer=Paths.get(args[0]);
         if(Files.exists(transfer)){
             JSONObject handoff=new JSONObject(Files.readString(transfer));
@@ -360,7 +474,7 @@ def compile_probe(edition, work):
         section("    private boolean acceptLocalResume(", "    static void markTvResume(" if tv else "    static int resume("),
         section("    static int resume(", "    private JSONObject find("),
         section("    private void consume(", "    private static volatile "),
-        section("    private long seq;", "    private JSONObject combineOpening("),
+        section("    private long seq;", "    private JSONObject combineTransition("),
         section("    private void send(JSONObject f)", "    static Set<String> availableSiteKeys(" if tv else "    private static void sortProjectedCards("),
     ]
     if not tv:
@@ -375,8 +489,10 @@ def compile_probe(edition, work):
     java = out / "ViewingLibrary.java"
     java.write_text("package " + package + ";\n" + fixture, "utf8")
     jar = root / "tests/lib/json-20240303.jar"
-    names = (["TvOpeningBatch", "TvSourceEdition", "TvHistoryRowTarget"] if tv else
-             ["MobileEpisodeBatch", "MobileEpisodeScope", "MobileHistorySelection"])
+    names = (["TvOpeningBatch", "TvSourceEdition", "TvHistoryRowTarget",
+              "TvViewingEvent", "TvViewingReceipt"] if tv else
+             ["MobileEpisodeBatch", "MobileEpisodeScope", "MobileHistorySelection",
+              "MobileViewingEvent", "MobileViewingReceipt"])
     deps = [source / (n + ".java") for n in ["LibraryWire", *names]]
     subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, "-d", out, java, *deps],
                    cwd=work, check=True)
@@ -391,6 +507,10 @@ if __name__ == "__main__":
         (work / "library-same-account.db").touch()
         mobile = compile_probe("mobile", work)
         tv = compile_probe("tv", work)
+        decisions = [json.loads(subprocess.check_output([*client, "boundaries"], cwd=work, timeout=30))
+                     for client in (mobile, tv)]
+        assert decisions[0] == decisions[1], decisions
+        print("PASS same journal input, owner/season/edition, timer, offline replay, combined/duplicate receipt and restart")
         for client, expect, action in ((mobile, -1, 1), (tv, 24000, 2), (mobile, 0, 1)):
             subprocess.run([*client, "mirror.json", str(expect), str(action)], cwd=work, check=True, timeout=30)
         print("PASS same-account mobile favorite + history + 24s -> TV remove + restart -> mobile no cards + 0s")
