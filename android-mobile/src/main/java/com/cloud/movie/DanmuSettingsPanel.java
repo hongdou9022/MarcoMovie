@@ -518,7 +518,8 @@ public final class DanmuSettingsPanel {
         b.opacity = .9f;
         b.fontSizeSp = 11.2f;
         b.fontWeight = DEFAULT_FONT_WEIGHT;
-        b.speedMultiplier = 2f;
+        // At maximum speed the smaller text exits sooner, leaving fewer comments visible.
+        b.speedMultiplier = DEFAULT_MOBILE_SPEED;
         b.maxRows = 14;
         return b.build();
     }
@@ -526,7 +527,7 @@ public final class DanmuSettingsPanel {
     private static boolean classicActive(DanmuConfig cfg) {
         return cfg.displayArea == 1f && Math.abs(cfg.opacity - .9f) < .001f
                 && cfg.fontSizeSp == 11.2f && cfg.fontWeight == DEFAULT_FONT_WEIGHT
-                && cfg.speedMultiplier == 2f && cfg.maxRows == 14;
+                && cfg.speedMultiplier == DEFAULT_MOBILE_SPEED && cfg.maxRows == 14;
     }
 
     public static DanmuConfig resetDisplayDefaults(DanmuConfig current) {
