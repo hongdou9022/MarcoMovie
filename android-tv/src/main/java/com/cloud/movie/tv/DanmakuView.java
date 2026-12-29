@@ -132,6 +132,8 @@ final class DanmakuView extends View implements AutoCloseable {
     void enabled(boolean value) {
         enabled = value;
         setVisibility(value ? VISIBLE : GONE);
+        // A hidden overlay may miss every paused frame, including at position zero.
+        if (!value || (!showScroll && !showTop && !showBottom)) smoothClock.reset();
         if (!value) {
             cancelPausedFrame();
             lastDrawNanos = 0L;
@@ -325,6 +327,7 @@ final class DanmakuView extends View implements AutoCloseable {
     /** Immediately invalidates in-flight loads and wipes all displayed danmu text. */
     void clearAll() {
         cancelPausedFrame();
+        smoothClock.reset();
         tracedVisible = false;
         request++;
         detachSegmentCache();

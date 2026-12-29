@@ -40,6 +40,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public static final int MAX_TOTAL_ITEMS = 18000;
     public static final int MAX_SESSION_410_REFRESHES = 3;
     public static final long SEEK_DEBOUNCE_MS = 180L;
+    private static final long BACKWARD_TOLERANCE_MS = 100L;
 
     public interface Listener {
         void onWindowReady(int windowIndex, int count);
@@ -1410,7 +1411,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     || Math.abs(fontSizePx - lastFontSizePx) > 0.25f;
             boolean timeJumped =
                     lastEffectiveMs != Long.MIN_VALUE
-                            && (effectiveMs < lastEffectiveMs - 100L
+                            && (effectiveMs < lastEffectiveMs - BACKWARD_TOLERANCE_MS
                                     || effectiveMs > lastEffectiveMs + 3000L);
             if (geometryChanged || timeJumped) {
                 reset();
@@ -1894,14 +1895,19 @@ public final class DanmuSegmentCache implements AutoCloseable {
      * jumps that would trigger {@link LayoutEngine#reset()}.
      */
     public static final class SmoothClock {
+        private static final long MAX_INTERPOLATION_MS = 500L;
         private int lastRawPos = -1;
-        private long smoothBasePosMs = -1L;
+        private double interpolatedMs;
+        private long remainingWallMs;
+        private long lastShownMs = -1L;
         private long lastSampleWallMs = 0L;
         private float playSpeed = 1.0f;
 
         public void reset() {
             lastRawPos = -1;
-            smoothBasePosMs = -1L;
+            interpolatedMs = 0;
+            remainingWallMs = 0;
+            lastShownMs = -1L;
             lastSampleWallMs = 0L;
         }
 
@@ -1911,40 +1917,35 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
         public void setPlaySpeed(float speed, int currentRawPos, boolean playing, long wallMs) {
             float clamped = Math.max(0.5f, Math.min(2.0f, speed));
-            if (playing && lastRawPos >= 0) {
-                smoothBasePosMs = sample(currentRawPos, true, wallMs);
-                lastSampleWallMs = wallMs;
-            }
+            // Finish the previous speed's interval without restarting a frozen tick.
+            if (lastRawPos >= 0) sample(currentRawPos, playing, wallMs);
             playSpeed = clamped;
         }
 
         public long sample(int raw, boolean playing, long wallMs) {
             if (!playing) {
-                lastRawPos = raw;
-                smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
+                reset();
                 return raw;
             }
-            if (lastRawPos < 0 || Math.abs(raw - lastRawPos) > 1200) {
-                lastRawPos = raw;
-                smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
-                return raw;
-            }
-            if (raw != lastRawPos) {
-                long prevElapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-                long prevInterp = smoothBasePosMs + Math.round(prevElapsed * playSpeed);
-                if (raw >= lastRawPos && raw < prevInterp) {
-                    smoothBasePosMs = prevInterp;
-                } else {
-                    smoothBasePosMs = raw;
-                }
+            // Compare raw ticks, not the interpolated position. A small backwards
+            // wobble after a stall must not look like a seek and replay active rows.
+            boolean rewind = raw < lastRawPos - BACKWARD_TOLERANCE_MS;
+            if (lastRawPos < 0 || raw > lastRawPos || rewind) {
+                interpolatedMs = raw;
+                remainingWallMs = MAX_INTERPOLATION_MS;
+                lastShownMs = rewind ? raw : Math.max(lastShownMs, raw);
                 lastRawPos = raw;
                 lastSampleWallMs = wallMs;
-                return smoothBasePosMs;
+                return lastShownMs;
             }
-            long elapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-            return smoothBasePosMs + Math.round(elapsed * playSpeed);
+            // Keep fractional time between draws. Round only for display, and hold
+            // the previous position if a fresh player tick has not caught up yet.
+            long elapsed = Math.max(0L, Math.min(remainingWallMs, wallMs - lastSampleWallMs));
+            lastSampleWallMs += elapsed;
+            remainingWallMs -= elapsed;
+            interpolatedMs += elapsed * (double) playSpeed;
+            lastShownMs = Math.max(lastShownMs, Math.round(interpolatedMs));
+            return lastShownMs;
         }
     }
 }

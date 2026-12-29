@@ -846,7 +846,68 @@ public final class DanmuEngineChecks {
         check(lane4Recover == 4, "P90 recovery 4->5 preserves in-flight lane continuity");
     }
 
+    private static void testTvPlaybackClock() {
+        // At 60 Hz the wall clock alternates 16/17 ms steps. Rounding each 17 * 1.5
+        // to 26 ms and using that prediction as the next base advances 1.2 s/minute.
+        for (float speed : new float[]{.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f}) {
+            SmoothClock clock = new SmoothClock();
+            clock.setPlaySpeed(speed, 0, true, 0);
+            long worst = 0;
+            for (int frame = 0; frame <= 3600; frame++) {
+                long wall = Math.round(frame * 1000d / 60);
+                int raw = (int) Math.round(wall * (double) speed);
+                worst = Math.max(worst, Math.abs(clock.sample(raw, true, wall) - raw));
+            }
+            check(worst == 0, "CT136 no drift with fresh 60 Hz ticks at " + speed + "x, max ms=" + worst);
+        }
+
+        SmoothClock clock = new SmoothClock();
+        long shown = clock.sample(0, true, 0);
+        for (int i = 1; i <= 20; i++) {
+            long wall = i * 400L;
+            int raw = i * 100;
+            long interpolated = clock.sample(raw - 100, true, wall - 20);
+            long corrected = clock.sample(raw, true, wall);
+            if (interpolated < shown || corrected < interpolated || corrected > raw + 500)
+                throw new AssertionError("CT136 unbounded delayed tick " + raw + " -> " + corrected);
+            shown = corrected;
+        }
+        check(clock.sample(2500, true, 8100) == 2500, "CT136 media clock catches up after slow ticks");
+        check(clock.sample(2500, true, 9100) == 3000, "CT136 frozen tick extrapolates at most 500 ms");
+        check(clock.sample(2500, false, 9200) == 2500, "CT136 pause uses the actual player position");
+        check(clock.sample(2500, true, 11200) == 2500, "CT136 paused wall time is not playback");
+        for (int i = 1; i <= 20; i++) {
+            clock.setPlaySpeed((i % 2 == 0) ? 1f : 2f, 2500, true, 11200 + i * 200L);
+        }
+        // Only the first 500 wall ms count: 200 at 1x, 200 at 2x, 100 at 1x.
+        check(clock.sample(2500, true, 15400) == 3200, "CT136 speed changes cannot extend a frozen tick");
+        check(clock.sample(2499, true, 15416) == 3200 && clock.sample(2400, true, 15432) == 3200
+                && clock.sample(2500, true, 16500) == 3200, "CT136 jitter cannot rewind or restart the clock");
+        check(clock.sample(2399, true, 16516) == 2399, "CT136 larger rewind re-anchors immediately");
+        clock.reset();
+        clock.setPlaySpeed(1f, 10000, true, 0);
+        clock.sample(10000, true, 0);
+        check(clock.sample(9999, true, 180) == 10180 && clock.sample(10000, true, 200) == 10200,
+                "CT136 jitter during interpolation keeps the same anchor");
+        clock.setPlaySpeed(2f, 9999, true, 200);
+        check(clock.sample(10000, true, 500) == 10800 && clock.sample(10000, true, 1500) == 10800,
+                "CT136 speed changes share the remaining wall time");
+        clock.sample(10100, true, 1516);
+        clock.setPlaySpeed(1f, 10100, true, 1532);
+        check(clock.sample(10100, true, 2040) == 10800,
+                "CT136 late progress and speed change do not extrapolate from an early drawing");
+        clock.reset();
+        clock.sample(0, true, 0);
+        clock.setPlaySpeed(2f, 0, false, 100);
+        check(clock.sample(0, true, 5000) == 0, "CT136 speed changed while paused without a paused draw");
+        clock.reset();
+        check(clock.sample(1800000, true, 15416) == 1800000
+                        && clock.sample(1800017, true, 15433) == 1800017,
+                "CT136 a cold seek starts with the target clock");
+    }
+
     private static void testSpeedBoostMonotonicReAnchorAndModePurge(boolean includeHttp) throws Exception {
+        testTvPlaybackClock();
         // M2 speed boost (1.0x -> 2.0x -> 1.0x) mid-tick must NEVER jump backwards or wipe danmu
         SmoothClock clock = new SmoothClock();
         clock.setPlaySpeed(2.0f, 10000, true, 0L);

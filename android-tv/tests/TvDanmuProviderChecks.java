@@ -303,11 +303,54 @@ public final class TvDanmuProviderChecks {
         check(expected == actual, SHOW + " " + label + " -> " + actual + " in " + Arrays.toString(rows));
     }
 
+    private static void sameDayCatalogue(String[] titles) throws IOException {
+        JSONObject group = json("success", true, "animes", new JSONArray().put(show("imgo", 1)
+                .put("animeTitle", SHOW + "(2026)【综艺】from imgo")));
+        JSONArray rows = new JSONArray();
+        for (int i = titles.length - 1; i >= 0; i--) {
+            rows.put(json("episodeTitle", titles[i], "url", "page" + i));
+        }
+        TvDanmuProvider source = new TvDanmuProvider(new TvDanmuProvider.Engine() {
+            public boolean supportsWindow(String url) { return true; }
+            public JSONObject call(String method, JSONObject args, long timeout, CancellationToken t) {
+                if ("search".equals(method)) return group;
+                if ("detail".equals(method)) return json("success", true, "bangumi",
+                        json("animeTitle", SHOW, "episodes", rows));
+                throw new AssertionError(method);
+            }
+        });
+        CancellationToken token = new CancellationToken();
+        MatchQuery day = new MatchQuery(SHOW, "20261022", 1, 0);
+        Candidate early = source.early(day, 2026, false, token, group);
+        List<Candidate> full = source.match(day, 2026, false, token);
+        check(early == null && full.isEmpty(), "Bare date early=" + (early == null ? "-" : early.episodeTitle)
+                + " full=" + (full.isEmpty() ? "-" : full.get(0).episodeTitle) + " in " + Arrays.toString(titles));
+        List<Candidate> manual = source.listEpisodes("builtin:imgo", "1", token);
+        check(manual.size() == titles.length, "Keep every manual option on an ambiguous date");
+        String[] labels = {"20261022第1期", "20261022第2期", "20261029上", "261029下"};
+        for (int i = 0; i < labels.length; i++) {
+            Candidate picked = manual.get(titles.length - 1 - i);
+            String binding = picked.boundEpisodeId;
+            check(titles[i].equals(picked.episodeTitle)
+                    && binding.equals(source.earlySaved(binding, token, group).boundEpisodeId)
+                    && binding.equals(source.saved(SHOW, binding, token).boundEpisodeId), "Pinned " + titles[i]);
+            MatchQuery exact = new MatchQuery(SHOW, labels[i], 90, 0);
+            List<Candidate> hits = source.match(exact, 2026, false, token);
+            check(hits.size() == 1 && binding.equals(hits.get(0).boundEpisodeId)
+                    && binding.equals(source.early(exact, 2026, false, token, group).boundEpisodeId),
+                    "Exact issue or half " + labels[i]);
+        }
+    }
+
     private static void varietyDates() throws IOException {
-        for (String[] official : Arrays.asList(
-                new String[] {"2026-10-22 第1期", "2026-10-22 第2期", "2026-10-29 第3期上", "2026-10-29 第3期下"},
-                new String[] {"【imgo】 2026-10-22 第1期：副标题", "【imgo】 2026-10-22 第2期：相聚",
-                        "【imgo】 2026-10-29 第3期上：话需讲清楚", "【imgo】 2026-10-29 第3期下：再见"})) {
+        for (int captions = 0; captions < 4; captions++) {
+            String[] official = {
+                    (captions & 1) == 0 ? "2026-10-22 第1期" : "【imgo】 2026-10-22 第1期：再见朋友！出发前采",
+                    (captions & 2) == 0 ? "2026-10-22 第2期" : "【imgo】 2026-10-22 第2期：朋友再见！尴尬",
+                    (captions & 1) == 0 ? "2026-10-29 第3期上" : "【imgo】 2026-10-29 第3期上：话需讲清楚",
+                    (captions & 2) == 0 ? "2026-10-29 第3期下" : "【imgo】 2026-10-29 第3期下：这一刻我等了好久"
+            };
+            sameDayCatalogue(official);
             variety(0, "第1期", official);
             variety(0, "20261022第1期", official);
             variety(0, "第20261022期第01期", official);
