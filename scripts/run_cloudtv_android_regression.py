@@ -14,6 +14,7 @@ def commands():
         tests = f"android-{edition}/tests"
         for scenario in ("match", "playback", "provider", "ct46", "ct56"):
             yield (f"{tests}/run_{edition}_danmu_{scenario}_checks.py",)
+        yield (f"{tests}/run_{edition}_request_scope_checks.py",)
         yield ("scripts/test_cloudtv_identity.py", edition)
         yield (f"{tests}/run_viewing_refresh_checks.py",)
         yield (f"{tests}/run_viewing_webdav_boundary_checks.py",)

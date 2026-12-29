@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -220,8 +221,17 @@ def run(tv):
         work = Path(out)
         (work / 'Checks.java').write_text(f'package {package};\n' + host, 'utf8')
         (work / 'Looper.java').write_text(LOOPER, 'utf8')
-        cp = os.pathsep.join(map(str, (work, module / 'tests/lib/json-20240303.jar',
-                                        ROOT / 'tools' / ('android-36' if tv else 'android-35') / 'android.jar')))
+        # The two projects have different resolvers with the same module names.
+        # Isolate their imports so TV cannot inherit the phone's SDK or JSON path.
+        jars = subprocess.check_output(
+            [sys.executable, '-B', '-X', 'utf8', '-c',
+             'from android_compile_support import ensure_android_jar; '
+             'from java_dependencies import ensure_json_jar; '
+             'print(ensure_json_jar().resolve()); print(ensure_android_jar().resolve())'],
+            cwd=module / 'tests', encoding='utf8',
+        ).splitlines()
+        json_jar, android_jar = jars
+        cp = os.pathsep.join((str(work), json_jar, android_jar))
         subprocess.run([BIN / 'javac', '-encoding', 'UTF-8', '-cp', cp, '-d', work,
                         work / 'Checks.java', work / 'Looper.java', src / (scoped + '.java'),
                         ROOT / 'shared/java/com/cloud/movie/sync/LanLibrary.java',
