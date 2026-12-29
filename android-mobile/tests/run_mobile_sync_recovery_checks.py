@@ -125,6 +125,7 @@ def main():
             groups += [[case+version] for case in ("rebind", "withdraw", "unsent", "pinmove", "addmove")]
             groups += [[case+version, "read-"+case+version] for case in ("cleared", "rewind")]
         groups.append(["timers"])
+        groups += [["recheck"], ["recheck-held"], ["recheck-account"], ["recheck-save", "recheck-cold"]]
         if args.scale:
             groups.append(["scale"])
         failed = []

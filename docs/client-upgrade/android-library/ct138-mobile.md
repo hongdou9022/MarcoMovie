@@ -4,7 +4,7 @@
 
 ## 复现与修复
 
-[专项脚本](../../../android-mobile/tests/run_mobile_sync_recovery_checks.py) 对同一组 [JVM 场景](../../../android-mobile/tests/MobileSyncRecovery.java.in) 先编译旧版，再单独编译工作树。首轮基线 15 项中 8 项失败，修复后 15 项全过，另通过 5,000 部专项。追加复核后共 34 个小规模 JVM 步骤。
+[专项脚本](../../../android-mobile/tests/run_mobile_sync_recovery_checks.py) 对同一组 [JVM 场景](../../../android-mobile/tests/MobileSyncRecovery.java.in) 先编译旧版，再单独编译工作树。首轮基线 15 项中 8 项失败，修复后 15 项全过，另通过 5,000 部专项。两轮追加复核后共 39 个小规模 JVM 步骤。
 
 | 场景 | 基线现象 | 修复与复验 |
 | --- | --- | --- |
@@ -32,6 +32,16 @@
 | `timers` | `switchedEdition` 遇到已失效的本机选版，首次采样只读开库 3 次，随后 120 次又开 120 次。未选择版本和有效主版分别为 2、0 | 现有采样字段 `editionHint` 记录请求的版本，采样行仍保存实际解析结果。复用首次查询，按选择、来源和游标变化重新核对。三组均为首次 2 次，后续 120 次 0 次，无上传 |
 
 全屏、内嵌和悬浮播放按 [WatchHistory.enqueueUpsert](../../../android-mobile/src/main/java/com/cloud/movie/WatchHistory.java) 的存储执行器入队。写入再经 [MobileScopedLibrary](../../../android-mobile/src/main/java/com/cloud/movie/MobileScopedLibrary.java) 调用同步记录逻辑。另在临时目录以主工程已编译类为只读依赖，编译本树真实 `WatchHistory`，将其持久化回调接到专项夹具的生产 `record`。失效选版下 121 次非边界写入全部回调于 `playback-storage`，共 2 次只读开库，上传队列为空。开库计数来自 JDBC 适配层，未在设备上测量主线程帧耗时或文件系统调用。
+
+## 追加复核　失效剪辑在增量中恢复
+
+用 `--ref 930d5da0` 复现同一集在恢复选版后漏发首帧。手机 `recheck`、`recheck-account`、`recheck-save` → `recheck-cold` 分别覆盖同一会话、A → B → A 及新 JVM。三条路径都只留下指向新剪辑的本机采样，来源修订已经是 13，观察版本仍为 11，历史和进度两项均未生成。
+
+手机端现在先核对采样所处的进程、登录代次及同步游标，再判断是否切版。版本提示不变时也可能需要重新解析来源。
+
+- 在游标 11 选择不可用的剪辑，实际解析为主版。无关影片增量将缓存游标推进到 12，原观察版本仍为 11。刷新读取版本和来源各一次，后续 120 次计时保存没有开库或入队。相同游标下，同一会话直接复用缓存，换号返回或重启首次需重新读取两次。
+- 游标 13 恢复所选剪辑。下一次正位置采样产生同一首帧的历史和进度。实际组装的两个操作均为主体 `show`、版本 `cut`、集号 `ep-1`、来源 `restored`，来源修订与观察版本均为 13。账号 B 的采样和队列保持不变。
+- `recheck-held` 保留原冲突待办和标记。无关增量后的本机暂存仍以 11 为观察版本，恢复选版也没有移动历史指针。新增 5 个步骤与此前 34 个步骤全部通过。
 
 ## 5,000 部宿主样本
 

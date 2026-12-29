@@ -118,8 +118,13 @@ final class ViewingLibrary {
                             && row.optString("cloudMedia").equals(priorSample.optString("cloudMedia"));
                     boolean same=sameEpisode && !hintChanged && hint.equals(saved.optString("editionHint",
                             priorSample.optString("cloudEdition","main")));
+                    // A previously unavailable pin may now resolve to another edition.
+                    // Recheck before classifying the save, keeping observed if the version is unchanged.
+                    boolean reuseSource=v2 && same && saved.has("capturedSource")
+                            && saved.optLong("captureCursor",-1)==s.cursor()
+                            && PROCESS.equals(saved.optString("process")) && s.generation==saved.optLong("gen",-1);
                     JSONObject resolved=null;
-                    if(!first && v2 && !same && (hintChanged || sameEpisode ||
+                    if(!first && v2 && !reuseSource && (hintChanged || sameEpisode ||
                             !old.optString("cloudMedia").isEmpty() && !hint.equals(old.optString("cloudEdition","main")))){
                         // Compare actual versions, then reuse this lookup when saving a timer sample.
                         resolved=sampleRow(row);
@@ -151,10 +156,14 @@ final class ViewingLibrary {
                         JSONObject sample=new JSONObject().put("ep",ep).put("row",resolved!=null?resolved:sampleRow(row))
                                 .put("process",PROCESS).put("gen",s.generation).put("observed",observed);
                         if(v2){
-                            if(same&&saved.has("capturedSource")&&saved.optLong("captureCursor",-1)==s.cursor()){sample.put("capturedSource",saved.getString("capturedSource")).put("capturedSourceRevision",saved.optLong("capturedSourceRevision"));for(String fieldName:new String[]{"capturedMedia","capturedEpisode","mapped"})
-                                if(saved.has(fieldName))sample.put(fieldName,saved.get(fieldName));
-                            JSONObject prevRow=saved.optJSONObject("row");if(prevRow!=null&&prevRow.has("cloudEdition"))sample.getJSONObject("row").put("cloudEdition",prevRow.getString("cloudEdition"));}
-                            else {
+                            if(reuseSource){
+                                sample.put("capturedSource",saved.getString("capturedSource"))
+                                        .put("capturedSourceRevision",saved.optLong("capturedSourceRevision"));
+                                for(String fieldName:new String[]{"capturedMedia","capturedEpisode","mapped"})
+                                    if(saved.has(fieldName))sample.put(fieldName,saved.get(fieldName));
+                                if(priorSample.has("cloudEdition"))
+                                    sample.getJSONObject("row").put("cloudEdition",priorSample.getString("cloudEdition"));
+                            }else {
                                 JSONObject sampleData=sample.getJSONObject("row");
                                 if(resolved==null)s.recordEdition(sampleData);
                                 s.stampSource(sample,sampleData);
