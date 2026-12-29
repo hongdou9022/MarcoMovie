@@ -1,0 +1,385 @@
+package com.cloud.movie.tv;
+
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.concurrent.Callable;
+
+// The two queues separate immediate main-thread delivery from the 1 Hz clock.
+// No sleeps. Only platform / engine methods and unrelated page actions are doubles.
+final class TvOutputWatchdogProbe {
+    static boolean baseline;
+    static int checks;
+    static void check(boolean ok, String why) {
+        checks++;
+        if (!ok) throw new AssertionError(why);
+    }
+
+    static class SystemClock {
+        static long now;
+        static long elapsedRealtime(){return now;}
+    }
+    static class Surface { boolean valid=true; boolean isValid(){return valid;} }
+    static class VideoOutput {
+        int getWidth(){return 640;} int getHeight(){return 480;}
+        boolean usesSurfaceView(){return true;}
+        void setHdrContent(boolean value){}
+        static void setWindowHdrMode(MainActivity a, boolean value){}
+    }
+    static class Dv5GlSurfaceBridge {
+        static Dv5GlSurfaceBridge create(Surface s){throw new AssertionError();}
+        Surface getDecoderSurface(){throw new AssertionError();}
+        void setViewportSize(int w,int h){} void release(){}
+    }
+    static class Engine {
+        int attaches, detaches;
+        Runnable onDetach,onAttach;
+        Object error;
+        Object getPlayerError(){return error;}
+        long getTotalBufferedDuration(){return 0;}
+        void setVideoSurface(Surface value){
+            if(value!=null){attaches++;if(onAttach!=null)onAttach.run();return;}
+            detaches++;
+            if(onDetach!=null)onDetach.run();
+        }
+    }
+    static class EventTime {}
+    static class Player {static final int STATE_BUFFERING=2, STATE_READY=3, STATE_ENDED=4;}
+    static class PlaybackException {static final int ERROR_CODE_DECODING_FORMAT_UNSUPPORTED=4005;}
+    static class MoviePlayer {
+        interface OnVideoOutputListener {void onFirstFrameRendered(MoviePlayer mp,Surface value,long ms);}
+        interface Prepared {void onPrepared(MoviePlayer mp);}
+        interface Completion {void onCompletion(MoviePlayer mp);}
+        interface ErrorListener {void onError(MoviePlayer mp,int what,int extra);}
+        MainActivity main;
+        Prepared preparedListener;
+        OnVideoOutputListener videoOutputListener;
+        Completion completionListener;
+        ErrorListener errorListener;
+        Engine exo=new Engine();
+        Surface currentSurface;
+        Dv5GlSurfaceBridge dv5GlBridge;
+        String lastError;
+        boolean released, ijkMode, dv5GlToneMap, firstFrameRenderedOnCurrentSurface, playing;
+        boolean readySent, bufferingActive, exoSeekDiscontinuitySeen, unsupportedVideo;
+        int lastSurfaceWidth,lastSurfaceHeight,pendingHlsResume,bufferedUnderruns,audioRebuffers,reads;
+        long firstFrameMs=-1,prepareStarted=1,minBufferedMs,exoPendingSeekGen;
+        MoviePlayer loadControl=this;
+        void finishInitialTransfer(){} void notifyFileOpened(){}
+        void notifyBufferingChanged(boolean b,int v){} void confirmSeekCompleted(long g){}
+        long completedSeekGeneration(){return 0;}
+        <T> T onMain(Callable<T> work){
+            try{return work.call();}catch(Exception e){throw new IllegalStateException(e);}
+        }
+        void start(){playing=true;} void pause(){playing=false;}
+        boolean isPlaying(){return playing;}
+        boolean isRebufferingWithPlayIntent(){return false;}
+        int getCurrentPosition(){reads++;return 42;}
+        int getDuration(){return 200000;}
+        void seekTo(int pos){throw new AssertionError();}
+        boolean isHdrVideo(){return false;} Boolean hasConfirmedVideoTrack(){return true;}
+        String mediaBadges(){return "";}
+        // PLAYER
+    }
+    static class NativePlayer extends MoviePlayer {
+        final Engine nativeOutput=new Engine();
+        NativePlayer(){exo=null;}
+        @Override public void setSurface(Surface value){nativeOutput.setVideoSurface(value);}
+    }
+    static class MpvPlayer extends NativePlayer {}
+    static class SystemPlayer extends NativePlayer {}
+    static class Cms {
+        static class Media extends HashMap<String,Object> {
+            boolean has(String key){return containsKey(key);}
+            boolean optBoolean(String key){return Boolean.TRUE.equals(get(key));}
+        }
+        static class Episode {Media media=new Media();}
+        static class Site {String key="vod",api="";}
+        static class Video {String id="v";}
+    }
+    static class PlayerChrome {
+        boolean quietStartup,buffering,isLiveStream,loading,waitingForFirstFrame,terminalError;
+        void setHdrSurfaceActive(boolean h){} void update(){} void updatePlaybackHud(Object... args){}
+    }
+    static class Controls {
+        Cms.Site site;
+        Cms.Video video;
+        long cost;
+        Runnable during;
+        void prepared(){SystemClock.now+=cost;if(during!=null)during.run();}
+        boolean isUserSeeking(){return false;}
+        int displayPosition(int pos){return pos;}
+        void recordUserSeek(int pos){} void tick(){}
+    }
+    static class MainActivity {
+        int generation=7,playbackSessionId=11,resumeAt,position,prerollEnd,duration,blackScreenRecoveryCount;
+        boolean foreground=true,prepared,playing,historyFallbackInFlight,changingMiniEpisode,playerLocked;
+        boolean active,controlsVisible,finishing;
+        MainActivity ui=this,playStatus=this,seekGesture=this,playingBookmark,liveOsd,embyReporter,playClock;
+        Object historyFallbackBookmark,activeLine,activeEpisode,tvCheckpoint;
+        MoviePlayer player,failed;
+        Controls playbackControls;
+        TvHistoryResumeRecovery historyResumeRecovery;
+        PlayerChrome playerChrome;
+        PlaybackOutputState playbackOutputState;
+        Runnable playbackClock,delayed;
+        ArrayDeque<Runnable> queue=new ArrayDeque<>();
+        void removeCallbacks(Runnable r){queue.remove(r);if(delayed==r)delayed=null;}
+        void post(Runnable r){queue.add(r);}
+        void postDelayed(Runnable r,long ms){check(ms==1000 && delayed==null,"clock duplicated");delayed=r;}
+        void drain(){while(!queue.isEmpty())queue.remove().run();}
+        void tick(long dt){
+            SystemClock.now+=dt;
+            Runnable r=delayed; delayed=null;
+            check(r!=null,"clock lost"); r.run();
+        }
+        boolean isFinishing(){return finishing;}
+        boolean isTvDevice(){return true;} boolean isLive(){return false;} boolean isCast(){return false;}
+        void setText(String s){} String getText(){return "";} void toast(String s){}
+        void prepared(Object... args){} void update(Object... args){}
+    }
+    static class TvHistoryResumeRecovery {
+        Runnable timeout;
+        boolean current(MainActivity a){return true;} boolean matches(Object... args){return false;}
+        long remaining(long now){return 1;} boolean acceptsDuration(int d){return true;}
+    }
+    static class LiveController {
+        static final String TV_LIVE_PLAY_STATUS="";
+        static boolean ownsLiveAttempt(Object... args){return true;}
+        static boolean isTvLivePlayback(MainActivity a){return false;}
+    }
+    static class TvHandoffClock {static boolean acceptsTransfer(Object... args){return true;}}
+    static class TvDanmuPlayback {static void trace(String s){}}
+    static class TvWatchedEpisodeStill {static void afterFirstFrame(Object... args){}}
+    static class CatalogScreen {static void retryHistoryResumeStartup(Object... args){throw new AssertionError();}}
+    static class Toast {
+        static final int LENGTH_LONG=1;
+        static Toast makeText(Object... args){throw new AssertionError();} void show(){}
+    }
+    static class CrashReportStore {
+        enum ExitPhase {PLAYER_PREPARED}
+        static void notePlayerState(Object... args){}
+    }
+    static class SourcePreferences {static void notePlayback(Object... args){}}
+    static class AppLog {static void w(Object... args){}}
+    static boolean isMpvVoConfigured(Object... args){return false;}
+    static boolean audioStallFallback(Object... args){return false;}
+    static void finishAudioStall(Object... args){throw new AssertionError();}
+    static void releaseFailedVod(Object... args){throw new AssertionError();}
+    static void handleRecoverablePlaybackException(MainActivity a,int ticket,int sessionId,MoviePlayer failed,
+            Cms.Site s,Cms.Video v,Cms.Episode ep,String phase,Throwable error){
+        check("watchdog.rebind".equals(phase),"unexpected failure "+phase);
+        a.failed=failed;
+    }
+    static int safeCurrentPosition(MoviePlayer m){return m.getCurrentPosition();}
+    static void playerPage(Object... args){throw new AssertionError();}
+    static void resolvePlayer(Object... args){throw new AssertionError();}
+    static void updatePlaybackScreenOn(Object... args){} static void savePlaybackHistoryOnPrepared(Object... args){}
+    static void minimizePlayback(Object... args){} static void showControls(Object... args){}
+    static void scheduleHide(Object... args){} static void updateInMemoryBookmark(Object... args){}
+    static void savePlaybackHistory(Object... args){} static void previewSeek(Object... args){}
+    static void syncChromeLoadingForOutputState(Object... args){} static String formatTime(int pos){return "";}
+    static void finishAndFlushSeek(Object... args){} static void observePendingHistoryMigration(Object... args){}
+    static void notifyPendingHistoryMigrationSeek(Object... args){}
+    // CONTROLLER
+
+    final MainActivity a=new MainActivity();
+    final int ticket=a.generation,sessionId=a.playbackSessionId;
+    final PlayerPageOwner owner=new PlayerPageOwner(a,ticket,sessionId);
+    final Controls controls=new Controls();
+    final VideoOutput surface=new VideoOutput();
+    final Surface[] activeSurface={new Surface()};
+    final Cms.Site s=new Cms.Site();
+    final Cms.Video v=new Cms.Video();
+    final Cms.Episode ep=new Cms.Episode();
+    final boolean playWhenPrepared;
+    final MoviePlayer ready;
+    final PlaybackOutputState outputState;
+    int latestVideoWidth,latestVideoHeight;
+    static class Live {void ready(){} boolean isCurrent(){return true;}}
+    Live liveWatchdog;
+    void warnAboutDolbyVision(MoviePlayer m){} void recordLiveSuccess(){} String preparedStatus(){return "";}
+    // CALLBACKS
+
+    TvOutputWatchdogProbe(MoviePlayer player,boolean play,long cost){
+        SystemClock.now=100;
+        playWhenPrepared=play;
+        controls.cost=cost;
+        ready=a.player=player;
+        ready.main=a;
+        ready.videoOutputListener=this::onFirstFrameRendered;
+        ready.preparedListener=this::onPrepared;
+        outputState=a.playbackOutputState=new PlaybackOutputState(sessionId,player instanceof MpvPlayer,true);
+        attach(activeSurface[0]);
+    }
+    void attach(Surface next){
+        activeSurface[0]=next;
+        ready.setSurface(next);
+        outputState.onSurfaceAttached(System.identityHashCode(next),true,SystemClock.now);
+    }
+    void prepare(){ready.onPlaybackStateChanged(Player.STATE_READY);}
+    void render(){ready.onRenderedFirstFrame(null,activeSurface[0],SystemClock.now);}
+    void expectRecoveries(int count,String why){
+        check(a.blackScreenRecoveryCount==count && outputState.recoveryAttempts==count,
+                why+" recoveries="+a.blackScreenRecoveryCount+" budget="+outputState.recoveryAttempts);
+    }
+
+    static void queuedFrame(boolean beforePage){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,4001);
+        // A frame can be waiting either for Media3 analytics or just for the page listener.
+        p.controls.during=()->{if(beforePage)p.render();else p.a.post(p::render);};
+        p.prepare();
+        check(p.outputState.firstFrameMs==-1,"page notified synchronously");
+        p.a.drain();
+        p.expectRecoveries(baseline?1:0,"queued "+(beforePage?"page":"analytics"));
+        check(p.ready.exo.detaches==(baseline?1:0),"queued frame detached");
+        check(p.outputState.firstFrameMs==4100,"page lost first frame");
+        check(p.a.delayed!=null,"first tick lost");
+    }
+    static void laterFrame(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,0);
+        p.prepare(); p.a.drain();
+        p.render();
+        p.ready.setSurface(p.activeSurface[0]);
+        p.a.tick(4000);
+        p.expectRecoveries(baseline?1:0,"periodic clock beat page notification");
+        p.a.drain();
+        check(p.outputState.firstFrameMs==99,"first-frame timing");
+    }
+    static void obsoleteTick(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,4000);
+        p.prepare();
+        MoviePlayer replacement=new MoviePlayer();
+        p.a.player=replacement;
+        p.a.drain();
+        check(replacement.reads==0 && replacement.exo.detaches==0,"stale tick touched replacement");
+        check((p.a.delayed!=null)==baseline,"stale tick rescheduled");
+        p.expectRecoveries(baseline?1:0,"obsolete slow prepare");
+    }
+    static void paused(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),false,4100);
+        p.prepare(); p.a.drain();
+        check(!p.ready.playing && !p.a.playing,"paused start played");
+        p.expectRecoveries(baseline?1:0,"paused start");
+        check(p.outputState.playing==baseline && p.outputState.userWantsPlay==baseline,"paused intent");
+        if(baseline)return;
+        p.a.tick(8000);
+        p.expectRecoveries(0,"paused timer");
+        requestPlayback(p.a,true);
+        check(p.ready.playing && p.outputState.waitingSinceMs==SystemClock.now,"resume timestamp");
+        p.a.tick(3999);p.expectRecoveries(0,"early after resume");
+        p.a.tick(1);p.expectRecoveries(1,"resume recovery");
+    }
+    static void blackScreen(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,3999);
+        p.prepare();
+        check(p.a.queue.isEmpty() && p.a.delayed!=null,"fast READY deferred");
+        p.expectRecoveries(0,"early rebind");
+        p.a.tick(1);p.expectRecoveries(1,"4s rebind");
+        check(p.ready.exo.detaches==1 && p.ready.exo.attaches==2
+                && p.ready.lastSurfaceWidth==640 && p.ready.lastSurfaceHeight==480,"rebind sequence");
+        p.a.tick(2999);p.expectRecoveries(1,"early fallback");
+        p.a.tick(1);p.expectRecoveries(2,"3s fallback");
+        check(p.ep.media.optBoolean("_videoOutputFallback") && p.a.resumeAt==42
+                && p.a.queue.size()==1 && p.a.delayed==null,"one fallback with resume");
+        p=new TvOutputWatchdogProbe(new MoviePlayer(),true,4000);
+        p.prepare();p.a.drain();
+        p.expectRecoveries(1,"slow READY without frame");
+        for(NativePlayer nativePlayer:new NativePlayer[]{new SystemPlayer(),new MpvPlayer()}){
+            p=new TvOutputWatchdogProbe(nativePlayer,true,4000);
+            p.prepare();
+            p.expectRecoveries(1,"native synchronous recoveries");
+            check(nativePlayer.nativeOutput.detaches==1 && nativePlayer.nativeOutput.attaches==2,"native rebind");
+        }
+    }
+    static void staleFrame(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,0);
+        p.prepare();p.a.drain();
+        Surface old=p.activeSurface[0];
+        p.render();
+        p.attach(new Surface());
+        p.ready.onRenderedFirstFrame(null,old,SystemClock.now);
+        p.a.drain();
+        check(!p.ready.hasRenderedFirstFrameOnCurrentSurface() && p.outputState.firstFrameMs==-1,
+                "old output confirmed new surface");
+        p.a.tick(4000);p.expectRecoveries(1,"old surface blocked watchdog");
+    }
+    enum Invalidated {ERROR,SWITCH,PAGE,SESSION,OUTPUT,UNPREPARED,RELEASED,FINISH}
+    static TvOutputWatchdogProbe started(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,0);
+        p.prepare();p.a.drain();
+        return p;
+    }
+    static void invalidatedDuringDetach(Invalidated why){
+        TvOutputWatchdogProbe p=started();
+        MoviePlayer replacement=new MoviePlayer();
+        p.ready.exo.onDetach=()->{
+            switch(why){
+                case ERROR:p.ready.exo.error=new Object();break; // error visible before listener delivery
+                case SWITCH:p.a.player=replacement;break;
+                case PAGE:p.a.generation++;break;
+                case SESSION:p.a.playbackSessionId++;break;
+                case OUTPUT:p.a.playbackOutputState=null;break;
+                case UNPREPARED:p.a.prepared=false;break;
+                case RELEASED:p.ready.released=true;break;
+                case FINISH:p.a.finishing=true;break;
+            }
+        };
+        p.a.tick(4000);
+        check(p.ready.exo.detaches==1,"required detach skipped "+why);
+        check(p.ready.lastSurfaceWidth+replacement.lastSurfaceWidth==(baseline?640:0),
+                "size after invalidation "+why);
+        check(p.ready.exo.attaches+replacement.exo.attaches==(baseline && why!=Invalidated.RELEASED?2:1),
+                "reattached after "+why);
+        check(replacement.reads==(baseline && why==Invalidated.SWITCH?1:0),"new player read "+why);
+        check((p.a.failed!=null)==(baseline && why==Invalidated.RELEASED),"second recovery "+why);
+        if(!baseline)check(p.a.delayed==null,"retired clock "+why);
+    }
+    static void thrownDetach(boolean replace){
+        TvOutputWatchdogProbe p=started();
+        MoviePlayer replacement=new MoviePlayer();
+        p.ready.exo.onDetach=()->{
+            if(replace)p.a.player=replacement;
+            throw new IllegalStateException();
+        };
+        p.a.tick(4000);
+        check(p.a.failed==(baseline && replace?replacement:p.ready),"wrong rebind failure target");
+        check(p.ready.exo.attaches==1 && replacement.exo.attaches==0 && p.a.delayed==null,"failed rebind");
+    }
+    static void interruptedRebind(){
+        for(Invalidated why:Invalidated.values())invalidatedDuringDetach(why);
+        thrownDetach(false);thrownDetach(true);
+        TvOutputWatchdogProbe errored=started();
+        errored.ready.exo.error=new Object();
+        errored.a.tick(4000);
+        check(errored.ready.exo.detaches==(baseline?1:0),"recovery on failed decoder");
+        errored.expectRecoveries(baseline?1:0,"preexisting error");
+        TvOutputWatchdogProbe confirmed=started();
+        confirmed.a.tick(4000);
+        confirmed.render();
+        confirmed.a.tick(3000);
+        confirmed.expectRecoveries(baseline?2:1,"first frame after successful rebind");
+        check(confirmed.ep.media.optBoolean("_videoOutputFallback")==baseline,"unnecessary fallback");
+        TvOutputWatchdogProbe lost=started();
+        lost.ready.exo.onDetach=()->{
+            lost.activeSurface[0]=null;
+            lost.outputState.onSurfaceDestroyed(SystemClock.now);
+        };
+        lost.a.tick(4000);
+        check(lost.ready.exo.attaches==(baseline?2:1) && lost.a.delayed!=null,
+                "surface destroyed during detach");
+        lost.attach(new Surface());lost.render();lost.a.drain();lost.a.tick(3100);
+        lost.expectRecoveries(1,"fresh surface rendered");
+        TvOutputWatchdogProbe attaching=started();
+        MoviePlayer replacement=new MoviePlayer();
+        attaching.ready.exo.onAttach=()->attaching.a.player=replacement;
+        attaching.a.tick(4000);
+        check(replacement.reads==(baseline?1:0) && (attaching.a.delayed!=null)==baseline,
+                "clock continued after attach switched player");
+    }
+    public static void main(String[] args){
+        baseline="baseline".equals(args[0]);
+        blackScreen();staleFrame();queuedFrame(false);queuedFrame(true);laterFrame();obsoleteTick();paused();
+        interruptedRebind();
+        System.out.println("TV output watchdog "+args[0]+": "+checks+" checks passed");
+    }
+}

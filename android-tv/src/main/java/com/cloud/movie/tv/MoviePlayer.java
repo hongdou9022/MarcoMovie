@@ -561,6 +561,18 @@ public class MoviePlayer {
         return firstFrameRenderedOnCurrentSurface;
     }
 
+    boolean hasRenderedFrameOn(Surface surface) {
+        return isStandardMedia3() && surface != null && surface == currentSurface
+                && firstFrameRenderedOnCurrentSurface;
+    }
+
+    // Main thread only. A detach timeout can set the Media3 error before onPlayerError runs.
+    // Native backends have no ExoPlayer and share markBaseReleased().
+    boolean canRecoverVideoOutput() {
+        return !released && (getClass() != MoviePlayer.class
+                || (exo != null && exo.getPlayerError() == null));
+    }
+
     public String videoOutputStateName() {
         if (Boolean.FALSE.equals(hasVideoTrack)) return "AUDIO_ONLY";
         if (firstFrameRenderedOnCurrentSurface) return "FIRST_FRAME_RENDERED";
