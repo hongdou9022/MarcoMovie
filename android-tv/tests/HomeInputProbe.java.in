@@ -1,0 +1,607 @@
+package com.cloud.movie.tv;
+
+import java.lang.ref.WeakReference;
+import java.util.*;
+
+// Host view tree with separate animation and handler queues. The runner inserts product methods.
+class HomeScreen {
+    static boolean before;
+    static long now;
+    static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+    static void compare(boolean ok, String message) {
+        System.out.println((before ? "BASE " : "CURRENT ") + message);
+        check(ok != before, message);
+    }
+
+    static class Queue extends ArrayDeque<Runnable> {
+        long delay;
+        void postDelayed(Runnable work, long ms) { delay=ms; add(work); }
+        void post(Runnable work) { add(work); }
+        void removeCallbacks(Runnable work) { remove(work); }
+        void drain() {
+            int limit = 500;
+            while (!isEmpty()) {
+                check(--limit > 0, "unbounded callback loop");
+                remove().run();
+            }
+        }
+    }
+    static class KeyEvent {
+        static final int ACTION_DOWN=0, ACTION_UP=1, KEYCODE_BACK=4, KEYCODE_DPAD_UP=19,
+                KEYCODE_DPAD_DOWN=20, KEYCODE_DPAD_LEFT=21, KEYCODE_DPAD_RIGHT=22;
+        int key, repeat;
+        int getAction() { return ACTION_DOWN; }
+        int getKeyCode() { return key; }
+        int getRepeatCount() { return repeat; }
+        long getDownTime() { return 1; }
+        boolean isCanceled() { return false; }
+    }
+    static class Rect { Rect(int... bounds) {} }
+    static class Gravity { static final int TOP=48; }
+    static class SystemClock { static long uptimeMillis() { return now; } }
+    static class Build { static class VERSION { static int SDK_INT; } }
+    static class ViewGroup { static class LayoutParams {} }
+    interface ViewParent { ViewParent getParent(); }
+    static class View implements ViewParent {
+        static final int NO_ID=-1, VISIBLE=0, GONE=8, FOCUS_FORWARD=2;
+        static View focus;
+        static final List<View> all = new ArrayList<>();
+        static int generateViewId() { return all.size(); }
+        int id=generateViewId(), up=-1, down=-1, left=-1, right=-1, visibility, scrollY, top, x;
+        int height=100, width=100;
+        boolean attached=true;
+        View parent;
+        String tag, text="";
+        interface OnKeyListener { boolean onKey(View v, int code, KeyEvent ev); }
+        interface OnLayoutChangeListener {
+            void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob);
+        }
+        OnLayoutChangeListener layout;
+        void addOnLayoutChangeListener(OnLayoutChangeListener value) { layout=value; }
+        void removeOnLayoutChangeListener(OnLayoutChangeListener value) { layout=null; }
+        void finishLayout() {
+            if (layout != null) layout.onLayoutChange(this,0,0,100,100,0,0,0,0);
+        }
+        View(String name) { tag=name; all.add(this); }
+        View(MainActivity a) { this("stub"); }
+        View findViewWithTag(String name) {
+            for (View v : all) if (v.attached && name.equals(v.tag)) return v;
+            return null;
+        }
+        View findViewById(int value) { return all.get(value); }
+        boolean requestFocus() { if (!isShown()) return false; focus=this; return true; }
+        void setVisibility(int value) { visibility=value; if (!isShown() && hasFocus()) focus=null; }
+        boolean hasFocus() { return focus==this; }
+        boolean isShown() { return visibility==VISIBLE && attached; }
+        boolean isFocusable() { return true; }
+        boolean isEnabled() { return true; }
+        boolean isAttachedToWindow() { return attached; }
+        boolean isLaidOut() { return false; }
+        boolean isSelected() { return true; }
+        boolean getGlobalVisibleRect(Rect r) { return isShown(); }
+        int getVisibility() { return visibility; }
+        int getId() { return id; }
+        void setId(int n) { id=n; }
+        String getTag() { return tag; }
+        public View getParent() { return parent; }
+        int getNextFocusUpId() { return up; }       void setNextFocusUpId(int i) { up=i; }
+        int getNextFocusDownId() { return down; }   void setNextFocusDownId(int i) { down=i; }
+        int getNextFocusLeftId() { return left; }   void setNextFocusLeftId(int i) { left=i; }
+        int getNextFocusRightId() { return right; } void setNextFocusRightId(int i) { right=i; }
+        int getScrollY() { return scrollY; } void scrollTo(int x,int y) { scrollY=y; }
+        int getWidth() { return width; } int getHeight() { return height; }
+        int getLeft() { return x; } int getRight() { return x+width; } int getTop() { return top; }
+        void setText(String s) { text=s; } String getText() { return text; }
+        OnKeyListener listener;
+        void setOnKeyListener(OnKeyListener cb) { listener=cb; }
+        void addFocusables(List<View> views,int d) {}
+        void requestRectangleOnScreen(Rect r,boolean b) {}
+        ViewGroup.LayoutParams getLayoutParams() { return new ViewGroup.LayoutParams(); }
+    }
+    static class LinearLayout extends View {
+        static class LayoutParams extends ViewGroup.LayoutParams {
+            int rightMargin;
+            LayoutParams(int w,int h,int weight) {}
+        }
+        final List<View> children=new ArrayList<>();
+        final Queue frames=new Queue();
+        LinearLayout() { super("row"); }
+        void addView(View v) { children.add(v); v.parent=this; }
+        void addView(View v, LayoutParams lp) { addView(v); }
+        void addView(View v,int i,ViewGroup.LayoutParams lp) { children.add(i,v); v.parent=this; }
+        void removeViewAt(int i) { children.remove(i).attached=false; }
+        int getChildCount() { return children.size(); }
+        View getChildAt(int i) { return children.get(i); }
+        void postOnAnimation(Runnable work) { frames.post(work); }
+        void removeCallbacks(Runnable work) { frames.remove(work); }
+        void setGravity(int g) {} void setClipChildren(boolean b) {}
+        void setClipToPadding(boolean b) {} void setPadding(int... n) {}
+    }
+    static class TvScrollView extends View {
+        boolean suppressNextReveal;
+        TvScrollView() { super("scroll"); }
+    }
+    static class CuratedShelfViewport extends View {
+        CuratedShelfViewport() { super("shelf"); }
+        int getScrollX() { return 0; }
+    }
+    static class Filters extends View {
+        List<List<View>> lines=new ArrayList<>(), rows=new ArrayList<>();
+        View expandButton,resetButton;
+        Filters() { super("filters"); }
+        boolean expanded() { return false; } boolean summaryShown() { return false; }
+        View entryChip(int i) { return null; } View nearest(List<View> row, View v) { return row.get(0); }
+    }
+    static class Screen {
+        boolean home=true;
+        State homeState;
+        int scroll;
+        String focus,homeReturnFocus;
+        HomeScreen retainedHome,retainedSearch;
+    }
+    static class MainActivity {
+        final Queue ui=new Queue();
+        final TvScrollView scroll=new TvScrollView();
+        final View root=new View("root"),body=root;
+        final Screen current=new Screen();
+        final Dock homeDock=new Dock(this);
+        View tvInitialFocus,autoFocus;
+        int generation,homeKeySequence;
+        boolean startupResumed,destroyed;
+        boolean layoutReady;
+        int phoneticStarts;
+        long lastUserInteractionUptimeMs,lastColdStartupTaskStartUptimeMs,lastColdStartupTaskEndUptimeMs;
+        final java.util.concurrent.atomic.AtomicInteger activeColdStartupTasks=new java.util.concurrent.atomic.AtomicInteger();
+        // DELAYS
+        void schedulePhonetic() {
+            // PHONETIC
+        }
+        void ensurePhoneticInitialized() { phoneticStarts++; }
+        boolean isOwnModalDialogShowing() { return current.retainedHome.modal; }
+        void logHomePerfBg(String task, String state, long cost) {}
+        Runnable pendingStartupHome;
+        boolean isFinishing() { return false; }
+        boolean isDestroyed() { return destroyed; }
+        long perfKeyEntryNs;
+        View getCurrentFocus() { return View.focus; }
+        boolean isTvDevice() { return true; }
+        boolean useTopDock() { return true; } boolean useBottomDock() { return false; }
+        boolean isInsideBlockedDescendant(View v) { return false; }
+        View findVisibleFocusableByTag(View v, String s) { return null; }
+        static boolean isHomePerfLogEnabled() { return false; }
+        void logHomePerfBg(String task, String state, long wall, long cost) {}
+        long perfHomeElapsedMs(long t) { return t; }
+        LinearLayout row() { return new LinearLayout(); }
+        int dp(int n) { return n; } void smoothHomeScroll(int y) {}
+        void keyDown(KeyEvent event) {
+            // KEY
+        }
+        // ACTIVITY
+    }
+    // NAV
+    static class Dock {
+        final MainActivity a;
+        int homeIndex;
+        boolean topMode=true,tvTopLabeled=true,horizontal=true,bottomMode,tvLeft;
+        View[] items=new View[9];
+        WeakReference<View> menuReturnRef;
+        TvV17Navigation navigation=new TvV17Navigation();
+        HorizontalPress horizontalPress=new HorizontalPress();
+        Dock(MainActivity host) {
+            a=host;
+            for (int i=0; i<items.length; i++) items[i]=new View(i==0 ? "nav-home" : "nav-"+i);
+        }
+        void updateTopFocusBoost(boolean show) {}
+        void syncScrollYImmediate(int y) {} void leftEdge(View v, boolean library) {}
+        boolean isInViewport(View scroll, View v) { return true; }
+        // DOCK
+    }
+
+    final MainActivity a=new MainActivity();
+    final View source=new View("source-switcher"),more=new View("home-load-more"),
+            earlier=new View("home-earlier"),tab=new View("home-tab:0");
+    View filterToggle,libraryAction,personalHistory,personalFavorites,allHistory,sourceLibraryHost;
+    View curatedHeroBtn,curatedHost,retainedRoot;
+    Filters filters=new Filters(),inlineFilters;
+    List<View> tabs=new ArrayList<>(),historyCards=new ArrayList<>(),curatedDramaCards=new ArrayList<>(),
+            curatedHistoryCards=new ArrayList<>(),activeHeroList;
+    List<List<View>> rows=new ArrayList<>();
+    Map<View,String> tabIds=new HashMap<>();
+    List<List<View>> activeCuratedShelfRows() { return Collections.emptyList(); }
+    Runnable pendingColdMovieShelf,pendingGrid,pendingBackfill;
+    boolean navigationBusy,forceGridRowAppend,pendingGridPausedForNav,modal,busy,viewportPostersDeferred;
+    String pendingFocus;
+    static final int MAX_RETAINED_CARDS=360;
+    static long clock;
+    long cardCost;
+    Runnable deferredPage;
+    int request,applied;
+    int gridEpoch,COLUMNS=5,perfKeySeq,curatedHeroIndex,backfillSerial,built;
+    final State state=new State("test");
+    final Cms.Site site=new Cms.Site();
+    Snapshot snapshot;
+    final LinearLayout content=new LinearLayout();
+    final List<Runnable> postNavigationUiTasks=new ArrayList<>();
+    final List<RegisteredShelf> registeredShelves=new ArrayList<>();
+    final PosterBackfillState backfillState=new PosterBackfillState();
+    final Set<View> backfillQueue=new HashSet<>();
+    void enqueueShelfRange(LinearLayout strip, int first, int last) {
+        for (int i=first; i<=last; i++) backfillQueue.add(strip.getChildAt(i));
+    }
+    void pumpBackfillQueue(int serial, boolean deferred) {}
+    void cancelPosterBackfill(boolean preserve) { backfillQueue.clear(); }
+    void collectVisibleLibraryGridPosters() {}
+    void resumeVisibleMissingPostersWalk(View view, Rect r) { throw new AssertionError("unexpected fallback"); }
+    boolean active() { return a.current.retainedHome==this; }
+    boolean hasModalDialogOpen() { return modal; }
+    void beginNavigation() { navigationBusy=true; }
+    boolean moveBetweenShelves(View v, int key) { return false; }
+    static boolean carouselHandlesKey(int k,int count,int i,boolean left) { return false; }
+    static void log(String tag, String value) {}
+    boolean hasPendingRestoredResultFocus() { return false; }
+    static void logKeyAndObserveTargetDraw(Object... args) {}
+    void maybeAutoLoadMore() {} void restoreFocus() {}
+    View card(Cms.Video video, int index) {
+        built++;
+        clock+=cardCost;
+        return new View("home-video:"+index);
+    }
+    void recommendations() {
+        String category="";
+        // RECOMMENDATIONS
+    }
+    boolean ensureCurrentLibrary() { return active(); }
+    void deliverPage(boolean first, int token, Cms.Site reqSite) {
+        boolean traceLoadMore=false;
+        long loadMoreStartNs=0;
+        // Keep the real request check and busy transition, stop before adding new videos.
+        // PAGE_BEGIN
+            applied++;
+        };
+        // PAGE
+    }
+    void welcome(View firstPrimary) {
+        // WELCOME
+        View pill=firstPrimary;
+        String tag=pill.tag;
+        boolean primary=true;
+        // WELCOME_KEY
+    }
+    // HOME
+
+    HomeScreen(int count) {
+        a.current.retainedHome=this;
+        content.parent=tab.parent=source.parent=a.scroll;
+        tabs.add(tab); tabIds.put(tab,""); filters.lines.add(tabs);
+        earlier.setVisibility(View.GONE); more.setVisibility(View.GONE);
+        for (int i=0; i<count; i++) state.videos.add(new Cms.Video());
+        wireNavigation();
+    }
+    static HomeScreen fresh(int n) {
+        View.all.clear(); View.focus=null; now=0;
+        return new HomeScreen(n);
+    }
+    boolean key(int code,int repeat) {
+        KeyEvent e=new KeyEvent();
+        e.key=code; e.repeat=repeat;
+        a.markUserInteraction();
+        a.keyDown(e);
+        if (a.homeDock.key(e) || navigationKey(a,e)) return true;
+        View target=View.focus;
+        return target!=null && target.listener!=null && target.listener.onKey(target,code,e);
+    }
+    void drain() {
+        navigationBusy=false;
+        flushPostNavigationUiTasks();
+        resumePausedGridIfNeeded();
+        for (int n=0; n<200 && (!content.frames.isEmpty() || !a.ui.isEmpty()); n++) {
+            content.frames.drain(); a.ui.drain();
+        }
+        check(content.frames.isEmpty() && a.ui.isEmpty(), "frame loop");
+    }
+    static void unfiltered() {
+        HomeScreen h=fresh(5000);
+        StringBuilder response=new StringBuilder("{\"list\":[");
+        for (int i=0; i<h.state.videos.size(); i++) {
+            Cms.Video v=h.state.videos.get(i);
+            v.id="v"+i; v.title="movie "+i; v.genre="剧情 / 动作"; v.area="中国大陆";
+            v.year=(i%2==0 ? "2020" : "2021");
+            if (i>0) response.append(',');
+            response.append("{\"vod_id\":\"").append(v.id).append("\",\"vod_year\":\"")
+                    .append(v.year).append("\"}");
+        }
+        h.snapshot=new Snapshot(new ArrayList<>(h.state.videos),new ArrayList<>(),"",1);
+        h.snapshot.filterSchema=response.append("]}").toString();
+        long[] times=new long[9];
+        for (int k=0; k<times.length; k++) {
+            h.state.videos.clear();
+            long start=System.nanoTime();
+            h.recommendations();
+            times[k]=(System.nanoTime()-start)/1000;
+            check(h.state.videos.equals(h.snapshot.videos) && h.state.ready, "unfiltered order");
+        }
+        Arrays.sort(times);
+        compare(h.site.supportedCalls==0, "5000 items x 9, schema passes="+h.site.supportedCalls
+                +", median_us="+times[4]+", max_us="+times[8]);
+        h.state.selectedFilters.put("year","2021");
+        h.state.videos.clear();
+        h.recommendations();
+        check(h.state.videos.size()==2500, "year filter");
+        for (int i=0; i<2500; i++) check(h.state.videos.get(i)==h.snapshot.videos.get(i*2+1), "filtered order");
+    }
+
+    static void startup() {
+        // Both login paths enter this gate after loading sources. Vary which callback arrives first.
+        for (boolean resumed : new boolean[]{false,true}) {
+            for (boolean empty : new boolean[]{false,true}) {
+                HomeScreen h=fresh(0);
+                MainActivity a=h.a;
+                a.startupResumed=resumed;
+                a.pendingStartupHome=() -> {
+                    if (empty) {
+                        h.tab.attached=h.source.attached=false;
+                        h.welcome(new View("primary"));
+                    } else {
+                        h.curatedHeroBtn=new View("home-curated-hero-play");
+                        h.curatedHeroBtn.parent=a.scroll;
+                        h.wireNavigation();
+                        h.busy=true;
+                    }
+                    a.restore(a.current);
+                };
+                a.openStartupHomeIfResumed();
+                check(a.ui.size()==(resumed ? 1 : 0), "wait for resume");
+                a.startupResumed=true;
+                a.openStartupHomeIfResumed();
+                a.openStartupHomeIfResumed();
+                check(a.ui.size()==1, "one initial focus task");
+                a.ui.drain();
+                View target=View.focus;
+                if (empty) {
+                    check("primary".equals(target.tag) && a.current.retainedHome==null, "empty home");
+                    check(h.key(19,0) && a.homeDock.items[0].hasFocus(), "empty home Up to dock");
+                } else {
+                    check(h.busy && target==h.curatedHeroBtn && h.key(19,0), "Up while loading");
+                }
+                check(h.key(22,0) && h.key(21,0) && h.key(20,0) && target.hasFocus(), "round trip");
+            }
+        }
+        MainActivity expired=fresh(0).a;
+        expired.pendingStartupHome=() -> { throw new AssertionError("destroyed activity"); };
+        expired.startupResumed=expired.destroyed=true;
+        expired.openStartupHomeIfResumed();
+    }
+
+    static void focus() {
+        for (String type : Arrays.asList("movie","anime","variety")) {
+            HomeScreen h=fresh(0);
+            h.tab.attached=false;
+            View first=new View("home-curated-"+type+":0");
+            h.a.restore(h.a.current);
+            h.a.ui.drain();
+            compare(first.hasFocus(), "first visible "+type+" shelf, focus="+View.focus.tag);
+        }
+        HomeScreen h=fresh(0);
+        h.curatedHeroBtn=new View("home-curated-hero-play");
+        h.curatedHeroBtn.parent=h.a.scroll;
+        h.wireNavigation();
+        h.a.restore(h.a.current);
+        h.a.ui.drain();
+        check(h.curatedHeroBtn.hasFocus() && h.key(19,0) && h.a.homeDock.items[0].hasFocus(), "hero to dock");
+        h.a.restore(h.a.current);
+        for (int repeat=0; repeat<1000; repeat++) {
+            now+=50;
+            check(h.key(22,repeat), "hold Right");
+            check(h.a.homeDock.items[Math.min(8,1+repeat/4)].hasFocus(), "held key pacing");
+            h.a.ui.drain();
+        }
+        for (int repeat=0; repeat<1000; repeat++) {
+            now+=50;
+            check(h.key(21,repeat) && h.a.homeDock.items[Math.max(0,7-repeat/4)].hasFocus(), "hold Left");
+        }
+        check(h.key(21,0) && h.a.homeDock.items[8].hasFocus(), "new Left wraps");
+        check(h.key(22,0) && h.a.homeDock.items[0].hasFocus(), "new press wraps");
+        check(h.key(20,0) && h.curatedHeroBtn.hasFocus(), "dock to content");
+    }
+
+    static void phonetic() {
+        for (int api : new int[]{23,24}) {
+            Build.VERSION.SDK_INT=api;
+            HomeScreen h=fresh(0);
+            MainActivity a=h.a;
+            a.schedulePhonetic();
+            check(a.ui.delay==18000, "initial phonetic delay");
+            now+=a.ui.delay;
+            a.ui.remove().run();
+            check(a.phoneticStarts==0, "layout not ready");
+            a.layoutReady=true;
+            a.homeDock.items[0].requestFocus();
+            for (int i=0; i<30; i++) {
+                now+=a.ui.delay;
+                h.key(22,i);
+                a.ui.remove().run();
+                check(a.phoneticStarts==0 && a.ui.size()==1, "keys keep deferring phonetic work");
+            }
+            now+=a.ui.delay;
+            a.ui.remove().run();
+            check(a.phoneticStarts==1 && a.ui.isEmpty(), "one idle phonetic dispatch");
+        }
+    }
+
+    static void posters() {
+        HomeScreen h=fresh(0);
+        h.a.scroll.height=540;
+        for (int top : new int[]{400,700,1000,1300}) {
+            CuratedShelfViewport viewport=new CuratedShelfViewport();
+            viewport.parent=h.a.scroll; viewport.width=480; viewport.top=top;
+            LinearLayout strip=new LinearLayout();
+            strip.parent=viewport;
+            for (int i=0; i<14; i++) {
+                View v=new View("tile"); v.x=i*100; strip.addView(v);
+            }
+            h.registeredShelves.add(new RegisteredShelf(viewport,strip,new int[2],48,top==400));
+            h.resumeVisibleMissingPosters(strip);
+        }
+        compare(h.backfillQueue.size()==6, "initial shelf candidates="+h.backfillQueue.size());
+        h.backfillQueue.clear();
+        h.a.scroll.scrollY=600;
+        h.navigationBusy=true;
+        h.resumeVisibleMissingPosters(h.registeredShelves.get(1).strip);
+        check(h.backfillQueue.isEmpty() && h.backfillState.consumeForSettle(), "posters wait during input");
+        h.navigationBusy=false;
+        h.collectVisibleRegisteredShelfPosters();
+        check(h.backfillQueue.size()==12 && h.backfillQueue.contains(h.registeredShelves.get(2).strip.getChildAt(0)),
+                "load newly visible shelves on settle");
+    }
+
+    static void paging() {
+        for (int count : new int[]{0,63,64,1000}) {
+            HomeScreen h=fresh(0);
+            h.navigationBusy=true; h.busy=true;
+            for (int i=0; i<count; i++) h.enqueuePostNavigationUi(() -> {});
+            h.deliverPage(false,h.request,h.site);
+            if (count>=64) {
+                h.deliverPage(false,h.request-1,h.site);
+                h.deliverPage(false,h.request,new Cms.Site());
+            }
+            check(h.busy && h.postNavigationUiTasks.size()<=64, "defer while navigating, keep cap");
+            h.drain(); h.drain();
+            boolean settled=!h.busy && h.applied==1;
+            if (count<64) check(settled, "normal load");
+            else compare(settled, count+" queued updates, page completions="+h.applied);
+        }
+        HomeScreen h=fresh(0);
+        h.navigationBusy=h.busy=true;
+        h.deliverPage(true,0,h.site);
+        check(!h.busy, "first page remains immediate");
+        h.busy=true;
+        for (int i=0; i<64; i++) h.enqueuePostNavigationUi(() -> {});
+        h.deliverPage(false,h.request,h.site);
+        h.request++;
+        h.drain();
+        check(h.busy && h.applied==1, "queued page cannot settle a newer request");
+    }
+
+    static void grid() {
+        HomeScreen h=fresh(10);
+        h.tab.requestFocus();
+        h.appendCards(0,0,false);
+        h.key(20,0);
+        compare(h.rows.get(0).get(0).hasFocus(), "first batch Down from tab, focus="+View.focus.tag);
+        h=fresh(6);
+        h.appendCards(0,0,false);
+        h.drain();
+        h.rows.get(0).get(0).requestFocus();
+        h.key(20,0);
+        compare(h.rows.get(1).get(0).hasFocus(), "final short row Down, focus="+View.focus.tag);
+        for (boolean posted : new boolean[]{false,true}) {
+            h=fresh(8);
+            h.appendCards(0,0,false);
+            h.rows.get(0).get(0).requestFocus();
+            if (posted) h.content.frames.drain();
+            h.key(20,0);
+            h.drain();
+            compare(h.built==8 && h.rows.size()==2, "Down before "+(posted ? "handler" : "frame")
+                    +", cards built="+h.built+" for 8");
+        }
+        h=fresh(6);
+        h.pendingFocus="home-video:0";
+        h.tab.requestFocus();
+        h.appendCards(0,0,false);
+        h.key(19,0);
+        check(h.source.hasFocus(), "Up to source before layout");
+        h.rows.get(0).get(0).finishLayout();
+        compare(h.source.hasFocus(), "late layout focus="+View.focus.tag);
+        h=fresh(5);
+        h.pendingFocus="home-video:0";
+        h.tab.requestFocus();
+        h.appendCards(0,0,false);
+        h.rows.get(0).get(0).finishLayout();
+        check(h.rows.get(0).get(0).hasFocus(), "normal layout handoff");
+        h=fresh(8);
+        h.pendingFocus="home-video:0";
+        h.tab.requestFocus();
+        h.appendCards(0,0,false);
+        h.cancelGrid();
+        h.rows.get(0).get(0).finishLayout();
+        h.drain();
+        check(h.tab.hasFocus() && h.built==3, "obsolete frame and layout");
+        h=fresh(6);
+        h.pendingFocus="home-video:0";
+        h.tab.requestFocus();
+        h.appendCards(0,0,false);
+        h.modal=true;
+        h.rows.get(0).get(0).finishLayout();
+        compare(h.tab.hasFocus(), "late layout under modal, focus="+View.focus.tag);
+        h=fresh(120);
+        h.navigationBusy=true;
+        h.appendCards(0,0,false);
+        while (!h.content.frames.isEmpty()) {
+            h.content.frames.drain();
+            h.a.ui.drain();
+        }
+        check(h.pendingGridPausedForNav && h.built<120, "navigation pauses offscreen work");
+        h.drain();
+        check(h.built==120 && h.pendingGrid==null, "idle fills one complete window");
+    }
+
+    static void stress() {
+        // Force the overlap on every case. These are regression witnesses, not a failure rate.
+        int cases=0, failed=0, badFocus=0, badCards=0;
+        for (int columns=3; columns<=8; columns++) {
+            for (int count=columns+1; count<=120/columns*columns; count++) {
+                for (boolean slow : new boolean[]{false,true}) {
+                    HomeScreen h=fresh(count);
+                    h.COLUMNS=columns;
+                    h.cardCost=slow ? 6_000_000L : 0L;
+                    h.appendCards(0,0,false);
+                    h.rows.get(0).get(0).requestFocus();
+                    boolean moved=true;
+                    for (int index=columns; index<count; index+=columns) {
+                        if (index/columns%2==1) h.content.frames.drain();
+                        h.key(20,index/columns-1);
+                        if (!("home-video:"+index).equals(View.focus.tag)) moved=false;
+                    }
+                    h.drain();
+                    if (!moved) badFocus++;
+                    int seen=0;
+                    for (List<View> row : h.rows) {
+                        for (View v : row) {
+                            if (!("home-video:"+seen++).equals(v.tag)) moved=false;
+                        }
+                    }
+                    if (h.built!=count || seen!=count) badCards++;
+                    if (!moved || h.built!=count || seen!=count || !h.renderedWindowComplete()
+                            || h.pendingGrid!=null) failed++;
+                    cases++;
+                }
+            }
+        }
+        compare(failed==0, "grid repeats, cases="+cases+", failures="+failed
+                +", wrong focus="+badFocus+", wrong card count="+badCards);
+    }
+
+    public static void main(String[] args) {
+        before="base".equals(args[0]);
+        unfiltered();
+        startup();
+        focus();
+        phonetic();
+        posters();
+        paging();
+        grid();
+        stress();
+        System.out.println("PASS startup orders, empty and loading, 2000 key downs, phonetic gate, active filter");
+    }
+}
+
+class Cms {
+    static class Line {}
+    static class Site {
+        int supportedCalls;
+        boolean supported() { supportedCalls++; return true; }
+    }
+    // CMS
+}

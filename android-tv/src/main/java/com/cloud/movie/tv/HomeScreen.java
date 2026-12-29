@@ -41,6 +41,7 @@ final class HomeScreen {
     private boolean viewportPostersDeferred;
     private Runnable deferredFocusWork;
     private final List<Runnable> postNavigationUiTasks = new ArrayList<>();
+    private Runnable deferredPage;
     private boolean pendingGridPausedForNav;
     private boolean forceGridRowAppend;
     private boolean pendingAutoLoadMoreOnSettle;
@@ -790,18 +791,19 @@ final class HomeScreen {
                 && a.current.retainedHome.isNavigating();
     }
 
-    void enqueuePostNavigationUi(Runnable task) {
-        if (task == null) return;
+    boolean enqueuePostNavigationUi(Runnable task) {
+        if (task == null) return false;
         if (!navigationBusy) {
             task.run();
-            return;
+            return true;
         }
-        if (postNavigationUiTasks.size() < 64) {
-            postNavigationUiTasks.add(task);
-        }
+        return postNavigationUiTasks.size() < 64 && postNavigationUiTasks.add(task);
     }
 
     private void flushPostNavigationUiTasks() {
+        Runnable page = deferredPage;
+        deferredPage = null;
+        if (page != null) page.run();
         if (postNavigationUiTasks.isEmpty()) return;
         List<Runnable> pendingTasks = new ArrayList<>(postNavigationUiTasks);
         postNavigationUiTasks.clear();
@@ -1455,6 +1457,7 @@ final class HomeScreen {
                         }
                         detachFrameMetricsHook();
                         postNavigationUiTasks.clear();
+                        deferredPage = null;
                         cancelPosterBackfill(false);
                         backfillState.reset();
                         deferredFocusWork = null;
@@ -2619,6 +2622,11 @@ final class HomeScreen {
         for (int i = 0; i < registeredShelves.size(); i++) {
             RegisteredShelf shelf = registeredShelves.get(i);
             if (shelf != null && shelf.strip == rootView) {
+                // Layout and first-draw callbacks also run for shelves below the viewport.
+                // Scroll settlement will collect them when they become visible.
+                if (a.scroll != null && shelf.viewport != null
+                        && !isShelfVerticallyVisible(
+                                shelf.viewport, a.scroll.getScrollY(), a.scroll.getHeight())) return;
                 int serial = backfillSerial;
                 if (shelf.viewport != null && shelf.viewport.getWidth() > 0) {
                     int sx = shelf.viewport.getScrollX();
@@ -6413,9 +6421,15 @@ final class HomeScreen {
         if (category.isEmpty() && snapshot.recommendationsPending) {
             loadHome();
         } else if (category.isEmpty()) {
-            state.videos.addAll(
-                    VideoFilters.apply(
-                            snapshot.videos, filterDefinitions(), state.selectedFilters));
+            // Without a selection, skip reparsing the home response and scanning every title
+            // for local filter choices in the UI callback.
+            if (state.selectedFilters.isEmpty()) {
+                state.videos.addAll(snapshot.videos);
+            } else {
+                state.videos.addAll(
+                        VideoFilters.apply(
+                                snapshot.videos, filterDefinitions(), state.selectedFilters));
+            }
             state.pages = snapshot.skip.isEmpty() ? 1 : snapshot.pages;
             state.ready = true;
             drawGrid(false);
@@ -6758,7 +6772,12 @@ final class HomeScreen {
                                                     && a.isTvDevice()
                                                     && navigationBusy
                                                     && (more == null || !more.hasFocus())) {
-                                                enqueuePostNavigationUi(applyLoadedPage);
+                                                // Badge updates may fill the queue. Only this
+                                                // request can settle busy after its watchdog stops.
+                                                if (!enqueuePostNavigationUi(applyLoadedPage)
+                                                        && token == request && reqSite == site) {
+                                                    deferredPage = applyLoadedPage;
+                                                }
                                             } else {
                                                 applyLoadedPage.run();
                                             }
@@ -6901,6 +6920,7 @@ final class HomeScreen {
         pendingFocus = null;
         final View card = target;
         final int epoch = gridEpoch;
+        final View previousFocus = a.getCurrentFocus();
         if (card.isLaidOut()) card.requestFocus();
         else
             card.addOnLayoutChangeListener(
@@ -6917,7 +6937,9 @@ final class HomeScreen {
                                 int ob) {
                             v.removeOnLayoutChangeListener(this);
                             if (!active() || epoch != gridEpoch) return;
-                            if (v.isAttachedToWindow()) v.requestFocus();
+                            if (v.isAttachedToWindow() && !hasModalDialogOpen()
+                                    && (a.getCurrentFocus() == previousFocus
+                                            || !a.hasUsableHomeFocus())) v.requestFocus();
                             if (pendingGrid == null) updateMore();
                         }
                     });
@@ -7014,7 +7036,8 @@ final class HomeScreen {
         if (content != null && content.isAttachedToWindow()) {
             content.postOnAnimation(
                     () -> {
-                        if (active() && epoch == gridEpoch && !pendingGridPausedForNav) {
+                        if (pendingGrid == nextBatch && !pendingGridPausedForNav
+                                && active() && epoch == gridEpoch) {
                             a.ui.post(nextBatch);
                         }
                     });
@@ -7031,9 +7054,7 @@ final class HomeScreen {
         try {
             int guard = 0;
             while (pendingGrid != null && rows.size() <= beforeRows && guard < 4) {
-                Runnable next = pendingGrid;
-                pendingGrid = null;
-                next.run();
+                pendingGrid.run();
                 guard++;
             }
         } finally {
@@ -7109,8 +7130,12 @@ final class HomeScreen {
                             + " forced="
                             + forceGridRowAppend);
         }
+        // A short final batch can change DOWN on the preceding row. The first batch also
+        // needs to replace the tab's self-link before a held key pauses further rendering.
+        int firstAffectedRow = Math.max(0, (start - state.windowStart) / COLUMNS - 1);
         if (end < windowEnd()) {
-            wireGridRowsFrom(Math.max(0, (start - state.windowStart) / COLUMNS - 1));
+            if (start == state.windowStart && !filters.lines.isEmpty()) wireNavigation(0);
+            else wireGridRowsFrom(firstAffectedRow);
             resolvePendingFocus(false);
             if (restore
                     && a.current != null
@@ -7121,7 +7146,14 @@ final class HomeScreen {
                 restoreFocus();
             }
             final int next = end;
-            pendingGrid = () -> appendCards(next, epoch, restore);
+            pendingGrid =
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            // DOWN can consume this batch before its frame or handler runs.
+                            if (pendingGrid == this) appendCards(next, epoch, restore);
+                        }
+                    };
             Runnable nextBatch = pendingGrid;
             if (!forceGridRowAppend
                     && shouldPauseIncrementalGridAppend(
@@ -7136,7 +7168,8 @@ final class HomeScreen {
                 if (!forceGridRowAppend) {
                     content.postOnAnimation(
                             () -> {
-                                if (active() && epoch == gridEpoch && !pendingGridPausedForNav) {
+                                if (pendingGrid == nextBatch && !pendingGridPausedForNav
+                                        && active() && epoch == gridEpoch) {
                                     a.ui.post(nextBatch);
                                 }
                             });
@@ -7146,7 +7179,7 @@ final class HomeScreen {
             }
         } else {
             pendingGridPausedForNav = false;
-            wireNavigation(Math.max(0, rows.size() - 1));
+            wireNavigation(firstAffectedRow);
             resolvePendingFocus(true);
             updateMore();
             updateFilterContinueButton();
@@ -7356,6 +7389,9 @@ final class HomeScreen {
                     "home-curated-history:0",
                     "home-history:0",
                     "home-curated-drama:0",
+                    "home-curated-movie:0",
+                    "home-curated-anime:0",
+                    "home-curated-variety:0",
                     "home-tab:0",
                     "source-switcher",
                     "home-personal-history"
