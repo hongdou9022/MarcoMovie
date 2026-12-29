@@ -20,6 +20,8 @@ import 'package:marco_movie/core/video_kernel.dart';
 import 'package:marco_movie/core/windows_video_quality.dart';
 import 'package:marco_movie/ui/adaptive_shell.dart';
 import 'package:marco_movie/ui/danmu/danmu_layer.dart';
+import 'package:marco_movie/ui/danmu/danmu_settings_sheet.dart';
+import 'package:marco_movie/ui/player/desktop_player_hud.dart';
 import 'package:marco_movie/ui/player/player_hud_prefs.dart';
 import 'package:marco_movie/ui/player_screen.dart';
 import 'package:marco_movie/ui/windows_appearance.dart';
@@ -697,6 +699,144 @@ void main() {
             of: find.byType(DanmuLayer), matching: find.byType(CustomPaint)))
         .painter as DanmuLayerPainter;
     expect(painter.layoutEngine.activeCount, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  }, skip: !Platform.isWindows);
+
+  testWidgets(
+      'CT125 Windows live settings follow playback, visibility and manual pin',
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+      (tester) async {
+    final storage = await initTestStorage();
+    final appearance = WindowsAppearance(Directory.systemTemp);
+    addTearDown(appearance.dispose);
+    final player = _FakePlayer();
+    addTearDown(player.dispose);
+    final hud = PlayerHudPrefs.inMemory(
+        isDesktop: true,
+        initial: PlayerHudPrefsData.defaultsFor(isDesktop: true));
+    addTearDown(hud.dispose);
+    await tester.binding.setSurfaceSize(const Size(1280, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const hidden = DanmuSettings(
+        enabled: true, showScroll: false, showTop: false, showBottom: false);
+    const visible = DanmuSettings(
+        enabled: true, showScroll: true, showTop: false, showBottom: false);
+    final requests = <String>[];
+    final builtin = WindowsDanmuProvider(job: (q, token) async* {
+      if (q['method'] == 'search') {
+        requests.add('search');
+        yield {
+          'group': [
+            for (final source in ['imgo', 'youku'])
+              {
+                'title': '后会友期(2026)【综艺】from $source',
+                'source': source,
+                'year': 2026,
+                'auto': 0,
+                'episodes': [
+                  {
+                    'title': '2026-10-22 第1期',
+                    'url': 'https://fixture.invalid/$source'
+                  }
+                ]
+              }
+          ]
+        };
+        return;
+      }
+      final source = Uri.parse(q['url']).pathSegments.last;
+      final index = q['index'] as int;
+      requests.add('$source$index');
+      final n = index == 1 ? (source == 'imgo' ? 2 : 80) : 45;
+      yield {
+        'done': {
+          'first': index,
+          'last': index,
+          'rows': [
+            for (int i = 0; i < n; i++)
+              [index * 30000 + i + 10, 1, 0xffffff, '$source-$i']
+          ]
+        }
+      };
+    });
+    addTearDown(builtin.close);
+    const site = CmsSite(
+        key: 'fixture',
+        name: 'Test',
+        type: 1,
+        api: 'https://fixture.invalid/api');
+    const video = CmsVideo(id: 'p', title: '后会友期', year: '2026', lines: [
+      CmsLine(name: '正片', episodes: [
+        CmsEpisode(name: '20261022', url: 'https://fixture.invalid/1.mp4'),
+        CmsEpisode(name: '20261029', url: 'https://fixture.invalid/2.mp4'),
+      ]),
+      CmsLine(name: '高清', episodes: [
+        CmsEpisode(name: '20261022第1期', url: 'https://fixture.invalid/alt.mp4'),
+      ]),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) =>
+          WindowsAppearanceScope(controller: appearance, child: child!),
+      home: PlayerScreen(
+          site: site,
+          video: video,
+          initialLineIndex: 0,
+          initialEpisodeIndex: 0,
+          storage: storage,
+          debugPlayer: player,
+          debugHudPrefs: hud,
+          debugDanmuProvider: builtin,
+          debugDanmuSettings: hidden,
+          debugVideoSurface: const ColoredBox(color: Colors.black)),
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(requests, isEmpty);
+    tester
+        .widget<DesktopPlayerHud>(find.byType(DesktopPlayerHud))
+        .onDanmuSettingsTap!();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final sheet =
+        tester.widget<DanmuSettingsSheet>(find.byType(DanmuSettingsSheet));
+    final cache =
+        tester.widget<DanmuLayer>(find.byType(DanmuLayer)).segmentCache!;
+    Future<void> frame(int ms) async {
+      player.emitPosition(Duration(milliseconds: ms));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    sheet.onChanged(visible);
+    await frame(1000);
+    expect(requests, ['search', 'imgo0']);
+    expect(sheet.windowsTrackLabel!.value, contains('芒果'));
+    final first = cache.currentSession!.boundEpisodeId;
+    await frame(31000);
+    expect(requests, ['search', 'imgo0', 'imgo1', 'youku1']);
+    expect(sheet.windowsTrackLabel!.value, contains('优酷'));
+    expect(find.textContaining('当前匹配：优酷'), findsOneWidget);
+    expect(cache.snapshotForPosition(31000), hasLength(80));
+    expect(cache.currentSession!.boundEpisodeId, isNot(first));
+    sheet.onChanged(hidden);
+    await frame(64000);
+    expect(requests, hasLength(4));
+    expect(sheet.windowsTrackLabel!.value, contains('优酷'));
+    final results =
+        await sheet.onWindowsGroups!('后会友期', null, DanmuCancelToken()).first;
+    final original = results.first;
+    sheet.onSelectCandidate!(original);
+    await frame(64100);
+    expect(cache.currentSession!.boundEpisodeId, first);
+    expect(requests.last, 'search');
+    expect(sheet.windowsTrackLabel!.value, contains('芒果'));
+    sheet.onChanged(visible);
+    await frame(64200);
+    expect(requests, ['search', 'imgo0', 'imgo1', 'youku1', 'search', 'imgo2']);
+    await frame(31000);
+    expect(cache.snapshotForPosition(31000), hasLength(2));
+    expect(cache.currentSession!.boundEpisodeId, first);
+    expect(requests, hasLength(6));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   }, skip: !Platform.isWindows);

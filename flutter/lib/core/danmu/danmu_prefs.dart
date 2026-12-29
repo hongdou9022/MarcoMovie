@@ -52,6 +52,8 @@ class DanmuSettings {
     this.authorizedCredentialOrigins,
   });
 
+  bool get hasVisibleMode => showScroll || showTop || showBottom;
+
   /// HarmonyOS NEXT guard: always disabled on OHOS.
   bool get effectiveEnabled => !OhosRuntime.isOhos && enabled;
 

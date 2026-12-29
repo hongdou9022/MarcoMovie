@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../ohos_runtime.dart';
 import 'block_filter.dart';
 import 'provider.dart';
+import 'windows_danmu_provider.dart';
 
 class _RefreshFlight {
   final int fromEpoch;
@@ -35,6 +36,72 @@ class DanmuSegmentCache extends ChangeNotifier {
   static const int seekDebounceMs = 180;
 
   final DanmuProvider provider;
+  final ValueChanged<DanmuCandidate>? onTrackChanged;
+  bool _playing = false;
+  int? _reviewedWindow;
+  DanmuCancelToken? _reviewToken;
+  bool get _hidden => Platform.isWindows && !_scroll && !_top && !_bottom;
+
+  void _cancelReview() {
+    _reviewToken?.cancel();
+    _reviewToken = null;
+    _reviewedWindow = null;
+  }
+
+  /// Review only the visible, settled window. An in-flight prefetch can
+  /// become current without another read, so check both ticks and completions.
+  void _reviewCurrent() {
+    final native = provider;
+    final session = _activeSession;
+    final index = _currentPinnedWindow;
+    if (native is! WindowsDanmuProvider || _disposed || _hidden ||
+        !_playing || _seeking || session == null || !session.segmented ||
+        _reviewedWindow == index) {
+      return;
+    }
+    final rows = _windowCache[index];
+    final token = DanmuCancelToken();
+    final review = native.reviewWindow(session, index, rows,
+        WindowsDanmuVisibility(_scroll, _top, _bottom, _blockFilter), token);
+    if (rows != null || review != null) _reviewedWindow = index;
+    if (review == null) return;
+
+    _reviewToken = token;
+    _beginTask();
+    () async {
+      try {
+        final result = await review;
+        if (result == null || token.isCancelled || _disposed || _seeking ||
+            !_playing || _hidden || !identical(_activeSession, session) ||
+            _currentPinnedWindow != index) {
+          return;
+        }
+        // Commit the source, session, rows and label together. Discard old
+        // neighbouring windows and lanes, even if the two sources reuse IDs.
+        _reviewToken = null;
+        _cancelInFlight(cancelOpen: true);
+        _bindGeneration++;
+        _layoutEpoch++;
+        _activeSession = native.adopt(result);
+        _boundEpisodeId = result.candidate.boundEpisodeId;
+        _windowCache.clear();
+        _totalCachedItems = 0;
+        _retryIndex = null;
+        _reviewedWindow = index;
+        _putWindow(index, result.items);
+        onTrackChanged?.call(result.candidate);
+        notifyListeners();
+      } on DanmuCancelledException {
+        // The new position, filter or session owns the next review.
+      } on FormatException {
+        // A malformed alternative must leave the displayed track alone.
+      } finally {
+        if (_reviewToken == token) _reviewToken = null;
+        _endTask();
+      }
+    }();
+  }
+
   final int _seekDebounceMs;
 
   // Access-order LRU via LinkedHashMap (remove + re-insert on touch)
@@ -74,6 +141,7 @@ class DanmuSegmentCache extends ChangeNotifier {
 
   DanmuSegmentCache({
     required this.provider,
+    this.onTrackChanged,
     int seekDebounceMs = DanmuSegmentCache.seekDebounceMs,
   }) : _seekDebounceMs = math.max(0, seekDebounceMs);
 
@@ -92,6 +160,12 @@ class DanmuSegmentCache extends ChangeNotifier {
     _scroll = scroll;
     _top = top;
     _bottom = bottom;
+    _cancelReview();
+    if (_hidden) {
+      _layoutEpoch++;
+      _pendingWindowAfterOpen = null;
+      cancelPendingRequests();
+    }
     _invalidateSnapshotCache();
     if (!_disposed) notifyListeners();
   }
@@ -130,6 +204,9 @@ class DanmuSegmentCache extends ChangeNotifier {
   }
 
   void setBlockFilter(DanmuBlockFilter filter) {
+    if (provider is WindowsDanmuProvider && _blockFilter.ruleKey != filter.ruleKey) {
+      _cancelReview();
+    }
     _blockFilter = filter;
     _invalidateSnapshotCache();
     if (!_disposed) notifyListeners();
@@ -139,6 +216,7 @@ class DanmuSegmentCache extends ChangeNotifier {
     final previous=_timeOffsetMs;
     _timeOffsetMs = offsetMs.clamp(-30000, 30000);
     if(Platform.isWindows&&previous!=_timeOffsetMs&&_lastRawMs!=null){
+      _cancelReview();
       onPlaybackTick(_lastRawMs!,playing:false);
     }
     _invalidateSnapshotCache();
@@ -286,8 +364,18 @@ class DanmuSegmentCache extends ChangeNotifier {
   void onPlaybackTick(int rawPositionMs, {required bool playing}) {
     if (_disposed || OhosRuntime.isOhos || _boundEpisodeId.isEmpty) return;
     _lastRawMs=rawPositionMs;
+    _playing = playing;
+    if (_hidden) return;
     final effectiveMs = computeEffectiveMs(rawPositionMs, _timeOffsetMs);
     final w = computeFetchWindowIndex(effectiveMs);
+    if (provider is WindowsDanmuProvider && (w != _currentPinnedWindow || !playing)) {
+      _cancelReview();
+      final next = _activePrefetchWindow;
+      if (!playing && next != null && next != w) {
+        _inFlightWindows.remove(next)?.cancel();
+        _activePrefetchWindow = null;
+      }
+    }
     _currentPinnedWindow = w;
     _evictIfNeeded();
     if (_seeking) return;
@@ -304,6 +392,8 @@ class DanmuSegmentCache extends ChangeNotifier {
     // A native read may cover several adjacent windows. Let the current
     // operation populate its coverage before deciding to start another one.
     if (provider is SerialDanmuProvider && !_windowCache.containsKey(w)) return;
+    _reviewCurrent();
+    if (_reviewToken != null) return;
     final windowStartMs = w * windowDurationMs;
     if (playing && effectiveMs >= windowStartMs + prefetchOffsetMs) {
       final nextW = w + 1;
@@ -318,6 +408,7 @@ class DanmuSegmentCache extends ChangeNotifier {
   void onSeekChanged(int targetRawPositionMs) {
     if (_disposed || OhosRuntime.isOhos) return;
     _lastRawMs=targetRawPositionMs;
+    if (_hidden) return;
     _seeking = true;
     _cancelInFlight(cancelOpen: false);
     if (Platform.isWindows) {
@@ -342,6 +433,7 @@ class DanmuSegmentCache extends ChangeNotifier {
           !_inFlightWindows.containsKey(targetW)) {
         _startWindowFetch(targetW, isPrefetch: false, gen: gen);
       }
+      _reviewCurrent();
       _checkIdle();
     }
 
@@ -487,10 +579,16 @@ class DanmuSegmentCache extends ChangeNotifier {
     required int gen,
   }) {
     final sessionSnapshot = _activeSession;
-    if (sessionSnapshot == null || windowIndex < 0) return;
+    if (_hidden || sessionSnapshot == null || windowIndex < 0) return;
     if (_windowCache.containsKey(windowIndex) ||
         _inFlightWindows.containsKey(windowIndex)) {
       return;
+    }
+    if (provider is WindowsDanmuProvider && !isPrefetch) {
+      // On a seek, restore a known winner directly instead of first fetching
+      // the same time span from the source used just before the seek.
+      _reviewCurrent();
+      if (_reviewToken != null) return;
     }
     if (_retryIndex == windowIndex && _retryAfter?.isAfter(DateTime.now()) == true) {
       return;
@@ -518,6 +616,7 @@ class DanmuSegmentCache extends ChangeNotifier {
             !token.isCancelled) {
           _putWindow(windowIndex, items);
           notifyListeners();
+          if (windowIndex == _currentPinnedWindow) _reviewCurrent();
         }
       } catch (_) {
         // A confirmed empty window is cached. A failed native request is
@@ -530,9 +629,9 @@ class DanmuSegmentCache extends ChangeNotifier {
       } finally {
         if (_inFlightWindows[windowIndex] == token) {
           _inFlightWindows.remove(windowIndex);
-        }
-        if (isPrefetch && _activePrefetchWindow == windowIndex) {
-          _activePrefetchWindow = null;
+          if (isPrefetch && _activePrefetchWindow == windowIndex) {
+            _activePrefetchWindow = null;
+          }
         }
         _endTask();
       }
@@ -549,6 +648,10 @@ class DanmuSegmentCache extends ChangeNotifier {
     if (!sessionSnapshot.segmented &&
         sessionSnapshot.preloadComments.isNotEmpty) {
       return _slicePreloadedWindow(sessionSnapshot.preloadComments, windowIndex);
+    }
+    final native = provider;
+    if (native is WindowsDanmuProvider) {
+      return native.readTrack(sessionSnapshot, windowIndex, cancelToken: token);
     }
     try {
       return await provider.fetchWindow(
@@ -681,6 +784,7 @@ class DanmuSegmentCache extends ChangeNotifier {
   }
 
   void _cancelInFlight({required bool cancelOpen}) {
+    _cancelReview();
     _seekTimer?.cancel();
     _seekTimer = null;
     for (final token in _inFlightWindows.values) {

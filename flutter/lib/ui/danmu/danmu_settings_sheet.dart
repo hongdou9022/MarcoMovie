@@ -34,6 +34,7 @@ class DanmuSettingsSheet extends StatefulWidget {
   final VoidCallback? onOpenAiMatch;
   final WindowsDanmuSearch? onWindowsGroups;
   final bool allowWindowsBuiltin;
+  final ValueNotifier<String>? windowsTrackLabel;
 
   const DanmuSettingsSheet({
     super.key,
@@ -50,6 +51,7 @@ class DanmuSettingsSheet extends StatefulWidget {
     this.onOpenAiMatch,
     this.onWindowsGroups,
     this.allowWindowsBuiltin = true,
+    this.windowsTrackLabel,
   });
 
   static Color resolveSurfaceColor(BuildContext context) {
@@ -76,6 +78,7 @@ class DanmuSettingsSheet extends StatefulWidget {
     VoidCallback? onOpenAiMatch,
     WindowsDanmuSearch? onWindowsGroups,
     bool allowWindowsBuiltin = true,
+    ValueNotifier<String>? windowsTrackLabel,
   }) async {
     if (OhosRuntime.isOhos) return;
     await showIos27LiquidSheet<void>(
@@ -95,6 +98,7 @@ class DanmuSettingsSheet extends StatefulWidget {
         onOpenAiMatch: onOpenAiMatch,
         onWindowsGroups: onWindowsGroups,
         allowWindowsBuiltin: allowWindowsBuiltin,
+        windowsTrackLabel: windowsTrackLabel,
       ),
     );
   }
@@ -467,6 +471,17 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
     widget.onEpisodeOffsetChanged?.call(clamped);
   }
 
+  Widget _trackText(String text) => Text(
+        text,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: AppleColors.labelPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+      );
+
   bool get _windowsBuiltin => Platform.isWindows &&
       widget.onWindowsGroups != null && _settings.serverUrls.trim().isEmpty;
   bool get _classic => _settings.opacity == .9 && _settings.displayArea == 1 &&
@@ -728,16 +743,14 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                   ),
                   if (_matchSummary.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    Text(
-                      _matchSummary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppleColors.labelPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
+                    if (_windowsBuiltin && widget.windowsTrackLabel != null)
+                      ValueListenableBuilder<String>(
+                        valueListenable: widget.windowsTrackLabel!,
+                        builder: (_, label, __) =>
+                            _trackText(label.isEmpty ? _matchSummary : label),
+                      )
+                    else
+                      _trackText(_matchSummary),
                   ],
                   const SizedBox(height: 8),
                   Wrap(
