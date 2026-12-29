@@ -3734,6 +3734,13 @@ public class MoviePlayer {
             inner.addTransferListener(listener);
         }
 
+        private long openInner(androidx.media3.datasource.DataSpec spec) throws java.io.IOException {
+            // Media3 requires close() even on open failure: a 200 fallback can start a
+            // transfer before it discovers that the requested offset cannot be skipped.
+            innerOpen = true;
+            return inner.open(spec);
+        }
+
         @Override
         public long open(androidx.media3.datasource.DataSpec spec) throws java.io.IOException {
             stopReadAhead();
@@ -3742,7 +3749,7 @@ public class MoviePlayer {
             chunkMode = false;
             totalLength = C.LENGTH_UNSET;
             currentPos = Math.max(0L, spec.position);
-            chunkRemaining = 0L;
+            chunkRemaining = C.LENGTH_UNSET;
             consecutiveReadRecoveries = 0;
             lastUri = spec.uri;
             lastHeaders = Collections.emptyMap();
@@ -3756,38 +3763,24 @@ public class MoviePlayer {
                             && !"/hls".equals(spec.uri.getPath())
                             && spec.length == C.LENGTH_UNSET;
             if (!eligible) {
-                long len = inner.open(spec);
-                innerOpen = true;
-                if (inner.getUri() != null) lastUri = inner.getUri();
-                lastHeaders = inner.getResponseHeaders();
-                return len;
+                try {
+                    long len = openInner(spec);
+                    acceptResponse(false);
+                    return len;
+                } catch (java.io.IOException | RuntimeException e) {
+                    closeInnerQuietly();
+                    throw e;
+                }
             }
 
             boolean started = startupState == null || startupState.isPlaybackStarted();
             java.io.IOException lastError = null;
             for (int attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
                 try {
-                    long innerLen = inner.open(buildChunkSpec(spec, currentPos));
-                    innerOpen = true;
-                    if (inner.getUri() != null) lastUri = inner.getUri();
-                    lastHeaders = inner.getResponseHeaders();
-                    long[] cr = parseResponseContentRange(lastHeaders);
-                    if (cr != null && (cr[2] == C.LENGTH_UNSET || cr[2] > currentPos)) {
-                        if (cr[0] > currentPos || cr[1] < currentPos) {
-                            throw new java.io.IOException(
-                                    "Unexpected Content-Range "
-                                            + cr[0]
-                                            + "-"
-                                            + cr[1]
-                                            + " at offset "
-                                            + currentPos);
-                        }
-                        if (cr[0] < currentPos) {
-                            skipInnerFully(currentPos - cr[0]);
-                        }
+                    long innerLen = openInner(buildChunkSpec(spec, currentPos));
+                    long[] cr = acceptResponse(true);
+                    if (cr != null) {
                         chunkMode = true;
-                        totalLength = cr[2];
-                        chunkRemaining = (cr[1] - currentPos) + 1L;
                         if (QuarkRangeReadAhead.applies(spec, cr)) {
                             readAhead =
                                     QuarkRangeReadAhead.forProxy(
@@ -3822,7 +3815,12 @@ public class MoviePlayer {
         public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
             if (length == 0) return 0;
             if (!chunkMode) {
-                return inner.read(buffer, offset, length);
+                if (chunkRemaining == C.LENGTH_UNSET) return inner.read(buffer, offset, length);
+                if (chunkRemaining == 0) return C.RESULT_END_OF_INPUT;
+                int n = inner.read(buffer, offset, (int) Math.min(length, chunkRemaining));
+                if (n == C.RESULT_END_OF_INPUT) throw new java.io.EOFException("Short media range");
+                chunkRemaining -= n;
+                return n;
             }
             if (totalLength != C.LENGTH_UNSET && currentPos >= totalLength) {
                 return C.RESULT_END_OF_INPUT;
@@ -3906,6 +3904,36 @@ public class MoviePlayer {
             bufferedSlice = null;
         }
 
+        private long[] acceptResponse(boolean chain) throws java.io.IOException {
+            if (inner.getUri() != null) lastUri = inner.getUri();
+            lastHeaders = inner.getResponseHeaders();
+            if (!(inner instanceof androidx.media3.datasource.HttpDataSource)
+                    || ((androidx.media3.datasource.HttpDataSource) inner).getResponseCode() != 206) {
+                // OkHttpDataSource has already skipped to DataSpec.position on HTTP 200.
+                return null;
+            }
+            long[] cr = LocalProxy.checkedContentRange(lastHeaders, totalLength);
+            if (cr[0] > currentPos || cr[1] < currentPos || (!chain && cr[0] != currentPos)) {
+                throw new java.io.IOException("Unexpected media range at offset " + currentPos);
+            }
+            long available = cr[1] - currentPos + 1;
+            if (chain) {
+                // Some file proxies round the start down to a block boundary. Only the
+                // unbounded reader can safely discard the prefix and chain the remainder.
+                skipInnerFully(currentPos - cr[0]);
+                if (cr[2] > 0) totalLength = cr[2];
+            } else if (baseSpec.length != C.LENGTH_UNSET) {
+                // Do not let an early EOF complete a bounded segment. A request extending
+                // past the actual file end may legitimately return only its final bytes.
+                long expected = cr[2] < 0 ? baseSpec.length
+                        : Math.min(baseSpec.length, cr[2] - currentPos);
+                if (available < expected) throw new java.io.EOFException("Incomplete media range");
+                available = expected;
+            }
+            chunkRemaining = available;
+            return cr;
+        }
+
         private boolean openNextChunk() throws java.io.IOException {
             if (readAhead != null) {
                 closeInnerQuietly();
@@ -3920,61 +3948,27 @@ public class MoviePlayer {
             java.io.IOException lastError = null;
             for (int attempt = 0; attempt <= MAX_CHUNK_RETRIES; attempt++) {
                 closeInnerQuietly();
-                long innerLen;
                 try {
-                    innerLen = inner.open(buildChunkSpec(baseSpec, currentPos));
-                    innerOpen = true;
-                } catch (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException e) {
-                    closeInnerQuietly();
-                    if (e.responseCode == 416
-                            && (totalLength == C.LENGTH_UNSET || currentPos >= totalLength)) {
-                        return false;
-                    }
-                    lastError = e;
-                    if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
-                        throw e;
-                    }
-                    sleepRetryBackoff(attempt);
-                    continue;
-                } catch (java.io.IOException e) {
-                    closeInnerQuietly();
-                    lastError = e;
-                    if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
-                        throw e;
-                    }
-                    sleepRetryBackoff(attempt);
-                    continue;
-                }
-                try {
-                    if (inner.getUri() != null) lastUri = inner.getUri();
-                    lastHeaders = inner.getResponseHeaders();
-                    long[] cr = parseResponseContentRange(lastHeaders);
-                    if (cr != null) {
-                        if (cr[2] > 0) {
-                            totalLength = cr[2];
+                    long innerLen = openInner(buildChunkSpec(baseSpec, currentPos));
+                    if (acceptResponse(true) != null) return true;
+                    if (totalLength != C.LENGTH_UNSET) {
+                        if (innerLen != C.LENGTH_UNSET && innerLen != totalLength - currentPos) {
+                            throw new java.io.IOException("Media length changed during resume");
                         }
-                        if (cr[0] > currentPos || cr[1] < currentPos) {
-                            throw new java.io.IOException(
-                                    "Unexpected Content-Range "
-                                            + cr[0]
-                                            + "-"
-                                            + cr[1]
-                                            + " at offset "
-                                            + currentPos);
-                        }
-                        if (cr[0] < currentPos) {
-                            skipInnerFully(currentPos - cr[0]);
-                        }
-                        chunkRemaining = (cr[1] - currentPos) + 1L;
-                        return chunkRemaining > 0L;
+                        chunkRemaining = totalLength - currentPos;
+                    } else {
+                        if (innerLen == 0L) return false;
+                        chunkRemaining = innerLen != C.LENGTH_UNSET ? innerLen : Long.MAX_VALUE;
                     }
-                    if (innerLen == 0L) {
-                        return false;
-                    }
-                    chunkRemaining = innerLen != C.LENGTH_UNSET ? innerLen : Long.MAX_VALUE;
                     return true;
                 } catch (java.io.IOException e) {
                     closeInnerQuietly();
+                    if (e instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                            && ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) e)
+                                            .responseCode == 416
+                            && (totalLength == C.LENGTH_UNSET || currentPos >= totalLength)) {
+                        return false;
+                    }
                     lastError = e;
                     if (attempt >= MAX_CHUNK_RETRIES || !isRetryableChunkError(e)) {
                         throw e;

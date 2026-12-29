@@ -4,6 +4,7 @@ import android.net.Uri;
 import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
 import java.io.InterruptedIOException;
@@ -159,11 +160,10 @@ final class QuarkRangeReadAhead implements AutoCloseable {
                         .build();
         try {
             source.open(slice);
-            long[] range =
-                    MoviePlayer.ChunkedProxyDataSource.parseResponseContentRange(
-                            source.getResponseHeaders());
-            if (range == null
-                    || range[0] != start
+            if (!(source instanceof HttpDataSource)
+                    || ((HttpDataSource) source).getResponseCode() != 206) return null;
+            long[] range = LocalProxy.checkedContentRange(source.getResponseHeaders(), total);
+            if (range[0] != start
                     || range[1] != end
                     || range[2] != total
                     || (etag != null && !etag.equals(etag(source.getResponseHeaders()))))
