@@ -2410,23 +2410,24 @@ final class ViewingLibrary {
     }
 
     private void send(JSONObject f)throws Exception{
-        JSONObject request=f.getJSONObject("request"), receipt, item=f.getJSONObject("item");
-        String name=f.getString("name");
+        TvViewingReceipt batch = new TvViewingReceipt(f);
+        JSONObject request = batch.request, receipt, item = batch.item;
+        String name = batch.name;
         if(!device.equals(f.getString("device"))){
-            JSONArray others=f.optJSONArray("secondaries");if(others!=null)for(int i=0;i<others.length();i++){JSONObject part=others.getJSONObject(i);consume(part.getString("name"),new JSONObject(part.getString("original")),"设备身份已变化");}
+            batch.secondaries((key, sent) -> consume(key, sent, "设备身份已变化"));
             consume(name,item,"设备身份已变化");WorkerPreferences.persist(raw.edit().remove(setting+"flight"));return;
         }
         JSONObject response=null;
         try{
             response=request("me/library/sync",request);
             receipt=response.getJSONObject("receipt");
-            verifyReceipt(request,receipt);
+            batch.verify(receipt);
         }catch(Rejected failure){
             String error=failure.body.optString("error");
             if(failure.status!=409 && failure.status!=400)throw failure;
             if("page_expired".equals(error)||"invalid_page".equals(error))throw failure;
             receipt=failure.body.optJSONObject("receipt");
-            if(receipt!=null)verifyReceipt(request,receipt);
+            if(receipt!=null)batch.verify(receipt);
             if(error.startsWith("sequence_") || error.equals("batch_reused")){
                 raw.edit().remove(setting+"checked").apply();
                 JSONObject latest=request("me/library/state",null);
@@ -2438,16 +2439,8 @@ final class ViewingLibrary {
             else if(error.equals("conflict")||error.equals("identity_conflict"))refresh(false);
             if(receipt==null){
                 if(f.has("secondaries")){if(!WorkerPreferences.persist(raw.edit().putString(setting+"separateTransition",item.getString("stamp")).remove(setting+"flight")))throw new IOException();schedule(0);return;}
-                // A deletion or hide can reject only the appended history pointer. Recheck
-                // the original progress normally, without changing its observed revision.
-                JSONArray sent=request.getJSONArray("operations");
-                boolean cardChanged=false;
-                if(item.has("tvStart") && "progress".equals(item.optString("type")) && failure.status==409
-                        && "conflict".equals(error) && failure.body.optInt("opIndex",-1)==1 && sent.length()==2
-                        && "history.update".equals(sent.getJSONObject(1).optString("type"))){
-                    JSONObject current=find("history",sent.getJSONObject(1).getString("mediaId"));
-                    cardChanged=current==null || current.getLong("_rev")>item.getLong("tvStart");
-                }
+                boolean cardChanged = batch.retryProgress(
+                        failure.status, failure.body, media -> find("history", media));
                 if(!cardChanged)consume(name,item,error);
                 if(!WorkerPreferences.persist(raw.edit().remove(setting+"flight")))throw new IOException();
                 if(cardChanged)schedule(0);
@@ -2460,7 +2453,6 @@ final class ViewingLibrary {
         long revision=receipt.getLong("appliedRevision");
         SharedPreferences.Editor e=raw.edit().putLong(setting+"seq",seq).remove(setting+"flight");
         e.putLong(setting+"own."+name,revision);
-        JSONArray partList=f.optJSONArray("secondaries");
         JSONArray ops=request.getJSONArray("operations");
         for(int i=0;i<ops.length();i++){
             JSONObject op=ops.getJSONObject(i);
@@ -2470,12 +2462,22 @@ final class ViewingLibrary {
                 if(source!=null&&source.getLong("_rev")==revision){e.putLong(setting+"createdSource."+source.getString("sourceId"),revision);Observation trial=observation;if(trial!=null&&trial.owner.equals(owner)&&trial.media.equals(source.optString("mediaId"))&&trial.id.equals(source.optString("vodId"))&&trial.site.equals(prefix+source.optString("lineId")))observation=null;}
             }
             if(op.has("playSessionId")){
-                // The first outbox item may have also emitted media.upsert and source.bind.
-                String sessionKey=TvOpeningBatch.sessionKey(name,partList,ops.length(),i);
+                String sessionKey = batch.sessionKey(ops.length(), i);
                 e.putString(setting+"play."+sessionKey,op.getString("playSessionId"));
             }
         }
-        if(partList!=null){synchronized(raw){for(int j=-1;j<partList.length();j++){JSONObject part=j<0?null:partList.getJSONObject(j);String n=part==null?name:part.getString("name");JSONObject previous=part==null?item:new JSONObject(part.getString("original"));e.putLong(setting+"own."+n,revision);String present=raw.getString(n,null);if(present!=null&&new JSONObject(present).optString("stamp").equals(previous.getString("stamp")))e.remove(n);}if(!WorkerPreferences.persist(e.remove(setting+"separateTransition")))throw new IOException();}return;}
+        if (batch.combined()) {
+            synchronized (raw) {
+                TvViewingReceipt.Member acknowledge = (key, original) -> {
+                    e.putLong(setting+"own."+key, revision);
+                    if (TvViewingReceipt.ownsPart(raw.getString(key,null), original)) e.remove(key);
+                };
+                acknowledge.accept(name, item);
+                batch.secondaries(acknowledge);
+                if (!WorkerPreferences.persist(e.remove(setting+"separateTransition"))) throw new IOException();
+            }
+            return;
+        }
         if("manage".equals(item.optString("type"))){
             String action=item.optString("action");
             JSONObject target=item.optJSONObject("row");
@@ -2491,22 +2493,11 @@ final class ViewingLibrary {
         if("confirmSource".equals(item.optString("action"))&&item.has("row")){JSONObject changed=item.getJSONObject("row");e.remove(setting+"excluded."+changed.getString("sourceId"));if(changed.has("exclusionKey"))e.remove(setting+"noAuto."+changed.getString("exclusionKey"));}
         if(!f.getBoolean("follow"))consume(name,item,null);
         else synchronized(raw){
-            String current=raw.getString(name,null);
-            if(current!=null){
-                JSONObject waiting=new JSONObject(current);
-                if(waiting.getString("stamp").equals(item.getString("stamp"))){
-                    if(waiting.has("explicit"))waiting.put("awaitingPosition",true);
-                    waiting.remove("explicit");
-                    if(!WorkerPreferences.persist(raw.edit().putString(name,waiting.put("observed",revision).toString())))throw new IOException();
-                }
-            }
+            String next = batch.followUp(raw.getString(name,null), revision);
+            if (next != null && !WorkerPreferences.persist(raw.edit().putString(name,next)))
+                throw new IOException();
         }
         if(!WorkerPreferences.persist(e))throw new IOException();
-    }
-    private static void verifyReceipt(JSONObject request,JSONObject receipt)throws IOException,JSONException{
-        if(!request.getString("batchId").equals(receipt.getString("batchId"))
-                || request.getLong("deviceSeq")!=receipt.getLong("deviceSeq")
-                || receipt.getLong("appliedRevision")<0)throw new IOException();
     }
     static Set<String> availableSiteKeys(MainActivity a,String owner) {
         Set<String> availableSites=new HashSet<>();

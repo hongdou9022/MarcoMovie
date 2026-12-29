@@ -459,7 +459,8 @@ def compile_probe(edition, work):
     java = out / "ViewingLibrary.java"
     java.write_text("package " + package + ";\n" + fixture, "utf8")
     jar = root / "tests/lib/json-20240303.jar"
-    names = (["TvOpeningBatch", "TvSourceEdition", "TvHistoryRowTarget", "TvViewingEvent"] if tv else
+    names = (["TvOpeningBatch", "TvSourceEdition", "TvHistoryRowTarget",
+              "TvViewingEvent", "TvViewingReceipt"] if tv else
              ["MobileEpisodeBatch", "MobileEpisodeScope", "MobileHistorySelection",
               "MobileViewingEvent", "MobileViewingReceipt"])
     deps = [source / (n + ".java") for n in ["LibraryWire", *names]]
