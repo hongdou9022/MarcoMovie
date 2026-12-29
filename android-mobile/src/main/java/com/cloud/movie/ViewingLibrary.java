@@ -112,13 +112,22 @@ final class ViewingLibrary {
                     String k=s.sampleKey(site,id);
                     JSONObject saved=new JSONObject(s.raw.getString(k,"{}"));
                     JSONObject priorSample=saved.optJSONObject("row");
-                    boolean same=priorSample!=null && ep.equals(saved.optString("ep"))
-                            && row.optString("cloudMedia").equals(priorSample.optString("cloudMedia"))
-                            && row.optString("cloudEdition","main").equals(
-                                    saved.optString("editionHint",priorSample.optString("cloudEdition","main")));
-                    if(!first && s.switchedEdition(old,row,same?priorSample:null)){
-                        first=true;
-                        same=false;
+                    boolean v2=s.raw.getInt(s.setting+"wire",1)==2;
+                    String hint=v2?s.editionHint(row):row.optString("cloudEdition","main");
+                    boolean sameEpisode=priorSample!=null && ep.equals(saved.optString("ep"))
+                            && row.optString("cloudMedia").equals(priorSample.optString("cloudMedia"));
+                    boolean same=sameEpisode && !hintChanged && hint.equals(saved.optString("editionHint",
+                            priorSample.optString("cloudEdition","main")));
+                    JSONObject resolved=null;
+                    if(!first && v2 && !same && (hintChanged || sameEpisode ||
+                            !old.optString("cloudMedia").isEmpty() && !hint.equals(old.optString("cloudEdition","main")))){
+                        // Compare actual versions, then reuse this lookup when saving a timer sample.
+                        resolved=sampleRow(row);
+                        s.recordEdition(resolved);
+                        String previous=(sameEpisode?priorSample:old).optString("cloudEdition","main");
+                        String edition=resolved.optString("cloudEdition","main");
+                        first=!"unconfirmed-edition".equals(edition) && !edition.equals(previous);
+                        same=sameEpisode && edition.equals(previous);
                     }
                     if(unchanged&&!first)continue;
                     String openingKey=s.setting+s.key("openingEpisode",site,id);
@@ -139,14 +148,18 @@ final class ViewingLibrary {
                     boolean seek=seeks.containsKey(s.pending+s.key("progress",site,id)+"."+ep);
                     if(!first && !becameComplete && !seek && !WatchHistory.atPlaybackBoundary()){
                         if(old!=null && old.optLong("position")==row.optLong("position"))continue;
-                        JSONObject sample=new JSONObject().put("ep",ep).put("row",sampleRow(row))
+                        JSONObject sample=new JSONObject().put("ep",ep).put("row",resolved!=null?resolved:sampleRow(row))
                                 .put("process",PROCESS).put("gen",s.generation).put("observed",observed);
-                        if(s.raw.getInt(s.setting+"wire",1)==2){
+                        if(v2){
                             if(same&&saved.has("capturedSource")&&saved.optLong("captureCursor",-1)==s.cursor()){sample.put("capturedSource",saved.getString("capturedSource")).put("capturedSourceRevision",saved.optLong("capturedSourceRevision"));for(String fieldName:new String[]{"capturedMedia","capturedEpisode","mapped"})
                                 if(saved.has(fieldName))sample.put(fieldName,saved.get(fieldName));
                             JSONObject prevRow=saved.optJSONObject("row");if(prevRow!=null&&prevRow.has("cloudEdition"))sample.getJSONObject("row").put("cloudEdition",prevRow.getString("cloudEdition"));}
-                            else {JSONObject sampleData=sample.getJSONObject("row");s.recordEdition(sampleData);s.stampSource(sample,sampleData);}
-                            sample.put("captureCursor",s.cursor()).put("editionHint",row.optString("cloudEdition","main"));
+                            else {
+                                JSONObject sampleData=sample.getJSONObject("row");
+                                if(resolved==null)s.recordEdition(sampleData);
+                                s.stampSource(sample,sampleData);
+                            }
+                            sample.put("captureCursor",s.cursor()).put("editionHint",hint);
                         }
                         if(s.reservedProgress(site,id,ep)){
                             s.retainSample(edit,sample);
@@ -176,22 +189,13 @@ final class ViewingLibrary {
             if(delay<Long.MAX_VALUE && s.enabled())s.schedule(delay);
         }catch(Exception ignored){/* No valid native session or malformed legacy data. */}
     }
-    // A player save can carry "main" even when a named cut is selected. Compare with the
-    // resolved version of the last timer sample or projected card, never the title alone.
-    private boolean switchedEdition(JSONObject old,JSONObject row,JSONObject sample)throws Exception{
-        if(raw.getInt(setting+"wire",1)!=2)return false;
-        String previous=old.optString("cloudEdition","main"),hint=row.optString("cloudEdition","main");
-        if(previous.equals(hint)){
-            if(!"main".equals(hint) || sample==null && old.optString("cloudMedia").isEmpty())return false;
-            if(sample!=null)previous=sample.optString("cloudEdition","main");
-            String pin=raw.getString(editionOption(LibraryWire.line(row.getString("site"),owner),row.getString("id")),"");
-            if(pin.isEmpty() || pin.equals(previous))return false;
-        }
-        // Validate a changed hint or pin against the current bindings before opening an episode.
-        JSONObject captured=sampleRow(row);
-        recordEdition(captured);
-        String edition=captured.optString("cloudEdition","main");
-        return !"unconfirmed-edition".equals(edition) && !edition.equals(previous);
+    // Cache the requested choice separately from the resolved version. A retired pin
+    // can resolve to the same remaining version for hundreds of consecutive saves.
+    private String editionHint(JSONObject row)throws JSONException{
+        String hint=row.optString("cloudEdition","main");
+        if(!"main".equals(hint))return hint;
+        String pin=raw.getString(editionOption(LibraryWire.line(row.getString("site"),owner),row.getString("id")),"");
+        return pin.isEmpty()?hint:pin;
     }
     // Capture the source watermark when the intent is made, not when an offline queue later drains.
     private boolean ownsSample(JSONObject target,boolean single)throws JSONException{
@@ -1505,8 +1509,24 @@ final class ViewingLibrary {
             else if("main".equals(hint))row.put("cloudEdition","unconfirmed-edition");
         }
     }
-    private boolean acceptLocalResume(JSONObject event,String line,String vod,String label,String ep,String name)throws Exception{
-        if(raw.getInt(setting+"wire",1)!=2)return "main".equals(event.getJSONObject("row").optString("cloudEdition","main"));
+    private boolean acceptLocalResume(JSONObject event,String line,String vod,String label,String ep,String name,
+            boolean timer)throws Exception{
+        // The previous process may have exited after committing the mirror and cursor,
+        // before project() retired a timer. A queued playback choice is not a timer.
+        boolean recheck=timer && cursor()>event.optLong("observed",-1)
+                && (!PROCESS.equals(event.optString("process")) || generation!=event.optLong("gen",-1));
+        if(raw.getInt(setting+"wire",1)!=2){
+            if(!"main".equals(event.getJSONObject("row").optString("cloudEdition","main")))return false;
+            if(!recheck)return true;
+            File path=new File(a.getNoBackupFilesDir(),"library-"+owner+".db");
+            if(!path.isFile())return false;
+            try(SQLiteDatabase store=SQLiteDatabase.openDatabase(path.getPath(),null,SQLiteDatabase.OPEN_READONLY);
+                Cursor c=store.rawQuery(LEGACY_PROGRESS,new String[]{ep,line+"\n"+vod+"\nmain"})){
+                if(!c.moveToFirst())return false;
+                long revision=c.getLong(1);
+                return revision<=event.optLong("observed") || revision==raw.getLong(setting+"own."+name,-1);
+            }
+        }
         if(event.has("conflict")||!event.has("capturedSource")||event.optBoolean("remove"))return false;
         JSONObject saved=event.optJSONObject("row");String ed=saved==null?"main":saved.optString("cloudEdition","main");
         String sid=event.optString("capturedSource");if(!sid.isEmpty()&&raw.getBoolean(setting+"excluded."+sid,false))return false;
@@ -1523,11 +1543,16 @@ final class ViewingLibrary {
           }
           String[] route=localTarget(this,store,ref,label,ep);if(route==null)return false;
           try(Cursor c=store.rawQuery("SELECT rev FROM entity WHERE kind='progress' AND ref IN (?,?)",new String[]{route[0]+"\n"+ed+"\n"+route[2],route[0]+"\n"+ed+"\n"+("identity".equals(route[3])?ep:route[2])})){
-            if(c.moveToFirst()){long rev=c.getLong(0);if((rev>event.optLong("observed")&&rev!=raw.getLong(setting+"own."+name,-1))||c.moveToNext())return false;}
+            if(!c.moveToFirst())return !recheck;
+            long rev=c.getLong(0);
+            if((rev>event.optLong("observed")&&rev!=raw.getLong(setting+"own."+name,-1))||c.moveToNext())return false;
           }
           return true;
         }
     }
+    private static final String LEGACY_PROGRESS="SELECT p.value,p.rev FROM entity s JOIN entity p ON p.kind='progress' "+
+            "AND p.ref=(s.media||char(10)||'main'||char(10)||?) "+
+            "WHERE s.kind='source' AND s.ref=? LIMIT 1";
     static int resume(MainActivity a,String site,String id,String name,int index){
         return resume(a,site,id,name,index,null);
     }
@@ -1563,11 +1588,11 @@ final class ViewingLibrary {
             // A disputed event is evidence for the review dialog, not a resume decision.
             if(edit!=null && (edit.has("conflict") || edit.optBoolean("remove")))return -1;
             JSONObject sample=new JSONObject(s.raw.getString(s.sampleKey(site,id),"{}"));
-            if(episode.equals(sample.optString("ep")) && sample.has("row")&&s.acceptLocalResume(sample,line,id,name,episode,s.pending+ref)){
+            if(episode.equals(sample.optString("ep")) && sample.has("row")&&s.acceptLocalResume(sample,line,id,name,episode,s.pending+ref,true)){
                 JSONObject row=sample.getJSONObject("row");s.check();
                 return LibraryWire.complete(row)?0:row.optInt("position");
             }
-            if(edit!=null && s.acceptLocalResume(edit,line,id,name,episode,s.pending+ref)){
+            if(edit!=null && s.acceptLocalResume(edit,line,id,name,episode,s.pending+ref,false)){
                 JSONObject row=edit.getJSONObject("row"); s.check();return LibraryWire.complete(row)?0:row.optInt("position");
             }
             File path=new File(a.getNoBackupFilesDir(),"library-"+s.owner+".db");
@@ -1590,11 +1615,8 @@ final class ViewingLibrary {
                     }
                 }
             }
-            String sql="SELECT p.value,p.rev FROM entity s JOIN entity p ON p.kind='progress' "+
-                    "AND p.ref=(s.media||char(10)||'main'||char(10)||?) "+
-                    "WHERE s.kind='source' AND s.ref=? LIMIT 1";
             try(SQLiteDatabase store=SQLiteDatabase.openDatabase(path.getPath(),null,SQLiteDatabase.OPEN_READONLY);
-                Cursor c=store.rawQuery(sql,new String[]{episode,source})){
+                Cursor c=store.rawQuery(LEGACY_PROGRESS,new String[]{episode,source})){
                 if(!c.moveToFirst())return -1;
                 JSONObject progress=new JSONObject(c.getString(0));
                 s.check();
@@ -2111,8 +2133,21 @@ final class ViewingLibrary {
                     .put("name",name).put("item",edit).put("follow",false).put("device",device);
         }
         String edition=wireVersion==2?playbackEdition(db,line,vod,row.optString("cloudEdition","main")):"main";if(edition.isEmpty())throw new IdentityHold("来源版本未唯一确认，请先在来源管理选择版本");
-        if(kind.equals("favorite")||kind.equals("pin"))row.put("_favorite",true);
+        boolean favoriteAction=kind.equals("favorite")||kind.equals("pin");
+        if(favoriteAction)row.put("_favorite",true);
         JSONObject binding=cloudOnly?null:wireVersion==2?scoped(line,vod,edition,row):find("source",line+"\n"+vod+"\nmain");
+        if(favoriteAction && !cloudOnly){
+            // Both titles may already be favorites. The favorite revision alone cannot
+            // prove that an offline operation still refers to the same source.
+            if(remove && binding==null && raw.getBoolean(setting+"seen."+key("favorite",site,vod),false))
+                throw new IdentityHold("收藏来源已解绑，请核对原收藏");
+            if(binding!=null){
+                long revision=binding.getLong("_rev");
+                if(revision>edit.getLong("observed") && raw.getLong(setting+"own."+name,-1)!=revision
+                        && raw.getLong(setting+"createdSource."+binding.optString("sourceId"),-1)!=revision)
+                    throw new IdentityHold("收藏来源已变化，请核对影片");
+            }
+        }
         if(wireVersion==2&&edit.has("capturedSource")){
             String previous=edit.getString("capturedSource");
             if(!previous.isEmpty()&&(binding==null||!previous.equals(binding.optString("sourceId"))||edit.optLong("capturedSourceRevision")!=binding.optLong("_rev")))throw new IdentityHold("离线期间来源已解绑或修改，保留原操作待核对");

@@ -47,8 +47,16 @@ def prepare(work, jar, ref):
             raise ValueError("CT-55 fixture changed: " + old)
         fixture = fixture.replace(old, new)
     path.write_text(fixture, "utf8")
+    host = target / "Host.java"
+    adapter = host.read_text("utf8")
+    marker = "static final int OPEN_READONLY=1;"
+    opening = "SQLiteDatabase store=new SQLiteDatabase(new File(path));"
+    if adapter.count(marker) != 1 or adapter.count(opening) != 1:
+        raise ValueError("CT-55 database adapter changed")
+    host.write_text(adapter.replace(marker, marker+" static int readsOpened;")
+                    .replace(opening, "readsOpened++; "+opening), "utf8")
     cp = os.pathsep.join(map(str, (target, jar, MOBILE / "tests/lib/json-20240303.jar")))
-    subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", target, path],
+    subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", cp, "-d", target, path, host],
                    cwd=work, check=True)
     return cp
 
@@ -113,6 +121,10 @@ def main():
         cp = prepare(work, driver(work, args.jdbc), args.ref)
         groups = [["routing"], ["cut"], ["source"], ["edition"], ["pinned"], ["pinned-sample"], ["sample", "peer"],
                   ["offline", "late", "ack"], ["commit", "recover"], ["sequence"], ["overlap"]]
+        for version in ("1", "2"):
+            groups += [[case+version] for case in ("rebind", "withdraw", "unsent", "pinmove", "addmove")]
+            groups += [[case+version, "read-"+case+version] for case in ("cleared", "rewind")]
+        groups.append(["timers"])
         if args.scale:
             groups.append(["scale"])
         failed = []

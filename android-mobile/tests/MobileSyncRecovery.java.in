@@ -22,7 +22,8 @@
         Reply call(long gen, String method, String path, JSONObject body, String header, String schema)
                 throws Exception {
             assertGeneration(gen);
-            require("2".equals(schema) && path.startsWith("/api/v2/me/library/"), "wrong schema");
+            require((wireVersion==2 ? "2".equals(schema) : schema==null)
+                    && path.startsWith("/api/v2/me/library/"), "wrong schema");
             Reply reply = new Reply();
             if (snapshotInput != null) {
                 String token = pagesRead == 0 ? "" : "&page=ct138." + pagesRead;
@@ -380,6 +381,107 @@
         require(history.equals(raw.getString(Prefs.WATCH_HISTORY,"")) && favorites.equals(raw.getString(Prefs.FAVORITES,"")),
                 "replay changed projected bytes");
     }
+    void favoriteChange(String change) throws Exception {
+        String name = favoriteKey();
+        if ("unsent".equals(change)) {
+            event(Prefs.FAVORITES,row(1,0),true);
+            event(Prefs.FAVORITES,null,true);
+            require(prepare(name,saved(name))==null && !raw.contains(name), "local add/remove no longer cancels");
+            return;
+        }
+        boolean pin = "pinmove".equals(change), add = "addmove".equals(change);
+        boolean rebind = "rebind".equals(change) || pin || add;
+        require(rebind || "withdraw".equals(change), change);
+        for (String media : new String[]{"show","other"}) {
+            add("media",media,new JSONObject().put("mediaId",media).put("title","合成剧"));
+            if (!add) add("favorite",media,new JSONObject().put("mediaId",media).put("addedAt",now));
+        }
+        source("primary","line","vod","main");
+        add("source","other-id",new JSONObject().put("mediaId","other").put("sourceId","other-id")
+                .put("lineId","line").put("vodId","other-vod").put("editionId","main").put("status","active"));
+        pages(true,null);
+        project();
+        if (add) event(Prefs.FAVORITES,row(1,0),true);
+        else {
+            JSONArray favorites = cards(Prefs.FAVORITES);
+            require(favorites.length()==2 && find("favorite","show").getLong("_rev")<cursor()
+                    && find("favorite","other").getLong("_rev")<cursor(), "need both older favorites");
+            int index = "vod".equals(favorites.getJSONObject(0).getString("id")) ? 0 : 1;
+            if (pin) {
+                name = pending+key("pin",site,"vod");
+                SharedPreferences.Editor editor = raw.edit();
+                stage(editor,"pin",favorites.getJSONObject(index),false);
+                editor.apply();
+            } else event(Prefs.FAVORITES,favorites.getJSONObject(1-index),true);
+        }
+        JSONObject item = saved(name);
+        require(item.getBoolean("remove")==(!add && !pin) && item.getLong("observed")==cursor(), "edit watermark");
+        add("source","primary",null);
+        JSONArray changes = new JSONArray().put(latest("source","primary"));
+        if (rebind) {
+            add("source","new-id",new JSONObject().put("mediaId","other").put("sourceId","new-id")
+                    .put("lineId","line").put("vodId","vod").put("editionId","main").put("status","active"));
+            changes.put(latest("source","new-id"));
+        }
+        injected.add(page(high(),changes,null));
+        pages(false,null);
+        try {
+            JSONObject f = prepare(name,item);
+            throw new AssertionError(f==null ? "lost operation" : "wrong operation "+firstOp(f));
+        } catch (IdentityHold expected) {
+            consume(name,item,expected.getMessage());
+        }
+        project();
+        require(saved(name).has("conflict") && item.getString("stamp").equals(saved(name).getString("stamp"))
+                && !raw.contains(setting+"flight") && (find("favorite","show")==null)==add
+                && (find("favorite","other")==null)==add, "pending review lost");
+    }
+
+    void interruptProjection(boolean clear) throws Exception {
+        add("media","control",new JSONObject().put("mediaId","control").put("title","对照"));
+        add("source","unaffected",new JSONObject().put("mediaId","control").put("sourceId","unaffected")
+                .put("lineId","line").put("vodId","control").put("editionId","main").put("status","active"));
+        add("history","control",history("unaffected","main").put("mediaId","control"));
+        add("progress","control-1",new JSONObject().put("mediaId","control").put("editionId","main")
+                .put("episodeId","ep-1").put("positionMs",12000).put("durationMs",90000));
+        catalog(false);
+        playback(row(1,14500).put("cloudMedia","show").put("cloudEdition","main"),false);
+        playback(row(1,18000).put("id","control").put("cloudMedia","control").put("cloudEdition","main"),false);
+        require(!hasWork() && raw.contains(sampleKey(site,"vod")) && raw.contains(sampleKey(site,"control")),
+                "timer setup");
+        if (clear) add("progress","main-ep-1",null);
+        else point("main","ep-1",7200);
+        injected.add(page(high(),new JSONArray().put(latest("progress","main-ep-1")),null));
+        pages(false,null);
+        require(cursor()==high() && saved(sampleKey(site,"vod")).getLong("observed")<cursor(), "no gap");
+        save(); // Cursor and SQL have advanced. No project() before process exit.
+    }
+    void beforeProjection(boolean clear) throws Exception {
+        int changed = resume(a,site,"vod","第1集",0);
+        int control = resume(a,site,"control","第1集",0);
+        require(changed==(clear ? -1 : 7200) && control==18000, "resumed stale sample "+changed+" control "+control);
+        project();
+        require(!raw.contains(sampleKey(site,"vod")) && raw.contains(sampleKey(site,"control"))
+                && !hasWork(), "projection changed unrelated sample");
+    }
+
+    void timers() throws Exception {
+        catalog(false);
+        for (String pin : new String[]{"", "main", "removed-cut"}) {
+            raw.edit().putString(editionOption("line","vod"),pin).apply();
+            raw.edit().remove(sampleKey(site,"vod")).apply();
+            project();
+            int before = SQLiteDatabase.readsOpened;
+            playback(row(1,16000).put("cloudEdition","main"),false);
+            int first = SQLiteDatabase.readsOpened-before;
+            before = SQLiteDatabase.readsOpened;
+            for (int i=1; i<=120; i++) playback(row(1,16000+i).put("cloudEdition","main"),false);
+            int more = SQLiteDatabase.readsOpened-before;
+            System.out.println("timer pin="+pin+" first="+first+" next120="+more);
+            require(!hasWork() && more==0 && first==2, "timer opens or upload");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (Files.exists(prefs)) shared.data.putAll(new JSONObject(Files.readString(prefs)).toMap());
         ViewingLibrary v = select("A");
@@ -398,7 +500,16 @@
                 case "late": v.lateReply(); break;
                 case "ack": v.replayFavorite(); break;
                 case "commit": case "recover": v.crashWindow(args[0].equals("recover")); break;
-                default: throw new AssertionError(args[0]);
+                case "timers": v.timers(); break;
+                default:
+                    String task = args[0];
+                    int version = Integer.parseInt(task.substring(task.length()-1));
+                    v.wireVersion = version;
+                    shared.edit().putInt(v.setting+"wire",version).apply();
+                    String kind = task.substring(0,task.length()-1);
+                    if (kind.startsWith("read-")) v.beforeProjection(kind.equals("read-cleared"));
+                    else if (kind.equals("cleared") || kind.equals("rewind")) v.interruptProjection(kind.equals("cleared"));
+                    else v.favoriteChange(kind);
             }
             System.out.println("mobile CT-138 "+args[0]+" OK");
         } finally { v.db.close(); }
