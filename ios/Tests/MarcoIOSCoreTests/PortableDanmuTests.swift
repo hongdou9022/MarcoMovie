@@ -226,6 +226,11 @@ private enum PortableChecks {
 #if CT124_PORTABLE
 @main enum PortableMain {
     static func main() async throws {
+        if CommandLine.arguments.count == 2 {
+            try await DanmuWindowChecks.catalogReplay(at: URL(fileURLWithPath: CommandLine.arguments[1]))
+            print("Swift CT139 OK")
+            return
+        }
         try PortableChecks.rendering()
         try PortableChecks.transport()
         try DanmuWindowChecks.clock()
@@ -233,6 +238,7 @@ private enum PortableChecks {
         try await DanmuWindowChecks.protection()
         try await DanmuWindowChecks.lateResult()
         try await DanmuWindowChecks.scheduler()
+        try await DanmuWindowChecks.manualDuringReview()
         try await DanmuWindowChecks.matrix(at: URL(fileURLWithPath: CommandLine.arguments[1]))
         try await DanmuWindowChecks.confirmation()
         try await DanmuWindowChecks.identity()

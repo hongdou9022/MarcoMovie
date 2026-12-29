@@ -78,6 +78,8 @@ private actor WindowFixture: PortableDanmuEngine {
 
 private actor VisibleWindow {
     var source: String?
+    var choices = [DanmuMatchCandidate]()
+    func append(_ rows: [DanmuMatchCandidate]) { choices.append(contentsOf: rows) }
     func record(_ track: DanmuTrack) { source = track.source?.episodeId }
 }
 
@@ -90,6 +92,40 @@ enum DanmuWindowChecks {
         season:nil,movie:false,generated:false,supplement:false)!
     static let scope = PortableDanmuCatalog.Scope(subscription:"window-fixture",session:1)
     static let enabled = DanmuSettings(enabled:true)
+
+    static func catalogReplay(at path: URL) async throws {
+        struct Case: Decodable {
+            let title: String
+            let episode: String
+            let hints: [String]
+            let labels: [String]
+            let expected: Int?
+            let packet: PortableDanmuPacket
+        }
+        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: path))
+        try check(cases.count == 70)
+        for (i, item) in cases.enumerated() {
+            let query = PortableDanmuQuery.search(title: item.title, episode: item.episode, year: "2026",
+                season: nil, movie: false, generated: false, supplement: false, hints: item.hints)!
+            guard let shows = item.packet.result?.shows, let early = item.packet.groups.first else {
+                throw Failure(details: "missing directory \(i)")
+            }
+            let expected = item.expected.map { item.labels[$0] }
+            let engine = WindowFixture(b: [45, 2], late: false, directory: shows, early: early)
+            let catalog = PortableDanmuCatalog(engine: engine)
+            let selected = try await catalog.automatic(query, scope: scope, index: 0, settings: enabled)
+            try check(selected?.source?.episodeTitle == expected, "case \(i) \(item.episode) \(item.labels)")
+            let pages = await engine.calls.filter { $0 != "first" && $0 != "extra" }
+            try check(pages.count == (expected == nil ? 0 : 1), "unexpected preview fetch \(i)")
+            let manual = VisibleWindow()
+            try await catalog.manual(query) { await manual.append($0) }
+            let rows = await manual.choices
+            try check(rows.map(\.episodeTitle) == item.labels, "manual list changed \(i)")
+            let picked = rows.last!
+            let track = try await catalog.track(picked, scope: scope, index: 1)
+            try check(track.source == picked, "manual selection changed \(i)")
+        }
+    }
 
     static func clock() throws {
         var clock = DanmuPresentationClock()
@@ -395,6 +431,43 @@ enum DanmuWindowChecks {
     }
 
     @MainActor
+    static func manualDuringReview() async throws {
+        let pages = try [show("A"), show("B"), show("C", ["title": "第1集 剪辑版"], auto: nil)]
+        let server = WindowFixture(late: false, slowB: true, directory: pages)
+        let catalog = PortableDanmuCatalog(engine: server)
+        let playback = DanmuWindowPlayback()
+        let picker = VisibleWindow()
+        try await catalog.manual(request) { await picker.append($0) }
+        let selected = await picker.choices.last!
+        try check(selected.episodeId == "C")
+        _ = try await catalog.automatic(request, scope: scope, index: 0, settings: enabled)
+        var displayed: DanmuMatchCandidate?
+        var reviewEnded = false
+        playback.submit(position: 37_000, playing: true, settings: enabled) { ticket in
+            defer { reviewEnded = true }
+            let track = try? await catalog.automatic(request, scope: scope, index: 1, settings: enabled)
+            if playback.accepts(ticket, position: 37_000, settings: enabled) {
+                displayed = track?.source
+            }
+        }
+        for _ in 0..<100 where await !server.calls.contains("B1") {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        try check(await server.calls.contains("B1") && !reviewEnded, "review did not overlap the pick")
+        playback.submit(position: 37_000, playing: true, settings: enabled) { ticket in
+            let track = try? await catalog.track(selected, scope: scope, index: 1)
+            if playback.accepts(ticket, position: 37_000, settings: enabled) {
+                displayed = track?.source
+            }
+        }
+        for _ in 0..<200 where playback.isPending || !reviewEnded {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        try check(reviewEnded && displayed == selected, "automatic result replaced the manual cut")
+        try check(await server.calls.last == "C1")
+    }
+
+    @MainActor
     static func scheduler() async throws {
         let playback = DanmuWindowPlayback()
         let server = WindowFixture(late:false)
@@ -471,6 +544,7 @@ final class DanmuWindowTests: XCTestCase {
     func testTrustedEpisodeAndTiming() async throws { try await DanmuWindowChecks.identity() }
     func testVisibilityAndBindingProtection() async throws { try await DanmuWindowChecks.protection() }
     func testSlowResultAfterSeek() async throws { try await DanmuWindowChecks.lateResult() }
+    func testManualCutDuringReview() async throws { try await DanmuWindowChecks.manualDuringReview() }
     func testPlayerWindowScheduling() async throws { try await DanmuWindowChecks.scheduler() }
     func testContinuousLateDirectory() async throws { try await DanmuWindowChecks.continuous() }
 }
