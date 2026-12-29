@@ -58,6 +58,10 @@ MOBILE_DANMU_HOSTS = {
 }
 
 # The TV archive is reviewed independently. Its 32-bit window limits change the digest.
+PORTABLE_DANMU_SCRIPT = 'shared/script-host/danmu/engine.js'
+PORTABLE_DANMU_SHA256 = '93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374'
+PORTABLE_DANMU_HOSTS = {PORTABLE_DANMU_SCRIPT: frozenset(MOBILE_DANMU_HOSTS[MOBILE_DANMU_SCRIPT])}
+
 TV_DANMU_SCRIPT = 'android-tv/src/main/assets/local_danmaku/engine.js'
 TV_DANMU_SHA256 = '0381b2a888217f0ca578fb7669a6646a435858bc107067406e523aa1e2844ef8'
 TV_DANMU_HOSTS = {
@@ -514,6 +518,9 @@ for p in files:
         if pattern == r'192\.168\.\d+\.\d+' and relative.as_posix() in LAN_IP_TEST_FILES:
             continue
         if re.search(pattern,text):issues.append(f'{relative}: private value pattern')
+    if relative.as_posix() == PORTABLE_DANMU_SCRIPT:
+        if hashlib.sha256(data).hexdigest() != PORTABLE_DANMU_SHA256:
+            issues.append(f'{relative}: review changed portable danmu engine')
     if relative.as_posix() == MOBILE_DANMU_SCRIPT:
         if hashlib.sha256(data).hexdigest() != MOBILE_DANMU_SHA256:
             issues.append(f'{relative}: review changed mobile danmu engine')
@@ -545,6 +552,7 @@ for p in files:
         if match.group(0).startswith('https://') and (
             authority in MOBILE_DANMU_HOSTS.get(relative.as_posix(), set())
             or authority in TV_DANMU_HOSTS.get(relative.as_posix(), set())
+            or authority in PORTABLE_DANMU_HOSTS.get(relative.as_posix(), set())
         ):continue
         if relative.as_posix() in {'flutter/pubspec.lock', 'macos/pubspec.lock'} and host in {'pub.dev','dart.dev'}:continue
         if relative.as_posix() == 'docs/python-json-compatibility.md' and host == 'docs.python.org':continue

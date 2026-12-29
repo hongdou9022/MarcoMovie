@@ -1,0 +1,39 @@
+CloudTV offline danmu adapters for Windows and iOS / iPadOS
+
+The following engine.js is the unmodified mobile snapshot at commit d0524083.
+SHA-256 93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374
+No external script, user subscription or remote update is evaluated.
+The bundled license and upstream mobile notice follow.
+
+Mobile danmu engine
+
+Source    https://github.com/hongdou9022/danmu_api
+Release   android-20261114.1-native-migu
+Imported  https://github.com/hongdou9022/Box/tree/25aa37940dfbeba9e369a9e0f19886d57d3435f2/app/src/main/assets/local_danmaku
+Original SHA-256 c5093406457902bf763d32f13a663ccc9daab9309704de5ce3f346b6656e3e7a
+
+engine.js is adapted from the above AGPLv3 distribution. See LICENSE.danmu_api.
+The original copyright and license continue to apply.
+
+CloudTV mobile changes, 2026-12-29
+- Search Tencent, iQIYI, Youku, Bilibili, Mango TV and 360 first, with a bounded per-source wait.
+- Run a separate, bounded search for Migu, Sohu, LeTV, Renren, Hanju TV and Aiyifan.
+  Resolve selected Douban listings to known services by public ID. Never fetch a vendor URI.
+- Keep time-aligned segments and deduplicate shared comments between confirmed Hanju mirrors.
+  Sample single-file Renren and Aiyifan responses by time, up to 12,000 rows per episode.
+- Emit complete direct platform groups while other sources finish the same search.
+- Fetch the current iQIYI, Youku or Bilibili playback segment through the bundled adapters.
+  Retain iQIYI public episode IDs in memory to avoid resolving the same page twice.
+  The Android client also handles Tencent segments natively and reuses adjacent time windows.
+- Keep Mango TV collections separate and preserve release dates, issue numbers and parts.
+  Retrieve only the requested minutes from the fixed public endpoint without CDN discovery.
+- Normalize mobile segment data in batches with millisecond precision. Retain all covered
+  time windows with at most 1,500 evenly distributed comments per 30 seconds.
+- Render Bilibili episode captions without re-appending an existing subtitle.
+- Keep only in-memory episode links from this search and avoid fabricated episode numbers.
+- Disable engine cache restore and persistence.
+- Remove unused service addresses and inherited static Tencent request headers.
+- Use Youku's local fallback ID and preserve only its server-issued anonymous token pair in memory.
+- Use the APK-bundled script only. No release manifest, downloader or remote update key.
+
+Source edits are reproducible with android-mobile/scripts/import_danmu.py in this project.

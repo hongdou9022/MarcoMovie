@@ -1,0 +1,2 @@
+# Keep the reviewed vendor snapshot byte-identical, including its comment on line 19.
+engine.js text eol=lf whitespace=-blank-at-eol
