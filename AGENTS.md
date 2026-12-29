@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-29）
 
+- [CT-123 Android 弹幕排轨与预取](docs/client-upgrade/android-library/ct123.md) 代码至 `9dd09500`。跨段只索引可见 ID，整秒滚动弹幕拥挤时最多等 600 毫秒，内置来源先取当前段。MuMu 三种布局 126 段播放均有可见弹幕。真实片头、低内存电视长播见[待验证](docs/client-upgrade/android-library/待验证.md)。
+
 - [CT-122 旧版弹幕差异与双端补齐](docs/client-upgrade/android-library/ct122.md) 代码至 `7a4af018`。六个补查来源和豆瓣目录，按有效弹幕数选源，分段缓存和手选保留。经典样式由用户选用。MuMu 验证五部节目和三种布局。真实片头与时间轴、Android 6.0 / 7.0 家庭电视见[待验证](docs/client-upgrade/android-library/待验证.md)。
 
 - [CT-119～121 综艺期名、弹幕和 Windows 搜索](docs/client-upgrade/android-library/ct119-121.md) 代码到 `15d69673`。两端芒果正片与沉浸版分开，MuMu 核对《后会友期》四段弹幕和三种布局。Windows 本机适配失败时可使用已配对的手机网关。纯序号、柚子和太奇、真机播放见[待验证](docs/client-upgrade/android-library/待验证.md)。原网站、用户线路和版本保留。

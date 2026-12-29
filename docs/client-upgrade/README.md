@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-123 Android 弹幕跨段合并、整秒排轨与跳转优先级](android-library/ct123.md)。含固定样本对照、MuMu 分段耗时、126 段跳转播放和四个开发包摘要。
+
 - [CT-122 旧版弹幕差异与 Android 补齐](android-library/ct122.md)。含实际来源、匹配和过滤、经典样式、三种布局的密度和跳转对照，以及四个开发包摘要。
 
 - [CT-119～121 综艺期名、弹幕和 Windows 搜索](android-library/ct119-121.md)。含《后会友期》双端实测、Windows 网关使用条件和五个本地包摘要。
