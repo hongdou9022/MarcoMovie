@@ -1429,6 +1429,9 @@ public interface DanmuProvider {
 
     EpisodeSession openSession(String boundEpisodeId, CancellationToken token) throws IOException;
 
+    /** Can a speculative read run alongside the visible window of this episode? */
+    default boolean supportsParallelWindows() { return true; }
+
     List<DanmuItem> fetchWindow(EpisodeSession session, int windowIndex, CancellationToken token)
             throws IOException;
 }
