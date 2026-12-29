@@ -28,3 +28,6 @@ Sources/MarcoIOSCore/Resources/ui-spec/
 *.app
 *.dSYM
 trollstore.entitlements
+
+# Reviewed script bundle copied by prepare_ios.py
+Sources/MarcoIOSCore/Resources/portable-danmu/

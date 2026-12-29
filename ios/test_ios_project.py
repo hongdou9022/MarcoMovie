@@ -409,6 +409,13 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             "MarcoMovieIOSTests",
         }
         self.assertEqual(set(native_targets.keys()), expected_targets)
+        resources = {
+            objects[objects[build]["fileRef"]].get("path")
+            for phase in native_targets["MarcoMovieIOS"]["buildPhases"]
+            if objects[phase]["isa"] == "PBXResourcesBuildPhase"
+            for build in objects[phase]["files"]
+        }
+        self.assertIn("../Sources/MarcoIOSCore/Resources/portable-danmu", resources)
 
         referenced_paths = {
             obj.get("path")

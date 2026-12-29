@@ -3,7 +3,10 @@ import MarcoIOSCore
 
 @MainActor
 final class CloudTVDanmuPicker: UITableViewController, UISearchResultsUpdating {
-    private let choices: [DanmuMatchCandidate]
+    private var choices: [DanmuMatchCandidate]
+    private var lookup: Task<Void, Never>?
+    private var stopped = false
+    private var term = ""
     private var rows: [DanmuMatchCandidate]
     private let selection: (DanmuMatchCandidate) -> Void
     private let search = UISearchController(searchResultsController:nil)
@@ -28,13 +31,78 @@ final class CloudTVDanmuPicker: UITableViewController, UISearchResultsUpdating {
         NotificationCenter.default.addObserver(self,selector:#selector(close),name:.cloudTVSessionChanged,object:nil)
         NotificationCenter.default.addObserver(self,selector:#selector(close),name:.marcoPrivacyDidChange,object:nil)
     }
-    @objc private func close() { navigationController?.dismiss(animated:true) }
+    deinit { lookup?.cancel() }
 
-    func updateSearchResults(for searchController: UISearchController) {
-        let term = (searchController.searchBar.text ?? "").trimmingCharacters(in:.whitespaces)
-        rows = term.isEmpty ? choices : choices.filter {
+    func start(title: String, service: DanmuService, settings: DanmuSettings, subscription: String) {
+        guard !stopped, lookup == nil, settings.enabled else { return }
+        let indicator = UIActivityIndicatorView(style: .medium)
+        indicator.startAnimating()
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: indicator)
+        lookup = Task { [weak self] in
+            try? await service.manualMatches(title: title, settings: settings, subscription: subscription,
+                                             isPrivate: false) { [weak self] batch in
+                guard !Task.isCancelled, !AppStateStore.shared.isPrivacySpaceUnlocked,
+                      CloudTVScope.shared.accepts(subscription) else { return }
+                self?.append(batch)
+            }
+            guard let self, !Task.isCancelled, !self.stopped else { return }
+            self.navigationItem.rightBarButtonItem = nil
+            if self.choices.isEmpty {
+                let empty = UILabel()
+                empty.text = "未找到可选分集，请修改剧名重试"
+                empty.textColor = .secondaryLabel
+                empty.textAlignment = .center
+                empty.numberOfLines = 0
+                self.tableView.backgroundView = empty
+            }
+        }
+    }
+
+    private func filtered(_ batch: [DanmuMatchCandidate]) -> [DanmuMatchCandidate] {
+        term.isEmpty ? batch : batch.filter {
             ($0.animeTitle + " " + $0.episodeTitle).localizedCaseInsensitiveContains(term)
         }
+    }
+
+    func append(_ batch: [DanmuMatchCandidate]) {
+        guard !stopped, !batch.isEmpty else { return }
+        choices += batch
+        let first = rows.count
+        rows += filtered(batch)
+        guard isViewLoaded, rows.count > first else { return }
+        if first == 0 {
+            tableView.reloadData()
+            return
+        }
+        let paths = (first..<rows.count).map { IndexPath(row: $0, section: 0) }
+        UIView.performWithoutAnimation {
+            tableView.insertRows(at: paths, with: .none)
+        }
+    }
+
+    private func stop() {
+        stopped = true
+        lookup?.cancel()
+        lookup = nil
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if navigationController?.presentingViewController == nil || navigationController?.isBeingDismissed == true {
+            stop()
+        }
+    }
+
+    @objc func close() {
+        guard !stopped else { return }
+        stop()
+        search.isActive = false
+        navigationController?.dismiss(animated:true)
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        term = (searchController.searchBar.text ?? "").trimmingCharacters(in:.whitespaces)
+        rows = filtered(choices)
         tableView.reloadData()
     }
     override func tableView(_ tableView:UITableView,numberOfRowsInSection section:Int) -> Int { rows.count }
@@ -43,11 +111,13 @@ final class CloudTVDanmuPicker: UITableViewController, UISearchResultsUpdating {
         let cell = UITableViewCell(style:.subtitle,reuseIdentifier:nil)
         cell.textLabel?.numberOfLines = 0
         cell.detailTextLabel?.numberOfLines = 0
-        cell.textLabel?.text = row.episodeTitle.isEmpty ? row.episodeId : row.episodeTitle
-        cell.detailTextLabel?.text = row.animeTitle + " · " + (URL(string:row.sourceOrigin)?.host ?? "弹幕库")
+        cell.textLabel?.text = row.episodeTitle.isEmpty ? "未标集号" : row.episodeTitle
+        cell.detailTextLabel?.text = row.animeTitle + " · " + row.sourceName
         return cell
     }
     override func tableView(_ tableView:UITableView,didSelectRowAt indexPath:IndexPath) {
+        guard !stopped, rows.indices.contains(indexPath.row) else { return }
+        stop()
         let row = rows[indexPath.row], callback = selection
         search.isActive = false
         navigationController?.dismiss(animated:true) { callback(row) }

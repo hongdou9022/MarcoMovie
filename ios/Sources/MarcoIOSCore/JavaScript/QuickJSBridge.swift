@@ -51,6 +51,8 @@ private enum NativeCallbackMagic: Int32 {
     case sleep = 14
     case encodeStr = 15
     case decodeStr = 16
+    case danmuRandom = 17
+    case danmuDecode = 18
 }
 
 private typealias InternalJsHttpTransport = @Sendable (
@@ -750,20 +752,23 @@ public final class QuickJSBridge: @unchecked Sendable {
         maxStackBytes: Int = 2 * 1024 * 1024,
         httpTransport: JsHttpTransport? = nil,
         storageFileUrl: URL? = nil,
-        isPrivate: Bool = false
+        isPrivate: Bool = false,
+        danmuOnly: Bool = false
     ) throws {
-        self.isPrivate = isPrivate
-        self.storageFileUrl = storageFileUrl
+        self.isPrivate = isPrivate || danmuOnly
+        self.storageFileUrl = danmuOnly ? nil : storageFileUrl
         self.queue.setSpecific(key: Self.queueKey, value: 1)
 
-        if let storageFileUrl = storageFileUrl,
+        if let storageFileUrl = self.storageFileUrl,
            let raw = try? Data(contentsOf: storageFileUrl),
            let parsed = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any]
         {
             self.kvStorage = parsed
         }
 
-        if let customTransport = httpTransport {
+        if danmuOnly {
+            self.internalHttpTransport = { _, _, _, _, _, _, _ in throw MarcoError.cancelled }
+        } else if let customTransport = httpTransport {
             self.internalHttpTransport = { url, method, headers, body, timeoutSec, _, _ in
                 try customTransport(url, method, headers, body, timeoutSec)
             }
@@ -913,7 +918,7 @@ public final class QuickJSBridge: @unchecked Sendable {
             JS_SetInterruptHandler(rt, quickJsInterruptCallback, interruptOpaque)
 
             let opaqueSelf = Unmanaged.passUnretained(self).toOpaque()
-            JS_SetModuleLoaderFunc(rt, quickjsModuleNormalize, quickjsModuleLoader, opaqueSelf)
+            if !danmuOnly { JS_SetModuleLoaderFunc(rt, quickjsModuleNormalize, quickjsModuleLoader, opaqueSelf) }
 
             guard let ctx = JS_NewContext(rt) else {
                 JS_SetInterruptHandler(rt, nil, nil)
@@ -923,7 +928,7 @@ public final class QuickJSBridge: @unchecked Sendable {
             }
             self.runtime = rt
             self.context = ctx
-            try installHostGlobals(ctx: ctx)
+            try installHostGlobals(ctx: ctx, danmuOnly: danmuOnly)
         }
     }
 
@@ -1541,7 +1546,7 @@ public final class QuickJSBridge: @unchecked Sendable {
 
     // MARK: - Internal Host Setup & Callback Dispatch
 
-    private func installHostGlobals(ctx: OpaquePointer) throws {
+    private func installHostGlobals(ctx: OpaquePointer, danmuOnly: Bool) throws {
         let global = JS_GetGlobalObject(ctx)
         defer { JS_FreeValue(ctx, global) }
 
@@ -1555,6 +1560,11 @@ public final class QuickJSBridge: @unchecked Sendable {
             }
         }
 
+        if danmuOnly {
+            bindClosure("__ctRandom", argc: 1, magic: .danmuRandom)
+            bindClosure("__ctDecode", argc: 2, magic: .danmuDecode)
+            return
+        }
         bindClosure("marco_http_req", argc: 3, magic: .httpReq)
         bindClosure("__hostRequest", argc: 3, magic: .httpReq)
         bindClosure("__hostStorage", argc: 4, magic: .storage)
@@ -2601,6 +2611,19 @@ public final class QuickJSBridge: @unchecked Sendable {
             }
             let effectiveBase = base.isEmpty ? originUrlString : base
             return newJsString(ctx: ctx, CmsParser.resolveUrl(base: effectiveBase, relative: part))
+
+        case .danmuRandom:
+            guard let bytes = try? CatPawCrypto.randomBytes(count: argInt(0)) else { return newJsString(ctx: ctx, "") }
+            return newJsString(ctx: ctx, Data(bytes).base64EncodedString())
+
+        case .danmuDecode:
+            let label = argString(1).lowercased()
+            guard ["utf8", "utf-8", "gbk", "gb18030", "big5"].contains(label),
+                  let encoding = ConfigDecoder.stringEncoding(forLabel: label),
+                  let data = Data(base64Encoded: argString(0)), data.count <= 4 * 1024 * 1024 else {
+                return newJsString(ctx: ctx, "")
+            }
+            return newJsString(ctx: ctx, String(data: data, encoding: encoding) ?? "")
 
         case .cryptoRandom:
             let count = argInt(0, fallback: -1)

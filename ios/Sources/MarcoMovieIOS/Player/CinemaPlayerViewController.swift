@@ -292,8 +292,14 @@ public final class CinemaPlayerViewController: UIViewController,
     private var resolveTask: Task<Void, Never>?
     private var danmuTask: Task<Void, Never>?
     private var segmentedDanmuWindow: Int?
-    private var chosenDanmu: DanmuMatchCandidate?
-    private var manualSearchTask: Task<Void,Never>?
+    private let danmuPrefetch = DanmuWindowPrefetch()
+    private var chosenDanmu: DanmuMatchCandidate? {
+        get { playbackSession.manualDanmu }
+        set { playbackSession.manualDanmu = newValue }
+    }
+    private weak var manualDanmuPicker: CloudTVDanmuPicker?
+    private weak var manualDanmuForm: UIAlertController?
+    private var manualDanmuRequest: UUID?
     private var lastHistoryPersistTime: CFTimeInterval = 0
     private var isDismissing = false
     private var isReturningToMiniPortrait = false
@@ -957,6 +963,7 @@ public final class CinemaPlayerViewController: UIViewController,
     deinit {
         resolveTask?.cancel()
         danmuTask?.cancel()
+        danmuPrefetch.cancel()
         liveEpgTask?.cancel()
         playerClearLogoFetchTask?.cancel()
         aiDanmuHuntTask?.cancel()
@@ -3370,7 +3377,7 @@ public final class CinemaPlayerViewController: UIViewController,
             let isCurrent = epIdx == currentEpisodeIndex
             let ep = episodes[epIdx]
             let trimmedName = ep.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let labelText: String = (!trimmedName.isEmpty && trimmedName.count <= 6)
+            let labelText: String = (!trimmedName.isEmpty && (trimmedName.count <= 6 || DanmuEpisodeLabel.keep(trimmedName)))
                 ? trimmedName
                 : "第\(epIdx + 1)集"
 
@@ -4082,6 +4089,8 @@ public final class CinemaPlayerViewController: UIViewController,
                 }
             } else if !nextEnabled {
                 danmuTask?.cancel()
+                danmuPrefetch.cancel()
+                cancelManualDanmu()
                 danmuTask = nil
             }
             showTemporaryGesturePill(
@@ -4535,6 +4544,8 @@ public final class CinemaPlayerViewController: UIViewController,
         needsFreshReopenOnNextPlay = false
         resolveTask?.cancel()
         danmuTask?.cancel()
+        danmuPrefetch.cancel()
+        cancelManualDanmu()
         externalSubtitleFetchTask?.cancel()
         externalSubtitleFetchTask = nil
         aiSubtitleTask?.cancel()
@@ -4559,7 +4570,6 @@ public final class CinemaPlayerViewController: UIViewController,
         currentResolvedDanmakuUrls = []
         segmentedDanmuWindow = nil
         chosenDanmu = nil
-        manualSearchTask?.cancel()
         danmakuView.clear()
         currentTrackSpec = MediaTrackSpec()
         audioTracks = []
@@ -5403,6 +5413,22 @@ public final class CinemaPlayerViewController: UIViewController,
 
     private func installThermalAndPowerObservers() {
         let center = NotificationCenter.default
+        for name: Notification.Name in [.cloudTVSessionChanged, .marcoPrivacyDidChange] {
+            thermalPowerObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.cancelManualDanmu()
+                    self.danmuTask?.cancel()
+                    self.danmuPrefetch.cancel()
+                    self.chosenDanmu = nil
+                    self.segmentedDanmuWindow = nil
+                    self.danmakuView.clear()
+                    self.danmakuView.isDanmakuEnabled = false
+                    self.danmuSettings.enabled = false
+                    self.refreshDanmakuButtonAppearance()
+                }
+            })
+        }
         thermalPowerObservers.append(
             center.addObserver(
                 forName: ProcessInfo.thermalStateDidChangeNotification,
@@ -6335,7 +6361,11 @@ public final class CinemaPlayerViewController: UIViewController,
             mpvMetalView.seek(toMs: clamped)
         }
         playbackSession.reportEmbyProgress(positionMs: clamped, isPaused: !isPlaying, eventName: "Seek", force: true)
-        danmakuView.updatePlaybackTime(ms: clamped, isPlaying: isPlaying)
+        danmakuView.seekPlaybackTime(ms: clamped, isPlaying: isPlaying)
+        if let window = segmentedDanmuWindow, danmakuView.isDanmakuEnabled,
+           window != DanmuTrack.window(clamped, danmuSettings) {
+            fetchDanmakuForCurrentEpisode()
+        }
         updateScrubberUI()
         scheduleHudAutoHide()
     }
@@ -6455,6 +6485,8 @@ public final class CinemaPlayerViewController: UIViewController,
             updateScrubberUI(force: false)
         }
         updateAlwaysClockPlaybackTime()
+        danmuPrefetch.advance(position: currentPositionMs, playing: isPlaying && !isScrubbing && !playbackSession.isBuffering,
+                              settings: danmuSettings, service: danmuService)
         if let window = segmentedDanmuWindow, danmakuView.isDanmakuEnabled,
            window != DanmuTrack.window(currentPositionMs,danmuSettings) {
             fetchDanmakuForCurrentEpisode()
@@ -6856,7 +6888,8 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private func fetchDanmakuForCurrentEpisode(userInitiated: Bool = false) {
-        guard !context.isLive, !context.demoPreviewMode else { return }
+        guard !context.isLive, !context.demoPreviewMode, !context.isPrivate,
+              !AppStateStore.shared.isPrivacySpaceUnlocked, context.site?.isEffectivelyPrivate != true else { return }
         let settings = danmuSettings
         guard settings.enabled else { return }
 
@@ -6885,15 +6918,9 @@ public final class CinemaPlayerViewController: UIViewController,
             }
         }
 
-        guard CloudTVScope.shared.accepts(subscription),
-              !sourceCandidates.isEmpty || !effectiveServerOrigins.isEmpty else {
-            if userInitiated {
-                showToast("当前源未自带弹幕，可在弹幕设置配置弹幕库或使用 AI 找弹幕")
-            }
-            return
-        }
-
+        guard CloudTVScope.shared.accepts(subscription) else { return }
         danmuTask?.cancel()
+        danmuPrefetch.cancel()
         danmuTask = Task { [weak self] in
             guard let self = self else { return }
 
@@ -6933,18 +6960,22 @@ public final class CinemaPlayerViewController: UIViewController,
 
             if Task.isCancelled { return }
 
-            if !effectiveServerOrigins.isEmpty, let episode {
+            if let episode, self.context.allowsDanmuSearch(for: episode) {
                 var effectiveSettings = settings
-                effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator:"\n")
+                if !effectiveServerOrigins.isEmpty {
+                    effectiveSettings.serverUrls = effectiveServerOrigins.joined(separator:"\n")
+                }
                 do {
                     let selected: DanmuTrack?
                     if let manual {
                         selected = try await self.danmuService.selectedTrack(manual, settings:effectiveSettings,
                             subscription:subscription,positionMs:self.currentPositionMs,isPrivate:self.context.isPrivate)
                     } else {
+                        let info = await self.context.danmuMetadata(for: episode, lines: self.lines, current: self.currentLineIndex)
+                        try Task.checkCancellation()
                         selected = try await self.danmuService.automaticTrack(title:title,year:year,episode:episode,
                             settings:effectiveSettings,subscription:subscription,positionMs:self.currentPositionMs,
-                            isPrivate:self.context.isPrivate)
+                            isPrivate:self.context.isPrivate, season: info.season, movie: info.movie, hints: info.hints)
                     }
                     if let track = selected {
                         guard !Task.isCancelled, !self.isDismissing, self.danmakuView.isDanmakuEnabled,
@@ -6952,8 +6983,12 @@ public final class CinemaPlayerViewController: UIViewController,
                               CloudTVScope.shared.accepts(subscription) else { return }
                         let initial = self.segmentedDanmuWindow == nil
                         self.segmentedDanmuWindow = track.window
-                        guard track.window == nil || track.window == DanmuTrack.window(self.currentPositionMs,self.danmuSettings) else { return }
-                        self.danmakuView.load(comments:track.comments)
+                        guard track.window == nil || track.window == DanmuTrack.window(self.currentPositionMs,self.danmuSettings) else {
+                            self.fetchDanmakuForCurrentEpisode()
+                            return
+                        }
+                        self.danmuPrefetch.prepare(track, subscription: subscription)
+                        self.danmakuView.loadWindow(track)
                         self.danmakuView.setPaused(!self.isPlaying)
                         self.danmakuView.updatePlaybackTime(ms:self.currentPositionMs,isPlaying:self.isPlaying)
                         if initial && !track.comments.isEmpty { self.showToast("已加载 \(track.comments.count) 条弹幕") }
@@ -6961,6 +6996,9 @@ public final class CinemaPlayerViewController: UIViewController,
                     }
                 } catch is CancellationError { return }
                 catch { /* Provide feedback only for an explicit request. */ }
+                if !Task.isCancelled, self.playbackSession.loadedStreamKey == originalKey {
+                    self.segmentedDanmuWindow = window
+                }
             }
 
             if userInitiated && !Task.isCancelled {
@@ -7638,6 +7676,15 @@ public final class CinemaPlayerViewController: UIViewController,
         )
     }
 
+    private func cancelManualDanmu() {
+        aiDanmuHuntTask?.cancel()
+        manualDanmuRequest = nil
+        manualDanmuForm?.dismiss(animated: false)
+        manualDanmuForm = nil
+        manualDanmuPicker?.close()
+        manualDanmuPicker = nil
+    }
+
     private func chooseEpisodeDanmu() {
         let key = playbackSession.loadedStreamKey
         let subscription = context.site?.subscriptionId ?? ""
@@ -7648,36 +7695,49 @@ public final class CinemaPlayerViewController: UIViewController,
         for origin in DanmuService.extractSubscriptionDanmuServerOrigins(from:extra) where !origins.contains(origin) {
             origins.append(origin)
         }
-        guard !origins.isEmpty else { showToast("请先在弹幕设置中配置弹幕库"); return }
-        settings.serverUrls = origins.joined(separator:"\n")
+        guard settings.enabled else { showToast("请先开启弹幕"); return }
+        guard !AppStateStore.shared.isPrivacySpaceUnlocked, let episode = currentEpisode(), context.allowsDanmuSearch(for: episode) else {
+            showToast("当前内容不支持联网匹配弹幕")
+            return
+        }
+        if !origins.isEmpty { settings.serverUrls = origins.joined(separator:"\n") }
         let form = UIAlertController(title:"手动匹配弹幕",message:"选择仅对当前播放的分集生效。",preferredStyle:.alert)
+        let request = UUID()
+        manualDanmuRequest = request
+        manualDanmuForm = form
         form.addTextField { $0.text = self.context.video.title }
         form.addAction(UIAlertAction(title:"取消",style:.cancel))
         form.addAction(UIAlertAction(title:"搜索",style:.default) { [weak self, weak form] _ in
             guard let self, let title = form?.textFields?.first?.text?.trimmingCharacters(in:.whitespacesAndNewlines),
-                  !title.isEmpty, self.playbackSession.loadedStreamKey == key else { return }
-            self.manualSearchTask?.cancel()
-            self.showToast("正在查找弹幕分集…")
-            self.manualSearchTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let rows = try? await self.danmuService.searchEpisodes(title:title, settings:settings, allOrigins:true)
-                guard !Task.isCancelled, self.playbackSession.loadedStreamKey == key, !self.isDismissing,
-                      self.viewIfLoaded?.window != nil, CloudTVScope.shared.accepts(subscription) else { return }
-                guard let rows, !rows.isEmpty else { self.showToast("未找到可选分集，请修改剧名重试"); return }
-                let picker = CloudTVDanmuPicker(rows) { [weak self] chosen in
-                    guard let self, self.playbackSession.loadedStreamKey == key, CloudTVScope.shared.accepts(subscription) else { return }
-                    self.chosenDanmu = chosen
-                    self.segmentedDanmuWindow = nil
-                    self.danmuSettings.enabled = true
-                    self.danmakuView.clear()
-                    self.danmakuView.isDanmakuEnabled = true
-                    self.refreshDanmakuButtonAppearance()
-                    self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
-                    self.fetchDanmakuForCurrentEpisode(userInitiated:true)
-                }
-                let nav = UINavigationController(rootViewController:picker)
-                nav.modalPresentationStyle = .formSheet
-                self.present(nav,animated:true)
+                  !title.isEmpty, self.danmuSettings.enabled, self.playbackSession.loadedStreamKey == key else { return }
+            guard self.manualDanmuRequest == request, !AppStateStore.shared.isPrivacySpaceUnlocked else { return }
+            self.manualDanmuForm = nil
+            let picker = CloudTVDanmuPicker([]) { [weak self] chosen in
+                guard let self, self.manualDanmuRequest == request, self.danmuSettings.enabled, !self.isDismissing,
+                      !AppStateStore.shared.isPrivacySpaceUnlocked, self.playbackSession.loadedStreamKey == key,
+                      self.context.allowsDanmuSearch(for: episode), CloudTVScope.shared.accepts(subscription) else { return }
+                self.manualDanmuRequest = nil
+                self.aiDanmuHuntTask?.cancel()
+                self.chosenDanmu = chosen
+                self.segmentedDanmuWindow = nil
+                self.danmakuView.clear()
+                self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
+                self.fetchDanmakuForCurrentEpisode(userInitiated:true)
+            }
+            let nav = UINavigationController(rootViewController:picker)
+            nav.modalPresentationStyle = .formSheet
+            self.manualDanmuPicker = picker
+            let show = { [weak self] in
+                guard let self, self.manualDanmuRequest == request, self.danmuSettings.enabled,
+                      !self.isDismissing, self.viewIfLoaded?.window != nil, self.playbackSession.loadedStreamKey == key,
+                      !AppStateStore.shared.isPrivacySpaceUnlocked, CloudTVScope.shared.accepts(subscription) else { return }
+                self.present(nav, animated: true)
+                picker.start(title: title, service: self.danmuService, settings: settings, subscription: subscription)
+            }
+            if let transition = form?.transitionCoordinator {
+                if !transition.animate(alongsideTransition: nil, completion: { _ in show() }) { show() }
+            } else {
+                show()
             }
         })
         present(form,animated:true)
@@ -10667,7 +10727,9 @@ public final class CinemaPlayerViewController: UIViewController,
 
     private func triggerAiSmartDanmuHunt() {
         guard !context.isLive else { return }
-        if context.isPrivate {
+        guard danmuSettings.enabled else { showToast("请先开启弹幕"); return }
+        guard chosenDanmu == nil else { showToast("请先恢复自动匹配"); return }
+        if context.isPrivate || AppStateStore.shared.isPrivacySpaceUnlocked || context.site?.isEffectivelyPrivate == true {
             showToast("隐私空间已硬性禁用外部 AI 联网请求")
             return
         }
@@ -10677,6 +10739,10 @@ public final class CinemaPlayerViewController: UIViewController,
             return
         }
 
+        guard let episode = currentEpisode(), context.allowsDanmuSearch(for: episode) else {
+            showToast("当前内容不支持联网匹配弹幕")
+            return
+        }
         aiDanmuHuntTask?.cancel()
         showToast("AI 智能弹幕猎手正在搜索弹幕…")
 
@@ -10705,14 +10771,11 @@ public final class CinemaPlayerViewController: UIViewController,
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self = self, !self.isDismissing else { return }
+                    guard self.danmuSettings.enabled, self.chosenDanmu == nil, !Task.isCancelled else { return }
                     if !result.comments.isEmpty {
-                        if !self.danmakuView.isDanmakuEnabled {
-                            self.danmakuView.isDanmakuEnabled = true
-                            self.danmuSettings.enabled = true
-                            self.storage.saveDanmuSettings(self.danmuSettings)
-                            self.refreshDanmakuButtonAppearance()
-                            self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
-                        }
+                        self.danmuTask?.cancel()
+                        self.danmuPrefetch.cancel()
+                        self.segmentedDanmuWindow = nil
                         self.danmakuView.load(comments: result.comments)
                         self.danmakuView.updatePlaybackTime(ms: self.currentPositionMs, isPlaying: self.isPlaying)
                         MarcoHaptics.success()
@@ -11648,6 +11711,8 @@ public final class CinemaPlayerViewController: UIViewController,
         } else {
             if !nextEnabled {
                 danmuTask?.cancel()
+                danmuPrefetch.cancel()
+                cancelManualDanmu()
                 danmuTask = nil
             }
             showToast(nextEnabled ? "弹幕已开启" : "弹幕已关闭")
@@ -11657,7 +11722,7 @@ public final class CinemaPlayerViewController: UIViewController,
     @objc private func handleDanmakuSettingsTapped() {
         MarcoHaptics.selection()
         cancelHudAutoHide()
-        var lastCommittedEnabled = danmuSettings.enabled
+        var lastCommitted = danmuSettings
         let sheet = CinemaDanmakuSettingsSheetController(
             settings: danmuSettings,
             onChange: { [weak self] updated in
@@ -11667,22 +11732,32 @@ public final class CinemaPlayerViewController: UIViewController,
                 self.danmakuView.isDanmakuEnabled = updated.enabled
                 if !updated.enabled {
                     self.danmuTask?.cancel()
+                    self.danmuPrefetch.cancel()
+                    self.cancelManualDanmu()
                     self.danmuTask = nil
                 }
             },
             onCommit: { [weak self] committed in
                 guard let self = self else { return }
-                let enabledChanged = (lastCommittedEnabled != committed.enabled)
-                lastCommittedEnabled = committed.enabled
+                let enabledChanged = lastCommitted.enabled != committed.enabled
+                let filterChanged = lastCommitted.showTop != committed.showTop ||
+                    lastCommitted.showBottom != committed.showBottom || lastCommitted.showScroll != committed.showScroll ||
+                    lastCommitted.blockRules != committed.blockRules
+                lastCommitted = committed
                 self.danmuSettings = committed
                 self.danmakuView.applySettings(committed)
                 self.danmakuView.isDanmakuEnabled = committed.enabled
                 self.storage.saveDanmuSettings(committed)
+                if filterChanged && committed.enabled && self.chosenDanmu == nil && !enabledChanged {
+                    self.fetchDanmakuForCurrentEpisode()
+                }
                 if enabledChanged {
                     self.refreshDanmakuButtonAppearance()
                     self.scheduleLegacyMenuUpdateIfNeeded([.danmuSubtitle])
                     if !committed.enabled {
                         self.danmuTask?.cancel()
+                        self.danmuPrefetch.cancel()
+                        self.cancelManualDanmu()
                         self.danmuTask = nil
                     } else if !self.context.demoPreviewMode {
                         if self.danmakuView.loadedCommentCount > 0 {
@@ -13204,6 +13279,8 @@ public final class CinemaPlayerViewController: UIViewController,
         resolveTask?.cancel()
         resolveTask = nil
         danmuTask?.cancel()
+        danmuPrefetch.cancel()
+        cancelManualDanmu()
         danmuTask = nil
         externalSubtitleFetchTask?.cancel()
         externalSubtitleFetchTask = nil
@@ -14095,10 +14172,15 @@ private final class CinemaEpisodesSheetController: UIViewController,
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let columns: CGFloat = collectionView.bounds.width >= 420 ? 4 : 3
-        let totalSpacing = 32 + (columns - 1) * 10
-        let width = floor((collectionView.bounds.width - totalSpacing) / columns)
-        return CGSize(width: max(84, width), height: 42)
+        let title = episodes[actualIndex(for: indexPath.item)].name
+        let variety = DanmuEpisodeLabel.keep(title)
+        let available = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
+        let columns: CGFloat = variety ? (available >= 540 ? 2 : 1) : (available >= 420 ? 4 : 3)
+        let width = max(44, floor((available - 32 - (columns - 1) * 10) / columns))
+        guard variety else { return CGSize(width: width, height: 42) }
+        let rect = (title as NSString).boundingRect(with: CGSize(width: width - 16, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: MarcoTypography.cardSubtitle], context: nil)
+        return CGSize(width: width, height: max(44, ceil(rect.height) + 18))
     }
 
     private final class EpisodePillCell: UICollectionViewCell {
@@ -14126,6 +14208,9 @@ private final class CinemaEpisodesSheetController: UIViewController,
         }
 
         func configure(title: String, isCurrent: Bool) {
+            let variety = DanmuEpisodeLabel.keep(title)
+            label.numberOfLines = variety ? 0 : 1
+            label.lineBreakMode = variety ? .byCharWrapping : .byTruncatingMiddle
             label.text = title
             if isCurrent {
                 contentView.backgroundColor = .white
@@ -14215,6 +14300,18 @@ private final class CinemaDanmakuSettingsSheetController: UIViewController {
         enableSwitch.isOn = settings.enabled
         enableSwitch.addTarget(self, action: #selector(handleToggleChange), for: .valueChanged)
         stack.addArrangedSubview(makeSwitchRow(title: "开启弹幕叠加", toggle: enableSwitch))
+        let classic = UIButton(type: .system)
+        classic.setTitle("应用经典小字全屏样式", for: .normal)
+        classic.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.settings.applyClassicStyle()
+            self.opacitySlider.value = Float(self.settings.opacity)
+            self.fontSlider.value = Float(self.settings.fontSize)
+            self.speedSlider.value = Float(self.settings.speedMultiplier)
+            self.areaSlider.value = Float(self.settings.displayArea)
+            self.handleToggleChange()
+        }, for: .touchUpInside)
+        stack.addArrangedSubview(classic)
 
         opacitySlider.minimumValue = 0.2
         opacitySlider.maximumValue = 1.0
@@ -14223,8 +14320,8 @@ private final class CinemaDanmakuSettingsSheetController: UIViewController {
         opacitySlider.addTarget(self, action: #selector(handleCommitSettings), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         stack.addArrangedSubview(makeSliderRow(title: "不透明度", slider: opacitySlider, valueLabel: opacityValueLabel))
 
-        fontSlider.minimumValue = 14
-        fontSlider.maximumValue = 30
+        fontSlider.minimumValue = 11.2
+        fontSlider.maximumValue = 32
         fontSlider.value = Float(settings.fontSize)
         fontSlider.addTarget(self, action: #selector(handleSliderPreviewChange), for: .valueChanged)
         fontSlider.addTarget(self, action: #selector(handleCommitSettings), for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -14304,7 +14401,7 @@ private final class CinemaDanmakuSettingsSheetController: UIViewController {
 
     private func refreshLabels() {
         opacityValueLabel.text = "\(Int((opacitySlider.value * 100).rounded()))%"
-        fontValueLabel.text = "\(Int(fontSlider.value.rounded())) pt"
+        fontValueLabel.text = fontSlider.value <= 11.2 ? "11.2 pt" : "\(max(14, Int(fontSlider.value.rounded()))) pt"
         areaValueLabel.text = "\(Int((areaSlider.value * 100).rounded()))%"
         speedValueLabel.text = String(format: "%.2fx", speedSlider.value)
     }
@@ -14312,7 +14409,7 @@ private final class CinemaDanmakuSettingsSheetController: UIViewController {
     private func captureCurrentControlValues() {
         settings.enabled = enableSwitch.isOn
         settings.opacity = Double(opacitySlider.value)
-        settings.fontSize = Double(fontSlider.value.rounded())
+        settings.fontSize = fontSlider.value <= 11.2 ? 11.2 : max(14, Double(fontSlider.value.rounded()))
         settings.displayArea = Double(areaSlider.value)
         settings.speedMultiplier = Double(speedSlider.value)
         settings.showScroll = scrollSwitch.isOn

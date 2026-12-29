@@ -39,6 +39,7 @@ SHARED_UI_SPEC_DIR = REPO_ROOT / "shared" / "ui-spec"
 IOS_JS_HOST_DST_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "js-host"
 IOS_CATPAW_DST_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "catpaw"
 IOS_SHADERS_DST_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "shaders" / "anime4k"
+IOS_DANMU_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "portable-danmu"
 IOS_UI_SPEC_DST_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "ui-spec"
 IOS_MEDIA_BADGES_DIR = IOS_DIR / "Sources" / "MarcoIOSCore" / "Resources" / "media_badges"
 
@@ -5659,6 +5660,25 @@ def sync_catpaw_assets(
     return copied
 
 
+def sync_portable_danmu(source: Path = REPO_ROOT / "shared/script-host/danmu",
+                        destination: Path = IOS_DANMU_DIR) -> None:
+    reviewed = {
+        "protocol.js": "870efdf15ab962fcdc1e39484689acbcb5e7442e1413e4c2c2ed22a7d5834f96",
+        "engine.js": "93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374",
+    }
+    files = {}
+    for name in (*reviewed, "LICENSE.danmu_api", "NOTICE.txt"):
+        data = (source / name).read_bytes().replace(b"\r\n", b"\n")
+        if name in reviewed and hashlib.sha256(data).hexdigest() != reviewed[name]:
+            raise ValueError(f"Unreviewed portable danmu resource: {name}")
+        files[name] = data
+    destination.mkdir(parents=True, exist_ok=True)
+    if any(p.name not in files or p.is_symlink() for p in destination.iterdir()):
+        raise ValueError("Unexpected file in portable danmu resources")
+    for name, data in files.items():
+        (destination / name).write_bytes(data)
+
+
 def sync_shader_assets(
     shared_shaders_dir: Path = SHARED_SHADERS_DIR,
     dst_dir: Path = IOS_SHADERS_DST_DIR,
@@ -6429,6 +6449,12 @@ def generate_xcodeproj(
          "path": rel_to_runner(titles), "sourceTree": "<group>"},
     )
     titles_bfile = put(_pbx_id("bfile:title-phrases"), {"isa": "PBXBuildFile", "fileRef": titles_fref})
+    danmu_fref = put(
+        _pbx_id("fref:portable-danmu"),
+        {"isa": "PBXFileReference", "lastKnownFileType": "folder", "name": IOS_DANMU_DIR.name,
+         "path": rel_to_runner(IOS_DANMU_DIR), "sourceTree": "<group>"},
+    )
+    danmu_bfile = put(_pbx_id("bfile:portable-danmu"), {"isa": "PBXBuildFile", "fileRef": danmu_fref})
     ui_spec_root = IOS_UI_SPEC_DST_DIR
     ui_spec_fref = put(
         _pbx_id("fref:ui-spec"),
@@ -6460,7 +6486,7 @@ def generate_xcodeproj(
     ui_spec_bfile = put(_pbx_id("bfile:ui-spec"), {"isa": "PBXBuildFile", "fileRef": ui_spec_fref})
     media_badges_bfile = put(_pbx_id("bfile:media_badges"), {"isa": "PBXBuildFile", "fileRef": media_badges_fref})
 
-    app_resource_bfiles = [assets_bfile, launch_bfile, jshost_bfile, catpaw_bfile, titles_bfile]
+    app_resource_bfiles = [assets_bfile, launch_bfile, jshost_bfile, catpaw_bfile, titles_bfile, danmu_bfile]
     if shaders_root.is_dir():
         app_resource_bfiles.append(shaders_bfile)
     if ui_spec_root.is_dir():
@@ -6602,7 +6628,7 @@ def generate_xcodeproj(
         _pbx_id("grp:MarcoMovieIOS"),
         {
             "isa": "PBXGroup",
-            "children": app_frefs + [assets_fref, launch_fref, jshost_fref, catpaw_fref, shaders_fref, titles_fref, ui_spec_fref, media_badges_fref, info_fref],
+            "children": app_frefs + [assets_fref, launch_fref, jshost_fref, catpaw_fref, shaders_fref, titles_fref, danmu_fref, ui_spec_fref, media_badges_fref, info_fref],
             "name": "MarcoMovieIOS",
             "sourceTree": "<group>",
         },
@@ -7203,6 +7229,7 @@ def prepare_all(
     copied_qjs = sync_quickjs_sources()
     copied_js = sync_js_host_assets()
     copied_catpaw = sync_catpaw_assets()
+    sync_portable_danmu()
     copied_shaders = sync_shader_assets()
     copied_ui_spec = sync_ui_spec_assets()
     generate_ios_xcassets()

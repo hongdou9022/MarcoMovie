@@ -2214,7 +2214,7 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
-            return "不内置任何默认地址，请自行添加兼容 DandanPlay 协议的自有服务器。"
+            return "开启后优先采用片源弹幕或自定义服务器。未配置服务器时，用公开片名和分集信息查询内置目录。关闭后停止查询。"
         }
         if section == 4 {
             return "配置射手网 (ASSRT) Token、OpenSubtitles API Key 或自定义字幕搜索接口后，可在播放器「字幕/弹幕 → 在线搜索字幕…」中直接检索并挂载外挂字幕。"
@@ -2230,7 +2230,7 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
         case 0: return 3
         case 1: return 3
         case 2: return 1
-        case 3: return 6
+        case 3: return 7
         case 4: return 1
         case 5: return 4
         default: return 0
@@ -2248,7 +2248,7 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
             }
             if indexPath.row == 1 {
                 let count = DanmuService.parseConfiguredOrigins(ds.serverUrls).count
-                return makeValueCell(title: "自定义弹弹服务器", detail: count == 0 ? "未配置" : "\(count) 个来源", accessory: .disclosureIndicator)
+                return makeValueCell(title: "自定义弹弹服务器", detail: count == 0 ? (ds.serverUrls.isEmpty ? "内置目录" : "地址无效") : "\(count) 个来源", accessory: .disclosureIndicator)
             }
             return makeValueCell(title: "AppId / AppSecret（选填）", detail: ds.appId.isEmpty ? "未填写" : ds.appId, accessory: .disclosureIndicator)
 
@@ -2279,8 +2279,8 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
                     self?.updateDanmuSettings { $0.opacity = Double(v) }
                 }
             case 1:
-                return makeSliderCell(title: "字体大小", value: Float(ds.fontSize), min: 14, max: 32, format: { "\(Int($0)) pt" }) { [weak self] v in
-                    self?.updateDanmuSettings { $0.fontSize = Double(Int(v)) }
+                return makeSliderCell(title: "字体大小", value: Float(ds.fontSize), min: 11.2, max: 32, format: { $0 <= 11.2 ? "11.2 pt" : "\(max(14, Int($0))) pt" }) { [weak self] v in
+                    self?.updateDanmuSettings { $0.fontSize = v <= 11.2 ? 11.2 : max(14, Double(Int(v))) }
                 }
             case 2:
                 return makeSliderCell(title: "滚动速度", value: Float(ds.speedMultiplier), min: 0.75, max: 1.5, format: { String(format: "%.2fx", $0) }) { [weak self] v in
@@ -2294,6 +2294,8 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
                 return makeSliderCell(title: "最大同屏行数", value: Float(ds.maxRows), min: 2, max: 14, format: { "\(Int($0)) 行" }) { [weak self] v in
                     self?.updateDanmuSettings { $0.maxRows = Int(v) }
                 }
+            case 6:
+                return makeValueCell(title: "应用经典小字全屏", detail: "11.2 pt · 1.5x · 14 行")
             default:
                 let secOffset = Double(ds.timeOffsetMs) / 1000.0
                 let cell = makeValueCell(title: "默认弹幕时间轴偏移", detail: String(format: "%+.1f 秒", secOffset))
@@ -2378,6 +2380,11 @@ public final class DanmuSettingsViewController: MarcoBaseSettingsTableController
 
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if indexPath.section == 3 && indexPath.row == 6 {
+            updateDanmuSettings { $0.applyClassicStyle() }
+            tableView.reloadSections(IndexSet(integer: 3), with: .none)
+            return
+        }
         if indexPath.section == 0 && indexPath.row == 1 {
             let current = store.storage.danmuSettings().serverUrls
             let alert = UIAlertController(title: "配置自定义弹弹服务器", message: "输入兼容 DandanPlay 协议的自有服务器地址（多个可用逗号或换行分隔）。", preferredStyle: .alert)
@@ -5647,6 +5654,10 @@ public final class AiFeaturesSubpageViewController: MarcoBaseSettingsTableContro
     }
 
     private func runSmartDanmuHunter(title: String, episodeIndex: Int) {
+        guard store.storage.danmuSettings().enabled else {
+            showMessage(title: "弹幕已关闭", message: "请先在弹幕设置中开启弹幕。")
+            return
+        }
         danmuHuntTask?.cancel()
         isHuntingDanmu = true
         danmuHunterNote = "正在为《\(title)》第 \(episodeIndex) 集并发搜弹幕…"

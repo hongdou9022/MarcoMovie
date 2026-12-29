@@ -101,7 +101,10 @@ public final class MarcoSharedPlaybackSession {
     public var activeTrackSpec: MediaTrackSpec = MediaTrackSpec()
     public var naturalVideoSize: CGSize = .zero
     public var isStreamLoaded: Bool = false
-    public var loadedStreamKey: String = ""
+    var manualDanmu: DanmuMatchCandidate?
+    public var loadedStreamKey: String = "" {
+        didSet { if oldValue != loadedStreamKey { manualDanmu = nil } }
+    }
     public var fallbackEscalator: SilentFallbackEscalator?
 
     public var audioTracks: [MarcoMediaTrack] = []
