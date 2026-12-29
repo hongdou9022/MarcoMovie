@@ -10,7 +10,7 @@ import java.util.List;
 /** A single instrumentation run. Only a fixed vocabulary and numbers can leave the process. */
 final class PlaybackTrace {
     enum Event {
-        START("sdk mode"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
+        START("sdk mode"), CONTROL("p audio selected"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
         TIMEOUT("stage"), FAILED("stage"), OBSERVER_LOST(""),
         SEND("key up"), KEY("key up age repeat more dialog"), SENT("key up"),
         TOOLBAR("visible focused"), MORE("owner"), CREATED(""), SHOW(""), SHOWN("visible"),
@@ -32,12 +32,36 @@ final class PlaybackTrace {
         }
     }
 
+    final boolean control;
     private final long origin = SystemClock.uptimeMillis();
     private final List<Row> rows = new ArrayList<>();
     private int regular, priority, dropped, sent;
     private int samples, underruns, states, errors;
     private int lastMenu = -1;
     private long pendingAt = -1, maxWait;
+    private int preparation, audioSeen = -1, audioSelected = -1;
+
+    PlaybackTrace() {
+        this(false);
+    }
+
+    PlaybackTrace(boolean control) {
+        this.control = control;
+        // Unmeasured must not look like an observed absence of underruns or state changes.
+        if (control) underruns = states = -1;
+    }
+
+    synchronized void controlPrepare(int p) {
+        preparation = p;
+        audioSeen = audioSelected = -1;
+    }
+
+    /** Ever present / ever selected for this preparation. Release can deliver empty tracks. */
+    synchronized void controlTracks(int p, boolean audio, boolean selected) {
+        if (p != preparation) return;
+        audioSeen = Math.max(audioSeen, bit(audio));
+        audioSelected = Math.max(audioSelected, bit(selected));
+    }
 
     private static final class Row {
         final long ms;
@@ -78,6 +102,17 @@ final class PlaybackTrace {
 
     synchronized void add(Event event, long... values) {
         if (values.length != event.fields.length) throw new AssertionError(event);
+        if (control) {
+            // No per-input, layout, wait or media stream in the final-only control report.
+            switch (event) {
+                case START: case CONTROL: case OUTPUT: case PAUSE: case TOOLBAR: case MENU:
+                case TIMEOUT: case FAILED: case OBSERVER_LOST: case PLAYER_ERROR: case TIMEOUT_CAUSE:
+                case RETURNED: case QUEUE: case STOP:
+                    break;
+                default:
+                    return;
+            }
+        }
         if (event == Event.UNDERRUN) underruns++;
         if (event == Event.STATE) states++;
         if (event == Event.PLAYER_ERROR) errors++;
@@ -116,6 +151,7 @@ final class PlaybackTrace {
 
     // Optional diagnostic mode only. Never hold this trace lock while sampling the main thread.
     synchronized long takeStackDelay() {
+        if (control) return -1;
         long now = SystemClock.uptimeMillis();
         if (pendingAt < 0 || now - pendingAt < 3000 || now < nextStackAt || stackCount >= 6) return -1;
         nextStackAt = now + 5000;
@@ -126,7 +162,7 @@ final class PlaybackTrace {
     synchronized void delivered() {
         if (pendingAt < 0) return;
         long delay = SystemClock.uptimeMillis() - pendingAt;
-        if (delay >= 750) add(Event.WAIT, pendingAt - origin, delay);
+        if (!control && delay >= 750) add(Event.WAIT, pendingAt - origin, delay);
         maxWait = Math.max(maxWait, delay);
         samples++;
         pendingAt = -1;
@@ -150,6 +186,7 @@ final class PlaybackTrace {
     }
 
     synchronized String finish(int stage, boolean ok) {
+        if (control) add(Event.CONTROL, preparation, audioSeen, audioSelected);
         add(Event.QUEUE, samples, maxWait, pendingAt < 0 ? -1 : SystemClock.uptimeMillis() - pendingAt);
         add(Event.STOP, stage, bit(ok));
         return drain() + "CT127 TOTAL underruns=" + underruns + " states=" + states

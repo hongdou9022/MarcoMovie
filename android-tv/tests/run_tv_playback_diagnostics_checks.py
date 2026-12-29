@@ -15,6 +15,8 @@ QA = Path(__file__).resolve().parent / "diagnostics/ct127"
 BUILD = ROOT / "android-tv/build"
 JDK = resolve_jdk_bin()
 STUBS = {
+    "android/content/Context": """package android.content;
+public class Context { public Context getApplicationContext() { return this; } }""",
     "android/net/Uri": """package android.net;
 public final class Uri {
     private final java.net.URI value;

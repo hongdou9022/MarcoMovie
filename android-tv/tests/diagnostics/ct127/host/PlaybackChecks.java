@@ -3,21 +3,29 @@ package com.cloud.movie.tv;
 import android.net.Uri;
 import android.os.SystemClock;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.ParserException;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.extractor.DefaultExtractorInput;
 import androidx.media3.extractor.DiscardingTrackOutput;
 import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.PositionHolder;
 import androidx.media3.extractor.SeekMap;
 import androidx.media3.extractor.TrackOutput;
@@ -261,6 +269,107 @@ public final class PlaybackChecks {
         check(output.contains("errors=4 dropped=0 stage=4 ok=0"));
     }
 
+    private static Tracks tracks(boolean selected) {
+        TrackGroup audio = new TrackGroup(new Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_AAC).build());
+        return new Tracks(Collections.singletonList(new Tracks.Group(audio, false,
+                new int[]{C.FORMAT_HANDLED}, new boolean[]{selected})));
+    }
+
+    private static void control() throws IOException {
+        PlaybackTrace trace = new PlaybackTrace(true);
+        AnalyticsListener[] installed = new AnalyticsListener[1];
+        Tracks[] current = {Tracks.EMPTY};
+        ExoPlayer player = (ExoPlayer) Proxy.newProxyInstance(PlaybackChecks.class.getClassLoader(),
+                new Class<?>[]{ExoPlayer.class}, (obj, method, args) -> {
+                    switch (method.getName()) {
+                        case "addAnalyticsListener":
+                            check(installed[0] == null);
+                            installed[0] = (AnalyticsListener) args[0];
+                            return null;
+                        case "removeAnalyticsListener":
+                            check(installed[0] == args[0]);
+                            installed[0] = null;
+                            return null;
+                        case "getCurrentTracks": return current[0];
+                        default: throw new AssertionError(method);
+                    }
+                });
+        ExtractorsFactory factory = () -> { throw new AssertionError("unexpected extractor access"); };
+        ProbeMedia media = new ProbeMedia(trace, 1, player);
+        // Any transfer-listener installation dereferences the deliberately missing data factory.
+        check(media.attach(FIXTURE, null, factory) == factory);
+        check(installed[0] == media);
+        check(media.matchesTracks(false) && !media.matchesTracks(true));
+        current[0] = tracks(false);
+        installed[0].onTracksChanged(TIME, current[0]);
+        check(!media.matchesTracks(false) && !media.matchesTracks(true));
+        current[0] = tracks(true);
+        installed[0].onTracksChanged(TIME, current[0]);
+        check(media.matchesTracks(true) && !media.matchesTracks(false));
+        media.snapshot(3);
+        media.snapshot(4);
+        check(trace.beginPing());
+        SystemClock.now += 10000;
+        check(!trace.beginPing() && trace.takeStackDelay() == -1);
+        trace.delivered();
+        for (int i = 0; i < 1000; i++) {
+            installed[0].onTracksChanged(TIME, current[0]);
+            installed[0].onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+            installed[0].onAudioUnderrun(TIME, 100, 100, 100);
+            trace.add(PlaybackTrace.Event.FOCUS, 1);
+        }
+        check(!trace.failed());
+        installed[0].onPlayerError(TIME, timeout(new IllegalArgumentException("do-not-log",
+                new StuckPlayerException(StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS, 600000))));
+        check(trace.failed());
+        installed[0].onTracksChanged(TIME, Tracks.EMPTY);
+        media.detach();
+        check(installed[0] == null);
+        String output = trace.finish(4, false);
+        System.out.print(output);
+        check(output.contains("CONTROL p=1 audio=1 selected=1"));
+        check(output.contains("PLAYER_ERROR p=1 fault=-1 code=1003 kind=-1 pos=4400 buffered=85600"));
+        check(output.contains("TIMEOUT_CAUSE p=1 type=1 depth=2 stuck=1 operation=-1"));
+        check(output.contains("QUEUE samples=1 max=10000 pending=-1"));
+        check(output.contains("TOTAL underruns=-1 states=-1 errors=1 dropped=0 stage=4 ok=0"));
+        check(!output.contains("do-not-log") && !output.contains("://") && !output.contains("FOCUS")
+                && !output.contains("STATE") && !output.contains("WAIT") && !output.contains("REQUEST"));
+
+        PlaybackTrace video = new PlaybackTrace(true);
+        ProbeMedia next = new ProbeMedia(video, 2, player);
+        check(next.attach(FIXTURE, null, factory) == factory);
+        current[0] = Tracks.EMPTY;
+        check(next.matchesTracks(false));
+        check(video.finish(11, true).contains("CONTROL p=2 audio=0 selected=0"));
+        next.detach();
+        check(new PlaybackTrace(true).finish(11, true).contains("CONTROL p=0 audio=-1 selected=-1"));
+
+        // The default arm must still install both observers and require a real fixture transfer.
+        PlaybackTrace normal = new PlaybackTrace();
+        ProbeMedia detailed = new ProbeMedia(normal, 3, player);
+        DefaultDataSource.Factory data = new DefaultDataSource.Factory(
+                new android.content.Context(), () -> new Origin(new byte[16]));
+        ExtractorsFactory wrapped = detailed.attach(FIXTURE, data, factory);
+        check(wrapped != factory && wrapped == installed[0] && wrapped instanceof LoopbackTrace);
+        current[0] = tracks(true);
+        check(!detailed.matchesTracks(true));
+        DataSource source = data.createDataSource();
+        try {
+            source.open(new DataSpec.Builder().setUri(FIXTURE)
+                    .setHttpRequestHeaders(Collections.singletonMap("Range", "bytes=0-")).build());
+            check(detailed.matchesTracks(true));
+        } finally {
+            source.close();
+        }
+        installed[0].onAudioUnderrun(TIME, 100, 100, 100);
+        detailed.detach();
+        String full = normal.finish(11, true);
+        check(full.contains("REQUEST p=3 r=1 start=0 end=-1 range=2")
+                && full.contains("RESPONSE p=3 r=1 status=206"));
+        check(!full.contains("CONTROL") && full.contains("TOTAL underruns=1 states=0 errors=0"));
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
@@ -269,6 +378,7 @@ public final class PlaybackChecks {
         pressure();
         sampleBudget();
         timeoutCauses();
+        control();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
 }

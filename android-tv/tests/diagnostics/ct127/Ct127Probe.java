@@ -20,8 +20,6 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import androidx.media3.common.C;
-import androidx.media3.common.Tracks;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.extractor.ExtractorsFactory;
@@ -30,10 +28,13 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/** Separate instrumentation APK for a disposable, already signed-in AOSP fixture. */
+/**
+ * Separate instrumentation APK for a disposable, already signed-in AOSP fixture.
+ * Add -e control 1 to any mode for a final-only report. This overrides -e stacks 1.
+ */
 public final class Ct127Probe extends Instrumentation implements TvPlaybackObserver {
     enum Mode { idle, audio, paused, video }
-    private final PlaybackTrace trace = new PlaybackTrace();
+    private PlaybackTrace trace;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Bundle args;
     private Mode mode;
@@ -41,7 +42,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     private volatile MainActivity activity;
     private PlaybackControls owner;
     private MoviePlayer movie;
-    private LoopbackTrace media;
+    private ProbeMedia media;
     private Dialog dialog;
     private View panel;
     private int preparations, stage;
@@ -51,6 +52,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         args = arguments;
+        trace = new PlaybackTrace(arguments != null && "1".equals(arguments.getString("control")));
         start();
     }
 
@@ -65,18 +67,16 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     @Override public ExtractorsFactory observeLoopback(MoviePlayer owner, Uri address,
             ExoPlayer player, DefaultDataSource.Factory data, ExtractorsFactory extractors) {
         if (mode == Mode.idle || !address.equals(fixture) || activity.player != owner) return extractors;
-        if (media != null && media.player == player) player.removeAnalyticsListener(media);
+        if (media != null && media.player == player) media.detach();
         movie = owner;
-        media = new LoopbackTrace(trace, ++preparations, fixture, player, extractors);
-        player.addAnalyticsListener(media);
-        // DefaultDataSource appends this listener to the existing inner HTTP speed listener.
-        data.setTransferListener(media);
-        return media;
+        media = new ProbeMedia(trace, ++preparations, player);
+        return media.attach(fixture, data, extractors);
     }
 
     @Override public void key(Dialog window, KeyEvent event) {
         if (window != null && window != dialog) return;
         int key = event.getKeyCode();
+        if (trace.control && key != KeyEvent.KEYCODE_DPAD_CENTER) return;
         if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_BACK
                 && key != KeyEvent.KEYCODE_DPAD_UP && key != KeyEvent.KEYCODE_DPAD_DOWN
                 && key != KeyEvent.KEYCODE_MEDIA_PAUSE) return;
@@ -84,8 +84,10 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         boolean more = window == null && owner != null && activity.playbackControls == owner
                 && focus != null && focus == owner.buttons.get(TvPlayerToolbarOrder.KEY_MORE);
         boolean up = event.getAction() == KeyEvent.ACTION_UP;
-        trace.add(KEY, key, bit(up), SystemClock.uptimeMillis() - event.getEventTime(),
-                event.getRepeatCount(), bit(more), bit(window != null));
+        if (!trace.control) {
+            trace.add(KEY, key, bit(up), SystemClock.uptimeMillis() - event.getEventTime(),
+                    event.getRepeatCount(), bit(more), bit(window != null));
+        }
         if (key == KeyEvent.KEYCODE_DPAD_CENTER && event.getRepeatCount() == 0) {
             if (up) centerUp = centerDown && (more || window != null);
             else centerDown = more;
@@ -112,6 +114,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
                 trace.add(LAYOUT, r - l, b - t);
             }
         });
+        // The observed layout, current focus and window checks in ready() remain mandatory.
+        if (trace.control) return;
         content.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View v) {
                 ViewTreeObserver tree = v.getViewTreeObserver();
@@ -257,10 +261,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         if (movie == null || activity.player != movie || !activity.prepared
                 || !movie.hasRenderedFirstFrameOnCurrentSurface() || movie.getCurrentPosition() <= 0
                 || !movie.isPlaying()) return false;
-        Tracks tracks = media.player.getCurrentTracks();
-        require(media.requests.get() > 0 && movie.isStandardMedia3()
-                && tracks.containsType(C.TRACK_TYPE_AUDIO) == (mode != Mode.video)
-                && tracks.isTypeSelected(C.TRACK_TYPE_AUDIO) == (mode != Mode.video));
+        require(movie.isStandardMedia3() && media.matchesTracks(mode != Mode.video));
         trace.add(OUTPUT, media.p, movie.getCurrentPosition());
         return true;
     }
@@ -339,7 +340,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     }
 
     private void monitor() {
-        boolean sample = "1".equals(args.getString("stacks"));
+        boolean sample = !trace.control && "1".equals(args.getString("stacks"));
         int ticks = 0;
         while (monitoring) {
             if (trace.beginPing()) main.post(trace::delivered);
@@ -347,7 +348,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
                 long delay = trace.takeStackDelay();
                 if (delay >= 0) sampleMain(delay);
             }
-            if (++ticks % 4 == 0) {
+            if (!trace.control && ++ticks % 4 == 0) {
                 String lines = trace.drain();
                 if (!lines.isEmpty()) sendStatus(1, report(lines));
             }
