@@ -69,10 +69,13 @@ final class TvDanmuProvider implements DanmuProvider {
     private final Recent<List<Candidate>> episodes = new Recent<>(10);
     private static final class Link {
         final String url, tvId, source;
+        volatile int year;
+        volatile long durationMs;
 
         Link(String url, JSONObject row, String origin) {
             this.url = url;
             this.source = origin;
+            durationMs = row.optLong("durationMs", 0);
             String id = row.optString("ctTvId", "");
             tvId = "builtin:iqiyi".equals(origin) && url.startsWith("https://www.iqiyi.com/")
                     && id.matches("[1-9][0-9]{0,17}") ? id : "";
@@ -112,6 +115,15 @@ final class TvDanmuProvider implements DanmuProvider {
 
     boolean canReopen(String ref) {
         return sessions.get(ref) != null || urls.get(ref) != null;
+    }
+
+    boolean sameTimeline(Candidate current, Candidate alternative) {
+        Link left = urls.get(current.boundEpisodeId), right = urls.get(alternative.boundEpisodeId);
+        return left != null && right != null && left.year == right.year
+                && !pageKey(left.url).equals(pageKey(right.url))
+                && (left.durationMs <= 0 || right.durationMs <= 0 || left.durationMs == right.durationMs)
+                && TvDanmuMatch.sameTimeline(current.animeTitle, current.episodeTitle,
+                        alternative.animeTitle, alternative.episodeTitle, left.year);
     }
 
     static boolean searchable(String keyword) {
@@ -378,6 +390,7 @@ final class TvDanmuProvider implements DanmuProvider {
                 if(conflicts.contains(picked.boundEpisodeId))continue;
                 Link link=urls.get(picked.boundEpisodeId);
                 if(link==null)continue;
+                link.year=TvDanmuMatch.releaseYear(show.name,show.year);
                 String page=pageKey(link.url);
                 Candidate prior=pages.get(page);
                 if(prior==null || "builtin:360".equals(prior.sourceOrigin))
@@ -504,6 +517,8 @@ final class TvDanmuProvider implements DanmuProvider {
                 long called=System.nanoTime();
                 JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
                         "ctTvId",link.tvId),8000,token);
+                long duration=reply.optLong("durationMs",0);
+                if(duration>0)link.durationMs=duration;
                 engineNanos=System.nanoTime()-called;
                 JSONArray bridge=reply.optJSONArray("comments");
                 bridgeRows=bridge==null?0:bridge.length();

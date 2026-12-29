@@ -49,6 +49,10 @@ public final class DanmuSegmentCache implements AutoCloseable {
         void onError(String message);
     }
 
+    interface PlayingWindowListener {
+        void onPlayingWindow(int window, CancellationToken token);
+    }
+
     private static final class RefreshFlight {
         final int fromEpoch;
         final CountDownLatch latch = new CountDownLatch(1);
@@ -109,6 +113,9 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private boolean seeking = false;
     private boolean showScroll = true, showTop = true, showBottom = true;
     private boolean suspended;
+    private PlayingWindowListener playingListener;
+    private CancellationToken playingToken;
+    private int playingWindow = -1;
     private long seekSequence = 0L;
     private ScheduledFuture<?> pendingSeekFuture;
     private BlockFilter blockFilter = BlockFilter.EMPTY;
@@ -245,6 +252,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 return;
             }
             this.blockFilter = next;
+            invalidatePlayingWindowLocked();
             this.filterGeneration++;
             for (WindowEntry entry : windowCache.values()) {
                 entry.filteredItems = filterItems(entry.rawItems, next);
@@ -260,6 +268,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             showScroll = scroll;
             showTop = top;
             showBottom = bottom;
+            invalidatePlayingWindowLocked();
             suspended = !scroll && !top && !bottom;
             if (suspended) {
                 seekSequence++;
@@ -268,6 +277,20 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 cancelInFlightLocked(false);
             }
         }
+    }
+
+    void setPlayingWindowListener(PlayingWindowListener listener) {
+        synchronized (lock) {
+            if (closed) return;
+            invalidatePlayingWindowLocked();
+            playingListener = listener;
+        }
+    }
+
+    private void invalidatePlayingWindowLocked() {
+        if (playingToken != null) playingToken.cancel();
+        playingToken = null;
+        playingWindow = -1;
     }
 
     public void setTimeOffsetMs(long offsetMs) {
@@ -294,28 +317,47 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
+    private void resetSessionLocked(String boundEpisodeId) {
+        cancelInFlightLocked(true);
+        this.bindGeneration++;
+        this.boundEpisodeId = boundEpisodeId == null ? "" : boundEpisodeId.trim();
+        this.activeSession = null;
+        this.lastError = null;
+        this.sessionEpoch = 0;
+        this.session410RefreshCount = 0;
+        this.activeRefreshFlight = null;
+        this.retried410Windows.clear();
+        this.retryAtNanos.clear();
+        this.windowCache.clear();
+        invalidateFastWindowLocked();
+        this.totalCachedItems = 0;
+        this.currentPinnedWindow = 0;
+        this.pendingWindowAfterOpen = -1;
+        this.seeking = false;
+    }
+
+    // Install the exact slice that won the comparison. Never reopen a second source
+    // on the UI thread, backfill the previous source's tail or mix two timelines.
+    boolean replacePlayingWindow(CancellationToken token, int window, EpisodeSession session,
+            List<DanmuItem> raw, List<DanmuItem> filtered) {
+        synchronized (lock) {
+            if (closed || token != playingToken || token.isCancelled() || window != playingWindow
+                    || currentPinnedWindow != window || suspended || seeking) return false;
+            resetSessionLocked(session.boundEpisodeId);
+            activeSession = session;
+            currentPinnedWindow = backfillForWindow = window;
+            putWindowLocked(window, raw, filtered);
+            return true;
+        }
+    }
+
     public void bindSession(final String boundEpisodeId) {
         final int gen;
         final CancellationToken token;
         synchronized (lock) {
             if (closed) return;
-            cancelInFlightLocked(true);
-            this.bindGeneration++;
-            gen = this.bindGeneration;
-            this.boundEpisodeId = boundEpisodeId == null ? "" : boundEpisodeId.trim();
-            this.activeSession = null;
-            this.lastError = null;
-            this.sessionEpoch = 0;
-            this.session410RefreshCount = 0;
-            this.activeRefreshFlight = null;
-            this.retried410Windows.clear();
-            this.retryAtNanos.clear();
-            this.windowCache.clear();
-            invalidateFastWindowLocked();
-            this.totalCachedItems = 0;
-            this.currentPinnedWindow = 0;
-            this.pendingWindowAfterOpen = -1;
-            this.seeking = false;
+            resetSessionLocked(boundEpisodeId);
+            gen = bindGeneration;
             if (this.boundEpisodeId.isEmpty()) {
                 this.openSessionInFlight = false;
                 return;
@@ -382,47 +424,63 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
+    // Playback ticks run on the view thread. A prefetched window gets no second
+    // onWindowReady callback when the playhead crosses into it.
     public void onPlaybackTick(long rawPositionMs, boolean playing) {
+        PlayingWindowListener observer;
+        CancellationToken token;
+        int window;
         synchronized (lock) {
             if (closed || suspended || boundEpisodeId.isEmpty()) return;
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
-            int w = computeFetchWindowIndex(effectiveMs);
-            if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
-            if (w == currentPinnedWindow
-                    && w == fastWindowIndex
-                    && fastCurrCached
-                    && activeSession != null
-                    && !seeking) {
-                long windowStartMs = (long) w * WINDOW_DURATION_MS;
-                if (!playing
-                        || effectiveMs < windowStartMs + PREFETCH_OFFSET_MS
-                        || fastNextCached
-                        || activePrefetchWindow == w + 1) {
-                    return;
-                }
-            }
-            currentPinnedWindow = w;
-            evictIfNeededLocked();
-            if (seeking) return;
+            window = computeFetchWindowIndex(effectiveMs);
+            tickLocked(window, effectiveMs, playing);
+            observer = playingListener;
+            if (observer == null) return;
+            if (!playing || seeking || window != playingWindow) invalidatePlayingWindowLocked();
+            if (!playing || seeking || playingToken != null || !windowCache.containsKey(window)) return;
+            playingWindow = window;
+            token = playingToken = new CancellationToken();
+        }
+        observer.onPlayingWindow(window, token);
+    }
 
-            if (activeSession == null) {
-                pendingWindowAfterOpen = w;
+    private void tickLocked(int w, long effectiveMs, boolean playing) {
+        if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
+        if (w == currentPinnedWindow
+                && w == fastWindowIndex
+                && fastCurrCached
+                && activeSession != null
+                && !seeking) {
+            long windowStartMs = (long) w * WINDOW_DURATION_MS;
+            if (!playing
+                    || effectiveMs < windowStartMs + PREFETCH_OFFSET_MS
+                    || fastNextCached
+                    || activePrefetchWindow == w + 1) {
                 return;
             }
-            if (!windowCache.containsKey(w) && !inFlightWindows.containsKey(w)) {
-                startWindowFetchLocked(w, false, bindGeneration);
-            }
-            long windowStartMs = (long) w * WINDOW_DURATION_MS;
-            if (playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS) {
-                // Submission order does not guarantee which worker acquires a serial
-                // reader first. Re-evaluate lookahead on the next playing frame.
-                if (!parallelWindows && inFlightWindows.containsKey(w)) return;
-                int nextW = w + 1;
-                if (activePrefetchWindow == -1
-                        && !windowCache.containsKey(nextW)
-                        && !inFlightWindows.containsKey(nextW)) {
-                    startWindowFetchLocked(nextW, true, bindGeneration);
-                }
+        }
+        currentPinnedWindow = w;
+        evictIfNeededLocked();
+        if (seeking) return;
+
+        if (activeSession == null) {
+            pendingWindowAfterOpen = w;
+            return;
+        }
+        if (!windowCache.containsKey(w) && !inFlightWindows.containsKey(w)) {
+            startWindowFetchLocked(w, false, bindGeneration);
+        }
+        long windowStartMs = (long) w * WINDOW_DURATION_MS;
+        if (playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS) {
+            // Submission order does not guarantee which worker acquires a serial
+            // reader first. Re-evaluate lookahead on the next playing frame.
+            if (!parallelWindows && inFlightWindows.containsKey(w)) return;
+            int nextW = w + 1;
+            if (activePrefetchWindow == -1
+                    && !windowCache.containsKey(nextW)
+                    && !inFlightWindows.containsKey(nextW)) {
+                startWindowFetchLocked(nextW, true, bindGeneration);
             }
         }
     }
@@ -890,6 +948,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     }
 
     private void cancelInFlightLocked(boolean cancelOpenSession) {
+        invalidatePlayingWindowLocked();
         if (pendingSeekFuture != null) {
             pendingSeekFuture.cancel(false);
             pendingSeekFuture = null;
@@ -989,6 +1048,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         synchronized (lock) {
             if (closed) return;
             closed = true;
+            playingListener = null;
             cancelInFlightLocked(true);
             windowCache.clear();
             invalidateFastWindowLocked();

@@ -22,9 +22,10 @@ public final class TvDanmuCt101Checks implements DanmakuView.Clock, DanmuProvide
     private static final DanmuConfig DEFAULTS = DanmuConfig.defaults(true);
     private final List<DanmuItem> feed = new ArrayList<>();
     private int now, fetches;
+    private boolean playing;
 
     public int position() { return now; }
-    public boolean playing() { return false; }
+    public boolean playing() { return playing; }
     public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) { throw new AssertionError(); }
     public List<Candidate> listEpisodes(String s, String a, CancellationToken t) { throw new AssertionError(); }
     public EpisodeSession openSession(String id, CancellationToken t) {
@@ -133,6 +134,44 @@ public final class TvDanmuCt101Checks implements DanmakuView.Clock, DanmuProvide
                     && !view.hasSegmentCache(), "clear");
             System.out.printf("TV segmented=%s mode=%d rolls=%d play=%d gap=%d back=%d seekFetches=%d%n",
                     segmented, mode, rolls, normal, gap, back, fetches - before);
+        }
+    }
+
+    private void playingWindows() throws Exception {
+        feed.clear();
+        ArrayList<Integer> windows = new ArrayList<>();
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(this, 0); DanmakuView view = overlay()) {
+            view.attachSegmentCache(cache);
+            cache.setPlayingWindowListener((window, token) -> windows.add(window));
+            cache.bindSession("ct125");
+            playing = true;
+            draw(view, 0, 1);
+            check(cache.awaitIdle(3000), "mounted");
+            draw(view, 19000, 1);
+            check(cache.awaitIdle(3000) && cache.isWindowCached(1)
+                    && windows.equals(Collections.singletonList(0)), "prefetch is not current");
+            playing = false;
+            draw(view, 30000, 1);
+            check(windows.size() == 1, "no paused comparison");
+            playing = true;
+            for (int i = 0; i < 60; i++) draw(view, 30000 + i, 1);
+            check(windows.equals(Arrays.asList(0, 1)), "one crossing even for a warm window");
+            DanmuConfig.Builder cfg = DEFAULTS.toBuilder();
+            cfg.enabled = true;
+            cfg.showScroll = cfg.showBottom = cfg.showTop = false;
+            view.applyConfig(cfg.build());
+            int before = fetches;
+            view.onSeekSettled(104000);
+            draw(view, 104000, 1);
+            check(cache.awaitIdle(3000) && fetches == before, "hidden frame and seek");
+            cfg.showTop = true;
+            view.applyConfig(cfg.build());
+            check(cache.awaitIdle(3000), "resume");
+            draw(view, 104020, 1);
+            check(fetches == before + 1 && windows.equals(Arrays.asList(0, 1, 3)), "resume once");
+            System.out.println("PASS CT-125 TV onDraw playing windows " + windows);
+        } finally {
+            playing = false;
         }
     }
 
@@ -445,6 +484,7 @@ public final class TvDanmuCt101Checks implements DanmakuView.Clock, DanmuProvide
         for (boolean segmented : new boolean[]{false, true}) for (int mode : new int[]{4, 5})
             for (int rolls : new int[]{9, 10}) test.staggered(rolls, mode, segmented);
         test.viewportAndHiding();
+        if (!baseline) test.playingWindows();
         test.smallArea();
         for (int mode : new int[]{4, 5}) {
             test.laterGap(mode, false);
