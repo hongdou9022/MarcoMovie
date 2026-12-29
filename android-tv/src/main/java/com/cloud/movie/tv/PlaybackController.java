@@ -5425,6 +5425,12 @@ final class PlaybackController {
         showControls(a, true);
     }
 
+    private static boolean canContinueRebind(
+            PlayerPageOwner owner, MoviePlayer player, PlaybackOutputState outputState) {
+        return owner.canRender(player) && owner.a.prepared
+                && owner.a.playbackOutputState == outputState && player.canRecoverVideoOutput();
+    }
+
     static void clock(
             MainActivity a,
             int ticket,
@@ -5453,6 +5459,7 @@ final class PlaybackController {
             boolean framePending =
                     outputState.frameState != PlaybackOutputState.VideoFrameState.FIRST_FRAME_RENDERED
                             && a.player.hasRenderedFrameOn(curSurface);
+            if (outputState.watchdogGraceExpired(nowMs) && !a.player.canRecoverVideoOutput()) return;
             PlaybackOutputState.WatchdogAction action = framePending
                     ? PlaybackOutputState.WatchdogAction.NONE
                     : outputState.evaluateWatchdog(nowMs, mpvVoOk);
@@ -5467,22 +5474,29 @@ final class PlaybackController {
                                 + " attempt="
                                 + outputState.recoveryAttempts);
                 if (curSurface != null && curSurface.isValid()) {
+                    MoviePlayer recovering = a.player;
+                    PlayerPageOwner owner = new PlayerPageOwner(a, ticket, sessionId);
                     try {
-                        if (a.player instanceof MpvPlayer) {
+                        if (recovering instanceof MpvPlayer) {
                             outputState.onMpvVoConfigured(
                                     System.identityHashCode(curSurface), false, nowMs);
                         }
-                        a.player.setSurface(null);
-                        if (surface != null && surface.getWidth() > 0 && surface.getHeight() > 0) {
-                            a.player.setSurfaceSize(surface.getWidth(), surface.getHeight());
+                        // Detach can synchronously deliver a player error or retire the page.
+                        recovering.setSurface(null);
+                        if (!canContinueRebind(owner, recovering, outputState)) return;
+                        if (activeSurface[0] == curSurface && curSurface.isValid()) {
+                            if (surface != null && surface.getWidth() > 0 && surface.getHeight() > 0) {
+                                recovering.setSurfaceSize(surface.getWidth(), surface.getHeight());
+                            }
+                            recovering.setSurface(curSurface);
+                            if (!canContinueRebind(owner, recovering, outputState)) return;
                         }
-                        a.player.setSurface(curSurface);
                     } catch (Exception rebindErr) {
                         handleRecoverablePlaybackException(
                                 a,
                                 ticket,
                                 sessionId,
-                                a.player,
+                                recovering,
                                 s,
                                 v,
                                 ep,

@@ -27,6 +27,8 @@ def run(ref):
                  + between(pc, "private void onPrepared(MoviePlayer mp)", "private void warnAboutDolbyVision("))
     controller = (page_owner(pc)[0] + method(pc, "static void clock(")
                   + method(pc, "static void requestPlayback(") + method(pc, "private static boolean isMedia3Vod("))
+    if "private static boolean canContinueRebind(" in pc:
+        controller += method(pc, "private static boolean canContinueRebind(")
     player = (nested(movie, "public void onRenderedFirstFrame(")
               + nested(movie, "public void onPlaybackStateChanged(int state)")
               + between(movie, "public boolean hasRenderedFirstFrameOnCurrentSurface()", "public String videoOutputStateName()")

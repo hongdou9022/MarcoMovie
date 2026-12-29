@@ -32,12 +32,12 @@ final class TvOutputWatchdogProbe {
     }
     static class Engine {
         int attaches, detaches;
-        Runnable onDetach;
+        Runnable onDetach,onAttach;
         Object error;
         Object getPlayerError(){return error;}
         long getTotalBufferedDuration(){return 0;}
         void setVideoSurface(Surface value){
-            if(value!=null){attaches++;return;}
+            if(value!=null){attaches++;if(onAttach!=null)onAttach.run();return;}
             detaches++;
             if(onDetach!=null)onDetach.run();
         }
@@ -116,7 +116,7 @@ final class TvOutputWatchdogProbe {
         boolean active,controlsVisible,finishing;
         MainActivity ui=this,playStatus=this,seekGesture=this,playingBookmark,liveOsd,embyReporter,playClock;
         Object historyFallbackBookmark,activeLine,activeEpisode,tvCheckpoint;
-        MoviePlayer player;
+        MoviePlayer player,failed;
         Controls playbackControls;
         TvHistoryResumeRecovery historyResumeRecovery;
         PlayerChrome playerChrome;
@@ -165,7 +165,11 @@ final class TvOutputWatchdogProbe {
     static boolean audioStallFallback(Object... args){return false;}
     static void finishAudioStall(Object... args){throw new AssertionError();}
     static void releaseFailedVod(Object... args){throw new AssertionError();}
-    static void handleRecoverablePlaybackException(Object... args){throw new AssertionError();}
+    static void handleRecoverablePlaybackException(MainActivity a,int ticket,int sessionId,MoviePlayer failed,
+            Cms.Site s,Cms.Video v,Cms.Episode ep,String phase,Throwable error){
+        check("watchdog.rebind".equals(phase),"unexpected failure "+phase);
+        a.failed=failed;
+    }
     static int safeCurrentPosition(MoviePlayer m){return m.getCurrentPosition();}
     static void playerPage(Object... args){throw new AssertionError();}
     static void resolvePlayer(Object... args){throw new AssertionError();}
@@ -299,9 +303,83 @@ final class TvOutputWatchdogProbe {
                 "old output confirmed new surface");
         p.a.tick(4000);p.expectRecoveries(1,"old surface blocked watchdog");
     }
+    enum Invalidated {ERROR,SWITCH,PAGE,SESSION,OUTPUT,UNPREPARED,RELEASED,FINISH}
+    static TvOutputWatchdogProbe started(){
+        TvOutputWatchdogProbe p=new TvOutputWatchdogProbe(new MoviePlayer(),true,0);
+        p.prepare();p.a.drain();
+        return p;
+    }
+    static void invalidatedDuringDetach(Invalidated why){
+        TvOutputWatchdogProbe p=started();
+        MoviePlayer replacement=new MoviePlayer();
+        p.ready.exo.onDetach=()->{
+            switch(why){
+                case ERROR:p.ready.exo.error=new Object();break; // error visible before listener delivery
+                case SWITCH:p.a.player=replacement;break;
+                case PAGE:p.a.generation++;break;
+                case SESSION:p.a.playbackSessionId++;break;
+                case OUTPUT:p.a.playbackOutputState=null;break;
+                case UNPREPARED:p.a.prepared=false;break;
+                case RELEASED:p.ready.released=true;break;
+                case FINISH:p.a.finishing=true;break;
+            }
+        };
+        p.a.tick(4000);
+        check(p.ready.exo.detaches==1,"required detach skipped "+why);
+        check(p.ready.lastSurfaceWidth+replacement.lastSurfaceWidth==(baseline?640:0),
+                "size after invalidation "+why);
+        check(p.ready.exo.attaches+replacement.exo.attaches==(baseline && why!=Invalidated.RELEASED?2:1),
+                "reattached after "+why);
+        check(replacement.reads==(baseline && why==Invalidated.SWITCH?1:0),"new player read "+why);
+        check((p.a.failed!=null)==(baseline && why==Invalidated.RELEASED),"second recovery "+why);
+        if(!baseline)check(p.a.delayed==null,"retired clock "+why);
+    }
+    static void thrownDetach(boolean replace){
+        TvOutputWatchdogProbe p=started();
+        MoviePlayer replacement=new MoviePlayer();
+        p.ready.exo.onDetach=()->{
+            if(replace)p.a.player=replacement;
+            throw new IllegalStateException();
+        };
+        p.a.tick(4000);
+        check(p.a.failed==(baseline && replace?replacement:p.ready),"wrong rebind failure target");
+        check(p.ready.exo.attaches==1 && replacement.exo.attaches==0 && p.a.delayed==null,"failed rebind");
+    }
+    static void interruptedRebind(){
+        for(Invalidated why:Invalidated.values())invalidatedDuringDetach(why);
+        thrownDetach(false);thrownDetach(true);
+        TvOutputWatchdogProbe errored=started();
+        errored.ready.exo.error=new Object();
+        errored.a.tick(4000);
+        check(errored.ready.exo.detaches==(baseline?1:0),"recovery on failed decoder");
+        errored.expectRecoveries(baseline?1:0,"preexisting error");
+        TvOutputWatchdogProbe confirmed=started();
+        confirmed.a.tick(4000);
+        confirmed.render();
+        confirmed.a.tick(3000);
+        confirmed.expectRecoveries(baseline?2:1,"first frame after successful rebind");
+        check(confirmed.ep.media.optBoolean("_videoOutputFallback")==baseline,"unnecessary fallback");
+        TvOutputWatchdogProbe lost=started();
+        lost.ready.exo.onDetach=()->{
+            lost.activeSurface[0]=null;
+            lost.outputState.onSurfaceDestroyed(SystemClock.now);
+        };
+        lost.a.tick(4000);
+        check(lost.ready.exo.attaches==(baseline?2:1) && lost.a.delayed!=null,
+                "surface destroyed during detach");
+        lost.attach(new Surface());lost.render();lost.a.drain();lost.a.tick(3100);
+        lost.expectRecoveries(1,"fresh surface rendered");
+        TvOutputWatchdogProbe attaching=started();
+        MoviePlayer replacement=new MoviePlayer();
+        attaching.ready.exo.onAttach=()->attaching.a.player=replacement;
+        attaching.a.tick(4000);
+        check(replacement.reads==(baseline?1:0) && (attaching.a.delayed!=null)==baseline,
+                "clock continued after attach switched player");
+    }
     public static void main(String[] args){
         baseline="baseline".equals(args[0]);
         blackScreen();staleFrame();queuedFrame(false);queuedFrame(true);laterFrame();obsoleteTick();paused();
+        interruptedRebind();
         System.out.println("TV output watchdog "+args[0]+": "+checks+" checks passed");
     }
 }
