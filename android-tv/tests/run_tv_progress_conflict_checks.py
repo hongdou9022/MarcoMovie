@@ -130,11 +130,11 @@ CURRENT_CHECKS = r"""
         String label=progressChoiceLabel(edit);
         for(String part:new String[]{"受控分季剧","edition-a","s01e01","24 秒 / 100 秒","其他设备已接管"})
             check(label.contains(part),"missing conflict context "+part);
-        JSONObject saved=localSample(old,"ep-1",11,new JSONObject());
-        JSONObject next=localSample(row(35000),"ep-1",11,saved);
+        JSONObject saved=localSample(old,"ep-1",11,new JSONObject(),"",null);
+        JSONObject next=localSample(row(35000),"ep-1",11,saved,"",null);
         check(next.getJSONObject("row").getInt("position")==35000&&next.getString("capturedSource").equals(saved.getString("capturedSource")),"same scope failed to reuse capture");
         JSONObject season=row(45000).put("cloudEdition","edition-b").put("cloudMedia","season-b").put("cloudEpisode","s02e01");
-        next=localSample(season,"ep-1",18,saved);
+        next=localSample(season,"ep-1",18,saved,"",null);
         check("edition-b".equals(next.getJSONObject("row").getString("cloudEdition"))
             &&"season-b".equals(next.getString("sampleMedia"))&&"s02e01".equals(next.getString("sampleTarget")),"new season reused another season's capture");
     }

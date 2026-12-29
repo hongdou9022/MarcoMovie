@@ -53,6 +53,9 @@ def compile_tv(work, jar, ref):
     fixture.write_text(body, "utf8")
     host = fixtures / "Host.java"
     shim = host.read_text("utf8")
+    opening = "SQLiteDatabase store=new SQLiteDatabase(new File(path));"
+    assert shim.count(opening) == 1
+    shim = shim.replace(opening, opening + " ViewingLibrary.readOpens++;")
     boundary = "connection.setAutoCommit(true);"
     assert shim.count(boundary) == 1
     # SQLITE_FULL can roll back implicitly. CT55's subsequent JDBC rollback then
@@ -98,7 +101,7 @@ def main():
     parser.add_argument("--ref", help="read production sources from a local commit")
     groups = ["rebind", "legacy", "withdraw", "edition", "source", "explicit", "pinned",
               "pinned-sample", "preview", "held", "cold", "cleared", "cleared-v1", "account", "full",
-              "sequence", "overlap", "recovery", "existing", "volume"]
+              "sequence", "overlap", "recovery", "timers", "recheck", "existing", "volume"]
     parser.add_argument("--case", action="append", choices=groups)
     args = parser.parse_args()
     if not args.jdbc:

@@ -7,6 +7,7 @@
     JSONObject lastWrite, accepted;
     BufferedReader stream;
     static int sqlCode;
+    static int readOpens;
 
     class CloudTvTvStation {
         void assertGeneration(long expected) throws IOException {
@@ -44,6 +45,8 @@
             case "held":
                 active.transition(task);break;
             case "sequence":case "overlap":case "commit":case "recover":active.deltas(task);break;
+            case "timers":active.timers();break;
+            case "recheck":active.recheckTimer();break;
             case "sample":case "clear":case "clear-v1":active.sampleBeforeRestart(task);break;
             case "cold":case "cleared":active.cold(task.equals("cleared"));break;
             case "account":active.accounts();break;
@@ -168,6 +171,68 @@
         SharedPreferences.Editor edit=raw.edit();
         record(a,owner,edit,Prefs.WATCH_HISTORY,before,after);
         edit.putString(Prefs.WATCH_HISTORY,after.toString()).apply();
+    }
+
+    void timerWindow(String pin,int position,String binding) throws Exception {
+        raw.edit().putString(editionOption("line","vod"),pin).apply();
+        int before=readOpens;
+        playRow(row(4,position).put("cloudEdition","main"),false);
+        int first=readOpens-before;
+        before=readOpens;
+        for(int i=1;i<=120;i++)playRow(row(4,position+i).put("cloudEdition","main"),false);
+        int more=readOpens-before;
+        System.out.println("timer "+owner.charAt(0)+" pin="+pin+" first="+first+" next120="+more);
+        JSONObject saved=new JSONObject(raw.getString(sampleKey(site,"vod"),"{}"));
+        require(!hasWork() && !raw.contains(pending+key("history",site,"vod"))
+                && !raw.contains(pending+key("progress",site,"vod")+".ep-4")
+                && binding.equals(saved.getString("capturedSource"))
+                && saved.getLong("captureCursor")==cursor()
+                && saved.getLong("capturedSourceRevision")==latest("source",binding).getLong("revision")
+                && saved.getJSONObject("row").getInt("position")==position+120
+                && "main".equals(saved.getJSONObject("row").getString("cloudEdition")),"wrong timer scope");
+        require(first==2 && more==0,"repeated timer reads");
+    }
+
+    void timers() throws Exception {
+        seedTv();
+        for(String pin:new String[]{"","main","removed-cut"}){
+            raw.edit().remove(sampleKey(site,"vod")).apply();
+            pull();
+            timerWindow(pin,16000,"binding");
+        }
+        String key=sampleKey(site,"vod"),previous=raw.getString(key,null);
+        testOwner="b".repeat(64);
+        ViewingLibrary b=active=new ViewingLibrary();
+        b.seedTv();
+        b.log.put(b.change("source","binding",null));
+        b.source("other-user-source","show","line","vod","main");
+        b.pull();
+        b.timerWindow("removed-cut",26000,"other-user-source");
+        require(previous.equals(raw.getString(key,null)),"B modified A's cached sample");
+    }
+
+    void recheckTimer() throws Exception {
+        seedTv();
+        pull();
+        timerWindow("main",16000,"binding");
+        long observed=cursor();
+        // A new choice that falls back to the same cut still needs validation once.
+        timerWindow("removed-cut",17000,"binding");
+        source("binding","show","line","vod","main");
+        pull();
+        timerWindow("removed-cut",18000,"binding");
+        require(new JSONObject(raw.getString(sampleKey(site,"vod"),"{}")).getLong("observed")==observed,
+                "read-side refresh advanced the original baseline");
+        // The selected edition becomes playable in a later delta.
+        source("restored","show","line","vod","removed-cut");
+        pull();
+        playRow(row(4,19000).put("cloudEdition","main"),false);
+        for(String name:new String[]{key("history",site,"vod"),key("progress",site,"vod")+".ep-4"}){
+            JSONObject item=new JSONObject(raw.getString(pending+name,"{}"));
+            require("restored".equals(item.getString("capturedSource"))
+                    && "removed-cut".equals(item.getJSONObject("row").getString("cloudEdition")),
+                    "new binding not resolved");
+        }
     }
 
     void transition(String task) throws Exception {
