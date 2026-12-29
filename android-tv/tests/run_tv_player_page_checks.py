@@ -27,11 +27,17 @@ def run(ref):
         sources["TvPlaybackErrorPolicy"] = read("TvPlaybackErrorPolicy")
         sources["TvPlaybackErrorPolicyChecks"] = Path(__file__).with_name(
             "TvPlaybackErrorPolicyChecks.java").read_text("utf8")
-    start = "ready.setOnErrorListener(" if error in pc else "final boolean[] cmsRefreshStarted"
-    callbacks = (between(pc, "ready.bindSubtitles(", "ready.setOnPreparedListener(") +
-                 between(pc, start, 'a.playStatus.setText("正在加载播放…")'))
+    owner += method(pc, "private static void detachPlayer(") + method(pc, "private static void safeReleasePlayer(")
+    handoff = between(pc.split("final boolean notifiedMpvFallback = mpvBusyFallback[0];")[1],
+                      "postPlayerHandoff(", "final PlaybackOutputState outputState")
+    callbacks = (between(pc, "ready.setOnPlayIntentListener(", "a.playbackOutputState = outputState;")
+                 .rsplit("}", 1)[0] +
+                 between(pc, "ready.bindSubtitles(", 'a.playStatus.setText("正在加载播放…")'))
     host = (host.replace("// BIND", capture + callbacks)
             .replace("// HELPERS", owner)
+            .replace("// HANDOFF", capture + handoff)
+            .replace("android.widget.Toast", "Toast")
+            .replace("// RELEASE", method(movie, "protected final void markBaseReleased()"))
             .replace("// VIDEO", between(movie, "public interface OnVideoOutputListener",
                                          "public void setOnVideoOutputListener")))
     sources["TvPlayerPageProbe"] = host
