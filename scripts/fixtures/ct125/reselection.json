@@ -1,0 +1,13 @@
+[
+  {"current": 0, "alternative": 0, "replace": false},
+  {"current": 0, "alternative": 7, "replace": true},
+  {"current": 1, "alternative": 29, "replace": false},
+  {"current": 2, "alternative": 80, "replace": true},
+  {"current": 15, "alternative": 30, "replace": true},
+  {"current": 16, "alternative": 30, "replace": false},
+  {"current": 29, "alternative": 30, "replace": false},
+  {"current": 29, "alternative": 57, "replace": false},
+  {"current": 29, "alternative": 58, "replace": true},
+  {"current": 30, "alternative": 90, "replace": false},
+  {"current": 45, "alternative": 90, "replace": false}
+]
