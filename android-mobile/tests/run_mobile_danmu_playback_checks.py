@@ -531,6 +531,60 @@ public class MobileDanmuPlaybackChecks {
                 java.nio.file.Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8));
     }
 
+    static void lateDirect() throws Exception {
+        try (Playing f = new Playing(0, 0)) {
+            f.start();
+            f.tick(18500, true);
+            check(f.pinned() && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000")),
+                    "Prefetching a future empty slice cannot demote a dense active track");
+            f.clock(31000, true);
+            f.a.ui.drain();
+            check(f.pinned(), "A pending search is not a confirmed empty window");
+            f.a.worker.drain();
+            f.a.ui.drain();
+            check(!f.pinned() && f.unchanged() && f.a.requests.contains("youku@30000"),
+                    "A45 -> A0/B0 accepts a late direct source without reopening");
+            f.tick(1000, true);
+            check(f.pinned(), "Returning to dense A protects it against a late direct source");
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.start();
+            f.tick(31000, true);
+            check(f.pinned() && f.switches == 1, "A successful dense replacement keeps priority");
+        }
+        try (Playing f = new Playing(0, 0)) {
+            f.a.beforeSearchReturns = () -> {
+                f.tick(31000, true);
+                check(f.pinned(), "Keep the first track while the full directory is pending");
+            };
+            f.start();
+            f.finish();
+            check(!f.pinned(), "A late directory can confirm the empty window");
+        }
+        for (String change : Arrays.asList("seek", "pause", "closed", "filter")) {
+            try (Playing f = new Playing(0, 0)) {
+                f.start();
+                f.clock(31000, true);
+                f.a.ui.drain();
+                f.a.worker.drain();
+                switch (change) {
+                    case "seek": f.cache.onSeekInitiated(); break;
+                    case "pause": f.playing = false; break;
+                    case "closed": f.cache.close(); break;
+                    case "filter": f.cache.setVisibleTypes(true, false, false); break;
+                }
+                f.a.ui.drain();
+                check(f.pinned(), "Ignore stale empty reply after " + change);
+            }
+        }
+        try (Playing f = new Playing(-1, 0)) {
+            f.start();
+            f.tick(31000, true);
+            check(f.pinned() && !f.a.requests.contains("youku@30000"),
+                    "Failure to read the current slice is not a confirmed empty window");
+        }
+    }
+
     static void timeline(String path) throws Exception {
         JSONArray cases = fixtures(path);
         if (cases.length() == 0) throw new AssertionError("No timeline cases");
@@ -771,6 +825,7 @@ public class MobileDanmuPlaybackChecks {
 
     public static void main(String[] args) throws Exception {
         continuous(args[0]);
+        lateDirect();
         timeline(args[1]);
         guarded();
         hidden();

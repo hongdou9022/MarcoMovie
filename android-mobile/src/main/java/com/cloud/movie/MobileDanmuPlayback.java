@@ -503,6 +503,12 @@ final class MobileDanmuPlayback {
         cache.watchCurrentWindow(window -> {
             if (window.count >= DENSE_WINDOW) {
                 cache.finishComparison(window, null, null, null);
+                a.ui.post(() -> {
+                    if (active(job, site, video, ep, playing, window)) {
+                        job.window = window.index;
+                        job.count = window.count;
+                    }
+                });
                 return;
             }
             a.ui.post(() -> {
@@ -536,8 +542,16 @@ final class MobileDanmuPlayback {
             Replacement next = compare(p, job, original, window);
             job.token.removeCancelHook(cancel);
             a.ui.post(() -> {
-                if (next == null || original != job.result || !active.check()) {
+                if (original != job.result || !active.check()) {
                     cache.finishComparison(window, null, null, null);
+                    return;
+                }
+                // Until comparison finishes, keep the last confirmed priority. A
+                // prefetched, cancelled or failed current slice cannot demote it.
+                if (next == null) {
+                    cache.finishComparison(window, null, null, null);
+                    job.window = window.index;
+                    job.count = window.count;
                     return;
                 }
                 if (cache.finishComparison(window, next.session, next.rows, next.filtered)) {
