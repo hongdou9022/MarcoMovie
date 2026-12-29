@@ -79,6 +79,7 @@ public final class DanmuEngineChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        testMobilePlaybackClock();
         if (Arrays.asList(args).contains("--render-only")) {
             testBlockFilterAndReDoS();
             testMobileInlineDensity();
@@ -851,6 +852,53 @@ public final class DanmuEngineChecks {
             if (s.active && "lane_4".equals(s.id)) lane4Recover = s.lane;
         }
         check(lane4Recover == 4, "P90 recovery 4->5 preserves in-flight lane continuity");
+    }
+
+    private static void testMobilePlaybackClock() {
+        for (float rate : new float[] {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f}) {
+            for (int step : new int[] {17, 33, 100}) {
+                SmoothClock clock = new SmoothClock();
+                clock.setPlaySpeed(rate, 0, true, 0);
+                long peakError = 0;
+                for (int ms = 0; ms <= 60_000; ms += step) {
+                    int raw = Math.round(ms * rate);
+                    peakError = Math.max(peakError, Math.abs(clock.sample(raw, true, ms) - raw));
+                }
+                check(peakError == 0, "Mobile clock at " + rate + "x every " + step
+                        + "ms follows player ticks (peak error " + peakError + "ms)");
+            }
+        }
+
+        SmoothClock clock = new SmoothClock();
+        clock.setPlaySpeed(2f, 0, true, 0);
+        for (int i = 0; i <= 60; i++) clock.sample(i * 180, true, i * 100L);
+        check(clock.sample(10800, true, 6000) == 10800, "Late ticks cannot accumulate a lead");
+        check(clock.sample(10800, false, 6000) == 10800
+                        && clock.sample(10800, true, 6250) == 10800
+                        && clock.sample(10800, true, 6260) == 10820,
+                "Pause drops elapsed wall time and preserves the video rate on resume");
+        clock.setPlaySpeed(1.5f, 10800, false, 6300);
+        check(clock.sample(10800, true, 7000) == 10800
+                        && clock.sample(10800, true, 7017) == 10826,
+                "A paused rate change starts from the first resumed frame");
+        clock.setPlaySpeed(0.5f, 10800, true, 7017);
+        check(clock.sample(10800, true, 7018) == 10826,
+                "A rate change carries fractional media time without rounding twice");
+        check(clock.sample(10700, true, 7020) == 10700,
+                "A short backward seek clears the displayed position");
+
+        clock.reset();
+        clock.setPlaySpeed(2f, 5000, true, 0);
+        clock.sample(5000, true, 0);
+        for (int i = 1; i <= 10; i++) {
+            clock.setPlaySpeed(i % 2 == 0 ? 2f : 1f, 5000, true, i * 200L);
+        }
+        // Only the first 500 ms count: 200 ms at 2x, 200 ms at 1x and 100 ms at 2x.
+        check(clock.sample(5000, true, 2100) == 5800,
+                "Repeated speed switches cannot prolong interpolation on a stalled tick");
+        check(clock.sample(5100, true, 2110) == 5800
+                        && clock.sample(5100, true, 2510) == 5900,
+                "A late tick holds the previous frame only until the player estimate catches up");
     }
 
     private static void testSpeedBoostMonotonicReAnchorAndModePurge() throws Exception {

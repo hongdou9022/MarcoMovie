@@ -371,11 +371,14 @@ public final class MobileDanmuProviderChecks {
                 {"第3期上", "20261029第3期上", "20261029(第3期上)", "20261029上"},
                 {"第3期下", "20261029第3期下", "20261029(第3期下)", "261029下"}
         };
-        for (boolean captions : new boolean[] {false, true}) {
-            String[] catalogue = captions
-                    ? new String[] {"【imgo】 2026-10-22 第1期：副标题", "【imgo】 2026-10-22 第2期：相聚",
-                            "【imgo】 2026-10-29 第3期上：话需讲清楚", "【imgo】 2026-10-29 第3期下：再见"}
-                    : new String[] {"2026-10-22 第1期", "2026-10-22 第2期", "2026-10-29 第3期上", "2026-10-29 第3期下"};
+        // CT-136: vary the two same-day captions independently, including mixed catalogues.
+        for (int captions = 0; captions < 4; captions++) {
+            String[] catalogue = {
+                    (captions & 1) == 0 ? "2026-10-22 第1期" : "【imgo】 2026-10-22 第1期：再见朋友！出发前采",
+                    (captions & 2) == 0 ? "2026-10-22 第2期" : "【imgo】 2026-10-22 第2期：朋友再见！尴尬",
+                    (captions & 1) == 0 ? "2026-10-29 第3期上" : "【imgo】 2026-10-29 第3期上：话需讲清楚",
+                    (captions & 2) == 0 ? "2026-10-29 第3期下" : "【imgo】 2026-10-29 第3期下：这一刻我等了好久"
+            };
             int[] calls = new int[2];
             MobileDanmuProvider source = new MobileDanmuProvider(new MobileDanmuProvider.Engine() {
                 public boolean supportsWindow(String url) { return true; }
@@ -396,6 +399,17 @@ public final class MobileDanmuProviderChecks {
                 }
             });
             CancellationToken token = new CancellationToken();
+            MatchQuery day = new MatchQuery(title, "20261022", 1, 0);
+            JSONObject group = json("success", true, "animes", new JSONArray().put(show("imgo", 1)
+                    .put("animeTitle", title + "(2026)【综艺】from imgo")));
+            check(source.early(day, 2026, false, token, group) == null
+                            && source.match(day, 2026, false, token).isEmpty(),
+                    "A bare date cannot pick the issue without a caption, captions=" + captions);
+            List<Candidate> manual = source.listEpisodes("builtin:imgo", "1", token);
+            check(manual.size() == catalogue.length
+                            && manual.get(2).episodeTitle.equals(catalogue[1])
+                            && manual.get(3).episodeTitle.equals(catalogue[0]),
+                    "Ambiguity preserves both manual choices in the source order");
             for (int i = 0; i < labels.length; i++) for (String label : labels[i]) {
                 String query = MobileDanmuMatch.withIssue(title, label, 2026, clues);
                 List<Candidate> result = source.match(new MatchQuery(title, query, 90, 0), 2026, false, token);
