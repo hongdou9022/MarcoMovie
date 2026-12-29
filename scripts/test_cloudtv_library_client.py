@@ -119,7 +119,7 @@ def compile_client(work, edition, baseline, jar):
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
     # Compile only collaborators used at this revision, including pre-extraction references.
-    components = ("TvViewingEvent", "TvViewingReceipt") if tv else (
+    components = ("TvViewingEvent", "TvViewingReceipt", "TvHistoryProjection") if tv else (
         "MobileViewingEvent", "MobileViewingReceipt", "MobileHistoryProjection")
     names.extend(name for name in components if name in code)
     deps = []
