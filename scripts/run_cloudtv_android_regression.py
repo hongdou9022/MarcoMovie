@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Run CloudTV host checks from a shallow checkout, without a device or user account."""
+
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def commands():
+    for edition in ("mobile", "tv"):
+        tests = f"android-{edition}/tests"
+        for scenario in ("match", "playback", "provider", "ct46", "ct56"):
+            yield (f"{tests}/run_{edition}_danmu_{scenario}_checks.py",)
+        yield ("scripts/test_cloudtv_identity.py", edition)
+        yield (f"{tests}/run_viewing_refresh_checks.py",)
+        yield (f"{tests}/run_viewing_webdav_boundary_checks.py",)
+    for check in (
+        "mobile_danmu_ct41", "mobile_danmu_ct100", "inline_danmu_feedback",
+        "mobile_vod_recovery",
+    ):
+        yield (f"android-mobile/tests/run_{check}_checks.py",)
+    for check in (
+        "tv_danmu_render", "tv_danmu_ct101", "tv_playback_pressure",
+        "tv_rebuffer_pause", "tv_buffer_recovery",
+    ):
+        yield (f"android-tv/tests/run_{check}_checks.py",)
+    # The danmu JVM checks above fetch and verify each project's pinned JSON jar.
+    for check in (
+        "player_lifecycle", "persistence", "projection", "viewing_choices",
+        "viewing_replay", "favorite_removal",
+    ):
+        yield (f"scripts/test_cloudtv_{check}.py",)
+
+
+def main():
+    failures = []
+    cases = list(commands())
+    for case in cases:
+        name = " ".join(case)
+        print(f"--- {name}", flush=True)
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", *case], cwd=ROOT)
+        if result.returncode:
+            failures.append(name)
+    print(f"Passed {len(cases) - len(failures)}/{len(cases)} host checks")
+    for failure in failures:
+        print(f"FAILED {failure}", file=sys.stderr)
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

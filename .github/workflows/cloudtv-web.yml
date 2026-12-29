@@ -1,0 +1,58 @@
+name: CloudTV Web and Go contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [cloudtv]
+    paths:
+      - '.github/workflows/cloudtv-web.yml'
+      - 'web/**'
+      - 'web-go/**'
+  pull_request:
+    paths:
+      - '.github/workflows/cloudtv-web.yml'
+      - 'web/**'
+      - 'web-go/**'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: web-go/go.sum
+      # Both implementations run the same contract fixtures from web/tests.
+      - name: Install locked test dependencies
+        working-directory: web
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Worker unit tests, typecheck and local D1 integration
+        working-directory: web
+        run: |
+          npm test
+          npm run test:integration
+      - name: Go unit tests and the shared integration suite on temporary SQLite
+        working-directory: web-go
+        run: |
+          go mod download
+          go mod verify
+          go test -count=1 ./...
+          go vet ./...
+          node integration.mjs
+      - name: Check dependency manifests
+        run: git diff --exit-code -- web/package.json web/package-lock.json web-go/go.mod web-go/go.sum
