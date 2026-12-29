@@ -1,5 +1,6 @@
 // Isolated v2 sessions. Compile each native editor and playback projection from its own source tree.
 import assert from 'node:assert/strict';
+import {androidLibrary} from './android-library-source.mjs';
 import {spawnSync} from 'node:child_process';
 import {delimiter, join, resolve} from 'node:path';
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
@@ -14,10 +15,8 @@ function run(cmd, args, input) {
   return r.stdout;
 }
 function compile(platform) {
-  const phone = platform === 'mobile', pkg = 'com.cloud.movie';
-  const base = resolve('../android-' + platform), dir = join(work, platform);
-  const src = join(base, 'src/main/java/com/pilipala/marcomovie');
-  const jar = join(base, 'tests/lib/json-20240303.jar');
+  const phone = platform === 'mobile', dir = join(work, platform);
+  const {pkg, src, jar} = androidLibrary(platform);
   const scope = phone ? 'MobileEpisodeScope' : 'TvSourceEdition';
   const edit = phone ? 'MobileSourceRules' : 'TvSourceEdit';
   const driver = join(work, 'ScopeBridge.java');
@@ -159,7 +158,7 @@ try {
   const clients={mobile:compile('mobile'),tv:compile('tv')};
   const runs=[];
   for(const k of Object.keys(clients))runs.push(await exercise(k,clients));
-  writeFileSync(new URL('../../docs/client-upgrade/android-library/al14-evidence/source-crosswire.json',import.meta.url),
+  if (!process.argv.includes('--no-write')) writeFileSync(new URL('../../docs/client-upgrade/android-library/al14-evidence/source-crosswire.json',import.meta.url),
     JSON.stringify({basis:'Native Java editors, episode projection and play operations. Synthetic local Worker/D1 sessions. No Android UI or real playback.',runs},null,2)+'\n');
   console.log('PASS mobile → TV → mobile and TV → mobile → TV, two seasons, remap, takeover, seek, replay, stale edits');
 } finally {rmSync(work,{recursive:true,force:true})}

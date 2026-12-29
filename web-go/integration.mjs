@@ -14,6 +14,8 @@ import { pathToFileURL } from 'node:url';
 
 const here = import.meta.dirname, web = resolve(here, '../web');
 let goResponses = 0;
+// Opt-in Android checks also use native host-test inputs or archived JVM fixtures.
+const androidSuites = ['android-library-wire', 'library-source-crosswire', 'library-date-crosswire'];
 const suites = ['tv-login.integration', 'lan-push.integration', 'managed-media.integration', 'recycle-bin.integration',
   'library.integration', 'library-identity.integration', 'library-identity-boundaries',
   'library-identity-rollout', 'library-races', 'worker.integration'];
@@ -135,9 +137,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     }
     const selected=process.argv.slice(2).filter(arg=>!arg.startsWith('--'));
     for(const name of (selected.length?selected:suites)){
-      if(!suites.includes(name)) throw new Error('Unknown suite '+name);
+      if(!suites.includes(name) && !androidSuites.includes(name)) throw new Error('Unknown suite '+name);
       console.log('\nGo HTTP + SQLite / '+name);
       const args=['--import',import.meta.url,join(web,'tests',name+'.mjs')];
+      if(androidSuites.includes(name)) args.push('--no-write');
       if(process.argv.includes('--browser')) args.push('--browser');
       const result=spawnSync(process.execPath,args,{cwd:temp,stdio:'inherit',timeout:180000,
         env:{...process.env,GO_TEST_BINARY:binary,NODE_PATH:join(web,'node_modules')}});

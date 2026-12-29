@@ -160,6 +160,19 @@ async function exercise(x, user, onRead) {
   assert.equal((await state(tv)).deviceSeq, transition.deviceSeq);
   console.log('PASS v2 completion + actual next start in one revision, replay writes zero D1 rows');
 
+  // The TV can report the same position with a new sequence. This advances
+  // stale-event protection without rewriting the snapshot visible to the pad.
+  const samePosition = await batch(tv, at(e8, progress(e8).playSessionId, next.revision, 8, 1500));
+  const unchanged = ok(await send(tv, samePosition));
+  assert.equal(unchanged.revision, next.revision);
+  assert.deepEqual(unchanged.changes, []);
+  assert.deepEqual(await snapshot(pad), after);
+  const behind = await batch(tv, at(e8, progress(e8).playSessionId, next.revision, 7, 7000));
+  refused(await send(tv, behind), 'stale_session');
+  assert.equal((await state(tv)).deviceSeq, samePosition.deviceSeq);
+  assert.deepEqual(await snapshot(pad), after);
+  console.log('PASS v2 equal-position ticks reject stale updates and preserve the peer snapshot');
+
   const expiry = await batch(pad, at(e6, a, progress(e6).intentRevision, 3, 63000));
   const [accepted, expired] = await overlap(pad, expiry, expiry, () =>
     x.db.prepare('UPDATE library_operations SET expires=0 WHERE user_id=? AND device_id=? AND batch_id=?')
@@ -170,10 +183,12 @@ async function exercise(x, user, onRead) {
   assert.equal((await state(pad)).deviceSeq, expiry.deviceSeq);
   console.log('PASS v2 expired overlapping receipt preserves device sequence');
 
-  const resume = await batch(tv, at(e8, progress(e8).playSessionId, next.revision, 2, 7000));
+  const resume = await batch(tv, at(e8, progress(e8).playSessionId, next.revision, 9, 7000));
   const [written, denied] = await overlap(tv, resume, resume, () =>
     x.db.prepare('UPDATE sessions SET revoked=1 WHERE id=?').bind(tv.sid).run());
-  ok(written);
+  const resumed = ok(written).changes.find(c => c.kind === 'progress' && c.value.episodeId === e8);
+  assert.equal(resumed.value.sessionSeq, 9);
+  assert.equal(resumed.value.positionMs, 7000);
   assert.equal(denied.status, 401);
   assert.equal(denied.data.error, 'unauthenticated');
   assert.ok(!denied.data.receipt);

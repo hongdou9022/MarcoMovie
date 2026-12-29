@@ -8,11 +8,27 @@ on:
       - '.github/workflows/cloudtv-web.yml'
       - 'web/**'
       - 'web-go/**'
+      - 'android-*/src/main/java/**/LibraryWire.java'
+      - 'android-mobile/src/main/java/**/MobileEpisodeScope.java'
+      - 'android-mobile/src/main/java/**/MobileSourceRules.java'
+      - 'android-tv/src/main/java/**/TvSourceEdition.java'
+      - 'android-tv/src/main/java/**/TvSourceEdit.java'
+      - 'android-*/tests/LibraryWireChecks.java'
+      - 'android-*/tests/java_dependencies.py'
+      - 'docs/client-upgrade/android-library/al14-evidence/date-wire-after.json'
   pull_request:
     paths:
       - '.github/workflows/cloudtv-web.yml'
       - 'web/**'
       - 'web-go/**'
+      - 'android-*/src/main/java/**/LibraryWire.java'
+      - 'android-mobile/src/main/java/**/MobileEpisodeScope.java'
+      - 'android-mobile/src/main/java/**/MobileSourceRules.java'
+      - 'android-tv/src/main/java/**/TvSourceEdition.java'
+      - 'android-tv/src/main/java/**/TvSourceEdit.java'
+      - 'android-*/tests/LibraryWireChecks.java'
+      - 'android-*/tests/java_dependencies.py'
+      - 'docs/client-upgrade/android-library/al14-evidence/date-wire-after.json'
 
 permissions:
   contents: read
@@ -54,5 +70,20 @@ jobs:
           go test -count=1 ./...
           go vet ./...
           node integration.mjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare separate mobile and TV Java dependencies
+        run: |
+          for client in android-mobile android-tv; do
+            (cd "$client/tests" && python3 -B -c 'from java_dependencies import ensure_json_jar; ensure_json_jar()')
+          done
+      - name: Verify Android viewing requests against both local services
+        run: |
+          (cd web && node tests/android-library-wire.mjs)
+          (cd web && node tests/library-source-crosswire.mjs --no-write)
+          (cd web && node tests/library-date-crosswire.mjs --no-write)
+          (cd web-go && node integration.mjs android-library-wire library-source-crosswire library-date-crosswire)
       - name: Check dependency manifests
         run: git diff --exit-code -- web/package.json web/package-lock.json web-go/go.mod web-go/go.sum

@@ -22,5 +22,6 @@ try{
  assert.equal(back.find(c=>c.value.episodeId===mUp).value.positionMs,41000);assert.equal(back.find(c=>c.value.episodeId===mDown).value.positionMs,93000);
  assert(back.every(c=>c.value.sourceId===src.key&&c.value.mediaId===id&&c.value.editionId===e));
  const out={basis:'Independent mobile and TV JVM projections fed into real local Worker/D1, synthetic account and both device sessions. Not physical playback.',phoneToTv:{episode:vUp,positionMs:41000},tvToPhone:{episode:mDown,positionMs:93000},activeProgressRows:back.length,ownerUnchanged:true,replayed:true};
- await writeFile(new URL('../../docs/client-upgrade/android-library/al14-evidence/date-crosswire-worker.json',import.meta.url),JSON.stringify(out,null,2));console.log('PASS two JVM date parts stay separate across native session types, Worker/D1 and replay')
+ if(!process.argv.includes('--no-write')) await writeFile(new URL('../../docs/client-upgrade/android-library/al14-evidence/date-crosswire-worker.json',import.meta.url),JSON.stringify(out,null,2));
+ console.log('PASS two JVM date parts stay separate across native session types, local service and replay')
 }finally{await x.close()}
