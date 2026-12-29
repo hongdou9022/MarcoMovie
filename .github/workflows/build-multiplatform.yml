@@ -197,6 +197,8 @@ jobs:
         run: |
           node scripts/test_js_module_interop.cjs
           node --jitless scripts/test_catvod_profile.cjs
+          node scripts/test_portable_danmu.cjs
+          node scripts/test_portable_danmu_engine.cjs
           node scripts/test_python_host.js
           node scripts/test_python_json.js
           node scripts/test_python_io.js
