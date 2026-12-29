@@ -417,7 +417,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         try {
             String target = getTargetContext().getPackageName();
             require(("local.ct127.tv".equals(target) || "local.ct135.tv".equals(target)
-                    || "local.al14.tv".equals(target))
+                    || "local.ct139.tv".equals(target) || "local.al14.tv".equals(target))
                     && "ct127".equals(args.getString("isolated")));
             mode = Mode.valueOf(args.getString("mode", ""));
             int port = Integer.parseInt(args.getString("port", "18127"));
