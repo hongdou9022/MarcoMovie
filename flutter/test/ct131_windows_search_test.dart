@@ -275,12 +275,13 @@ void main() {
           name: '安全线路',
           type: 1,
           api: 'https://fixture.invalid');
-      const private = 'https://account:private@fixture.invalid/?token=private';
+      const private = 'https://fixture.invalid/search?token=private';
       for (final name in [
         private,
         'Bearer abc',
         '搜索词',
         '账号 123',
+        '用户名 account',
         'name@fixture.invalid',
         'fixture.invalid',
         'cookie:value'

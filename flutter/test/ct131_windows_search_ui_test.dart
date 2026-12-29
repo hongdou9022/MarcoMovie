@@ -92,7 +92,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsWidgets);
     expect(_progress, findsOneWidget);
     client.responses.first.completeError(
-        const SocketException('https://account.invalid?token=private'));
+        const SocketException('https://account.invalid/search?token=private'));
     await tester.pumpAndSettle();
     expect(find.text('详情'), findsOneWidget);
     expect(find.textContaining('网络连接失败'), findsWidgets);
