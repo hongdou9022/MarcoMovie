@@ -3435,11 +3435,12 @@ final class MobileInlinePlayer {
             } catch (Exception ignored) {
             }
         }
-        // Clear ownership BEFORE detach() so detach() tears down inline UI without releasing live.
+        // The live position was saved above. After relinquishing the player a second
+        // checkpoint would use the older ticker sample and could rewind that save.
         this.player = null;
         this.prepared = false;
         this.activeEnginePlan = null;
-        detach(true);
+        detachLayer(true, true);
         return new PlaybackController.LivePlayerHandoff(
                 live,
                 s,
@@ -3528,7 +3529,6 @@ final class MobileInlinePlayer {
             return;
         }
         if (res != null) {
-            flushHistoryProgress();
             detach(false, true);
             if (onClosed != null) onClosed.run();
             a.activeLine = l;
@@ -3818,7 +3818,11 @@ final class MobileInlinePlayer {
     }
 
     private void detach(boolean preserveLeasesForHandoff, boolean keepDanmuPreload) {
-        flushHistoryProgress();
+        if (!closed) flushHistoryProgress();
+        detachLayer(preserveLeasesForHandoff, keepDanmuPreload);
+    }
+
+    private void detachLayer(boolean preserveLeasesForHandoff, boolean keepDanmuPreload) {
         closed = true;
         if (!keepDanmuPreload) danmu.cancel(site, video, rawEpisode);
         closingWithTransition = false;

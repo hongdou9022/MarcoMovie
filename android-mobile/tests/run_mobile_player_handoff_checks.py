@@ -32,7 +32,7 @@ def main():
                           "private PlaybackController.LivePlayerHandoff detachForFullscreenHandoff(",
                           "private void releaseInternalPlayer(boolean", "void detach()",
                           "private void detach(boolean preserveLeasesForHandoff)",
-                          "private void detach(boolean preserveLeasesForHandoff,"),
+                          "private void detach(boolean preserveLeasesForHandoff,", "private void detachLayer("),
         "SWITCH": between(inline, "final int page = a.generation, serial = a.playbackResolveSerial;",
                           "\n        }\n    }"),
         "INLINE_END": between(inline, "mp.setOnCompletionListener(", "final boolean[] renewing"),

@@ -263,7 +263,8 @@ public class MobilePlayerHandoffChecks {
         inline.rawEpisode = inline.resolvedEpisode = a.activeEpisode;
         inline.player = mp;
         inline.prepared = true;
-        inline.lastKnownPosMs = mp.pos;
+        // The 1s ticker trails the live decoder by more than the 500ms write threshold.
+        inline.lastKnownPosMs = mp.pos - 950;
         inline.lastKnownDurMs = mp.getDuration();
         inline.bind(mp, inline.loadSerial);
     }
@@ -347,7 +348,8 @@ public class MobilePlayerHandoffChecks {
         f.inline.onActivityStart();
         check(!f.mp.playing && f.mp.starts == 0, "resume does not undo pause");
         f.inline.detach();
-        check(f.mp.releases == 1 && f.inline.writes.size() == 1, "pause then exit saves once");
+        f.inline.detach();
+        check(f.mp.releases == 1 && f.inline.writes.equals(Arrays.asList(f.mp.pos)), "pause then exit saves once");
 
         f = new MobilePlayerHandoffChecks();
         f.a.activeEpisode.media.put("_cloudLeaseId","orphan");
