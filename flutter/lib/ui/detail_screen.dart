@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../core/windows_routes.dart';
+import '../core/danmu/windows_danmu_context.dart';
 import '../core/windows_library.dart' show WindowsBindings;
 import 'windows/windows_sources.dart';
 import 'dart:io';

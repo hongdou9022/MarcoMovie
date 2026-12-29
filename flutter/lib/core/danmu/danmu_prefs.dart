@@ -58,6 +58,10 @@ class DanmuSettings {
   List<String> get normalizedOrigins =>
       DandanplayProvider.parseConfiguredOrigins(serverUrls);
 
+  DanmuSettings classicDisplay() => copyWith(
+        displayArea: 1, opacity: .9, fontSize: 14, speedMultiplier: 1, maxRows: 14,
+      );
+
   DanmuBlockFilter buildBlockFilter() => DanmuBlockFilter.compile(blockRules);
 
   DandanplayProvider buildProvider() => DandanplayProvider(

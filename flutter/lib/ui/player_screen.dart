@@ -25,6 +25,8 @@ import '../core/danmu/dandanplay_provider.dart';
 import '../core/danmu/danmu_prefs.dart';
 import '../core/danmu/provider.dart';
 import '../core/danmu/segment_cache.dart';
+import '../core/danmu/windows_danmu_provider.dart';
+import '../core/danmu/windows_danmu_context.dart';
 import '../core/emby_library.dart';
 import '../core/csp_bridge.dart';
 import '../core/episode_scraper.dart' hide ScrapedEpisodeInfo;
@@ -892,14 +894,30 @@ class _PlayerScreenState extends State<PlayerScreen>
   final List<DanmuSegmentCache> _deferredDisposedDanmuCaches =
       <DanmuSegmentCache>[];
   DanmuCancelToken? _danmuMatchToken;
+  DanmuCancelToken? _windowsManualToken;
+  bool _waitingForWindowsPosition = false;
+  bool get _usesWindowsBuiltin => Platform.isWindows &&
+      _danmuSettings.serverUrls.trim().isEmpty &&
+      widget.debugDanmuProviderFactory == null &&
+      (widget.debugDanmuProvider == null ||
+          widget.debugDanmuProvider is WindowsDanmuProvider);
+  bool get _allowWindowsBuiltin => !_isLiveStream && _lines.isNotEmpty &&
+      _currentLine.episodes.isNotEmpty &&
+      WindowsDanmuContext.allowed(_activeSite, _currentEpisode,
+          live: _isLiveStream, private: _isPrivateBackdrop);
+  int get _windowsDanmuClock => _pendingResumeMs > 0
+      ? _pendingResumeMs
+      : _position.inMilliseconds > 0 ? _position.inMilliseconds : _lastKnownPositionMs;
   int _danmuSessionGen = 0;
   bool _danmuBoundForEpisode = false;
   EpisodeScrapeOverride _episodeScrapeOverride = const EpisodeScrapeOverride();
 
   String get _effectiveScrapeTitle {
-    if (widget.site.isEffectivelyPrivate) return widget.video.title;
+    final site = Platform.isWindows ? _activeSite : widget.site;
+    final video = Platform.isWindows ? _activeVideo : widget.video;
+    if (site.isEffectivelyPrivate) return video.title;
     final custom = _episodeScrapeOverride.customTitle.trim();
-    return custom.isNotEmpty ? custom : widget.video.title;
+    return custom.isNotEmpty ? custom : video.title;
   }
 
   ScrapedLineResult _scrapeCurrentLine() {
@@ -4980,6 +4998,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _skipCountdown.reset();
     _startSpecController.resetForNewSession();
+    _waitingForWindowsPosition = Platform.isWindows;
     _resetDanmuForEpisode();
     _winQualityController.onMediaChanged(suspendRecoveryUntilOpen: true);
     _cancelTransientInteractions(GestureInterruptReason.episodeSwitch);
@@ -5069,6 +5088,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     _avPendingSeekTargetMs = _pendingResumeMs > 0 ? _pendingResumeMs : null;
     _lastKnownPositionMs = _pendingResumeMs;
     _lastKnownDurationMs = history?.duration ?? 0;
+    if (_waitingForWindowsPosition) {
+      _waitingForWindowsPosition = false;
+      if (_usesWindowsBuiltin && _danmuProvider != null) {
+        _bindDanmuForCurrentEpisode();
+      }
+    }
     _currentEpisodePlaybackConfirmed = false;
     _confirmedPlaybackSession = -1;
     _introSkippedForSession = _pendingResumeMs > 0;
@@ -6823,6 +6848,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     _castController.dispose();
     _danmuMatchToken?.cancel();
     _danmuMatchToken = null;
+    _windowsManualToken?.cancel();
     for (final oldCache in List<DanmuSegmentCache>.of(
       _deferredDisposedDanmuCaches,
     )) {
@@ -6841,6 +6867,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     _danmuProvider = null;
     _ownsDanmuProvider = false;
     if (ownsDanmuProvider && activeDanmuProvider is DandanplayProvider) {
+      activeDanmuProvider.close();
+    } else if (ownsDanmuProvider && activeDanmuProvider is WindowsDanmuProvider) {
       activeDanmuProvider.close();
     }
     _anime4kController.removeListener(_onHudSubstateChanged);
@@ -7502,6 +7530,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (OhosRuntime.isOhos) return;
     _danmuMatchToken?.cancel();
     _danmuMatchToken = null;
+    _windowsManualToken?.cancel();
     final oldCache = _danmuCache;
     _danmuCache = null;
     if (oldCache != null && !oldCache.isDisposed) {
@@ -7521,13 +7550,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     _ownsDanmuProvider = false;
     if (ownedOldProvider && oldProvider is DandanplayProvider) {
       oldProvider.close();
+    } else if (ownedOldProvider && oldProvider is WindowsDanmuProvider) {
+      oldProvider.close();
     }
     _danmuBoundForEpisode = false;
     final ownsNextProvider = widget.debugDanmuProvider == null;
     final DanmuProvider provider = widget.debugDanmuProvider ??
         (widget.debugDanmuProviderFactory != null
             ? widget.debugDanmuProviderFactory!(_danmuSettings)
-            : _danmuSettings.buildProvider());
+            : _usesWindowsBuiltin
+                ? WindowsDanmuProvider()
+                : _danmuSettings.buildProvider());
     _danmuProvider = provider;
     _ownsDanmuProvider = ownsNextProvider;
     final cache = DanmuSegmentCache(provider: provider)
@@ -7538,6 +7571,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _resetDanmuForEpisode() {
     if (OhosRuntime.isOhos) return;
+    _windowsManualToken?.cancel();
     _danmuMatchToken?.cancel();
     _danmuMatchToken = null;
     _danmuSessionGen++;
@@ -7558,6 +7592,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (!mounted) return;
     setState(() {});
     if (!_isLiveStream && _danmuSettings.effectiveEnabled) {
+      if (_danmuProvider is WindowsDanmuProvider && _matchedDanmuCandidate != null) {
+        final saved = _resolveDanmuMatchContext().manualCalibration;
+        if (saved?.danmuBoundEpisodeId == _matchedDanmuCandidate!.boundEpisodeId) return;
+      }
       _reloadDanmuAfterCalibration();
     }
   }
@@ -7665,15 +7703,17 @@ class _PlayerScreenState extends State<PlayerScreen>
     CmsLine line, {
     SeriesScrapeOverride? override,
   }) {
+    final site = Platform.isWindows ? _activeSite : widget.site;
+    final video = Platform.isWindows ? _activeVideo : widget.video;
     final ov = override ??
         widget.storage.getSeriesScrapeOverride(
-          widget.site.key,
-          widget.video.id,
-          isPrivate: widget.site.isEffectivelyPrivate,
+          site.key,
+          video.id,
+          isPrivate: site.isEffectivelyPrivate,
         );
     final effectiveTitle = (ov != null && ov.effectiveDanmuTitle.isNotEmpty)
         ? ov.effectiveDanmuTitle
-        : widget.video.title;
+        : video.title;
     return SeriesScraper.scrapeLineEpisodes(
       line.episodes,
       seriesTitle: effectiveTitle,
@@ -7942,10 +7982,12 @@ class _PlayerScreenState extends State<PlayerScreen>
     EpisodeManualCalibration? manualCalibration,
     bool canAutoMatch,
   }) _resolveDanmuMatchContext() {
+    final site = Platform.isWindows ? _activeSite : widget.site;
+    final video = Platform.isWindows ? _activeVideo : widget.video;
     final override = widget.storage.getSeriesScrapeOverride(
-      widget.site.key,
-      widget.video.id,
-      isPrivate: widget.site.isEffectivelyPrivate,
+      site.key,
+      video.id,
+      isPrivate: site.isEffectivelyPrivate,
     );
     final scrape = _scrapeLineEpisodesFor(_currentLine, override: override);
     final epInfo = scrape.infoForOriginalIndex(_episodeIndex);
@@ -7965,13 +8007,13 @@ class _PlayerScreenState extends State<PlayerScreen>
         epInfo.recognizedWorkTitle.trim().isNotEmpty) {
       effectiveTitle = epInfo.recognizedWorkTitle.trim();
     } else {
-      effectiveTitle = widget.video.title;
+      effectiveTitle = video.title;
     }
     final isMotionComic = (override != null && override.hasWorkBinding)
         ? override.isMotionComic
         : SeriesScraper.isMotionComicText(
             effectiveTitle,
-            extraContext: '${widget.video.tag} ${widget.video.remarks}',
+            extraContext: '${video.tag} ${video.remarks}',
           );
     final episodeOffset = override?.episodeOffset ?? 0;
     final int? scrapedEpNum = epInfo?.resolvedEpisodeNumber;
@@ -7998,7 +8040,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         : _lastKnownDurationMs;
     final year = (override != null && override.matchedYear.isNotEmpty)
         ? override.matchedYear
-        : Platform.isWindows ? _activeVideo.year : widget.video.year;
+        : video.year;
     final query = DanmuMatchQuery(
       title: effectiveTitle,
       episodeTitle: epInfo != null &&
@@ -8031,12 +8073,19 @@ class _PlayerScreenState extends State<PlayerScreen>
     final matched = _matchedDanmuCandidate;
     if (matched != null) {
       final parts = <String>[
+        if (matched.sourceOrigin.startsWith(WindowsDanmuProvider.prefix))
+          WindowsDanmuProvider.label(matched.sourceOrigin),
         if (matched.animeTitle.isNotEmpty) matched.animeTitle,
         if (matched.episodeTitle.isNotEmpty) matched.episodeTitle,
       ];
       return parts.isNotEmpty
           ? '当前匹配：${parts.join(" · ")}'
           : '已绑定弹幕（ID ${matched.animeId}）';
+    }
+    if (_usesWindowsBuiltin) {
+      if (!_allowWindowsBuiltin) return '私密内容和个人媒体库不使用内置匹配';
+      if (_currentEpisode.nameIsGenerated) return '片源没有提供集名，请手动匹配';
+      return '内置弹幕 · ${_currentEpisode.name}';
     }
     final epInfo = _currentScrapedEpisodeInfo();
     if (epInfo != null && epInfo.needsConfirmation) {
@@ -8057,6 +8106,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     String keyword,
     int? episodeNumber,
   ) async {
+    if (Platform.isWindows && (!_danmuSettings.effectiveEnabled ||
+        _isLiveStream || _usesWindowsBuiltin)) {
+      return const [];
+    }
     if (_danmuProvider == null || _danmuCache == null) {
       _rebuildDanmuPipeline();
     }
@@ -8078,6 +8131,10 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   void _manualBindDanmuCandidate(DanmuCandidate candidate) {
+    if (Platform.isWindows && (!_danmuSettings.effectiveEnabled || _isLiveStream ||
+        (_usesWindowsBuiltin && !_allowWindowsBuiltin))) {
+      return;
+    }
     final boundId = candidate.boundEpisodeId.trim();
     if (boundId.isEmpty) return;
     if (_danmuProvider == null || _danmuCache == null) {
@@ -8176,15 +8233,103 @@ class _PlayerScreenState extends State<PlayerScreen>
     _bindDanmuForCurrentEpisode();
   }
 
+  DanmuMatchQuery _windowsSourceQuery(DanmuMatchQuery context,
+      SeriesScrapeOverride? override, EpisodeManualCalibration? manual, int episodeOffset) {
+    final calibrated = manual?.episodeNumber ??
+        _episodeScrapeOverride.manualEpisodeMap[_episodeIndex];
+    final calibratedTitle = manual?.workTitle.trim() ?? '';
+    final seriesTitle = override?.effectiveDanmuTitle ?? '';
+    final offset = episodeOffset != 0 || _episodeScrapeOverride.episodeOffset != 0;
+    final parsed = offset && !_currentEpisode.nameIsGenerated
+        ? _currentScrapedEpisode().parsedEpisodeNumber : null;
+    return WindowsDanmuContext.query(
+      context: context, video: _activeVideo, episode: _currentEpisode,
+      single: _currentLine.episodes.length == 1,
+      hints: WindowsDanmuContext.hints(_lines, _currentLine, _currentEpisode),
+      title: calibratedTitle.isNotEmpty ? calibratedTitle :
+          seriesTitle.isNotEmpty ? seriesTitle : _effectiveScrapeTitle,
+      calibrated: calibrated ?? (parsed == null ? null :
+          parsed + episodeOffset + _episodeScrapeOverride.episodeOffset),
+    );
+  }
+
+  Future<void> _bindWindowsDanmu(WindowsDanmuProvider provider,
+      DanmuSegmentCache cache, int gen, DanmuCancelToken token) async {
+    bool valid() => mounted && !token.isCancelled && gen == _danmuSessionGen &&
+        _danmuSettings.effectiveEnabled && _allowWindowsBuiltin &&
+        identical(_danmuProvider, provider);
+    if (!valid()) return;
+    final ctx = _resolveDanmuMatchContext();
+    final saved = ctx.manualCalibration?.danmuBoundEpisodeId ?? '';
+    final query = _windowsSourceQuery(ctx.query, ctx.override, ctx.manualCalibration, ctx.episodeOffset);
+    _activeDanmuEpisodeOffset = ctx.episodeOffset;
+    _scrapedDanmuEpisodeNumber = query.generated ? null : ctx.scrapedEpisodeNumber;
+    var active = '';
+    Future<void> display(DanmuCandidate candidate) async {
+      final id = candidate.boundEpisodeId;
+      if (!valid() || id == active) return;
+      active = id;
+      await cache.bindSession(id);
+      if (!valid() || id != active) return;
+      _matchedDanmuCandidate = candidate;
+      _danmuBoundForEpisode = true;
+      cache.onPlaybackTick(_windowsDanmuClock, playing: _playing);
+      setState(() {});
+    }
+    try {
+      final winner = await provider.select(query, _danmuSettings,
+          () => _windowsDanmuClock, savedId: saved, cancelToken: token,
+          preview: (c) => unawaited(display(c)));
+      if (!valid()) return;
+      if (winner != null) {
+        await display(winner);
+      } else if (active.isEmpty) {
+        _matchedDanmuCandidate = null;
+        _danmuBoundForEpisode = false;
+        await cache.bindSession('');
+      }
+    } on Object {
+      // Playback and explicitly configured services do not depend on the runtime.
+    }
+  }
+
+  Stream<List<DanmuCandidate>> _windowsDanmuSearch(
+      String title, int? number, DanmuCancelToken token) async* {
+    if (!_danmuSettings.effectiveEnabled || !_usesWindowsBuiltin ||
+        !_allowWindowsBuiltin || token.isCancelled) {
+      return;
+    }
+    final provider = _danmuProvider;
+    if (provider is! WindowsDanmuProvider) return;
+    _windowsManualToken?.cancel();
+    _windowsManualToken = token;
+    final ctx = _resolveDanmuMatchContext();
+    final current = _windowsSourceQuery(ctx.query, ctx.override, ctx.manualCalibration, ctx.episodeOffset);
+    final query = DanmuMatchQuery(
+        title: title,
+        episodeTitle: number != null ? '第$number集' : current.episodeTitle,
+        episodeIndex: number ?? current.episodeIndex,
+        seasonNumber: current.seasonNumber, year: current.year,
+        generated: number == null && current.generated,
+        isMovie: current.isMovie,
+        hints: title == current.title ? current.hints : const []);
+    try {
+      yield* provider.searchGroups(query, cancelToken: token);
+    } finally {
+      if (identical(token, _windowsManualToken)) _windowsManualToken = null;
+    }
+  }
+
   void _bindDanmuForCurrentEpisode() {
     if (OhosRuntime.isOhos ||
         _isLiveStream ||
         !_danmuSettings.effectiveEnabled) {
       return;
     }
-    if (widget.debugDanmuProvider == null &&
+    if (_usesWindowsBuiltin) {
+      if (!_allowWindowsBuiltin || _waitingForWindowsPosition) return;
+    } else if (widget.debugDanmuProvider == null &&
         _danmuSettings.normalizedOrigins.isEmpty) {
-      // Default danmu server URL is strictly "" — zero network requests until configured.
       return;
     }
     if (_danmuProvider == null || _danmuCache == null) {
@@ -8198,6 +8343,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     final token = DanmuCancelToken();
     _danmuMatchToken = token;
     final gen = ++_danmuSessionGen;
+    if (provider is WindowsDanmuProvider) {
+      unawaited(_bindWindowsDanmu(provider, cache, gen, token));
+      return;
+    }
     final DanmuMatchQuery query;
     if (!_episodeScrapeOverride.isDefault) {
       final effectiveDurMs = _duration.inMilliseconds > 0
@@ -8334,6 +8483,13 @@ class _PlayerScreenState extends State<PlayerScreen>
       _danmuCache?.setBlockFilter(next.buildBlockFilter());
     }
     if (next.effectiveEnabled && !_isLiveStream) {
+      // Changing the display style while the initial catalogue is pending
+      // must not restart a native search for every slider tick.
+      final displayOnly = _usesWindowsBuiltin && prev.effectiveEnabled &&
+          !serverChanged && prev.showScroll == next.showScroll &&
+          prev.showTop == next.showTop && prev.showBottom == next.showBottom &&
+          listEquals(prev.blockRules, next.blockRules);
+      if (displayOnly && !_danmuBoundForEpisode) return;
       if (!_danmuBoundForEpisode || serverChanged) {
         _bindDanmuForCurrentEpisode();
       } else {
@@ -8342,7 +8498,14 @@ class _PlayerScreenState extends State<PlayerScreen>
     } else {
       _danmuMatchToken?.cancel();
       _danmuMatchToken = null;
-      _danmuCache?.cancelPendingRequests();
+      _windowsManualToken?.cancel();
+      if (_danmuProvider is WindowsDanmuProvider) {
+        _danmuBoundForEpisode = false;
+        _matchedDanmuCandidate = null;
+        unawaited(_danmuCache?.bindSession(''));
+      } else {
+        _danmuCache?.cancelPendingRequests();
+      }
     }
   }
 
@@ -8421,8 +8584,11 @@ class _PlayerScreenState extends State<PlayerScreen>
         initialSettings: _danmuSettings,
         currentMatchSummary: matchSummary,
         episodeOffset: matchCtx?.episodeOffset ?? _activeDanmuEpisodeOffset,
-        initialSearchKeyword: matchCtx?.effectiveTitle ?? _activeVideo.title,
-        initialEpisodeNumber: matchCtx?.scrapedEpisodeNumber,
+        initialSearchKeyword: _usesWindowsBuiltin && _allowWindowsBuiltin && matchCtx != null
+            ? _windowsSourceQuery(matchCtx.query, matchCtx.override,
+                matchCtx.manualCalibration, matchCtx.episodeOffset).title
+            : matchCtx?.effectiveTitle ?? _activeVideo.title,
+        initialEpisodeNumber: _usesWindowsBuiltin ? null : matchCtx?.scrapedEpisodeNumber,
         onOpenAiMatch: (!_isLiveStream &&
                 _canUsePlayerAi &&
                 AiService.instance.config.danmuMatchEnabled)
@@ -8439,6 +8605,12 @@ class _PlayerScreenState extends State<PlayerScreen>
               },
         onSearchCandidates:
             _isLiveStream ? null : _searchDanmuCandidatesManually,
+        onWindowsGroups: Platform.isWindows && !_isLiveStream
+            ? (title, number, token) => !mounted || session != _playSession
+                ? const Stream<List<DanmuCandidate>>.empty()
+                : _windowsDanmuSearch(title, number, token)
+            : null,
+        allowWindowsBuiltin: Platform.isWindows && _allowWindowsBuiltin,
         onSelectCandidate: _isLiveStream
             ? null
             : (cand) {
@@ -13001,7 +13173,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       isFavorite: _isFavorite,
       onToggleFavorite: Platform.isWindows && !_isLiveStream
           ? () => unawaited(_handleFavoriteTap(null)) : null,
-      title: _displayTitle,
+      title: Platform.isWindows && widget.embedded && !_isLiveStream &&
+              WindowsDanmuContext.programme(_currentEpisode.name)
+          ? '$_displayTitle · ${_currentEpisode.name}' : _displayTitle,
       playing: _playing,
       isLive: _isLiveStream,
       isFullscreen: _desktopWindow?.fullscreen == true,
@@ -13337,7 +13511,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           epInfo.originalFileName.isNotEmpty
                       ? epInfo.originalFileName
                       : _currentEpisode.name;
-                  final parts = <String>[
+                  final programme = Platform.isWindows &&
+                      WindowsDanmuContext.programme(_currentEpisode.name);
+                  final parts = programme ? [_currentEpisode.name, _currentLine.name] : <String>[
                     if (epInfo != null && !epInfo.isSpecial)
                       epInfo.formattedSeasonEpisode
                     else if (epInfo != null && epInfo.isSpecial)
@@ -13352,7 +13528,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   return Text(
                     parts.join(' · '),
                     key: const Key('player-header-episode-label'),
-                    maxLines: 1,
+                    maxLines: programme ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppleColors.labelSecondary,
@@ -19292,7 +19468,11 @@ class _PlayerEpisodePickerSheetState extends State<PlayerEpisodePickerSheet> {
               ),
               child: LayoutBuilder(
                 builder: (context, gridConstraints) {
-                  final effectiveCols = math.min(
+                  final programmes = Platform.isWindows && !widget.isMultiVersionMovie && indices.any((i) =>
+                      WindowsDanmuContext.programme(episodes[i].name));
+                  final effectiveCols = programmes
+                      ? (gridConstraints.maxWidth / 238).floor().clamp(1, 5)
+                      : math.min(
                     crossAxisCount,
                     math.max(2, (gridConstraints.maxWidth / 110).floor()),
                   );
@@ -19303,7 +19483,9 @@ class _PlayerEpisodePickerSheetState extends State<PlayerEpisodePickerSheet> {
                   crossAxisCount: effectiveCols,
                   mainAxisSpacing: 8,
                   crossAxisSpacing: 8,
-                  mainAxisExtent: 56,
+                  mainAxisExtent: programmes
+                      ? 28 + MediaQuery.textScalerOf(context).scale(12.5) * 6
+                      : 56,
                 ),
                 itemCount: indices.length,
                 itemBuilder: (ctx, idx) {
@@ -19319,7 +19501,8 @@ class _PlayerEpisodePickerSheetState extends State<PlayerEpisodePickerSheet> {
                       epIndex == widget.activeEpisodeIndex;
                   final parsed = _ParsedEpisodeLabel.parse(ep.name, epIndex);
                   final seriesEpInfo = lineScrape?.infoForOriginalIndex(epIndex);
-                  final numBadge = widget.isMultiVersionMovie
+                  final programme = programmes && WindowsDanmuContext.programme(ep.name);
+                  final numBadge = programme ? '综艺' : widget.isMultiVersionMovie
                       ? (epInfo?.movieVersionLabel ?? '版本 ${epIndex + 1}')
                       : (useEpisodeScraper
                             ? (epInfo?.badgeLabel ??
@@ -19327,7 +19510,7 @@ class _PlayerEpisodePickerSheetState extends State<PlayerEpisodePickerSheet> {
                             : (seriesEpInfo != null
                                   ? seriesEpInfo.formattedSeasonEpisode
                                   : '#${(epIndex + 1).toString().padLeft(2, '0')}'));
-                  final tileTitle = !useEpisodeScraper &&
+                  final tileTitle = programme ? ep.name : !useEpisodeScraper &&
                           seriesEpInfo != null &&
                           seriesEpInfo.originalFileName.isNotEmpty
                       ? seriesEpInfo.originalFileName
@@ -19449,7 +19632,7 @@ class _PlayerEpisodePickerSheetState extends State<PlayerEpisodePickerSheet> {
                           const SizedBox(height: 3),
                           Text(
                             tileTitle,
-                            maxLines: 1,
+                            maxLines: programme ? 3 : 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: Colors.white,

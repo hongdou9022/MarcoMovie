@@ -66,6 +66,8 @@ class DanmuSegmentCache extends ChangeNotifier {
   int? _cachedPairWindow;
   int _cachedPairVersion = -1;
   List<DanmuItem> _cachedPairItems = const <DanmuItem>[];
+  // Only colliding cross-window IDs need an expiry check on a new slice.
+  final _previousTimes = <DanmuItem,int>{};
   int _cachedSliceStart = -1;
   int _cachedSliceEnd = -1;
   List<DanmuItem> _cachedSliceItems = const <DanmuItem>[];
@@ -81,6 +83,23 @@ class DanmuSegmentCache extends ChangeNotifier {
   static int computeFetchWindowIndex(int effectiveMs) =>
       effectiveMs < 0 ? 0 : effectiveMs ~/ windowDurationMs;
 
+  int? _retryIndex;
+  DateTime? _retryAfter;
+  int _layoutEpoch = 0;
+  bool _scroll = true, _top = true, _bottom = true;
+  void setVisibleModes({required bool scroll, required bool top, required bool bottom}) {
+    if (!Platform.isWindows || (_scroll == scroll && _top == top && _bottom == bottom)) return;
+    _scroll = scroll;
+    _top = top;
+    _bottom = bottom;
+    _invalidateSnapshotCache();
+    if (!_disposed) notifyListeners();
+  }
+  bool _allowed(DanmuItem item) =>
+      (item.mode == 1 ? _scroll : item.mode == 4 ? _bottom : _top) &&
+      (_blockFilter.isEmpty || !_blockFilter.isBlocked(item.text));
+
+  int get layoutEpoch => _layoutEpoch;
   int get timeOffsetMs => _timeOffsetMs;
   int get sessionEpoch => _sessionEpoch;
   int get session410RefreshCount => _session410RefreshCount;
@@ -102,6 +121,7 @@ class DanmuSegmentCache extends ChangeNotifier {
   void _invalidateSnapshotCache() {
     _snapshotDataVersion++;
     _cachedPairWindow = null;
+    _previousTimes.clear();
     _cachedPairVersion = -1;
     _cachedPairItems = const <DanmuItem>[];
     _cachedSliceStart = -1;
@@ -138,6 +158,7 @@ class DanmuSegmentCache extends ChangeNotifier {
     if (_disposed || OhosRuntime.isOhos) return;
     _cancelInFlight(cancelOpen: true);
     _bindGeneration++;
+    _layoutEpoch++;
 
     final cleanId = sessionId.trim().isEmpty ? 'ai_online_danmu' : sessionId.trim();
     final dedup = <String, DanmuItem>{};
@@ -212,8 +233,11 @@ class DanmuSegmentCache extends ChangeNotifier {
     if (_disposed || OhosRuntime.isOhos) return;
     _cancelInFlight(cancelOpen: true);
     _bindGeneration++;
+    _layoutEpoch++;
     final gen = _bindGeneration;
 
+    _retryIndex = null;
+    _retryAfter = null;
     _boundEpisodeId = boundEpisodeId.trim();
     _lastRawMs=null;
     _activeSession = null;
@@ -277,6 +301,9 @@ class DanmuSegmentCache extends ChangeNotifier {
       _startWindowFetch(w, isPrefetch: false, gen: _bindGeneration);
     }
 
+    // A native read may cover several adjacent windows. Let the current
+    // operation populate its coverage before deciding to start another one.
+    if (provider is SerialDanmuProvider && !_windowCache.containsKey(w)) return;
     final windowStartMs = w * windowDurationMs;
     if (playing && effectiveMs >= windowStartMs + prefetchOffsetMs) {
       final nextW = w + 1;
@@ -293,6 +320,10 @@ class DanmuSegmentCache extends ChangeNotifier {
     _lastRawMs=targetRawPositionMs;
     _seeking = true;
     _cancelInFlight(cancelOpen: false);
+    if (Platform.isWindows) {
+      _layoutEpoch++;
+      notifyListeners();
+    }
     final gen = _bindGeneration;
 
     void settle() {
@@ -371,7 +402,11 @@ class DanmuSegmentCache extends ChangeNotifier {
     _cachedSliceStart = start;
     _cachedSliceEnd = end;
     _cachedSliceItems = List<DanmuItem>.unmodifiable(
-      pairItems.sublist(start, end),
+      _previousTimes.isEmpty ? pairItems.getRange(start,end) :
+        pairItems.getRange(start,end).where((item) {
+          final earlier = _previousTimes[item];
+          return earlier == null || earlier < minTimeMs;
+        }),
     );
     return _cachedSliceItems;
   }
@@ -380,6 +415,7 @@ class DanmuSegmentCache extends ChangeNotifier {
     final prevItems = windowIndex > 0 ? _touchWindow(windowIndex - 1) : null;
     final currItems = _touchWindow(windowIndex);
     _cachedPairWindow = windowIndex;
+    _previousTimes.clear();
     _cachedPairVersion = _snapshotDataVersion;
     _cachedSliceStart = -1;
     _cachedSliceEnd = -1;
@@ -391,24 +427,48 @@ class DanmuSegmentCache extends ChangeNotifier {
       return;
     }
 
-    final merged = <String, DanmuItem>{};
-    final hasFilter = !_blockFilter.isEmpty;
-    void addAll(List<DanmuItem>? source) {
-      if (source == null || source.isEmpty) return;
-      for (var i = 0; i < source.length; i++) {
-        final item = source[i];
-        if (hasFilter && _blockFilter.isBlocked(item.text)) continue;
-        merged.putIfAbsent(item.id, () => item);
+    if (!Platform.isWindows) {
+      final merged = <String, DanmuItem>{};
+      final hasFilter = !_blockFilter.isEmpty;
+      void addAll(List<DanmuItem>? source) {
+        if (source == null || source.isEmpty) return;
+        for (var i = 0; i < source.length; i++) {
+          final item = source[i];
+          if (hasFilter && _blockFilter.isBlocked(item.text)) continue;
+          merged.putIfAbsent(item.id, () => item);
+        }
       }
-    }
 
-    addAll(prevItems);
-    addAll(currItems);
-    if (merged.isEmpty) {
-      _cachedPairItems = const <DanmuItem>[];
+      addAll(prevItems);
+      addAll(currItems);
+      if (merged.isEmpty) {
+        _cachedPairItems = const <DanmuItem>[];
+        return;
+      }
+      final sorted = merged.values.toList(growable: false);
+      sorted.sort(DanmuItem.compareOrder);
+      _cachedPairItems = sorted;
       return;
     }
-    final sorted = merged.values.toList(growable: false);
+    final previous = <String,DanmuItem>{};
+    final boundary = windowIndex * windowDurationMs - visibleLifetimeMs;
+    if (prevItems != null) {
+      for (final item in prevItems) {
+        if (item.timeMs < boundary || !_allowed(item)) continue;
+        previous.putIfAbsent(item.id, () => item);
+      }
+    }
+    final sorted = previous.values.toList();
+    if (currItems != null) {
+      final seen = <String>{};
+      for (final item in currItems) {
+        if (!_allowed(item) || !seen.add(item.id)) continue;
+        final older = previous[item.id];
+        if (older != null && older.timeMs == item.timeMs) continue;
+        if (older != null) _previousTimes[item] = older.timeMs;
+        sorted.add(item);
+      }
+    }
     sorted.sort(DanmuItem.compareOrder);
     _cachedPairItems = sorted;
   }
@@ -430,6 +490,9 @@ class DanmuSegmentCache extends ChangeNotifier {
     if (sessionSnapshot == null || windowIndex < 0) return;
     if (_windowCache.containsKey(windowIndex) ||
         _inFlightWindows.containsKey(windowIndex)) {
+      return;
+    }
+    if (_retryIndex == windowIndex && _retryAfter?.isAfter(DateTime.now()) == true) {
       return;
     }
     final epochSnapshot = _sessionEpoch;
@@ -457,7 +520,13 @@ class DanmuSegmentCache extends ChangeNotifier {
           notifyListeners();
         }
       } catch (_) {
-        // Isolated error; leave uncached or empty on permanent 410.
+        // A confirmed empty window is cached. A failed native request is
+        // retryable, but must not spawn another process on every frame.
+        if (provider is SerialDanmuProvider && !token.isCancelled &&
+            !_disposed && gen == _bindGeneration) {
+          _retryIndex = windowIndex;
+          _retryAfter = DateTime.now().add(const Duration(seconds: 5));
+        }
       } finally {
         if (_inFlightWindows[windowIndex] == token) {
           _inFlightWindows.remove(windowIndex);

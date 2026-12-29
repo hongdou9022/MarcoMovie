@@ -1,5 +1,7 @@
 // Copyright (C) 2026 Pilipala. SPDX-License-Identifier: GPL-3.0-only
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
+import 'windows_danmu_search.dart';
 
 import '../../core/danmu/block_filter.dart';
 import '../../core/danmu/dandanplay_provider.dart';
@@ -30,6 +32,8 @@ class DanmuSettingsSheet extends StatefulWidget {
   final String initialSearchKeyword;
   final int? initialEpisodeNumber;
   final VoidCallback? onOpenAiMatch;
+  final WindowsDanmuSearch? onWindowsGroups;
+  final bool allowWindowsBuiltin;
 
   const DanmuSettingsSheet({
     super.key,
@@ -44,6 +48,8 @@ class DanmuSettingsSheet extends StatefulWidget {
     this.initialSearchKeyword = '',
     this.initialEpisodeNumber,
     this.onOpenAiMatch,
+    this.onWindowsGroups,
+    this.allowWindowsBuiltin = true,
   });
 
   static Color resolveSurfaceColor(BuildContext context) {
@@ -68,6 +74,8 @@ class DanmuSettingsSheet extends StatefulWidget {
     String initialSearchKeyword = '',
     int? initialEpisodeNumber,
     VoidCallback? onOpenAiMatch,
+    WindowsDanmuSearch? onWindowsGroups,
+    bool allowWindowsBuiltin = true,
   }) async {
     if (OhosRuntime.isOhos) return;
     await showIos27LiquidSheet<void>(
@@ -85,6 +93,8 @@ class DanmuSettingsSheet extends StatefulWidget {
         initialSearchKeyword: initialSearchKeyword,
         initialEpisodeNumber: initialEpisodeNumber,
         onOpenAiMatch: onOpenAiMatch,
+        onWindowsGroups: onWindowsGroups,
+        allowWindowsBuiltin: allowWindowsBuiltin,
       ),
     );
   }
@@ -457,7 +467,24 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
     widget.onEpisodeOffsetChanged?.call(clamped);
   }
 
+  bool get _windowsBuiltin => Platform.isWindows &&
+      widget.onWindowsGroups != null && _settings.serverUrls.trim().isEmpty;
+  bool get _classic => _settings.opacity == .9 && _settings.displayArea == 1 &&
+      _settings.fontSize == 14 && _settings.speedMultiplier == 1 && _settings.maxRows == 14;
+
   Future<void> _openManualMatchDialog() async {
+    if (_windowsBuiltin) {
+      final picked = await showDialog<DanmuCandidate>(
+        context: context,
+        builder: (_) => WindowsDanmuSearchDialog(
+          keyword: widget.initialSearchKeyword, search: widget.onWindowsGroups!,
+        ),
+      );
+      if (!mounted || picked == null || !_settings.enabled || !_windowsBuiltin) return;
+      widget.onSelectCandidate?.call(picked);
+      setState(() => _matchSummary = '${picked.animeTitle} · ${picked.episodeTitle}');
+      return;
+    }
     final searcher = widget.onSearchCandidates;
     if (searcher == null) return;
     final kwCtrl = TextEditingController(text: widget.initialSearchKeyword);
@@ -676,7 +703,7 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
           ),
           if (_matchSummary.isNotEmpty ||
               widget.onEpisodeOffsetChanged != null ||
-              widget.onSearchCandidates != null) ...[
+              widget.onSearchCandidates != null || widget.onWindowsGroups != null) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -735,9 +762,11 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                           child: const Text('集数 +1'),
                         ),
                       ],
-                      if (widget.onSearchCandidates != null)
+                      if (widget.onSearchCandidates != null || _windowsBuiltin)
                         FilledButton.tonal(
-                          onPressed: _openManualMatchDialog,
+                          onPressed: (Platform.isWindows && !_settings.enabled) ||
+                                  (_windowsBuiltin && !widget.allowWindowsBuiltin)
+                              ? null : _openManualMatchDialog,
                           child: const Text('手动匹配弹幕'),
                         ),
                       if (widget.onOpenAiMatch != null)
@@ -753,6 +782,18 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
             ),
           ],
           const SizedBox(height: 12),
+          if (Platform.isWindows) ...[
+            _sectionTitle('快捷样式'),
+            ChoiceChip(
+              key: const Key('ct124-classic'),
+              selected: _classic,
+              label: const Text('经典样式 · 小字全屏'),
+              onSelected: (_) {
+                if (!_classic) _update(_settings.classicDisplay());
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
           _sectionTitle('不透明度：${(_settings.opacity * 100).round()}%'),
           Slider(
             value: _settings.opacity,
@@ -851,6 +892,9 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
           ),
           const Divider(height: 28, color: AppleColors.separator),
           _sectionTitle('兼容弹幕服务地址（按顺序优先，支持端口与子路径，最多 8 个）'),
+          if (Platform.isWindows)
+            const Text('自配地址优先。地址留空且开启弹幕时，普通点播会按片名查询内置来源。直播、私密内容和个人媒体库不使用内置查询。',
+                style: TextStyle(fontSize: 12, color: AppleColors.labelSecondary)),
           if (_pendingAuthOrigins.isNotEmpty) ...[
             const SizedBox(height: 6),
             Container(
