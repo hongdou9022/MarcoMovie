@@ -262,7 +262,8 @@ public final class DanmuSettingsPanel {
         b.displayArea = 1f;
         b.opacity = .9f;
         b.fontSizeSp = 20f;
-        b.speedMultiplier = 1.5f;
+        // Keep TV reading time while the smaller text makes room for more rows.
+        b.speedMultiplier = DEFAULT_SPEED_MULTIPLIER;
         b.maxRows = 12;
         return b.build();
     }
@@ -270,7 +271,7 @@ public final class DanmuSettingsPanel {
     private static boolean classicActive(DanmuConfig cfg) {
         return cfg.displayArea == 1f && Math.abs(cfg.opacity - .9f) < .001f
                 && cfg.fontSizeSp == 20f
-                && cfg.speedMultiplier == 1.5f && cfg.maxRows == 12;
+                && cfg.speedMultiplier == DEFAULT_SPEED_MULTIPLIER && cfg.maxRows == 12;
     }
 
     public static DanmuConfig resetDisplayDefaults(DanmuConfig current) {
