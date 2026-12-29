@@ -1,0 +1,159 @@
+package com.cloud.movie.tv;
+
+import java.io.InterruptedIOException;
+import java.util.Arrays;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class TvRequestScopeChecks {
+    /* TV_POOL */
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    private static void saturatedResolver() throws Exception {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) PLAYER_RESOLVE;
+        AtomicInteger stale = new AtomicInteger(), latest = new AtomicInteger();
+        CountDownLatch busy = new CountDownLatch(6), release = new CountDownLatch(1);
+        Future<?>[] active = new Future<?>[6];
+        try {
+            check(pool.getMaximumPoolSize() == 6, "TV resolver size");
+            for (int i = 0; i < active.length; i++) {
+                active[i] = pool.submit(() -> {
+                    busy.countDown();
+                    check(release.await(5, TimeUnit.SECONDS), "TV worker timed out");
+                    return null;
+                });
+            }
+            check(busy.await(5, TimeUnit.SECONDS), "TV resolver not saturated");
+            int peak = 0;
+            for (int i = 0; i < 128; i++) {
+                Future<?> old = RequestScope.submit(pool, stale::incrementAndGet);
+                check(old.cancel(true) && old.isCancelled() && !old.cancel(false), "cancel old");
+                peak = Math.max(peak, pool.getQueue().size());
+            }
+            int retained = pool.getQueue().size();
+            Future<?> current = RequestScope.submit(pool, latest::incrementAndGet);
+            int pending = pool.getQueue().size();
+            boolean currentAtHead = pool.getQueue().peek() == current;
+            release.countDown();
+            for (Future<?> worker : active) worker.get(5, TimeUnit.SECONDS);
+            current.get(5, TimeUnit.SECONDS);
+            pool.shutdown();
+            check(pool.awaitTermination(5, TimeUnit.SECONDS), "TV pool did not drain");
+            System.out.printf("TV busy=6 cancelled=128 retained=%d withLatest=%d old=%d latest=%d%n",
+                    retained, pending, stale.get(), latest.get());
+            check(peak == 0 && pending == 1 && currentAtHead, "stale TV requests in queue");
+            check(stale.get() == 0 && latest.get() == 1 && !current.cancel(true), "latest request");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    private static void interruptActive() throws Exception {
+        AtomicInteger removes = new AtomicInteger(), listeners = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>()) {
+            @Override public boolean remove(Runnable task) {
+                removes.incrementAndGet();
+                return super.remove(task);
+            }
+            @Override public void purge() { throw new AssertionError("purge"); }
+        };
+        CountDownLatch entered = new CountDownLatch(1), stopped = new CountDownLatch(1);
+        StringBuilder trace = new StringBuilder();
+        try {
+            Future<?> running = RequestScope.submit(pool, () -> {
+                RequestScope.onCancel(listeners::incrementAndGet);
+                entered.countDown();
+                try {
+                    new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException expected) {
+                    try {
+                        RequestScope.checkCurrent();
+                    } catch (InterruptedIOException cancelled) {
+                        stopped.countDown();
+                    }
+                }
+            });
+            check(entered.await(5, TimeUnit.SECONDS), "TV delegate did not start");
+            Future<?> first = RequestScope.submit(pool, () -> trace.append('A'));
+            Future<?> obsolete = RequestScope.submit(pool, () -> trace.append('X'));
+            Future<?> last = RequestScope.submit(pool, () -> trace.append('B'));
+            check(obsolete.cancel(false) && !obsolete.cancel(true), "duplicate queue removal");
+            check(Arrays.equals(pool.getQueue().toArray(), new Object[] {first, last}), "valid order");
+            check(running.cancel(true) && !running.cancel(true), "interrupt once");
+            check(stopped.await(5, TimeUnit.SECONDS), "delegate missed cancellation");
+            last.get(5, TimeUnit.SECONDS);
+            check(listeners.get() == 1 && removes.get() == 1, "only remove queued work once");
+            check(trace.toString().equals("AB"), "worker reuse after interruption");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static void wrappedWorker() throws Exception {
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger runs = new AtomicInteger();
+        try {
+            Future<Boolean> holder = worker.submit(() -> release.await(5, TimeUnit.SECONDS));
+            Future<?> old = RequestScope.submit(worker, runs::incrementAndGet);
+            check(old.cancel(true), "wrapped TV executor");
+            release.countDown();
+            check(holder.get(5, TimeUnit.SECONDS), "wrapped worker timed out");
+            IllegalArgumentException failure = new IllegalArgumentException("fixture");
+            Future<?> failed = RequestScope.submit(worker, () -> { throw failure; });
+            try {
+                failed.get(5, TimeUnit.SECONDS);
+                throw new AssertionError("failure swallowed");
+            } catch (ExecutionException expected) {
+                check(expected.getCause() == failure && !failed.cancel(false), "failure changed");
+            }
+            check(worker.submit(() -> RequestScope.current() == null).get(5, TimeUnit.SECONDS)
+                    && runs.get() == 0, "wrapped TV worker scope leak");
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+        }
+    }
+
+    private static void dequeuedBeforeRun() throws Exception {
+        CountDownLatch taken = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>()) {
+            @Override protected void beforeExecute(Thread thread, Runnable task) {
+                taken.countDown();
+                try {
+                    check(release.await(5, TimeUnit.SECONDS), "worker held too long");
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            }
+        };
+        try {
+            pool.prestartCoreThread();
+            Future<?> old = RequestScope.submit(pool, calls::incrementAndGet);
+            check(taken.await(5, TimeUnit.SECONDS) && pool.getQueue().isEmpty(), "not dequeued");
+            check(old.cancel(false) && old.isCancelled(), "cancel between dequeue and run");
+            Future<?> next = RequestScope.submit(pool, () -> calls.addAndGet(10));
+            release.countDown();
+            next.get(5, TimeUnit.SECONDS);
+            check(calls.get() == 10, "dequeued request ran or replaced next request");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        saturatedResolver();
+        interruptActive();
+        wrappedWorker();
+        dequeuedBeforeRun();
+        System.out.println("TV request scope checks passed");
+    }
+}
