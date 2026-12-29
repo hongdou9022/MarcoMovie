@@ -34,6 +34,7 @@ public class Log {
         view = "android/view/View.java"
         stubs[view] = stubs[view].replace("public void invalidate() {}", """
     public void invalidate() {}
+    public android.view.Display getDisplay() { return null; }
     public void getLocationInWindow(int[] xy) { getLocationOnScreen(xy); }
     public boolean postDelayed(Runnable r, long ms) { return false; }
     public boolean removeCallbacks(Runnable r) { return false; }
@@ -55,10 +56,11 @@ public class Log {
                                            args.compare_ref + "^{commit}"], text=True, cwd=ROOT).strip()
             original = work / "original"
             original.mkdir()
-            source = original / "DanmuSegmentCache.java"
-            path = (SRC / source.name).relative_to(ROOT).as_posix()
-            source.write_bytes(subprocess.check_output(["git", "show", f"{ref}:{path}"], cwd=ROOT))
-            subprocess.run([*javac, "-d", original, source], check=True)
+            # The overlay and cache share the display-type and playing-window APIs.
+            for name in ("DanmuSegmentCache.java", "DanmakuView.java"):
+                path = (SRC / name).relative_to(ROOT).as_posix()
+                (original / name).write_bytes(subprocess.check_output(["git", "show", f"{ref}:{path}"], cwd=ROOT))
+            subprocess.run([*javac, "-d", original, *original.glob("*.java")], check=True)
             subprocess.run([*java, str(original) + os.pathsep + cp, main_class, ref],
                            check=True, timeout=60)
         subprocess.run([*java, cp, main_class], check=True, timeout=60)

@@ -4274,7 +4274,8 @@ final class PlaybackControls {
     }
 
     private boolean useBuiltin(DanmuSettingsPanel.DanmuConfig cfg) {
-        return cfg.enabled && builtinAvailable() && (cfg.serverUrls.isEmpty() || builtinBound());
+        return cfg.enabled && TvDanmuPlayback.hasVisibleType(cfg)
+                && builtinAvailable() && (cfg.serverUrls.isEmpty() || builtinBound());
     }
 
     private void builtinFailed(boolean showFeedback) {
@@ -4346,6 +4347,25 @@ final class PlaybackControls {
                     final DanmuSegmentCache cache = new DanmuSegmentCache(provider);
                     danmuSegmentCache = cache;
                     activeDanmuCandidate = best;
+                    if (!compareDirect) a.tvDanmu.follow(owner, cache, new TvDanmuPlayback.Playback() {
+                        @Override public DanmuSettingsPanel.DanmuConfig settings() {
+                            if (session != danmuSessionSerial || serial != danmuLoadSerial
+                                    || danmuSegmentCache != cache || !isDanmuOwnerStillActive(owner)
+                                    || localDanmuSelected || !danmaku.enabled || !danmaku.hasSegmentCache()
+                                    || a.player == null || !a.prepared || !a.player.isPlaying()
+                                    || !builtinAvailable() || builtinBound()) return null;
+                            DanmuSettingsPanel.DanmuConfig latest = playbackDanmuConfig();
+                            return cache.isCurrentWindow(currentDanmuWindow(latest)) ? latest : null;
+                        }
+
+                        @Override public void changed(DanmuProvider.Candidate candidate) {
+                            activeDanmuCandidate = candidate;
+                            danmaku.onSegmentSourceChanged();
+                            DanmuOwnership.GLOBAL.markConfirmedDanmuMounted(owner);
+                            danmuStatus.markLoaded(kind, -1, TvDanmuProvider.sourceName(candidate.sourceOrigin), "");
+                            refreshDanmuBadgeIcon();
+                        }
+                    });
                     danmaku.attachSegmentCache(cache, new DanmakuView.SegmentEventListener() {
                         private boolean active() {
                             return session == danmuSessionSerial && serial == danmuLoadSerial
@@ -4360,11 +4380,14 @@ final class PlaybackControls {
                         @Override public void onWindowReady(int window, int count) {
                             a.ui.post(() -> {
                                 if (!active() || !cache.isCurrentWindow(window)) return;
-                                if (count > 0) {
+                                int visible = cache.currentWindowCount();
+                                if (visible < 0) return;
+                                String source = TvDanmuProvider.sourceName(activeDanmuCandidate.sourceOrigin);
+                                if (visible > 0) {
                                     DanmuOwnership.GLOBAL.markConfirmedDanmuMounted(owner);
-                                    danmuStatus.markLoaded(kind, -1, label, "");
+                                    danmuStatus.markLoaded(kind, -1, source, "");
                                 } else {
-                                    danmuStatus.markNoComments(kind, label, "");
+                                    danmuStatus.markNoComments(kind, source, "");
                                 }
                                 refreshDanmuBadgeIcon();
                             });
@@ -4372,7 +4395,7 @@ final class PlaybackControls {
 
                         @Override public void onError(String stage, Throwable error, String message) {
                             a.ui.post(() -> {
-                                if (active()) builtinFailed(false);
+                                if (active() && cache.getLastError() == error) builtinFailed(false);
                             });
                         }
                     });
@@ -4399,6 +4422,7 @@ final class PlaybackControls {
             return;
         }
         danmaku.applyConfig(cfg);
+        if (!TvDanmuPlayback.hasVisibleType(cfg)) return;
         if (useBuiltin(cfg)) {
             startBuiltinDanmu(cfg, showFeedback, false);
             return;
@@ -4698,6 +4722,19 @@ final class PlaybackControls {
             return;
         }
         if (a.isLive() || a.isCast() || localDanmuSelected) return;
+        if (!TvDanmuPlayback.hasVisibleType(config)) {
+            // Keep a mounted source and its selection. The view suspends its segment cache.
+            if (danmuSegmentCache != null) {
+                a.tvDanmu.suspend(danmuOwner);
+            } else {
+                ++danmuLoadSerial;
+                a.tvDanmu.cancel(danmuOwner);
+                if (danmuMatchToken != null) danmuMatchToken.cancel();
+                danmuMatchToken = null;
+                if (!danmakuLoaded) danmuStatus.reset(currentEpisodeDisplayLabel());
+            }
+            return;
+        }
         // The settings panel stores personal servers only. Keep subscription servers in the
         // effective configuration when changing a slider or toggling a per-series preference.
         config = playbackDanmuConfig();
@@ -4741,6 +4778,7 @@ final class PlaybackControls {
 
     private boolean shouldAutoLoadBundledDanmaku() {
         DanmuSettingsPanel.DanmuConfig cfg = playbackDanmuConfig();
+        if (!TvDanmuPlayback.hasVisibleType(cfg)) return false;
         if (cfg.enabled) return true;
         return a.prefs != null
                 && a.prefs.getBoolean(Prefs.DANMAKU_DEFAULT, true)
@@ -8363,6 +8401,7 @@ final class PlaybackControls {
 
     private void loadDanmakuCandidateChain(
             final List<String> candidates, final int index, final boolean showUserError) {
+        if (!TvDanmuPlayback.hasVisibleType(playbackDanmuConfig())) return;
         final int loadSer = ++danmuLoadSerial;
         a.tvDanmu.cancel(danmuOwner);
         closeSegmentedDanmuSession();
@@ -8464,6 +8503,10 @@ final class PlaybackControls {
 
     void retryCurrentEpisodeDanmu(boolean showFeedback) {
         if (!isDanmuOwnerStillActive(danmuOwner)) return;
+        if (!TvDanmuPlayback.hasVisibleType(playbackDanmuConfig())) {
+            if (showFeedback) a.toast("请先开启一种弹幕类型");
+            return;
+        }
         if (showFeedback) oneShotDanmu = true;
         localDanmuSelected = false;
         a.tvDanmu.cancel(danmuOwner);

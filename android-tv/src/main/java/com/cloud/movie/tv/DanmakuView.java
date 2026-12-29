@@ -201,6 +201,7 @@ final class DanmakuView extends View implements AutoCloseable {
 
     void applyConfig(DanmuSettingsPanel.DanmuConfig config) {
         if (config == null) return;
+        boolean wasHidden = !showScroll && !showTop && !showBottom;
         boolean offsetChanged = timeOffsetMs != config.timeOffsetMs;
         tvMode = config.tvProfile;
         opacity = config.opacity;
@@ -219,17 +220,18 @@ final class DanmakuView extends View implements AutoCloseable {
         boolean filterChanged = !blockFilter.sameRules(nextFilter);
         blockFilter = nextFilter;
         if (segmentCache != null) {
+            segmentCache.setDisplayTypes(showScroll, showTop, showBottom);
             segmentCache.setTimeOffsetMs(timeOffsetMs);
             segmentCache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
-            if (offsetChanged) {
+            if ((offsetChanged || wasHidden) && config.enabled && TvDanmuPlayback.hasVisibleType(config)) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
             }
         }
         if (filterChanged) {
             rebuildFilteredLegacyItems();
         }
-        if (offsetChanged) {
+        if (offsetChanged || !TvDanmuPlayback.hasVisibleType(config)) {
             layoutEngine.reset();
         } else if (filterChanged) {
             layoutEngine.onBlockFilterChanged(blockFilter);
@@ -257,6 +259,7 @@ final class DanmakuView extends View implements AutoCloseable {
         frameItems.clear();
         layoutEngine.reset();
         if (cache != null) {
+            cache.setDisplayTypes(showScroll, showTop, showBottom);
             cache.setTimeOffsetMs(timeOffsetMs);
             cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
@@ -303,6 +306,12 @@ final class DanmakuView extends View implements AutoCloseable {
                     });
             invalidate();
         }
+    }
+
+    void onSegmentSourceChanged() {
+        frameItems.clear();
+        layoutEngine.reset();
+        invalidate();
     }
 
     void detachSegmentCache() {
@@ -744,10 +753,6 @@ final class DanmakuView extends View implements AutoCloseable {
                 });
     }
 
-    private long smoothNow() {
-        return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
-    }
-
     // The loader already applied block rules. Only count enabled modes here, just
     // as the worker does when it evaluates a built-in source for this interval.
     int directWindowCount(int window) {
@@ -792,6 +797,10 @@ final class DanmakuView extends View implements AutoCloseable {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!enabled || closed) return;
+        if (!showScroll && !showTop && !showBottom) {
+            layoutEngine.reset();
+            return;
+        }
 
         boolean playing = clock.playing();
         if (playing) cancelPausedFrame();
@@ -811,10 +820,12 @@ final class DanmakuView extends View implements AutoCloseable {
             lastDrawNanos = 0L;
         }
 
-        long rawNow = smoothNow();
+        int position = clock.position();
+        long rawNow = smoothClock.sample(position, playing, SystemClock.elapsedRealtime());
         DanmuSegmentCache cache = segmentCache;
         if (cache != null) {
-            cache.onPlaybackTick(rawNow, playing);
+            // Interpolate drawing only. A lookahead frame cannot make a later window current.
+            cache.onPlaybackTick(position, playing);
             cache.fillVisibleWindowSnapshot(rawNow, frameItems);
         } else {
             if (legacyItems.isEmpty()) return;

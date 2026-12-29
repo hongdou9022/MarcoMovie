@@ -359,6 +359,20 @@ final class TvDanmuMatch {
         return DATE.matcher(text(label)).find();
     }
 
+    // Stricter than initial lookup: no missing dates, alternate cuts, mismatched
+    // captions or issue-number fallbacks when changing an already visible track.
+    static boolean sameTimeline(String title, String label, String otherTitle, String otherLabel, int year) {
+        if (year <= 0 || !key(query(title)).equals(key(query(otherTitle)))) return false;
+        String left = episodeLabel(title, label), right = episodeLabel(otherTitle, otherLabel);
+        if (left.isEmpty() || right.isEmpty() || left.length() > 512 || right.length() > 512) return false;
+        Episode a = new Episode(left, year), b = new Episode(right, year);
+        return a.valid && b.valid && a.kind.isEmpty() && b.kind.isEmpty()
+                && (a.index > 0 || a.issue > 0 || a.date > 0)
+                && a.season == b.season && a.index == b.index && a.issue == b.issue
+                && a.date == b.date && a.monthDay == b.monthDay && a.section == b.section
+                && a.part.equals(b.part) && a.detail.equals(b.detail);
+    }
+
     // Only corroborated labels from other lines in this detail are hints. Two issues
     // can air on the same day. A bare number, a playlist index or "-01" proves nothing.
     static String withIssue(String title, String label, int year, List<String> hints) {
