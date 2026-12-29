@@ -2308,47 +2308,27 @@ final class ViewingLibrary {
             if(binding==null && match.isEmpty()&&!cloudOnly){if(wireVersion==2){int identified=HistoryResumeMatcher.extractSeasonNumber(row.optString("title"));if(identified>0)row.put("confirmedSeason",identified);}LibraryWire.create(ops,media,line,row);}
             else if(binding==null&&!cloudOnly)ops.put(LibraryWire.op("source.bind",media,0).put("lineId",line).put("vodId",vod)
                     .put("editionId","main").put("matchType","verified"));
-            if(kind.equals("favorite"))ops.put(LibraryWire.op(remove?"favorite.remove":"favorite.add",media,rev));
-            else if(kind.equals("history")){
-                if(remove)ops.put(LibraryWire.op("history.remove",media,rev).put("clearProgress",false));
-                else{
-                    if(old!=null&&episode.equals(old.optString("episodeId"))&&line.equals(old.optString("lineId"))&&!old.optBoolean("hidden")){
-                        consume(name,edit,null);return null;
-                    }
-                    ops.put(LibraryWire.op("history.update",media,rev).put("lineId",line).put("editionId",edition).put("episodeId",episode));
-                }
-            }else{
-                String session=raw.getString(setting+"play."+name,"");
-                String intent="tick";
-                if(old==null)session=LibraryWire.uuid();
-                else if(edit.has("explicit")){
-                    intent=edit.getString("explicit");
-                    if(old.optBoolean("completed")&&!"restart".equals(intent)){
-                        consume(name,edit,"已完成的剧集必须明确选择重新播放");return null;
-                    }
-                    session=LibraryWire.uuid();follow="takeover".equals(intent);
-                }
-                else if(LibraryWire.isTerminalReplay(old,row,session,wireVersion==2?binding:null,edit)){
-                    consume(name,edit,null);return null;
-                }else if(old.optBoolean("completed")&&!LibraryWire.complete(row)){
-                    consume(name,edit,"该集已完成，需确认重播");return null;
-                }else if(!session.equals(old.getString("playSessionId"))){
-                    if(!session.isEmpty()&&!LibraryWire.tvCanResume(checkpointScope(name),old,edit)){
-                        consume(name,edit,"其他设备已接管");return null;
-                    }
-                    session=LibraryWire.uuid();intent="takeover";follow=true;
-                }else if(edit.optBoolean("seek")&&row.optLong("position")!=old.getLong("positionMs"))intent="seek";
-                else if(row.optLong("position")<old.getLong("positionMs")){
-                    consume(name,edit,"位置回退需确认");return null;
-                }else if(row.optLong("position")==old.getLong("positionMs")&&LibraryWire.complete(row)==old.optBoolean("completed")){
-                    consume(name,edit,null);return null;
-                }
-                ops.put(LibraryWire.play(media,edition,episode,row,old,rev,session,intent));
-                if(binding!=null && old!=null && edit.has("tvStart")){
-                    long historyRev=resumedCardRevision(edit,old,binding,observed);
-                    if(historyRev>0)ops.put(LibraryWire.op("history.update",media,historyRev)
-                            .put("editionId",edition).put("episodeId",episode).put("lineId",line));
-                }
+            TvViewingEvent event;
+            if (kind.equals("favorite")) {
+                event = TvViewingEvent.favorite(media, rev, remove);
+            } else if (kind.equals("history")) {
+                event = TvViewingEvent.history(media, line, edition, episode, remove, old, rev);
+            } else {
+                event = TvViewingEvent.progress(media, edition, episode, edit, old,
+                        wireVersion == 2 ? binding : null, raw.getString(setting+"play."+name,""),
+                        checkpointScope(name));
+            }
+            if (event.operation == null) {
+                consume(name, edit, event.conflict);
+                return null;
+            }
+            ops.put(event.operation);
+            follow = event.follow;
+            if (!kind.equals("history") && !kind.equals("favorite") && binding != null
+                    && old != null && edit.has("tvStart")) {
+                long historyRev = resumedCardRevision(edit, old, binding, observed);
+                if (historyRev > 0) ops.put(LibraryWire.op("history.update",media,historyRev)
+                        .put("editionId",edition).put("episodeId",episode).put("lineId",line));
             }
         }
         for(int i=0;i<ops.length();i++){
