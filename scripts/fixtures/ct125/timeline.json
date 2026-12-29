@@ -1,0 +1,18 @@
+[
+  {"current": {}, "alternative": {}, "compatible": true},
+  {"current": {"durationMs": 5400000, "offsetMs": 0}, "alternative": {"offsetMs": 0, "durationMs": 5400000}, "compatible": true},
+  {"current": {"edition": "正片", "timelineId": "same"}, "alternative": {"timelineId": "same", "edition": "正片"}, "compatible": true},
+  {"current": {"durationMs": 5400000}, "alternative": {"durationMs": 5401000}, "compatible": false},
+  {"current": {"duration": 5400}, "alternative": {"duration": 5300}, "compatible": false},
+  {"current": {"durationSec": 5400}, "alternative": {"durationSec": 5399}, "compatible": false},
+  {"current": {"version": "v1"}, "alternative": {"version": "v2"}, "compatible": false},
+  {"current": {"edition": "正片"}, "alternative": {"edition": "剪辑"}, "compatible": false},
+  {"current": {"timeline": "A"}, "alternative": {"timeline": "B"}, "compatible": false},
+  {"current": {"timelineId": "ABC"}, "alternative": {"timelineId": "XYZ"}, "compatible": false},
+  {"current": {"offset": 2}, "alternative": {"offset": 3}, "compatible": false},
+  {"current": {"offsetMs": 0}, "alternative": {"offsetMs": 1000}, "compatible": false},
+  {"current": {"introMs": 0}, "alternative": {"introMs": 30000}, "compatible": false},
+  {"current": {}, "alternative": {"offsetMs": 1500}, "compatible": false},
+  {"current": {"edition": "正片"}, "alternative": {}, "compatible": false},
+  {"current": {"durationMs": 1810000}, "alternative": {"durationSec": 1810}, "compatible": false}
+]
