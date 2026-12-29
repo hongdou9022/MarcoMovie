@@ -1894,14 +1894,17 @@ public final class DanmuSegmentCache implements AutoCloseable {
      * jumps that would trigger {@link LayoutEngine#reset()}.
      */
     public static final class SmoothClock {
+        private static final long MAX_INTERPOLATION_MS = 500L;
         private int lastRawPos = -1;
         private long smoothBasePosMs = -1L;
+        private long lastShownMs = -1L;
         private long lastSampleWallMs = 0L;
         private float playSpeed = 1.0f;
 
         public void reset() {
             lastRawPos = -1;
             smoothBasePosMs = -1L;
+            lastShownMs = -1L;
             lastSampleWallMs = 0L;
         }
 
@@ -1920,31 +1923,25 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
         public long sample(int raw, boolean playing, long wallMs) {
             if (!playing) {
-                lastRawPos = raw;
-                smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
+                reset();
                 return raw;
             }
-            if (lastRawPos < 0 || Math.abs(raw - lastRawPos) > 1200) {
-                lastRawPos = raw;
+            if (lastRawPos < 0 || raw != lastRawPos) {
+                // A fresh player tick anchors the next interval. Carrying a rounded
+                // prediction forward accumulates drift at fractional playback speeds.
+                // If a tick arrives late, hold the last drawn position until it catches up.
                 smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
-                return raw;
-            }
-            if (raw != lastRawPos) {
-                long prevElapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-                long prevInterp = smoothBasePosMs + Math.round(prevElapsed * playSpeed);
-                if (raw >= lastRawPos && raw < prevInterp) {
-                    smoothBasePosMs = prevInterp;
-                } else {
-                    smoothBasePosMs = raw;
-                }
+                lastShownMs = raw < lastRawPos ? raw : Math.max(lastShownMs, raw);
                 lastRawPos = raw;
                 lastSampleWallMs = wallMs;
-                return smoothBasePosMs;
+                return lastShownMs;
             }
-            long elapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-            return smoothBasePosMs + Math.round(elapsed * playSpeed);
+            long elapsed = Math.max(0L, Math.min(MAX_INTERPOLATION_MS, wallMs - lastSampleWallMs));
+            // Repeated speed changes must not extend the horizon of a frozen tick.
+            long limit = (long) raw + Math.round(MAX_INTERPOLATION_MS * playSpeed);
+            long predicted = smoothBasePosMs + Math.round(elapsed * playSpeed);
+            lastShownMs = Math.max(lastShownMs, Math.min(limit, predicted));
+            return lastShownMs;
         }
     }
 }
