@@ -106,108 +106,275 @@
     return id ? id[1] : "";
   }
 
-  function text(v) {
-    const raw = String(v == null ? "" : v);
-    return (raw.normalize ? raw.normalize("NFKC") : raw).trim()
-      .replace(/^【(?:qq|iqiyi|youku|tencent|bilibili\d*|imgo|360|sohu|leshi|migu|aiyifan|renren|hanjutv|douban)】\s*/i, "");
+  // Coordinates follow the mobile provider. Zero means absent, a conflict
+  // stays invalid even if a later label happens to match the requested value.
+  function agree(a, b) {
+    if (a < 0 || b < 0 || a && b && a !== b) return -1;
+    return a || b || 0;
+  }
+  function text(value) {
+    const raw = String(value == null ? "" : value);
+    return (raw.normalize ? raw.normalize("NFKC") : raw).trim().replace(/\s+/g," ")
+      .replace(/^[【\[](?:qq|iqiyi|qiyi|youku|mgtv|tencent|bili|bilibili\d*|imgo|360|sohu|leshi|migu|aiyifan|renren|hanjutv|douban)[】\]] */i, "");
+  }
+  function key(s) {
+    return s.toLowerCase().replace(/[\s.·_\-—:《》()[\]【】,、!?'“”‘’"，。]/g, "");
   }
   function numeral(s) {
     if (/^\d+$/.test(s)) return +s;
     const digits = "零一二三四五六七八九";
-    let total = 0, cur = 0;
+    let total = 0, cur = 0, last = 10000;
     for (const c of s.replace(/两/g,"二").replace(/〇/g,"零")) {
       const n = digits.indexOf(c);
       if (n >= 0) cur = cur * 10 + n;
-      else if (c === "十" || c === "百") { total += (cur || 1) * (c === "百" ? 100 : 10); cur = 0; }
-      else return 0;
+      else {
+        const unit = {十:10,百:100,千:1000}[c];
+        if (!unit || unit >= last || cur > 9 || !cur && !(unit === 10 && !total)) return -1;
+        total += (cur || 1) * unit;
+        last = unit;
+        cur = 0;
+      }
     }
-    return total + cur;
+    return cur >= last ? -1 : total + cur;
+  }
+  const tech = "(?:[248]k|(?:720|1080|2160)p|hd|bd|蓝光|超清|高清|标清|hdr(?:10\\+?)?|web-?dl|hevc|[hx]26[45])";
+  function badges(title) {
+    const extra = title ? "|完结|全\\d{1,4}[集期]|更新至第?\\d{1,4}[集期]" : "";
+    const tag = "[(\\[【] *(?:" + tech + "(?:[ ._-]+" + tech + "){0,5}|(?:国语|粤语)?中字|双语" + extra + ") *[)\\]】]";
+    return new RegExp("^" + tag + " *|(?:" + tag + "|[ ._-]+" + tech + ")$","i");
+  }
+  const titleTags = badges(true), mediaTags = badges(false);
+  const seasons = /第 *([零〇一二三四五六七八九十两百千\d]{1,8}) *[季部辑]|(?<![a-z0-9])(?:season|s) *(\d{1,3})(?=e\d|[^a-z0-9]|$)/ig;
+  const dates = /(?<!\d)(?:第 *|ep? *)?(?:((?:19|20)\d{2})(?:[-./年](\d{1,2})[-./月](\d{1,2})日?|(\d{2})(\d{2}))|(\d{2})(\d{2})(\d{2}))(?!\d)期?/ig;
+  const ordinal = /(?<![0-9.])(?:第 *([0-9零〇一二两三四五六七八九十百千]{1,8}) *([集话話期])|(\d{1,5}) *([集话話期])|(?<![a-z])(?:episode|ep|e|#) *(\d{1,5})(?!\d))/ig;
+  const section = /((?:第 *)?[0-9零〇一二两三四五六七八九十百千]{1,8} *期 *[上中下]) *\( *([0-9零〇一二两三四五六七八九十百千]{1,8}) *\)/g;
+  const range = /(?:\d|[集期话話]) *(?:-|~|至|\/|、|和|&|\+|\.) *(?:第|ep?)? *\d|[上中下][() /]*[上中下]|合集|全集|合辑|全\d+集/i;
+  const specials = /七福陪看记|超前营业|超前彩蛋|直播回放|正片加码|还有加更|裸加更|首映篇|送机篇|陪看记|沉浸|纯享|回顾|花絮|番外|先导|预告|超前|加更|抢鲜|抢先|特辑|彩蛋|未删减|导演剪辑|加长|删减|精编|精简版|助听版|加友站|真心话|片段|特别篇|剧场版|解说|解读|会员版|幕后|衍生|特别版|下期看点|未播|(?<![a-z])(?:sp|ova|oad|pv|trailer)(?![a-z])/ig;
+  const feature = /^(?:电影正片|正片|feature|full movie|[248]k|(?:720|1080|2160)p|hd|bd|蓝光|超清|高清|标清)(?: *(?:国语|粤语|原声|中字)版?)?$/i;
+  function untag(value, pattern) {
+    for (;;) {
+      const stripped = value.replace(pattern,"").trim();
+      if (!stripped || stripped === value) return value;
+      value = stripped;
+    }
+  }
+  function seasonOf(value) {
+    let number = 0;
+    for (const m of value.matchAll(seasons)) {
+      const v = numeral(m[1] || m[2]);
+      if (v <= 0 || v > 999) return -1;
+      number = agree(number, v);
+    }
+    return number;
   }
   function showInfo(value, date) {
-    let name = text(value).replace(/【[^】]{0,48}】\s*from\s+[\w.&+ -]+$/i, "").trim();
-    const year = /^(19\d\d|20\d\d)(?=$|[-./年])/.exec(String(date || ""));
-    const tag = /[(\[【]\s*((?:19|20)\d\d|n\/a|0)?\s*[)\]】]$/i.exec(name);
-    if (tag) name = name.slice(0,tag.index).trim();
-    name = name.replace(/[\[(【](?:4k|1080p|2160p|蓝光|高清|超清|完结|全\d+集|更新至第?\d+集)[\])】]$/i,"").trim();
-    const season = /(?:第\s*([零一二三四五六七八九十两百\d]+)\s*季|(?:season|s)\s*(\d{1,3}))$/i.exec(name);
-    if (season) name = name.slice(0,season.index);
-    return {year: Number((year && year[1]) || (tag && tag[1])) || 0,
-      name: name.toLowerCase().replace(/[\s\-_:·《》.,，。!！?？()【】]/g, ""),
-      season: season ? numeral(season[1] || season[2]) : 0};
-  }
-  function identity(value) {
-    const s = text(value).replace(/^第0+集\s+(?=第.+期)/,"").replace(/[._-](mp4|mkv|flv|avi|ts)$/i,"");
-    const edition = (s.match(/沉浸版|加更版?|会员版|纯享版?|先导片?|抢先看|花絮|番外|预告片?|幕后|精编版?|彩蛋|特辑|特别篇|特别版|回顾|衍生|下期看点|未播版?/g) || []).sort().join("/");
-    const date = /(?:^|\D)((?:19|20)\d\d)[-./年 ]?(\d\d?)[-./月 ]?(\d\d?)日?(?!\d)/.exec(s);
-    const short = !date && /^(\d{2})(\d{2})(?=\s*第[一二三四五六七八九十百\d]+期)/.exec(s);
-    const yy = !date && /^(\d\d)([01]\d)([0-3]\d)(?!\d)/.exec(s);
-    const y = date ? +date[1] : yy ? 2000 + +yy[1] : 0;
-    const mo = date ? +date[2] : yy ? +yy[2] : short ? +short[1] : 0;
-    const day = date ? +date[3] : yy ? +yy[3] : short ? +short[2] : 0;
-    const issue = /(?:第\s*)?([零〇一二三四五六七八九十百两\d]{1,5})\s*期/.exec(s.replace(/(?:^|\D)\d{6,8}期/," "));
-    const episode = /(?:第\s*)?([零〇一二三四五六七八九十百两\d]{1,5})\s*[集话話]|(?:episode|ep|e|#)\s*(\d{1,5})(?!\d)/i.exec(s);
-    const numeric = !date && !short && !yy && /^(\d{1,5})(?=$|[\s.:、(上中下])/.exec(s);
-    const part = /(?:\d|期|集|话|話)\s*[(\[【]?\s*([上中下])(?:半场|半|集|期|部|篇)?(?=$|[\s:、,。)\]】])/.exec(s);
-    const season = /(?:第([一二三四五六七八九十\d]+)季|s(\d{1,3})(?=e\d))/i.exec(s);
-    return {day: mo * 100 + day, year:y, edition, part: part ? part[1] : "",
-      season: season ? numeral(season[1] || season[2]) : 0,
-      issue: issue ? numeral(issue[1]) : 0,
-      serial: episode ? numeral(episode[1] || episode[2]) : numeric ? +numeric[1] : 0,
-      invalid: !!((date || yy || short) && (mo < 1 || mo > 12 || day < 1 || day > new Date(Date.UTC(y || 2000,mo,0)).getUTCDate()))};
-  }
-  function match(want, row, season) {
-    const id = identity(row);
-    if (id.invalid || want.invalid || id.edition !== want.edition || id.part !== want.part ||
-        (id.season && id.season !== season) || (want.season && want.season !== season)) return false;
-    if (want.day || id.day || want.issue || id.issue) {
-      if (want.serial || (!want.day && !want.issue) || id.serial && !id.issue) return false;
-      if (want.day && id.day && (want.day !== id.day || want.year && id.year && want.year !== id.year)) return false;
-      if (want.issue && id.issue && want.issue !== id.issue) return false;
-      return !!((want.day && id.day) || (want.issue && id.issue));
+    let title = text(value).replace(/【[^【】]{0,48}】 *from +[\w.&+ -]{1,96}$/i,"").trim();
+    const stamp = /^((?:19|20)\d\d)(?=$|[-./年])/.exec(text(date));
+    let year = stamp ? +stamp[1] : 0;
+    for (;;) {
+      title = untag(title,titleTags);
+      const suffix = /[(\[【] *((?:19|20)\d\d|n\/a|0)? *[)\]】]$/i.exec(title);
+      if (!suffix || !suffix.index) break;
+      if (+suffix[1] > 0) year = agree(year,+suffix[1]);
+      title = title.slice(0,suffix.index).trim();
     }
-    return want.serial > 0 && want.serial === id.serial;
+    title = title.replace(/^《([^《》]+)》$/,"$1").trim();
+    const base = title.replace(seasons,"").trim();
+    return {title, base, name:key(base), year, season:seasonOf(title),
+      first:/(?:第 *(?:一|0*1) *季|(?:s|season) *0*1)$/i.test(title)};
+  }
+  function cleanLabel(value, info) {
+    const label = untag(text(value).replace(/\.(?:mp4|mkv|avi|mov|ts|m4v|webm|flv)$/i,""),mediaTags);
+    for (const name of [info.title,info.base]) {
+      if (!name) continue;
+      for (const prefix of [name, "《"+name+"》"]) {
+        if (!label.toLowerCase().startsWith(prefix.toLowerCase())) continue;
+        const tail = label.slice(prefix.length);
+        const bare = /^[ ._·:—-]+(\d{1,3}[集话話期]?(?: *[上中下]| *\([上中下]\))?)$/.exec(tail);
+        if (bare) return bare[1];
+        const rest = tail.replace(/^[ ._·:—-]+/,"");
+        if (/^(?:第 *[0-9零〇一二两三四五六七八九十百千]{1,8} *[集话話期]|(?:episode|ep|e|#) *\d|s\d+ *e\d)/i.test(rest)) return rest;
+        const d = tail.trim().matchAll(dates).next().value;
+        if (d && d.index === 0) return tail.trim();
+      }
+    }
+    return label;
+  }
+  function day(y, m, d) {
+    if (m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(y || 2000,m,0)).getUTCDate()) return -1;
+    return y * 10000 + m * 100 + d;
+  }
+  function identity(label, year) {
+    const season = seasonOf(label);
+    let s = label.replace(seasons," ").trim().replace(/^第 *0+ *集 +(?=第 *[0-9零〇一二两三四五六七八九十百千]{1,8} *期)/,"");
+    let date = 0, short = 0, issue = 0, serial = 0, part = "", piece = 0, invalid = season < 0;
+    const shortDay = /^(\d\d)(\d\d)(?=第 *[0-9零〇一二两三四五六七八九十百千]{1,8} *期)/.exec(s);
+    if (shortDay) {
+      short = day(0,+shortDay[1],+shortDay[2]);
+      s = s.slice(4);
+    }
+    s = s.replace(section, (_, prefix, digits) => {
+      const n = numeral(digits);
+      piece = agree(piece, n > 0 && n <= 99 ? n : -1);
+      return prefix;
+    });
+    function takePart(end) {
+      const m = /^ *(?:[(\[【] *([上中下]) *[)\]】]|([上中下])(?:半场|半|集|期|部|篇)?(?=$|[ :、,;。)\]】]))/.exec(s.slice(end));
+      if (m) {
+        const v = m[1] || m[2];
+        if (part && part !== v) invalid = true;
+        part = v;
+      }
+    }
+    for (const m of s.matchAll(dates)) {
+      const y = m[6] ? 2000 + +m[6] : +m[1];
+      const i = m[6] ? 7 : m[2] ? 2 : 4;
+      date = agree(date, m[6] && y !== year ? -1 : day(y,+m[i],+m[i+1]));
+      takePart(m.index + m[0].length);
+    }
+    s = s.replace(dates," ").trim();
+    if (short && date) {
+      if (date % 10000 !== short) invalid = true;
+      short = 0;
+    }
+    if (date < 0 || short < 0 || piece < 0 || range.test(s)) invalid = true;
+    const datedHalf = date > 0 && /^[上中下] *: *\S/.test(s);
+    if (datedHalf) takePart(0);
+    const tags = s.toLowerCase().match(specials) || [];
+    const edition = tags[0] || "";
+    if (tags.length > 1) invalid = true;
+    for (const m of s.matchAll(ordinal)) {
+      if (m.index && !serial && !issue && !edition && !date) {
+        const prefix = key(s.slice(0,m.index));
+        if (prefix && prefix !== "正片") invalid = true;
+      }
+      const n = numeral(m[1] || m[3] || m[5]);
+      if (n <= 0 || n > 99999) invalid = true;
+      if ((m[2] || m[4]) === "期") issue = agree(issue,n);
+      else serial = agree(serial,n);
+      takePart(m.index+m[0].length);
+    }
+    if (!issue && !serial && !date) {
+      const leading = /^(\d{1,5})(?=$|[ :、(上中下])/.exec(s);
+      if (leading) {
+        serial = +leading[1];
+        takePart(leading[0].length);
+        s = s.slice(leading[0].length);
+      }
+    }
+    if (issue < 0 || serial < 0 || (issue && serial)) invalid = true;
+    const caption = issue > 0 && /^[(\[【]? *(?:第 *)?[0-9零〇一二两三四五六七八九十百千]{1,8} *期 *(?:[(\[【]? *[上中下] *[)\]】]?)? *[)\]】]? *: *\S/.test(s);
+    s = s.replace(ordinal," ");
+    let detail = key(part ? s.split(part).join("") : s);
+    if (issue && detail === "正片") detail = "";
+    const plain = !invalid && !serial && !piece && !edition && (!detail || caption);
+    return {date, short, issue, serial, part, piece, season, edition, detail, datedHalf, invalid, plain};
+  }
+  function matches(a, b, season) {
+    if (a.invalid || b.invalid || (b.season && b.season !== season) ||
+        a.edition !== b.edition || a.part !== b.part || a.piece !== b.piece) return false;
+    if (a.short || b.short) {
+      if (!a.issue || a.issue !== b.issue || !a.plain || !b.plain) return false;
+      const left = a.short || a.date % 10000, right = b.short || b.date % 10000;
+      return !left || left === right;
+    }
+    if (a.date || b.date) {
+      if (a.date !== b.date && (a.date || !a.issue || a.issue !== b.issue)) return false;
+      if (agree(a.issue,b.issue) < 0 || a.serial !== b.serial) return false;
+      if (b.datedHalf && a.date === b.date && a.part && !a.edition &&
+          !b.issue && !a.serial && !a.detail) return true;
+      if (a.plain && b.plain && b.issue && (a.issue === b.issue || a.date === b.date && a.part)) return true;
+      // A date without a part does not identify one of several same-day issues,
+      // including when a provider has returned only one of those issues so far.
+      if (a.date && !a.issue && !a.part && b.issue) return false;
+      return a.detail === b.detail;
+    }
+    if (a.issue !== b.issue || a.serial !== b.serial) return false;
+    if (a.edition) return a.detail === b.detail;
+    return !!(a.issue || a.serial) && (!a.detail || !b.detail || a.detail === b.detail);
+  }
+  function withHint(target, hints, info, season) {
+    if (!target.plain || !target.date || target.issue || !Array.isArray(hints)) return target;
+    let issue = 0;
+    const elsewhere = new Set();
+    for (const label of hints.slice(0,128)) {
+      if (typeof label !== "string" || label.length > 128 || !label.includes("期")) continue;
+      const row = identity(cleanLabel(label,info),info.year);
+      if (!row.plain || !row.date || !row.issue || target.part !== row.part ||
+          row.season && row.season !== season) continue;
+      if (target.date !== row.date) elsewhere.add(row.issue);
+      else issue = agree(issue,row.issue);
+    }
+    if (issue < 0 && !target.part) return {...target,invalid:true};
+    return issue > 0 && !elsewhere.has(issue) ? {...target,issue} : target;
+  }
+  function selectEpisode(show, info, wanted, target, season, isFilm) {
+    const pages = new Map(), conflicts = new Set();
+    let selected = -1, fallback = -1;
+    let allowIssue = !isFilm && target.date && target.issue && target.plain;
+    for (let i=0; i<show.episodes.length; i++) {
+      const page = show.episodes[i];
+      const row = cleanLabel(page.title,info);
+      if (!row || row === "未标集号") continue;
+      if (pages.has(page.url)) {
+        if (row === pages.get(page.url)) continue;
+        conflicts.add(page.url);
+      }
+      pages.set(page.url,row);
+      let hit;
+      if (isFilm) {
+        const name = showInfo(row);
+        hit = feature.test(row) || (agree(wanted.year,name.year) >= 0 && key(name.title) === key(wanted.title));
+      } else {
+        const other = identity(row,wanted.year);
+        hit = matches(target,other,season);
+        if (allowIssue && (!other.season || other.season === season) &&
+            target.part === other.part && !other.edition && other.issue > 0) {
+          if (other.short && other.issue === target.issue) allowIssue = false;
+          else if (other.date && (other.issue === target.issue && other.date !== target.date ||
+                   target.part && other.date === target.date && other.issue !== target.issue)) allowIssue = false;
+          else if (!other.date && !other.short && other.issue === target.issue && other.plain) {
+            if (fallback >= 0) allowIssue = false;
+            fallback = i;
+          }
+        }
+      }
+      if (!hit) continue;
+      if (selected !== -1) return -1;
+      selected = i;
+    }
+    if (selected < 0 && allowIssue) selected = fallback;
+    return selected < 0 || conflicts.has(show.episodes[selected].url) ? -1 : selected;
   }
   function identify(shows, q) {
-    const wanted = showInfo(q.title, q.year);
-    const label = text(q.episode);
-    const episode = identity(label.startsWith(q.title) ? label.slice(q.title.length) : label);
-    const season = Number(q.season) || wanted.season || episode.season || 1;
-    if (!wanted.name || q.generated || (wanted.season && wanted.season !== season)) return;
+    const wanted = showInfo(q.title,q.year);
+    if (!wanted.name || q.generated || wanted.year < 0 || String(q.episode || "").length > 512) return;
+    const label = cleanLabel(q.episode,wanted);
+    let target = identity(label,wanted.year);
+    const season = agree(agree(wanted.season,target.season),Number(q.season) || 0);
+    if (season < 0 || season > 999 || target.invalid) return;
+    target = withHint(target,q.hints,wanted,season);
+    if (target.invalid) return;
+    const movie = q.movie && (!label || feature.test(label) || key(wanted.title) === key(label));
+    const firstSeason = season === 1 && (wanted.first ||
+      !wanted.season && (/^(?:第 *(?:一|0*1) *季|s0*1(?=e\d|[ ._-]))/i.test(label) ||
+        !target.season && q.season === 1));
     const pool = new Map();
     for (const show of shows) {
-      delete show.auto;
-      const v = showInfo(show.title,show.year);
-      if (v.name !== wanted.name || (v.season || 1) !== season ||
-          (v.year && wanted.year && v.year !== wanted.year)) continue;
-      if (!pool.has(show.source)) pool.set(show.source, []);
-      pool.get(show.source).push(show);
+      const info = showInfo(show.title,show.year);
+      if (info.name !== wanted.name || info.season < 0 || agree(info.year,wanted.year) < 0) continue;
+      const sameYear = wanted.year > 0 && info.year === wanted.year;
+      const alias = !season && info.season === 1 && info.first || firstSeason && !info.season;
+      if (info.season !== season && !(sameYear && alias)) continue;
+      const score = (sameYear ? 4 : 0) + (info.season === season ? 2 : 1);
+      const current = pool.get(show.source);
+      if (!current || score > current.score) pool.set(show.source,{show,info,score});
+      else if (score === current.score) current.show = null;
     }
-    for (const group of pool.values()) {
-      let choices = group;
-      const dated = group.filter(s => wanted.year && showInfo(s.title,s.year).year === wanted.year);
-      if (dated.length) choices = dated;
-      if (choices.length !== 1) continue;
-      const show = choices[0];
-      const prefix = text(show.title).replace(/【[^】]*】\s*from\s+[\w.&+ -]+$/i,"")
-        .replace(/[(\[【]\s*(?:19\d\d|20\d\d|n\/a|0)?\s*[)\]】]$/i,"").trim();
-      function labelOf(e) {
-        const value = text(e.title);
-        if (!prefix || !value.startsWith(prefix)) return value;
-        const rest = value.slice(prefix.length);
-        if (/^[\s._:·—-]+/.test(rest) || /^(?:第|ep?\d|s\d+e)/i.test(rest))
-          return rest.replace(/^[\s._:·—-]+/,"");
-        return value;
-      }
-      const matches = show.episodes.filter(e => {
-        if (!q.movie || show.episodes.length !== 1) return match(episode,labelOf(e),season);
-        const film = identity(labelOf(e));
-        return !film.edition && !film.day && !film.issue && !film.part && film.serial <= 1 &&
-          !episode.edition && !episode.day && !episode.issue && !episode.part && episode.serial <= 1;
-      });
-      if (matches.length !== 1) continue;
-      const row = matches[0];
-      if (show.episodes.some(o => o.url === row.url && o.title !== row.title)) continue;
-      show.auto = show.episodes.indexOf(row);
+    for (const {show,info} of pool.values()) {
+      if (!show) continue;
+      const found = selectEpisode(show,info,wanted,target,season || info.season,movie);
+      if (found >= 0) show.auto = found;
     }
   }
   function catalogue(raw,q) {
@@ -217,7 +384,7 @@
       if (!row || !(first.has(row.source) || extra.has(row.source)) || !Array.isArray(row.__episodes)) continue;
       const title = text(row.animeTitle).slice(0,240);
       if (!title || row.__episodes.length > 2000) continue;
-      const year = showInfo(title,row.startDate || row.year).year;
+      const year = showInfo(title,/^(?:19|20)\d\d(?:$|[-./年])/.test(text(row.startDate)) ? row.startDate : row.year).year;
       const episodes = [], keys = new Set();
       for (const ep of row.__episodes) {
         if (!ep) continue;
@@ -358,7 +525,9 @@
   async function run(q) {
     const engine=globalThis.OmniDanmakuEngine;
     if (q.method==="search") {
-      const key=String(q.title||"").trim();
+      const raw=String(q.title||"");
+      if (raw.length > 120 || /[\u0000-\u001f\\/?&\u007f]/.test(raw)) throw Error("title");
+      const key=showInfo(raw,q.year).title;
       if (!key || key.length>120 || /[\u0000-\u001F\\/?&]|(?:file|content|magnet|data):/i.test(key)) throw Error("title");
       const search={keyword:key};
       if (q.supplement===true) search.ctSupplement=true;

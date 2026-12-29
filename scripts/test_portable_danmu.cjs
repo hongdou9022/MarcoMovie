@@ -49,6 +49,44 @@ async function search(episode,want,rows=[regular,variant],overrides={}) {
   await search("第1集",[],[show(["第1集","第1集"])]);
   await search("第1集",[],[show(["第1集"],title+"第二季")]);
   await search("S02E01",[0],[show(["第1集"],title+"第二季")],{season:2});
+
+  const labels = [
+    ["第1期","20261022第1期","20261022(第1期)","第20261022期第01期","2026-10-22 第1期 正片"],
+    ["第2期","20261022第2期","20261022(第2期)"],
+    ["第3期上","20261029第3期上","20261029(第3期上)","20261029上"],
+    ["第3期下","20261029第3期下","20261029(第3期下)","261029下"],
+  ];
+  for (const [i, aliases] of labels.entries()) {
+    for (const label of aliases) await search(label,[i]);
+  }
+  for (const label of ["20261022上","20261022-01","20261029","20261023(抢鲜版)",
+      "20261022抢鲜版第1期","20261022(加更版)","第3期上(二)","第3期上 花絮",
+      "20261022第1期未删减","第1期 超前营业","第1期第2期","第3期上下","20261022第1期 20261023"])
+    await search(label,[]);
+  await search("20261029(第3期上)",[1],[show(["第3期下","第3期上：相聚"])]);
+  await search("20261022第1期",[0],[show(["第1期","第2期 20261022"])]);
+  await search("20261022第1期",[],[show(["第1期","第1期 20261023"])]);
+  await search("20261022第1期",[],[show(["第1期","1021第1期"])]);
+  await search("第3期上(二)",[1],[show(["第3期上(一)","第3期上(二)"])]);
+  await search("20261022",[],[show(["20261022 第1期"])]);
+  await search("20261022",[0],[regular],{hints:["20261022 第1期","20261029 第3期上"]});
+  await search("20261022",[],[regular],{hints:["20261022 第1期","20261029 第1期"]});
+  await search("20261022",[],[regular],{hints:["20261022 第1期","20261022 第2期"]});
+  await search("261029下",[],[regular],{year:0});
+  await search("第0集 第1期",[0],[regular]);
+  const series=show(["第1集","第2集"],"三体","tencent");
+  for (const label of ["S01E01","《三体》第1集","三体 - ０１.1080P.mkv","【qq】001","第1集 格式化"])
+    await search(label,[0],[series],{title:"【4K HDR】《三体》（2026）【更新至02集】"});
+  for (const label of ["三体2 第1集","另一部第1集","第1部第1集","01-03","第1集/第2集","第1集 抢先","预告片", "第1集(加长版)"])
+    await search(label,[],[series],{title:"三体"});
+  await search("第1集",[],[series],{title:"三体（2025）",year:2026});
+  await search("S01E01",[],[series],{title:"三体",year:0});
+  await search("正片",[1],[show(["预告","正片"])],{movie:true});
+  await search("正片",[],[show(["另一部电影"])],{movie:true});
+  await search("正片",[],[show(["花絮"])],{movie:true});
+  const aliases=show(["第1集","第2集"]);
+  aliases.__episodes[1].url=aliases.__episodes[0].url;
+  await search("第1集",[],[aliases]);
   const direct=show(["后会友期 01"],title,"youku"), duplicate=show(["第1集"],title,"360");
   direct.__episodes[0].url=origin("v.youku.com")+"/v_show/id_Xabc==.html";
   duplicate.__episodes[0].url=origin("v.youku.com")+"/video?vid=Xabc%3D%3D";
