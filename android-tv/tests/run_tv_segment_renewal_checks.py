@@ -24,7 +24,7 @@ def methods(owner, *signatures):
 def main():
     java = HARNESS.replace("// CONTROLLER", methods(
         "PlaybackController", "private static boolean renewSegment",
-        "static boolean looksLikeNetdiskLine", "private static void releaseFailedVod",
+        "static boolean looksLikeNetdiskLine", "static void releaseFailedVod",
         "private static void detachPlayer", "private static void safeReleasePlayer",
     )).replace("// POLICY", methods(
         "TvPlaybackRecovery", "private static boolean managed", "static boolean allowBackup",
@@ -103,6 +103,8 @@ public class TvSegmentRenewalChecks {
     // The caller explicitly advances the UI queue, without a timer or a device.
     static class Ui {
         Runnable next;
+        final java.util.Set<Runnable> removed = new java.util.HashSet<>();
+        void removeCallbacks(Runnable task) { removed.add(task); }
         String text = "", terminal;
         boolean post(Runnable r) {
             if (next != null) throw new AssertionError("duplicate post");
@@ -130,6 +132,8 @@ public class TvSegmentRenewalChecks {
         final SeekGesture seekGesture = new SeekGesture();
         final TvSeekBatch seekBatch = new TvSeekBatch();
         final Ui ui = new Ui(), playStatus = ui, playerChrome = ui, playbackControls = ui, tvDanmu = ui;
+        Runnable playbackClock = () -> {}, hideControls = () -> {};
+        int cancelledInits;
         boolean privateMode, finishing, destroyed, live, cast;
         boolean prepared = true, playing = true, foreground = true;
         int generation = 3, playbackResolveSerial = 4, playbackSessionId = 5, mode;
@@ -154,6 +158,7 @@ public class TvSegmentRenewalChecks {
         static final DanmuOwnership GLOBAL = new DanmuOwnership();
         void clearActiveScope() {}
     }
+    static void cancelPlayerInit(MainActivity a) { a.cancelledInits++; }
     static void finishAndFlushSeek(MainActivity a) {}
     static void finishSeek(MainActivity a, boolean commit) {}
     static void stopEmbySession(MainActivity a) {}
@@ -166,6 +171,8 @@ public class TvSegmentRenewalChecks {
     static void resolveWithinPlayRequest(MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
         check(a.saved == 1 && a.failed.releases == 1 && a.player == null && !a.prepared
                 && !a.playing && a.playbackSessionId == 6, "release old session before parsing");
+        check(a.cancelledInits == 1 && a.ui.removed.size() == 2 && a.playbackClock == null
+                && a.hideControls == null, "cancel pending init, clock and controls before parsing");
         check(s == a.site && v == a.video && line == a.line && ep == a.original
                 && ep != a.resolved && "episode-8".equals(ep.url), "resolve same original episode and line");
         check(a.resumeAt == POSITION && a.renewed(), "pass exact position and both renewal markers");

@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 from java_dependencies import JAVA_DEPENDENCIES_DIR, ensure_json_jar, verified_file
+from run_tv_playback_ui_checks import page_owner
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = Path("android-tv/src/main/java/com/cloud/movie/tv")
@@ -35,10 +36,24 @@ def source(ref):
     resume = (between(controls, "boolean explicitRestart = a.resumeAt", "pendingResumeMs = 0;") +
               between(controls, "if (!historyResume || !a.player.atHlsResume(seek))", "if (historyResume) {") +
               "}}}")
-    listener = pc[pc.index("ready.setOnErrorListener("):]
-    callback = (between(listener, "if (ticket", "if (cmsRefreshStarted") +
-                between(listener, "int preservedResumePos", "int failedExtLoopPort") +
-                between(listener, "boolean stuckTimeout", "if (mp instanceof MpvPlayer"))
+    owner, capture = page_owner(pc)
+    if "class PlayerErrorHandler" in pc:
+        listener = method(pc, "private static final class PlayerErrorHandler")
+        # Run the same parts of the listener as the inline baseline using the enclosing test inputs.
+        policy = read("TvPlaybackErrorPolicy")
+        owner += "static " + policy[policy.index("final class TvPlaybackErrorPolicy"):]
+        callback = (capture + "class Recovery { boolean run() {\n" +
+                    between(listener, "if (!owner.owns(ready))", "if (cmsRefreshStarted") +
+                    between(listener, "int preservedResumePos =", "int failedExtLoopPort") +
+                    between(listener, "if (reconnect(", "boolean isLiveForIso") + "return false; }\n" +
+                    between(listener, "private boolean reconnect(", "private void restartWithFallback(") +
+                    between(listener, "private boolean fallbackBackend(", "if (mp instanceof MpvPlayer") +
+                    "return false; }} if (new Recovery().run()) return true;\n")
+    else:
+        listener = pc[pc.index("ready.setOnErrorListener("):]
+        callback = (capture + between(listener, "if (!owner." if owner else "if (ticket", "if (cmsRefreshStarted") +
+                    between(listener, "int preservedResumePos", "int failedExtLoopPort") +
+                    between(listener, "boolean stuckTimeout", "if (mp instanceof MpvPlayer"))
     # Execute the native backend's actual selection conditions, including container exclusions.
     system = between(pc, "else if (!ep.media.optBoolean(\"_systemErrorFallback\")", "else if (useMpv)")
     enhanced = "boolean recoverAudioStall(" in pc
@@ -58,7 +73,8 @@ def source(ref):
     else:
         player += "void onAudioUnderrun(EventTime t,int b,long ms,long elapsed){}"
         player += "void pause(){} void seek(){} void prepare(){}"
-    active = (between(pc, "if (!buf && !systemContainerUnsupported", "});")
+    edge_end = "\n        }" if "private void onBuffering(boolean buf," in pc else "});"
+    active = (between(pc, "if (!buf && !systemContainerUnsupported", edge_end)
               if "ready.hasSustainedAudioUnderruns()" in pc else "")
     return (HOST.replace("// CALLBACK", callback)
             .replace("// ACTIVE", active)
@@ -71,7 +87,7 @@ def source(ref):
                                           "if (released)", "if (!hlsFallbackAttempted"))
             .replace("// ERROR", between(movie.split("public void onPlayerError(")[1],
                                         "lastStuckPlayer =", "for (Throwable cause = error;"))
-            .replace("// RECOVER", between(pc, "private static boolean automaticAudioRecovery(",
+            .replace("// RECOVER", owner + between(pc, "private static boolean automaticAudioRecovery(",
                                             "private static void handleRecoverablePlaybackException(")
                      if enhanced else "")
             .replace("// CASES", CASES if enhanced else "")

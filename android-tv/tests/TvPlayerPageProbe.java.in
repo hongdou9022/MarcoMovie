@@ -1,0 +1,666 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+import java.util.function.*;
+import org.json.JSONObject;
+
+// Real bindings and callback bodies. Only the platform, network and downstream actions are doubles.
+final class TvPlayerPageProbe {
+    static int checks;
+    static void check(boolean ok, String why) {
+        checks++;
+        if (!ok) throw new AssertionError(why);
+    }
+
+    static class Cms {
+        static class Episode {
+            String name="episode", url="media";
+            JSONObject media=new JSONObject();
+            Map<String,String> headers;
+        }
+        static class Line {
+            String name="line";
+            List<Episode> episodes=new ArrayList<>();
+        }
+        static class Video { String id="v"; }
+        static class Site {
+            String key="ct@test", api="";
+            Map<String,String> headers;
+            boolean supported(){return false;}
+            boolean isNetdiskSite(){return false;}
+        }
+        static boolean isHttp(String url){return false;}
+        static boolean isMedia(String url){return "media".equals(url);}
+        static String normalizeHttp(String url){return url;}
+        static Map<String,String> inheritedHeaders(Object... args){return new HashMap<>();}
+        static void mergeHeaders(Object... args){}
+    }
+    static class FreshOriginalTarget {
+        final Cms.Line line=new Cms.Line();
+        final Cms.Episode episode=new Cms.Episode();
+        FreshOriginalTarget(){line.episodes.add(episode);}
+    }
+    static class MoviePlayer {
+        // VIDEO
+        interface Size { void change(MoviePlayer mp,int width,int height); }
+        Consumer<MoviePlayer> preparedListener,completionListener;
+        Consumer<Boolean> playIntentListener;
+        Size sizeListener;
+        Object cueListener;
+        boolean released;
+        int releases,starts,pauses,duration=200000;
+        void setOnPlayIntentListener(Consumer<Boolean> l){playIntentListener=l;}
+        void setOnPreparedListener(Consumer<MoviePlayer> l){preparedListener=l;}
+        void setOnCompletionListener(Consumer<MoviePlayer> l){completionListener=l;}
+        void setOnVideoSizeChangedListener(Size l){sizeListener=l;}
+        boolean bound(){
+            return preparedListener!=null || completionListener!=null || errorListener!=null
+                    || subtitleListener!=null || audioTracksChangedListener!=null
+                    || textTracksChangedListener!=null || hdrChangedListener!=null
+                    || bufferingListener!=null || videoOutputListener!=null
+                    || sizeListener!=null || playIntentListener!=null;
+        }
+        void release(){releases++;markBaseReleased();}
+        // RELEASE
+        void start(){starts++;}
+        void pause(){pauses++;}
+        String mediaBadges(){return "";}
+        Boolean hasConfirmedVideoTrack(){return null;}
+        String activeVideoMimeType(){return "";}
+        static boolean looksLikeTranscodedDolbyVisionColorRisk(Object... args){return false;}
+        static boolean isPrematureProgressiveEnd(boolean live,int pos,int duration){
+            return !live && duration>0 && pos+10000<duration;
+        }
+        interface OnErrorListener { boolean onError(MoviePlayer mp,int what,int extra); }
+        OnErrorListener errorListener;
+        Runnable audioTracksChangedListener,textTracksChangedListener;
+        Consumer<String> subtitleListener;
+        Consumer<Boolean> hdrChangedListener;
+        BiConsumer<Boolean,Integer> bufferingListener;
+        OnVideoOutputListener videoOutputListener;
+        void setOnErrorListener(OnErrorListener e){errorListener=e;}
+        void setOnAudioTracksChangedListener(Runnable r){audioTracksChangedListener=r;}
+        void setOnTextTracksChangedListener(Runnable r){textTracksChangedListener=r;}
+        void setOnHdrChangedListener(Consumer<Boolean> h){hdrChangedListener=h;}
+        void bindSubtitles(Object view,Consumer<String> cb){subtitleListener=cb;}
+        void setOnBufferingListener(BiConsumer<Boolean,Integer> b){bufferingListener=b;}
+        void setOnVideoOutputListener(OnVideoOutputListener listener){videoOutputListener=listener;}
+        int pos,http;
+        boolean audioRecoveryPending, unavailable, dv;
+        boolean hasSustainedAudioUnderruns(){return false;}
+        boolean isSeekInFlight(){return false;}
+        boolean failedMediaSegment(){return false;}
+        int getDuration(){return duration;}
+        int getCurrentPosition(){return pos;}
+        int libraryHttpStatus(){return http;}
+        boolean isLastErrorStuckPlayer(){return false;}
+        boolean isUnsupportedDolbyVisionProfile5(){return dv;}
+        boolean isDv5GlToneMapActive(){return false;}
+        boolean isDolbyVisionTrackDetected(){return dv;}
+        boolean isHdrVideo(){return false;}
+        int softFallbackMode(){return 1;}
+        String getFailureMessage(int what){return "failed";}
+    }
+    static class SystemPlayer extends MoviePlayer {}
+    static class MpvPlayer extends MoviePlayer { static boolean isAvailable(){return false;} }
+    static class Surface {boolean isValid(){return true;}}
+    static class VideoOutput {
+        boolean hdr;
+        void setHdrContent(boolean h){hdr=h;}
+        boolean usesSurfaceView(){return true;}
+        static void setWindowHdrMode(MainActivity a,boolean h){}
+    }
+    static class PlaybackOutputState {
+        int frames,buffers,opened,changed,completed,prepared;
+        void onCompleted(){completed++;}
+        void onForegroundChanged(boolean f,long ms){}
+        void onDecoderPrepared(long ms,boolean f){prepared++;}
+        void onFileOpened(){opened++;}
+        void onFirstFrameRendered(int id,long ms){frames++;}
+        void onBufferingChanged(boolean b,long ms){buffers++;}
+        void onVideoTrackPresence(boolean b,long ms){changed++;}
+        void onVideoOutputUnconfirmed(){changed++;}
+        void onMpvVoConfigured(int id,boolean b,long ms){changed++;}
+    }
+    static class PlaybackControls {
+        int tracks,width,height,completions,preparations;
+        void resize(int w,int h){width=w;height=h;}
+        void completed(){completions++;}
+        void prepared(){preparations++;}
+        String lastSubtitle,subtitle;
+        void onPlayerAudioTracksChanged(){tracks++;}
+        void onPlayerTextTracksChanged(){tracks++;}
+    }
+    static class TvLiveWatchdog {
+        int frames,failures,buffers,intents;
+        boolean current=true;
+        void playIntent(boolean b){intents++;}
+        boolean isCurrent(){return current;}
+        void fail(String message){failures++;}
+        void ready(){frames++;}
+        void buffering(boolean b){buffers++;}
+    }
+    static class MainActivity {
+        int generation=7,playbackSessionId=11,resumeAt,decoder;
+        boolean prepared,playing=true,finishing,foreground=true,active,quietStartup;
+        boolean refresh,quality,history;
+        final List<String> actions=new ArrayList<>();
+        final List<Runnable> pageRequests=new ArrayList<>();
+        final Queue<Runnable> queue=new ArrayDeque<>();
+        long delay;
+        TvHistoryResumeRecovery historyResumeRecovery;
+        Object historyFallbackBookmark,tvCheckpoint;
+        MainActivity playingBookmark,pendingHistoryMigration;
+        boolean playerLocked,changingMiniEpisode,historyFallbackInFlight;
+        int position,prerollEnd,duration,clocks,saves,screenChanges,cancels;
+        Runnable playbackClock,hideControls;
+        boolean isTvDevice(){return true;}
+        boolean matchesSavedBookmark(MainActivity m){return false;}
+        int osdBuffers,osdWidth;
+        void prepared(String badges,int w,int h){osdWidth=w;}
+        void removeCallbacks(Runnable task){queue.remove(task);}
+        MoviePlayer player;
+        PlaybackControls playbackControls;
+        MainActivity ui=this,playStatus=this,playerChrome=this,markerHost=this,prefs=this,
+                seekGesture=this,seekBatch=this,liveOsd;
+        Cms.Line activeLine=new Cms.Line();
+        Cms.Episode activeEpisode=new Cms.Episode();
+        FreshOriginalTarget next=new FreshOriginalTarget();
+        Runnable refreshed;
+        boolean isFinishing(){return finishing;}
+        boolean belongsTo(MoviePlayer player,int sessionId){return false;}
+        int getInt(String key,int d){return Prefs.DECODER_MODE.equals(key)?decoder:d;}
+        boolean getBoolean(String key,boolean d){return d;}
+        void setText(String s){}
+        void toast(String s){}
+        void abort(){actions.add("abort");}
+        void setTerminalError(String s){actions.add("terminal");}
+        void setHdrSurfaceActive(boolean h){}
+        void setBuffering(boolean b,int p){}
+        void onBuffering(boolean b){osdBuffers++;}
+        void post(Runnable r){queue.add(r);}
+        void postDelayed(Runnable r,long ms){delay=ms;post(r);}
+        void drain(){while(!queue.isEmpty())queue.remove().run();}
+        void expect(String... calls){check(actions.equals(Arrays.asList(calls)),actions.toString());}
+    }
+    static class Prefs {static final String PLAYER_ENGINE="engine",DECODER_MODE="decoder";}
+    static class SystemClock {static long elapsedRealtime(){return 42;}}
+    static class TvHistoryResumeRecovery {
+        Runnable timeout;
+        boolean matches(Object... args){return true;}
+        boolean current(MainActivity a){return true;}
+        long remaining(long now){return 0;}
+        boolean acceptsDuration(int duration){return true;}
+    }
+    static class LiveController {
+        static final String TV_LIVE_PLAY_STATUS="live";
+        static boolean ownsLiveAttempt(Object... args){return true;}
+    }
+    static class CrashReportStore {
+        enum ExitPhase {PLAYER_PREPARED}
+        static void notePlayerState(Object... args){}
+    }
+    static class CatalogScreen {
+        static void retryHistoryResumeStartup(MainActivity a,Object... args){a.actions.add("retry");}
+    }
+    static class Toast {
+        static final int LENGTH_LONG=1;
+        static Toast makeText(Object... args){return new Toast();}
+        void show(){}
+    }
+    static boolean isMpvVoConfigured(Object... args){return false;}
+    static void handleRecoverablePlaybackException(Object... args){throw new AssertionError();}
+    static void savePlaybackHistoryOnPrepared(MainActivity a){a.saves++;}
+    static void savePlaybackHistory(MainActivity a,boolean force){a.saves++;}
+    static void tryCommitPendingHistoryMigration(Object... args){throw new AssertionError();}
+    static void clock(MainActivity a,Object... args){a.clocks++;}
+    static void minimizePlayback(MainActivity a){}
+    static void scheduleHide(MainActivity a){a.actions.add("hide");}
+    static void cancelPlayerInit(MainActivity a){a.cancels++;}
+    static class TvPlaybackRecovery {
+        static void forget(MoviePlayer player){}
+        static boolean unavailable(Cms.Site s,MoviePlayer mp){return mp.unavailable;}
+        static String holdMessage(Object... args){return null;}
+        static void event(MainActivity a,MoviePlayer mp,Cms.Site s,boolean b,BooleanSupplier ok,Runnable r){
+            a.post(()->{if(ok.getAsBoolean())r.run();});
+        }
+        static boolean budget(Object... args){return true;}
+        static void mark(Cms.Episode e){}
+    }
+    static class TvHandoffClock {
+        static boolean acceptsTransfer(Object... args){return true;}
+        static int confirmed(Cms.Episode from,Cms.Episode to,int p,int duration){return p;}
+    }
+    static class TvRouteHistory {static void sample(MainActivity a,Object... args){a.actions.add("sample");}}
+    static class ViewingLibrary {
+        static int resume(Object... args){return 11111;}
+        static void observeFrame(MainActivity a,Object... args){a.actions.add("observe");}
+    }
+    static class TvDanmuPlayback {static void trace(String phase){}}
+    static class TvWatchedEpisodeStill {static void afterFirstFrame(Object... args){}}
+    static class ProxyAddress {static String normalizeMediaHttpUrl(String url){return url;}}
+    static class BlurayIsoProxy {
+        static int released;
+        static boolean probeIsIsoStream(Object... args){return true;}
+        static void releaseLeaseIfActive(String lease){if("candidate".equals(lease))released++;}
+    }
+    static class RequestScope {static Runnable submit(Object executor,Runnable r){return r;}}
+    static final String MEDIA_KEY_ISO_PROBE_ATTEMPTED="probe",PLAYER_RESOLVE="resolve";
+    static void syncChromeLoadingForOutputState(Object... args){}
+    static void maybeRecordLiveSuccess(Object... args){}
+    static void stopEmbySession(MainActivity a){}
+    static void clearPendingHistoryMigration(MainActivity a){}
+    static void updatePlaybackScreenOn(MainActivity a,boolean b){a.screenChanges++;}
+    static void showControls(MainActivity a,boolean show){a.actions.add("controls");}
+    static void releaseFailedVod(MainActivity a,MoviePlayer mp){a.actions.add("release");a.player=null;}
+    static void rememberEpisodeOnBackStack(MainActivity a,Object... args){a.actions.add("remember");}
+    static boolean refreshRejectedCms(MainActivity a,Cms.Site s,Cms.Video v,Cms.Episode ep,
+            int what,int http,int resume,Runnable next){
+        a.actions.add("refresh");
+        a.refreshed=next;
+        return a.refresh;
+    }
+    static boolean tryAdvanceQualityOrLiveStream(MainActivity a,Object... args){
+        a.actions.add("quality");
+        return a.quality;
+    }
+    static boolean tryHistoryCrossSourceFailover(MainActivity a,Object... args){
+        a.actions.add("history");
+        return a.history;
+    }
+    static FreshOriginalTarget nextLineAfterPlaybackFailure(MainActivity a,Object... args){return a.next;}
+    static void playerPage(MainActivity a,Cms.Site s,Cms.Video v,Cms.Episode ep,boolean play){
+        a.actions.add("play:"+play);
+    }
+    static void resolveWithinPlayRequest(MainActivity a,Cms.Site s,Cms.Video v,Cms.Line line,Cms.Episode ep){
+        a.actions.add(line==a.activeLine?"original":"alternative");
+    }
+    static void triggerFreshOriginalLineReResolve(MainActivity a,Object... args){a.actions.add("fresh");}
+    static boolean shouldFreshReResolveOriginalLine(Cms.Site s,Cms.Line l,Cms.Episode e,Object... args){
+        return e.media.optBoolean("fresh");
+    }
+    static boolean shouldProbeIsoOnPlaybackError(boolean live,boolean mpv,int what,boolean p,Cms.Episode e){
+        return e.media.optBoolean("probe");
+    }
+    static boolean renewSegment(Object... args){return false;}
+    static boolean audioStallFallback(Object... args){return false;}
+    static void finishAudioStall(Object... args){throw new AssertionError();}
+    static boolean recoverAudioStall(Object... args){return false;}
+    static int extractExternalLoopbackPort(String url){return 0;}
+    static void markLoopbackPortUnreachable(int port){throw new AssertionError();}
+    static boolean tryEmbyLegacyTranscodeFallback(Object... args){return false;}
+    static boolean shouldBlockSystemPlayerFallback(Object... args){return false;}
+    static boolean shouldFallbackMountedIsoToMpv(Object... args){return false;}
+    static boolean shouldRouteUnsupportedDvToMpv(Object... args){return false;}
+    static boolean shouldAutoFallbackToMpvBeforeSystem(Object... args){return false;}
+
+    // HELPERS
+    final MainActivity a=new MainActivity();
+    final MoviePlayer ready;
+    final Cms.Site s=new Cms.Site();
+    final Cms.Video v=new Cms.Video();
+    final Cms.Episode ep=new Cms.Episode();
+    final PlaybackControls controls=new PlaybackControls();
+    final PlaybackOutputState outputState=new PlaybackOutputState();
+    final VideoOutput surface=new VideoOutput();
+    final Surface[] activeSurface={new Surface()};
+    final boolean[] liveSuccessRecorded={false};
+    final int[] latestVideoWidth={0},latestVideoHeight={0};
+    final TvLiveWatchdog liveWatchdog;
+    final boolean systemContainerUnsupported=false,playWhenPrepared,tvLiveOsd;
+    final int ticket=a.generation, sessionId=a.playbackSessionId;
+    TvPlayerPageProbe(){this(new MoviePlayer());}
+    TvPlayerPageProbe(MoviePlayer player){this(player,false);}
+    TvPlayerPageProbe(MoviePlayer player,boolean play){this(player,play,false);}
+    TvPlayerPageProbe(MoviePlayer player,boolean play,boolean live){
+        playWhenPrepared=play;
+        tvLiveOsd=live;
+        liveWatchdog=live?new TvLiveWatchdog():null;
+        if(live){a.liveOsd=a;s.key="live";}
+        a.player=ready=player;
+        a.playbackControls=controls;
+        // BIND
+    }
+    void fire(int code){check(ready.errorListener.onError(ready,code,0),"unhandled "+code);}
+    void output(){
+        ready.subtitleListener.accept("caption");
+        ready.textTracksChangedListener.run();
+        ready.audioTracksChangedListener.run();
+        ready.hdrChangedListener.accept(true);
+        ready.bufferingListener.accept(true,5);
+        ready.videoOutputListener.onFileOpened(ready);
+        ready.videoOutputListener.onVideoTrackPresence(ready,true);
+        ready.videoOutputListener.onFirstFrameRendered(ready,activeSurface[0],40);
+        ready.videoOutputListener.onVideoOutputUnconfirmed(ready,"reason");
+        ready.videoOutputListener.onVideoOutputConfigured(ready,activeSurface[0],true);
+    }
+    void stale(int kind){
+        if(kind==0)a.generation++;
+        if(kind==1)a.playbackSessionId++;
+        if(kind==2)a.player=new MoviePlayer();
+        if(kind==3)a.finishing=true;
+    }
+
+    static void ownership() throws Exception {
+        for(int i=0;i<4;i++) {
+            TvPlayerPageProbe p=new TvPlayerPageProbe();
+            p.stale(i);
+            p.output();
+            p.ready.videoOutputListener.onVideoDecoderStartupStalled(p.ready);
+            check(p.outputState.frames+p.outputState.opened+p.outputState.changed+p.outputState.buffers==0
+                    && !p.surface.hdr && p.a.queue.isEmpty(),"obsolete output "+i);
+            if(i<3) {
+                check(p.controls.tracks==0 && p.controls.lastSubtitle==null,"obsolete tracks "+i);
+                p.fire(4001);
+                check(!p.ep.media.has("_watchDecoderFailed"),"obsolete error "+i);
+            }
+            p.a.expect();
+
+            p=new TvPlayerPageProbe();
+            p.ep.media.put("probe",true);
+            p.fire(3001);
+            p.a.pageRequests.get(0).run();
+            p.stale(i);
+            p.a.drain();
+            p.a.expect("abort");
+            check(!p.ep.media.has("_isoHint"),"obsolete probe "+i);
+
+            if(i<3) {
+                p=new TvPlayerPageProbe();
+                p.a.prepared=true;
+                p.ready.bufferingListener.accept(true,1);
+                p.stale(i);
+                p.a.drain();
+                p.a.expect();
+            }
+            if(i<2) {
+                p=new TvPlayerPageProbe();
+                p.fire(3001);
+                p.stale(i);
+                p.a.drain();
+                p.a.expect("abort","quality","sample");
+
+                p=new TvPlayerPageProbe();
+                p.ready.pos=2000;
+                p.fire(1003);
+                check(p.a.queue.size()==1,"pending reconnect");
+                p.stale(i);
+                p.a.drain();
+                p.a.expect("abort");
+            }
+        }
+        TvPlayerPageProbe p=new TvPlayerPageProbe();
+        p.a.prepared=true;
+        p.output();
+        check(p.outputState.frames==1 && p.outputState.opened==1 && p.outputState.changed==3
+                && p.outputState.buffers==1 && p.surface.hdr,"current output");
+        check(p.controls.tracks==2 && "caption".equals(p.controls.lastSubtitle),"current tracks");
+        p.a.playbackControls=new PlaybackControls();
+        p.ready.audioTracksChangedListener.run();
+        p.ready.textTracksChangedListener.run();
+        check(p.controls.tracks==2,"old controls");
+        p.a.drain();
+        p.a.expect("sample","remember","alternative");
+
+        p=new TvPlayerPageProbe();
+        p.a.finishing=true;
+        p.a.next=null;
+        p.fire(3001);
+        p.a.expect("abort","quality","sample","history","release","terminal","controls");
+        check(!p.a.playing && p.a.player==null,"terminal cleanup");
+    }
+    Runnable handoff;
+    void postPlayerHandoff(Runnable callback){handoff=callback;}
+    void handoff(MoviePlayer ready,boolean useSystemBackend,boolean[] initDispatched){
+        String[] mountedIsoLease={"candidate"};
+        // HANDOFF
+            a.player=ready;
+        });
+    }
+    static void lifecycle() throws Exception {
+        for(int i=0;i<4;i++) {
+            TvPlayerPageProbe p=new TvPlayerPageProbe();
+            MoviePlayer candidate=new MoviePlayer();
+            boolean[] init={true};
+            BlurayIsoProxy.released=0;
+            p.handoff(candidate,true,init);
+            if(i==2)p.activeSurface[0]=null;
+            else p.stale(i);
+            p.handoff.run();
+            check(p.a.player==p.ready && candidate.releases==1 && BlurayIsoProxy.released==1
+                    && p.ready.releases==0 && init[0]==(i!=2),"late handoff "+i);
+
+            p=new TvPlayerPageProbe();
+            p.stale(i);
+            p.ready.preparedListener.accept(p.ready);
+            check(!p.a.prepared && p.a.clocks==0 && p.a.saves==0,"obsolete prepared "+i);
+            if(i<3) {
+                p.ready.sizeListener.change(p.ready,640,480);
+                p.ready.completionListener.accept(p.ready);
+                check(p.controls.width==0 && p.outputState.completed==0 && p.a.queue.isEmpty(),
+                        "obsolete size/completion "+i);
+            }
+            p.a.expect();
+        }
+        TvPlayerPageProbe p=new TvPlayerPageProbe();
+        p.ready.preparedListener.accept(p.ready);
+        check(p.a.prepared && !p.a.playing && p.ready.pauses==1 && p.ready.starts==0
+                && p.a.clocks==1 && p.controls.preparations==1,"paused prepare");
+        p.ready.sizeListener.change(p.ready,640,480);
+        check(p.controls.width==640 && p.controls.height==480,"current size");
+        p.ready.pos=199000;
+        p.ready.completionListener.accept(p.ready);
+        p.a.expect("abort","observe");
+        check(p.outputState.completed==1 && p.controls.completions==1 && p.a.saves==2,"completion");
+
+        p=new TvPlayerPageProbe(new MoviePlayer(),true);
+        p.ready.preparedListener.accept(p.ready);
+        p.a.expect("hide");
+        check(p.ready.starts==1 && p.a.playing && p.outputState.prepared==1,"foreground start");
+        p.ready.playIntentListener.accept(false);
+        check(p.a.screenChanges==1,"current play intent");
+        p.a.playbackSessionId++;
+        p.ready.playIntentListener.accept(true);
+        check(p.a.screenChanges==1,"obsolete play intent");
+        check(p.ready.bound(),"listeners installed");
+        MoviePlayer.OnVideoOutputListener posted=p.ready.videoOutputListener;
+        MoviePlayer.OnErrorListener failed=p.ready.errorListener;
+        p.a.ui.post(p.a.playbackClock=()->{throw new AssertionError("clock");});
+        p.a.ui.post(p.a.hideControls=()->{throw new AssertionError("hide");});
+        detachPlayer(p.a);
+        check(!p.ready.bound() && p.a.player==null && p.ready.releases==1 && p.a.cancels==1
+                && p.a.queue.isEmpty() && !p.a.prepared && !p.a.playing,"detach and clear");
+        posted.onFirstFrameRendered(p.ready,p.activeSurface[0],8);
+        failed.onError(p.ready,3001,0);
+        p.a.expect("hide");
+        check(p.outputState.frames==0 && p.a.queue.isEmpty(),"delivery after release");
+
+        p=new TvPlayerPageProbe();
+        p.a.historyResumeRecovery=new TvHistoryResumeRecovery();
+        p.ready.preparedListener.accept(p.ready);
+        p.a.expect("retry","release");
+        check(!p.a.prepared && p.a.clocks==0,"expired history startup");
+
+        p=new TvPlayerPageProbe();
+        p.ready.pos=5500;
+        p.ready.completionListener.accept(p.ready);
+        check(p.a.delay==450 && p.a.resumeAt==5500 && p.ep.media.optInt("_eofReconnectCount")==1,
+                "premature EOF");
+        p.a.playbackSessionId++;
+        p.a.drain();
+        p.a.expect("abort");
+        p=new TvPlayerPageProbe();
+        p.a.activeEpisode.media.put("_eofReconnectCount",3);
+        p.ready.completionListener.accept(p.ready);
+        check(p.controls.completions==1 && p.a.queue.isEmpty(),"premature EOF retry cap");
+    }
+    static void recovery() throws Exception {
+        TvPlayerPageProbe p=new TvPlayerPageProbe();
+        p.ready.http=403;
+        p.a.refresh=true;
+        p.a.resumeAt=21000;
+        p.fire(2004);
+        p.fire(2004);
+        p.a.expect("abort","refresh");
+        p.a.refreshed.run();
+        p.a.drain();
+        p.a.expect("abort","refresh","quality","sample","remember","alternative");
+        check(p.a.resumeAt==11111,"alternative checkpoint");
+
+        p=new TvPlayerPageProbe();
+        p.a.historyFallbackBookmark=new Object();
+        p.ready.http=403;
+        p.ep.media.put("fresh",true);
+        p.fire(2004);
+        p.a.expect("abort","fresh");
+
+        p=new TvPlayerPageProbe();
+        p.a.next=null;
+        p.a.history=true;
+        p.fire(3001);
+        p.a.expect("abort","quality","sample","history","release");
+
+        p=new TvPlayerPageProbe();
+        p.ready.http=404;
+        p.a.quality=true;
+        p.fire(2004);
+        p.a.expect("abort","refresh","quality");
+        check(p.a.queue.isEmpty(),"quality wins");
+
+        p=new TvPlayerPageProbe();
+        p.ready.pos=2400;
+        p.a.resumeAt=27000;
+        p.fire(1003);
+        check(p.a.resumeAt==27000 && p.a.delay==500,"first retry");
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        p.a.actions.clear();
+        p.ep.media.remove("_ioReconnectCount");
+        p.fire(1003);
+        check(p.a.resumeAt==22000 && p.a.delay==500 && p.ep.media.optInt("_ioReconnectCount")==2,
+                "original retry budget");
+        p.a.drain();
+        p.a.expect("abort","original");
+        p.a.actions.clear();
+        p.a.activeEpisode.media.remove("_ioReconnectCount");
+        p.fire(1003);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(p.a.resumeAt==22000,"retry exhausted");
+
+        p=new TvPlayerPageProbe();
+        p.ready.pos=4000;
+        p.a.prepared=true;
+        p.a.resumeAt=23000;
+        p.ep.media.put("_ioReconnectCount",1);
+        p.fire(1003);
+        check(p.a.resumeAt==0,"clamp rewind");
+        p.a.finishing=true;
+        p.a.drain();
+        p.a.expect("abort");
+
+        p=new TvPlayerPageProbe();
+        p.ready.pos=6000;
+        p.fire(2003);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(p.a.resumeAt==6000,"not an I/O retry");
+
+        p=new TvPlayerPageProbe();
+        p.ready.pos=5000;
+        p.fire(4001);
+        check(p.a.delay==250 && p.a.resumeAt==5000 && p.ep.media.optBoolean("_hwRetry"),"HW threshold");
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        p=new TvPlayerPageProbe();
+        p.ready.pos=4999;
+        p.fire(4001);
+        check(p.ep.media.optBoolean("_softwareFallback") && p.a.delay==0,"software fallback");
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        p=new TvPlayerPageProbe();
+        p.ready.dv=true;
+        p.fire(4001);
+        check(p.ep.media.optBoolean("_dvGlToneMap") && !p.ep.media.has("_softwareFallback"),"DV first");
+        p=new TvPlayerPageProbe(new SystemPlayer());
+        p.fire(3001);
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        check(p.ep.media.optBoolean("_systemErrorFallback"),"system fallback");
+        p=new TvPlayerPageProbe(new MpvPlayer());
+        p.fire(3001);
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        check(p.ep.media.optBoolean("_mpvFallback"),"MPV fallback");
+
+        p=new TvPlayerPageProbe();
+        p.ep.media.put("probe",true);
+        p.ep.media.put("_softwareFallback",true);
+        p.ep.media.put("fresh",true);
+        p.ready.pos=6000;
+        p.fire(3001);
+        p.a.pageRequests.get(0).run();
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        check(p.ep.media.optBoolean("_isoHint") && !p.ep.media.has("_softwareFallback")
+                && p.a.resumeAt==6000,"ISO detection wins over original refresh");
+
+        p=new TvPlayerPageProbe();
+        p.ready.unavailable=true;
+        p.ready.pos=7000;
+        p.ep.media.put("fresh",true);
+        p.fire(2001);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(!p.ep.media.has("_ioReconnectCount"),"no reconnect for unavailable source");
+
+        p=new TvPlayerPageProbe();
+        p.a.decoder=1;
+        p.ready.pos=7000;
+        p.fire(4001);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(!p.ep.media.has("_softwareFallback") && !p.ep.media.has("_hwRetry"),"manual decoder");
+    }
+    static void bufferingAndLive() {
+        for(int i=0;i<4;i++) {
+            TvPlayerPageProbe p=new TvPlayerPageProbe();
+            p.a.prepared=true;
+            p.ready.bufferingListener.accept(true,5);
+            check(p.a.queue.size()==1,"buffer gate queued");
+            if(i==0)p.a.playing=false;
+            if(i==1)p.a.active=true;
+            if(i==2)p.a.foreground=false;
+            if(i==3)p.a.prepared=false;
+            p.a.drain();
+            p.a.expect();
+        }
+        TvPlayerPageProbe p=new TvPlayerPageProbe(new MoviePlayer(),true,true);
+        p.ready.sizeListener.change(p.ready,1280,720);
+        p.ready.bufferingListener.accept(true,5);
+        check(p.a.osdWidth==0 && p.a.osdBuffers==0 && p.liveWatchdog.buffers==0,"live startup");
+        p.liveWatchdog.current=false;
+        p.ready.preparedListener.accept(p.ready);
+        check(!p.a.prepared && p.a.clocks==0,"obsolete live attempt");
+        p.liveWatchdog.current=true;
+        p.ready.preparedListener.accept(p.ready);
+        p.ready.playIntentListener.accept(true);
+        p.ready.bufferingListener.accept(true,10);
+        p.ready.videoOutputListener.onVideoOutputConfigured(p.ready,new Surface(),true);
+        check(p.liveWatchdog.frames==0 && p.liveWatchdog.intents==1,"other live surface");
+        p.ready.videoOutputListener.onVideoOutputConfigured(p.ready,p.activeSurface[0],true);
+        p.ready.videoOutputListener.onFirstFrameRendered(p.ready,p.activeSurface[0],25);
+        check(p.a.osdWidth==1280 && p.a.osdBuffers==1 && p.liveWatchdog.buffers==1
+                && p.liveWatchdog.frames==2 && p.a.queue.isEmpty(),"live ready and buffering");
+        p.fire(3001);
+        check(p.liveWatchdog.failures==1,"live recovery");
+        p.a.expect("controls");
+    }
+    public static void main(String[] args) throws Exception {
+        ownership();
+        lifecycle();
+        bufferingAndLive();
+        recovery();
+        System.out.println("PASS TV page ownership, output, queued switch and recovery ("+checks+" checks)");
+    }
+}
