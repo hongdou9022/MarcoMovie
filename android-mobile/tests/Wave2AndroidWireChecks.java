@@ -1935,6 +1935,79 @@ public final class Wave2AndroidWireChecks {
         }
     }
 
+    private static void testFrozenDanmu() throws Exception {
+        List<DanmuItem> rows = Arrays.asList(
+                new DanmuItem("first", 10450, 1, 0xffffff, "first"),
+                new DanmuItem("next", 10600, 1, 0xffffff, "next"));
+        DanmuProvider provider = new DanmuProvider() {
+            public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) { throw new AssertionError(); }
+            public List<Candidate> listEpisodes(String o, String id, CancellationToken t) { throw new AssertionError(); }
+            public EpisodeSession openSession(String id, CancellationToken t) {
+                return new EpisodeSession(id, true, null, null);
+            }
+            public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
+                if (w != 0) throw new AssertionError("Unexpected window " + w);
+                return rows;
+            }
+        };
+        for (int width : new int[] {720, 1536}) {
+            for (boolean segmented : new boolean[] {false, true}) {
+                String label = "danmu.freeze." + width + (segmented ? ".segment" : ".direct");
+                MutablePlaybackClock clock = new MutablePlaybackClock(10000, true);
+                try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L);
+                     DanmakuView view = new DanmakuView(new Context(), clock)) {
+                    view.layout(0, 0, width, width == 720 ? 405 : 960);
+                    view.dispatchAttachedToWindow();
+                    view.enabled(true);
+                    if (segmented) {
+                        view.attachSegmentCache(cache);
+                        cache.bindSession("episode");
+                        cache.onPlaybackTick(clock.positionMs, true);
+                        check(cache.awaitIdle(2000) && cache.isWindowCached(0), label + ".ready");
+                    } else {
+                        view.setLegacyItems(rows);
+                    }
+                    Canvas canvas = new Canvas();
+                    view.draw(canvas);
+                    // Freeze, boost after the 500 ms limit, dip by 1 ms, stall again and catch up.
+                    int[] ticks = {10000, 10000, 9999, 10000, 10000, 10000, 10500};
+                    float firstX = -1;
+                    for (int i = 0; i < ticks.length; i++) {
+                        SystemClock.advanceUptimeMs(i == 0 ? 500 : i == 1 ? 1500 : 250);
+                        clock.positionMs = ticks[i];
+                        if (i == 1) view.setPlaySpeed(2f);
+                        canvas.drawTextCount = 0;
+                        view.draw(canvas);
+                        float x = -1;
+                        for (DanmuSegmentCache.ActiveSlot slot : view.layoutEngine.getSlots()) {
+                            if (slot.active && slot.visibleReported && "first".equals(slot.id)) x = slot.x;
+                        }
+                        if (i == 0) firstX = x;
+                        check(x >= 0 && x == firstX && view.getFrameItemsForTest().size() == 1
+                                        && canvas.drawTextCount > 0, label + ".holdsOnlyFirst." + i);
+                    }
+                    clock.playing = false;
+                    view.draw(canvas);
+                    SystemClock.advanceUptimeMs(5000);
+                    clock.playing = true;
+                    view.draw(canvas);
+                    check(view.getFrameItemsForTest().size() == 1, label + ".resumeDoesNotAdvance");
+                    view.onSeekInitiated();
+                    clock.positionMs = 10400;
+                    view.onSeekSettled(clock.positionMs);
+                    canvas.drawTextCount = 0;
+                    view.draw(canvas);
+                    check(canvas.drawTextCount == 0 && view.getFrameItemsForTest().isEmpty(),
+                            label + ".explicitShortRewind");
+                    clock.positionMs = 10480;
+                    view.draw(canvas);
+                    check(canvas.drawTextCount > 0 && view.getFrameItemsForTest().size() == 1,
+                            label + ".replayOnlyAfterSeek");
+                }
+            }
+        }
+    }
+
     private static void testDanmakuResumesAfterBufferingSeek() {
         Context ctx = new Context();
         MutablePlaybackClock clock = new MutablePlaybackClock(4_000, false);
@@ -2231,6 +2304,7 @@ public final class Wave2AndroidWireChecks {
         testM01DanmakuViewLegacyZeroRepeatFilterPerFrame();
         testPlayingDanmuWindow();
         testMobileClockRecovery();
+        testFrozenDanmu();
         testDanmakuResumesAfterBufferingSeek();
         testFocusMotionReducedGuard();
         testTvV17EpisodeFileCaptionDecoding();

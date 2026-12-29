@@ -884,8 +884,14 @@ public final class DanmuEngineChecks {
         clock.setPlaySpeed(0.5f, 10800, true, 7017);
         check(clock.sample(10800, true, 7018) == 10826,
                 "A rate change carries fractional media time without rounding twice");
-        check(clock.sample(10700, true, 7020) == 10700,
-                "A short backward seek clears the displayed position");
+        check(clock.sample(10700, true, 7020) == 10827
+                        && clock.sample(10699, true, 7021) == 10699,
+                "Unsignalled rollback tolerates 100 ms from the accepted tick, but not 101 ms");
+        clock.reset();
+        clock.sample(10800, true, 7100);
+        clock.reset(); // Explicit seek notification, even for a short drag.
+        check(clock.sample(10700, true, 7120) == 10700,
+                "An explicit 100 ms backward seek clears the displayed position");
 
         clock.reset();
         clock.setPlaySpeed(2f, 5000, true, 0);
@@ -896,9 +902,23 @@ public final class DanmuEngineChecks {
         // Only the first 500 ms count: 200 ms at 2x, 200 ms at 1x and 100 ms at 2x.
         check(clock.sample(5000, true, 2100) == 5800,
                 "Repeated speed switches cannot prolong interpolation on a stalled tick");
+        clock.setPlaySpeed(1f, 4999, true, 2101);
+        check(clock.sample(4999, true, 2102) == 5800
+                        && clock.sample(5000, true, 2103) == 5800,
+                "A one millisecond wobble during a speed change cannot restart a frozen tick");
+        clock.setPlaySpeed(2f, 5000, true, 2104);
         check(clock.sample(5100, true, 2110) == 5800
                         && clock.sample(5100, true, 2510) == 5900,
                 "A late tick holds the previous frame only until the player estimate catches up");
+
+        clock.reset();
+        clock.setPlaySpeed(1f, 10000, true, 0);
+        clock.sample(10000, true, 0);
+        clock.setPlaySpeed(2f, 9999, true, 200);
+        check(clock.sample(9999, true, 250) == 10300
+                        && clock.sample(10000, true, 500) == 10800
+                        && clock.sample(10000, true, 1500) == 10800,
+                "A small dip during interpolation shares the old tick's remaining wall time");
     }
 
     private static void testSpeedBoostMonotonicReAnchorAndModePurge() throws Exception {
