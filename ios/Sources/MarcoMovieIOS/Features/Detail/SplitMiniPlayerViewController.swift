@@ -7176,6 +7176,8 @@ public final class SplitMiniPlayerViewController: UIViewController,
             miniDanmuKey = nil
             loadMiniDanmuIfNeeded()
         }
+        let rate = session.activeEngineMode == .avplayer ? session.avEngine.state.rate : session.mpvMetalView.currentRate
+        miniDanmu.setPlaybackRate(rate)
         miniDanmu.setPaused(!playing)
         miniDanmu.updatePlaybackTime(ms:session.currentPositionMs,isPlaying:playing)
     }

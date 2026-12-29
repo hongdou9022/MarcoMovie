@@ -76,20 +76,56 @@ actor PortableDanmuCatalog {
 
     init(engine: any PortableDanmuEngine) { self.engine = engine }
 
-    private static func choices(_ shows: [PortableDanmuShow], manual: Bool,
-                                supplement: Bool = false) -> [DanmuMatchCandidate] {
+    private static func label(_ raw: String) -> String {
+        raw.precomposedStringWithCompatibilityMapping.lowercased()
+            .replacingOccurrences(of: #"【[^【】]{0,48}】\s*from\s+[\w.&+ -]+$"#, with:"",options:.regularExpression)
+            .replacingOccurrences(of: #"^【[a-z0-9]+】"#, with:"", options:.regularExpression)
+            .filter { !$0.isWhitespace }
+    }
+
+    // A bare date may be the only row without a caption. It cannot identify
+    // one of several ordinary issues on that day. Never promote a different row
+    // here; the protocol remains the authority for an exact episode.
+    private static func automaticEpisode(_ show: PortableDanmuShow, query: PortableDanmuQuery,
+                                         preview: Bool) -> PortableDanmuShow.Episode? {
+        guard let selected = show.exact else { return nil }
+        guard DanmuEpisodeLabel.hasDate(selected.title) else { return selected }
+        let title = label(query.title ?? "")
+        let year = query.year ?? show.year ?? 0
+        func key(_ item: PortableDanmuShow.Episode) -> EpisodeKey? {
+            let text = label(item.title)
+                .replacingOccurrences(of: #"(?<=[年./月-])([0-9])(?![0-9])"#, with: "0$1", options: .regularExpression)
+                .replacingOccurrences(of: #"\((第?[0-9零〇一二两三四五六七八九十百千]+期[上中下]?)\)"#,
+                                      with: "$1", options: .regularExpression)
+            return EpisodeKey(text, title: title, year: year)
+        }
+        guard let pick = key(selected), let date = pick.date, pick.ordinal.isEmpty else { return selected }
+        // A later batch may still add the other issue. Numbered rows retain their fast path.
+        guard !preview else { return nil }
+        for row in show.episodes where row.url != selected.url {
+            if let other = key(row), other.date == date, other.part == pick.part { return nil }
+        }
+        return selected
+    }
+
+    private static func choices(_ shows: [PortableDanmuShow], query: PortableDanmuQuery? = nil,
+                                preview: Bool = false) -> [DanmuMatchCandidate] {
         var output = [DanmuMatchCandidate]()
         for show in shows {
-            let episodes = manual ? show.episodes : show.exact.map { [$0] } ?? []
+            let episodes: [PortableDanmuShow.Episode]
+            if let query {
+                guard let item = automaticEpisode(show, query: query, preview: preview) else { continue }
+                episodes = [item]
+            } else { episodes = show.episodes }
             for item in episodes {
                 var candidate = DanmuMatchCandidate(sourceOrigin: "builtin:" + show.source, animeId: show.source,
                     animeTitle: show.title.contains("://") ? "未标片名" : show.title, episodeId: item.url,
                     episodeTitle: item.title.isEmpty || item.title.contains("://") ? "未标集号" : item.title)
                 candidate.portableTVId = item.tvId
                 candidate.portableYear = show.year.flatMap { (1900...2099).contains($0) ? $0 : nil }
-                if !manual {
+                if let query {
                     candidate.portableTimeline = item.timeline
-                    candidate.portableSupplement = supplement
+                    candidate.portableSupplement = query.supplement == true
                 }
                 output.append(candidate)
             }
@@ -109,10 +145,10 @@ actor PortableDanmuCatalog {
                 var request = query
                 request.supplement = supplement
                 let result = try? await engine.run(request) { shows in
-                    output.yield(.choices(Self.choices(shows, manual: true)))
+                    output.yield(.choices(Self.choices(shows)))
                 }
                 if !Task.isCancelled, let shows = result?.shows {
-                    output.yield(.choices(Self.choices(shows, manual: true)))
+                    output.yield(.choices(Self.choices(shows)))
                 }
             }
         }
@@ -244,12 +280,6 @@ actor PortableDanmuCatalog {
                                    _ query: PortableDanmuQuery) -> Bool {
         guard let year = a.portableYear, year == b.portableYear, query.year == nil || query.year == year,
               a.portableTimeline.trusted, a.portableTimeline == b.portableTimeline else { return false }
-        func label(_ raw: String) -> String {
-            raw.precomposedStringWithCompatibilityMapping.lowercased()
-                .replacingOccurrences(of: #"【[^【】]{0,48}】\s*from\s+[\w.&+ -]+$"#, with:"",options:.regularExpression)
-                .replacingOccurrences(of: #"^【[a-z0-9]+】"#, with:"", options:.regularExpression)
-                .filter { !$0.isWhitespace }
-        }
         func name(_ raw: String) -> String {
             let title = label(raw)
             return title.hasSuffix("(\(year))") ? String(title.dropLast(6)) : title
@@ -358,11 +388,11 @@ actor PortableDanmuCatalog {
                 guard refresh else { output.yield(.choices(hit?.matches ?? [])); return }
                 var request = query
                 request.supplement = supplement
-                let result = try? await engine.run(request) { group in
-                    output.yield(.choices(Self.choices(group, manual: false, supplement: supplement)))
+                let result = try? await engine.run(request) { [request] group in
+                    output.yield(.choices(Self.choices(group, query: request, preview: true)))
                 }
                 if !Task.isCancelled, let shows = result?.shows, result?.failed != true {
-                    output.yield(.directory(Self.choices(shows, manual: false, supplement: supplement)))
+                    output.yield(.directory(Self.choices(shows, query: request)))
                 }
             }
             let timeout = Task {

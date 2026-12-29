@@ -183,6 +183,63 @@ public struct DanmuTrack: Sendable {
     }
 }
 
+/// The player's last media position is authoritative. Between callbacks only
+/// the presentation layer extrapolates. Window requests always use player time.
+public struct DanmuPresentationClock {
+    private var sample: Int64?
+    private var anchor: TimeInterval = 0
+    private var carried: TimeInterval = 0
+    private var rate = 1.0
+    private var running = false
+
+    public init() {}
+
+    private mutating func restart(at time: TimeInterval) {
+        carried = 0
+        anchor = time
+    }
+
+    /// A deliberate seek also resets the cursors for jumps below the jitter threshold.
+    public mutating func submit(_ position: Int64, at time: TimeInterval, seek: Bool = false) -> Bool {
+        let next = max(0, position)
+        let reset = sample.map { next - $0 < -1_200 || next - $0 > 2_500 } ?? true
+        sample = next
+        restart(at: time)
+        return seek || reset
+    }
+
+    public mutating func clear() {
+        sample = nil
+        carried = 0
+    }
+
+    public mutating func setRunning(_ value: Bool, at time: TimeInterval) {
+        guard running != value else { return }
+        running = value
+        restart(at: time)
+    }
+
+    public mutating func setRate(_ value: Double, at time: TimeInterval) {
+        guard value.isFinite, value > 0, value != rate else { return }
+        if running { carried = elapsed(at: time) }
+        anchor = time
+        rate = value
+    }
+
+    private func elapsed(at time: TimeInterval) -> TimeInterval {
+        // Preserve the renderer's stall limit, including across repeated speed changes.
+        min(1.5, carried + max(0, time - anchor) * rate)
+    }
+
+    public func position(at time: TimeInterval) -> Int64 {
+        guard let sample else { return 0 }
+        guard running else { return sample }
+        // Quantize once, at presentation. Avoid firing an item half a millisecond early.
+        let delta = Int64((elapsed(at: time) * 1_000_000).rounded()) / 1_000
+        return sample + min(Int64.max - sample, delta)
+    }
+}
+
 /// A pending window is separate from the last displayed one. Even a first
 /// lookup can be superseded by a seek before the catalog has answered.
 struct DanmuWindowState {
