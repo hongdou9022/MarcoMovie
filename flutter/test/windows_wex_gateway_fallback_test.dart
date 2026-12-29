@@ -425,6 +425,51 @@ void main() {
       },
     );
 
+    test('CT137 same query after disabling pairing must reach the local source', () async {
+      final f = _Fixture();
+      final catalog = WindowsCatalog('fixture')
+        ..replace(jsonEncode({
+          'spider': _source.spider,
+          'sites': [
+            {'key': 'ct_sample', 'name': '瓜子', 'type': 3, 'api': _source.api},
+          ],
+        }), null);
+      catalog.routes.network = 'lan';
+      final site = catalog.config.sites.single;
+      Future<CmsVideo> search() async {
+        final session = WindowsSearchSession(f.client, 'Film', [site],
+            accepts: () => true, exact: true);
+        final done = Completer<void>();
+        session.addListener(() {
+          if (!session.searching && !done.isCompleted) done.complete();
+        });
+        try {
+          session.start();
+          await done.future.timeout(const Duration(seconds: 5));
+          return session.results.single.$2;
+        } finally {
+          session.dispose();
+        }
+      }
+
+      final card = await search();
+      expect(await search(), same(card));
+      final first = await f.client.playableDetail(site, card, [site]);
+      expect(first.$2.lines.single.episodes.first.isGatewayEpisode, isTrue);
+      registry.setGatewayConfig(_gateway.copyWith(enabled: false));
+      await expectLater(f.client.fetchDetail(site, card), throwsFormatException);
+      f.local.addAll({'search': _listing, 'detail': _detail});
+      final local = await search();
+      final next = await f.client.playableDetail(site, local, [site]);
+      expect(next.$2.lines.single.episodes.first.isScriptEpisode, isTrue);
+      expect(await search(), same(local));
+      expect(catalog.routes.searchBook.read(site.key)!.hits, 2);
+      expect(f.trace, [
+        'local search', 'gateway search', 'local detail', 'gateway detail',
+        'local search', 'local detail',
+      ]);
+    });
+
     test(
       'a change while local or gateway work is running discards the response',
       () async {

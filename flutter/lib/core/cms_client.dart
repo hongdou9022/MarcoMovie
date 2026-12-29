@@ -1389,9 +1389,9 @@ class CmsClient {
 
   // Native IDs belong to one pairing and one catalogue instance. Keep this
   // association in memory across the catalogue and player's CmsClient objects.
-  static final _wexIds = Expando<int>();
-  static int _nextWexId = 0;
-  static final _wexOwners = Expando<String>();
+  static final _gatewayIds = Expando<int>();
+  static int _nextGatewayId = 0;
+  static final _gatewayOwners = Expando<String>();
 
   static bool _wexVod(CmsSite site) =>
       Platform.isWindows && site.type == 3 && !site.isEffectivelyPrivate &&
@@ -1410,8 +1410,21 @@ class CmsClient {
     if (gateway.token.trim().isEmpty || !registry.canGatewayHandle(site)) {
       return null;
     }
+    return _pairingKey(site, gateway);
+  }
+
+  // Cache and result ownership only. Eligibility for automatic WEX fallback
+  // still goes through _wexScope and _shareableWexSite, never this helper.
+  static String? _windowsGatewayScope(CmsSite site) {
+    if (!Platform.isWindows) return null;
+    if (!site.usesSpiderGateway) return _wexScope(site);
+    final gateway = SpiderPluginRegistry.instance.gatewayConfig;
+    return 'direct:${_pairingKey(site, gateway)}';
+  }
+
+  static String _pairingKey(CmsSite site, SpiderGatewayConfig gateway) {
     final account = StorageService.windowsStorageFor(site)?.windowsAccountChanged.value;
-    int id(Object object) => _wexIds[object] ??= ++_nextWexId;
+    int id(Object object) => _gatewayIds[object] ??= ++_nextGatewayId;
     return '${id(site)}:${id(gateway)}:$account';
   }
 
@@ -1449,16 +1462,23 @@ class CmsClient {
     return true;
   }
 
-  void _checkWexScope(CmsSite site, String scope) {
-    if (_sourceCancelled()) throw StateError('片源加载已取消');
-    if (_wexScope(site) != scope) {
-      throw const FormatException('该线路的网关配置已更改，请刷新影片详情');
+  static bool _sameGatewayScope(CmsSite site, String scope) {
+    try {
+      return _windowsGatewayScope(site) == scope;
+    } on StateError {
+      // The catalogue may have been withdrawn while the request was running.
+      return false;
     }
+  }
+
+  void _checkGatewayScope(CmsSite site, String scope) {
+    if (_sourceCancelled()) throw StateError('片源加载已取消');
+    if (_windowsGatewayScope(site) != scope) throw const WindowsGatewayChanged();
   }
 
   Future<String> _invokeWexGateway(CmsSite site, String scope,
       String action, Map<String, dynamic> params) async {
-    _checkWexScope(site, scope);
+    _checkGatewayScope(site, scope);
     if (action == 'search') _markWindowsSearchGateway();
     final String raw;
     try {
@@ -1474,7 +1494,7 @@ class CmsClient {
       // A gateway's error body may echo its request or device credentials.
       throw const WindowsGatewayException();
     }
-    _checkWexScope(site, scope);
+    _checkGatewayScope(site, scope);
     return raw;
   }
 
@@ -1507,22 +1527,24 @@ class CmsClient {
     }
   }
 
-  static void _bindWexVideo(CmsVideo video, String scope) {
-    _wexOwners[video] = scope;
+  static void _bindGatewayVideo(CmsVideo video, String scope) {
+    _gatewayOwners[video] = scope;
     for (final line in video.lines) {
       for (final episode in line.episodes) {
-        if (episode.isGatewayEpisode) _wexOwners[episode] = scope;
+        if (episode.isGatewayEpisode) _gatewayOwners[episode] = scope;
       }
     }
   }
 
   CmsListing _scriptListing((String, String?) result, {bool search = false}) {
     final (text, scope) = result;
-    final raw = scope == null ? text : _wrapJsEpisodeIds(text, scheme: 'mmgw');
-    final listing = search ? _parseSearch(raw) : CmsParser.parseListing(raw);
+    final listing = search
+        ? _parseSearch(text, wrapScheme: scope == null ? null : 'mmgw')
+        : CmsParser.parseListing(
+            scope == null ? text : _wrapJsEpisodeIds(text, scheme: 'mmgw'));
     if (scope != null) {
       for (final video in listing.videos) {
-        _bindWexVideo(video, scope);
+        _bindGatewayVideo(video, scope);
       }
     }
     return listing;
@@ -2168,7 +2190,19 @@ class CmsClient {
     flight?.markGateway();
   }
 
-  static CmsListing _parseSearch(String raw) {
+  // The permissive XML reader otherwise treats an HTML error page as a
+  // successful empty list. Check before rewriting script episode IDs as well.
+  static final _htmlPage = RegExp(
+      r'^[\s\uFEFF]*(?:<!doctype\s+html\b|<(?:html|head|body)\b)',
+      caseSensitive: false);
+  CmsListing _parseSearch(String text, {String? wrapScheme}) {
+    if (Platform.isWindows && WindowsSearchScope.current != null &&
+        _htmlPage.hasMatch(text)) {
+      throw const WindowsSearchWebPage();
+    }
+    final raw = wrapScheme == null
+        ? text
+        : _wrapJsEpisodeIds(text, scheme: wrapScheme);
     final attempt = Zone.current[_windowsSearchAttempt] as WindowsSearchAttempt?;
     final flight = Zone.current[_windowsSearchFlight] as WindowsSearchFlight?;
     if (attempt == null && flight == null) return CmsParser.parseListing(raw);
@@ -2224,16 +2258,21 @@ class CmsClient {
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
+      final scope = _windowsGatewayScope(site);
       _markWindowsSearchGateway();
       final raw = await _callSpiderGateway(site, 'search', {
         'wd': keyword.trim(),
         'pg': page,
       });
-      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmgw'));
+      if (scope != null) {
+        _checkGatewayScope(site, scope);
+        return _scriptListing((raw, scope), search: true);
+      }
+      return _parseSearch(raw, wrapScheme: 'mmgw');
     }
     if (_isHttpT4(site)) {
       final raw = await _callT4(site, {'wd': keyword.trim(), 'quick': 'false', 'pg': '$page'});
-      return _parseSearch(_wrapJsEpisodeIds(raw, scheme: 'mmt4'));
+      return _parseSearch(raw, wrapScheme: 'mmt4');
     }
     if (site.isEmby) return (await EmbyLibrary.open(site)).list('', keyword, page);
     if (PersonalCloudLibrary.isSupportedSite(site)) {
@@ -2734,7 +2773,7 @@ class CmsClient {
   }
 
   String _detailCacheKey(CmsSite site, CmsVideo fallback) => jsonEncode([
-        if (Platform.isWindows) _wexScope(site),
+        if (Platform.isWindows) _windowsGatewayScope(site),
         if (Platform.isWindows && WindowsRoutes.owners[site] != null)
           StorageService.windowsDriveRevision(site),
         JsSourceHost.generation,
@@ -2782,8 +2821,8 @@ class CmsClient {
     bool allowRecovery = true,
   }) async {
     _requireSourceAdapter(site);
-    final scope = _wexOwners[fallback];
-    if (scope != null) _checkWexScope(site, scope);
+    final scope = _gatewayOwners[fallback];
+    if (scope != null) _checkGatewayScope(site, scope);
     if (fallback.id.trim().isEmpty) {
       return _fetchDetailUncached(
         site,
@@ -2926,6 +2965,7 @@ class CmsClient {
           if (!forceRefresh &&
               preservedCached != null &&
               preservedCached.needsRefresh &&
+              error is! WindowsGatewayChanged &&
               (error is FormatException ||
                   error is TimeoutException ||
                   error is http.ClientException)) {
@@ -3549,13 +3589,17 @@ class CmsClient {
           ])]), fallback);
     }
     if (_usesSpiderGateway(site)) {
+      final scope = _windowsGatewayScope(site);
       final raw = await _callSpiderGateway(site, 'detail', {'id': fallback.id});
-      return _parseCmsDetailResponse(
+      if (scope != null) _checkGatewayScope(site, scope);
+      final video = _parseCmsDetailResponse(
         raw,
         fallback,
         wrapScheme: 'mmgw',
         allowXml: false,
       );
+      if (scope != null) _bindGatewayVideo(video, scope);
+      return video;
     }
     if (_isHttpT4(site)) {
       final raw = await _callT4(site, {'ac': 'detail', 'ids': fallback.id});
@@ -3600,7 +3644,7 @@ class CmsClient {
         wrapScheme: WoggSource.supports(site) ? null : scope == null ? 'mmjs' : 'mmgw',
         allowXml: false,
       );
-      if (scope != null) _bindWexVideo(video, scope);
+      if (scope != null) _bindGatewayVideo(video, scope);
       return video;
     }
     if (site.isM3uVodApi) {
@@ -3869,8 +3913,8 @@ class CmsClient {
       lines: detailed.lines,
       sourceWarnings: detailed.sourceWarnings,
     );
-    final scope = _wexOwners[detailed];
-    if (scope != null) _wexOwners[video] = scope;
+    final scope = _gatewayOwners[detailed];
+    if (scope != null) _gatewayOwners[video] = scope;
     return video;
   }
   Uri? _sourceCredentialOrigin(CmsSite site) {
@@ -4378,7 +4422,7 @@ class CmsClient {
         rules: rules,
         ads: ads,
       );
-      if (scope != null) _checkWexScope(site, scope);
+      if (scope != null) _checkGatewayScope(site, scope);
       final gatewayHost = Uri.parse(SpiderPluginRegistry.instance.gatewayConfig.normalizedBaseUrl).host;
       return SourcePlayback.decode(
         payload,
@@ -4393,8 +4437,11 @@ class CmsClient {
       );
     }
     if (episode.isGatewayEpisode) {
-      final scope = _wexOwners[episode];
-      if (scope == null && !_usesSpiderGateway(site)) {
+      final scope = _gatewayOwners[episode];
+      final direct = _usesSpiderGateway(site);
+      if (scope != null) {
+        _checkGatewayScope(site, scope);
+      } else if (!direct) {
         throw const FormatException('该线路的网关配置已更改，请刷新影片详情');
       }
       final parameters = Uri.parse(episode.url).queryParameters;
@@ -4402,9 +4449,15 @@ class CmsClient {
         'flag': parameters['flag'] ?? '',
         'id': parameters['id'] ?? '',
       };
-      final response = scope == null
-          ? await _callSpiderGateway(site, 'play', params)
-          : await _invokeWexGateway(site, scope, 'play', params);
+      if (direct) {
+        final response = await _callSpiderGateway(site, 'play', params);
+        if (scope == null) return decodeGatewayPlayback(response, null);
+        _checkGatewayScope(site, scope);
+        final decoded = await decodeGatewayPlayback(response, null);
+        _checkGatewayScope(site, scope);
+        return decoded;
+      }
+      final response = await _invokeWexGateway(site, scope!, 'play', params);
       return decodeGatewayPlayback(response, scope);
     }
     if (WoggSource.supports(site)) {
@@ -4816,9 +4869,11 @@ class CmsClient {
           nextIndex < runnableSites.length) {
         final site = runnableSites[nextIndex++];
         final journal=Platform.isWindows?WindowsRoutes.owners[site]:null;
+        final binding = scope == null ? null : _windowsGatewayScope(site);
         final attempt = scope == null || !scope.sample
             ? null
-            : journal?.searchBook.begin(scope, site.key, keyword);
+            : journal?.searchBook.begin(scope, site.key, keyword,
+                gatewayScope: binding);
         final hit = attempt?.cached();
         inFlight++;
         final abort = Completer<void>();
@@ -4853,6 +4908,7 @@ class CmsClient {
         pending.timeout(perSiteTimeout).then((listing) {
           if (!accepts()) return;
           flight?.finish();
+          if (binding != null) _checkGatewayScope(site, binding);
           final videos = hit ?? attempt?.delivered(listing.videos) ??
               (flight != null && scope!.exact
                   ? listing.videos.where((v) => v.title.trim() == keyword.trim()).toList()
@@ -4865,6 +4921,11 @@ class CmsClient {
         }).catchError((Object error) {
           if (!accepts()) return;
           flight?.finish();
+          if (error is WindowsGatewayChanged ||
+              binding != null && !_sameGatewayScope(site, binding)) {
+            onSourceError?.call(site, const WindowsGatewayChanged());
+            return;
+          }
           attempt?.error(error, verification: needsSourceVerification(site,error));
           onSourceError?.call(site, error);
         }).whenComplete(() {
@@ -4885,6 +4946,14 @@ class CmsClient {
     pump();
     return controller.stream;
   }
+}
+
+class WindowsSearchWebPage extends FormatException {
+  const WindowsSearchWebPage() : super('片源返回了网页，无法读取搜索结果');
+}
+
+class WindowsGatewayChanged extends FormatException {
+  const WindowsGatewayChanged() : super('该线路的网关配置已更改，请重新搜索');
 }
 
 class WindowsGatewayException extends FormatException {

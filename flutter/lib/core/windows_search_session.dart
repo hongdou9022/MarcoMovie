@@ -15,6 +15,8 @@ import 'windows_routes.dart';
 /// Only trusted classifications are rendered. Never interpolate exception
 /// messages, request parameters, raw server output or subscription names.
 String windowsSearchFailure(Object error, CmsSite site) {
+  if (error is WindowsSearchWebPage) return '片源返回了网页';
+  if (error is WindowsGatewayChanged) return '网关配对已更改，请重试';
   if (error is WindowsGatewayException) return '网关读取失败';
   if (error is SpiderGatewayTimeout) return '网关请求超时';
   if (error is TimeoutException) return '请求超时';

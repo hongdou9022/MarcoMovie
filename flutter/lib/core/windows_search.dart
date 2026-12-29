@@ -125,8 +125,9 @@ class WindowsSearchBook {
   }
 
   WindowsSearchAttempt begin(
-          WindowsSearchScope scope, String site, String query) =>
-      WindowsSearchAttempt._(this, scope, site, query);
+          WindowsSearchScope scope, String site, String query,
+          {String? gatewayScope}) =>
+      WindowsSearchAttempt._(this, scope, site, query, gatewayScope);
 
   void _sample(String site, WindowsSearchOutcome result, int ms) {
     if (routes.network.isEmpty || result == WindowsSearchOutcome.ignore) return;
@@ -144,10 +145,18 @@ class WindowsSearchBook {
 }
 
 class WindowsSearchAttempt {
-  WindowsSearchAttempt._(this.book, this.scope, this.site, this.query)
+  WindowsSearchAttempt._(
+      this.book, this.scope, this.site, this.query, String? gatewayScope)
       : generation = book._generation,
         network = book.routes.network,
-        cacheKey = _digest(jsonEncode([book.routes.network, site, query]));
+        // Pairing identity is process-local. The persisted totals retain their
+        // original network/site key and never receive pairing or query data.
+        cacheKey = _digest(jsonEncode([
+          book.routes.network,
+          site,
+          query,
+          if (gatewayScope != null) gatewayScope
+        ]));
   final WindowsSearchBook book;
   final WindowsSearchScope scope;
   final String site, query, network, cacheKey;
