@@ -23,6 +23,7 @@ class TvRemoteDialog extends Dialog {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (host.playbackObserver != null && event != null) host.playbackObserver.key(this, event);
         return host.handleQuickExit(event) || super.dispatchKeyEvent(event);
     }
 }

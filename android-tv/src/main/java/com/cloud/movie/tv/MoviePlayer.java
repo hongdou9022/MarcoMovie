@@ -241,6 +241,7 @@ public class MoviePlayer {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Context context;
     private ExoPlayer exo;
+    private final TvPlaybackObserver playbackObserver;
     private TvExoLoadControl loadControl;
     private TvAudioEffectProcessor audioEffects;
     private Uri uri;
@@ -769,6 +770,8 @@ public class MoviePlayer {
             boolean forceIjk,
             boolean dv5GlToneMap) {
         this.context = context.getApplicationContext();
+        playbackObserver = context instanceof MainActivity
+                ? ((MainActivity) context).playbackObserver : null;
         televisionSubtitles =
                 context instanceof MainActivity && ((MainActivity) context).isTvDevice();
         this.ijkMode = forceIjk;
@@ -2054,6 +2057,9 @@ public class MoviePlayer {
             }
             androidx.media3.extractor.ExtractorsFactory containers =
                     wrapDisguisedMp3Extractors(extractors, subtitleParsers);
+            if (playbackObserver != null && "127.0.0.1".equals(address.getHost())) {
+                containers = playbackObserver.observeLoopback(this, address, exo, data, containers);
+            }
             ResilientLoadErrorPolicy loadErrors =
                     new ResilientLoadErrorPolicy(liveStream, startupState);
             if (!liveStream && hlsPlayback == null
