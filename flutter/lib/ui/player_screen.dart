@@ -967,7 +967,15 @@ class _PlayerScreenState extends State<PlayerScreen>
     );
   }
 
-  DanmuCandidate? _matchedDanmuCandidate;
+  final _windowsTrackLabel = ValueNotifier<String>('');
+  DanmuCandidate? _matchedDanmu;
+  DanmuCandidate? get _matchedDanmuCandidate => _matchedDanmu;
+  set _matchedDanmuCandidate(DanmuCandidate? value) {
+    _matchedDanmu = value;
+    if (Platform.isWindows && mounted) {
+      _windowsTrackLabel.value = value == null ? '' : _currentDanmuMatchSummary();
+    }
+  }
   List<DanmuCandidate> _pendingDanmuCandidates = const <DanmuCandidate>[];
   int? _scrapedDanmuEpisodeNumber;
   int _activeDanmuEpisodeOffset = 0;
@@ -5939,6 +5947,9 @@ class _PlayerScreenState extends State<PlayerScreen>
          _activeSite.subscriptionId.startsWith('${profile.subscription}:'))) {
       return;
     }
+    _danmuMatchToken?.cancel();
+    _windowsManualToken?.cancel();
+    unawaited(_danmuCache?.bindSession(''));
     _exitPlayer();
   }
 
@@ -6846,6 +6857,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
     _castController.removeListener(_onCastStateChanged);
     _castController.dispose();
+    _windowsTrackLabel.dispose();
     _danmuMatchToken?.cancel();
     _danmuMatchToken = null;
     _windowsManualToken?.cancel();
@@ -7563,7 +7575,13 @@ class _PlayerScreenState extends State<PlayerScreen>
                 : _danmuSettings.buildProvider());
     _danmuProvider = provider;
     _ownsDanmuProvider = ownsNextProvider;
-    final cache = DanmuSegmentCache(provider: provider)
+    final cache = DanmuSegmentCache(provider: provider,
+        onTrackChanged: provider is WindowsDanmuProvider ? (candidate) {
+          if (!mounted || !identical(_danmuProvider, provider) || !_allowWindowsBuiltin) return;
+          setState(() => _matchedDanmuCandidate = candidate);
+        } : null)
+      ..setVisibleModes(scroll: _danmuSettings.showScroll,
+          top: _danmuSettings.showTop, bottom: _danmuSettings.showBottom)
       ..setTimeOffsetMs(_danmuSettings.timeOffsetMs)
       ..setBlockFilter(_danmuSettings.buildBlockFilter());
     _danmuCache = cache;
@@ -8143,6 +8161,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     final cache = _danmuCache;
     if (cache == null) return;
     _danmuMatchToken?.cancel();
+    final provider = _danmuProvider;
+    if (provider is WindowsDanmuProvider) provider.pinTrack();
     final gen = ++_danmuSessionGen;
     _matchedDanmuCandidate = candidate;
     _pendingDanmuCandidates = const <DanmuCandidate>[];
@@ -8256,7 +8276,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _bindWindowsDanmu(WindowsDanmuProvider provider,
       DanmuSegmentCache cache, int gen, DanmuCancelToken token) async {
     bool valid() => mounted && !token.isCancelled && gen == _danmuSessionGen &&
-        _danmuSettings.effectiveEnabled && _allowWindowsBuiltin &&
+        _danmuSettings.effectiveEnabled && _danmuSettings.hasVisibleMode && _allowWindowsBuiltin &&
         identical(_danmuProvider, provider);
     if (!valid()) return;
     final ctx = _resolveDanmuMatchContext();
@@ -8279,6 +8299,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     try {
       final winner = await provider.select(query, _danmuSettings,
           () => _windowsDanmuClock, savedId: saved, cancelToken: token,
+          mayExpand: () => _playing,
           preview: (c) => unawaited(display(c)));
       if (!valid()) return;
       if (winner != null) {
@@ -8322,6 +8343,7 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   void _bindDanmuForCurrentEpisode() {
     if (OhosRuntime.isOhos ||
+        (Platform.isWindows && !_danmuSettings.hasVisibleMode) ||
         _isLiveStream ||
         !_danmuSettings.effectiveEnabled) {
       return;
@@ -8479,10 +8501,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (serverChanged && widget.debugDanmuProvider == null) {
       _rebuildDanmuPipeline();
     } else {
+      _danmuCache?.setVisibleModes(scroll: next.showScroll,
+          top: next.showTop, bottom: next.showBottom);
       _danmuCache?.setTimeOffsetMs(next.timeOffsetMs);
       _danmuCache?.setBlockFilter(next.buildBlockFilter());
     }
     if (next.effectiveEnabled && !_isLiveStream) {
+      if (Platform.isWindows && !next.hasVisibleMode) {
+        // Suspend reads without losing an explicit choice or cancelling
+        // an intentional manual catalogue search.
+        _danmuMatchToken?.cancel();
+        _danmuMatchToken = null;
+        _danmuCache?.cancelPendingRequests();
+        return;
+      }
       // Changing the display style while the initial catalogue is pending
       // must not restart a native search for every slider tick.
       final displayOnly = _usesWindowsBuiltin && prev.effectiveEnabled &&
@@ -8493,7 +8525,8 @@ class _PlayerScreenState extends State<PlayerScreen>
       if (!_danmuBoundForEpisode || serverChanged) {
         _bindDanmuForCurrentEpisode();
       } else {
-        _danmuCache?.onPlaybackTick(_position.inMilliseconds, playing: _playing);
+        _danmuCache?.onPlaybackTick(Platform.isWindows
+            ? _windowsDanmuClock : _position.inMilliseconds, playing: _playing);
       }
     } else {
       _danmuMatchToken?.cancel();
@@ -8611,6 +8644,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 : _windowsDanmuSearch(title, number, token)
             : null,
         allowWindowsBuiltin: Platform.isWindows && _allowWindowsBuiltin,
+        windowsTrackLabel: Platform.isWindows ? _windowsTrackLabel : null,
         onSelectCandidate: _isLiveStream
             ? null
             : (cand) {

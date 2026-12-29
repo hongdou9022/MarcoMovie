@@ -6,9 +6,12 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import 'block_filter.dart';
 import 'danmu_prefs.dart';
 import 'provider.dart';
 import 'windows_danmu_worker.dart';
+
+part 'windows_danmu_recovery.dart';
 
 String _key(String value) => sha256.convert(utf8.encode(value)).toString();
 
@@ -16,7 +19,8 @@ class _Episode {
   final String url;
   final String? tvId;
   final DanmuCandidate candidate;
-  _Episode(this.url, this.tvId, this.candidate);
+  final int? year;
+  _Episode(this.url, this.tvId, this.candidate, this.year);
 }
 
 class _Coverage {
@@ -131,6 +135,15 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
   final _segments = <_Coverage>[];
   _Coverage? _whole;
   _Episode? _playing;
+  DanmuEpisodeSession? _session;
+  _Automatic? _automatic;
+  int _selection = 0;
+
+  void pinTrack() {
+    _selection++;
+    _automatic = null;
+  }
+
   bool _closed = false;
 
   WindowsDanmuProvider({BuiltinJob? job})
@@ -138,6 +151,8 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
         _job = job ?? WindowsDanmuWorker().run;
 
   void close() {
+    pinTrack();
+    _session = null;
     _closed = true;
     for (final token in _tokens.toList()) {
       token.cancel();
@@ -152,6 +167,7 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
   Stream<BuiltinReply> _run(
       BuiltinReply query, DanmuCancelToken? parent) async* {
     if (_closed) return;
+    parent?.throwIfCancelled();
     final token = DanmuCancelToken();
     _tokens.add(token);
     parent?.onCancel(token.cancel);
@@ -174,7 +190,7 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
         if (done is Map) {
           if (done['failed'] != true) yield done as BuiltinReply;
         } else if (reply['group'] is List) {
-          yield {'shows': reply['group']};
+          yield {'shows': reply['group'], 'partial': true};
         }
       }
     } catch (_) {
@@ -204,6 +220,7 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     bool supplement,
     DanmuCancelToken? token, {
     required bool manual,
+    _Automatic? automatic,
     String savedId = '',
   }) async* {
     final title = q.title.replaceFirst(_suffix, '').trim();
@@ -223,6 +240,8 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     };
     final seen = <String>{};
     await for (final reply in _run(request, token)) {
+      if (reply['shows'] is! List) continue;
+      if (reply['partial'] != true) automatic?.complete.add(supplement);
       final rows = <_Episode>[];
       for (final show in reply['shows'] as List) {
         final source = prefix + (show['source'] as String);
@@ -236,13 +255,13 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
           continue;
         }
         final episodes = show['episodes'] as List;
-        final automatic = show['auto'];
+        final exactIndex = show['auto'];
         final ids = (manual || savedId.isNotEmpty) && episodes.length > 150
             ? await _ids(episodes)
             : null;
         token?.throwIfCancelled();
         for (var index = 0; index < episodes.length; index++) {
-          final exact = index == automatic;
+          final exact = index == exactIndex;
           if (!exact && !manual && savedId.isEmpty) continue;
           final row = episodes[index];
           final url = row['url'] as String;
@@ -257,11 +276,17 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
             episodeTitle: row['title'] as String,
             confidence: exact ? 1 : .5,
           );
-          final episode = _Episode(url, row['tvId'] as String?, candidate);
+          final year = int.tryParse('${show['year'] ?? ''}') ??
+              int.tryParse(
+                  RegExp(r'\(((?:19|20)\d\d)\)').firstMatch(name)?.group(1) ??
+                      '');
+          final episode =
+              _Episode(url, row['tvId'] as String?, candidate, year);
           _remember(episode);
           rows.add(episode);
         }
       }
+      automatic?.remember(rows);
       if (rows.isNotEmpty) yield rows;
     }
   }
@@ -318,18 +343,29 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     String savedId = '',
     DanmuCancelToken? cancelToken,
     void Function(DanmuCandidate)? preview,
+    bool Function()? mayExpand,
   }) async {
     if (!settings.effectiveEnabled ||
+        !settings.hasVisibleMode ||
         _closed ||
         settings.serverUrls.trim().isNotEmpty) {
       return null;
     }
+    cancelToken?.throwIfCancelled();
+    pinTrack();
+    final generation = _selection;
+    final pinned = savedId.isNotEmpty ||
+        query.originOverride.isNotEmpty ||
+        query.animeIdOverride.isNotEmpty ||
+        query.generated ||
+        query.isMovie;
     if (!isBinding(savedId)) savedId = '';
     if (savedId.isNotEmpty && _pages.containsKey(savedId)) {
       return _pages[savedId]!.candidate;
     }
     if (query.generated && savedId.isEmpty) return null;
-    final filter = settings.buildBlockFilter();
+    final visibility = WindowsDanmuVisibility.settings(settings);
+    final automatic = pinned ? null : _Automatic(query, visibility);
     final tried = <String>{};
     var bestCount = -1;
     _Episode? best;
@@ -338,22 +374,15 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     cancelToken?.onCancel(operation.cancel);
     final deadline = Timer(const Duration(seconds: 14), operation.cancel);
     int window() => math.max(0, position() + settings.timeOffsetMs) ~/ 30000;
-    int count(_Coverage data, int index) => data
-        .slice(index)
-        .where((item) =>
-            (item.mode == 1
-                ? settings.showScroll
-                : item.mode == 4
-                    ? settings.showBottom
-                    : settings.showTop) &&
-            !filter.isBlocked(item.text))
-        .length;
+    int count(_Coverage data, int index) =>
+        visibility.count(data.slice(index), index);
     int? comparedWindow;
+    bool deferred = false;
     try {
       for (final extra in [false, true]) {
         var attempts = 0;
         await for (final group in _catalog(query, extra, operation,
-            manual: false, savedId: savedId)) {
+            manual: false, savedId: savedId, automatic: automatic)) {
           for (final episode in group) {
             operation.throwIfCancelled();
             if (_closed) return null;
@@ -380,7 +409,11 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
                 bestCount = visible;
                 best = episode;
                 winning = segment;
-                if (visible >= dense ||
+                deferred = automatic != null &&
+                    visible < dense &&
+                    mayExpand?.call() == false;
+                if (deferred ||
+                    visible >= dense ||
                     query.originOverride.startsWith(prefix)) {
                   return episode.candidate;
                 }
@@ -400,7 +433,21 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
       deadline.cancel();
       cancelToken?.removeCancelHook(operation.cancel);
       operation.cancel();
+      if (automatic != null &&
+          best != null &&
+          !_closed &&
+          generation == _selection &&
+          comparedWindow == window() &&
+          cancelToken?.isCancelled != true) {
+        automatic.selectedId = best.candidate.boundEpisodeId;
+        if (!deferred) {
+          automatic.record((comparedWindow!, visibility.key), best);
+        }
+        _automatic = automatic;
+      }
     }
+    cancelToken?.throwIfCancelled();
+    if (generation != _selection || comparedWindow != window()) return null;
     if (winning != null) _cache(winning);
     return best?.candidate;
   }
@@ -411,16 +458,39 @@ class WindowsDanmuProvider implements DanmuProvider, SerialDanmuProvider {
     cancelToken?.throwIfCancelled();
     final episode = _pages[boundEpisodeId];
     if (_closed || episode == null) throw const DanmuCancelledException();
+    final state = _automatic;
+    if (state != null && state.selectedId != boundEpisodeId) pinTrack();
     _playing = episode;
-    return DanmuEpisodeSession(boundEpisodeId: boundEpisodeId, segmented: true);
+    return _session =
+        DanmuEpisodeSession(boundEpisodeId: boundEpisodeId, segmented: true);
   }
 
   @override
   Future<List<DanmuItem>> fetchWindow(
       DanmuEpisodeSession session, int windowIndex,
       {DanmuCancelToken? cancelToken}) async {
+    final token = cancelToken ?? DanmuCancelToken();
+    final rows = await readTrack(session, windowIndex, cancelToken: token);
+    final state = _automatic;
+    if (state == null) return rows;
+    final changed =
+        await reviewWindow(session, windowIndex, rows, state.initial, token);
+    token.throwIfCancelled();
+    if (changed == null ||
+        _automatic != state ||
+        !identical(session, _session)) {
+      return rows;
+    }
+    _playing = changed._track;
+    return changed.items;
+  }
+
+  /// Raw read used for prefetch and immediate display before any later review.
+  Future<List<DanmuItem>> readTrack(
+      DanmuEpisodeSession session, int windowIndex,
+      {DanmuCancelToken? cancelToken}) async {
     final ep = _playing;
-    if (ep == null || ep.candidate.boundEpisodeId != session.boundEpisodeId) {
+    if (ep == null || !identical(session, _session)) {
       throw const DanmuCancelledException();
     }
     final segment = await _load(ep, windowIndex, cancelToken);

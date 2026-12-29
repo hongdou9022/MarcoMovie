@@ -2,6 +2,8 @@
 // O(N) user block filter with strict whitelist recursive-descent static ReDoS rejection.
 // Validation rules mirror Java DanmuProvider.BlockFilter 100% identically.
 
+import 'dart:convert';
+
 class DanmuRuleValidationResult {
   final bool valid;
   final String error;
@@ -1111,6 +1113,12 @@ class DanmuBlockFilter {
   final List<RegExp> _regexRules;
 
   const DanmuBlockFilter._(this._plainLowerRules, this._regexRules);
+
+  /// Compare compiled filters when a settings update changes only the style.
+  String get ruleKey => jsonEncode([
+        _plainLowerRules,
+        [for (final rule in _regexRules) rule.pattern],
+      ]);
 
   bool get isEmpty => _plainLowerRules.isEmpty && _regexRules.isEmpty;
 
