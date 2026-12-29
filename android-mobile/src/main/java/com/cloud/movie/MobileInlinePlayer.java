@@ -2818,23 +2818,14 @@ final class MobileInlinePlayer {
                     () -> ownsInlinePlayer(mp, serial) && a.inlinePlayer == this
                             && a.foreground && prepared && !userPaused && !pausedForBackground && !userSeeking,
                     () -> {
-                        if (!MobileVodRecovery.budget(ep, android.os.SystemClock.elapsedRealtime(), false)
-                                || videoSnap == null || videoSnap.lines == null || lineSnap == null) return;
-                        java.util.Set<String> tried = PlaybackLineSelection.tried(ep, lineSnap);
-                        MobileLineJournal.observe(a, mp, siteSnap.key, videoSnap.id, lineSnap, ep.name, 2);
-                        for (Cms.Line alt : MobileLineJournal.ranked(a, siteSnap, videoSnap, lineSnap,
-                                rawEpisode, videoSnap.lines)) {
-                            if (alt == lineSnap || tried.contains(PlaybackLineSelection.lineKey(alt))) continue;
-                            Cms.Episode target = PlaybackLineSelection.sibling(alt, lineSnap, rawEpisode);
-                            if (target == null || !PlaybackController.canAutoHopToLine(a, siteSnap, alt, target)) continue;
-                            PlaybackLineSelection.markHop(ep, lineSnap, target);
-                            MobileVodRecovery.mark(target);
-                            int pos = MobileTransferClock.confirmed(ep, target, mp.getCurrentPosition(), mp.getDuration());
-                            a.toast("线路持续卡顿，切换至 " + alt.name);
-                            a.resumeAt = pos;
-                            startEpisode(siteSnap, videoSnap, alt, target, tmdbId, isTv, seasonNum, epNum, null, false);
-                            return;
-                        }
+                        MobileRecoveryTarget next = MobileRecoveryTarget.afterStall(
+                                a, mp, siteSnap, videoSnap, lineSnap, ep, rawEpisode, rawEpisode);
+                        if (next == null) return;
+                        int pos = next.commitStallHop(mp, ep, lineSnap);
+                        a.toast("线路持续卡顿，切换至 " + next.line.name);
+                        a.resumeAt = pos;
+                        startEpisode(siteSnap, videoSnap, next.line, next.episode,
+                                tmdbId, isTv, seasonNum, epNum, null, false);
                     });
         };
         mp.setOnBufferingListener(buffering);
@@ -3053,31 +3044,15 @@ final class MobileInlinePlayer {
                                                     : 0;
                                     if (curLineIdx >= 0
                                             && hopCount < Math.min(3, video.lines.size() - 1)) {
-                                        Cms.Line nextLine = null;
-                                        Cms.Episode nextEp = null;
-                                        java.util.Set<String> triedLines=PlaybackLineSelection.tried(rawEpisode,activeLine);
-                                        for (Cms.Line candLine : MobileLineJournal.ranked(a,site,video,activeLine,rawEpisode,video.lines)) {
-                                            if (candLine == null || candLine == activeLine || triedLines.contains(PlaybackLineSelection.lineKey(candLine)))
-                                                continue;
-                                            Cms.Episode candEp =
-                                                    PlaybackController.findMatchingEpisode(
-                                                            candLine, activeLine, rawEpisode);
-                                            if (candEp != null
-                                                    && PlaybackController.canAutoHopToLine(
-                                                            a, site, candLine, candEp)) {
-                                                nextLine = candLine;
-                                                nextEp = candEp;
-                                                break;
-                                            }
-                                        }
-                                        if (nextEp != null
-                                                && nextLine != null
-                                                && nextLine != activeLine) {
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterError(
+                                                a, site, video, activeLine, rawEpisode, rawEpisode);
+                                        if (next != null) {
+                                            Cms.Line nextLine = next.line;
+                                            Cms.Episode nextEp = next.episode;
                                             if (nextEp.media == null) {
                                                 nextEp.media = new JSONObject();
                                             }
-                                            PlaybackLineSelection.markHop(rawEpisode,activeLine,nextEp);
-                                            MobileVodRecovery.mark(nextEp);
+                                            next.markHop(rawEpisode, activeLine);
                                             int position = captureResumePosition();
                                             if (!prepared && a.resumeAt > 0
                                                     && (a.historyRecovery != null || a.historyFallbackBookmark != null)) {

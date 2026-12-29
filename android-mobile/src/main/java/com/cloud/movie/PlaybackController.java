@@ -3863,18 +3863,21 @@ final class PlaybackController {
         MoviePlayer.OnBufferingListener buffering = buf -> {
                     if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                         SeekCommitGuard.forHost(a).buffering = buf;
-                        if(s!=null&&!"live".equals(s.key))MobileVodRecovery.event(a,ready,s,buf,
-                            () -> ownsFullscreenPlayer(a, ticket, sessionId, ready) && a.foreground
-                                    && a.prepared && a.playing && !SeekCommitGuard.forHost(a).isPendingSeek(),
-                            ()->{if(!MobileVodRecovery.budget(ep,android.os.SystemClock.elapsedRealtime(),false)||v==null||v.lines==null||a.activeLine==null)return;
-                                java.util.Set<String> seen=PlaybackLineSelection.tried(ep,a.activeLine);
-                                MobileLineJournal.observe(a,ready,s.key,v.id,a.activeLine,ep.name,2);
-                                for(Cms.Line alt:MobileLineJournal.ranked(a,s,v,a.activeLine,ep,v.lines)){if(alt==a.activeLine||seen.contains(PlaybackLineSelection.lineKey(alt)))continue;
-                                  Cms.Episode candidate=PlaybackLineSelection.sibling(alt,a.activeLine,a.activeEpisode==null?ep:a.activeEpisode);
-                                  if(candidate==null||!canAutoHopToLine(a,s,alt,candidate))continue;
-                                  PlaybackLineSelection.markHop(ep,a.activeLine,candidate);MobileVodRecovery.mark(candidate);a.resumeAt=MobileTransferClock.confirmed(ep,candidate,ready.getCurrentPosition(),ready.getDuration());
-                                  a.toast("线路持续卡顿，切换至 "+alt.name);rememberEpisodeOnBackStack(a,alt,candidate);resolveWithinRequest(a,s,v,alt,candidate);return;
-                                }});
+                        if (s != null && !"live".equals(s.key)) {
+                            MobileVodRecovery.event(a, ready, s, buf,
+                                    () -> ownsFullscreenPlayer(a, ticket, sessionId, ready) && a.foreground
+                                            && a.prepared && a.playing && !SeekCommitGuard.forHost(a).isPendingSeek(),
+                                    () -> {
+                                        Cms.Episode selected = a.activeEpisode == null ? ep : a.activeEpisode;
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterStall(
+                                                a, ready, s, v, a.activeLine, ep, selected, ep);
+                                        if (next == null) return;
+                                        a.resumeAt = next.commitStallHop(ready, ep, a.activeLine);
+                                        a.toast("线路持续卡顿，切换至 " + next.line.name);
+                                        rememberEpisodeOnBackStack(a, next.line, next.episode);
+                                        resolveWithinRequest(a, s, v, next.line, next.episode);
+                                    });
+                        }
                         if ("live".equals(s.key)) {
                             if (buf) {
                                 cancelFullscreenLiveHealthyReset(a);
@@ -4226,31 +4229,14 @@ final class PlaybackController {
                                     int hopCount = ep.media.optInt("_lineHopCount", 0);
                                     if (curLineIdx >= 0
                                             && hopCount < Math.min(3, v.lines.size() - 1)) {
-                                        Cms.Line chosenHopLine = null;
-                                        Cms.Episode chosenHopEp = null;
                                         Cms.Episode refEp =
                                                 a.activeEpisode != null ? a.activeEpisode : ep;
-                                        java.util.Set<String> tried =
-                                                PlaybackLineSelection.tried(ep, a.activeLine);
-                                        for (Cms.Line candLine : MobileLineJournal.ranked(a,s,v,a.activeLine,refEp,v.lines)) {
-                                            if (candLine == null || candLine == a.activeLine
-                                                    || tried.contains(PlaybackLineSelection.lineKey(candLine)))
-                                                continue;
-                                            Cms.Episode candEp =
-                                                    findMatchingEpisode(
-                                                            candLine, a.activeLine, refEp);
-                                            if (candEp != null
-                                                    && canAutoHopToLine(a, s, candLine, candEp)) {
-                                                chosenHopLine = candLine;
-                                                chosenHopEp = candEp;
-                                                break;
-                                            }
-                                        }
-                                        final Cms.Line nextLine = chosenHopLine;
-                                        final Cms.Episode nextEp = chosenHopEp;
-                                        if (nextLine != null && nextEp != null) {
-                                            PlaybackLineSelection.markHop(ep, a.activeLine, nextEp);
-                                            MobileVodRecovery.mark(nextEp);
+                                        MobileRecoveryTarget next = MobileRecoveryTarget.afterError(
+                                                a, s, v, a.activeLine, ep, refEp);
+                                        if (next != null) {
+                                            Cms.Line nextLine = next.line;
+                                            Cms.Episode nextEp = next.episode;
+                                            next.markHop(ep, a.activeLine);
                                             int anchor = !a.prepared && a.resumeAt > 0 ? a.resumeAt
                                                     : resolveFallbackResumePosition(currentPos, bookmarkPos, a.resumeAt);
                                             if (unavailable && !a.prepared && a.historyFallbackBookmark == null && a.historyRecovery == null) {
