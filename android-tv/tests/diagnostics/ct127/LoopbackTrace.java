@@ -210,7 +210,7 @@ final class LoopbackTrace implements AnalyticsListener, TransferListener, Extrac
     }
 
     @Override public void onPlayerError(EventTime time, PlaybackException error) {
-        trace.add(PLAYER_ERROR, p, fault(error), error.errorCode, kind(error),
+        trace.playerError(p, error, fault(error), kind(error),
                 time.currentPlaybackPositionMs, time.totalBufferedDurationMs);
     }
 

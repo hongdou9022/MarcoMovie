@@ -5,11 +5,13 @@ import android.os.SystemClock;
 import androidx.media3.common.C;
 import androidx.media3.common.ParserException;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.extractor.DefaultExtractorInput;
@@ -234,6 +236,31 @@ public final class PlaybackChecks {
         check(sampling.takeStackDelay() == -1);
     }
 
+    static PlaybackException timeout(Throwable cause) {
+        return new PlaybackException("do-not-log StuckPlayerException", cause,
+                PlaybackException.ERROR_CODE_TIMEOUT);
+    }
+
+    private static void timeoutCauses() {
+        PlaybackTrace trace = new PlaybackTrace();
+        LoopbackTrace media = new LoopbackTrace(trace, 7, FIXTURE, null, null);
+        media.onPlayerError(TIME, timeout(new StuckPlayerException(
+                StuckPlayerException.STUCK_PLAYING_NO_PROGRESS, 30000)));
+        media.onPlayerError(TIME, timeout(new ExoTimeoutException(
+                ExoTimeoutException.TIMEOUT_OPERATION_RELEASE)));
+        media.onPlayerError(TIME, timeout(new IllegalStateException("StuckPlayerException do-not-log")));
+        media.onPlayerError(TIME, timeout(null));
+        String output = trace.finish(4, false);
+        System.out.print(output);
+        check(output.contains("PLAYER_ERROR p=7 fault=0 code=1003 kind=0 pos=4400 buffered=85600"));
+        check(output.contains("TIMEOUT_CAUSE p=7 type=1 depth=1 stuck=2 operation=-1"));
+        check(output.contains("TIMEOUT_CAUSE p=7 type=2 depth=1 stuck=-1 operation=1"));
+        check(output.contains("TIMEOUT_CAUSE p=7 type=3 depth=1 stuck=-1 operation=-1"));
+        check(output.contains("TIMEOUT_CAUSE p=7 type=0 depth=0 stuck=-1 operation=-1"));
+        check(!output.contains("do-not-log") && !output.contains("StuckPlayerException"));
+        check(output.contains("errors=4 dropped=0 stage=4 ok=0"));
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
@@ -241,6 +268,7 @@ public final class PlaybackChecks {
         menu();
         pressure();
         sampleBudget();
+        timeoutCauses();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
 }

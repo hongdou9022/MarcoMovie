@@ -1,6 +1,9 @@
 package com.cloud.movie.tv;
 
 import android.os.SystemClock;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.util.StuckPlayerException;
+import androidx.media3.exoplayer.ExoTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,6 +23,7 @@ final class PlaybackTrace {
         END("p r received"), INPUT("p fault r start end status first last total length received pos peek kind"),
         LOAD_ERROR("p fault task start length loaded kind http"),
         PLAYER_ERROR("p fault code kind pos buffered"),
+        TIMEOUT_CAUSE("p type depth stuck operation"),
         WAIT("posted delay"), QUEUE("samples max pending"), STOP("stage ok");
 
         final String[] fields;
@@ -49,6 +53,27 @@ final class PlaybackTrace {
 
     static int bit(boolean yes) {
         return yes ? 1 : 0;
+    }
+
+    // Keep the original error row. Type 0 = no cause, 1 = Media3 stuck detector,
+    // 2 = ExoPlayer operation timeout, 3 = other. Depth 1 is the direct cause.
+    synchronized void playerError(int p, PlaybackException error, int fault, int kind,
+            long position, long buffered) {
+        add(Event.PLAYER_ERROR, p, fault, error.errorCode, kind, position, buffered);
+        if (error.errorCode != PlaybackException.ERROR_CODE_TIMEOUT) return;
+        Throwable cause = error.getCause();
+        for (int depth = 1; cause != null && depth <= 12; depth++, cause = cause.getCause()) {
+            if (cause instanceof StuckPlayerException) {
+                add(Event.TIMEOUT_CAUSE, p, 1, depth, ((StuckPlayerException) cause).stuckType, -1);
+                return;
+            }
+            if (cause instanceof ExoTimeoutException) {
+                add(Event.TIMEOUT_CAUSE, p, 2, depth, -1, ((ExoTimeoutException) cause).timeoutOperation);
+                return;
+            }
+        }
+        boolean missing = error.getCause() == null;
+        add(Event.TIMEOUT_CAUSE, p, missing ? 0 : 3, missing ? 0 : 1, -1, -1);
     }
 
     synchronized void add(Event event, long... values) {
