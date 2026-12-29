@@ -27,13 +27,14 @@ final class TvViewingEvent {
     }
 
     static TvViewingEvent history(String media, String line, String edition, String episode,
-            boolean remove, JSONObject previous, long revision) throws JSONException {
+            boolean remove, JSONObject source, JSONObject previous, long revision) throws JSONException {
         if (remove) {
             JSONObject op = LibraryWire.op("history.remove", media, revision).put("clearProgress", false);
             return new TvViewingEvent(op, false, null);
         }
         if (previous != null && episode.equals(previous.optString("episodeId"))
                 && edition.equals(previous.optString("editionId", "main"))
+                && (source == null || source.getString("sourceId").equals(previous.optString("sourceId")))
                 && line.equals(previous.optString("lineId")) && !previous.optBoolean("hidden"))
             return UNCHANGED;
         JSONObject op = LibraryWire.op("history.update", media, revision).put("lineId", line)

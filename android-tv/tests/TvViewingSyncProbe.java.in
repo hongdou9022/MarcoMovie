@@ -40,7 +40,10 @@
         switch(task){
             case "rebind":case "legacy":case "withdraw":active.rebind(task);break;
             case "full":active.storageFull();break;
-            case "edition":active.edition();break;
+            case "edition":case "source":case "explicit":case "pinned":case "pinned-sample":case "preview":
+            case "held":
+                active.transition(task);break;
+            case "sequence":case "overlap":case "commit":case "recover":active.deltas(task);break;
             case "sample":case "clear":case "clear-v1":active.sampleBeforeRestart(task);break;
             case "cold":case "cleared":active.cold(task.equals("cleared"));break;
             case "account":active.accounts();break;
@@ -155,24 +158,98 @@
         require(cursor()==log.length(),"retry after SQLite full");
     }
 
-    void edition() throws Exception {
-        seedTv();
-        source("shorter","show","line","short","cut");
-        pull();
-        JSONArray before=cards(Prefs.WATCH_HISTORY);
-        JSONObject next=row(4,17000).put("id","short");
+    void playRow(JSONObject next,boolean boundary){
+        JSONArray before=cards(Prefs.WATCH_HISTORY),after=new JSONArray().put(next);
+        for(int i=0;i<before.length();i++){
+            JSONObject old=before.getJSONObject(i);
+            if(!tvEntry(old).equals(tvEntry(next)))after.put(old);
+        }
+        WatchHistory.boundary=boundary;
         SharedPreferences.Editor edit=raw.edit();
-        record(a,owner,edit,Prefs.WATCH_HISTORY,before,new JSONArray().put(next).put(before.get(0)));
-        edit.apply();
-        String name=pending+key("history",site,"short");
+        record(a,owner,edit,Prefs.WATCH_HISTORY,before,after);
+        edit.putString(Prefs.WATCH_HISTORY,after.toString()).apply();
+    }
+
+    void transition(String task) throws Exception {
+        seedTv();
+        latest("history","show").getJSONObject("value").put("sourceId","binding");
+        boolean same=!task.equals("edition") && !task.equals("source");
+        String id=same?"vod":"other",ed=task.equals("source")?"main":"cut";
+        source("replacement","show","line",id,ed);
+        long revision=high();
+        log.put(change("progress","cut-4",remote("show",4,52000).put("editionId","cut").put("progressId","cut-4")));
+        pull();
+        if(task.equals("held")){
+            heldEdition();
+            return;
+        }
+        if(same){
+            require(resume(a,site,id,"第4集",3)==-1,"ambiguous cut");
+            if(task.equals("pinned-sample")){
+                raw.edit().putString(editionOption("line",id),"main").apply();
+                playRow(row(4,31000),false);
+                require(!hasWork() && resume(a,site,id,"第4集",3)==31000,"missing main timer");
+            }
+            raw.edit().putString(editionOption("line",id),ed).apply();
+            require(resume(a,site,id,"第4集",3)==52000,"wrong selected cut");
+        }
+        if(task.equals("preview")){
+            playRow(row(4,0),false);
+            require(!hasWork(),"preview opened a cut");
+        }
+        JSONObject next=row(4,57000).put("id",id);
+        // A changed version can have exactly the same timestamp and playback position.
+        if(task.equals("explicit"))next=card(id).put("cloudEdition",ed);
+        playRow(next,!task.equals("pinned-sample") && !task.equals("preview"));
+        String name=pending+key("history",site,id),progress=pending+key("progress",site,id)+".ep-4";
+        require(raw.contains(name) && raw.contains(progress),"missing transition "+task);
+        JSONObject item=new JSONObject(raw.getString(name,"{}"));
         open();
         try{
-            JSONObject flight=prepare(name,new JSONObject(raw.getString(name,"{}")));
-            require(flight!=null,"changed cut dropped from history");
+            JSONObject flight=prepare(name,item);
+            require(flight!=null,"changed source dropped from history "+task);
             JSONObject op=flight.getJSONObject("request").getJSONArray("operations").getJSONObject(0);
-            require("history.update".equals(op.getString("type")) && "cut".equals(op.getString("editionId"))
-                    && "shorter".equals(op.getString("sourceId")),"wrong cut "+op);
+            require("history.update".equals(op.getString("type")) && ed.equals(op.getString("editionId"))
+                    && "replacement".equals(op.getString("sourceId")) && revision==op.getLong("sourceRevision")
+                    && "ep-4".equals(op.getString("episodeId")),"wrong target "+op);
+            JSONObject point=new JSONObject(raw.getString(progress,"{}"));
+            require("replacement".equals(point.getString("capturedSource"))
+                    && ed.equals(point.getJSONObject("row").getString("cloudEdition")),"wrong opening progress");
+            log.put(change("history","show",new JSONObject(op.toString()).put("watchedAt",now+1)));
+            pages(false,null);
+            require(prepare(name,item.put("observed",cursor()))==null && !raw.contains(name),"duplicate pointer");
+            raw.edit().remove(progress).apply();
+            project();
+            JSONObject card=card(id);
+            require(ed.equals(card.getString("cloudEdition")) && card.getInt("position")==(
+                    ed.equals("main")?290261:52000),"bad projected target "+card);
+            if(same){
+                playRow(row(4,60000),false);
+                playRow(row(4,61000),false);
+                require(!hasWork() && resume(a,site,id,"第4集",3)==61000,"unchanged pin uploaded timers");
+            }
         }finally{db.close();}
+    }
+
+    void heldEdition() throws Exception {
+        String progress=pending+key("progress",site,"vod")+".ep-4";
+        raw.edit().putString(editionOption("line","vod"),"main").apply();
+        SharedPreferences.Editor edit=raw.edit();
+        stage(edit,"progress",row(4,29000),false);
+        edit.apply();
+        playRow(row(4,31000),false);
+        require(raw.contains(sampleKey(site,"vod")),"missing timer before rejection");
+        consume(progress,new JSONObject(raw.getString(progress,"{}")),"conflict");
+        String frozen=raw.getString(progress,null);
+        raw.edit().putString(editionOption("line","vod"),"cut").apply();
+        playRow(row(4,57000),false);
+        require(frozen.equals(raw.getString(progress,null)) && !hasWork(),"held choice replaced");
+        Map<String,Integer> retained=new HashMap<>();
+        for(String k:raw.getAll().keySet())if(k.startsWith(setting+"retained.")){
+            JSONObject point=new JSONObject(raw.getString(k,"{}"));
+            retained.put(point.getString("capturedSource"),point.getJSONObject("row").getInt("position"));
+        }
+        require(retained.equals(Map.of("binding",31000,"replacement",57000)),"mixed held cuts "+retained);
     }
 
     void sampleBeforeRestart(String task) throws Exception {
@@ -348,12 +425,88 @@
         }
     }
 
+    // Count main-table changes independently of temp.pages and page-file reuse.
+    int inserted,deleted;
+    void watchWrites(){
+        db.connection.addUpdateListener((type,schema,table,rowid)->{
+            if(!"main".equals(schema) || !"entity".equals(table))return;
+            if(type==org.sqlite.SQLiteUpdateListener.Type.DELETE)deleted++;
+            else inserted++;
+        });
+    }
+
+    void applyDelta(JSONObject response) throws Exception {
+        injected.add(response);
+        inserted=deleted=0;
+        pages(false,null);
+    }
+
+    JSONObject delta(long start,boolean restore){
+        JSONObject position=change("progress","show-ep-4",remote("show",4,restore?9000:6500))
+                .put("revision",start+1);
+        JSONObject favorite=change("favorite","show",restore?
+                new JSONObject().put("mediaId","show").put("addedAt",now+1):null).put("revision",start+2);
+        return page(start+2,new JSONArray().put(position).put(favorite),null);
+    }
+
+    void deltas(String task) throws Exception {
+        Path file=Path.of("prefs.json");
+        boolean recovery=task.equals("recover");
+        if(recovery){
+            raw.data.putAll(new JSONObject(Files.readString(file)).toMap());
+            wireVersion=raw.getInt(setting+"wire",1);
+        }else{
+            seedTv();
+            pull();
+        }
+        long start=cursor();
+        String ref="show\nmain\nep-4";
+        open();
+        try{
+            watchWrites();
+            if(task.equals("sequence")){
+                JSONObject point=latest("progress","show-ep-4");
+                long previous=point.getLong("revision")-1;
+                point.getJSONObject("value").put("sessionSeq",2);
+                raw.edit().putLong(setting+"cursor",previous).apply();
+                applyDelta(page(start,new JSONArray().put(point),null));
+                require(find("progress",ref).getLong("sessionSeq")==2 && inserted==1,"lost same-revision sequence");
+                raw.edit().putLong(setting+"cursor",previous).apply();
+                applyDelta(page(start,new JSONArray().put(point),null));
+                require(inserted+deleted==0 && find("progress",ref).getLong("sessionSeq")==2,"rewrote sequence");
+                return;
+            }
+            if(task.equals("commit"))Files.writeString(file,new JSONObject(raw.data).toString());
+            if(recovery)require(find("progress",ref).getLong("positionMs")==6500
+                    && find("favorite","show")==null,"wrong crash window");
+            JSONObject first=delta(start,false);
+            applyDelta(first);
+            project();
+            require(cursor()==start+2 && card("vod").getInt("position")==6500
+                    && cards(Prefs.FAVORITES).length()==0,"wrong delta");
+            require(inserted==(recovery?0:1) && deleted==(recovery?0:1),
+                    "unexpected writes inserts="+inserted+" deletes="+deleted);
+            if(!task.equals("overlap"))return;
+            JSONObject later=delta(cursor(),true);
+            applyDelta(later);
+            raw.edit().putLong(setting+"cursor",start).apply();
+            applyDelta(first);
+            long position=find("progress",ref).getLong("positionMs");
+            boolean favorite=find("favorite","show")!=null;
+            require(position==9000 && favorite && inserted+deleted==0,
+                    "old prefix position="+position+" favorite="+favorite+" writes="+(inserted+deleted));
+            applyDelta(later);
+            require(cursor()==start+4 && inserted+deleted==0,"rewrote overlapping tail");
+        }finally{db.close();}
+    }
+
     void volume(String mode) throws Exception {
         wireVersion=2;
         String name="library-"+owner+".db";
         files=new File[]{new File(name),new File(name+"-wal"),new File(name+"-shm"),new File(name+"-journal")};
         open();
         try(BufferedReader input=Files.newBufferedReader(Path.of("../pages.jsonl"))){
+            watchWrites();
             db.execSQL("PRAGMA journal_mode="+mode);
             try(Cursor c=db.rawQuery("PRAGMA journal_mode",null)){
                 require(c.moveToFirst() && mode.equals(c.getString(0)),"journal mode");
@@ -385,10 +538,18 @@
     }
 
     void measure(String stage,boolean full) throws Exception {
+        inserted=deleted=0;
+        long before=scalar("SELECT total_changes()");
         long start=System.nanoTime();
         pages(full,null);
         long applied=System.nanoTime();
+        long changed=scalar("SELECT total_changes()")-before-(full?90000:3);
+        require(changed==inserted+deleted && scalar("SELECT changes()")==inserted,"write counter mismatch");
+        System.out.println(stage+" main inserts="+inserted+" deletes="+deleted);
+        boolean retry=stage.equals("replay");
+        require(inserted==(full?90000:retry?0:1) && deleted==(full||retry?0:2),"unexpected main writes");
         db.queries=0;
+        long projectionStart=System.nanoTime();
         project();
         long done=System.nanoTime();
         require(db.queries==51 && db.maxBinds==100 && cursor()==(full?90000:90003),"projection or cursor");
@@ -400,7 +561,7 @@
             bytes+=raw.getString(field,"").getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         System.out.printf(Locale.ROOT,
                 "%s apply_ms=%.1f project_ms=%.1f rows=%d queries=%d cardBytes=%d tempLogical=%d files=%s%n",
-                stage,(applied-start)/1e6,(done-applied)/1e6,rows,db.queries,bytes,temp,Arrays.toString(sampleSize()));
+                stage,(applied-start)/1e6,(done-projectionStart)/1e6,rows,db.queries,bytes,temp,Arrays.toString(sampleSize()));
         JSONArray history=cards(Prefs.WATCH_HISTORY), favorites=cards(Prefs.FAVORITES);
         int count=full?5000:4999;
         require(history.length()==count && favorites.length()==count,"card counts");

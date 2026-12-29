@@ -33,6 +33,7 @@ def run(before, extend=None):
     methods = [
         section(lib, "    private String sampleKey(", "    static void userSeek("),
         section(lib, "    private final MainActivity a;", "    private void stampSource("),
+        section(lib, "    private String editionOption(", "    private String playbackEdition("),
         section(lib, "    private static JSONObject sampleRow(", "    private long remoteSeekDelay("),
         section(lib, "    static void afterHistory(", "    // UI confirmations"),
         section(lib, "    static TvScopedFavorite favoriteScope(", "    static boolean recoverFavorite("),
