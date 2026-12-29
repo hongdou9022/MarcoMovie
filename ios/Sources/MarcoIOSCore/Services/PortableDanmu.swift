@@ -181,6 +181,8 @@ struct DanmuWindowScore {
 }
 
 public extension DanmuSettings {
+    var hasVisibleDanmu: Bool { enabled && (showScroll || showTop || showBottom) }
+
     func allows(_ mode: DanmuMode) -> Bool {
         switch mode {
         case .scroll: return showScroll

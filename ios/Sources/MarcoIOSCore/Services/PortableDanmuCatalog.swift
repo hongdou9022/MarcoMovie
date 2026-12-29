@@ -31,12 +31,28 @@ actor PortableDanmuCatalog {
         let stored: TimeInterval
     }
     private let engine: any PortableDanmuEngine
-    private var searches: [(Search, [DanmuMatchCandidate], TimeInterval)] = []
+    private struct Directory {
+        let matches: [DanmuMatchCandidate]
+        let complete: Bool
+        let retryAfter: TimeInterval
+        let expires: TimeInterval
+    }
+    // Only visibility affects density. Never retain credentials or style in a review key.
+    private struct Review: Hashable {
+        let search: Search
+        let index: Int
+        let modes: [Bool]
+        let rules: [String]
+    }
+    private var searches: [Search: Directory] = [:]
+    private var reviews: [(Review, DanmuMatchCandidate?, TimeInterval)] = []
+    private var generation: UInt64 = 0
     private var segments: [Entry] = []
     private var whole: Entry?
     private var preferred: (Search, DanmuMatchCandidate)?
     private enum Event: Sendable {
         case choices([DanmuMatchCandidate])
+        case directory([DanmuMatchCandidate])
         case finished
         case response(DanmuTrack?)
         case deadline
@@ -54,6 +70,7 @@ actor PortableDanmuCatalog {
                     animeTitle: show.title.contains("://") ? "未标片名" : show.title, episodeId: item.url,
                     episodeTitle: item.title.isEmpty || item.title.contains("://") ? "未标集号" : item.title)
                 candidate.portableTVId = item.tvId
+                candidate.portableYear = show.year > 0 ? show.year : nil
                 output.append(candidate)
             }
         }
@@ -157,49 +174,118 @@ actor PortableDanmuCatalog {
         return track
     }
 
-    // Process exact groups as they arrive. A dense first window cancels both
-    // unfinished directory work and any outstanding network requests in that VM.
+    private func checkCurrent(_ operation: UInt64) throws {
+        try Task.checkCancellation()
+        guard generation == operation else { throw CancellationError() }
+    }
+
+    /// The protocol already requires a unique exact match. Replacing an active track
+    /// additionally requires compatible years, edition and segment labels. Strip only
+    /// known catalog presentation tags. Ambiguous edits remain available manually.
+    private static func compatible(_ a: DanmuMatchCandidate, _ b: DanmuMatchCandidate) -> Bool {
+        guard a.portableYear == b.portableYear else { return false }
+        func label(_ raw: String) -> String {
+            raw.precomposedStringWithCompatibilityMapping.lowercased()
+                .replacingOccurrences(of: #"【[^【】]{0,48}】\s*from\s+[\w.&+ -]+$"#, with:"",options:.regularExpression)
+                .replacingOccurrences(of: #"^【[a-z0-9]+】|\((?:19|20)\d\d\)$"#, with:"", options:.regularExpression)
+                .filter { !$0.isWhitespace }
+        }
+        func episode(_ name: String) -> String {
+            let value = label(name)
+            if value.range(of: #"^(?:第|ep)?0*[1-9]\d{0,4}[集话]?$"#, options:.regularExpression) != nil,
+               let ordinal = Int(value.filter(\.isNumber)) { return String(ordinal) }
+            return value
+        }
+        let title = label(a.animeTitle), name = episode(a.episodeTitle)
+        guard !title.isEmpty, !name.isEmpty, title == label(b.animeTitle), name == episode(b.episodeTitle),
+              title != "未标片名", name != "未标集号" else { return false }
+        return (title + name).range(of: #"剪辑|删减|加长|重制|导演版|抢先|预告|花絮|片头|时间轴|精简|cut|trailer|preview"#,
+                                     options: .regularExpression) == nil
+    }
+
     func automatic(_ query: PortableDanmuQuery, scope: Scope, index: Int,
-                   settings: DanmuSettings) async throws -> DanmuTrack? {
-        guard settings.enabled, settings.showScroll || settings.showBottom || settings.showTop,
+                   settings: DanmuSettings, playing: Bool = true,
+                   onCurrent: (@Sendable (DanmuTrack) async -> Void)? = nil) async throws -> DanmuTrack? {
+        try Task.checkCancellation()
+        generation &+= 1
+        let operation = generation
+        guard playing, settings.hasVisibleDanmu,
+              settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let title = query.title, let episode = query.episode, query.generated != true,
               (0..<2880).contains(index) else { return nil }
+
+        func search(_ supplement: Bool) -> Search {
+            Search(scope: scope, title: title, year: query.year, episode: episode, season: query.season,
+                   hints: query.hints, movie: query.movie == true, supplement: supplement)
+        }
+        let primary = search(false)
+        let review = Review(search: primary, index: index,
+                            modes: [settings.showScroll, settings.showTop, settings.showBottom], rules: settings.blockRules)
         let score = DanmuWindowScore(index: index, settings: settings)
+        let cutoff = now
+        searches = searches.filter { $0.value.expires > cutoff }
+        reviews.removeAll { $0.2 <= cutoff }
+
+        let bound = preferred.flatMap { $0.0 == primary ? $0.1 : nil }
+        let decision = reviews.last { $0.0 == review }
         var best: DanmuTrack?
         var highest = -1
         var tried = Set<String>()
-        let primary = Search(scope: scope, title: title, year: query.year, episode: episode,
-                             season: query.season, hints: query.hints, movie: query.movie == true, supplement: false)
-        // Reuse the last winning window first. A whole file stays usable after directory expiry.
-        if let (identity, choice) = preferred, identity == primary,
-           cached(Page(scope: scope, url: choice.episodeId, tvId: choice.portableTVId), index: index) != nil,
-           let ready = try? await track(choice, scope: scope, index: index) {
-            tried.insert(choice.episodeId)
-            best = ready
-            highest = score.count(ready.comments)
-            if highest >= DanmuWindowScore.threshold { return ready }
+        if let current = bound {
+            // Always read the actual bound page first, even on a segment cache miss.
+            tried.insert(current.episodeId)
+            best = try? await track(current, scope: scope, index: index)
+            try checkCurrent(operation)
+            highest = best.map { score.count($0.comments) } ?? 0
+            if highest >= DanmuWindowScore.threshold { return best }
         }
-        for supplement in [false, true] {
-            try Task.checkCancellation()
-            let key = Search(scope: scope, title: title, year: query.year, episode: episode,
-                             season: query.season, hints: query.hints, movie: query.movie == true, supplement: supplement)
-            let cutoff = now
-            searches.removeAll { $0.2 <= cutoff }
-            let hit = searches.last { $0.0 == key }?.1
+        let required = max(DanmuWindowScore.threshold, highest * 2)
+        if let decision {
+            // Replaying a previously compared window can reuse its winning page. A
+            // failed comparison must not start a fresh search on each clock tick.
+            if let winner = decision.1, !tried.contains(winner.episodeId),
+               bound.map({ Self.compatible($0, winner) }) ?? true,
+               let ready = try? await track(winner, scope: scope, index: index) {
+                try checkCurrent(operation)
+                let count = score.count(ready.comments)
+                if count >= required || (highest <= 0 && count > 0) {
+                    preferred = (primary, winner)
+                    return ready
+                }
+            }
+            try checkCurrent(operation)
+            return best
+        }
+        let originalCount = highest
+        if let best, highest > 0 {
+            await onCurrent?(best)
+            try checkCurrent(operation)
+        }
+
+        // Initial selection retains primary priority. For a bound page, exhaust
+        // known candidates before reopening an interrupted directory once.
+        let phases: [(supplement: Bool, refresh: Bool)] = bound == nil
+            ? [(false,false), (false,true), (true,false), (true,true)]
+            : [(false,false), (true,false), (false,true), (true,true)]
+        var remaining = [false: 3, true: 3]
+        for (supplement, refresh) in phases {
+            try checkCurrent(operation)
+            let key = search(supplement)
+            let hit = searches[key]
+            guard remaining[supplement, default: 0] > 0,
+                  refresh ? (hit?.complete != true && (hit?.retryAfter ?? 0) <= now)
+                          : hit?.matches.isEmpty == false else { continue }
             let (stream, output) = AsyncStream<Event>.makeStream()
-            let request: PortableDanmuQuery = {
-                var copy = query
-                copy.supplement = supplement
-                return copy
-            }()
             let worker = Task { [engine] in
                 defer { output.yield(.finished) }
-                if let hit { output.yield(.choices(hit)); return }
+                guard refresh else { output.yield(.choices(hit?.matches ?? [])); return }
+                var request = query
+                request.supplement = supplement
                 let result = try? await engine.run(request) { group in
-                    output.yield(.choices(Self.choices(group, manual: false)))
+                    if bound == nil { output.yield(.choices(Self.choices(group, manual: false))) }
                 }
-                if !Task.isCancelled, let shows = result?.shows {
-                    output.yield(.choices(Self.choices(shows, manual: false)))
+                if !Task.isCancelled, let shows = result?.shows, result?.failed != true {
+                    output.yield(.directory(Self.choices(shows, manual: false)))
                 }
             }
             let timeout = Task {
@@ -215,16 +301,24 @@ actor PortableDanmuCatalog {
             }
             var found = [DanmuMatchCandidate]()
             var queued = [DanmuMatchCandidate]()
+            var complete = false
             var finished = false
             var inFlight = 0
             var expanded = false
             phase: for await event in stream {
-                try Task.checkCancellation()
+                try checkCurrent(operation)
                 switch event {
-                case .choices(let group):
+                case .choices(let group), .directory(let group):
+                    if case .directory = event {
+                        complete = true
+                        found.removeAll()
+                        queued.removeAll()
+                    }
                     for candidate in group where !found.contains(where: { $0.episodeId == candidate.episodeId }) {
                         found.append(candidate)
-                        if !tried.contains(candidate.episodeId) { queued.append(candidate) }
+                        guard !tried.contains(candidate.episodeId) else { continue }
+                        if let bound, !Self.compatible(bound, candidate) { continue }
+                        queued.append(candidate)
                     }
                 case .finished:
                     finished = true
@@ -233,33 +327,47 @@ actor PortableDanmuCatalog {
                     expanded = true
                     if let loaded {
                         let visible = score.count(loaded.comments)
-                        if visible > highest { best = loaded; highest = visible }
-                        if visible >= DanmuWindowScore.threshold { break phase }
+                        if visible > highest && (originalCount <= 0 || visible >= required) {
+                            best = loaded
+                            highest = visible
+                        }
+                        if highest >= required { break phase }
                     }
                 case .deadline:
                     break phase
                 }
-                // Start with a single exact match. Only a sparse/failed first fetch
-                // unlocks two parallel alternatives, bounded by one deadline per phase.
-                while jobs.count < 3, inFlight < (expanded ? 2 : 1), !queued.isEmpty {
+                while remaining[supplement, default: 0] > 0, inFlight < (expanded ? 2 : 1), !queued.isEmpty {
                     let candidate = queued.removeFirst()
                     guard tried.insert(candidate.episodeId).inserted else { continue }
+                    remaining[supplement, default: 0] -= 1
                     inFlight += 1
                     jobs.append(Task {
                         let result = try? await self.track(candidate, scope: scope, index: index)
                         output.yield(.response(result))
                     })
                 }
-                if inFlight == 0 && (finished || jobs.count >= 3) { break }
+                if inFlight == 0 && (finished || remaining[supplement] == 0) { break }
             }
-            try Task.checkCancellation()
-            if hit == nil {
-                searches.append((key, found, now + (found.isEmpty ? 30 : 300)))
-                if searches.count > 24 { searches.removeFirst() }
+            try checkCurrent(operation)
+            if refresh {
+                if !complete, let hit { found += hit.matches.filter { !found.contains($0) } }
+                // Empty failures retain the existing short backoff. Only the final
+                // successful directory may suppress a later completion for five minutes.
+                searches[key] = Directory(matches: found, complete: complete,
+                                          retryAfter: finished && !complete ? now + 30 : now,
+                                          expires: now + (found.isEmpty ? 30 : 300))
+                if searches.count > 24, let oldest = searches.min(by: { $0.value.expires < $1.value.expires }) {
+                    searches[oldest.key] = nil
+                }
             }
-            if highest >= DanmuWindowScore.threshold { break }
+            if highest >= required { break }
         }
+        try checkCurrent(operation)
         if let source = best?.source { preferred = (primary, source) }
+        if bound != nil || highest < DanmuWindowScore.threshold {
+            reviews.append((review, best?.source, now + (best == nil ? 30 : 300)))
+            if reviews.count > 64 { reviews.removeFirst() }
+        }
         return best
     }
 }

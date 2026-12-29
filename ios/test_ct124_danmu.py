@@ -70,10 +70,12 @@ class PortableDanmuTests(unittest.TestCase):
             command.extend([
                 support, SERVICES / "PortableDanmu.swift", SERVICES / "PortableDanmuHTTP.swift",
                 SERVICES / "PortableDanmuCatalog.swift", CORE / "Playback/DanmuLanePlanner.swift",
-                IOS / "Tests/MarcoIOSCoreTests/PortableDanmuTests.swift", "-o", binary,
+                IOS / "Tests/MarcoIOSCoreTests/PortableDanmuTests.swift",
+                IOS / "Tests/MarcoIOSCoreTests/DanmuWindowTests.swift", "-o", binary,
             ])
             build = subprocess.run(command, cwd=stage, capture_output=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr.decode("utf-8", errors="replace"))
-            run = subprocess.run([binary], cwd=stage, capture_output=True, timeout=30)
+            matrix = IOS.parent / "scripts/fixtures/ct125/reselection.json"
+            run = subprocess.run([binary, matrix], cwd=stage, capture_output=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", errors="replace"))
             self.assertIn(b"Swift CT124 OK", run.stdout)

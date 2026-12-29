@@ -179,6 +179,8 @@ public final class DanmakuMetalLayerView: UIView {
             load(comments: track.comments)
             return
         }
+        // A sparse current window may already be on screen while alternatives load.
+        if currentWindow?.id == source.id, currentWindow?.index == index, original == track.comments { return }
         if currentWindow?.id == source.id, currentWindow?.index == index - 1 {
             // Preserve live layers, including pending pins. Never replay the previous window's tail.
             original = track.comments
