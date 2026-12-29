@@ -7,6 +7,7 @@ import 'package:marco_movie/core/danmu/block_filter.dart';
 import 'package:marco_movie/core/danmu/danmu_prefs.dart';
 import 'package:marco_movie/core/danmu/provider.dart';
 import 'package:marco_movie/core/danmu/segment_cache.dart';
+import 'package:marco_movie/core/danmu/windows_danmu_playback.dart';
 import 'package:marco_movie/core/danmu/windows_danmu_provider.dart';
 import 'package:marco_movie/core/danmu/windows_danmu_worker.dart';
 
@@ -392,6 +393,79 @@ void main() {
       expect(await provider.fetchWindow(session, 1), hasLength(2));
       expect(await provider.fetchWindow(session, 1), hasLength(2));
       expect(calls, ['A', 'A', 'B', 'C', 'D']);
+    });
+    test(
+        'session suppresses an outstanding catalogue on hide and resumes at current clock once',
+        () async {
+      final f = _Fixture();
+      final slow = f.delays['main'] = Completer();
+      var position = 1000;
+      final labels = <String?>[];
+      final session = WindowsDanmuPlayback(
+          provider: f.provider,
+          cache: f.cache,
+          position: () => position,
+          playing: () => true,
+          available: () => true,
+          onMatched: (candidate) => labels.add(candidate?.sourceOrigin));
+      final request = session.bind(_query, _settings, savedId: '');
+      await pumpEventQueue();
+      var restarts = 0;
+      void retry() => restarts++;
+      session.settingsChanged(_settings, _settings.copyWith(fontSize: 16),
+          bound: false, serverChanged: false, rebind: retry);
+      session.settingsChanged(_settings, _hidden,
+          bound: false, serverChanged: false, rebind: retry);
+      expect(restarts, 0);
+      expect(f.cancelled, contains('main'));
+      slow.complete();
+      await request;
+      expect(labels, isEmpty);
+      expect(f.requests, ['main']);
+      position = 62000;
+      session.settingsChanged(_hidden, _settings,
+          bound: false, serverChanged: false, rebind: retry);
+      expect(restarts, 1);
+      await session.bind(_query, _settings, savedId: '');
+      await f.cache.waitUntilIdle();
+      expect(f.requests, ['main', 'main', 'A2']);
+      expect(labels, ['builtin:A']);
+      session.settingsChanged(_settings, _settings.copyWith(enabled: false),
+          bound: true, serverChanged: false, rebind: retry);
+      expect(labels, ['builtin:A', null]);
+      expect(f.cache.currentSession, isNull);
+    });
+    test(
+        'unavailable account cannot initiate searches or publish a late result',
+        () async {
+      final f = _Fixture();
+      var active = false;
+      final labels = <String?>[];
+      final session = WindowsDanmuPlayback(
+          provider: f.provider,
+          cache: f.cache,
+          position: () => 0,
+          playing: () => true,
+          available: () => active,
+          onMatched: (candidate) => labels.add(candidate?.sourceOrigin));
+      await session.bind(_query, _settings, savedId: '');
+      expect(
+          await session
+              .search(_query, '合成剧', null, DanmuCancelToken())
+              .toList(),
+          isEmpty);
+      expect(f.requests, isEmpty);
+      active = true;
+      final delayed = f.delays['A0'] = Completer();
+      final old = session.bind(_query, _settings, savedId: '');
+      await pumpEventQueue();
+      active = false;
+      session.cancel();
+      delayed.complete();
+      await old;
+      expect(labels, isEmpty);
+      expect(f.requests, ['main', 'A0']);
+      expect(f.cancelled, contains('A0'));
     });
     test('no exact index means no candidate read', () async {
       final f = _Fixture(exact: false);
