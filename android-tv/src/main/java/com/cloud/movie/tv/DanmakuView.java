@@ -748,11 +748,14 @@ final class DanmakuView extends View implements AutoCloseable {
         return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
     }
 
-    // Direct XML and provider counts both precede user block filters.
+    // The loader already applied block rules. Only count enabled modes here, just
+    // as the worker does when it evaluates a built-in source for this interval.
     int directWindowCount(int window) {
         long start = (long) window * DanmuSegmentCache.WINDOW_DURATION_MS;
-        return firstAtOrAfter(legacyItems, start + DanmuSegmentCache.WINDOW_DURATION_MS)
-                - firstAtOrAfter(legacyItems, start);
+        int from = firstAtOrAfter(filteredLegacyItems, start);
+        int to = firstAtOrAfter(filteredLegacyItems, start + DanmuSegmentCache.WINDOW_DURATION_MS);
+        return DanmuSegmentCache.enabledCount(filteredLegacyItems, from, to, BlockFilter.EMPTY,
+                showScroll, showTop, showBottom);
     }
 
     private static int firstAtOrAfter(List<DanmuItem> items, long time) {

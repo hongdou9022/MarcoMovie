@@ -59,9 +59,13 @@ MOBILE_DANMU_HOSTS = {
 
 # The TV archive is reviewed independently. Its 32-bit window limits change the digest.
 TV_DANMU_SCRIPT = 'android-tv/src/main/assets/local_danmaku/engine.js'
-TV_DANMU_SHA256 = '213225c1c620a7479f57322771ded7d7979a5989171bb01c2e4c184ebea659b5'
+TV_DANMU_SHA256 = '0381b2a888217f0ca578fb7669a6646a435858bc107067406e523aa1e2844ef8'
 TV_DANMU_HOSTS = {
     TV_DANMU_SCRIPT: {
+        'm.douban.com', 'm.so.tv.sohu.com', 'tv.sohu.com', 'api.danmu.tv.sohu.com', 'pl.hd.sohu.com',
+        'so.le.com', 'www.le.com', 'd-api-m.le.com', 'hd-my.le.com', 'api.xiawen.tv', 'hxqapi.hiyun.tv',
+        'jadeite.migu.cn', 'v3-sc.miguvideo.com', 'webapi.miguvideo.com', 'api.pleasfun.com',
+        'api.rrmj.plus', 'static-dm.qwdjapp.com', 'api.tripdata.app', 'rankv21.tripdata.app', 'www.yfsp.tv',
         'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
         'api.so.360kan.com', 'api.web.360kan.com', 'pbaccess.video.qq.com',
         'vv.video.qq.com', 'dm.video.qq.com', 'www.iqiyi.com', 'pcw-api.iq.com',
@@ -70,12 +74,24 @@ TV_DANMU_HOSTS = {
     },
     'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuTencent.java': {'dm.video.qq.com'},
     # The provider accepts a catalogue ID only with a matching HTTPS iQIYI episode page.
-    'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuProvider.java': {'www.iqiyi.com'},
+    'android-tv/src/main/java/com/cloud/movie/tv/TvDanmuProvider.java': {'www.iqiyi.com', 'v.youku.com'},
+    'android-tv/scripts/import_danmu.py': {'api.pleasfun.com', 'api.rrmj.plus'},
+    'android-tv/scripts/danmu_fallback.js': {
+        'm.douban.com', 'tv.sohu.com', 'api.danmu.tv.sohu.com', 'pl.hd.sohu.com',
+        'www.le.com', 'd-api-m.le.com', 'hd-my.le.com', 'hxqapi.hiyun.tv', 'static-dm.qwdjapp.com',
+        'v3-sc.miguvideo.com', 'webapi.miguvideo.com',
+    },
     'android-tv/scripts/danmu_window.js': {'pcweb.api.mgtv.com', 'www.mgtv.com', 'galaxy.bz.mgtv.com'},
     'android-tv/tests/TvDanmuRuntimeChecks.java': {
+        'webapi.miguvideo.com', 'tv.sohu.com', 'www.le.com', 'hxqapi.hiyun.tv', 'www.yfsp.tv',
+        'static-dm.qwdjapp.com', 'm.douban.com', 'd-api-m.le.com', 'pl.hd.sohu.com',
         'mobileso.bz.mgtv.com', 'pcweb.api.mgtv.com', 'galaxy.bz.mgtv.com', 'www.mgtv.com',
     },
-    'android-tv/tests/tv_danmu_engine.cjs': {'www.mgtv.com'},
+    'android-tv/tests/TvDanmuProviderChecks.java': {'v.youku.com'},
+    'android-tv/tests/tv_danmu_engine.cjs': {
+        'www.mgtv.com', 'm.douban.com', 'webapi.miguvideo.com', 'tv.sohu.com',
+        'hxqapi.hiyun.tv', 'static-dm.qwdjapp.com', 'www.le.com',
+    },
 }
 
 # Exact synthetic authorities used to test URL authentication/IPv6 and a second

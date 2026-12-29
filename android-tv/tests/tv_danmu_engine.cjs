@@ -351,6 +351,136 @@ async function mangoEntriesAndWindows() {
         assert.equal((await get(0)).success, false);
 }
 
+// Only the transport is synthetic. Exercise the packaged search and window entry points
+// with the same URL validation, batching, clock conversion and catalogue snapshots.
+async function supplemental() {
+    const calls = [], ready = [];
+    const endpoint = "https://m.douban.com/rexxar/api/v2/";
+    const feed = "https://webapi.miguvideo.com/gateway/live_barrage/videox/barrage/v2/list/111/222";
+    const sohu = "https://tv.sohu.com/item/23.html?vid=32";
+    const hanju = "https://hxqapi.hiyun.tv/api/danmu/playItem/list?pid=p1&eid=e1";
+    const rr = "https://static-dm.qwdjapp.com/v1/produce/danmu/EPISODE/45";
+    const le = "https://www.le.com/ptv/vplay/56.html";
+    let bad = false, documents = 0, dense = false;
+    const local = vm.createContext({__ctSearchMs: 220, DanmakuHost: {
+        request(id, url) {
+            calls.push(url);
+            const u = new URL(url);
+            let body = {}, status = 200;
+            if (url.startsWith(endpoint + "search?")) {
+                body = {subjects: {items: [{type_name: "电视剧", layout: "subject",
+                    target_id: "123", target: {title: keyword}}]}};
+            } else if (url.startsWith(endpoint + "tv/123?")) {
+                body = {id: 123, title: keyword, year: 2026, vendors: [
+                    {id: "miguvideo", uri: "app://id?payload=" + encodeURIComponent('{"contentID":"111"}')},
+                    {id: "qq", uri: "https://other.invalid/?cid=../unauthorized"},
+                    {id: "other", uri: "https://other.invalid/"}]};
+            } else if (u.host === "v3-sc.miguvideo.com" && u.pathname.endsWith("/111/1")) {
+                body = {body: {data: {epsID: 111, name: keyword, year: 2026, datas: [
+                    {name: "第3集", pID: 333}, {name: "第2集", pID: 88, isPrevue: 1},
+                    {pID: 400}, {pID: 222, name: "第1集"}, {name: "第5集", pID: "../99"},
+                    {pID: 3333, name: "1022第1期：初见"}]}}};
+            } else if (url.startsWith(feed + "/")) {
+                const start = Number(u.pathname.split("/").at(-3));
+                body = {body: {result: [null, {msg: "片头", playtime: start, textcolor: "BADCFE"},
+                    {msg: "边界", playtime: start + 30}, {msg: "无时间"}, {msg: " ", playtime: start + 1}]}};
+            } else if (u.host === "pl.hd.sohu.com") {
+                body = {albumName: keyword, videos: [{vid: "32", video_name: "第1集"}, {vid: "33"}]};
+            } else if (u.host === "api.danmu.tv.sohu.com") {
+                body = {status: 1, info: {vid: bad ? 99 : 32, comments: [null,
+                    {v: "29.999", c: "第一段", t: {p: 4, c: "16711680"}},
+                    {v: 30, c: "第二段", t: {p: 5, c: "255"}}, {v: 60, c: "下分钟"}]}};
+            } else if (u.host === "hd-my.le.com") {
+                const cb = bad ? "untrusted" : u.searchParams.get("callback");
+                body = cb + '(' + JSON.stringify({code: 200, data: {list: [null,
+                    {txt: "片尾", position: 1, start: 299.5, color: "FF0011"}]}}) + ');';
+            } else if (u.host === "d-api-m.le.com") {
+                const n = Number(u.searchParams.get("page"));
+                body = {code: 200, data: {current_page: n, page_size: 50, total: 76,
+                    list: [{pid: 56, vid: 55 + n, episode: n === 1 ? 1 : 76, isyugao: 0,
+                        video_type: {"180001": "正片"}}, {pid: 77, vid: 999, episode: 2, isyugao: 0,
+                        video_type: {"180001": "正片"}}]}};
+            } else if (url === rr) {
+                documents++;
+                body = [{p: "60.5,4,25,255", d: "尾"}, {p: "2,1,25,16711680", d: "头"}];
+                if (dense) {
+                    body = Array(17000).fill({p: "16000,1,25,255", d: "片尾"});
+                    body.push({p: "301,5,25,255", d: "安静片段"});
+                    body.push(...Array(10000).fill({p: "0,1,25,255", d: "片头"}));
+                }
+            } else if (u.host === "hxqapi.hiyun.tv" && u.searchParams.get("pid") === "p1") {
+                body = {danmus: [{t: null, con: "缺少时间"}, {t: 1200, con: "同一条"}, {t: 1200, con: "同一条"}]};
+            } else {
+                status = 404;
+            }
+            const reply = {status, headers: {"content-type": typeof body === "string" ? "text/plain" : "application/json"},
+                bodyText: typeof body === "string" ? body : JSON.stringify(body)};
+            setImmediate(() => local.__dmHttpComplete(id, JSON.stringify(reply)));
+        },
+        group(json) {ready.push(JSON.parse(json));},
+        timer(id, ms) {waits.set(id, setTimeout(() => local.__dmTimerFire(id), ms));},
+        clearTimer(id) {clearTimeout(waits.get(id));},
+        abort() {}, log() {}, randomBytes(n) {return Buffer.alloc(n, 7).toString("base64");}
+    }}, {codeGeneration: {strings: false, wasm: false}});
+    // Fixture catalogue inputs. The private adapters are replaced in this VM only.
+    const setup = [
+        'globalThis.__fixture=()=>{',
+        'for(const key of ["renren","migu","aiyifan","hanjutv"]){',
+        '  const p=dc(key).instance; p.search=async()=>[]; p.performWinSearch=async()=>[];',
+        '}',
+        'for(const key of ["leshi","sohu"])dc(key).instance.search=async q=>[{title:q,mediaId:key==="leshi"?56:23,year:2026}];',
+        'dc("hanjutv").instance.tvGet=async()=>({bulletchats:[{t:1200,con:"同一条"},{t:1500,con:"互补",tp:2}]});',
+        '};var Ox={'
+    ].join("\n");
+    vm.runInContext(script.toString("utf8").replace("var Ox={", setup), local,
+        {timeout: 2000, filename: "engine.js"});
+    const engine = local.OmniDanmakuEngine;
+    await engine.info({});
+    local.__fixture();
+    const result = await engine.search({keyword, ctSupplement: true});
+    assert.equal(result.success, true);
+    const byKey = Object.fromEntries(result.animes.map(a => [a.source, a.__episodes]));
+    assert.deepEqual(Object.keys(byKey).sort(), ["leshi", "migu", "sohu"]);
+    assert.deepEqual(Array.from(byKey.migu, r => r.episodeTitle), ["第3集", "第1集", "1022第1期：初见"]);
+    assert.equal(byKey.migu[1].url, feed);
+    assert.deepEqual(Array.from(byKey.sohu, r => r.url), [sohu]);
+    assert.deepEqual(Array.from(byKey.leshi, r => r.episodeTitle), ["第1集", "第76集"]);
+    assert.equal(byKey.leshi[0].url, le);
+    assert.equal(ready.length, 2);
+    assert.ok(ready.every(g => g.animes.length === 1 && g.animes[0].animeId));
+    assert.ok(!calls.some(url => url.includes("other.invalid")));
+    const window = (url, startMs = 0) => engine.window({url, startMs, endMs: startMs + 30000});
+    const group = await window(sohu);
+    assert.equal(group.rangeEndMs, 60000);
+    assert.deepEqual(Array.from(group.comments, c => [c.time, c.mode, c.color]),
+        [[29.999, 2, "#FF0000"], [30, 1, "#0000FF"]]);
+    assert.deepEqual(Array.from((await window(feed, 20000)).comments, c => [c.time, c.color]),
+        [[30, "#BADCFE"]]);
+    const long = await window(le, 270000);
+    assert.equal(long.comments[0].time, 299.5);
+    assert.equal(long.rangeEndMs, 300000);
+    const file = await window(rr);
+    assert.equal(file.completeEpisode, true);
+    assert.deepEqual(Array.from(file.comments, c => [c.time, c.mode]), [[2, 0], [60.5, 1]]);
+    assert.equal(documents, 1);
+    dense = true;
+    const crowded = await window(rr, 300000);
+    assert.equal(crowded.comments.length, 6000);
+    assert.equal(crowded.comments[0].time, 0);
+    assert.equal(crowded.comments.at(-1).time, 16000);
+    assert.equal(crowded.comments.filter(r => r.time === 301 && r.text === "安静片段").length, 1);
+    const combined = await window(hanju);
+    assert.deepEqual(Array.from(combined.comments, c => c.text), ["同一条", "同一条", "互补"]);
+    bad = true;
+    for (const denied of [le, sohu]) assert.equal((await window(denied)).success, false);
+    const before = calls.length;
+    for (const addr of [le, sohu, feed, rr, hanju]) {
+        for (const broken of [addr + "#bad", addr + "&uri=other", addr.replace("https:", "http:")])
+            assert.equal((await window(broken)).success, false);
+    }
+    assert.equal(calls.length, before);
+}
+
 async function check() {
     vm.runInContext(script.toString("utf8"), context, {timeout: 2000, filename: "engine.js"});
     const result = await context.OmniDanmakuEngine.search({keyword});
@@ -414,6 +544,7 @@ async function check() {
     await nativeWindow();
     await iqiyiWindow();
     await mangoEntriesAndWindows();
+    await supplemental();
 }
 const watchdog = setTimeout(() => {throw Error("engine timeout")}, 4000);
 check().then(() => console.log("Tv danmu engine mock passed"))

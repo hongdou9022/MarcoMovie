@@ -4319,7 +4319,7 @@ final class PlaybackControls {
         lastObservedDanmuServerSignature = danmuServerSignature(cfg);
         long position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
         danmuMatchToken = a.tvDanmu.attach(owner, site, video, a.activeLine, danmuEpisode(),
-                position, cfg.timeOffsetMs, (provider, best, failed) -> {
+                position, cfg, (provider, best, failed) -> {
                     if (session != danmuSessionSerial || serial != danmuLoadSerial
                             || !isDanmuOwnerStillActive(owner)) return;
                     danmuMatchToken = null;

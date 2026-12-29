@@ -255,6 +255,24 @@ public final class DanmuSettingsPanel {
         return copy;
     }
 
+    // Change appearance only. A preset must not re-enable hidden modes, reset the
+    // timing correction, or replace the user's colours, block list or bound source.
+    static DanmuConfig classicDisplay(DanmuConfig current) {
+        DanmuConfig.Builder b = current.toBuilder();
+        b.displayArea = 1f;
+        b.opacity = .9f;
+        b.fontSizeSp = 20f;
+        b.speedMultiplier = 1.5f;
+        b.maxRows = 12;
+        return b.build();
+    }
+
+    private static boolean classicActive(DanmuConfig cfg) {
+        return cfg.displayArea == 1f && Math.abs(cfg.opacity - .9f) < .001f
+                && cfg.fontSizeSp == 20f
+                && cfg.speedMultiplier == 1.5f && cfg.maxRows == 12;
+    }
+
     public static DanmuConfig resetDisplayDefaults(DanmuConfig current) {
         if (current == null) return DanmuConfig.defaults(false);
         DanmuConfig def = DanmuConfig.defaults(current.tvProfile);
@@ -914,6 +932,11 @@ public final class DanmuSettingsPanel {
         final TextView offsetPlus =
                 makePill(context, "+0.5s", d, isTv, reducedMotion, PillStyle.SEGMENT);
 
+        LinearLayout presetTrack = makeSegmentTrack(context, d);
+        final TextView classic = makePill(context, "经典样式 · 小字全屏", d, isTv, reducedMotion, PillStyle.SEGMENT);
+        addSegmentPill(presetTrack, classic, d, isTv);
+        addControlRow(controlsCard, context, "快捷样式", null, presetTrack, d, isTv, false);
+
         // 1. 显示行数 (maxRows) — 快捷档位 + ±1行 无级微调
         LinearLayout rowTrack = makeSegmentTrack(context, d);
         final TextView rowMinus = makePill(context, "−", d, isTv, reducedMotion, PillStyle.SEGMENT);
@@ -927,7 +950,7 @@ public final class DanmuSettingsPanel {
             addSegmentPill(rowTrack, pill, d, isTv);
         }
         addSegmentPill(rowTrack, rowPlus, d, isTv);
-        addControlRow(controlsCard, context, "显示行数", rowsBadge, rowTrack, d, isTv, false);
+        addControlRow(controlsCard, context, "显示行数", rowsBadge, rowTrack, d, isTv, true);
 
         // 2. 字体大小 (fontSizeSp) — 快捷档位 + ±1sp 无级微调
         LinearLayout fontTrack = makeSegmentTrack(context, d);
@@ -1243,6 +1266,8 @@ public final class DanmuSettingsPanel {
                         masterToggle.setText(cfg.enabled ? "● 已开启" : "已关闭");
                         stylePill(masterToggle, masterToggle.hasFocus(), d, isTv, reducedMotion);
                         controlsCard.setAlpha(cfg.enabled ? 1.0f : 0.72f);
+                        classic.setSelected(classicActive(cfg));
+                        stylePill(classic, classic.hasFocus(), d, isTv, reducedMotion);
 
                         // Badges
                         rowsBadge.setText(cfg.maxRows + "行");
@@ -1340,6 +1365,13 @@ public final class DanmuSettingsPanel {
                         refreshAll.run();
                     }
                 });
+
+        classic.setOnClickListener(v -> {
+            if (classicActive(state[0])) return;
+            state[0] = classicDisplay(state[0]);
+            persistAndNotify(context, state[0], listener);
+            refreshAll.run();
+        });
 
         // Reset display defaults (keeps custom server URLs & blocklist intact)
         resetBtn.setOnClickListener(

@@ -144,6 +144,9 @@ async function ctPlaybackWindow(params) {
     if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
         startMs < 0 || endMs <= startMs || endMs - startMs > 30000) return fail;
     try {
+        if (endMs > 86400000) return fail;
+        const extra = await ctSupplementWindow(url, startMs, endMs);
+        if (extra) return extra;
         const host = new URL(url).hostname;
         const source = host === "www.iqiyi.com" ? yc :
                        host === "www.bilibili.com" ? or :
@@ -175,58 +178,67 @@ async function ctPlaybackWindow(params) {
             }));
             return Fi(formatted, p.type);
         }));
-        const rows = [].concat(...data);
-        // A TV may have only a small 32-bit heap. Keep dense segments inside JS,
-        // crossing the bridge with at most one 30-second window in that case.
-        if (parts.length !== 1 || rows.length > 6000) {
-            // Nx is also used for whole episodes and processes at most the first 20k inputs.
-            // Normalize in batches so later windows survive and the TV bridge stays bounded.
-            let comments = [];
-            for (let at = 0; at < rows.length; at += 1024) {
-                for (const row of Nx({comments: rows.slice(at, at + 1024)})) {
-                    const ms = Math.round(row.time * 1000);
-                    if (ms >= startMs && ms < endMs) comments.push(row);
-                }
-            }
-            comments.sort((a, b) => a.time - b.time);
-            if (comments.length > 600) {
-                // The bridge can carry 600 rows. A 30s window can overlap up to 31
-                // clock seconds. Reserve a fair share before sampling the busy seconds.
-                const offsets = [0];
-                for (let i = 1; i < comments.length; i++) {
-                    if (Math.floor(comments[i].time) !== Math.floor(comments[i-1].time)) offsets.push(i);
-                }
-                offsets.push(comments.length);
-                const sizes = offsets.slice(1).map((stop, i) => stop - offsets[i]);
-                let spare = 600;
-                let busy = sizes.length;
-                const ordered = sizes.slice().sort((a, b) => a - b);
-                for (const size of ordered) {
-                    if (size * busy > spare) break;
-                    spare -= size;
-                    busy--;
-                }
-                const cap = Math.floor(spare / busy);
-                let extra = spare % busy;
-                const sample = [];
-                for (let i = 0; i < sizes.length; i++) {
-                    const size = sizes[i];
-                    let take = Math.min(size, cap);
-                    if (size > cap && extra > 0) { take++; extra--; }
-                    for (let j = 0; j < take; j++) {
-                        const index = take === 1 ? 0 : Math.floor(j * (size - 1) / (take - 1));
-                        sample.push(comments[offsets[i] + index]);
-                    }
-                }
-                comments = sample;
-            }
-            return {success: true, comments};
-        }
-        const comments = Nx({comments: rows});
-        return {success: true, comments,
-            rangeStartMs: Math.round(parts[0].segment_start * 1000),
-            rangeEndMs: Math.round(parts[0].segment_end * 1000)};
+        return ctTvWindows(data, parts, startMs, endMs);
     } catch (ignored) {
         return fail;
     }
+}
+
+// The input is sorted. Reserve a share for each occupied time bucket, then
+// redistribute unused capacity to the busiest ones. A quiet scene can otherwise
+// lose every comment when the opening credits are dense.
+function ctTvSample(comments, limit, span) {
+    if (comments.length <= limit) return comments;
+    const bucket = row => Math.floor(Math.round(row.time * 1000) / span);
+    const offsets = [0];
+    for (let i = 1; i < comments.length; i++) {
+        if (bucket(comments[i]) !== bucket(comments[i-1])) offsets.push(i);
+    }
+    offsets.push(comments.length);
+    const sizes = offsets.slice(1).map((stop, i) => stop - offsets[i]);
+    let spare = limit;
+    let busy = sizes.length;
+    const ordered = sizes.slice().sort((a, b) => a - b);
+    for (const size of ordered) {
+        if (size * busy > spare) break;
+        spare -= size;
+        busy--;
+    }
+    const cap = Math.floor(spare / busy);
+    let extra = spare % busy;
+    const sample = [];
+    for (let i = 0; i < sizes.length; i++) {
+        const size = sizes[i];
+        let take = Math.min(size, cap);
+        if (size > cap && extra > 0) { take++; extra--; }
+        for (let j = 0; j < take; j++) {
+            const index = take === 1 ? 0 : Math.floor(j * (size - 1) / (take - 1));
+            sample.push(comments[offsets[i] + index]);
+        }
+    }
+    return sample;
+}
+
+function ctTvWindows(data, parts, startMs, endMs) {
+    const rows = [].concat(...data);
+    // A TV may have only a small 32-bit heap. Keep dense segments inside JS,
+    // crossing the bridge with at most one 30-second window in that case.
+    if (parts.length !== 1 || rows.length > 6000) {
+        // Nx is also used for whole episodes and processes at most the first 20k inputs.
+        // Normalize in batches so later windows survive and the TV bridge stays bounded.
+        let comments = [];
+        for (let at = 0; at < rows.length; at += 1024) {
+            for (const row of Nx({comments: rows.slice(at, at + 1024)})) {
+                const ms = Math.round(row.time * 1000);
+                if (ms >= startMs && ms < endMs) comments.push(row);
+            }
+        }
+        comments.sort((a, b) => a.time - b.time);
+        comments = ctTvSample(comments, 600, 1000);
+        return {success: true, comments};
+    }
+    const comments = Nx({comments: rows});
+    return {success: true, comments,
+        rangeStartMs: Math.round(parts[0].segment_start * 1000),
+        rangeEndMs: Math.round(parts[0].segment_end * 1000)};
 }

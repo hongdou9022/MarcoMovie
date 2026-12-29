@@ -83,6 +83,10 @@ final class TvDanmuProvider implements DanmuProvider {
     private final Recent<EpisodeSession> sessions = new Recent<>(2);
     // One six-minute segment plus a minute across the boundary on a 32-bit TV.
     private final Recent<List<DanmuItem>> windows = new Recent<>(14);
+    // A static document follows the active episode, not the five-minute catalogue
+    // timer. Keep only the latest one, without extending the lifetime of its session.
+    private final Map<EpisodeSession,List<DanmuItem>> documents =
+            Collections.synchronizedMap(new WeakHashMap<EpisodeSession,List<DanmuItem>>());
     private final Set<String> loading = new HashSet<>();
     // An active playback can outlive both the catalog TTL and the session LRU.
     private final Map<EpisodeSession,Link> activeUrls =
@@ -116,14 +120,15 @@ final class TvDanmuProvider implements DanmuProvider {
     }
 
     private List<Show> search(String keyword,int season,CancellationToken token,
-            Progress progress) throws IOException {
+            Progress progress,boolean refresh,boolean extra) throws IOException {
         token.throwIfCancelled();
         if(!searchable(keyword))return Collections.emptyList();
-        String key=season+"\n"+keyword;
-        List<Show> hit=shows.get(key);
+        String key=(extra?"extra":Integer.toString(season))+"\n"+keyword;
+        List<Show> hit=refresh?null:shows.get(key);
         if(hit!=null)return hit;
-        JSONObject input=season>0?args("keyword",keyword,"season",season):args("keyword",keyword);
-        JSONObject response=engine.search(input,15000,token,progress);
+        JSONObject input=extra?args("keyword",keyword,"ctSupplement",true):
+                season>0?args("keyword",keyword,"season",season):args("keyword",keyword);
+        JSONObject response=engine.search(input,extra?5000:15000,token,progress);
         token.throwIfCancelled();
         if(response==null || !response.optBoolean("success",false))throw new IOException("弹幕搜索失败");
         List<Show> data=readShows(response);
@@ -151,6 +156,16 @@ final class TvDanmuProvider implements DanmuProvider {
         if ("builtin:imgo".equals(origin) || "builtin:mgtv".equals(origin)) return "芒果TV";
         if ("builtin:bilibili".equals(origin)) return "哔哩哔哩";
         if ("builtin:360".equals(origin)) return "360 影视";
+        if ("builtin:sohu".equals(origin)) return "搜狐视频";
+        if ("builtin:leshi".equals(origin)) return "乐视视频";
+        if ("builtin:migu".equals(origin)) return "咪咕视频";
+        if ("builtin:hanjutv".equals(origin)) return "韩剧TV";
+        if ("builtin:renren".equals(origin)) return "人人视频";
+        if ("builtin:aiyifan".equals(origin)) return "爱壹帆";
+        if ("builtin:douban-tencent".equals(origin)) return "豆瓣 · 腾讯视频";
+        if ("builtin:douban-iqiyi".equals(origin)) return "豆瓣 · 爱奇艺";
+        if ("builtin:douban-youku".equals(origin)) return "豆瓣 · 优酷";
+        if ("builtin:douban-bilibili".equals(origin)) return "豆瓣 · 哔哩哔哩";
         return "内置平台";
     }
 
@@ -159,27 +174,52 @@ final class TvDanmuProvider implements DanmuProvider {
     }
 
     List<AnimeHit> searchAnimes(String keyword, int preferredYear, CancellationToken token) throws IOException {
+        return searchAnimes(keyword, preferredYear, token, null);
+    }
+
+    interface FirstHits { void ready(List<AnimeHit> rows); }
+
+    List<AnimeHit> searchAnimes(String keyword, int preferredYear, CancellationToken token,
+            FirstHits first) throws IOException {
         if (!searchable(keyword)) throw new IOException("请输入节目名称，不要输入网址或文件路径");
         List<AnimeHit> out = new ArrayList<>(), exact = new ArrayList<>(), related = new ArrayList<>();
         String wanted = TvDanmuMatch.query(keyword);
-        for (Show show : search(keyword, 0, token, null)) {
-            String title = TvDanmuMatch.query(show.name);
-            if (title.isEmpty()) continue;
-            String year = show.year.matches("(?:19|20)[0-9]{2}.*") ? " · " + show.year.substring(0, 4) : "";
-            AnimeHit hit = new AnimeHit(show.origin, show.id, title,
-                    sourceName(show.origin) + year, show.episodeCount);
-            if (!title.equalsIgnoreCase(wanted)) related.add(hit);
-            else if (preferredYear > 0 && show.year.startsWith(Integer.toString(preferredYear))) out.add(hit);
-            else exact.add(hit);
+        IOException failure = null;
+        for (boolean extra : new boolean[]{false, true}) {
+            List<Show> batch;
+            try {
+                batch = search(keyword, 0, token, null, false, extra);
+            } catch (IOException unavailable) {
+                token.throwIfCancelled();
+                failure = unavailable;
+                continue;
+            }
+            for (Show show : batch) {
+                String title = TvDanmuMatch.query(show.name);
+                if (title.isEmpty()) continue;
+                String year = show.year.matches("(?:19|20)[0-9]{2}.*") ? " · " + show.year.substring(0, 4) : "";
+                AnimeHit hit = new AnimeHit(show.origin, show.id, title,
+                        sourceName(show.origin) + year, show.episodeCount);
+                if (!title.equalsIgnoreCase(wanted)) related.add(hit);
+                else if (preferredYear > 0 && show.year.startsWith(Integer.toString(preferredYear))) out.add(hit);
+                else exact.add(hit);
+            }
+            // Publish only rows guaranteed to stay at the front after ranking.
+            // A later exact result can still outrank a spin-off or remake.
+            List<AnimeHit> prefix = preferredYear > 0 ? out : exact;
+            if (!extra && first != null && !prefix.isEmpty()) first.ready(new ArrayList<>(prefix));
         }
+        token.throwIfCancelled();
         out.addAll(exact);
         out.addAll(related);
+        if (out.isEmpty() && failure != null) throw failure;
         return out;
     }
 
     void refresh() {
         shows.clear();
         windows.clear();
+        documents.clear();
     }
 
     @Override public List<Candidate> listEpisodes(String origin,String id,CancellationToken token) throws IOException {
@@ -233,7 +273,53 @@ final class TvDanmuProvider implements DanmuProvider {
 
     List<Candidate> match(MatchQuery query,int year,boolean movie,CancellationToken token,
             Progress progress) throws IOException {
-        return select(query,year,movie,token,null,progress);
+        IOException failure=null;
+        try {
+            List<Candidate> primary=select(query,year,movie,token,null,progress,false);
+            if(!primary.isEmpty())return primary;
+        } catch(IOException failed){token.throwIfCancelled();failure=failed;}
+        List<Candidate> extra=select(query,year,movie,token,null,progress,true);
+        if(extra.isEmpty() && failure!=null)throw failure;
+        return extra;
+    }
+
+    // Probe the remaining platforms only for an automatic sparse or failed window.
+    // Never retry a page just because it appeared in a second catalogue.
+    List<Candidate> more(MatchQuery query,int year,boolean movie,CancellationToken token,
+            List<Candidate> previous) throws IOException {
+        token.throwIfCancelled();
+        Set<String> tried=new HashSet<>();
+        for(Candidate item:previous){
+            Link link=urls.get(item.boundEpisodeId);
+            if(link!=null)tried.add(pageKey(link.url));
+        }
+        List<Candidate> out=new ArrayList<>();
+        for(Candidate item:select(query,year,movie,token,null,null,true)){
+            Link link=urls.get(item.boundEpisodeId);
+            if(link!=null && tried.add(pageKey(link.url)))out.add(item);
+        }
+        return out;
+    }
+
+    private static final String YOUKU = "https://v.youku.com/";
+    private static final java.util.regex.Pattern VIDEO_ID =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,128}(?:=|%3[Dd]){0,2}");
+
+    // 360 supplies the same Youku VID in a query with escaped padding and referral
+    // fields. Never collapse a URL containing a second VID or another content selector.
+    static String pageKey(String url) {
+        if (!url.startsWith(YOUKU) || url.indexOf('#') >= 0) return url;
+        String[] parts = url.substring(YOUKU.length()).split("\\?", 2);
+        String path = parts[0], id = null;
+        if (path.startsWith("v_show/id_") && path.endsWith(".html")) {
+            id = path.substring("v_show/id_".length(), path.length() - 5);
+        } else if (!path.equals("video")) return url;
+        if (parts.length == 2) for (String field : parts[1].split("&", -1)) {
+            if (field.startsWith("vid=") && id == null) id = field.substring(4);
+            else if (!field.startsWith("refer=") && !field.startsWith("tpa=") && !field.startsWith("from=")) return url;
+        }
+        if (id == null || !VIDEO_ID.matcher(id).matches()) return url;
+        return "youku:" + id.replace("%3D","=").replace("%3d","=");
     }
 
     // A completed platform may supply a playable window while other searches are still in flight.
@@ -241,7 +327,7 @@ final class TvDanmuProvider implements DanmuProvider {
     Candidate early(MatchQuery query,int year,boolean movie,CancellationToken token,
             JSONObject snapshot) throws IOException {
         if(snapshot==null || !snapshot.optBoolean("success",false))return null;
-        List<Candidate> hits=select(query,year,movie,token,snapshot,null);
+        List<Candidate> hits=select(query,year,movie,token,snapshot,null,false);
         if(hits.size()!=1)return null;
         Candidate hit=hits.get(0);
         Link link=urls.get(hit.boundEpisodeId);
@@ -249,7 +335,7 @@ final class TvDanmuProvider implements DanmuProvider {
     }
 
     private List<Candidate> select(MatchQuery query,int year,boolean movie,CancellationToken token,
-            JSONObject snapshot,Progress progress) throws IOException {
+            JSONObject snapshot,Progress progress,boolean extra) throws IOException {
         token.throwIfCancelled();
         int season=TvDanmuMatch.season(query.title,query.episodeTitle);
         if(season<0 || (season>0 && query.seasonNumber>0 && season!=query.seasonNumber))return Collections.emptyList();
@@ -257,7 +343,7 @@ final class TvDanmuProvider implements DanmuProvider {
         if(!searchable(query.title))return Collections.emptyList();
         String keyword=TvDanmuMatch.query(query.title);
         Map<String,List<Show>> groups=new LinkedHashMap<>();
-        List<Show> results=snapshot==null?search(keyword,season,token,progress):readShows(snapshot);
+        List<Show> results=snapshot==null?search(keyword,season,token,progress,false,extra):readShows(snapshot);
         for(Show show:results){
             List<Show> group=groups.get(show.origin);
             if(group==null){group=new ArrayList<>();groups.put(show.origin,group);}
@@ -270,7 +356,7 @@ final class TvDanmuProvider implements DanmuProvider {
         for(List<Show> group:groups.values()){
             List<String> names=new ArrayList<>(),years=new ArrayList<>();
             for(Show show:group){names.add(show.name);years.add(show.year);}
-            int index=TvDanmuMatch.series(query.title,season,year,names,years);
+            int index=TvDanmuMatch.series(query.title,season,year,names,years,wanted);
             if(index<0)continue;
             Show show=group.get(index);
             try {
@@ -292,9 +378,10 @@ final class TvDanmuProvider implements DanmuProvider {
                 if(conflicts.contains(picked.boundEpisodeId))continue;
                 Link link=urls.get(picked.boundEpisodeId);
                 if(link==null)continue;
-                Candidate prior=pages.get(link.url);
+                String page=pageKey(link.url);
+                Candidate prior=pages.get(page);
                 if(prior==null || "builtin:360".equals(prior.sourceOrigin))
-                    pages.put(link.url,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
+                    pages.put(page,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
             } catch(IOException failed){token.throwIfCancelled();}
         }
         token.throwIfCancelled();
@@ -309,7 +396,15 @@ final class TvDanmuProvider implements DanmuProvider {
         token.throwIfCancelled();
         Link cached = urls.get(ref);
         if (cached != null) return new Candidate(cached.source, "", keyword, ref, "手动指定", 1);
-        return findBound(search(keyword, 0, token, progress), ref, token);
+        IOException failure=null;
+        for(boolean extra:new boolean[]{false,true}){
+            try {
+                Candidate hit=findBound(search(keyword,0,token,progress,false,extra),ref,token);
+                if(hit!=null)return hit;
+            } catch(IOException failed){token.throwIfCancelled();failure=failed;}
+        }
+        if(failure!=null)throw failure;
+        return null;
     }
 
     Candidate earlySaved(String ref, CancellationToken token, JSONObject snapshot) throws IOException {
@@ -339,7 +434,8 @@ final class TvDanmuProvider implements DanmuProvider {
         if(hit!=null)return hit;
         Link link=urls.get(ref);
         if(link==null)throw new IOException("弹幕来源已过期，请重新匹配");
-        // The built-in TV path never falls back to downloading an entire episode.
+        // Use the bounded window bridge only. Static feeds return a sampled
+        // document once, without invoking the legacy full-episode method.
         if (!engine.supportsWindow(link.url)) throw new IOException("该来源不支持按时间加载");
         EpisodeSession session = new EpisodeSession(ref, true, null, null);
         token.throwIfCancelled();
@@ -396,25 +492,52 @@ final class TvDanmuProvider implements DanmuProvider {
         try{
             long start=(long)index*WINDOW,end=start+WINDOW;
             int first=index,last=index;
-            Link link=activeUrls.get(session);
-            if(link==null)throw new IOException("弹幕分段已过期");
-            long called=System.nanoTime();
-            JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
-                    "ctTvId",link.tvId),8000,token);
-            long engineNanos=System.nanoTime()-called;
-            JSONArray bridge=reply.optJSONArray("comments");
-            int bridgeRows=bridge==null?0:bridge.length();
-            long parsing=System.nanoTime();
-            List<DanmuItem> source=parse(reply,token);
-            long parseNanos=System.nanoTime()-parsing;
-            long from=reply.optLong("rangeStartMs",-1),to=reply.optLong("rangeEndMs",-1);
-            if(from>=0 && from<=start && to>start && to<=86400000 && to-from<=360000){
-                first=(int)((from+WINDOW-1)/WINDOW);
-                last=Math.max(index,(int)(to/WINDOW)-1);
+            long engineNanos=0,parseNanos=0,nativeValid=-1;
+            int bridgeRows=0;
+            List<DanmuItem> source=documents.get(session);
+            if(source==null){
+                Link link=activeUrls.get(session);
+                if(link==null)throw new IOException("弹幕分段已过期");
+                long called=System.nanoTime();
+                JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
+                        "ctTvId",link.tvId),8000,token);
+                engineNanos=System.nanoTime()-called;
+                JSONArray bridge=reply.optJSONArray("comments");
+                bridgeRows=bridge==null?0:bridge.length();
+                long parsing=System.nanoTime();
+                source=parse(reply,token);
+                nativeValid=reply.optLong("nativeValid",-1);
+                parseNanos=System.nanoTime()-parsing;
+                // An explicit empty file also covers the episode. A failed,
+                // missing or malformed response must remain retryable.
+                if(reply.optBoolean("completeEpisode",false)){
+                    if(bridge==null || (bridgeRows>0 && source.isEmpty()))
+                        throw new IOException("弹幕文件内容无效");
+                    token.throwIfCancelled();
+                    synchronized(documents){
+                        documents.clear();
+                        documents.put(session,source);
+                    }
+                }
+                long from=reply.optLong("rangeStartMs",-1),to=reply.optLong("rangeEndMs",-1);
+                if(from>=0 && from<=start && to>start && to<=86400000 && to-from<=360000){
+                    first=(int)((from+WINDOW-1)/WINDOW);
+                    last=Math.max(index,(int)(to/WINDOW)-1);
+                }
             }
             Map<Integer,List<DanmuItem>> slices=new LinkedHashMap<>();
             for(int i=first;i<=last;i++)slices.put(i,new ArrayList<>());
-            for(DanmuItem item:source){
+            // Parsed rows are sorted. A late seek into a static file should not
+            // walk the entire prefix of the episode on every cache miss.
+            int low=0,high=source.size();
+            long begin=(long)first*WINDOW;
+            while(low<high){
+                int mid=(low+high)>>>1;
+                if(source.get(mid).timeMs<begin)low=mid+1;
+                else high=mid;
+            }
+            for(int i=low;i<source.size();i++){
+                DanmuItem item=source.get(i);
                 int at=(int)(item.timeMs/WINDOW);
                 if(at>last)break;
                 List<DanmuItem> slice=slices.get(at);
@@ -429,7 +552,7 @@ final class TvDanmuProvider implements DanmuProvider {
                 windows.put(ref + "#" + entry.getKey(), entry.getValue());
             }
             List<DanmuItem> result=slices.get(index);
-            engine.trace("phase=provider-window cache=miss window="+index+" nativeValid="+reply.optLong("nativeValid",-1)
+            engine.trace("phase=provider-window cache=miss window="+index+" nativeValid="+nativeValid
                     +" bridgeRows="+bridgeRows+" parsedRows="+source.size()+" count="+result.size()
                     +" engineNs="+engineNanos+" parseNs="+parseNanos);
             return result;

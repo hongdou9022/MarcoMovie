@@ -531,6 +531,22 @@ public final class Wave2AndroidWireChecks {
         checkEq("", tvDef.serverUrls, "danmu.tv.defaultServerEmpty");
         checkEq(false, mobileDef.enabled, "danmu.mobile.defaultDisabled");
         checkEq(false, tvDef.enabled, "danmu.tv.defaultDisabled");
+        {
+            DanmuSettingsPanel.DanmuConfig.Builder prior = tvDef.toBuilder();
+            prior.serverUrls = "https://example.invalid";
+            prior.timeOffsetMs = 500L;
+            prior.showBottom = false;
+            prior.blockRules.add("屏蔽样例");
+            DanmuSettingsPanel.DanmuConfig original = prior.build();
+            DanmuSettingsPanel.DanmuConfig preset = DanmuSettingsPanel.classicDisplay(original);
+            check(preset.maxRows == 12 && preset.displayArea == 1f && preset.fontSizeSp == 20f
+                            && preset.speedMultiplier == 1.5f && Math.abs(preset.opacity - .90f) < .001f,
+                    "danmu.tv.classicDisplay");
+            check(!preset.enabled && !preset.showBottom && preset.timeOffsetMs == 500L
+                            && preset.serverUrls.equals(original.serverUrls) && preset.blockRules.size() == 1
+                            && preset.blockRules.equals(original.blockRules) && original.fontSizeSp == 24f,
+                    "danmu.tv.classicPreservesFiltersTimingAndSource");
+        }
         check(tvDef.displayArea == .75f && tvDef.fontSizeSp == 24f
                         && tvDef.speedMultiplier == 1.25f && tvDef.maxRows == 10,
                 "danmu.tv.denseProfile");
@@ -1604,8 +1620,11 @@ public final class Wave2AndroidWireChecks {
                     BlockFilter.compile(
                             Arrays.asList("spoiler", "re:广告.*链接", "re:(微信|QQ|VX)\\d{4,}"));
             checkEq(3, regexFilter.ruleCount(), "m01.legacy.allThreeRulesCompiled");
-            view.setBlockFilter(regexFilter);
             view.setLegacyItems(items);
+            checkEq(80, view.directWindowCount(0), "direct.currentWindowWithoutBlocks");
+            view.setBlockFilter(regexFilter);
+            checkEq(40, view.directWindowCount(0), "direct.currentWindowExcludesBlockedRows");
+            checkEq(0, view.directWindowCount(1), "direct.noPreviousWindowLeak");
 
             long evalAfterLoad = regexFilter.getEvaluationCount();
             checkEq(items.size(), (int) evalAfterLoad, "m01.legacy.evaluatedOnceOnIngest");
@@ -1646,6 +1665,7 @@ public final class Wave2AndroidWireChecks {
             BlockFilter updatedFilter =
                     BlockFilter.compile(Collections.singletonList("re:正常本地弹幕.*2$"));
             view.setBlockFilter(updatedFilter);
+            checkEq(76, view.directWindowCount(0), "direct.currentWindowReflectsUpdatedRules");
             long evalAfterUpdate = updatedFilter.getEvaluationCount();
             check(evalAfterUpdate >= items.size(), "m01.legacy.ruleChangeReEvaluatesOnce");
             for (int f = 0; f < 30; f++) {
@@ -1661,6 +1681,11 @@ public final class Wave2AndroidWireChecks {
                 check(!kept.text.endsWith(" 2"), "m01.legacy.newRegexRuleApplied");
             }
             check(sawRestoredSpoiler, "m01.legacy.removedRuleRestoresItems");
+            DanmuSettingsPanel.DanmuConfig.Builder hidden =
+                    DanmuSettingsPanel.DanmuConfig.defaults(true).toBuilder();
+            hidden.showScroll = false;
+            view.applyConfig(hidden.build());
+            checkEq(0, view.directWindowCount(0), "direct.hiddenScrollDoesNotBlockSupplement");
         } finally {
             view.close();
         }

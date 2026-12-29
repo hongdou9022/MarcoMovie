@@ -72,7 +72,11 @@ class CloudTvTvStation {
     long generation(){return epoch;}
 }
 class DanmuSettingsPanel {
-    static class DanmuConfig {String serverUrls="";boolean enabled=true;int timeOffsetMs;}
+    static class DanmuConfig {
+        List<String> blockRules=Collections.emptyList();
+        boolean showScroll=true,showBottom=true,showTop=true;
+        String serverUrls="";boolean enabled=true;int timeOffsetMs=2000;
+    }
     static DanmuConfig loadConfig(MainActivity a,boolean tv,String id){return a.settings;}
 }
 class MainActivity extends Context {
@@ -92,7 +96,7 @@ class MainActivity extends Context {
 }
 class TvDanmuHttp {static class Unavailable extends IOException {}}
 class TvDanmuRuntime {
-    int first,second;
+    int first,second,extra,extraSearches;
     boolean failCatalog,failSecond;
     final List<String> windows=new CopyOnWriteArrayList<>();
     final CountDownLatch preview=new CountDownLatch(1),catalog=new CountDownLatch(1);
@@ -105,6 +109,12 @@ class TvDanmuRuntime {
         TvDanmuRuntime f=((MainActivity)app).runtime;
         JSONObject reply=new JSONObject().put("success",true);
         if(method.equals("search")){
+            if(q.optBoolean("ctSupplement")){
+                f.extraSearches++;
+                JSONArray more=new JSONArray();
+                if(f.extra>0)more.put(show("sohu",3)).put(show("migu",4));
+                return reply.put("animes",more);
+            }
             JSONObject one=show("qq",1);
             if(progress!=null)progress.group(new JSONObject().put("success",true).put("animes",new JSONArray().put(one)));
             try{if(!f.catalog.await(5,TimeUnit.SECONDS))throw new IOException("catalog gate timeout");}
@@ -113,22 +123,24 @@ class TvDanmuRuntime {
             return reply.put("animes",new JSONArray().put(one).put(show("youku",2)));
         }
         if(method.equals("detail")){
-            String source=q.getInt("animeId")==1?"qq":"youku";
+            int id=q.getInt("animeId");
+            String source=id==4?"migu":id==3?"sohu":id==1?"qq":"youku";
             JSONArray episodes=new JSONArray();
             for(int i=1;i<=2;i++)episodes.put(new JSONObject().put("episodeTitle","第"+i+"集")
                     .put("url","https://"+source+".invalid/"+i));
             return reply.put("bangumi",new JSONObject().put("animeTitle","星海实验室").put("episodes",episodes));
         }
         if(!method.equals("window"))throw new AssertionError(method);
+        boolean other=q.getString("url").contains("sohu.invalid");
         boolean early=q.getString("url").contains("qq.invalid");
         int index=q.getInt("startMs")/30000;
-        f.windows.add((early?"qq":"youku")+index);
+        f.windows.add((other?"sohu":early?"qq":"youku")+index);
         if(early)f.preview.countDown();
         if(early && f.first<0)throw new IOException("first unavailable");
-        if(!early && f.failSecond)throw new IOException("second unavailable");
+        if(!other && !early && f.failSecond)throw new IOException("second unavailable");
         JSONArray comments=new JSONArray();
-        for(int i=0;i<(early?f.first:f.second);i++)comments.put(new JSONObject()
-                .put("time",index*30.0+i/10.0).put("text","第"+i+"条"));
+        for(int i=0;i<(other?f.extra:early?f.first:f.second);i++)comments.put(new JSONObject()
+                .put("time",index*30.0+i/10.0).put("mode",early?2:0).put("text",(early?"过滤":"第")+i+"条"));
         return reply.put("comments",comments);
     }
     static JSONObject show(String source,int id){return new JSONObject().put("animeTitle","星海实验室")
@@ -147,7 +159,7 @@ public class TvPlaybackProbe implements AutoCloseable {
         line.episodes.add(ep);video.lines.add(line);
     }
     void start(int position){
-        check(playback.attach(owner,site,video,line,ep,position,2000,(p,c,failed)->{
+        check(playback.attach(owner,site,video,line,ep,position,a.settings,(p,c,failed)->{
             deliveries++;selected=c;
         })!=null,"attach");
     }
@@ -170,6 +182,7 @@ public class TvPlaybackProbe implements AutoCloseable {
             check(!test.playback.dense(test.owner,2),"late source checks current window");
             check(test.playback.richerThanDirect(1,2)==(best>=4),"direct minimum and ratio");
             check(!test.playback.richerThanDirect(1,30)&&!test.playback.richerThanDirect(0,0),"protect dense and different window");
+            if(best>=30)check(test.runtime.extraSearches==0,"no supplement for a dense window");
             if(first>=30||failCatalog)check(test.runtime.windows.equals(Arrays.asList("qq1")),"fast or offline");
             else check(test.runtime.windows.equals(Arrays.asList("qq1","youku1")),"deduplicate preview");
         }
@@ -181,7 +194,7 @@ public class TvPlaybackProbe implements AutoCloseable {
                 test.a.cast=mode==1;
                 check(!test.playback.available(test.site,test.video,test.ep)
                         && test.playback.attach(test.owner,test.site,test.video,test.line,test.ep,
-                                0,0,null)==null,"live/cast cannot start built-in danmu");
+                                0,test.a.settings,null)==null,"live/cast cannot start built-in danmu");
             }
             check(test.runtime.windows.isEmpty(),"no built-in live/cast window");
             test.a.cast=false;
@@ -192,6 +205,27 @@ public class TvPlaybackProbe implements AutoCloseable {
         compare(2,150,false,false,true);compare(30,150,false,false,false);
         compare(8,5,false,false,false);compare(1,4,false,false,true);
         compare(7,100,true,false,false);compare(5,100,false,true,false);
+        for(boolean words:new boolean[]{true,false})try(TvPlaybackProbe test=new TvPlaybackProbe(65,42)){
+            if(words)test.a.settings.blockRules=Collections.singletonList("过滤");
+            else test.a.settings.showTop=false;
+            test.start(29500);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
+            check(test.runtime.extraSearches==0 && test.selected.sourceOrigin.equals("builtin:youku")
+                    && test.runtime.windows.equals(Arrays.asList("qq1","youku1")),
+                    "fully blocked preview cannot claim a dense window");
+            test.a.settings.blockRules=Collections.emptyList();
+            test.a.settings.showTop=true;
+            test.start(29500);test.awaitReply().run();
+            check(test.selected.sourceOrigin.equals("builtin:qq") && test.runtime.windows.size()==2,
+                    "filter changes recompare cached windows");
+        }
+        for(int count:new int[]{9,88})try(TvPlaybackProbe test=new TvPlaybackProbe(2,3)){
+            test.runtime.extra=count;
+            test.start(29500);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
+            check(test.deliveries==1 && test.runtime.extraSearches==1 && test.selected!=null
+                    && "builtin:sohu".equals(test.selected.sourceOrigin)
+                    && test.runtime.windows.equals(Arrays.asList("qq1","youku1","sohu1")),
+                    "sparse comparison includes supplements and respects three attempts even when still sparse");
+        }
         try(TvPlaybackProbe test=new TvPlaybackProbe(-1,86)){
             test.start(29500);test.waitPreview();test.runtime.catalog.countDown();test.awaitReply().run();
             test.playback.cancel(test.owner);

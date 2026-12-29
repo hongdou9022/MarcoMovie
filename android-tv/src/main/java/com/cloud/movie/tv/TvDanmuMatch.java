@@ -50,6 +50,10 @@ final class TvDanmuMatch {
             "^[ .·_—:-]+(\\d{1,3}(?: *[上中下]| *\\([上中下]\\))?)$");
     private static final Pattern FILE_SUFFIX = Pattern.compile(
             "(?:[ ._-]+" + SPEC + ")?\\.(?:mp4|mkv|avi|mov|ts|webm)$", Pattern.CASE_INSENSITIVE);
+    // Migu publishes labels such as 1022第1期. This is neither episode 1022
+    // nor evidence of the year in which the programme aired.
+    private static final Pattern MONTH_DAY_ISSUE =
+            Pattern.compile("^([0-9]{2})([0-9]{2})(?=第 *" + DIGITS + " *期)");
     private static final Pattern ZERO_BEFORE_ISSUE =
             Pattern.compile("^第 *0 *集 +(?=第 *" + DIGITS + " *期)");
     private static final Pattern ISSUE_SECTION = Pattern.compile(
@@ -161,13 +165,25 @@ final class TvDanmuMatch {
         return new Title(title, date.find() ? number(date.group(1)) : 0).year;
     }
 
+    private static final Pattern FIRST_SEASON = Pattern.compile(
+            "(?:第 *(?:一|0*1) *季|(?:s|season) *0*1)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FIRST_EPISODE_SEASON = Pattern.compile(
+            "^(?:第 *(?:一|0*1) *季|s0*1(?=e\\d|[ ._-]))", Pattern.CASE_INSENSITIVE);
+
     /** Pass one platform's titles and optional parallel list of years or ISO start dates. */
     static int series(String title, int season, int year, List<String> names, List<String> years) {
+        return series(title, season, year, names, years, "");
+    }
+
+    static int series(String title, int season, int year, List<String> names, List<String> years,
+            String label) {
         if (names == null || (years != null && years.size() != names.size())) return -1;
         Title want = new Title(title, year);
         int expected = agree(season, seasonOf(want.name));
         String base = key(SEASON.matcher(want.name).replaceAll(""));
         if (base.isEmpty() || expected < 0 || want.year < 0) return -1;
+        boolean firstSeason = expected == 1 && (FIRST_SEASON.matcher(want.name).find()
+                || seasonOf(want.name) == 0 && FIRST_EPISODE_SEASON.matcher(text(label)).find());
         int selected = -1, best = 0;
         for (int i = 0; i < names.size(); ++i) {
             Matcher date = RELEASE.matcher(years == null ? "" : text(years.get(i)));
@@ -178,8 +194,9 @@ final class TvDanmuMatch {
             boolean sameYear = want.year > 0 && candidate.year == want.year;
             // A distributor can append 第一季 to the original series. Accept this one alias
             // only with an exact release year. Never map an unspecified title to a sequel.
-            if (actual != expected && !(sameYear && expected == 0 && actual == 1
-                    && candidate.name.matches("(?i).*(?:第 *(?:一|0*1) *季|(?:s|season) *0*1)$"))) continue;
+            if (actual != expected && !(sameYear && (
+                    expected == 0 && actual == 1 && FIRST_SEASON.matcher(candidate.name).find()
+                    || firstSeason && actual == 0))) continue;
             int score = (sameYear ? 4 : 0) + (actual == expected ? 2 : 1);
             if (score > best) { selected = i; best = score; }
             else if (score == best) selected = -1;
@@ -193,6 +210,10 @@ final class TvDanmuMatch {
         if (shortDate && y != year) return -1;
         int field = shortDate ? 7 : m.group(2) != null ? 2 : 4;
         int month = number(m.group(field)), day = number(m.group(field + 1));
+        return calendarDate(y, month, day);
+    }
+
+    private static int calendarDate(int y, int month, int day) {
         if (month < 1 || month > 12 || day < 1) return -1;
         boolean leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
         boolean shortMonth = month == 4 || month == 6 || month == 9 || month == 11;
@@ -201,7 +222,7 @@ final class TvDanmuMatch {
     }
 
     private static final class Episode {
-        int season, date, issue, index, section;
+        int season, date, monthDay, issue, index, section;
         String part = "", kind = "", detail = "";
         boolean valid = true, datedHalf, caption;
 
@@ -211,6 +232,13 @@ final class TvDanmuMatch {
             // Some variety catalogues prefix every issue with 第0集. A numbered
             // subpart of an issue is significant even when all rows repeat the same title.
             s = ZERO_BEFORE_ISSUE.matcher(s).replaceFirst("");
+            Matcher shortDay = MONTH_DAY_ISSUE.matcher(s);
+            if (shortDay.find()) {
+                // Use a leap year for validation only. Do not invent a year.
+                monthDay = calendarDate(2000, number(shortDay.group(1)), number(shortDay.group(2))) % 10000;
+                if (monthDay <= 0) { valid = false; return; }
+                s = s.substring(shortDay.end());
+            }
             Matcher pieces = ISSUE_SECTION.matcher(s);
             while (pieces.find()) {
                 int n = number(pieces.group(2));
@@ -226,6 +254,10 @@ final class TvDanmuMatch {
             }
             // Remove dates before checking ranges such as "01-03".
             s = DATE.matcher(s).replaceAll(" ").trim();
+            if (monthDay > 0 && date > 0) {
+                if (date % 10000 != monthDay) { valid = false; return; }
+                monthDay = 0;
+            }
             if (date < 0 || season < 0 || RANGE.matcher(s).find()) { valid = false; return; }
             // “上：标题 2024-01-06期” carries no ordinal. Only a full matching
             // date and an explicit matching half may disambiguate this catalogue form.
@@ -282,6 +314,12 @@ final class TvDanmuMatch {
         boolean accepts(Episode other, int expected) {
             if (!valid || !other.valid || (other.season > 0 && other.season != expected)) return false;
             if (!part.equals(other.part) || !kind.equals(other.kind) || section != other.section) return false;
+            if (monthDay > 0 || other.monthDay > 0) {
+                if (issue <= 0 || issue != other.issue || !regular() || !other.regular()) return false;
+                int left = monthDay > 0 ? monthDay : date % 10000;
+                int right = other.monthDay > 0 ? other.monthDay : other.date % 10000;
+                return left == 0 || left == right;
+            }
             if (date > 0 || other.date > 0) {
                 if (date != other.date && (date != 0 || issue == 0 || issue != other.issue)) return false;
                 if (agree(issue, other.issue) < 0 || index != other.index) return false;
@@ -377,7 +415,8 @@ final class TvDanmuMatch {
                 // date for this very issue/half, or multiple undated hits, bars fallback.
                 if (allowFallback && other.regular() && want.issue == other.issue
                         && want.part.equals(other.part) && (other.season == 0 || other.season == expected)) {
-                    if (other.date == 0 && fallback < 0) fallback = i;
+                    if (other.monthDay != 0) allowFallback = false;
+                    else if (other.date == 0 && fallback < 0) fallback = i;
                     else if (other.date != want.date) allowFallback = false;
                 }
             }

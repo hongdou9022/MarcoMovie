@@ -88,7 +88,7 @@ final class TvDanmuSearchDialog {
         final java.util.concurrent.ExecutorService lookup = builtin
                 ? java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "tv-danmu-manual"))
                 : null;
-        final java.util.concurrent.Executor executor = lookup != null ? lookup : a.worker;
+        final java.util.concurrent.Executor searchExecutor = lookup != null ? lookup : a.worker;
 
         LinearLayout root = a.vertical();
         root.setClipChildren(false);
@@ -278,7 +278,9 @@ final class TvDanmuSearchDialog {
                     matchedEpisodeIndex[0] = -1;
                     renderEpisodeRows.run();
                     statusLabel.setText("正在读取「" + hit.animeTitle + "」分集弹幕列表…");
-                    executor.execute(
+                    // Built-in details read the in-memory catalogue. They must not
+                    // queue behind a slow supplementary search on the single JS lane.
+                    a.worker.execute(
                             () -> {
                                 try {
                                     List<DanmuProvider.Candidate> eps =
@@ -363,9 +365,11 @@ final class TvDanmuSearchDialog {
 
         final Runnable renderAnimeRows =
                 () -> {
-                    animeRows.removeAllViews();
-                    animeRowViews.clear();
-                    for (int i = 0; i < animeHits.size(); i++) {
+                    if (animeHits.isEmpty()) {
+                        animeRows.removeAllViews();
+                        animeRowViews.clear();
+                    }
+                    for (int i = animeRowViews.size(); i < animeHits.size(); i++) {
                         final int pos = i;
                         final String baseLabel = i < animeLabels.size() ? animeLabels.get(i) : "";
                         final TextView row = new TextView(a);
@@ -440,55 +444,57 @@ final class TvDanmuSearchDialog {
                     renderAnimeRows.run();
                     renderEpisodeRows.run();
                     statusLabel.setText("正在搜索弹幕库「" + q + "」…");
-                    executor.execute(
+                    final TvDanmuProvider.FirstHits publish = hits -> a.ui.post(
+                                () -> {
+                                    if (a.isFinishing()
+                                            || ticket != searchSeq.get()
+                                            || token.isCancelled()) {
+                                        return;
+                                    }
+                                    int start = animeHits.size();
+                                    if (hits != null) {
+                                        for (int i = start; i < hits.size(); i++) {
+                                            DanmuProvider.AnimeHit h = hits.get(i);
+                                            if (h == null) continue;
+                                            animeHits.add(h);
+                                            StringBuilder sb =
+                                                    new StringBuilder(h.animeTitle);
+                                            if (!h.typeDescription.isEmpty()) {
+                                                sb.append(" · ")
+                                                        .append(h.typeDescription);
+                                            }
+                                            if (h.episodeCount > 0) {
+                                                sb.append(" (")
+                                                        .append(h.episodeCount)
+                                                        .append("集)");
+                                            }
+                                            animeLabels.add(sb.toString());
+                                        }
+                                    }
+                                    renderAnimeRows.run();
+                                    if (start > 0) return; // Preserve the selection, D-pad focus and episode list.
+                                    if (animeHits.isEmpty()) {
+                                        statusLabel.setText(
+                                                "未搜到「" + q + "」，请尝试缩短关键词或去掉年份后重试");
+                                    } else {
+                                        statusLabel.setText(
+                                                "找到 "
+                                                        + animeHits.size()
+                                                        + " 个匹配作品，请点击左侧作品查看分集");
+                                        if (!animeRowViews.isEmpty()) {
+                                            animeRowViews.get(0).requestFocus();
+                                        }
+                                        loadEpisodesForIndex.run(0);
+                                    }
+                                });
+                    searchExecutor.execute(
                             () -> {
                                 try {
                                     List<DanmuProvider.AnimeHit> hits =
                                             builtin ? ((TvDanmuProvider) provider).searchAnimes(
-                                                    q, q.equals(defaultQuery) ? releaseYear : 0, token)
+                                                    q, q.equals(defaultQuery) ? releaseYear : 0, token, publish)
                                                     : provider.searchAnimes(q, token);
-                                    a.ui.post(
-                                            () -> {
-                                                if (a.isFinishing()
-                                                        || ticket != searchSeq.get()
-                                                        || token.isCancelled()) {
-                                                    return;
-                                                }
-                                                animeHits.clear();
-                                                animeLabels.clear();
-                                                if (hits != null) {
-                                                    for (DanmuProvider.AnimeHit h : hits) {
-                                                        if (h == null) continue;
-                                                        animeHits.add(h);
-                                                        StringBuilder sb =
-                                                                new StringBuilder(h.animeTitle);
-                                                        if (!h.typeDescription.isEmpty()) {
-                                                            sb.append(" · ")
-                                                                    .append(h.typeDescription);
-                                                        }
-                                                        if (h.episodeCount > 0) {
-                                                            sb.append(" (")
-                                                                    .append(h.episodeCount)
-                                                                    .append("集)");
-                                                        }
-                                                        animeLabels.add(sb.toString());
-                                                    }
-                                                }
-                                                renderAnimeRows.run();
-                                                if (animeHits.isEmpty()) {
-                                                    statusLabel.setText(
-                                                            "未搜到「" + q + "」，请尝试缩短关键词或去掉年份后重试");
-                                                } else {
-                                                    statusLabel.setText(
-                                                            "找到 "
-                                                                    + animeHits.size()
-                                                                    + " 个匹配作品，请点击左侧作品查看分集");
-                                                    if (!animeRowViews.isEmpty()) {
-                                                        animeRowViews.get(0).requestFocus();
-                                                    }
-                                                    loadEpisodesForIndex.run(0);
-                                                }
-                                            });
+                                    publish.ready(hits);
                                 } catch (Exception err) {
                                     a.ui.post(
                                             () -> {
