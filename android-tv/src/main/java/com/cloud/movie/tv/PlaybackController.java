@@ -4290,7 +4290,20 @@ final class PlaybackController {
             warnAboutDolbyVision(mp);
             savePlaybackHistoryOnPrepared(a);
             a.playStatus.setText(preparedStatus());
-            clock(a, ticket, sessionId, surface, activeSurface, s, v, ep);
+            // A slow READY callback may already have a Media3 first-frame event queued behind it.
+            // Give it a main-loop turn without restarting the watchdog's four-second deadline.
+            if (!owner.canRender(ready)) return;
+            if (a.playing && ready.isStandardMedia3()
+                    && outputState.watchdogGraceExpired(SystemClock.elapsedRealtime())) {
+                a.playbackClock = () -> {
+                    if (owner.canRender(ready)) {
+                        clock(a, ticket, sessionId, surface, activeSurface, s, v, ep);
+                    }
+                };
+                a.ui.post(a.playbackClock);
+            } else {
+                clock(a, ticket, sessionId, surface, activeSurface, s, v, ep);
+            }
             if (a.changingMiniEpisode) {
                 a.changingMiniEpisode = false;
                 minimizePlayback(a);
@@ -4306,7 +4319,7 @@ final class PlaybackController {
             surface.setHdrContent(hdr);
             VideoOutput.setWindowHdrMode(a, hdrSurface);
             outputState.onForegroundChanged(a.foreground, SystemClock.elapsedRealtime());
-            outputState.onDecoderPrepared(SystemClock.elapsedRealtime(), a.foreground);
+            outputState.onDecoderPrepared(SystemClock.elapsedRealtime(), a.foreground && playWhenPrepared);
             Boolean knownVideoTrack = mp.hasConfirmedVideoTrack();
             if (liveWatchdog != null && (Boolean.FALSE.equals(knownVideoTrack)
                     || mp instanceof MpvPlayer && isMpvVoConfigured(mp, activeSurface[0]))) {
@@ -5435,8 +5448,14 @@ final class PlaybackController {
                     activeSurface != null && activeSurface.length > 0 ? activeSurface[0] : null;
             boolean mpvVoOk = isMpvVoConfigured(a.player, curSurface);
             outputState.onForegroundChanged(a.foreground, nowMs);
-            PlaybackOutputState.WatchdogAction action =
-                    outputState.evaluateWatchdog(nowMs, mpvVoOk);
+            // Media3 has confirmed this exact output, but its posted page notification can
+            // still be behind this tick. Leave frame delivery and the recovery budget intact.
+            boolean framePending =
+                    outputState.frameState != PlaybackOutputState.VideoFrameState.FIRST_FRAME_RENDERED
+                            && a.player.hasRenderedFrameOn(curSurface);
+            PlaybackOutputState.WatchdogAction action = framePending
+                    ? PlaybackOutputState.WatchdogAction.NONE
+                    : outputState.evaluateWatchdog(nowMs, mpvVoOk);
             boolean dvMpvSwDecode =
                     a.player instanceof MpvPlayer && ep.media.optBoolean("_dvMpvFallback");
             if (action == PlaybackOutputState.WatchdogAction.REBIND_SURFACE && !dvMpvSwDecode) {

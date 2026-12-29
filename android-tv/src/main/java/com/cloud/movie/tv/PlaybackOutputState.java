@@ -355,6 +355,14 @@ final class PlaybackOutputState {
                 && isVoConfiguredForCurrentSurface(mpvVoConfigured);
     }
 
+    boolean watchdogGraceExpired(long nowMs) {
+        long grace =
+                frameState == VideoFrameState.RECONFIRM_REQUIRED || recoveryAttempts > 0
+                        ? REBIND_RECONFIRM_GRACE_MS
+                        : INITIAL_FIRST_FRAME_GRACE_MS;
+        return waitingSinceMs > 0L && nowMs - waitingSinceMs >= grace;
+    }
+
     /**
      * Evaluates whether a genuine "prepared with video track but no rendered frame" fault requires
      * bounded recovery. Strictly gated on foreground + user playing + valid surface + confirmed
@@ -384,11 +392,7 @@ final class PlaybackOutputState {
             waitingSinceMs = nowMs;
             return WatchdogAction.NONE;
         }
-        long grace =
-                frameState == VideoFrameState.RECONFIRM_REQUIRED || recoveryAttempts > 0
-                        ? REBIND_RECONFIRM_GRACE_MS
-                        : INITIAL_FIRST_FRAME_GRACE_MS;
-        if (nowMs - waitingSinceMs < grace) return WatchdogAction.NONE;
+        if (!watchdogGraceExpired(nowMs)) return WatchdogAction.NONE;
 
         fault =
                 frameState == VideoFrameState.RECONFIRM_REQUIRED

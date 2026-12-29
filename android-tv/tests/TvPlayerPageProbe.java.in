@@ -98,6 +98,7 @@ final class TvPlayerPageProbe {
         boolean isDv5GlToneMapActive(){return false;}
         boolean isDolbyVisionTrackDetected(){return dv;}
         boolean isHdrVideo(){return false;}
+        boolean isStandardMedia3(){return getClass()==MoviePlayer.class;}
         int softFallbackMode(){return 1;}
         String getFailureMessage(int what){return "failed";}
     }
@@ -115,6 +116,7 @@ final class TvPlayerPageProbe {
         void onCompleted(){completed++;}
         void onForegroundChanged(boolean f,long ms){}
         void onDecoderPrepared(long ms,boolean f){prepared++;}
+        boolean watchdogGraceExpired(long ms){return false;}
         void onFileOpened(){opened++;}
         void onFirstFrameRendered(int id,long ms){frames++;}
         void onBufferingChanged(boolean b,long ms){buffers++;}
@@ -457,6 +459,7 @@ final class TvPlayerPageProbe {
         p.ready.preparedListener.accept(p.ready);
         p.a.expect("hide");
         check(p.ready.starts==1 && p.a.playing && p.outputState.prepared==1,"foreground start");
+        check(p.a.clocks==1 && p.a.queue.isEmpty(),"ordinary foreground clock stays synchronous");
         p.ready.playIntentListener.accept(false);
         check(p.a.screenChanges==1,"current play intent");
         p.a.playbackSessionId++;

@@ -561,6 +561,11 @@ public class MoviePlayer {
         return firstFrameRenderedOnCurrentSurface;
     }
 
+    boolean hasRenderedFrameOn(Surface surface) {
+        return isStandardMedia3() && surface != null && surface == currentSurface
+                && firstFrameRenderedOnCurrentSurface;
+    }
+
     public String videoOutputStateName() {
         if (Boolean.FALSE.equals(hasVideoTrack)) return "AUDIO_ONLY";
         if (firstFrameRenderedOnCurrentSurface) return "FIRST_FRAME_RENDERED";
