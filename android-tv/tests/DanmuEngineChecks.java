@@ -80,6 +80,8 @@ public final class DanmuEngineChecks {
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && "--render-only".equals(args[0])) {
             testBlockFilterAndReDoS();
+            testDenseBoundarySnapshot();
+            testWholeSecondOverflow();
             testCollisionFreeLinearKinematics();
             testTvP90AdaptiveDegradation();
             testSpeedBoostMonotonicReAnchorAndModePurge(false);
@@ -91,6 +93,8 @@ public final class DanmuEngineChecks {
         testDefaultEmptyServerAndCrypto();
         testSourceBindingAndSsrfWhitelist();
         testBlockFilterAndReDoS();
+        testDenseBoundarySnapshot();
+        testWholeSecondOverflow();
         testCollisionFreeLinearKinematics();
         testTvP90AdaptiveDegradation();
         testSpeedBoostMonotonicReAnchorAndModePurge(true);
@@ -444,6 +448,150 @@ public final class DanmuEngineChecks {
         check(
                 BlockFilter.compile(manyRules).ruleCount() == 100,
                 "BlockFilter enforces 100-rule maximum");
+    }
+
+    private static void testDenseBoundarySnapshot() throws Exception {
+        // Count prefix reads instead of timing the JVM. With a scan per arrival this
+        // case used to read over two million IDs per frame.
+        class Snapshot extends ArrayList<DanmuItem> {
+            int reads;
+            @Override public DanmuItem get(int i) {
+                reads++;
+                return super.get(i);
+            }
+        }
+        int n = DanmuSegmentCache.MAX_WINDOW_ITEMS;
+        List<DanmuItem> prior = new ArrayList<>(), current = new ArrayList<>();
+        String[] before = {"expired", "Aa", "filtered", "shared"};
+        String[] after = {"expired", "BB", "filtered", "shared", "twice", "twice"};
+        for (int i = 0; i < n; i++) {
+            prior.add(new DanmuItem(i < before.length ? before[i] : "p" + i,
+                    i == 0 ? 25000 : 28500 + i, 1, 0, i == 2 ? "hide" : "visible"));
+            current.add(new DanmuItem(i < after.length ? after[i] : "c" + i,
+                    30000 + i, 1, 0, "visible"));
+        }
+        DanmuProvider provider = new DanmuProvider() {
+            @Override public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) {
+                return Collections.emptyList();
+            }
+            @Override public List<Candidate> listEpisodes(String o, String a, CancellationToken t) {
+                return Collections.emptyList();
+            }
+            @Override public EpisodeSession openSession(String id, CancellationToken t) {
+                return new EpisodeSession(id, true, null, null);
+            }
+            @Override public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
+                return w == 0 ? prior : w == 1 ? current : Collections.emptyList();
+            }
+        };
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0)) {
+            cache.bindSession("dense-boundary");
+            check(cache.awaitIdle(3000), "Dense session ready");
+            cache.onPlaybackTick(27000, true);
+            check(cache.awaitIdle(3000), "Dense prefetch ready");
+            cache.onPlaybackTick(31500, true);
+            check(cache.awaitIdle(3000), "Dense adjacent windows ready");
+            cache.setBlockFilter(BlockFilter.compile(Collections.singletonList("hide")));
+            cache.setCommentLifetimeMs(4000);
+            Snapshot frame = new Snapshot();
+            cache.fillVisibleWindowSnapshot(31500, frame);
+            check(frame.reads < 10 * n && frame.size() == 2 * n - 3,
+                    "Bounded reads when merging two full windows, size=" + frame.size()
+                            + " reads=" + frame.reads);
+            int offset = n - 2;
+            check(frame.get(0) == prior.get(1) && frame.get(offset + 1) == current.get(1)
+                            && frame.get(offset) == current.get(0) && frame.get(offset + 2) == current.get(2),
+                    "Hash collisions, blocked and expired IDs do not suppress visible arrivals");
+            check(frame.get(offset + 3) == current.get(4) && frame.get(offset + 4) == current.get(5),
+                    "Only IDs in the previous visible window are suppressed");
+            cache.setBlockFilter(null);
+            cache.setCommentLifetimeMs(8500);
+            cache.fillVisibleWindowSnapshot(31500, frame);
+            check(frame.size() == 2 * n - 3 && frame.get(0) == prior.get(0)
+                            && frame.get(2) == prior.get(2) && frame.get(n) == current.get(1),
+                    "Changed filters and lifetime rebuild membership from the actual frame");
+            cache.fillVisibleWindowSnapshot(30003, frame);
+            check(frame.size() == n + 1 && frame.get(n) == current.get(1),
+                    "Short arrival prefix applies the same overlap and future rules");
+            cache.setTimeOffsetMs(-2000);
+            cache.fillVisibleWindowSnapshot(31500, frame);
+            check(frame.size() == 1001 && frame.get(1000) == prior.get(1000),
+                    "Rewinding into one window cannot leak the other window");
+        }
+    }
+
+    private static ActiveSlot activeScroll(LayoutEngine engine, String id) {
+        for (ActiveSlot slot : engine.getSlots()) {
+            if (slot.active && id.equals(slot.id)) return slot;
+        }
+        return null;
+    }
+
+    private static void testWholeSecondOverflow() {
+        DanmuItem first = new DanmuItem("a", 1000, 1, 0, "first");
+        DanmuItem second = new DanmuItem("b", 1000, 1, 0, "second");
+        DanmuItem third = new DanmuItem("c", 1000, 1, 0, "third");
+        List<DanmuItem> burst = Arrays.asList(first, second, third);
+        class OneLane {
+            final LayoutEngine engine = new LayoutEngine();
+            int measures, cap = 64;
+            boolean scroll = true;
+            BlockFilter filter;
+            void frame(long time, List<DanmuItem> rows) {
+                engine.step(time, rows, 1200, 500, 24f, 0, 0, 1, 1, cap,
+                        5000, scroll, true, true, text -> { measures++; return 40f; }, filter);
+            }
+        }
+        OneLane lane = new OneLane();
+        lane.frame(1000, burst);
+        for (int i = 0; i < 10; i++) lane.frame(1000, burst);
+        lane.frame(1250, burst);
+        check(lane.engine.getActiveCount() == 1 && lane.measures == 3,
+                "Paused playback and a busy row cannot remeasure or overlap a burst");
+        lane.frame(1300, burst);
+        lane.frame(1600, burst);
+        ActiveSlot a = activeScroll(lane.engine, "a"), b = activeScroll(lane.engine, "b");
+        check(a != null && b != null && b.startMs == 1300 && b.durationMs == 5000
+                        && b.x - a.x - a.widthPx >= LayoutEngine.CLEARANCE_PX
+                        && activeScroll(lane.engine, "c") == null && lane.measures == 3,
+                "One extra scroll per row keeps the configured speed, gap and measured width");
+        lane.frame(6300, burst);
+        check(lane.engine.getActiveCount() == 0, "Delayed scroll exits exactly once");
+
+        OneLane priority = new OneLane();
+        priority.frame(1000, burst);
+        priority.frame(1300, Arrays.asList(first, second, third,
+                new DanmuItem("new", 1300, 1, 0, "on time")));
+        check(activeScroll(priority.engine, "new") != null && activeScroll(priority.engine, "b") == null,
+                "On-time scrolls get a free row before deferred ones");
+        for (String scenario : Arrays.asList("timeout", "late seek", "reset", "source", "hidden",
+                "purge", "entry filter", "precise", "degradation")) {
+            OneLane test = new OneLane();
+            List<DanmuItem> rows = burst;
+            if (scenario.equals("precise")) rows = Arrays.asList(
+                    new DanmuItem("a", 1001, 1, 0, "first"), new DanmuItem("b", 1001, 1, 0, "second"));
+            test.frame(scenario.equals("late seek") ? 1120 : 1010, rows);
+            if (scenario.equals("reset")) {
+                test.engine.reset();
+                rows = Collections.emptyList();
+            }
+            if (scenario.equals("source")) {
+                rows = Arrays.asList(first, new DanmuItem("b", 1000, 1, 0, "replacement"));
+            }
+            if (scenario.equals("hidden")) {
+                test.scroll = false;
+                test.frame(1100, burst);
+                test.scroll = true;
+            }
+            if (scenario.equals("purge") || scenario.equals("entry filter")) {
+                BlockFilter filter = BlockFilter.compile(Collections.singletonList("second"));
+                if (scenario.equals("purge")) test.engine.purgeBlocked(filter);
+                else test.filter = filter;
+            }
+            if (scenario.equals("degradation")) test.cap = 48;
+            test.frame(scenario.equals("timeout") ? 1601 : 1300, rows);
+            check(activeScroll(test.engine, "b") == null, "No stale burst after " + scenario);
+        }
     }
 
     private static void testCollisionFreeLinearKinematics() {
