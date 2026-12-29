@@ -125,6 +125,7 @@ final class DanmuOwnership {
         private long nextRequestId = 1L;
         private RequestContext activeContext;
         private RequestContext resolvingContext;
+        private Thread resolvingThread;
         private boolean currentHasConfirmedDanmu;
         private String pendingUrl = "";
         private RequestContext pendingOwner;
@@ -192,6 +193,7 @@ final class DanmuOwnership {
                 nextRequestId++;
                 activeContext = null;
                 resolvingContext = null;
+                resolvingThread = null;
                 currentHasConfirmedDanmu = false;
                 pendingUrl = "";
                 pendingOwner = null;
@@ -249,6 +251,7 @@ final class DanmuOwnership {
             synchronized (lock) {
                 if (activeContext != null && activeContext.matches(ctx)) {
                     resolvingContext = ctx;
+                    resolvingThread = Thread.currentThread();
                 }
             }
         }
@@ -256,8 +259,10 @@ final class DanmuOwnership {
         void endActiveResolveCall(RequestContext ctx) {
             if (ctx == null) return;
             synchronized (lock) {
-                if (resolvingContext != null && resolvingContext.matches(ctx)) {
+                if (resolvingContext != null && resolvingContext.matches(ctx)
+                        && resolvingThread == Thread.currentThread()) {
                     resolvingContext = null;
+                    resolvingThread = null;
                 }
             }
         }
@@ -279,9 +284,11 @@ final class DanmuOwnership {
                 }
                 if (boundOwner == null
                         && resolvingContext != null
-                        && resolvingContext.matches(activeContext)) {
-                    // Spider pushed danmaku via LocalProxy / background thread during active
-                    // playerContent() resolution for this exact episode.
+                        && resolvingContext.matches(activeContext)
+                        && (!activeContext.switchedFromPrior
+                                || resolvingThread == Thread.currentThread())) {
+                    // Keep anonymous LocalProxy pushes on first play. After a switch a worker
+                    // may still be delivering the previous episode during playerContent().
                     boundOwner = resolvingContext;
                 }
                 if (boundOwner != null) {
@@ -337,6 +344,7 @@ final class DanmuOwnership {
                 nextRequestId = 1L;
                 activeContext = null;
                 resolvingContext = null;
+                resolvingThread = null;
                 currentHasConfirmedDanmu = false;
                 pendingUrl = "";
                 pendingOwner = null;

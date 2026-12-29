@@ -30,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -2182,6 +2183,15 @@ public final class DanmuEngineChecks {
         }
     }
 
+    private static DanmuOwnership.PushResolution pushFromWorker(
+            DanmuOwnership.Coordinator coord, String url, DanmuOwnership.RequestContext owner)
+            throws Exception {
+        FutureTask<DanmuOwnership.PushResolution> push =
+                new FutureTask<>(() -> coord.onPluginPush(url, owner));
+        new Thread(push, "danmu-test-push").start();
+        return push.get(5, TimeUnit.SECONDS);
+    }
+
     private static void testDanmuOwnershipAndStaleRejection() throws Exception {
         DanmuOwnership.Coordinator coord = new DanmuOwnership.Coordinator();
         coord.resetForTest();
@@ -2198,12 +2208,40 @@ public final class DanmuEngineChecks {
         check(
                 "http://line1.example/e01.xml".equals(coord.consumePending(e01, 25000L)),
                 "Pending plugin danmaku consumable by its bound owner");
+        coord.beginActiveResolveCall(e01);
+        try {
+            DanmuOwnership.PushResolution firstAsync =
+                    pushFromWorker(coord, "http://line1.example/e01_async.xml", null);
+            check(firstAsync.accepted && e01.matches(firstAsync.owner),
+                    "Initial resolve accepts anonymous LocalProxy push from a worker");
+        } finally {
+            coord.endActiveResolveCall(e01);
+        }
 
         // 2. E01 -> E02: hold E01 callback until E02 mounts E02_ONLY, then release E01 callback
         coord.invalidateForSwitch();
         DanmuOwnership.RequestContext e02 =
                 coord.beginResolve(
                         "siteA", "vid1", "线路一", "第2集", "http://line1.example/e02.mp4", 1, true);
+        coord.beginActiveResolveCall(e02);
+        try {
+            DanmuOwnership.PushResolution current =
+                    coord.onPluginPush("http://line1.example/e02_current.xml");
+            check(current.accepted && e02.matches(current.owner),
+                    "Resolving thread can push for E02 synchronously");
+            DanmuOwnership.PushResolution old =
+                    pushFromWorker(coord, "http://line1.example/e01_late.xml", null);
+            String pending = coord.consumePending(e02, 25000L);
+            check(!old.accepted && "ambiguous_after_switch".equals(old.rejectReason)
+                            && "http://line1.example/e02_current.xml".equals(pending),
+                    "Late unbound E01 must not inherit E02 during resolve, pending=" + pending);
+            DanmuOwnership.PushResolution owned =
+                    pushFromWorker(coord, "http://line1.example/e02_owned.xml", e02);
+            check(owned.accepted && e02.matches(owned.owner),
+                    "Worker carrying the current E02 owner can push after switch");
+        } finally {
+            coord.endActiveResolveCall(e02);
+        }
         DanmuOwnership.RequestContext prevScope = coord.bindThreadScope(e02);
         DanmuOwnership.PushResolution e02Push;
         try {
