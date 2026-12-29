@@ -2,6 +2,8 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-29）
 
+- [CT-124 Windows、iPhone 和 iPad 弹幕](docs/client-upgrade/android-library/ct124.md)。CT-52 合入 `346a4ab1`，CT-51 合入 `0e33c947`。校正综艺日期和跨线提示上限。两端各 7 组在线匹配，Windows 测试包已解压校验。Swift 核心在 Windows 验证。Apple 工具链、设备与真实正片见[待验证](docs/client-upgrade/android-library/待验证.md)。
+
 - [CT-123 Android 弹幕排轨与预取](docs/client-upgrade/android-library/ct123.md) 代码至 `9dd09500`。跨段只索引可见 ID，整秒滚动弹幕拥挤时最多等 600 毫秒，内置来源先取当前段。MuMu 三种布局 126 段播放均有可见弹幕。真实片头、低内存电视长播见[待验证](docs/client-upgrade/android-library/待验证.md)。
 
 - [CT-122 旧版弹幕差异与双端补齐](docs/client-upgrade/android-library/ct122.md) 代码至 `7a4af018`。六个补查来源和豆瓣目录，按有效弹幕数选源，分段缓存和手选保留。经典样式由用户选用。MuMu 验证五部节目和三种布局。真实片头与时间轴、Android 6.0 / 7.0 家庭电视见[待验证](docs/client-upgrade/android-library/待验证.md)。

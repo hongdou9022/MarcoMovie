@@ -31,7 +31,7 @@ Marco Movie 希望让大屏电视、随身手机、平板电脑与桌面端上�
 | 全局搜索 | 在已导入、可搜索的配置项之间并发检索；Android 电视端内置遥控拼音键盘（支持中文、全拼、首拼），Apple TV 支持系统搜索与听写；手机/平板端直接调起系统输入法软键盘 |
 | 播放控制与触屏手势 | 电视端（Android TV / Apple TV / 鸿蒙智慧屏）确认键暂停/继续、遥控长按加速快进预览、3 秒片头/片尾跳过倒计时与定时关闭；手机/平板端支持**双击自定义（播放暂停/左右步进）、左右滑快进快退、左半屏亮度、右半屏音量、长按 2.0× 倍速并横滑切换 `1.25×–3.0×` 与上滑锁定**；iOS/iPadOS 26 采用同心液态玻璃空间影院 HUD 与原生半屏面板；桌面端支持 2.5s 鼠标自动隐藏、滚轮调音量、`←`/`→` 加速预览（`Esc` 取消）、`S`/`[`/`]` 倍速与 `D` 弹幕开关 |
 | 播放内核 | Android 采用 Media3 + FFmpeg / AV1 / VP9 软解扩展与可选 MPV（[范围与限制](docs/DECODERS.md)）；Apple TV 采用原生 `AVPlayer`（支持 HLS / 4K HDR10 / 杜比视界）；HarmonyOS NEXT 采用原生 ArkTS `AVPlayer` + `XComponent` GPU 硬件纹理；iOS / iPadOS 采用原生 `AVPlayer`（画中画 / AirPlay 2）+ `libmpv` 双引擎自动回退；Windows / macOS 采用 `media_kit`（`libmpv`，Windows 支持三档 HDR 动态色调映射、人声增强与蓝光 `.iso` 流式代理）及可选热切换 `Anime4K v4.0.1` 实时超分 |
-| 字幕与弹幕 | 外挂 SRT / VTT / ASS / TTML 字幕及流内音轨/字幕轨切换（字幕严格渲染在弹幕上方）；内置清洁室 30 秒分片弹幕引擎（默认服务地址为空，无碰撞轨道与 ReDoS 防护），仅在用户自行配置兼容服务或导入本地 XML/JSON 弹幕文件后生效，不提供在线弹幕资源 |
+| 字幕与弹幕 | 支持 SRT、VTT、ASS、TTML 外挂字幕及流内音轨、字幕切换。Android 手机、平板、TV 和 [Windows、iOS、iPadOS](docs/client-upgrade/android-library/ct124.md) 可使用内置弹幕匹配。开启弹幕且未配置弹幕服务时，支持的点播节目可按片名向第三方平台查询，分集在本机匹配，按播放进度读取弹幕。支持手选来源、屏蔽词和经典小字全屏样式。 |
 | 直播列表 | 读取用户提供的兼容 M3U / TXT 列表与分组；电视端支持遥控快速换台；手机与桌面端提供分组与频道列表点选即播 |
 | 配置导入管理 | 电视端（Android TV / Apple TV / 鸿蒙智慧屏）提供同一局域网手机扫码推送、手动输入与备份导入；**手机/平板/桌面端直接提供原生输入框、剪贴板一键粘贴导入与本地 JSON 文件选择**；新增 5 幕独立新手引导（配程序化抽象几何「示例」海报，不内置真实影片或内容源），全端支持配置备份与还原 |
 | 跨平台客户端 | 涵盖原生 Android（手机/平板/电视/Lite）、`tvos/` 原生 Apple TV（`tvOS 16.0+` `.ipa`）、`flutter/ohos/` HarmonyOS NEXT 通用包（`API 12+` 手机 / 平板 / 2in1 / 智慧屏单包自适应 `.hap`）及 `flutter/` Windows（x64 `.exe`）、macOS（`.app`）、iOS / iPadOS（`.ipa`），互通 `marco-movie-backup` 备份文件 |
