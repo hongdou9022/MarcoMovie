@@ -26,10 +26,11 @@ extension CinemaPlayerLaunchContext {
         var seen = Set<String>()
         for (index, line) in lines.enumerated() where index != current && !line.isNetdiskLine {
             if Task.isCancelled { return [] }
+            if DanmuEpisodeLabel.isPersonalLabel(line.name) { continue }
             for item in line.episodes where !item.nameIsGenerated && DanmuEpisodeLabel.isHint(item.name) {
                 guard allowsDanmuSearch(for: item), seen.insert(item.name).inserted else { continue }
                 labels.append(item.name)
-                if labels.count == 32 { return labels }
+                if labels.count > DanmuEpisodeLabel.hintLimit { return [] }
             }
         }
         return labels

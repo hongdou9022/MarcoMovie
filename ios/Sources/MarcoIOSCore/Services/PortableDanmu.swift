@@ -27,10 +27,13 @@ struct PortableDanmuQuery: Encodable, Sendable {
                             options: .regularExpression) == nil
               }), !name.contains("/") else { return nil }
         let y = Int(year.prefix(4)) ?? 0
+        // Truncating a list could hide a contradictory issue on the last line.
+        let limit = DanmuEpisodeLabel.hintLimit
+        let safeHints = Array(hints.lazy.filter(DanmuEpisodeLabel.isHint).prefix(limit + 1))
         return Self(method: "search", title: name, episode: episode,
                     year: (1900...2099).contains(y) ? y : nil, season: season, movie: movie,
                     generated: generated, supplement: supplement,
-                    hints: Array(hints.lazy.filter(DanmuEpisodeLabel.isHint).prefix(32)))
+                    hints: safeHints.count <= limit ? safeHints : [])
     }
 
     static func window(_ page: String, index: Int, tvId: String?) -> Self {
@@ -195,22 +198,39 @@ public extension DanmuSettings {
 }
 
 public enum DanmuEpisodeLabel {
+    public static let hintLimit = 32
     private static let variety = try! NSRegularExpression(
-        pattern: #"(?:19|20)\d{2}[-./年 ]?\d{1,2}[-./月 ]?\d{1,2}|^\d{6}(?!\d)|[零〇一二三四五六七八九十百两\d]+期|沉浸版|加更|纯享|抢先|抢鲜|先导|特别篇|[集话期]\s*[(（【]?[上中下]"#)
-    private static let date = try! NSRegularExpression(pattern: #"(?:19|20)\d{2}[-./年 ]?\d{1,2}[-./月 ]?\d{1,2}|(?<!\d)\d{6}(?!\d)"#)
-    private static let issue = try! NSRegularExpression(pattern: #"(?:第\s*)?[零〇一二三四五六七八九十百两\d]{1,3}\s*期"#)
+        pattern: #"[零〇一二三四五六七八九十百两\d]+\s*期|沉浸版|加更|纯享|抢先|抢鲜|先导|特别篇|会员版|超前点播|[集话期]\s*[(（【]?[上中下]"#)
+    // Require both separators or a complete compact date. A film named
+    // "2023.2160p" must not be displayed or matched as a variety programme.
+    private static let date = try! NSRegularExpression(
+        pattern: #"(?<!\d)(?:(?:19|20)\d{2}[-./年 ](?:0?[1-9]|1[0-2])[-./月 ](?:0?[1-9]|[12]\d|3[01])|(?:19|20)?\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d)"#)
+    private static let issue = try! NSRegularExpression(pattern: #"(?:第\s*)?[零〇一二三四五六七八九十百两\d]{1,4}\s*期"#)
+    private static let personal = try! NSRegularExpression(
+        pattern: #"密码|密钥|授权|凭证|提取码|访问码|口令|令牌|私密|私有|私人|隐私|账号|私藏"#)
+
+    private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {
+        expression.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+    }
+
     public static func hasDate(_ name: String) -> Bool {
-        date.firstMatch(in: name, range: NSRange(location: 0, length: name.utf16.count)) != nil
+        matches(date, name.precomposedStringWithCompatibilityMapping)
     }
+
+    public static func isPersonalLabel(_ name: String) -> Bool {
+        matches(personal, name)
+    }
+
     public static func isHint(_ name: String) -> Bool {
-        guard name.utf16.count <= 96, name.contains("期"), hasDate(name),
-              name.range(of: #"[^0-9\p{Han} ()（）【】\[\]·：:._-]|密码|密钥|凭证|提取码|访问码|口令"#,
-                         options: .regularExpression) == nil else { return false }
-        return issue.firstMatch(in: name, range: NSRange(location: 0, length: name.utf16.count)) != nil
+        guard name.utf16.count <= 96, name.contains("期"), !isPersonalLabel(name) else { return false }
+        let text = name.precomposedStringWithCompatibilityMapping
+        guard text.range(of: #"[^0-9\p{Han} ()【】\[\]·:._,、-]"#, options: .regularExpression) == nil else { return false }
+        return matches(date, text) && matches(issue, text)
     }
+
     public static func keep(_ name: String) -> Bool {
         let text = name.precomposedStringWithCompatibilityMapping
-        return variety.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+        return matches(variety, text) || matches(date, text)
     }
 }
 

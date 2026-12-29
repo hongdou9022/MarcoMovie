@@ -67,6 +67,19 @@ private enum PortableChecks {
             movie: false, generated: false, supplement: false,
             hints: ["20261022第1期", "20261022第1期?token=x", "20261022第1期 密码", "第1期", "20261022第2期（下）"])!
         try check(request.hints == ["20261022第1期","20261022第2期（下）"])
+        try check(DanmuEpisodeLabel.hasDate("２０２６年１０月２２日") && DanmuEpisodeLabel.hasDate("261029下"))
+        try check(DanmuEpisodeLabel.isHint("２０２６１０２２ 第２期（下）"))
+        try check(!DanmuEpisodeLabel.isHint("20261022第2期 私藏") && DanmuEpisodeLabel.isPersonalLabel("私人线路"))
+        try check(!DanmuEpisodeLabel.keep("电影.2023.2160p") && !DanmuEpisodeLabel.keep("2023 1080p"))
+        try check(!DanmuEpisodeLabel.hasDate("编号20261332") && DanmuEpisodeLabel.keep("2026-1-9"))
+        let limit = DanmuEpisodeLabel.hintLimit
+        let labels = (1...limit).map { "20261022第1期（\($0)）" }
+        func dateHints(_ values: [String]) -> [String]? {
+            PortableDanmuQuery.search(title: "后会友期", episode: "20261022", year: "2026", season: nil,
+                movie: false, generated: false, supplement: false, hints: values)?.hints
+        }
+        try check(dateHints(labels) == labels)
+        try check(dateHints(labels + ["20261022第2期"]) == [])
         try check(PortableDanmuQuery.search(title: "file:///demo", episode: "", year: "", season: nil,
             movie: false, generated: false, supplement: false) == nil)
         try check(PortableDanmuQuery.search(title: "token=fixture", episode: "", year: "", season: nil,
