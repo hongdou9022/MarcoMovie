@@ -105,9 +105,23 @@ final class ViewingLibrary {
                     JSONObject saved=new JSONObject(s.raw.getString(k,"{}"));
                     boolean same=s.sameSampleScope(row,ep,saved);
                     boolean first=old==null || !ep.equals(LibraryWire.episode(old));
-                    if(!first && s.switchedEdition(old,row,same?saved.optJSONObject("row"):null)){
-                        first=true;
-                        same=false;
+                    boolean v2=s.raw.getInt(s.setting+"wire",1)==2;
+                    String pin=v2?s.editionPin(row):"";
+                    JSONObject resolved=null;
+                    if(v2 && !first && !(same && s.reusableCapture(saved,pin))){
+                        JSONObject previous=same?saved.getJSONObject("row"):old;
+                        String previousEdition=previous.optString("cloudEdition","main");
+                        boolean changedPin=!old.optString("cloudMedia").isEmpty()
+                                && !pin.isEmpty() && !pin.equals(previousEdition);
+                        if(same || changedPin || !previousEdition.equals(row.optString("cloudEdition","main"))){
+                            resolved=sampleRow(row);
+                            s.recordEdition(resolved);
+                            String edition=resolved.optString("cloudEdition","main");
+                            if(!"unconfirmed-edition".equals(edition) && !edition.equals(previousEdition)){
+                                first=true;
+                                same=false;
+                            }
+                        }
                     }
                     if(unchanged && !first)continue;
                     String openingKey=s.setting+s.key("openingEpisode",site,id);
@@ -128,7 +142,7 @@ final class ViewingLibrary {
                     boolean seek=WatchHistory.atUserSeek();
                     if(!first && !becameComplete && !seek && !WatchHistory.atPlaybackBoundary()){
                         if(old!=null && old.optLong("position")==row.optLong("position") && LibraryWire.episode(old).equals(ep))continue;
-                        JSONObject tick=s.localSample(row,ep,observed,saved);
+                        JSONObject tick=s.localSample(row,ep,observed,saved,pin,resolved);
                         if(s.awaitingReview(site,id,ep)){
                             s.keepCheckpoint(edit,tick);
                             edit.remove(k);
@@ -140,13 +154,13 @@ final class ViewingLibrary {
                     if((first || s.raw.getBoolean(s.setting+"redirect."+s.key(kind,site,id),false) ||
                             !s.raw.getBoolean(s.setting+"seen."+s.key(kind,site,id),false))
                             && !s.awaitingReview(site,id,ep)){
-                        if(!seek && !completed && s.raw.getInt(s.setting+"wire",1)==2)
+                        if(!seek && !completed && v2)
                             opening=LibraryWire.uuid();
                         s.stage(edit,kind,row,false,s.cursor(),opening);
                     }
                     if(!s.stage(edit,"progress",row,false,observed,opening)){
                         // Retain a newly selected cut under its own binding, alongside the held one.
-                        s.keepCheckpoint(edit,s.localSample(row,ep,observed,same?saved:new JSONObject()));
+                        s.keepCheckpoint(edit,s.localSample(row,ep,observed,same?saved:new JSONObject(),pin,resolved));
                     }
                     edit.remove(k);
                 }else s.stage(edit,kind,row,false);
@@ -163,22 +177,12 @@ final class ViewingLibrary {
             if(delay<Long.MAX_VALUE && s.enabled())s.schedule(delay);
         }catch(Exception ignored){/* No valid native session or malformed legacy data. */}
     }
-    // The TV player can still supply "main" after the user selected a different
-    // cut. Compare the resolved sample or card, and only recheck changed choices.
-    private boolean switchedEdition(JSONObject old,JSONObject row,JSONObject sample)throws Exception{
-        if(raw.getInt(setting+"wire",1)!=2)return false;
-        String before=old.optString("cloudEdition","main"),hint=row.optString("cloudEdition","main");
-        if(before.equals(hint)){
-            if(!"main".equals(hint) || (sample==null && old.optString("cloudMedia").isEmpty()))return false;
-            if(sample!=null)before=sample.optString("cloudEdition","main");
-            String line=LibraryWire.line(row.getString("site"),owner);
-            String pin=raw.getString(editionOption(line,row.getString("id")),"");
-            if(pin.isEmpty() || pin.equals(before))return false;
-        }
-        JSONObject target=sampleRow(row);
-        recordEdition(target);
-        String after=target.optString("cloudEdition","main");
-        return !"unconfirmed-edition".equals(after) && !after.equals(before);
+    // A retired pin may keep resolving to main. Cache the user's choice separately
+    // from the player hint and the edition actually verified in the mirror.
+    private String editionPin(JSONObject row)throws JSONException{
+        if(!"main".equals(row.optString("cloudEdition","main")))return "";
+        String line=LibraryWire.line(row.getString("site"),owner);
+        return raw.getString(editionOption(line,row.getString("id")),"");
     }
     // Capture the source watermark when the intent is made, not when an offline queue later drains.
     private boolean sampleBelongsTo(JSONObject row,boolean episodeOnly)throws JSONException{
@@ -240,18 +244,26 @@ final class ViewingLibrary {
                 && row.optString("cloudEdition","main").equals(
                         saved.optString("editionHint",previous.optString("cloudEdition","main")));
     }
-    private JSONObject localSample(JSONObject row,String ep,long observed,JSONObject saved)throws Exception{
-        JSONObject sample=new JSONObject().put("ep",ep).put("row",sampleRow(row))
+    private boolean reusableCapture(JSONObject saved,String pin){
+        return saved.has("capturedSource") && saved.optLong("captureCursor",-1)==cursor()
+                && pin.equals(saved.optString("editionPin"))
+                && PROCESS.equals(saved.optString("process")) && generation==saved.optLong("gen",-1);
+    }
+    private JSONObject localSample(JSONObject row,String ep,long observed,JSONObject saved,
+                                   String pin,JSONObject resolved)throws Exception{
+        JSONObject sample=new JSONObject().put("ep",ep).put("row",resolved==null?sampleRow(row):resolved)
                 .put("process",PROCESS).put("gen",generation).put("observed",observed);
         if(raw.getInt(setting+"wire",1)==2){
             JSONObject previous=saved.optJSONObject("row");
-            sample.put("editionHint",row.optString("cloudEdition","main"));
-            if(sameSampleScope(row,ep,saved)&&saved.has("capturedSource")&&saved.optLong("captureCursor",-1)==cursor()){
+            sample.put("editionHint",row.optString("cloudEdition","main")).put("editionPin",pin);
+            if(resolved==null && sameSampleScope(row,ep,saved) && reusableCapture(saved,pin)){
                 sample.put("capturedSource",saved.getString("capturedSource")).put("capturedSourceRevision",saved.optLong("capturedSourceRevision"));
                 for(String key:new String[]{"sampleMedia","sampleTarget","ownerCard"})sample.put(key,saved.opt(key));
                 if(previous!=null&&previous.has("cloudEdition"))sample.getJSONObject("row").put("cloudEdition",previous.getString("cloudEdition"));
             }else{
-                JSONObject sampleData=sample.getJSONObject("row");recordEdition(sampleData);stampSource(sample,sampleData);
+                JSONObject sampleData=sample.getJSONObject("row");
+                if(resolved==null)recordEdition(sampleData);
+                stampSource(sample,sampleData);
             }
             sample.put("captureCursor",cursor());
         }
