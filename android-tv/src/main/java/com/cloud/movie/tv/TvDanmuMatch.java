@@ -412,6 +412,8 @@ final class TvDanmuMatch {
                 || (!film.isEmpty() && film.equals(key(source)));
         int selected = -1, fallback = -1;
         boolean allowFallback = !feature && want.issue > 0 && want.date > 0 && want.regular();
+        boolean dateOnly = want.date > 0 && want.issue == 0 && want.regular();
+        int sameDay = 0;
         for (int i = 0; i < labels.size(); ++i) {
             String row = PROVIDER.matcher(text(labels.get(i))).replaceFirst("");
             if (row.isEmpty()) continue;
@@ -425,6 +427,13 @@ final class TvDanmuMatch {
             } else {
                 Episode other = new Episode(row, year);
                 hit = want.accepts(other, expected);
+                // A bare date (possibly with a half) cannot distinguish two issues.
+                // A caption can prevent a hit, but its absence cannot decide the tie.
+                if (dateOnly && other.valid && other.date == want.date && (hit || other.issue > 0)
+                        && other.index == 0 && other.section == 0 && other.kind.isEmpty()
+                        && want.part.equals(other.part) && (other.season == 0 || other.season == expected)) {
+                    if (++sameDay > 1) return -1;
+                }
                 // Different issues on the same day are normal. Only a contradictory
                 // date for this very issue/half, or multiple undated hits, bars fallback.
                 if (allowFallback && other.regular() && want.issue == other.issue

@@ -124,6 +124,58 @@ public final class TvDanmuCt136Checks implements TvDanmuProvider.Engine, Danmaku
         }
     }
 
+    private void freezeAndJitter() {
+        try (DanmakuView view = new DanmakuView(null, this)) {
+            view.layout(0, 0, 1920, 1080);
+            view.dispatchAttachedToWindow();
+            DanmuConfig.Builder cfg = DanmuConfig.defaults(true).toBuilder();
+            cfg.enabled = true;
+            view.applyConfig(cfg.build());
+            view.setLegacyItems(Arrays.asList(
+                    new DanmuProvider.DanmuItem("a", 10450, 1, 0xffffff, "a"),
+                    new DanmuProvider.DanmuItem("b", 10600, 1, 0xffffff, "b")));
+            Canvas canvas = new Canvas();
+            now = 10000;
+            view.draw(canvas);
+            int entries = 0;
+            boolean visible = false, premature = false, moved = false;
+            float x = -1;
+            // Freeze at 10 s, toggle boost after the 500 ms horizon, dip by 1 ms,
+            // return to the original tick and finally catch up to the drawn position.
+            int[] ticks = {10000, 10000, 10000, 9999, 10000, 10500};
+            int[] elapsed = {500, 1500, 250, 250, 250, 250};
+            for (int step = 0; step < ticks.length; step++) {
+                SystemClock.advanceUptimeMs(elapsed[step]);
+                now = ticks[step];
+                if (step == 1) view.setPlaySpeed(2f);
+                view.draw(canvas);
+                boolean active = false;
+                for (ActiveSlot slot : view.layoutEngine.getSlots()) {
+                    if (!slot.active || slot.x >= 1920) continue;
+                    if ("b".equals(slot.id)) premature = true;
+                    if ("a".equals(slot.id)) {
+                        active = true;
+                        if (step == 0) x = slot.x;
+                        if (slot.x != x) moved = true;
+                    }
+                }
+                if (active && !visible) entries++;
+                visible = active;
+            }
+            System.out.println("CT136 frozen entries=" + entries + " moved=" + moved + " future=" + premature);
+            if (!baseline) check(x >= 0 && visible && entries == 1 && !moved && !premature
+                    && view.layoutEngine.getVisibleAdmissions() == 1, "freeze, speed change and jitter");
+            view.onSeekInitiated();
+            now = 10400;
+            view.onSeekSettled(now);
+            view.draw(canvas);
+            check(view.snapshotActiveTexts().isEmpty(), "explicit 100 ms rewind is not jitter");
+            now = 10480;
+            view.draw(canvas);
+            check(view.snapshotActiveTexts().equals(Collections.singletonList("a")), "replay after real seek");
+        }
+    }
+
     private void seekAndRestore(DanmakuView view, DanmuSegmentCache cache, DanmuConfig.Builder cfg)
             throws InterruptedException {
         int before = requests.size();
@@ -247,6 +299,7 @@ public final class TvDanmuCt136Checks implements TvDanmuProvider.Engine, Danmaku
         System.out.println("CT136 " + (baseline ? args[1] : "current"));
         TvDanmuCt136Checks catalogue = new TvDanmuCt136Checks();
         catalogue.resumeAtSamePosition();
+        catalogue.freezeAndJitter();
         for (String name : Arrays.asList("20261022", "20261029", "第3期", "1",
                 "20261023(加更版)", "20261030加更版第2期", "20261030抢鲜版第2期")) {
             check(catalogue.match(name).isEmpty(), "ambiguous or absent edition " + name);

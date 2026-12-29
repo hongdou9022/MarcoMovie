@@ -879,7 +879,27 @@ public final class DanmuEngineChecks {
         for (int i = 1; i <= 20; i++) {
             clock.setPlaySpeed((i % 2 == 0) ? 1f : 2f, 2500, true, 11200 + i * 200L);
         }
-        check(clock.sample(2500, true, 15400) <= 3500, "CT136 speed changes cannot extend a frozen tick");
+        // Only the first 500 wall ms count: 200 at 1x, 200 at 2x, 100 at 1x.
+        check(clock.sample(2500, true, 15400) == 3200, "CT136 speed changes cannot extend a frozen tick");
+        check(clock.sample(2499, true, 15416) == 3200 && clock.sample(2400, true, 15432) == 3200
+                && clock.sample(2500, true, 16500) == 3200, "CT136 jitter cannot rewind or restart the clock");
+        check(clock.sample(2399, true, 16516) == 2399, "CT136 larger rewind re-anchors immediately");
+        clock.reset();
+        clock.setPlaySpeed(1f, 10000, true, 0);
+        clock.sample(10000, true, 0);
+        check(clock.sample(9999, true, 180) == 10180 && clock.sample(10000, true, 200) == 10200,
+                "CT136 jitter during interpolation keeps the same anchor");
+        clock.setPlaySpeed(2f, 9999, true, 200);
+        check(clock.sample(10000, true, 500) == 10800 && clock.sample(10000, true, 1500) == 10800,
+                "CT136 speed changes share the remaining wall time");
+        clock.sample(10100, true, 1516);
+        clock.setPlaySpeed(1f, 10100, true, 1532);
+        check(clock.sample(10100, true, 2040) == 10800,
+                "CT136 late progress and speed change do not extrapolate from an early drawing");
+        clock.reset();
+        clock.sample(0, true, 0);
+        clock.setPlaySpeed(2f, 0, false, 100);
+        check(clock.sample(0, true, 5000) == 0, "CT136 speed changed while paused without a paused draw");
         clock.reset();
         check(clock.sample(1800000, true, 15416) == 1800000
                         && clock.sample(1800017, true, 15433) == 1800017,
