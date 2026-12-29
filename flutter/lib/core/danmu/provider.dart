@@ -72,6 +72,10 @@ class DanmuMatchQuery {
   final int durationSec;
   final int? seasonNumber;
   final bool isMotionComic;
+  final bool isMovie;
+  final bool generated;
+  /// Public labels from other lines. Used only for local date disambiguation.
+  final List<String> hints;
   final String year;
   final String animeIdOverride;
   final String originOverride;
@@ -83,6 +87,9 @@ class DanmuMatchQuery {
     this.durationSec = 0,
     this.seasonNumber,
     this.isMotionComic = false,
+    this.isMovie = false,
+    this.generated = false,
+    this.hints = const [],
     this.year = '',
     this.animeIdOverride = '',
     this.originOverride = '',
@@ -163,6 +170,9 @@ List<DanmuItem> spreadDanmu(List<DanmuItem> sorted,int cap){
   if(cap==1)return [sorted.first];
   return List.generate(cap,(i)=>sorted[i*(sorted.length-1)~/(cap-1)],growable:false);
 }
+
+/// Wait for the active window before starting an adjacent native segment.
+abstract interface class SerialDanmuProvider {}
 
 abstract class DanmuProvider {
   Future<List<DanmuCandidate>> matchOrSearch(

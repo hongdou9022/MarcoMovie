@@ -50,6 +50,21 @@ def archive(kind):
     return destination
 
 
+def prepare_windows_danmu(destination):
+    """Place the fixed offline adapters beside the Windows runtime only."""
+    target = Path(destination) / 'danmu'
+    target.mkdir(parents=True, exist_ok=True)
+    source = ROOT / 'shared' / 'script-host' / 'danmu'
+    runner = ROOT / 'flutter' / 'windows_native' / 'danmu_runner.cjs'
+    pins = runner.read_text(encoding='utf-8')
+    for name in ('protocol.js', 'engine.js', 'LICENSE.danmu_api', 'NOTICE.txt'):
+        data = (source / name).read_bytes()
+        if name.endswith('.js') and hashlib.sha256(data).hexdigest() not in pins:
+            raise ValueError('Unreviewed Windows danmu adapter: ' + name)
+        (target / name).write_bytes(data)
+    shutil.copyfile(runner, target / runner.name)
+
+
 def prepare(kind, destination):
     destination = Path(destination)
     destination.mkdir(parents=True,exist_ok=True)
@@ -57,6 +72,7 @@ def prepare(kind, destination):
         with zipfile.ZipFile(archive(kind)) as source:
             for name in ('node.exe','LICENSE'):
                 destination.joinpath(name).write_bytes(source.read('node-v22.22.3-win-x64/'+name))
+        prepare_windows_danmu(destination)
     elif kind == 'macos':
         inputs=[]
         for arch in ('arm64','x64'):
