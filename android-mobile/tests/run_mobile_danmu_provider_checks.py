@@ -21,6 +21,7 @@ def main() -> None:
         SRC / "MobileDanmuMatch.java",
         SRC / "MobileDanmuProvider.java",
         TESTS / "MobileDanmuProviderChecks.java",
+        TESTS / "MobileDanmuCt136Checks.java",
     ]
     build = MOBILE / "build"
     build.mkdir(exist_ok=True)
@@ -32,11 +33,10 @@ def main() -> None:
             ],
             check=True,
         )
+        java = [tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + str(json_jar)]
+        subprocess.run([*java, "com.cloud.movie.MobileDanmuProviderChecks"], check=True, timeout=60)
         subprocess.run(
-            [
-                tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + str(json_jar),
-                "com.cloud.movie.MobileDanmuProviderChecks",
-            ],
+            [*java, "com.cloud.movie.MobileDanmuCt136Checks", TESTS / "fixtures/ct136-danmu.json"],
             check=True,
             timeout=60,
         )

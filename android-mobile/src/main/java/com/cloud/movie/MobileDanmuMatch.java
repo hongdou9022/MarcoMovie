@@ -458,6 +458,8 @@ final class MobileDanmuMatch {
                 || (!film.isEmpty() && film.equals(key(source)));
         int selected = -1, fallback = -1;
         boolean allowIssue = !feature && want.date > 0 && want.issue > 0 && want.plainIssue();
+        boolean dateWithoutIssue = want.date > 0 && want.issue == 0 && want.plainIssue();
+        boolean seenOnDate = false;
         for (int i = 0; i < labels.size(); ++i) {
             String row = PROVIDER.matcher(text(labels.get(i))).replaceFirst("");
             if (row.isEmpty()) continue;
@@ -470,6 +472,15 @@ final class MobileDanmuMatch {
                 }
             } else {
                 Episode other = new Episode(row, year);
+                // Count plausible same-day entries before matching captions. A missing
+                // subtitle must not break a tie between two issues on the same date.
+                if (dateWithoutIssue && other.valid && other.date == want.date
+                        && other.index == 0 && other.section == 0 && other.kind.isEmpty()
+                        && (other.issue > 0 || other.detail.isEmpty())
+                        && want.part.equals(other.part) && (other.season == 0 || other.season == expected)) {
+                    if (seenOnDate) return -1;
+                    seenOnDate = true;
+                }
                 hit = want.accepts(other, expected);
                 if (allowIssue && (other.season == 0 || other.season == expected)
                         && want.part.equals(other.part) && other.kind.isEmpty() && other.issue > 0) {

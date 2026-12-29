@@ -370,15 +370,27 @@ public class MobileDanmuPlaybackChecks {
                     "A single visible type resumes once at the new current window");
             DanmuProvider.EpisodeSession active = cache.getCurrentSession();
             cache.setVisibleTypes(false, false, false);
+            cache.onSeekInitiated();
+            cache.onSeekSettled(139000);
+            cache.onPlaybackTick(139000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 2 && !cache.isWindowCached(4),
+                    "Hidden seek to 02:19 does not request comments");
+            cache.setVisibleTypes(false, false, true);
+            cache.onPlaybackTick(139000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 3 && f.a.requests.get(2).equals("qq@120000")
+                            && f.playback.bound(f.site, f.video, f.one) && cache.getCurrentSession() == active
+                            && !cache.isWindowCached(5),
+                    "At 02:19 the selected track resumes in the current half-minute before lookahead");
+            cache.setVisibleTypes(false, false, false);
             cache.onPlaybackTick(110000, true);
             cache.onSeekSettled(150000);
             cache.onPlaybackTick(160000, true);
-            check(cache.awaitIdle(2000) && f.a.requests.size() == 2 && f.playback.bound(f.site, f.video, f.one)
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 3 && f.playback.bound(f.site, f.video, f.one)
                             && cache.getCurrentSession() == active,
                     "Hidden ticks and seeks keep the manual selection and suppress prefetch");
             cache.setVisibleTypes(false, true, false);
             cache.onPlaybackTick(163000, true);
-            check(cache.awaitIdle(2000) && f.a.requests.size() == 3 && f.a.requests.get(2).equals("qq@150000")
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 4 && f.a.requests.get(3).equals("qq@150000")
                             && cache.getCurrentSession() == active,
                     "Restoring an existing selection never reloads its old window");
         }
