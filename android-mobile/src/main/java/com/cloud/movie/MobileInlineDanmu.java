@@ -186,6 +186,12 @@ final class MobileInlineDanmu {
                         : "未匹配到本集弹幕，可在全屏下手动匹配");
             } else {
                 bind(target, player, provider, best);
+                if (direct < 0 && cache != null) {
+                    DanmuSegmentCache attached = cache;
+                    a.mobileDanmu.watch(attached, best, site, video, raw,
+                            window -> active(target, raw) && target.playingWindow(attached, window),
+                            item -> target.switchedTrack());
+                }
             }
         });
         if (direct < 0 && builtinRequest == null && active(target, raw)) unavailable(target, "当前片源没有可用弹幕");

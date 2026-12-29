@@ -5924,7 +5924,8 @@ final class PlaybackControls {
             final int serial = ++danmuSessionSerial;
             activeDanmuServerSignature = lastObservedDanmuServerSignature = danmuServerSignature(cfg);
             int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
-            danmuMatchToken = a.mobileDanmu.attach(site, video, a.activeLine, danmuEpisode(),
+            final Cms.Episode episode = danmuEpisode();
+            danmuMatchToken = a.mobileDanmu.attach(site, video, a.activeLine, episode,
                     position, cfg, (builtin, best, failed) -> {
                 if (serial != danmuSessionSerial || a.playbackControls != PlaybackControls.this
                         || danmaku.closed) return;
@@ -5951,6 +5952,16 @@ final class PlaybackControls {
                 danmaku.attachSegmentCache(cache);
                 danmaku.enabled(true);
                 cache.bindSession(best.boundEpisodeId);
+                if (directCount < 0 && !localDanmuSelected) {
+                    a.mobileDanmu.watch(cache, best, site, video, episode,
+                            window -> serial == danmuSessionSerial && a.playbackControls == PlaybackControls.this
+                                    && episode == danmuEpisode() && danmuSegmentCache == cache
+                                    && danmaku.playingWindow(cache, window),
+                            item -> {
+                                activeDanmuCandidate = item;
+                                danmaku.switchedTrack();
+                            });
+                }
                 if (a.player != null && a.prepared) {
                     danmaku.setPlaySpeed(a.player.getSpeed());
                     cache.onPlaybackTick(a.player.getCurrentPosition(), a.player.isPlaying());
@@ -6062,7 +6073,7 @@ final class PlaybackControls {
             if (danmuSegmentCache == null) {
                 a.mobileDanmu.cancel(site, video, danmuEpisode());
                 closeSegmentedDanmuSession();
-            }
+            } else a.mobileDanmu.hide(site, video, danmuEpisode());
             return;
         }
         lastObservedDanmuServerSignature = nextSig;

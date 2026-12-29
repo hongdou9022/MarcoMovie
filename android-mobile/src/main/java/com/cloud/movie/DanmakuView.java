@@ -441,6 +441,17 @@ class DanmakuView extends View implements AutoCloseable {
         layoutEngine.reset();
     }
 
+    boolean playingWindow(DanmuSegmentCache expected, int window) {
+        return !closed && enabled && segmentCache == expected && clock.playing()
+                && window == MobileDanmuPlayback.windowAt(clock.position(), timeOffsetMs);
+    }
+
+    void switchedTrack() {
+        layoutEngine.reset();
+        resetVisibleTrace();
+        invalidate();
+    }
+
     void onSeekInitiated() {
         smoothClock.reset();
         layoutEngine.reset();
@@ -828,10 +839,6 @@ class DanmakuView extends View implements AutoCloseable {
                 });
     }
 
-    private long smoothNow() {
-        return smoothClock.sample(clock.position(), clock.playing(), SystemClock.elapsedRealtime());
-    }
-
     private void resetVisibleTrace() {
         tracedVisible = false;
         visibleAdmissions = 0L;
@@ -892,10 +899,13 @@ class DanmakuView extends View implements AutoCloseable {
             lastDrawNanos = 0L;
         }
 
-        long rawNow = smoothNow();
+        int position = clock.position();
+        long rawNow = smoothClock.sample(position, playing, SystemClock.elapsedRealtime());
         DanmuSegmentCache cache = segmentCache;
         if (cache != null) {
-            cache.onPlaybackTick(rawNow, playing);
+            // Smooth interpolation may enter w+1 before the player's clock.
+            // Only the actual playhead may authorise replacing the current track.
+            cache.onPlaybackTick(position, playing);
             cache.fillVisibleWindowSnapshot(rawNow, frameItems);
         } else {
             if (legacyItems.isEmpty()) return;

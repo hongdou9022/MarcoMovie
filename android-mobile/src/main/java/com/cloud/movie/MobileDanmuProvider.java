@@ -66,10 +66,22 @@ final class MobileDanmuProvider implements DanmuProvider {
     private final Recent<List<Show>> shows = new Recent<>(10);
     private final Recent<List<Candidate>> episodes = new Recent<>(20);
     private static final class Link {
-        final String url, tvId;
+        private static final String[] TIMING_FIELDS = {"version", "edition", "timeline", "timelineId", "offsetMs",
+                "offset", "durationMs", "durationSec", "duration", "introMs"};
+        final String url, tvId, timing;
 
         Link(String url, JSONObject row, String origin) {
             this.url = url;
+            // Keep optional edition/clock evidence local. Missing on one side
+            // and present on the other is insufficient for an automatic switch.
+            StringBuilder tags = null;
+            for (String field : TIMING_FIELDS) {
+                if (!row.has(field)) continue;
+                if (tags == null) tags = new StringBuilder();
+                String value = row.optString(field, "");
+                tags.append(field).append(':').append(value.length()).append(':').append(value);
+            }
+            timing = tags == null ? "" : tags.toString();
             String id = row.optString("ctTvId", "");
             tvId = "builtin:iqiyi".equals(origin) && url.startsWith("https://www.iqiyi.com/")
                     && id.matches("[1-9][0-9]{0,17}") ? id : "";
@@ -77,6 +89,10 @@ final class MobileDanmuProvider implements DanmuProvider {
     }
 
     private final Recent<Link> urls = new Recent<>(8192);
+    // A playing job owns only its verified pages, even after the five-minute
+    // catalogue LRU expires. Manual and approximate matches never enter this map.
+    private final Map<Candidate,Link> verified =
+            Collections.synchronizedMap(new WeakHashMap<Candidate,Link>());
     private final Recent<EpisodeSession> sessions = new Recent<>(3);
     // Two complete six-minute segments, or twelve one-minute segments.
     private final Recent<List<DanmuItem>> windows = new Recent<>(24);
@@ -241,7 +257,8 @@ final class MobileDanmuProvider implements DanmuProvider {
         token.throwIfCancelled();
         Set<String> tried=new HashSet<>();
         for(Candidate item:previous){
-            Link link=urls.get(item.boundEpisodeId);
+            Link link=verified.get(item);
+            if(link==null)link=urls.get(item.boundEpisodeId);
             if(link!=null)tried.add(pageKey(link.url));
         }
         List<Candidate> out=new ArrayList<>();
@@ -334,8 +351,14 @@ final class MobileDanmuProvider implements DanmuProvider {
                 if(link==null)continue;
                 String page=pageKey(link.url);
                 Candidate prior=pages.get(page);
-                if(prior==null || "builtin:360".equals(prior.sourceOrigin))
-                    pages.put(page,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
+                if(prior==null || "builtin:360".equals(prior.sourceOrigin)) {
+                    Candidate hit=new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1);
+                    pages.put(page,hit);
+                    if(!movie && year > 0 && year == MobileDanmuMatch.releaseYear(show.name,show.year)
+                            && engine.supportsWindow(link.url)
+                            && MobileDanmuMatch.sameEdition(query.title,query.episodeTitle,show.name,picked.episodeTitle,year))
+                        verified.put(hit,link);
+                }
             } catch(IOException failed){token.throwIfCancelled();}
         }
         token.throwIfCancelled();
@@ -370,6 +393,24 @@ final class MobileDanmuProvider implements DanmuProvider {
 
     boolean canReopen(String ref) {
         return sessions.get(ref) != null || urls.get(ref) != null;
+    }
+
+    boolean verified(Candidate item) {
+        return verified.containsKey(item);
+    }
+
+    boolean comparable(Candidate current, Candidate other) {
+        Link a = verified.get(current), b = verified.get(other);
+        return a != null && b != null && !pageKey(a.url).equals(pageKey(b.url))
+                && a.timing.equals(b.timing);
+    }
+
+    EpisodeSession openVerified(Candidate item, CancellationToken token) throws IOException {
+        Link link = verified.get(item);
+        if (link == null) throw new IOException("弹幕来源已失效");
+        token.throwIfCancelled();
+        urls.put(item.boundEpisodeId, link);
+        return openSession(item.boundEpisodeId, token);
     }
 
     @Override public EpisodeSession openSession(String ref,CancellationToken token) throws IOException {

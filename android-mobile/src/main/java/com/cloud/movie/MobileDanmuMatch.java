@@ -401,6 +401,21 @@ final class MobileDanmuMatch {
         return DATE.matcher(text(label)).find();
     }
 
+    // Replacing a playing track requires stronger evidence than finding a first
+    // match. A date-only fallback, movie feature label or ambiguous edition is
+    // still available in the picker, but cannot certify another cut's clock.
+    static boolean sameEdition(String title, String label, String otherTitle, String otherLabel, int year) {
+        if (year <= 0 || !key(query(title)).equals(key(query(otherTitle)))
+                || SPECIAL.matcher(title).find() || SPECIAL.matcher(otherTitle).find()) return false;
+        Episode a = new Episode(episodeLabel(title, label), year);
+        Episode b = new Episode(episodeLabel(otherTitle, otherLabel), year);
+        return a.valid && b.valid && (a.index > 0 || a.issue > 0)
+                && a.kind.isEmpty() && b.kind.isEmpty() && a.season == b.season
+                && a.index == b.index && a.issue == b.issue && a.section == b.section
+                && a.date == b.date && a.monthDay == b.monthDay && a.part.equals(b.part)
+                && a.detail.equals(b.detail);
+    }
+
     // A second line in this very detail may supply the missing issue. Check the
     // mapping both ways. Never derive it from the line order or from the URL.
     static String withIssue(String title, String label, int year, List<String> hints) {
