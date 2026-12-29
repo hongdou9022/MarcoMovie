@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def commands():
     for edition in ("mobile", "tv"):
         tests = f"android-{edition}/tests"
-        for scenario in ("match", "playback", "provider", "ct46", "ct56"):
+        for scenario in ("match", "playback", "provider", "runtime", "ct46", "ct56"):
             yield (f"{tests}/run_{edition}_danmu_{scenario}_checks.py",)
         yield (f"{tests}/run_{edition}_request_scope_checks.py",)
         yield ("scripts/test_cloudtv_identity.py", edition)
@@ -20,14 +20,16 @@ def commands():
         yield (f"{tests}/run_viewing_webdav_boundary_checks.py",)
     for check in (
         "mobile_danmu_ct41", "mobile_danmu_ct100", "inline_danmu_feedback",
-        "mobile_vod_recovery",
+        "mobile_vod_recovery", "mobile_flight_episode", "mobile_player_handoff",
     ):
         yield (f"android-mobile/tests/run_{check}_checks.py",)
     for check in (
         "tv_danmu_render", "tv_danmu_ct101", "tv_playback_pressure",
-        "tv_rebuffer_pause", "tv_buffer_recovery",
+        "tv_rebuffer_pause", "tv_buffer_recovery", "tv_home_remote", "tv_traffic_io",
+        "tv_audio_stall", "tv_segment_renewal", "tv_player_page", "decoder",
     ):
         yield (f"android-tv/tests/run_{check}_checks.py",)
+    yield ("android-tv/tests/run_tv_playback_diagnostics_checks.py", "--host-only")
     # The danmu JVM checks above fetch and verify each project's pinned JSON jar.
     for check in (
         "player_lifecycle", "persistence", "projection", "viewing_choices",

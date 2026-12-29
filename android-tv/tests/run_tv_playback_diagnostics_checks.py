@@ -142,7 +142,10 @@ def package(work, probe, deps, target, apk):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=["local.ct127.tv", "local.al14.tv"], default="local.ct127.tv")
-    parser.add_argument("--apk", type=Path, help="retain unsigned standalone probe at a NEW path under android-tv/build")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--host-only", action="store_true",
+                        help="compile and simulate without packaging an instrumentation APK")
+    output.add_argument("--apk", type=Path, help="retain unsigned standalone probe at a NEW path under android-tv/build")
     args = parser.parse_args()
     BUILD.mkdir(exist_ok=True)
     if args.apk:
@@ -164,7 +167,8 @@ def main():
                     jar.write(file, file.relative_to(folder).as_posix())
         check_jar(archive)
         simulate(work, [probe, product, json_jar, *jars])
-        package(work, probe, [product, *jars], args.target, apk if args.apk else work / "unsigned.apk")
+        if not args.host_only:
+            package(work, probe, [product, *jars], args.target, apk if args.apk else work / "unsigned.apk")
 
 
 if __name__ == "__main__":
