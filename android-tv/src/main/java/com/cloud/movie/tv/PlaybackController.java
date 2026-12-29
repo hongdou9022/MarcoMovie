@@ -3623,9 +3623,10 @@ final class PlaybackController {
                     if (initDispatched[0]
                             || !owner.current()) return;
                     initDispatched[0] = true;
+                    final boolean tvDevice = a.isTvDevice();
                     final boolean foregroundVod =
                             a.foreground
-                                    && a.isTvDevice()
+                                    && tvDevice
                                     && !"live".equals(s.key)
                                     && !ep.media.optBoolean("live");
                     submitPlayerInit(a,
@@ -3637,6 +3638,11 @@ final class PlaybackController {
                                         () ->
                                                 !owner.active();
                                 try {
+                                    if (mpvCancelled.isCancelled()) return;
+                                    // The first codec enumeration can block on MediaCodecList.
+                                    // Populate the static report before Media3 consults it on main.
+                                    final TvHardwareCapability.Gate preview =
+                                            tvDevice ? TvHardwareCapability.probe(a).seekPreview : null;
                                     if (mpvCancelled.isCancelled()) return;
                                     Map<String, String> mediaHeaders =
                                             Cms.inheritedHeaders(s.api, ep.url, s.headers);
@@ -3852,6 +3858,7 @@ final class PlaybackController {
                                                     a.toast("旧 MPV 释放较慢，本次已自动切换 Media3 续播");
                                                 }
                                                 try {
+                                                    controls.bindSeekPreview(preview);
                                                     surface.setExternalNativeRenderer(
                                                             ready instanceof MpvPlayer);
                                                     if (activeSurface[0] != null
@@ -5645,7 +5652,7 @@ final class PlaybackController {
         finishAndFlushSeek(a);
         try {
             boolean wantsPlayback =
-                    a.player.isPlaying() || (isMedia3Vod(a) && a.player.isRebufferingWithPlayIntent());
+                    a.player.isPlaying() || (isMedia3Vod(a) && a.player.hasPendingPlayIntent());
             if (play != null && play == wantsPlayback) return;
             if (a.embyReporter == null
                     && a.playbackControls != null

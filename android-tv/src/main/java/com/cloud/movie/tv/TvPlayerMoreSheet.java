@@ -237,7 +237,14 @@ final class TvPlayerMoreSheet {
             final Runnable onCancelBack) {
         if (a == null || a.isFinishing() || sections == null || sections.isEmpty()) return null;
 
-        final TvRemoteDialog dialog = new TvRemoteDialog(a);
+        final TvRemoteDialog dialog = new TvRemoteDialog(a) {
+            @Override protected void onStop() {
+                super.onStop();
+                // The decor is gone. Clear ownership now, before the queued dismiss
+                // message and before an action opens a replacement sheet.
+                if (onClosed != null) onClosed.run();
+            }
+        };
         if (a.playbackObserver != null) a.playbackObserver.created(dialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -500,9 +507,6 @@ final class TvPlayerMoreSheet {
                 });
         dialog.setOnDismissListener(
                 d -> {
-                    if (onClosed != null) {
-                        onClosed.run();
-                    }
                     if (!dismissingForAction[0]
                             && onCancelBack != null
                             && onCancelBack != onClosed) {

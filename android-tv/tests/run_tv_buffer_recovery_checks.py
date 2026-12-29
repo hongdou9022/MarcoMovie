@@ -79,9 +79,9 @@ class Cms {
 }
 class ViewingLibrary {
     static boolean enabled=true;
-    static int mode;
-    static boolean identityReady(MainActivity a,String key){return enabled;}
-    static int recoveryMode(MainActivity a){return mode;}
+    static int mode, identityReads, modeReads;
+    static boolean identityReady(MainActivity a,String key){identityReads++;return enabled && key.startsWith("ct@");}
+    static int recoveryMode(MainActivity a){modeReads++;return mode;}
 }
 public class BufferEvents {
     static MainActivity a=new MainActivity();
@@ -93,9 +93,17 @@ public class BufferEvents {
     }
     static void check(boolean ok){if(!ok)throw new AssertionError("at "+android.os.SystemClock.now);}
     public static void main(String[] args){
+        Cms.Site local=new Cms.Site();
+        local.key="download";
+        for (int i=0;i<120;i++) {
+            TvPlaybackRecovery.event(a,p,local,true,()->playing,()->hops++);
+            TvPlaybackRecovery.event(a,p,local,false,()->playing,()->hops++);
+        }
+        check(ViewingLibrary.identityReads==0 && ViewingLibrary.modeReads==0 && a.ui.next==null);
         ViewingLibrary.enabled=false;event(true);check(a.ui.next==null);
         ViewingLibrary.enabled=true;ViewingLibrary.mode=3;event(true);check(a.ui.next==null);
-        ViewingLibrary.mode=0;event(true);Runnable obsolete=a.ui.next;event(false);
+        ViewingLibrary.mode=0;event(true);check(ViewingLibrary.identityReads==3 && ViewingLibrary.modeReads==2);
+        Runnable obsolete=a.ui.next;event(false);
         event(true);event(true);obsolete.run();check(hops==0);
         playing=false;a.ui.tick(9000);playing=true;a.ui.tick(14000);check(hops==0);
         p.position=30000;a.ui.tick(22000);p.position=10000;a.ui.tick(30000);check(hops==0);
@@ -107,6 +115,7 @@ public class BufferEvents {
         Runnable released=a.ui.next;TvPlaybackRecovery.forget(p);released.run();check(a.ui.next==null && hops==1);
         event(true);a.dead=true;a.ui.tick(79000);check(a.ui.next==null && hops==1);
         System.out.println("PASS TV buffer scheduler cancellation, seek, pause, network, release and retry");
+        System.out.println("PASS 120 download rebuffer pairs with zero library lookups, one mode read per eligible start");
     }
 }""",
     }

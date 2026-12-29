@@ -181,6 +181,10 @@ class Probe {
             MoviePlayer ready=player; MainActivity a=this; PlaybackOutputState outputState=output;
             // DISPATCH
         }
+        // HomeInputProbe exercises the real warmup and its scheduler. Here the PiP owner
+        // only needs to record the handoff so the test cannot schedule work on the player.
+        int warmupRequests;
+        void resumeTvPhoneticWarmup(){ warmupRequests++; }
         // PIP
         void resume(){ // RESUME
         }

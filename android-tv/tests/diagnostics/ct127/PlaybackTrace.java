@@ -17,7 +17,10 @@ final class PlaybackTrace {
         AFTER_MENU("hidden cleared window focus"),
         TOOLBAR("visible focused"), MORE("owner"), CREATED(""), SHOW(""), SHOWN("visible"),
         LAYOUT("w h"), FOCUS("present"), WINDOW("present"),
+        ACTIVITY_WINDOW("present focus"),
         MENU("owner showing laidOut focus window heading tab"), CLOSED(""), RETURNED(""),
+        EXIT("p"), EXIT_DONE("p elapsed cpu playerFree controlsFree clockFree"),
+        AUDIO_TRACK("p init rate bytes"), SUPPRESSION("p reason"), PLAYER_RELEASED("p"),
         PREPARE("p"), FRAME("p pos"), TRACKS("p audio selected"),
         STATE("p event state intent playing pos buffered"), PAUSE(""), OUTPUT("p pos"),
         UNDERRUN("p pos buffered size duration sinceFeed age"),
@@ -137,7 +140,7 @@ final class PlaybackTrace {
                 case START: case CONTROL: case OUTPUT: case PAUSE: case TOOLBAR: case MENU:
                 case TIMEOUT: case FAILED: case OBSERVER_LOST: case PLAYER_ERROR: case TIMEOUT_CAUSE:
                 case BEFORE_MENU: case AFTER_MENU:
-                case DETACH: case RETURNED: case QUEUE: case STOP:
+                case DETACH: case EXIT: case EXIT_DONE: case RETURNED: case QUEUE: case STOP:
                     break;
                 default:
                     return;
@@ -147,7 +150,8 @@ final class PlaybackTrace {
         if (event == Event.STATE) states++;
         if (event == Event.PLAYER_ERROR) errors++;
         boolean frequent = (event == Event.STATE && values[1] < 3) || event == Event.UNDERRUN || event == Event.WAIT
-                || event == Event.REQUEST || event == Event.RESPONSE || event == Event.END;
+                || event == Event.REQUEST || event == Event.RESPONSE || event == Event.END
+                || event == Event.AUDIO_TRACK || event == Event.SUPPRESSION || event == Event.ACTIVITY_WINDOW;
         // Reserve space for the menu and faults even during a storm of player callbacks.
         if (frequent ? regular++ >= 768 : priority++ >= 256) {
             dropped++;
@@ -174,6 +178,12 @@ final class PlaybackTrace {
             add(Event.AFTER_MENU, bit(hidden), bit(cleared), bit(window), bit(focus));
         }
         return hidden && cleared && window && focus;
+    }
+
+    boolean afterExit(int p, long elapsed, long cpu, boolean playerFree, boolean controlsFree,
+            boolean clockFree) {
+        add(Event.EXIT_DONE, p, elapsed, cpu, bit(playerFree), bit(controlsFree), bit(clockFree));
+        return playerFree && controlsFree && clockFree;
     }
 
     /** Report every changed condition, including a focus or window lost after first layout. */

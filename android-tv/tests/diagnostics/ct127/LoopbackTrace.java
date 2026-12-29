@@ -15,6 +15,7 @@ import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.extractor.Extractor;
@@ -217,6 +218,22 @@ final class LoopbackTrace implements AnalyticsListener, TransferListener, Extrac
     @Override public void onAudioUnderrun(EventTime time, int size, long duration, long sinceFeed) {
         trace.add(UNDERRUN, p, time.currentPlaybackPositionMs, time.totalBufferedDurationMs,
                 size, duration, sinceFeed, SystemClock.elapsedRealtime() - time.realtimeMs);
+    }
+
+    @Override public void onAudioTrackInitialized(EventTime time, AudioTrackConfig config) {
+        trace.add(AUDIO_TRACK, p, 1, config.sampleRate, config.bufferSize);
+    }
+
+    @Override public void onAudioTrackReleased(EventTime time, AudioTrackConfig config) {
+        trace.add(AUDIO_TRACK, p, 0, config.sampleRate, config.bufferSize);
+    }
+
+    @Override public void onPlaybackSuppressionReasonChanged(EventTime time, int reason) {
+        trace.add(SUPPRESSION, p, reason);
+    }
+
+    @Override public void onPlayerReleased(EventTime time) {
+        trace.add(PLAYER_RELEASED, p);
     }
 
     @Override public void onTracksChanged(EventTime time, Tracks tracks) {

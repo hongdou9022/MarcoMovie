@@ -46,7 +46,7 @@ final class PlaybackControls {
     final MainActivity a;
     private TvSeekFramePreview seekFramePreview;
     private TvSeekPreviewAnchor seekPreviewAnchor;
-    private final TvSeekPreviewPreference seekPreviewPreference;
+    private TvSeekPreviewPreference seekPreviewPreference;
     private boolean sliderCancelled;
     final boolean modernTv;
     final Cms.Site site;
@@ -136,6 +136,10 @@ final class PlaybackControls {
     View menuAnchor;
     String lastSubtitle = "";
     boolean dialogOpen, transitioning;
+    private int moreSheetSerial;
+    private boolean lostPlaybackFocus;
+    private final ViewTreeObserver.OnWindowFocusChangeListener playbackFocus =
+            this::onPlaybackWindowFocus;
     private TvMarkerHost markerState;
     private final TvMarkerTailGate markerTail = new TvMarkerTailGate();
     private MoviePlayer markerObservedPlayer;
@@ -1042,13 +1046,6 @@ final class PlaybackControls {
         a.playbackLayer.addView(sleepWarningPill, sleepLp);
 
         timeline = new SeekBar(a);
-        if (a.isTvDevice()) {
-            TvHardwareCapability.Gate preview = TvHardwareCapability.probe(a).seekPreview;
-            seekPreviewPreference = new TvSeekPreviewPreference(
-                    a.prefs, this::setSeekPreviewEnabled, preview.supported, preview.marginal);
-        } else {
-            seekPreviewPreference = null;
-        }
         timeline.setTag("timeline");
         timeline.setBackgroundColor(Color.TRANSPARENT);
         UiCompat.setDefaultFocusHighlightEnabled(timeline, false);
@@ -1278,6 +1275,10 @@ final class PlaybackControls {
         rebuildToolDock(mobileLandscape);
         initButtonTooltip();
         updateLabels();
+        if (a.isTvDevice()) {
+            a.getWindow().getDecorView().getViewTreeObserver()
+                    .addOnWindowFocusChangeListener(playbackFocus);
+        }
     }
 
     private void populateTvToolbarButtons(
@@ -1875,6 +1876,12 @@ final class PlaybackControls {
         }
     }
 
+    void bindSeekPreview(TvHardwareCapability.Gate preview) {
+        if (preview == null || a.playbackControls != this || seekPreviewPreference != null) return;
+        seekPreviewPreference = new TvSeekPreviewPreference(
+                a.prefs, this::setSeekPreviewEnabled, preview.supported, preview.marginal);
+    }
+
     private void setSeekPreviewEnabled(boolean enabled) {
         if (enabled) {
             seekPreviewAnchor = new TvSeekPreviewAnchor(a, timeline);
@@ -1975,7 +1982,9 @@ final class PlaybackControls {
         updateWatchHeader();
         Button pp = buttons.get("play-pause");
         if (pp != null) {
-            pp.setContentDescription(a.playing ? "暂停" : "播放");
+            String action = a.playing ? "暂停" : "播放";
+            if (TextUtils.equals(action, pp.getContentDescription())) return;
+            pp.setContentDescription(action);
             if (a.isTvDevice() && !modernTv && pp instanceof ModernIconButton) {
                 String nextText = style1PillLabel(TvPlayerToolbarOrder.KEY_PLAY_PAUSE);
                 if (!nextText.contentEquals(pp.getText())) {
@@ -2070,29 +2079,45 @@ final class PlaybackControls {
         return false;
     }
 
+    private void onPlaybackWindowFocus(boolean focused) {
+        if (!focused) {
+            lostPlaybackFocus = true;
+        } else if (lostPlaybackFocus) {
+            lostPlaybackFocus = false;
+            if (a.playbackControls == this && !a.isLive() && !a.isCast()) repairPlaybackFocus();
+        }
+    }
+
+    private void repairPlaybackFocus() {
+        if (a.playbackControls != this || !a.hasWindowFocus() || !a.foreground
+                || a.isFinishing() || a.isDestroyed() || dialogOpen || activeDialog != null
+                || transitioning || a.playerLocked || a.miniMode || a.inSystemPip
+                || a.root == null || !timeline.isAttachedToWindow()) return;
+        View current = a.getCurrentFocus();
+        // A key can reach the activity before the dialog's dismiss message. Keep
+        // the viewer's newer choice, including the timeline and error actions.
+        if (current != null && current != a.root && current.isShown()
+                && current.isEnabled() && current.isFocusable()) return;
+        if (!a.controlsVisible) {
+            if (current == null) a.root.requestFocus();
+        } else if (a.playerChrome != null && a.playerChrome.terminalError) {
+            a.playerChrome.focusPrimaryErrorAction();
+        } else if (a.playerChrome == null || !a.playerChrome.progressOnlyMode) {
+            restoreToolbarFocusAfterSubmenu();
+        }
+    }
+
+    private static boolean focusToolbarButton(View button) {
+        return button != null && button.isAttachedToWindow() && button.isShown()
+                && button.isEnabled() && button.isFocusable() && button.requestFocus();
+    }
+
     void restoreToolbarFocusAfterSubmenu() {
         if (!a.isTvDevice() || !a.controlsVisible) return;
-        if (menuAnchor instanceof Button
-                && menuAnchor.isAttachedToWindow()
-                && menuAnchor.getVisibility() == View.VISIBLE
-                && menuAnchor.isFocusable()) {
-            menuAnchor.requestFocus();
-            return;
-        }
-        if (lastFocusedModernButton != null
-                && lastFocusedModernButton.isAttachedToWindow()
-                && lastFocusedModernButton.getVisibility() == View.VISIBLE) {
-            lastFocusedModernButton.requestFocus();
-            return;
-        }
+        if (menuAnchor instanceof Button && focusToolbarButton(menuAnchor)) return;
+        if (focusToolbarButton(lastFocusedModernButton)) return;
         if (lastFocusedActionKey != null && !lastFocusedActionKey.isEmpty()) {
-            Button byKey = buttons.get(lastFocusedActionKey);
-            if (byKey != null
-                    && byKey.isAttachedToWindow()
-                    && byKey.getVisibility() == View.VISIBLE) {
-                byKey.requestFocus();
-                return;
-            }
+            if (focusToolbarButton(buttons.get(lastFocusedActionKey))) return;
         }
         // Fallback: pick nearest surviving visible action button (handles capability
         // disappearance).
@@ -2111,23 +2136,13 @@ final class PlaybackControls {
         if (prevIdx >= 0) {
             for (int delta = 1; delta < allIconBtns.size(); delta++) {
                 int right = prevIdx + delta;
-                if (right < allIconBtns.size()
-                        && allIconBtns.get(right).getVisibility() == View.VISIBLE) {
-                    allIconBtns.get(right).requestFocus();
-                    return;
-                }
+                if (right < allIconBtns.size() && focusToolbarButton(allIconBtns.get(right))) return;
                 int left = prevIdx - delta;
-                if (left >= 0 && allIconBtns.get(left).getVisibility() == View.VISIBLE) {
-                    allIconBtns.get(left).requestFocus();
-                    return;
-                }
+                if (left >= 0 && focusToolbarButton(allIconBtns.get(left))) return;
             }
         }
         for (Button b : allIconBtns) {
-            if (b.getVisibility() == View.VISIBLE) {
-                b.requestFocus();
-                return;
-            }
+            if (focusToolbarButton(b)) return;
         }
         if (timeline != null && timeline.getVisibility() == View.VISIBLE) {
             timeline.requestFocus();
@@ -3209,6 +3224,8 @@ final class PlaybackControls {
         hideButtonTooltip(true);
         if (a.hideControls != null) a.ui.removeCallbacks(a.hideControls);
         final Dialog[] holder = new Dialog[1];
+        final int sheet = ++moreSheetSerial;
+        final int session = a.playbackSessionId;
         holder[0] =
                 TvPlayerMoreSheet.show(
                         a,
@@ -3223,23 +3240,23 @@ final class PlaybackControls {
                             if (activeDialog == holder[0]) {
                                 activeDialog = null;
                                 dialogOpen = false;
-                                a.scheduleHide();
+                                if (a.playbackControls == this && session == a.playbackSessionId)
+                                    a.scheduleHide();
                             }
                         },
                         () -> {
+                            if (sheet != moreSheetSerial || session != a.playbackSessionId
+                                    || a.playbackControls != this || dialogOpen || activeDialog != null
+                                    || a.isFinishing() || a.isDestroyed()) return;
                             if (onCancelBack != null) {
                                 onCancelBack.run();
-                            } else if (a.ui != null) {
-                                a.ui.post(
-                                        () -> {
-                                            if (a.playbackControls == this && !dialogOpen) {
-                                                restoreToolbarFocusAfterSubmenu();
-                                                refreshTooltipForCurrentFocus();
-                                            }
-                                        });
+                            } else {
+                                repairPlaybackFocus();
+                                refreshTooltipForCurrentFocus();
                             }
                         });
         activeDialog = holder[0];
+        if (activeDialog == null) dialogOpen = false;
     }
 
     void showPlaybackDetails(Runnable onCancelBack) {
@@ -5178,20 +5195,31 @@ final class PlaybackControls {
 
     private void warnIfTvSystemAudioMuted() {
         if (!a.isTvDevice() || a.isCast() || tvMuteHintShownForEpisode) return;
+        // Both volume queries can wait for the system audio service. Never hold up
+        // READY or the first frame for this optional hint.
+        final MoviePlayer owner = a.player;
+        final int session = a.playbackSessionId;
         try {
-            android.media.AudioManager am =
-                    (android.media.AudioManager)
-                            a.getSystemService(android.content.Context.AUDIO_SERVICE);
-            if (am == null) return;
-            int vol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-            boolean muted =
-                    android.os.Build.VERSION.SDK_INT >= 23
-                            && am.isStreamMute(android.media.AudioManager.STREAM_MUSIC);
-            if (muted || vol <= 0) {
-                tvMuteHintShownForEpisode = true;
-                a.toast("电视当前处于静音或音量为 0，请按遥控器音量+恢复声音");
-            }
-        } catch (Throwable ignored) {
+            a.worker.execute(() -> {
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager)
+                            a.getApplicationContext().getSystemService(android.content.Context.AUDIO_SERVICE);
+                    int stream = android.media.AudioManager.STREAM_MUSIC;
+                    if (am == null || (am.getStreamVolume(stream) > 0
+                            && (android.os.Build.VERSION.SDK_INT < 23 || !am.isStreamMute(stream)))) return;
+                } catch (RuntimeException unavailable) {
+                    return;
+                }
+                a.ui.post(() -> {
+                    if (a.playbackControls != this || a.player != owner || a.playbackSessionId != session
+                            || !a.prepared || !a.foreground || a.isFinishing() || a.isDestroyed()
+                            || tvMuteHintShownForEpisode) return;
+                    tvMuteHintShownForEpisode = true;
+                    a.toast("电视当前处于静音或音量为 0，请按遥控器音量+恢复声音");
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
+            // The player is already leaving.
         }
     }
 
@@ -5235,6 +5263,11 @@ final class PlaybackControls {
     }
 
     void close() {
+        moreSheetSerial++;
+        if (a.isTvDevice()) {
+            a.getWindow().getDecorView().getViewTreeObserver()
+                    .removeOnWindowFocusChangeListener(playbackFocus);
+        }
         cancelSourceWarmup();
         a.tvDanmu.cancel(danmuOwner);
         if (seekPreviewPreference != null) seekPreviewPreference.close();
@@ -8166,7 +8199,6 @@ final class PlaybackControls {
     }
 
     void updateLabels() {
-        updateWatchHeader();
         if (watchToolbar && buttons.get("speed")!=null) buttons.get("speed").invalidate();
         boolean classicPillTextChanged = false;
         float rate = effectivePlaybackSpeed();
@@ -8846,7 +8878,6 @@ final class PlaybackControls {
         }
         updateLabels();
         syncModernActionVisibility();
-        refreshPlayPauseGlyph();
         applyRememberedSubtitleIfNeeded();
         applyPreferredAudioIfNeeded();
         if ((!subtitlePrefAppliedForEpisode || !audioPrefAppliedForEpisode) && a.ui != null) {

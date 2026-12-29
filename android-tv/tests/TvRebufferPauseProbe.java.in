@@ -14,8 +14,9 @@ class TvRebufferPauseProbe {
     // but only the test's next state event can restore actual output.
     static class Player {
         static final int STATE_IDLE=1, STATE_BUFFERING=2, STATE_READY=3, STATE_ENDED=4;
-        int state=STATE_IDLE;
-        boolean intent, suppressed, error;
+        static final int PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS=1;
+        int state=STATE_IDLE, suppression;
+        boolean intent, error;
         String calls="";
         final MoviePlayer owner;
         Player(MoviePlayer owner) {this.owner=owner;}
@@ -27,7 +28,8 @@ class TvRebufferPauseProbe {
         int getPlaybackState() {return state;}
         boolean getPlayWhenReady() {return intent;}
         Object getPlayerError() {return error ? this : null;}
-        boolean isPlaying() {return state == STATE_READY && intent && !suppressed;}
+        int getPlaybackSuppressionReason() {return suppression;}
+        boolean isPlaying() {return state == STATE_READY && intent && suppression == 0;}
         void play() {calls+="start "; setPlayWhenReady(true);}
         void pause() {calls+="pause "; setPlayWhenReady(false);}
         long getTotalBufferedDuration() {return 12000;}
@@ -280,7 +282,7 @@ class TvRebufferPauseProbe {
                 case "idle": mp.state(STATE_IDLE); break;
                 case "initial": mp.readySent=false; break;
                 case "error": mp.exo.error=true; break;
-                case "suppressed": mp.state(STATE_READY); mp.exo.suppressed=true; break;
+                case "suppressed": mp.state(STATE_READY); mp.exo.suppression=3; break;
             }
             p.send("remote pause");
             p.expect("", kind+" pause");
@@ -289,7 +291,36 @@ class TvRebufferPauseProbe {
         }
     }
 
+    static void focusLoss(boolean baseline) {
+        int resumedAfterPause=0;
+        for (String input : new String[]{"OK","Enter","key toggle","pill toggle","remote toggle",
+                                         "key pause","pill pause","remote pause","key play","pill play","remote play"}) {
+            TvRebufferPauseProbe p=new TvRebufferPauseProbe();
+            MoviePlayer mp=p.a.player;
+            mp.state(STATE_READY);
+            mp.exo.suppression=PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS;
+            check(!mp.isPlaying() && mp.exo.intent, "suppressed output");
+            p.send(input);
+            boolean play=input.endsWith("play");
+            p.expect(baseline ? (input.endsWith("pause") ? "" : "start") : (play ? "" : "pause"), input);
+            if (!baseline && !play) p.send("remote pause");
+            check(!mp.isPlaying() && p.a.saves == (baseline || play ? 0 : 1), input+" while suppressed");
+            mp.exo.suppression=0;
+            if (!play && mp.isPlaying()) resumedAfterPause++;
+            check(mp.isPlaying() == (baseline || play) && mp.prepares==1, input+" gain");
+            if (!baseline && !play) {
+                p.send("key play");
+                p.expect("pause start", input+" explicit resume");
+                check(mp.isPlaying(), input+" playing");
+            }
+        }
+        System.out.println("Transient audio focus loss: resumed after pause/toggle="+resumedAfterPause+"/8");
+        check(resumedAfterPause==(baseline?8:0), "focus gain after pause");
+    }
+
     public static void main(String[] args) {
+        if (args[0].equals("focus-baseline")) {focusLoss(true); return;}
+        if (!Boolean.parseBoolean(args[0])) focusLoss(false);
         boundaries(Boolean.parseBoolean(args[0]));
         exercise(Boolean.parseBoolean(args[0]));
         System.out.println("PASS "+(Boolean.parseBoolean(args[0]) ? "pre-CT116 reproduction" : "TV rebuffer controls"));

@@ -97,7 +97,11 @@ final class TvPlaybackRecovery {
             }
             return;
         }
-        if (!ViewingLibrary.identityReady(a, site.key) || ViewingLibrary.recoveryMode(a) == 3) {
+        // Local playback (including the diagnostic download fixture) has no managed
+        // identity. Avoid rebuilding account state for every short rebuffer.
+        int mode = managed(site) && ViewingLibrary.identityReady(a, site.key)
+                ? ViewingLibrary.recoveryMode(a) : 3;
+        if (mode == 3) {
             forget(player);
             return;
         }
@@ -132,7 +136,6 @@ final class TvPlaybackRecovery {
                 }
             }
         };
-        int mode = ViewingLibrary.recoveryMode(a);
         boolean eligible = gate.valid() && online(a);
         current.clock.observe(SystemClock.elapsedRealtime(), eligible ? player.getCurrentPosition() : 0,
                 eligible, mode);

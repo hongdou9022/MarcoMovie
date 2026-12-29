@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime;
+import androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.extractor.DefaultExtractorInput;
 import androidx.media3.extractor.DiscardingTrackOutput;
@@ -453,12 +454,40 @@ public final class PlaybackChecks {
         check(fast.record(30400, 31000, 34, 35));
     }
 
+    private static void exitBoundaries() {
+        long initial = SystemClock.now;
+        for (boolean control : new boolean[]{false, true}) {
+            PlaybackTrace trace = new PlaybackTrace(control);
+            LoopbackTrace audio = new LoopbackTrace(trace, 5, FIXTURE, null, null);
+            audio.onAudioTrackInitialized(TIME, new AudioTrackConfig(2, 8000, 4, false, false, 4096));
+            trace.add(PlaybackTrace.Event.ACTIVITY_WINDOW, 0, 1);
+            audio.onPlaybackSuppressionReasonChanged(TIME, Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS);
+            trace.add(PlaybackTrace.Event.EXIT, 5);
+            SystemClock.now += 3100;
+            audio.onPlayerReleased(TIME);
+            for (int missing = 0; missing <= 3; missing++)
+                check(trace.afterExit(5, 3100, 19, missing != 0, missing != 1, missing != 2) == (missing == 3));
+            SystemClock.now += 500;
+            audio.onAudioTrackReleased(TIME, new AudioTrackConfig(2, 8000, 4, false, false, 4096));
+            String data = trace.finish(11, true);
+            check(data.contains("EXIT p=5") && data.contains(
+                    "EXIT_DONE p=5 elapsed=3100 cpu=19 playerFree=1 controlsFree=1 clockFree=1"));
+            check(data.contains("AUDIO_TRACK p=5 init=1 rate=8000 bytes=4096") == !control);
+            check(data.contains("ACTIVITY_WINDOW present=0 focus=1") == !control);
+            check(data.contains("SUPPRESSION p=5 reason=1") == !control);
+            check(data.contains("PLAYER_RELEASED p=5") == !control);
+            check(data.contains("t=3600 AUDIO_TRACK p=5 init=0") == !control);
+        }
+        SystemClock.now = initial;
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
         parallel(sample);
         menu();
         menuBoundaries();
+        exitBoundaries();
         pressure();
         sampleBudget();
         timeoutCauses();
