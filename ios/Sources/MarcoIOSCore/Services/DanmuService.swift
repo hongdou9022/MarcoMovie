@@ -15,6 +15,7 @@ public struct DanmuMatchCandidate: Equatable, Hashable, Identifiable, Sendable {
     public let episodeTitle: String
     public let confidence: Double
     var portableTVId: String?
+    var portableYear: Int?
     public var isPortable: Bool { sourceOrigin.hasPrefix("builtin:") }
     public var sourceName: String {
         guard isPortable else { return URL(string: sourceOrigin)?.host ?? "弹幕库" }

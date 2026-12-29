@@ -138,6 +138,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private var miniDanmuTask: Task<Void,Never>?
     private var miniDanmuKey: String?
     private var miniDanmuWindow: Int?
+    private var miniWindowState = DanmuWindowState()
     private var miniDanmuSettings = DanmuSettings()
     private let miniDanmuPrefetch = DanmuWindowPrefetch()
     private var isMiniMuted: Bool = false
@@ -838,9 +839,21 @@ public final class SplitMiniPlayerViewController: UIViewController,
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                if self.store.storage.danmuSettings() != self.miniDanmuSettings {
-                    self.clearMiniDanmu()
-                    self.loadMiniDanmuIfNeeded()
+                let latest = self.store.storage.danmuSettings()
+                if latest != self.miniDanmuSettings {
+                    if self.miniDanmuKey != nil && latest.enabled && latest.serverUrls == self.miniDanmuSettings.serverUrls {
+                        self.miniDanmuSettings = latest
+                        self.miniDanmu.applySettings(latest)
+                        if !latest.hasVisibleDanmu {
+                            self.syncMiniDanmuClock()
+                        } else if self.miniDanmuWindow != nil || self.miniWindowState.isPending || self.miniDanmu.loadedCommentCount == 0 {
+                            self.miniDanmuKey = nil
+                            self.loadMiniDanmuIfNeeded()
+                        }
+                    } else {
+                        self.clearMiniDanmu()
+                        self.loadMiniDanmuIfNeeded()
+                    }
                 }
                 self.refreshRouteControlCard()
                 self.renderCompactHeader()
@@ -3042,6 +3055,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     @objc private func handleTabletopSliderTouchDown() {
         isScrubbingTabletopSlider = true
+        syncMiniDanmuClock()
     }
 
     @objc private func handleTabletopSliderValueChanged() {
@@ -7150,6 +7164,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     }
 
     private func clearMiniDanmu() {
+        miniWindowState.reset()
         miniDanmuTask?.cancel()
         miniDanmuPrefetch.cancel()
         miniDanmuTask = nil
@@ -7163,11 +7178,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard !isSessionHandedOffToFullscreen, miniDanmuKey != nil else { return }
         let session = sharedPlaybackSession
         let playing = isMiniPlaying && !session.isBuffering && !isScrubbingTabletopSlider
-        miniDanmuPrefetch.advance(position: session.currentPositionMs, playing: playing,
-                                  settings: miniDanmuSettings, service: store.danmuService)
-        if let window = miniDanmuWindow, window != DanmuTrack.window(session.currentPositionMs,miniDanmuSettings) {
+        switch miniWindowState.advance(position: session.currentPositionMs, playing: playing,
+                                       settings: miniDanmuSettings, displayed: miniDanmuWindow) {
+        case .load:
             miniDanmuKey = nil
             loadMiniDanmuIfNeeded()
+        case .cancel:
+            miniDanmuTask?.cancel()
+            miniDanmuPrefetch.cancel()
+        case .none:
+            miniDanmuPrefetch.advance(position: session.currentPositionMs, playing: playing,
+                                      settings: miniDanmuSettings, service: store.danmuService)
         }
         miniDanmu.setPaused(!playing)
         miniDanmu.updatePlaybackTime(ms:session.currentPositionMs,isPlaying:playing)
@@ -7186,13 +7207,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
         guard episodes.indices.contains(session.currentEpisodeIndex) else { return }
         let episode = episodes[session.currentEpisodeIndex]
         let settings = store.storage.danmuSettings()
+        miniDanmuSettings = settings
         guard settings.enabled else { return }
         invalidatedDanmuKey = nil
-        miniDanmuSettings = settings
         miniDanmuKey = key
         if miniDanmuWindow != nil { miniDanmuWindow = DanmuTrack.window(session.currentPositionMs,settings) }
         miniDanmu.isDanmakuEnabled = true
         miniDanmu.applySettings(settings)
+        miniDanmuTask?.cancel()
+        miniDanmuPrefetch.cancel()
+        let playing = isMiniPlaying && !session.isBuffering && !isScrubbingTabletopSlider
+        guard let ticket = miniWindowState.begin(position: session.currentPositionMs, playing: playing, settings: settings) else { return }
         let config = store.config.effectiveDanmakuUrls(for:site,isPrivate:false)
         var candidates = session.currentResolvedPlayback?.danmakuUrls ?? []
         for template in config {
@@ -7205,12 +7230,12 @@ public final class SplitMiniPlayerViewController: UIViewController,
         let headers = session.currentResolvedHeaders
         let position = session.currentPositionMs
         let state = store
-        let manual = session.manualDanmu
+        let manual = session.manualDanmu ?? session.automaticCustomDanmu
         let lineIndex = session.currentLineIndex
         if miniDanmuWindow != nil || manual != nil { candidates.removeAll() }
-        miniDanmuTask?.cancel()
-        miniDanmuPrefetch.cancel()
         miniDanmuTask = Task { [weak self] in
+            defer { self?.miniWindowState.finish(ticket) }
+            guard !Task.isCancelled else { return }
             var track: DanmuTrack?
             if !candidates.isEmpty {
                 let resolved = await state.cmsClient.resolveDanmakuProxyCandidates(candidates,site:site,storage:state.storage)
@@ -7231,10 +7256,17 @@ public final class SplitMiniPlayerViewController: UIViewController,
                     guard !Task.isCancelled else { return }
                     track = try? await state.danmuService.automaticTrack(title:context.video.title,year:context.video.year,
                         episode:episode,settings:effective,subscription:site.subscriptionId,positionMs:position,isPrivate:false,
-                        season: info.season, movie: info.movie, hints: info.hints)
+                        season: info.season, movie: info.movie, hints: info.hints) { [weak self] current in
+                            guard let self, !Task.isCancelled, !self.isSessionHandedOffToFullscreen,
+                                  self.miniWindowState.accepts(ticket, position: session.currentPositionMs, settings: self.miniDanmuSettings),
+                                  self.miniDanmuKey == key, session.loadedStreamKey == key, !state.isPrivacySpaceUnlocked,
+                                  CloudTVScope.shared.accepts(site.subscriptionId) else { return }
+                            self.miniDanmu.loadWindow(current)
+                        }
                 }
             }
-            guard let self, !Task.isCancelled, self.miniDanmuKey == key, self.miniDanmuSettings.enabled,
+            guard let self, !Task.isCancelled, self.miniDanmuKey == key,
+                  self.miniWindowState.accepts(ticket, position: session.currentPositionMs, settings: self.miniDanmuSettings),
                   self.sharedPlaybackSession.loadedStreamKey == key, !self.isSessionHandedOffToFullscreen,
                   CloudTVScope.shared.accepts(site.subscriptionId) else { return }
             guard let track else {
@@ -7243,6 +7275,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
             }
             self.miniDanmuWindow = track.window
             if track.window == nil || track.window == DanmuTrack.window(self.sharedPlaybackSession.currentPositionMs,settings) {
+                if manual == nil, let source = track.source, !source.isPortable {
+                    session.automaticCustomDanmu = source
+                }
                 self.miniDanmuPrefetch.prepare(track, subscription: site.subscriptionId)
                 self.miniDanmu.loadWindow(track)
             }

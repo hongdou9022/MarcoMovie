@@ -168,8 +168,7 @@ public struct DanmuTrack: Sendable {
         return !covered.contains(window + 1)
     }
     public static func prefetchPosition(after index: Int, position: Int64, playing: Bool, settings: DanmuSettings) -> Int64? {
-        guard (0..<2879).contains(index), playing, settings.enabled,
-              settings.showTop || settings.showBottom || settings.showScroll,
+        guard (0..<2879).contains(index), playing, settings.hasVisibleDanmu,
               window(position, settings) == index,
               Int(position) + settings.timeOffsetMs >= index * 30_000 + 18_000 else { return nil }
         return Int64((index + 1) * 30_000 - settings.timeOffsetMs)
@@ -181,6 +180,54 @@ public struct DanmuTrack: Sendable {
     public static func window(_ ms: Int64, _ settings: DanmuSettings) -> Int {
         DanmuSegmentCache.computeWindowIndex(effectiveMs:DanmuSegmentCache.computeEffectiveMs(
             rawPositionMs:Int(ms),timeOffsetMs:settings.timeOffsetMs))
+    }
+}
+
+/// A pending window is separate from the last displayed one. Even a first
+/// lookup can be superseded by a seek before the catalog has answered.
+public struct DanmuWindowState {
+    public enum Action { case none, cancel, load }
+    private var generation: UInt64 = 0
+    private var pending: Int?
+    private var resume = false
+
+    public init() {}
+    public var isPending: Bool { pending != nil }
+
+    public mutating func begin(position: Int64, playing: Bool, settings: DanmuSettings) -> UInt64? {
+        reset()
+        guard playing, settings.hasVisibleDanmu else {
+            resume = settings.enabled
+            return nil
+        }
+        pending = DanmuTrack.window(position, settings)
+        return generation
+    }
+
+    public mutating func advance(position: Int64, playing: Bool, settings: DanmuSettings, displayed: Int?) -> Action {
+        guard playing, settings.hasVisibleDanmu else {
+            guard pending != nil else { return .none }
+            reset()
+            resume = settings.enabled
+            return .cancel
+        }
+        let index = DanmuTrack.window(position, settings)
+        if resume || (pending ?? displayed).map({ $0 != index }) == true { return .load }
+        return .none
+    }
+
+    public func accepts(_ ticket: UInt64, position: Int64, settings: DanmuSettings) -> Bool {
+        generation == ticket && settings.hasVisibleDanmu && pending == DanmuTrack.window(position, settings)
+    }
+
+    public mutating func finish(_ ticket: UInt64) {
+        if generation == ticket { pending = nil }
+    }
+
+    public mutating func reset() {
+        generation &+= 1
+        pending = nil
+        resume = false
     }
 }
 
@@ -260,7 +307,7 @@ extension DanmuService {
 
     public func selectedTrack(_ candidate: DanmuMatchCandidate, settings: DanmuSettings, subscription: String,
                               positionMs: Int64, isPrivate: Bool) async throws -> DanmuTrack? {
-        guard settings.enabled, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive, CloudTVScope.shared.accepts(subscription) else { return nil }
+        guard settings.hasVisibleDanmu, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive, CloudTVScope.shared.accepts(subscription) else { return nil }
         if candidate.isPortable {
             let scope = scopeForPortable(subscription)
             let track = try await portable.track(candidate, scope: scope, index: DanmuTrack.window(positionMs, settings))
@@ -282,17 +329,24 @@ extension DanmuService {
 
     public func automaticTrack(title: String, year: String, episode: CmsEpisode, settings: DanmuSettings,
                                subscription: String, positionMs: Int64, isPrivate: Bool,
-                               season: Int? = nil, movie: Bool = false, hints: [String] = []) async throws -> DanmuTrack? {
-        guard settings.enabled, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive, !episode.nameIsGenerated, CloudTVScope.shared.accepts(subscription),
-              settings.showScroll || settings.showTop || settings.showBottom else { return nil }
+                               season: Int? = nil, movie: Bool = false, hints: [String] = [],
+                               onCurrent: (@MainActor @Sendable (DanmuTrack) -> Void)? = nil) async throws -> DanmuTrack? {
+        guard settings.hasVisibleDanmu, !isPrivate, !IOSStorageManager.shared.isPrivateSpaceActive,
+              !episode.nameIsGenerated, CloudTVScope.shared.accepts(subscription) else { return nil }
         if settings.serverUrls.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let request = PortableDanmuQuery.search(title: title, episode: episode.name, year: year,
                 season: season, movie: movie, generated: episode.nameIsGenerated, supplement: false, hints: hints) else { return nil }
             let scope = scopeForPortable(subscription)
             let track = try await portable.automatic(request, scope: scope,
-                                                    index: DanmuTrack.window(positionMs, settings), settings: settings)
+                                                    index: DanmuTrack.window(positionMs, settings), settings: settings) { current in
+                guard !Task.isCancelled, scope == self.scopeForPortable(subscription),
+                      CloudTVScope.shared.accepts(subscription), !IOSStorageManager.shared.isPrivateSpaceActive else { return }
+                await onCurrent?(current)
+            }
             try Task.checkCancellation()
-            return scope == scopeForPortable(subscription) ? track : nil
+            guard scope == scopeForPortable(subscription), CloudTVScope.shared.accepts(subscription),
+                  !IOSStorageManager.shared.isPrivateSpaceActive else { return nil }
+            return track
         }
         guard DanmuIdentity.episode(episode.name) != nil else { return nil }
         let query = DanmuHotTracks.Search(subscription:subscription,settings:settings,title:title,year:year,episode:episode.name)

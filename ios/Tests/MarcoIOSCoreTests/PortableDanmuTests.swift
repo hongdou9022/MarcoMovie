@@ -31,11 +31,11 @@ private actor CatalogFixture: PortableDanmuEngine {
             calls.append(input.url ?? "?")
             if !full && behavior == .failed { throw PortableDanmuError.unavailable }
             let from = full ? 0 : (input.index ?? 0) / 2 * 2
-            let count = full ? 31 : 29
+            let count = full ? 60 : 29
             var rows = [[Any]]()
             for window in from...(from + (full ? 3 : 1)) {
                 let start = window * 30_000
-                for i in 0..<count { rows.append([start + i * 1_000,1,0xffffff,"可见"]) }
+                for i in 0..<count { rows.append([start + i * (full ? 500 : 1_000),1,0xffffff,"可见"]) }
                 rows.append([start + 29_999,4,0xffffff,"屏蔽"])
                 rows.append([start + 29_999,5,0xffffff,"固定"])
             }
@@ -108,7 +108,7 @@ private enum PortableChecks {
         let score = DanmuWindowScore(index: 1, settings: settings)
         try check(score.count(second.comments) == 29)
         let upgraded = try await catalog.automatic(request, scope: scope, index: 1, settings: settings)!
-        try check(upgraded.source?.episodeId == "whole" && score.count(upgraded.comments) == 31)
+        try check(upgraded.source?.episodeId == "whole" && score.count(upgraded.comments) == 60)
         let seek = try await catalog.automatic(request, scope: scope, index: 3, settings: settings)!
         try check(seek.window == 3 && !seek.needsFollowingWindow)
         let chosen = try await catalog.track(first.source!, scope: scope, index: 1)
@@ -228,6 +228,10 @@ private enum PortableChecks {
     static func main() async throws {
         try PortableChecks.rendering()
         try PortableChecks.transport()
+        try await DanmuWindowChecks.continuous()
+        try await DanmuWindowChecks.protection()
+        try await DanmuWindowChecks.lateResult()
+        try await DanmuWindowChecks.matrix(at: URL(fileURLWithPath: CommandLine.arguments[1]))
         try await PortableChecks.matching()
         print("Swift CT124 OK")
     }
