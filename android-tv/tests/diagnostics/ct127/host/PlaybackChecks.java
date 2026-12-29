@@ -1,0 +1,226 @@
+package com.cloud.movie.tv;
+
+import android.net.Uri;
+import android.os.SystemClock;
+import androidx.media3.common.C;
+import androidx.media3.common.ParserException;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.datasource.BaseDataSource;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.extractor.DefaultExtractorInput;
+import androidx.media3.extractor.DiscardingTrackOutput;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ExtractorOutput;
+import androidx.media3.extractor.PositionHolder;
+import androidx.media3.extractor.SeekMap;
+import androidx.media3.extractor.TrackOutput;
+import androidx.media3.extractor.mp4.Mp4Extractor;
+import java.io.EOFException;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.FutureTask;
+
+public final class PlaybackChecks {
+    private static final Uri FIXTURE = Uri.parse("http://127.0.0.1:18127/do-not-log.mp4?token=synthetic");
+    private static final EventTime TIME = new EventTime(0, null, 0, null, 0, null, 0, null, 4400, 85600);
+    private static int checks;
+
+    static void check(boolean valid) {
+        if (!valid) throw new AssertionError("check " + (checks + 1));
+        checks++;
+    }
+
+    /** The only origin is an in-memory array. Deliberately split the 206s just before the NAL. */
+    static final class Origin extends BaseDataSource implements HttpDataSource {
+        final byte[] bytes;
+        int pos, end;
+        final Map<String, List<String>> headers = new HashMap<>();
+        Origin(byte[] bytes) { super(true); this.bytes = bytes; }
+        @Override public Uri getUri() { return FIXTURE; }
+        @Override public int getResponseCode() { return 206; }
+        @Override public Map<String, List<String>> getResponseHeaders() { return headers; }
+        @Override public void setRequestProperty(String name, String value) { throw new AssertionError(); }
+        @Override public void clearRequestProperty(String name) { throw new AssertionError(); }
+        @Override public void clearAllRequestProperties() { throw new AssertionError(); }
+        @Override public long open(DataSpec spec) {
+            transferInitializing(spec);
+            pos = (int) spec.position;
+            end = pos < bytes.length - 8 ? bytes.length - 8 : bytes.length;
+            check(spec.length == C.LENGTH_UNSET);
+            check(pos == 0 ? "bytes=0-".equals(spec.httpRequestHeaders.get("Range"))
+                    : !spec.httpRequestHeaders.containsKey("Range"));
+            headers.put("content-range", Collections.singletonList("bytes " + pos + "-" + (end-1) + "/" + bytes.length));
+            headers.put("CONTENT-LENGTH", Collections.singletonList(Integer.toString(end - pos)));
+            headers.put("Set-Cookie", Collections.singletonList("do-not-log"));
+            transferStarted(spec);
+            return end - pos;
+        }
+        @Override public int read(byte[] data, int offset, int count) {
+            if (pos == end) return C.RESULT_END_OF_INPUT;
+            count = Math.min(count, end - pos);
+            System.arraycopy(bytes, pos, data, offset, count);
+            pos += count;
+            bytesTransferred(count);
+            return count;
+        }
+        @Override public void close() { transferEnded(); }
+    }
+
+    private static ParserException parse(byte[] bytes, LoopbackTrace trace) throws Exception {
+        DataSource data = new MoviePlayer.ChunkedProxyDataSource.Factory(() -> new Origin(bytes)).createDataSource();
+        if (trace != null) data.addTransferListener(trace);
+        long size = data.open(new DataSpec(FIXTURE));
+        check(size == bytes.length);
+        DefaultExtractorInput input = new DefaultExtractorInput(data, 0, size);
+        Extractor original = new Mp4Extractor();
+        Extractor parser = trace == null ? original : trace.observe(original);
+        try {
+            check(parser.sniff(input));
+            input.resetPeekPosition();
+            parser.init(new ExtractorOutput() {
+                @Override public TrackOutput track(int id, int type) { return new DiscardingTrackOutput(); }
+                @Override public void endTracks() {}
+                @Override public void seekMap(SeekMap seekMap) {}
+            });
+            for (int i = 0; i < 12; i++) {
+                int result = parser.read(input, new PositionHolder());
+                if (result == Extractor.RESULT_END_OF_INPUT) return null;
+                check(result == Extractor.RESULT_CONTINUE);
+            }
+            throw new AssertionError("parser did not finish");
+        } catch (ParserException malformed) {
+            check(input.getPosition() == size - 4);
+            check(LoopbackTrace.kind(malformed) == 1);
+            return malformed;
+        } finally {
+            data.close();
+            parser.release();
+        }
+    }
+
+    static void ranges(byte[] sample) throws Exception {
+        PlaybackTrace trace = new PlaybackTrace();
+        LoopbackTrace media = new LoopbackTrace(trace, 1, FIXTURE, null, null);
+        check(parse(sample, null) == null && parse(sample, media) == null);
+        String clean = trace.drain();
+        check(clean.contains("END p=1 r=2 received=8") && !clean.contains("INPUT"));
+        sample[sample.length - 8] = (byte) 0xff;
+        check(parse(sample, null) != null);
+        ParserException nal = parse(sample, media);
+        check(nal != null && media.fault(nal) == 1);
+        // The latest response now belongs to a different request. Never substitute it.
+        check(parse(sample, media) != null);
+        check(media.fault(new IOException("do-not-log", nal)) == 1);
+        check(media.fault(new EOFException()) == 0);
+        LoopbackTrace next = new LoopbackTrace(trace, 2, FIXTURE, null, null);
+        check(next.fault(nal) == 0);
+        media.onLoadError(TIME, new LoadEventInfo(9, new DataSpec(FIXTURE), FIXTURE,
+                Collections.emptyMap(), 0, 0, sample.length - 4), null, nal, false);
+        media.onPlayerError(TIME, new PlaybackException("do-not-log", nal,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED));
+        String output = trace.finish(4, false);
+        int start = sample.length - 8;
+        check(trace.failed());
+        check(output.contains("REQUEST p=1 r=3 start=0 end=-1 range=2"));
+        check(output.contains("REQUEST p=1 r=4 start=" + start + " end=-1 range=1"));
+        check(output.contains("INPUT p=1 fault=1 r=4 start=" + start + " end=-1 status=206 first=" + start
+                + " last=" + (sample.length - 1) + " total=" + sample.length + " length=8 received=4"));
+        check(output.contains("pos=" + (sample.length - 4) + " peek=" + (sample.length - 4) + " kind=1"));
+        check(output.contains("INPUT p=1 fault=2 r=6"));
+        check(output.contains("LOAD_ERROR p=1 fault=1 task=9"));
+        check(output.contains("PLAYER_ERROR p=1 fault=1 code=3001 kind=1 pos=4400 buffered=85600"));
+        check(!output.contains("://"));
+        check(!output.contains("127.0.") && !output.contains("do-not-log")
+                && !output.contains("synthetic") && !output.contains(".mp4"));
+        System.out.print(output);
+    }
+
+    static void menu() {
+        PlaybackTrace trace = new PlaybackTrace();
+        for (int missing = 0; missing <= 7; missing++) {
+            boolean ready = trace.menu(missing != 0, missing != 1, missing != 2, missing != 3,
+                    missing != 4, missing != 5, missing != 6);
+            check(ready == (missing == 7));
+        }
+        String output = trace.drain();
+        check(output.contains("MENU owner=1 showing=1 laidOut=1 focus=0 window=1 heading=1 tab=1"));
+        check(output.contains("focus=1 window=0 heading=1 tab=1"));
+        check(output.contains("focus=1 window=1 heading=1 tab=0"));
+        check(trace.menu(true, true, true, true, true, true, true) && trace.drain().isEmpty());
+        check(!trace.menu(false, true, true, true, true, true, true));
+    }
+
+    static void parallel(byte[] sample) throws Exception {
+        PlaybackTrace trace = new PlaybackTrace();
+        LoopbackTrace media = new LoopbackTrace(trace, 3, FIXTURE, null, null);
+        DataSource primary = new MoviePlayer.ChunkedProxyDataSource.Factory(
+                () -> new Origin(sample)).createDataSource();
+        primary.addTransferListener(media);
+        primary.open(new DataSpec(FIXTURE));
+        FutureTask<ParserException> other = new FutureTask<>(() -> parse(sample, media));
+        new Thread(other).start();
+        check(other.get() != null);
+        check(primary.read(new byte[3], 0, 3) == 3);
+        primary.close();
+        String output = trace.drain();
+        check(output.contains("INPUT p=3 fault=1 r=3"));
+        check(output.contains("END p=3 r=1 received=3"));
+        media.onTransferInitializing(primary, new DataSpec(Uri.parse("file:///do-not-log")), false);
+        media.onTransferStart(primary, new DataSpec(FIXTURE), true);
+        media.onTransferEnd(primary, new DataSpec(FIXTURE), true);
+        check(trace.drain().isEmpty());
+    }
+
+    static void pressure() {
+        PlaybackTrace trace = new PlaybackTrace();
+        check(trace.beginPing());
+        SystemClock.now += 19435;
+        check(!trace.beginPing());
+        trace.delivered();
+        ExoPlayer player = (ExoPlayer) Proxy.newProxyInstance(PlaybackChecks.class.getClassLoader(),
+                new Class<?>[]{ExoPlayer.class}, (obj, method, args) -> {
+                    switch (method.getName()) {
+                        case "getPlayWhenReady": return true;
+                        case "isPlaying": return false;
+                        case "getPlaybackState": return 2;
+                        case "getCurrentPosition": return 4400L;
+                        case "getTotalBufferedDuration": return 85600L;
+                        default: throw new AssertionError(method);
+                    }
+                });
+        LoopbackTrace media = new LoopbackTrace(trace, 1, FIXTURE, player, null);
+        media.onPlaybackStateChanged(TIME, 2);
+        media.snapshot(3);
+        for (int i = 0; i < 1000; i++) media.onAudioUnderrun(TIME, 256, 10, 75);
+        check(trace.beginPing());
+        SystemClock.now += 800;
+        String output = trace.finish(9, false);
+        check(output.contains("WAIT posted=0 delay=19435"));
+        check(output.contains("QUEUE samples=1 max=19435 pending=800"));
+        check(output.contains("UNDERRUN p=1 pos=4400 buffered=85600 size=256 duration=10 sinceFeed=75 age=19435"));
+        check(output.contains("event=0 state=2 intent=1 playing=0 pos=4400 buffered=85600"));
+        check(output.contains("event=3 state=2 intent=1 playing=0 pos=4400 buffered=85600"));
+        check(output.contains("TOTAL underruns=1000 states=2 errors=0 dropped=234 stage=9 ok=0"));
+        check(trace.drain().isEmpty());
+    }
+
+    public static void main(String[] args) throws Exception {
+        byte[] sample = Files.readAllBytes(Paths.get(args[0]));
+        ranges(sample);
+        parallel(sample);
+        menu();
+        pressure();
+        System.out.println("PASS CT127 " + checks + " assertions");
+    }
+}
