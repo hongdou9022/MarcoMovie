@@ -45,9 +45,14 @@ def probe(read):
     clock = clock.replace("} catch (Exception ignored) {\n        }", "")
     # Keep ownership and UI delivery, leaving recovery and network sampling to their own suites.
     owner, capture = page_owner(controller)
-    listener = between(controller, "ready.setOnBufferingListener(", "ready.setOnVideoOutputListener(")
-    dispatch = (between(listener, "(buf, pct) ->", "return;") + "return;\n" +
-                between(listener, "outputState.onBufferingChanged(", "if (tvLiveOsd") + "}")
+    if "ready.setOnBufferingListener(this::onBuffering)" in controller:
+        listener = between(controller, "private void onBuffering(boolean buf,", "\n        }")
+        dispatch = ("(buf, pct) -> " + between(listener, "{", "return;") + "return;\n" +
+                    between(listener, "outputState.onBufferingChanged(", "if (liveWatchdog") + "}")
+    else:
+        listener = between(controller, "ready.setOnBufferingListener(", "ready.setOnVideoOutputListener(")
+        dispatch = (between(listener, "(buf, pct) ->", "return;") + "return;\n" +
+                    between(listener, "outputState.onBufferingChanged(", "if (tvLiveOsd") + "}")
     tick = method(controls, "void tick()")
     tick = (tick[:tick.index("if (pendingResumeMs")] + "int actualPosition=a.player.position;\n"
             + tick[tick.index("int position = displayPosition(actualPosition);"):])

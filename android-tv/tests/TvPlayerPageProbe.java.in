@@ -132,11 +132,13 @@ final class TvPlayerPageProbe {
         void onPlayerTextTracksChanged(){tracks++;}
     }
     static class TvLiveWatchdog {
-        void playIntent(boolean b){}
-        boolean isCurrent(){return true;}
-        void fail(String message){}
-        void ready(){}
-        void buffering(boolean b){}
+        int frames,failures,buffers,intents;
+        boolean current=true;
+        void playIntent(boolean b){intents++;}
+        boolean isCurrent(){return current;}
+        void fail(String message){failures++;}
+        void ready(){frames++;}
+        void buffering(boolean b){buffers++;}
     }
     static class MainActivity {
         int generation=7,playbackSessionId=11,resumeAt,decoder;
@@ -154,7 +156,8 @@ final class TvPlayerPageProbe {
         Runnable playbackClock,hideControls;
         boolean isTvDevice(){return true;}
         boolean matchesSavedBookmark(MainActivity m){return false;}
-        void prepared(String badges,int w,int h){}
+        int osdBuffers,osdWidth;
+        void prepared(String badges,int w,int h){osdWidth=w;}
         void removeCallbacks(Runnable task){queue.remove(task);}
         MoviePlayer player;
         PlaybackControls playbackControls;
@@ -174,7 +177,7 @@ final class TvPlayerPageProbe {
         void setTerminalError(String s){actions.add("terminal");}
         void setHdrSurfaceActive(boolean h){}
         void setBuffering(boolean b,int p){}
-        void onBuffering(boolean b){}
+        void onBuffering(boolean b){osdBuffers++;}
         void post(Runnable r){queue.add(r);}
         void postDelayed(Runnable r,long ms){delay=ms;post(r);}
         void drain(){while(!queue.isEmpty())queue.remove().run();}
@@ -303,13 +306,17 @@ final class TvPlayerPageProbe {
     final Surface[] activeSurface={new Surface()};
     final boolean[] liveSuccessRecorded={false};
     final int[] latestVideoWidth={0},latestVideoHeight={0};
-    final TvLiveWatchdog liveWatchdog=null;
-    final boolean systemContainerUnsupported=false,playWhenPrepared,tvLiveOsd=false;
+    final TvLiveWatchdog liveWatchdog;
+    final boolean systemContainerUnsupported=false,playWhenPrepared,tvLiveOsd;
     final int ticket=a.generation, sessionId=a.playbackSessionId;
     TvPlayerPageProbe(){this(new MoviePlayer());}
     TvPlayerPageProbe(MoviePlayer player){this(player,false);}
-    TvPlayerPageProbe(MoviePlayer player,boolean play){
+    TvPlayerPageProbe(MoviePlayer player,boolean play){this(player,play,false);}
+    TvPlayerPageProbe(MoviePlayer player,boolean play,boolean live){
         playWhenPrepared=play;
+        tvLiveOsd=live;
+        liveWatchdog=live?new TvLiveWatchdog():null;
+        if(live){a.liveOsd=a;s.key="live";}
         a.player=ready=player;
         a.playbackControls=controls;
         // BIND
@@ -334,7 +341,7 @@ final class TvPlayerPageProbe {
         if(kind==3)a.finishing=true;
     }
 
-    static void ownership() {
+    static void ownership() throws Exception {
         for(int i=0;i<4;i++) {
             TvPlayerPageProbe p=new TvPlayerPageProbe();
             p.stale(i);
@@ -410,7 +417,7 @@ final class TvPlayerPageProbe {
             a.player=ready;
         });
     }
-    static void lifecycle(){
+    static void lifecycle() throws Exception {
         for(int i=0;i<4;i++) {
             TvPlayerPageProbe p=new TvPlayerPageProbe();
             MoviePlayer candidate=new MoviePlayer();
@@ -487,7 +494,7 @@ final class TvPlayerPageProbe {
         p.ready.completionListener.accept(p.ready);
         check(p.controls.completions==1 && p.a.queue.isEmpty(),"premature EOF retry cap");
     }
-    static void recovery() {
+    static void recovery() throws Exception {
         TvPlayerPageProbe p=new TvPlayerPageProbe();
         p.ready.http=403;
         p.a.refresh=true;
@@ -615,9 +622,44 @@ final class TvPlayerPageProbe {
         p.a.expect("abort","quality","sample","remember","alternative");
         check(!p.ep.media.has("_softwareFallback") && !p.ep.media.has("_hwRetry"),"manual decoder");
     }
-    public static void main(String[] args) {
+    static void bufferingAndLive() {
+        for(int i=0;i<4;i++) {
+            TvPlayerPageProbe p=new TvPlayerPageProbe();
+            p.a.prepared=true;
+            p.ready.bufferingListener.accept(true,5);
+            check(p.a.queue.size()==1,"buffer gate queued");
+            if(i==0)p.a.playing=false;
+            if(i==1)p.a.active=true;
+            if(i==2)p.a.foreground=false;
+            if(i==3)p.a.prepared=false;
+            p.a.drain();
+            p.a.expect();
+        }
+        TvPlayerPageProbe p=new TvPlayerPageProbe(new MoviePlayer(),true,true);
+        p.ready.sizeListener.change(p.ready,1280,720);
+        p.ready.bufferingListener.accept(true,5);
+        check(p.a.osdWidth==0 && p.a.osdBuffers==0 && p.liveWatchdog.buffers==0,"live startup");
+        p.liveWatchdog.current=false;
+        p.ready.preparedListener.accept(p.ready);
+        check(!p.a.prepared && p.a.clocks==0,"obsolete live attempt");
+        p.liveWatchdog.current=true;
+        p.ready.preparedListener.accept(p.ready);
+        p.ready.playIntentListener.accept(true);
+        p.ready.bufferingListener.accept(true,10);
+        p.ready.videoOutputListener.onVideoOutputConfigured(p.ready,new Surface(),true);
+        check(p.liveWatchdog.frames==0 && p.liveWatchdog.intents==1,"other live surface");
+        p.ready.videoOutputListener.onVideoOutputConfigured(p.ready,p.activeSurface[0],true);
+        p.ready.videoOutputListener.onFirstFrameRendered(p.ready,p.activeSurface[0],25);
+        check(p.a.osdWidth==1280 && p.a.osdBuffers==1 && p.liveWatchdog.buffers==1
+                && p.liveWatchdog.frames==2 && p.a.queue.isEmpty(),"live ready and buffering");
+        p.fire(3001);
+        check(p.liveWatchdog.failures==1,"live recovery");
+        p.a.expect("controls");
+    }
+    public static void main(String[] args) throws Exception {
         ownership();
         lifecycle();
+        bufferingAndLive();
         recovery();
         System.out.println("PASS TV page ownership, output, queued switch and recovery ("+checks+" checks)");
     }
