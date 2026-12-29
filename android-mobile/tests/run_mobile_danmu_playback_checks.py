@@ -275,7 +275,7 @@ public final class MobileDanmuPlaybackChecks {
                 "Preview worker finishing after catalog selection cannot replace the result");
     }
     static void lifecycle() throws IOException {
-        for (String action : Arrays.asList("cancel", "reset", "disable", "account", "episode", "year", "label")) {
+        for (String action : Arrays.asList("cancel", "reset", "disable", "hidden", "account", "episode", "year", "label")) {
             MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(3, 40);
             CancellationToken first = f.attach(f.one);
             f.a.worker.drain();
@@ -285,6 +285,7 @@ public final class MobileDanmuPlaybackChecks {
                 case "cancel": f.playback.cancel(f.site, f.video, f.one); break;
                 case "reset": f.playback.reset(); break;
                 case "disable": f.a.config.enabled = false; break;
+                case "hidden": f.a.config.showScroll = f.a.config.showTop = f.a.config.showBottom = false; break;
                 case "account": f.a.session.epoch++; break;
                 case "year": f.video.year = "2025"; break;
                 case "label": f.one.name = "第2集"; break;
@@ -311,6 +312,46 @@ public final class MobileDanmuPlaybackChecks {
         manual.finish();
         check(auto.isCancelled() && manual.a.replies.equals(Arrays.asList(picked.boundEpisodeId)),
                 "Explicit sparse selection supersedes the pending dense automatic result");
+    }
+    static void hidden() throws Exception {
+        MobileDanmuPlaybackChecks f = new MobileDanmuPlaybackChecks(45, 80);
+        f.a.config.showScroll = f.a.config.showTop = f.a.config.showBottom = false;
+        f.playback.warm(f.site, f.video, f.line, f.one, 0);
+        check(f.attach(f.one) == null && f.a.worker.pending.isEmpty() && f.a.searches == 0
+                        && f.a.extraSearches == 0 && f.a.requests.isEmpty() && f.a.config.enabled,
+                "All hidden blocks warm, attach and supplement without changing the preference");
+        f.a.config.showBottom = true;
+        f.attach(f.one);
+        f.finish();
+        MobileDanmuProvider provider = f.playback.provider();
+        Candidate picked = provider.listEpisodes("builtin:qq", "1", new CancellationToken()).get(0);
+        f.playback.bind(f.site, f.video, f.one, f.video.title, picked);
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L)) {
+            cache.setVisibleTypes(false, false, false);
+            cache.bindSession(picked.boundEpisodeId);
+            cache.onSeekInitiated();
+            cache.onSeekSettled(19900);
+            cache.onPlaybackTick(19900, true);
+            check(cache.awaitIdle(2000) && cache.getCurrentSession() == null && f.a.requests.size() == 1,
+                    "A selection made while hidden defers opening and lookahead");
+            cache.setVisibleTypes(false, false, true);
+            for (int i=0; i<60; i++) cache.onPlaybackTick(103000 + i, true);
+            check(cache.awaitIdle(2000) && f.a.requests.equals(Arrays.asList("qq@60000", "qq@90000")),
+                    "A single visible type resumes once at the new current window");
+            DanmuProvider.EpisodeSession active = cache.getCurrentSession();
+            cache.setVisibleTypes(false, false, false);
+            cache.onPlaybackTick(110000, true);
+            cache.onSeekSettled(150000);
+            cache.onPlaybackTick(160000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 2 && f.playback.bound(f.site, f.video, f.one)
+                            && cache.getCurrentSession() == active,
+                    "Hidden ticks and seeks keep the manual selection and suppress prefetch");
+            cache.setVisibleTypes(false, true, false);
+            cache.onPlaybackTick(163000, true);
+            check(cache.awaitIdle(2000) && f.a.requests.size() == 3 && f.a.requests.get(2).equals("qq@150000")
+                            && cache.getCurrentSession() == active,
+                    "Restoring an existing selection never reloads its old window");
+        }
     }
     static void calibratedWindowAndWarmRetry() {
         for (int offset : new int[]{2000, -2000, -30000}) {
@@ -415,7 +456,8 @@ public final class MobileDanmuPlaybackChecks {
         }
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws Exception {
+        hidden();
         metadataAlias();
         selection();
         lifecycle();

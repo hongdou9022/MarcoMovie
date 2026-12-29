@@ -99,7 +99,7 @@ final class MobileInlineDanmu {
         if (player == null || site == null || video == null || raw == null || a.inlinePlayer != owner) return;
         DanmuConfig cfg = config(site);
         updateButton(cfg.enabled);
-        if (!cfg.enabled) {
+        if (!MobileDanmuPlayback.visible(cfg)) {
             cancel(site, video, raw);
             return;
         }

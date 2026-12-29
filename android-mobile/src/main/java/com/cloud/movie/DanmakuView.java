@@ -334,6 +334,8 @@ class DanmakuView extends View implements AutoCloseable {
     void applyStyleOnly(DanmuSettingsPanel.DanmuConfig config) {
         if (config == null) return;
         boolean offsetChanged = timeOffsetMs != config.timeOffsetMs;
+        boolean typesChanged = showScroll != config.showScroll || showTop != config.showTop
+                || showBottom != config.showBottom;
         boolean typographyChanged =
                 fontStyle != config.fontStyle
                         || fontWeight != config.fontWeight
@@ -350,6 +352,7 @@ class DanmakuView extends View implements AutoCloseable {
         showScroll = config.showScroll;
         showTop = config.showTop;
         showBottom = config.showBottom;
+        if (!showScroll && !showTop && !showBottom && legacyRequest != null) cancelLegacyLoad();
         configuredMaxRows = config.maxRows;
         applyTypography();
         if (tvMode) {
@@ -359,18 +362,19 @@ class DanmakuView extends View implements AutoCloseable {
         boolean filterChanged = !blockFilter.sameRules(nextFilter);
         blockFilter = nextFilter;
         if (segmentCache != null) {
+            segmentCache.setVisibleTypes(showScroll, showTop, showBottom);
             segmentCache.setTimeOffsetMs(timeOffsetMs);
             segmentCache.setCommentLifetimeMs(
                     LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
-            if (offsetChanged) {
+            if (config.enabled && (offsetChanged || typesChanged || filterChanged)) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
             }
         }
         if (filterChanged) {
             rebuildFilteredLegacyItems();
         }
-        if (offsetChanged || typographyChanged) {
+        if (offsetChanged || typographyChanged || typesChanged) {
             layoutEngine.reset();
         } else if (filterChanged) {
             layoutEngine.onBlockFilterChanged(blockFilter);
@@ -397,6 +401,7 @@ class DanmakuView extends View implements AutoCloseable {
         segmentCache = cache;
         layoutEngine.reset();
         if (cache != null) {
+            cache.setVisibleTypes(showScroll, showTop, showBottom);
             cache.setTimeOffsetMs(timeOffsetMs);
             cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
@@ -873,6 +878,7 @@ class DanmakuView extends View implements AutoCloseable {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (!enabled || closed || getVisibility() != VISIBLE || !isAttachedToWindow()) return;
+        if (!showScroll && !showTop && !showBottom) return;
 
         boolean playing = clock.playing();
         if (tvMode && playing) {

@@ -21,6 +21,10 @@ final class MobileDanmuPlayback {
     // Do not swap sources for a marginal gain or for the length of an entire XML file.
     static final int DENSE_WINDOW = 30;
 
+    static boolean visible(DanmuSettingsPanel.DanmuConfig cfg) {
+        return cfg != null && cfg.enabled && (cfg.showScroll || cfg.showTop || cfg.showBottom);
+    }
+
     private static final class Job {
         final String key;
         final long epoch;
@@ -193,7 +197,7 @@ final class MobileDanmuPlayback {
         if (!available(site, video, ep)) return;
         DanmuSettingsPanel.DanmuConfig cfg = PlaybackControls.withSubscriptionDanmuServers(
                 a, site, DanmuSettingsPanel.loadConfig(a, false));
-        if (!cfg.enabled) return;
+        if (!visible(cfg)) return;
         if (!bound(site, video, ep) && (!cfg.serverUrls.isEmpty()
                 || !PlaybackControls.collectResolvedDanmakuUrls(a, site, video, ep, ep).isEmpty())) return;
         attach(site, video, line, ep, position, cfg, null);
@@ -242,6 +246,10 @@ final class MobileDanmuPlayback {
     CancellationToken attach(Cms.Site site, Cms.Video video, Cms.Line line, Cms.Episode ep,
             int position, DanmuSettingsPanel.DanmuConfig settings, Ready callback) {
         if (!available(site, video, ep)) return null;
+        if (!visible(settings)) {
+            cancel(site, video, ep);
+            return null;
+        }
         MobileDanmuProvider p = provider();
         String key = key(site, video, ep);
         int window = windowAt(position, settings.timeOffsetMs);
@@ -393,7 +401,7 @@ final class MobileDanmuPlayback {
                 || !job.identifies(site, video, ep)) return;
         DanmuSettingsPanel.DanmuConfig cfg = PlaybackControls.withSubscriptionDanmuServers(
                 a, site, DanmuSettingsPanel.loadConfig(a, false));
-        if (cfg.enabled && (cfg.serverUrls.isEmpty() || bound(site, video, ep)))
+        if (visible(cfg) && (cfg.serverUrls.isEmpty() || bound(site, video, ep)))
             callback.complete(catalog, job.result, job.result == null && job.sourceFailed);
     }
 }

@@ -111,6 +111,7 @@ class EpisodeNameCleaner {
 }
 class DanmuConfig {
     boolean enabled;
+    boolean visible = true;
     final List<String> serverUrls = new ArrayList<>();
     DandanplayProvider createProvider() { return new DandanplayProvider(); }
 }
@@ -125,7 +126,10 @@ class PlaybackControls {
         return DanmakuView.direct < 0 ? Collections.emptyList() : Collections.singletonList("direct");
     }
 }
-class MobileDanmuPlayback { static final int DENSE_WINDOW = 30; }
+class MobileDanmuPlayback {
+    static final int DENSE_WINDOW = 30;
+    static boolean visible(DanmuConfig cfg) { return cfg.enabled && cfg.visible; }
+}
 class Requests {
     int comments;
     boolean keepAutomatic(Object... args) { return comments >= MobileDanmuPlayback.DENSE_WINDOW; }
@@ -177,6 +181,13 @@ public final class InlineFeedbackChecks {
         layer.attach(new MoviePlayer(), site, video, new Cms.Line(), a.activeEpisode, null, 0);
     }
     public static void main(String[] args) {
+        InlineFeedbackChecks hidden = new InlineFeedbackChecks();
+        hidden.a.cfg.visible = false;
+        hidden.attach(true);
+        check(hidden.a.mobileDanmu.reply == null && hidden.layer.toggle.isSelected());
+        hidden.a.cfg.visible = true;
+        hidden.attach(false);
+        check(hidden.a.mobileDanmu.reply != null);
         for (boolean service : new boolean[]{false,true}) {
             InlineFeedbackChecks f = new InlineFeedbackChecks();
             f.attach(true);
