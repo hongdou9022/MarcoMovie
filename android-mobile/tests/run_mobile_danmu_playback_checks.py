@@ -102,7 +102,9 @@ class MainActivity extends Context {
     int firstCount, secondCount, searches, extraSearches, extraCount;
     int laterFirst = Integer.MIN_VALUE;
     String alternateSuffix = "";
-    int alternateOffset;
+    JSONObject currentInfo = new JSONObject(), alternativeInfo = new JSONObject();
+    String currentYear = "2026", alternativeYear = "2026", firstLabel = "第1集";
+    boolean omitCurrent;
     Runnable beforeSearchReturns;
     boolean variety, mirror, ambiguous;
     final Tasks worker = new Tasks(), ui = new Tasks();
@@ -129,10 +131,16 @@ class MobileDanmuRuntime {
     static JSONObject show(String source, int id) {
         return json("animeTitle", "星海实验室", "animeId", id, "source", source, "year", "2026");
     }
+    static void checkLocalEvidence(MainActivity a, JSONObject args) {
+        for (JSONObject side : Arrays.asList(a.currentInfo, a.alternativeInfo))
+            for (String key : side.keySet())
+                if (args.has(key)) throw new AssertionError("Episode evidence sent to the engine: " + key);
+    }
     static JSONObject call(Context context, String method, JSONObject args, long timeout,
             CancellationToken token, MobileDanmuProvider.Progress progress) throws IOException {
         if (!"search".equals(method)) throw new AssertionError(method);
         MainActivity a = (MainActivity) context;
+        checkLocalEvidence(a, args);
         if (args.optBoolean("ctSupplement")) {
             a.extraSearches++;
             JSONArray other = new JSONArray();
@@ -144,7 +152,8 @@ class MobileDanmuRuntime {
             return json("success", true, "animes", new JSONArray());
         if (!"星海实验室".equals(args.getString("keyword"))) throw new AssertionError(args);
         if (progress != null) {
-            progress.group(json("success", true, "animes", new JSONArray().put(show("qq", 1))));
+            progress.group(json("success", true, "animes", new JSONArray().put(
+                    show("qq", 1).put("year", a.currentYear))));
             if (a.previewFirst) {
                 // Complete the preview worker and UI before returning the catalog.
                 a.worker.pending.removeLast().run();
@@ -154,21 +163,28 @@ class MobileDanmuRuntime {
             }
         }
         if (a.failCatalog) throw new IOException("catalog timed out after progress");
-        JSONArray result = new JSONArray().put(show("qq", 1)).put(show(a.mirror ? "360" : "youku", 2));
+        JSONArray result = new JSONArray();
+        if (!a.omitCurrent) result.put(show("qq", 1).put("year", a.currentYear));
+        result.put(show(a.mirror ? "360" : "youku", 2).put("year", a.alternativeYear));
         if (a.ambiguous) result.put(show("qq", 4));
         return json("success", true, "animes", result);
     }
     static JSONObject call(Context context, String method, JSONObject args, long timeout,
             CancellationToken token) throws IOException {
         MainActivity a = (MainActivity) context;
+        checkLocalEvidence(a, args);
         if ("detail".equals(method)) {
-            String source = args.getInt("animeId") == 3 ? "sohu" : args.getInt("animeId") == 1 || a.mirror ? "qq" : "youku";
+            int id = args.getInt("animeId");
+            String source = id == 3 ? "sohu" : id == 1 || id == 4 || a.mirror ? "qq" : "youku";
             JSONArray episodes = new JSONArray();
-            for (int n=1; n<=2; n++) episodes.put(json("episodeTitle",
-                    a.variety ? "第3期" + (n == 1 ? "下" : "上") : "第" + n + "集"
-                            + (source.equals("youku") ? a.alternateSuffix : ""),
-                    "offsetMs", source.equals("youku") ? a.alternateOffset : 0,
-                    "url", "https://" + source + ".invalid/" + n));
+            for (int n=1; n<=2; n++) {
+                String label = a.variety ? "第3期" + (n == 1 ? "下" : "上")
+                        : (n == 1 ? a.firstLabel : "第2集") + (source.equals("youku") ? a.alternateSuffix : "");
+                JSONObject episode = json("episodeTitle", label, "url", "https://" + source + ".invalid/" + n);
+                JSONObject info = source.equals("youku") ? a.alternativeInfo : a.currentInfo;
+                if (n == 1) for (String field : info.keySet()) episode.put(field, info.get(field));
+                episodes.put(episode);
+            }
             return json("success", true, "bangumi", json("animeTitle", "星海实验室", "episodes", episodes));
         }
         if (!"window".equals(method)) throw new AssertionError(method);
@@ -510,9 +526,76 @@ public class MobileDanmuPlaybackChecks {
         @Override public void close() { cache.close(); }
     }
 
-    static void continuous(String path) throws Exception {
-        JSONArray cases = new JSONArray(new String(java.nio.file.Files.readAllBytes(
+    static JSONArray fixtures(String path) throws IOException {
+        return new JSONArray(new String(java.nio.file.Files.readAllBytes(
                 java.nio.file.Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    static void timeline(String path) throws Exception {
+        JSONArray cases = fixtures(path);
+        if (cases.length() == 0) throw new AssertionError("No timeline cases");
+        for (int n=0; n<cases.length(); n++) {
+            JSONObject row = cases.getJSONObject(n);
+            boolean replace = row.getBoolean("compatible");
+            try (Playing f = new Playing(2, 80)) {
+                f.a.currentInfo = row.getJSONObject("current");
+                f.a.alternativeInfo = row.getJSONObject("alternative");
+                f.start();
+                check(f.a.deliveredEarly && f.a.replies.equals(Arrays.asList("builtin:qq"))
+                                && f.a.requests.equals(Arrays.asList("qq@0")) && f.cache.getTotalCachedItemCount() == 45,
+                        "Timeline case " + n + " preserves the first preview");
+                f.tick(18500, true);
+                f.tick(31000, true);
+                List<String> expected = replace ? Arrays.asList("qq@0", "qq@30000", "youku@30000")
+                        : Arrays.asList("qq@0", "qq@30000");
+                check(f.a.requests.equals(expected) && f.unchanged() == !replace
+                                && f.switches == (replace ? 1 : 0)
+                                && f.cache.getTotalCachedItemCount() == (replace ? 80 : 47),
+                        "Timeline case " + n + " through production episode selection " + row);
+            }
+        }
+        for (String action : Arrays.asList("unknown-year", "no-catalogue-years", "no-alternative-year",
+                "no-episode-number", "date-only", "unknown-half", "removed", "rejected-year", "changed-timeline")) {
+            try (Playing f = new Playing(2, 80)) {
+                switch (action) {
+                    case "unknown-year": f.video.year = f.a.currentYear = f.a.alternativeYear = null; break;
+                    case "no-catalogue-years": f.a.currentYear = f.a.alternativeYear = null; break;
+                    case "no-alternative-year": f.a.alternativeYear = null; break;
+                    case "no-episode-number": f.one.name = f.a.firstLabel = "正片"; break;
+                    case "date-only": f.one.name = f.a.firstLabel = "20261022"; break;
+                    case "unknown-half": f.a.alternateSuffix = "下"; break;
+                }
+                f.a.beforeSearchReturns = () -> {
+                    // A is already playing the second window while the remaining groups load.
+                    f.tick(31000, true);
+                    if ("removed".equals(action)) f.a.omitCurrent = true;
+                    if ("rejected-year".equals(action)) f.a.currentYear = "2025";
+                    if ("changed-timeline".equals(action)) {
+                        // A second detail group carries the same episode URL with a new
+                        // intro marker. The full result must still confirm the original page.
+                        f.a.currentInfo.put("introMs", 30000);
+                        try {
+                            f.playback.provider().listEpisodes("builtin:qq", "4", new CancellationToken());
+                        } catch (IOException ex) { throw new AssertionError(ex); }
+                    }
+                };
+                f.start();
+                f.finish();
+                check(f.a.deliveredEarly && f.unchanged() && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000")),
+                        "Preserve the preview without querying B after " + action);
+            }
+        }
+        MobileDanmuPlaybackChecks initial = new MobileDanmuPlaybackChecks(2, 80);
+        initial.a.currentInfo.put("version", "v1");
+        initial.a.alternativeInfo.put("version", "v2");
+        initial.attach(initial.one);
+        initial.finish();
+        check(initial.a.replies.equals(Arrays.asList("builtin:youku/第1集")),
+                "Timing compatibility constrains only replacement of an already playing track");
+    }
+
+    static void continuous(String path) throws Exception {
+        JSONArray cases = fixtures(path);
         for (int n=0; n<cases.length(); n++) {
             JSONObject row = cases.getJSONObject(n);
             int current = row.getInt("current"), alternative = row.getInt("alternative");
@@ -642,7 +725,7 @@ public class MobileDanmuPlaybackChecks {
         for (String action : Arrays.asList("offset", "edition", "manual", "mirror", "ambiguous", "hidden")) {
             try (Playing f = new Playing(2, 80)) {
                 switch (action) {
-                    case "offset": f.a.alternateOffset = 1234; break;
+                    case "offset": f.a.alternativeInfo.put("offsetMs", 1234); break;
                     case "edition": f.a.alternateSuffix = " 电视版"; break;
                     case "manual":
                         Candidate item = f.playback.provider().listEpisodes("builtin:qq", "1", new CancellationToken()).get(0);
@@ -688,6 +771,7 @@ public class MobileDanmuPlaybackChecks {
 
     public static void main(String[] args) throws Exception {
         continuous(args[0]);
+        timeline(args[1]);
         guarded();
         hidden();
         metadataAlias();
@@ -720,6 +804,7 @@ def main() -> None:
             tool("java"), "-Dfile.encoding=UTF-8", "-cp", output + os.pathsep + jar,
             "com.cloud.movie.MobileDanmuPlaybackChecks",
             str(Path(__file__).resolve().parents[2] / "scripts/fixtures/ct125/reselection.json"),
+            str(Path(__file__).resolve().parents[2] / "scripts/fixtures/ct125/timeline.json"),
         ], check=True, timeout=30)
 
 
