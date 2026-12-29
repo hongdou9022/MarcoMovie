@@ -188,6 +188,51 @@ enum DanmuWindowChecks {
         try check(await server.calls == ["first","A0","A1","B1","A2"])
     }
 
+    @MainActor
+    static func scheduler() async throws {
+        let playback = DanmuWindowPlayback()
+        let server = WindowFixture(late:false)
+        let catalog = PortableDanmuCatalog(engine:server)
+        let current = try await catalog.automatic(request,scope:scope,index:0,settings:enabled)!
+        let hidden = DanmuSettings(enabled:true,showScroll:false,showTop:false,showBottom:false)
+        func clock(_ position: Int64, _ settings: DanmuSettings, playing: Bool = true) -> Bool {
+            playback.advance(position:position,playing:playing,settings:settings,displayed:0) { page, _, next in
+                _ = try? await catalog.track(page, scope:scope, index:DanmuTrack.window(next,settings))
+            }
+        }
+        var lateAccepted = false
+        var began = false
+        playback.submit(position:19_000,playing:true,settings:enabled) { ticket in
+            playback.prepare(current,subscription:scope.subscription)
+            began = true
+            try? await Task.sleep(nanoseconds:2_000_000_000)
+            lateAccepted = playback.accepts(ticket,position:19_000,settings:enabled)
+        }
+        for _ in 0..<100 where !began { await Task.yield() }
+        try check(began && playback.isPending)
+        try check(!clock(20_000,enabled))
+        try check(!clock(20_000,hidden))
+        try check(!playback.isPending)
+        try check(!clock(20_000,enabled,playing:false))
+        try check(await server.calls == ["first","A0"], "prefetch raced current window")
+        try check(clock(20_000,enabled))
+        playback.submit(position:20_000,playing:true,settings:enabled) { ticket in
+            if playback.accepts(ticket,position:20_000,settings:enabled) {
+                playback.prepare(current,subscription:scope.subscription)
+            }
+        }
+        for _ in 0..<100 where playback.isPending { await Task.yield() }
+        try check(!lateAccepted && !playback.isPending)
+        try check(!clock(20_000,enabled) && !clock(20_001,enabled))
+        for _ in 0..<100 {
+            if await server.calls.count == 3 { break }
+            try await Task.sleep(nanoseconds:1_000_000)
+        }
+        try check(await server.calls == ["first","A0","A1"])
+        playback.cancel()
+        try check(!clock(20_002,enabled))
+    }
+
     static func continuous() async throws {
         let server = WindowFixture()
         let catalog = PortableDanmuCatalog(engine: server)
@@ -215,6 +260,7 @@ final class DanmuWindowTests: XCTestCase {
     }
     func testVisibilityAndBindingProtection() async throws { try await DanmuWindowChecks.protection() }
     func testSlowResultAfterSeek() async throws { try await DanmuWindowChecks.lateResult() }
+    func testPlayerWindowScheduling() async throws { try await DanmuWindowChecks.scheduler() }
     func testContinuousLateDirectory() async throws { try await DanmuWindowChecks.continuous() }
 }
 #endif

@@ -231,6 +231,7 @@ private enum PortableChecks {
         try await DanmuWindowChecks.continuous()
         try await DanmuWindowChecks.protection()
         try await DanmuWindowChecks.lateResult()
+        try await DanmuWindowChecks.scheduler()
         try await DanmuWindowChecks.matrix(at: URL(fileURLWithPath: CommandLine.arguments[1]))
         try await PortableChecks.matching()
         print("Swift CT124 OK")

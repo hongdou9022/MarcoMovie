@@ -185,16 +185,15 @@ public struct DanmuTrack: Sendable {
 
 /// A pending window is separate from the last displayed one. Even a first
 /// lookup can be superseded by a seek before the catalog has answered.
-public struct DanmuWindowState {
-    public enum Action { case none, cancel, load }
+struct DanmuWindowState {
+    enum Action { case none, cancel, load }
     private var generation: UInt64 = 0
     private var pending: Int?
     private var resume = false
 
-    public init() {}
-    public var isPending: Bool { pending != nil }
+    var isPending: Bool { pending != nil }
 
-    public mutating func begin(position: Int64, playing: Bool, settings: DanmuSettings) -> UInt64? {
+    mutating func begin(position: Int64, playing: Bool, settings: DanmuSettings) -> UInt64? {
         reset()
         guard playing, settings.hasVisibleDanmu else {
             resume = settings.enabled
@@ -204,7 +203,7 @@ public struct DanmuWindowState {
         return generation
     }
 
-    public mutating func advance(position: Int64, playing: Bool, settings: DanmuSettings, displayed: Int?) -> Action {
+    mutating func advance(position: Int64, playing: Bool, settings: DanmuSettings, displayed: Int?) -> Action {
         guard playing, settings.hasVisibleDanmu else {
             guard pending != nil else { return .none }
             reset()
@@ -216,18 +215,92 @@ public struct DanmuWindowState {
         return .none
     }
 
-    public func accepts(_ ticket: UInt64, position: Int64, settings: DanmuSettings) -> Bool {
+    func accepts(_ ticket: UInt64, position: Int64, settings: DanmuSettings) -> Bool {
         generation == ticket && settings.hasVisibleDanmu && pending == DanmuTrack.window(position, settings)
     }
 
-    public mutating func finish(_ ticket: UInt64) {
+    mutating func finish(_ ticket: UInt64) {
         if generation == ticket { pending = nil }
     }
 
-    public mutating func reset() {
+    mutating func reset() {
         generation &+= 1
         pending = nil
         resume = false
+    }
+}
+
+/// Both player surfaces run on the main actor. A current load owns its ticket
+/// until its final result, including any asynchronous density comparison.
+@MainActor
+public final class DanmuWindowPlayback {
+    private var state = DanmuWindowState()
+    private var load: Task<Void, Never>?
+    private var prefetch: Task<Void, Never>?
+    private var next: (Int, DanmuMatchCandidate, String)?
+
+    public init() {}
+    deinit { load?.cancel(); prefetch?.cancel() }
+    public var isPending: Bool { state.isPending }
+
+    private func stopJobs() {
+        load?.cancel()
+        load = nil
+        prefetch?.cancel()
+        prefetch = nil
+        next = nil
+    }
+
+    public func cancel() {
+        state.reset()
+        stopJobs()
+    }
+
+    public func submit(position: Int64, playing: Bool, settings: DanmuSettings,
+                       work: @escaping @MainActor (UInt64) async -> Void) {
+        stopJobs()
+        guard let ticket = state.begin(position: position, playing: playing, settings: settings) else { return }
+        load = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await work(ticket)
+            self?.state.finish(ticket)
+        }
+    }
+
+    public func accepts(_ ticket: UInt64, position: Int64, settings: DanmuSettings) -> Bool {
+        !Task.isCancelled && state.accepts(ticket, position: position, settings: settings)
+    }
+
+    public func prepare(_ track: DanmuTrack, subscription: String) {
+        if track.needsFollowingWindow, let index = track.window, let source = track.source, source.isPortable {
+            next = (index, source, subscription)
+        }
+    }
+
+    /// Return true only when the caller must submit a new current window.
+    public func advance(position: Int64, playing: Bool, settings: DanmuSettings, displayed: Int?,
+                        warm: @escaping @Sendable (DanmuMatchCandidate, String, Int64) async -> Void) -> Bool {
+        switch state.advance(position: position, playing: playing, settings: settings, displayed: displayed) {
+        case .load:
+            return true
+        case .cancel:
+            stopJobs()
+        case .none:
+            guard !state.isPending, let (index, source, subscription) = next else { return false }
+            guard let target = DanmuTrack.prefetchPosition(after: index, position: position,
+                                                           playing: playing, settings: settings) else {
+                prefetch?.cancel()
+                prefetch = nil
+                return false
+            }
+            if prefetch == nil {
+                prefetch = Task {
+                    guard !Task.isCancelled else { return }
+                    await warm(source, subscription, target)
+                }
+            }
+        }
+        return false
     }
 }
 
