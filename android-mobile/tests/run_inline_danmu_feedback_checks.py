@@ -119,6 +119,8 @@ class DanmuConfig {
 }
 class DanmuSettingsPanel {
     static String PREFS_FILE = "test", KEY_ENABLED = "on";
+    static String KEY_SHOW_SCROLL = "roll", KEY_SHOW_TOP = "top", KEY_SHOW_BOTTOM = "bottom",
+            KEY_BLOCK_RULES = "rules", KEY_TIME_OFFSET_MS = "offset";
     static DanmuConfig loadConfig(MainActivity a,boolean tv) { return a.cfg; }
 }
 class PlaybackControls {
@@ -134,6 +136,8 @@ class MobileDanmuPlayback {
 }
 class Requests {
     int comments;
+    int attachments, position, hides;
+    void hide(Object... args) { hides++; }
     int watches;
     void watch(DanmuSegmentCache c, Candidate best, Cms.Site site, Cms.Video video, Cms.Episode raw,
             java.util.function.IntPredicate check, java.util.function.Consumer<Candidate> selected) {
@@ -148,11 +152,20 @@ class Requests {
     boolean bound(Object... args) { return false; }
     void cancel(Object... args) {}
     CancellationToken attach(Cms.Site s,Cms.Video v,Cms.Line l,Cms.Episode e,int pos,DanmuConfig cfg,Ready done) {
+        attachments++;
+        position = pos;
         reply = done;
         return disabled ? null : new CancellationToken();
     }
 }
-class MainActivity {
+class SharedPreferences {
+    interface OnSharedPreferenceChangeListener { void onSharedPreferenceChanged(SharedPreferences prefs, String key); }
+    OnSharedPreferenceChangeListener listener;
+    void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { listener = l; }
+    void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) { if (listener == l) listener = null; }
+    MainActivity edit() { return (MainActivity) this; }
+}
+class MainActivity extends SharedPreferences {
     static int MODE_PRIVATE;
     boolean focused = true;
     final DanmuConfig cfg = new DanmuConfig();
@@ -194,8 +207,17 @@ public final class InlineFeedbackChecks {
         hidden.attach(true);
         check(hidden.a.mobileDanmu.reply == null && hidden.layer.toggle.isSelected());
         hidden.a.cfg.visible = true;
-        hidden.attach(false);
-        check(hidden.a.mobileDanmu.reply != null);
+        hidden.a.listener.onSharedPreferenceChanged(hidden.a, "roll");
+        hidden.a.listener.onSharedPreferenceChanged(hidden.a, "top");
+        check(hidden.a.mobileDanmu.attachments == 1 && hidden.a.mobileDanmu.position == 1234);
+        hidden.a.mobileDanmu.reply.done(new DanmuProvider(), new Candidate(), false);
+        hidden.a.cfg.visible = false;
+        hidden.a.listener.onSharedPreferenceChanged(hidden.a, "top");
+        hidden.a.cfg.visible = true;
+        hidden.a.listener.onSharedPreferenceChanged(hidden.a, "bottom");
+        check(hidden.a.mobileDanmu.attachments == 1 && hidden.a.mobileDanmu.hides == 1);
+        hidden.layer.release();
+        check(hidden.a.listener == null);
         for (boolean service : new boolean[]{false,true}) {
             InlineFeedbackChecks f = new InlineFeedbackChecks();
             f.attach(true);
@@ -228,7 +250,7 @@ public final class InlineFeedbackChecks {
         InlineFeedbackChecks ok = new InlineFeedbackChecks();
         ok.attach(true);
         ok.a.mobileDanmu.reply.done(new DanmuProvider(), new Candidate(), false);
-        check(DanmuSegmentCache.binds == 1 && ok.a.messages.size() == 1 && ok.a.mobileDanmu.watches == 1);
+        check(DanmuSegmentCache.binds == 2 && ok.a.messages.size() == 1 && ok.a.mobileDanmu.watches == 1);
         InlineFeedbackChecks off = new InlineFeedbackChecks();
         off.a.mobileDanmu.disabled = true;
         off.attach(true);
