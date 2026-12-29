@@ -269,6 +269,29 @@ final class TvHardwareCapability {
             this.byPrefKey = Collections.unmodifiableMap(m);
         }
 
+        Report withHdmiFormats(String summary) {
+            boolean connected = !summary.isEmpty();
+            Snapshot s = snapshot;
+            if (s.hasHdmiPassthrough == connected && s.hdmiFormatsSummary.equals(summary)) return this;
+            return evaluate(
+                    new Snapshot(
+                            s.sdkInt,
+                            s.totalMemBytes,
+                            s.memoryClassMb,
+                            s.maxHeapBytes,
+                            s.amLowRam,
+                            s.cpuCores,
+                            s.glEsMajorVersion,
+                            s.glEsMinorVersion,
+                            s.hasTunneledVideoCodec,
+                            s.maxHwVideoInstances,
+                            s.hasHwHevc4k,
+                            connected,
+                            summary,
+                            s.hasDisplayHdr,
+                            s.hasCrossWindowBlur));
+        }
+
         Gate gateForPref(String prefKey) {
             if (prefKey == null) return null;
             return byPrefKey.get(prefKey);
@@ -349,52 +372,9 @@ final class TvHardwareCapability {
         }
     }
 
-    private static final class StaticProbe {
-        final int sdkInt;
-        final long totalMemBytes;
-        final int memoryClassMb;
-        final long maxHeapBytes;
-        final boolean amLowRam;
-        final int cpuCores;
-        final int glEsMajorVersion;
-        final int glEsMinorVersion;
-        final boolean hasTunneledVideoCodec;
-        final int maxHwVideoInstances;
-        final boolean hasHwHevc4k;
-        final boolean hasDisplayHdr;
-        final boolean hasCrossWindowBlur;
-
-        StaticProbe(
-                int sdkInt,
-                long totalMemBytes,
-                int memoryClassMb,
-                long maxHeapBytes,
-                boolean amLowRam,
-                int cpuCores,
-                int glEsMajorVersion,
-                int glEsMinorVersion,
-                boolean hasTunneledVideoCodec,
-                int maxHwVideoInstances,
-                boolean hasHwHevc4k,
-                boolean hasDisplayHdr,
-                boolean hasCrossWindowBlur) {
-            this.sdkInt = sdkInt;
-            this.totalMemBytes = totalMemBytes;
-            this.memoryClassMb = memoryClassMb;
-            this.maxHeapBytes = maxHeapBytes;
-            this.amLowRam = amLowRam;
-            this.cpuCores = cpuCores;
-            this.glEsMajorVersion = glEsMajorVersion;
-            this.glEsMinorVersion = glEsMinorVersion;
-            this.hasTunneledVideoCodec = hasTunneledVideoCodec;
-            this.maxHwVideoInstances = maxHwVideoInstances;
-            this.hasHwHevc4k = hasHwHevc4k;
-            this.hasDisplayHdr = hasDisplayHdr;
-            this.hasCrossWindowBlur = hasCrossWindowBlur;
-        }
-    }
-
-    private static volatile StaticProbe cachedStaticProbe;
+    // Keep the fully evaluated, immutable report for the lifetime of the static SoC probe.
+    // User overrides and the connected audio device are queried separately.
+    private static volatile Report cachedStaticReport;
     private static volatile Report testReportOverride;
 
     private TvHardwareCapability() {}
@@ -405,7 +385,7 @@ final class TvHardwareCapability {
 
     static void resetForTest() {
         testReportOverride = null;
-        cachedStaticProbe = null;
+        cachedStaticReport = null;
     }
 
     /** Pure-JVM deterministic hardware evaluator for all hardware-sensitive TV features. */
@@ -581,46 +561,14 @@ final class TvHardwareCapability {
     static Report probe(Context context, boolean includeAudio) {
         Report override = testReportOverride;
         if (override != null) return override;
-        // Pure-JVM unit tests without an Android framework have SDK_INT == 0.
-        if (Build.VERSION.SDK_INT <= 0) {
-            return evaluate(
-                    new Snapshot(
-                            33,
-                            4096L * 1024L * 1024L,
-                            512,
-                            512L * 1024L * 1024L,
-                            false,
-                            4,
-                            3,
-                            2,
-                            true,
-                            2,
-                            true,
-                            true,
-                            "AC3/E-AC3",
-                            true,
-                            true));
+        Report base = cachedStaticReport;
+        if (base == null) {
+            // A concurrent first read may compute twice. Do not block a UI caller on a probe lock.
+            base = evaluate(readStaticHardware(context));
+            cachedStaticReport = base;
         }
-        StaticProbe sp = loadStaticProbe(context);
-        String hdmiFormats = includeAudio ? probePassthrough(context).summary : "";
-        Snapshot snapshot =
-                new Snapshot(
-                        sp.sdkInt,
-                        sp.totalMemBytes,
-                        sp.memoryClassMb,
-                        sp.maxHeapBytes,
-                        sp.amLowRam,
-                        sp.cpuCores,
-                        sp.glEsMajorVersion,
-                        sp.glEsMinorVersion,
-                        sp.hasTunneledVideoCodec,
-                        sp.maxHwVideoInstances,
-                        sp.hasHwHevc4k,
-                        !hdmiFormats.isEmpty(),
-                        hdmiFormats,
-                        sp.hasDisplayHdr,
-                        sp.hasCrossWindowBlur);
-        return evaluate(snapshot);
+        if (!includeAudio || Build.VERSION.SDK_INT <= 0) return base;
+        return base.withHdmiFormats(probePassthrough(context).summary);
     }
 
     static Gate gateFor(Context context, String prefKey) {
@@ -786,9 +734,13 @@ final class TvHardwareCapability {
         if (ed != null) ed.apply();
     }
 
-    private static StaticProbe loadStaticProbe(Context context) {
-        StaticProbe existing = cachedStaticProbe;
-        if (existing != null) return existing;
+    private static Snapshot readStaticHardware(Context context) {
+        // Pure-JVM unit tests without an Android framework have SDK_INT == 0.
+        if (Build.VERSION.SDK_INT <= 0) {
+            return new Snapshot(
+                    33, 4096L * 1024L * 1024L, 512, 512L * 1024L * 1024L,
+                    false, 4, 3, 2, true, 2, true, true, "AC3/E-AC3", true, true);
+        }
         Context app = context != null ? context.getApplicationContext() : null;
         TvMemoryBudget.Profile mem = TvMemoryBudget.current(app);
         int cpuCores = Math.max(1, Runtime.getRuntime().availableProcessors());
@@ -852,23 +804,22 @@ final class TvHardwareCapability {
         boolean displayHdr = app != null && DecoderRenderersFactory.hasDisplayHdrSupport(app);
         boolean crossWindowBlur = probeCrossWindowBlur(app);
 
-        StaticProbe probe =
-                new StaticProbe(
-                        Build.VERSION.SDK_INT,
-                        mem.totalMemBytes,
-                        mem.memoryClassMb,
-                        mem.maxHeapBytes,
-                        mem.amLowRam,
-                        cpuCores,
-                        glesMajor,
-                        glesMinor,
-                        hasTunneled,
-                        maxHwInstances,
-                        hasHwHevc4k,
-                        displayHdr,
-                        crossWindowBlur);
-        cachedStaticProbe = probe;
-        return probe;
+        return new Snapshot(
+                Build.VERSION.SDK_INT,
+                mem.totalMemBytes,
+                mem.memoryClassMb,
+                mem.maxHeapBytes,
+                mem.amLowRam,
+                cpuCores,
+                glesMajor,
+                glesMinor,
+                hasTunneled,
+                maxHwInstances,
+                hasHwHevc4k,
+                false,
+                "",
+                displayHdr,
+                crossWindowBlur);
     }
 
     private static boolean probeCrossWindowBlur(Context app) {

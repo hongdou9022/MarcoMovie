@@ -360,6 +360,7 @@ public final class DecoderAudioFallbackChecks {
         verifyInAppAudioEffectProcessor();
         verifyLegacyDecoderPolicy();
         verifyExternalAudioRoutes();
+        verifyHardwareReportReuse();
         verifyExoPassthroughCapabilityMerge();
 
         System.out.println("DecoderAudioFallbackChecks OK (" + checks + " checks)");
@@ -518,6 +519,38 @@ public final class DecoderAudioFallbackChecks {
 
     private static TvHardwareCapability.OutputDeviceSnapshot output(int type, int... encodings) {
         return new TvHardwareCapability.OutputDeviceSnapshot(type, encodings);
+    }
+
+    private static void verifyHardwareReportReuse() {
+        TvHardwareCapability.Report base =
+                TvHardwareCapability.evaluate(
+                        new TvHardwareCapability.Snapshot(
+                                24, 1536L << 20, 256, 256L << 20, true, 1, 2, 0,
+                                false, 1, false, false, "", false, false));
+        TvHardwareCapability.resetForTest();
+        TvHardwareCapability.Report first = TvHardwareCapability.probe(null);
+        for (int i = 0; i < 300; i++) {
+            check(TvHardwareCapability.probe(null) == first, "stable hardware keeps its report");
+        }
+        TvHardwareCapability.setTestReportOverride(base);
+        check(TvHardwareCapability.probe(null) == base, "override takes precedence");
+        TvHardwareCapability.resetForTest();
+        check(TvHardwareCapability.probe(null) != first, "reset invalidates the static report");
+        check(base.withHdmiFormats("") == base, "no receiver keeps the static report");
+        TvHardwareCapability.Report plugged = base.withHdmiFormats("AC3");
+        check(plugged != base && plugged.hdmiPassthrough.supported, "HDMI connected");
+        check(plugged.withHdmiFormats("AC3") == plugged, "same receiver");
+        TvHardwareCapability.Report changed = plugged.withHdmiFormats("E-AC3");
+        check("E-AC3".equals(changed.snapshot.hdmiFormatsSummary), "changed HDMI formats");
+        TvHardwareCapability.Report unplugged = changed.withHdmiFormats("");
+        check(!unplugged.hdmiPassthrough.supported && !base.hdmiPassthrough.supported,
+                "disconnect and static report stay independent");
+        check(!base.snapshot.hasHdmiPassthrough && plugged.snapshot.hasHdmiPassthrough,
+                "older observations remain immutable");
+        check(base.seekPreview.supported == plugged.seekPreview.supported
+                        && base.episodeCards.supported == unplugged.episodeCards.supported
+                        && changed.snapshot.cpuCores == 1 && changed.snapshot.amLowRam,
+                "audio changes preserve hardware constraints");
     }
 
     private static void verifyExternalAudioRoutes() {
