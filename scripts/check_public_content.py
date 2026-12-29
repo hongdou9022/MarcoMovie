@@ -57,11 +57,12 @@ MOBILE_DANMU_HOSTS = {
     },
 }
 
-# The TV archive is reviewed independently. Its 32-bit window limits change the digest.
+# Windows and iOS use the same reviewed adapters as the mobile snapshot.
 PORTABLE_DANMU_SCRIPT = 'shared/script-host/danmu/engine.js'
 PORTABLE_DANMU_SHA256 = '93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374'
 PORTABLE_DANMU_HOSTS = {PORTABLE_DANMU_SCRIPT: frozenset(MOBILE_DANMU_HOSTS[MOBILE_DANMU_SCRIPT])}
 
+# The TV archive is reviewed independently. Its 32-bit window limits change the digest.
 TV_DANMU_SCRIPT = 'android-tv/src/main/assets/local_danmaku/engine.js'
 TV_DANMU_SHA256 = '0381b2a888217f0ca578fb7669a6646a435858bc107067406e523aa1e2844ef8'
 TV_DANMU_HOSTS = {

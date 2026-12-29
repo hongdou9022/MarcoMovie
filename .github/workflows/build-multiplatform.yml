@@ -410,6 +410,10 @@ jobs:
           Remove-Item Env:MARCOMOVIE_TEST_MPV
           python ../scripts/prepare_catpaw_runtime.py --platform windows --destination "$releaseDir/data/node"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$releaseDir/data/node/node.exe" test/ct124_windows_runner.cjs "$releaseDir/data/node/danmu"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          flutter test --no-pub test/ct124_windows_runtime_test.dart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           python ../scripts/prepare_windows_python_runtime.py --destination "$releaseDir/data/python" --verify
           if ($LASTEXITCODE -ne 0) { exit 1 }
           foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll")) {
