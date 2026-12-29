@@ -103,6 +103,7 @@ class MainActivity extends Context {
     int laterFirst = Integer.MIN_VALUE;
     String alternateSuffix = "";
     JSONObject currentInfo = new JSONObject(), alternativeInfo = new JSONObject();
+    JSONObject previewWindow = new JSONObject(), currentWindow = new JSONObject(), alternativeWindow = new JSONObject();
     String currentYear = "2026", alternativeYear = "2026", firstLabel = "第1集";
     boolean omitCurrent;
     Runnable beforeSearchReturns;
@@ -132,7 +133,8 @@ class MobileDanmuRuntime {
         return json("animeTitle", "星海实验室", "animeId", id, "source", source, "year", "2026");
     }
     static void checkLocalEvidence(MainActivity a, JSONObject args) {
-        for (JSONObject side : Arrays.asList(a.currentInfo, a.alternativeInfo))
+        for (JSONObject side : Arrays.asList(a.currentInfo, a.alternativeInfo,
+                a.previewWindow, a.currentWindow, a.alternativeWindow))
             for (String key : side.keySet())
                 if (args.has(key)) throw new AssertionError("Episode evidence sent to the engine: " + key);
     }
@@ -200,7 +202,10 @@ class MobileDanmuRuntime {
         if (start > 0) for (int i=0; i<50; i++) comments.put(json("time", 1 + i/10.0, "text", "earlier" + i));
         for (int i=0; i<count; i++) comments.put(json("time", start/1000.0 + i/10.0,
                 "mode", first ? 1 : 0, "text", (first ? "过滤" : "row") + i));
-        return json("success", true, "comments", comments);
+        JSONObject reply = json("success", true, "comments", comments);
+        JSONObject evidence = first ? (start == 0 ? a.previewWindow : a.currentWindow) : a.alternativeWindow;
+        for (String key : evidence.keySet()) reply.put(key, evidence.get(key));
+        return reply;
     }
 }
 
@@ -585,6 +590,70 @@ public class MobileDanmuPlaybackChecks {
         }
     }
 
+    static void windowEvidence(String path) throws Exception {
+        JSONObject empty = new JSONObject();
+        JSONObject duration = MobileDanmuRuntime.json("durationMs", 1200000);
+        JSONObject longer = MobileDanmuRuntime.json("durationMs", 1201000);
+        JSONArray cases = new JSONArray()
+                .put(MobileDanmuRuntime.json("current", duration, "alternative", empty, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", empty, "alternative", duration, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", duration, "alternative", longer, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", duration, "alternative", duration, "compatible", true))
+                .put(MobileDanmuRuntime.json("current", empty, "alternative", empty, "preview", duration, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", longer, "alternative", longer, "preview", duration, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", longer, "alternative", longer, "catalog", duration, "compatible", false))
+                .put(MobileDanmuRuntime.json("current", duration, "alternative", MobileDanmuRuntime.json("durationMs", "1200000.0"), "compatible", true))
+                .put(MobileDanmuRuntime.json("current", MobileDanmuRuntime.json("durationMs", 0), "alternative", MobileDanmuRuntime.json("durationMs", 0), "compatible", false))
+                .put(MobileDanmuRuntime.json("current", empty, "alternative", duration, "preview", duration, "compatible", true));
+        JSONArray shared = fixtures(path);
+        for (int n=0; n<shared.length(); n++) cases.put(shared.getJSONObject(n));
+        for (int n=0; n<cases.length(); n++) {
+            JSONObject row = cases.getJSONObject(n);
+            boolean replace = row.getBoolean("compatible");
+            try (Playing f = new Playing(2, 80)) {
+                f.a.currentWindow = row.getJSONObject("current");
+                f.a.alternativeWindow = row.getJSONObject("alternative");
+                if (row.has("preview")) f.a.previewWindow = row.getJSONObject("preview");
+                if (row.has("catalog")) f.a.currentInfo = f.a.alternativeInfo = row.getJSONObject("catalog");
+                f.start();
+                f.tick(18500, true);
+                f.tick(31000, true);
+                check(f.a.deliveredEarly && f.a.requests.equals(Arrays.asList("qq@0", "qq@30000", "youku@30000"))
+                                && f.unchanged() == !replace && f.switches == (replace ? 1 : 0)
+                                && f.cache.getTotalCachedItemCount() == (replace ? 80 : 47),
+                        "Actual window evidence after A45 -> A2/B80 " + row);
+            }
+        }
+        // A different catalogue entry can point to the same page. The slice LRU
+        // outlives its session and must keep the timing of the actual response.
+        try (Playing f = new Playing(2, 80)) {
+            f.a.alternativeWindow = duration;
+            MobileDanmuProvider p = f.playback.provider();
+            CancellationToken token = new CancellationToken();
+            List<Candidate> old = p.listEpisodes("builtin:youku", "5", token);
+            DanmuProvider.EpisodeSession previous = p.openSession(old.get(0).boundEpisodeId, token);
+            p.fetchWindow(previous, 1, token);
+            p.openSession(old.get(1).boundEpisodeId, token);
+            for (Candidate episode : p.listEpisodes("builtin:qq", "1", token))
+                p.openSession(episode.boundEpisodeId, token);
+            f.start();
+            f.tick(31000, true);
+            check(f.unchanged() && f.a.requests.equals(Arrays.asList("youku@30000", "qq@0", "qq@30000")),
+                    "A cached alternate carries its own duration after the original session was evicted");
+        }
+        try (Playing f = new Playing(2, 80)) {
+            f.start();
+            f.clock(31000, true);
+            f.a.ui.drain();
+            f.a.worker.drain();
+            f.a.currentWindow = duration;
+            f.playback.provider().fetchWindow(f.cache.getCurrentSession(), 2, new CancellationToken());
+            f.a.ui.drain();
+            check(f.unchanged() && f.a.requests.contains("youku@30000"),
+                    "A newly observed duration revokes a queued alternative before the UI switches");
+        }
+    }
+
     static void timeline(String path) throws Exception {
         JSONArray cases = fixtures(path);
         if (cases.length() == 0) throw new AssertionError("No timeline cases");
@@ -826,6 +895,7 @@ public class MobileDanmuPlaybackChecks {
     public static void main(String[] args) throws Exception {
         continuous(args[0]);
         lateDirect();
+        windowEvidence(args[1]);
         timeline(args[1]);
         guarded();
         hidden();

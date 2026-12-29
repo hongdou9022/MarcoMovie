@@ -536,10 +536,11 @@ final class MobileDanmuPlayback {
             return;
         }
         Candidate original = job.result;
+        EpisodeSession currentSession = cache.getCurrentSession();
         Runnable cancel = window.token::cancel;
         job.token.onCancel(cancel);
         a.worker.execute(() -> {
-            Replacement next = compare(p, job, original, window);
+            Replacement next = compare(p, job, original, currentSession, window);
             job.token.removeCancelHook(cancel);
             a.ui.post(() -> {
                 if (original != job.result || !active.check()) {
@@ -548,7 +549,7 @@ final class MobileDanmuPlayback {
                 }
                 // Until comparison finishes, keep the last confirmed priority. A
                 // prefetched, cancelled or failed current slice cannot demote it.
-                if (next == null) {
+                if (next == null || !p.aligned(original, cache.getCurrentSession(), next.session)) {
                     cache.finishComparison(window, null, null, null);
                     job.window = window.index;
                     job.count = window.count;
@@ -591,7 +592,8 @@ final class MobileDanmuPlayback {
         }
     }
 
-    private static Replacement compare(MobileDanmuProvider p, Job job, Candidate original, WindowSample w) {
+    private static Replacement compare(MobileDanmuProvider p, Job job, Candidate original,
+            EpisodeSession currentSession, WindowSample w) {
         Directory directory = job.directory;
         int attempts = 0;
         try {
@@ -609,7 +611,7 @@ final class MobileDanmuPlayback {
                         List<DanmuItem> rows = p.fetchWindow(session, w.index, w.token);
                         List<DanmuItem> filtered = DanmuSegmentCache.filterItems(rows, w.filter);
                         int count = w.count(filtered);
-                        if (shouldReplace(w.count, count))
+                        if (shouldReplace(w.count, count) && p.aligned(original, currentSession, session))
                             return new Replacement(item, session, rows, filtered, count);
                     } catch (IOException unavailable) {
                         w.token.throwIfCancelled();
