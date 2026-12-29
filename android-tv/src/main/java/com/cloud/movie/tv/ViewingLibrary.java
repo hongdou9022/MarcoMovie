@@ -89,34 +89,37 @@ final class ViewingLibrary {
             for(Map.Entry<String,JSONObject> item:next.entrySet()){
                 JSONObject row=item.getValue(),old=prior.get(item.getKey());
                 if(old!=null && favorites)continue;
-                if(old!=null && row.optLong("updated")==old.optLong("updated")
-                        && row.optLong("position")==old.optLong("position")){
+                boolean unchanged=old!=null && row.optLong("updated")==old.optLong("updated")
+                        && row.optLong("position")==old.optLong("position");
+                if(unchanged && row.optString("cloudEdition","main").equals(old.optString("cloudEdition","main"))){
                     // Avoid hashing and normalizing every untouched TV card on a seek.
                     if(row.optString("episode").equals(old.optString("episode"))
                             && row.optInt("index")==old.optInt("index")
                             && row.optString("id").equals(old.optString("id")))continue;
                     if(LibraryWire.episode(row).equals(LibraryWire.episode(old)))continue;
                 }
-                boolean first=old==null || !LibraryWire.episode(row).equals(LibraryWire.episode(old));
                 if(!favorites&&s.quarantine(row))continue;
-                if(!favorites){
-            String openingKey=s.setting+s.key("openingEpisode",row.getString("site"),row.getString("id"));
-            String episode=LibraryWire.episode(row);
-            if(row.optLong("position")==0 && !WatchHistory.atUserSeek()){
-                // A preview isn't a viewing event. Carry its transition across the first real frame/save.
-                if(first)edit.putString(openingKey,episode);
-                continue;
-            }
-            if(episode.equals(s.raw.getString(openingKey,null))){
-                first=true;
-                edit.remove(openingKey);
-            }
-            }
                 if(!favorites){
                     String site=row.getString("site"),id=row.getString("id"),ep=LibraryWire.episode(row);
                     String k=s.sampleKey(site,id);
                     JSONObject saved=new JSONObject(s.raw.getString(k,"{}"));
                     boolean same=s.sameSampleScope(row,ep,saved);
+                    boolean first=old==null || !ep.equals(LibraryWire.episode(old));
+                    if(!first && s.switchedEdition(old,row,same?saved.optJSONObject("row"):null)){
+                        first=true;
+                        same=false;
+                    }
+                    if(unchanged && !first)continue;
+                    String openingKey=s.setting+s.key("openingEpisode",site,id);
+                    if(row.optLong("position")==0 && !WatchHistory.atUserSeek()){
+                        // A preview isn't a viewing event. Carry the transition to the first real save.
+                        if(first)edit.putString(openingKey,ep);
+                        continue;
+                    }
+                    if(ep.equals(s.raw.getString(openingKey,null))){
+                        first=true;
+                        edit.remove(openingKey);
+                    }
                     long observed=same?saved.optLong("observed",s.cursor()):s.cursor();
                     if(!same&&saved.has("row")&&s.awaitingReview(site,id,saved.optString("ep")))
                         s.keepCheckpoint(edit,saved);
@@ -141,8 +144,10 @@ final class ViewingLibrary {
                             opening=LibraryWire.uuid();
                         s.stage(edit,kind,row,false,s.cursor(),opening);
                     }
-                    if(!s.stage(edit,"progress",row,false,observed,opening))
-                        s.keepCheckpoint(edit,s.localSample(row,ep,observed,saved));
+                    if(!s.stage(edit,"progress",row,false,observed,opening)){
+                        // Retain a newly selected cut under its own binding, alongside the held one.
+                        s.keepCheckpoint(edit,s.localSample(row,ep,observed,same?saved:new JSONObject()));
+                    }
                     edit.remove(k);
                 }else s.stage(edit,kind,row,false);
                 delay=Math.min(delay,WatchHistory.atRemoteSeek() && !favorites
@@ -157,6 +162,23 @@ final class ViewingLibrary {
             }
             if(delay<Long.MAX_VALUE && s.enabled())s.schedule(delay);
         }catch(Exception ignored){/* No valid native session or malformed legacy data. */}
+    }
+    // The TV player can still supply "main" after the user selected a different
+    // cut. Compare the resolved sample or card, and only recheck changed choices.
+    private boolean switchedEdition(JSONObject old,JSONObject row,JSONObject sample)throws Exception{
+        if(raw.getInt(setting+"wire",1)!=2)return false;
+        String before=old.optString("cloudEdition","main"),hint=row.optString("cloudEdition","main");
+        if(before.equals(hint)){
+            if(!"main".equals(hint) || (sample==null && old.optString("cloudMedia").isEmpty()))return false;
+            if(sample!=null)before=sample.optString("cloudEdition","main");
+            String line=LibraryWire.line(row.getString("site"),owner);
+            String pin=raw.getString(editionOption(line,row.getString("id")),"");
+            if(pin.isEmpty() || pin.equals(before))return false;
+        }
+        JSONObject target=sampleRow(row);
+        recordEdition(target);
+        String after=target.optString("cloudEdition","main");
+        return !"unconfirmed-edition".equals(after) && !after.equals(before);
     }
     // Capture the source watermark when the intent is made, not when an offline queue later drains.
     private boolean sampleBelongsTo(JSONObject row,boolean episodeOnly)throws JSONException{
@@ -1815,11 +1837,20 @@ final class ViewingLibrary {
                 check();
                 db.beginTransaction();
                 try{
-                    if(snapshot)db.execSQL("DELETE FROM entity");
-                    else try(Cursor deleted=db.rawQuery("SELECT kind,k FROM pages WHERE value IS NULL",null)){
-                        while(deleted.moveToNext())db.delete("entity","kind=? AND k=?",new String[]{deleted.getString(0),deleted.getString(1)});
+                    if(snapshot){
+                        db.execSQL("DELETE FROM entity");
+                        db.execSQL("INSERT OR REPLACE INTO entity SELECT * FROM pages WHERE value IS NOT NULL");
+                    }else{
+                        // A restored cursor may replay a prefix already committed by SQLite.
+                        try(Cursor deleted=db.rawQuery("SELECT kind,k,rev FROM pages WHERE value IS NULL",null)){
+                            while(deleted.moveToNext())db.delete("entity","kind=? AND k=? AND rev<=?",
+                                    new String[]{deleted.getString(0),deleted.getString(1),deleted.getString(2)});
+                        }
+                        // Equal revisions can carry changed content, including a newer sessionSeq.
+                        db.execSQL("INSERT OR REPLACE INTO entity SELECT p.* FROM pages p WHERE p.value IS NOT NULL "+
+                                "AND NOT EXISTS (SELECT 1 FROM entity e WHERE e.kind=p.kind AND e.k=p.k "+
+                                "AND (e.rev>p.rev OR (e.rev=p.rev AND e.value=p.value)))");
                     }
-                    db.execSQL("INSERT OR REPLACE INTO entity SELECT * FROM pages WHERE value IS NOT NULL");
                     db.setTransactionSuccessful();
                 }finally{db.endTransaction();}
                 // A crash before this commit replays the same idempotent entity changes.
@@ -2339,7 +2370,8 @@ final class ViewingLibrary {
             if (kind.equals("favorite")) {
                 event = TvViewingEvent.favorite(media, rev, remove);
             } else if (kind.equals("history")) {
-                event = TvViewingEvent.history(media, line, edition, episode, remove, old, rev);
+                event = TvViewingEvent.history(media, line, edition, episode, remove,
+                        wireVersion == 2 ? binding : null, old, rev);
             } else {
                 event = TvViewingEvent.progress(media, edition, episode, edit, old,
                         wireVersion == 2 ? binding : null, raw.getString(setting+"play."+name,""),

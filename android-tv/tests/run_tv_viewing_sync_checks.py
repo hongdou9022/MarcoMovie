@@ -96,8 +96,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdbc", type=Path, default=os.getenv("CT55_JDBC"))
     parser.add_argument("--ref", help="read production sources from a local commit")
-    groups = ["rebind", "legacy", "withdraw", "edition", "cold", "cleared", "cleared-v1",
-              "account", "full", "existing", "volume"]
+    groups = ["rebind", "legacy", "withdraw", "edition", "source", "explicit", "pinned",
+              "pinned-sample", "preview", "held", "cold", "cleared", "cleared-v1", "account", "full",
+              "sequence", "overlap", "recovery", "existing", "volume"]
     parser.add_argument("--case", action="append", choices=groups)
     args = parser.parse_args()
     if not args.jdbc:
@@ -124,6 +125,7 @@ def main():
             steps = {"cold": ["sample", "cold"], "cleared": ["clear", "cleared"],
                      "cleared-v1": ["clear-v1", "cleared"],
                      "account": ["account", "retry", "restart"],
+                     "recovery": ["commit", "recover"],
                      "volume": ["delete", "wal"]}
             for step in steps.get(case, [case]):
                 cwd = folder

@@ -19,7 +19,9 @@ class Probe {
  static class WatchHistory{static boolean boundary,seek;static boolean atPlaybackBoundary(){return boundary;}
  static boolean atUserSeek(){return seek;}static boolean atRemoteSeek(){return seek;}}
  static final String PROCESS="one";int generation=1; static final long REMOTE_SEEK_QUIET_MS=1250;
- Store raw=new Store();List<String> events=new ArrayList<>();String setting="a.",pending="a.edit.";
+ Store raw=new Store();List<String> events=new ArrayList<>();String owner="a",setting="a.",pending="a.edit.";
+ """+src[src.index("    private boolean switchedEdition("):src.index("    // Capture the source watermark")]+"""
+ """+src[src.index("    private String editionOption("):src.index("    private String playbackEdition(")]+"""
  boolean frozen;int sourceReads;long view=10,sourceRev=7;
  boolean quarantine(JSONObject row){return frozen;}
  void recordEdition(JSONObject row)throws Exception{row.put("cloudEdition","alternate");}
