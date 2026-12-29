@@ -1420,7 +1420,9 @@ extension _WindowsDetail on _DetailScreenState {
         ? _effectiveLookupTitle
         : _video.title;
     final epNum = realEpisodeNumber ?? (episodeIndex + 1);
-    final meta = _activeSite.isEffectivelyPrivate
+    final programme = Platform.isWindows && WindowsDanmuContext.programme(rawSubtitle);
+    if (programme) primaryLabel = rawSubtitle.trim();
+    final meta = _activeSite.isEffectivelyPrivate || programme
         ? null
         : PosterLoader.peekEpisodeMeta(
             lookupTitle,
@@ -1503,7 +1505,7 @@ extension _WindowsDetail on _DetailScreenState {
                             ),
                           ),
                         ),
-                        Positioned(
+                        if (!programme) Positioned(
                           left: 8,
                           bottom: 7,
                           child: Container(
@@ -1567,7 +1569,7 @@ extension _WindowsDetail on _DetailScreenState {
                           Text(
                             metaTitle.isNotEmpty ? metaTitle : primaryLabel,
                             key: ValueKey<String>('win-ep-title-$epNum'),
-                            maxLines: 1,
+                            maxLines: programme ? 3 : 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               color: Color(0xFFFAF6F0),
@@ -1662,7 +1664,7 @@ extension _WindowsDetail on _DetailScreenState {
                             child: Text(
                               headline,
                               key: ValueKey<String>('win-ep-list-title-$epNum'),
-                              maxLines: 1,
+                              maxLines: programme ? 3 : 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Color(0xFFFAF6F0),
@@ -1876,7 +1878,11 @@ extension _WindowsDetail on _DetailScreenState {
             ],
           );
         }
-        final columns = (box.maxWidth / 136).floor().clamp(2, 10);
+        final longLabels = Platform.isWindows && visible.any((i) =>
+            WindowsDanmuContext.programme(line.episodes[i].name));
+        final columns = longLabels
+            ? (box.maxWidth / 248).floor().clamp(1, 6)
+            : (box.maxWidth / 136).floor().clamp(2, 10);
         return Wrap(
             key: const ValueKey('windows-episodes-view-grid'),
             spacing: 10,
@@ -1890,13 +1896,14 @@ extension _WindowsDetail on _DetailScreenState {
               final aiLabel = _formatWindowsAiEpisodeLabel(aiCleaned);
               final primaryLabel =
                   aiLabel.isNotEmpty ? aiLabel : info.displayLabel;
-              final showDualLine = (aiLabel.isNotEmpty &&
+              final programme = longLabels && WindowsDanmuContext.programme(ep.name);
+              final showDualLine = !programme && ((aiLabel.isNotEmpty &&
                       aiLabel != ep.name.trim()) ||
                   (info.resolvedEpisodeNumber != null &&
                       !info.isSpecial &&
                       ep.name.trim() != info.displayLabel &&
                       !ep.name.contains('第${info.resolvedEpisodeNumber}集') &&
-                      !ep.name.contains('第 ${info.resolvedEpisodeNumber} 集'));
+                      !ep.name.contains('第 ${info.resolvedEpisodeNumber} 集')));
               final isBookmarked =
                   bookmark?.line == line.name && bookmark?.index == index;
               return SizedBox(
@@ -1981,7 +1988,7 @@ extension _WindowsDetail on _DetailScreenState {
                                   Expanded(
                                     child: Text(
                                       ep.name,
-                                      maxLines: 2,
+                                      maxLines: programme ? 3 : 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         color: Colors.white,

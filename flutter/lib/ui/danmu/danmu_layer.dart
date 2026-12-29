@@ -141,6 +141,9 @@ class DanmuActiveEntry {
   final double width;
   final double velocityPxPerMs;
   final int visibleFromMs;
+  // Fixed comments retain their original expiry when waiting for a lane.
+  // Deferred scrolls start at the right edge and get a full traversal.
+  int get startMs => item.mode == 1 ? visibleFromMs : item.timeMs;
   double x = 0;
   double y = 0;
 
@@ -187,9 +190,13 @@ class DanmuLayoutEngine {
       List<int>.filled(maxSupportedLanes, -1);
 
   final Map<String, DanmuActiveEntry> _active = <String, DanmuActiveEntry>{};
-  final Queue<String> _droppedOrder = Queue<String>();
-  final Set<String> _droppedIds = <String>{};
+  final Queue<(String, int)> _droppedOrder = Queue();
+  final Set<(String, int)> _droppedIds = {};
+  (String, int) _dropKey(DanmuItem item) =>
+      (item.id, avoidMixedOverlap ? item.timeMs : 0);
 
+  // A single, whole-second burst. Never reserve a lane before admission.
+  final _burst = <(DanmuItem,double)>[];
   int? _lastEffectiveMs;
   double _lastViewW = -1;
   double _lastViewH = -1;
@@ -220,7 +227,7 @@ class DanmuLayoutEngine {
       final r = e.lane;
       final fresh = index++ >= alreadyPainted;
       if (r >= rows) continue;
-      final clear = (e.item.timeMs + e.durationMs - room / e.velocityPxPerMs).ceil();
+      final clear = (e.startMs + e.durationMs - room / e.velocityPxPerMs).ceil();
       if (clear <= now) continue;
       if (fresh && _fresh[r] == null) {
         _fresh[r] = e;
@@ -240,7 +247,7 @@ class DanmuLayoutEngine {
     final displaced = _fresh[lane];
     if (displaced != null) {
       _active.remove(displaced.item.id);
-      _recordDropped(displaced.item.id);
+      _recordDropped(displaced.item);
       _entryClearTimeMs[lane] = double.negativeInfinity;
       _tailExitTimeMs[lane] = double.negativeInfinity;
       _prevVelocity[lane] = 0;
@@ -286,6 +293,7 @@ class DanmuLayoutEngine {
       _bottomPinnedUntilMs[i] = -1;
     }
     _active.clear();
+    _burst.clear();
     _droppedOrder.clear();
     _droppedIds.clear();
     _lastEffectiveMs = null;
@@ -339,6 +347,7 @@ class DanmuLayoutEngine {
   }
 
   void purgeBlocked(DanmuBlockFilter filter) {
+    _burst.clear();
     if (filter.isEmpty || _active.isEmpty) return;
     if (!avoidMixedOverlap) {
       _active.removeWhere((_, entry) => filter.isBlocked(entry.item.text));
@@ -364,8 +373,8 @@ class DanmuLayoutEngine {
       final r = entry.lane;
       if (!removedScrollLanes.contains(r) || entry.item.mode == 4 || entry.item.mode == 5) continue;
       final v = entry.velocityPxPerMs;
-      _entryClearTimeMs[r] = entry.item.timeMs + (entry.width + clearancePx) / v;
-      _tailExitTimeMs[r] = entry.item.timeMs + entry.durationMs + clearancePx / v;
+      _entryClearTimeMs[r] = entry.startMs + (entry.width + clearancePx) / v;
+      _tailExitTimeMs[r] = entry.startMs + entry.durationMs + clearancePx / v;
       _prevVelocity[r] = v;
     }
   }
@@ -439,7 +448,7 @@ class DanmuLayoutEngine {
       final expired = <String>[];
       for (final entry in _active.entries) {
         final item = entry.value.item;
-        final age = effectiveMs - item.timeMs;
+        final age = effectiveMs - entry.value.startMs;
         final modeDisabled = (item.mode == 1 && !showScroll) ||
             (item.mode == 5 && !showTop) ||
             (item.mode == 4 && !showBottom);
@@ -450,7 +459,7 @@ class DanmuLayoutEngine {
           if (avoidMixedOverlap && (item.mode == 4 || item.mode == 5)) {
             final until = item.mode == 4 ? _bottomPinnedUntilMs : _topPinnedUntilMs;
             until[entry.value.lane] = -1;
-            if (cancel) _recordDropped(item.id);
+            if (cancel) _recordDropped(item);
           }
           expired.add(entry.key);
         }
@@ -460,6 +469,18 @@ class DanmuLayoutEngine {
       }
     }
 
+    if (_burst.isNotEmpty) {
+      final age = effectiveMs - _burst.first.$1.timeMs;
+      if (!showScroll || age < 0 || age > 600 || age >= scrollDurationMs ||
+          _active.length >= maxOnScreenItems) {
+        _burst.clear();
+      } else if (_burst.length > maxRows) {
+        _burst.length = maxRows;
+      }
+    }
+    final queued = _burst.length;
+    var seen = 0;
+    var previousScroll = -1;
     final alreadyPainted = _active.length;
     var triedPin = false;
     // 2. Admit newly arriving candidates
@@ -469,14 +490,20 @@ class DanmuLayoutEngine {
       if (item.mode == 1 && !showScroll) continue;
       if (item.mode == 5 && !showTop) continue;
       if (item.mode == 4 && !showBottom) continue;
+      final tied = item.mode == 1 && previousScroll == item.timeMs;
+      if (item.mode == 1) previousScroll = item.timeMs;
+      if (seen < queued && identical(item, _burst[seen].$1)) {
+        seen++;
+        continue;
+      }
       final duration =
           (item.mode == 4 || item.mode == 5) ? pinnedDurationMs : scrollDurationMs;
       if (age > duration || (avoidMixedOverlap && age == duration)) continue;
-      if (_active.containsKey(item.id) || _droppedIds.contains(item.id)) {
+      if (_active.containsKey(item.id) || _droppedIds.contains(_dropKey(item))) {
         continue;
       }
       if (_active.length >= maxOnScreenItems) {
-        _recordDropped(item.id);
+        _recordDropped(item);
         continue;
       }
       final width = measureWidth(item);
@@ -506,7 +533,12 @@ class DanmuLayoutEngine {
         }
       }
       if (lane < 0) {
-        _recordDropped(item.id);
+        if (avoidMixedOverlap && tied && age <= 100 && item.timeMs % 1000 == 0 &&
+            _burst.length < maxRows &&
+            (_burst.isEmpty || _burst.first.$1.timeMs == item.timeMs)) {
+          _burst.add((item,width));
+        }
+        _recordDropped(item);
         continue;
       }
       _active[item.id] = DanmuActiveEntry(
@@ -519,9 +551,32 @@ class DanmuLayoutEngine {
       );
     }
 
+    // The same items must still be in this filtered snapshot. Let normal
+    // arrivals, including pins queued by _windowsPin, use the lanes first.
+    if (seen != queued) _burst.clear();
+    if (_burst.isNotEmpty && !_active.values.any((entry) => entry.item.mode != 1)) {
+      var keep = 0;
+      for (var i = 0; i < _burst.length; i++) {
+        final (item,width) = _burst[i];
+        if (_active.length >= maxOnScreenItems) break;
+        final lane = allocateScrollLane(startMs:effectiveMs,viewWidth:viewWidth,
+            textWidth:width,durationMs:scrollDurationMs,maxRows:maxRows);
+        if (lane < 0) {
+          _burst[keep++] = _burst[i];
+        } else {
+          _active[item.id] = DanmuActiveEntry(
+            item:item,lane:lane,durationMs:scrollDurationMs,width:width,
+            velocityPxPerMs:(viewWidth + width) / scrollDurationMs,
+            visibleFromMs:effectiveMs,
+          );
+        }
+      }
+      _burst.length = keep;
+    }
+
     // 3. Update draw coordinates
     for (final entry in _active.values) {
-      final age = effectiveMs - entry.item.timeMs;
+      final age = effectiveMs - entry.startMs;
       if (entry.item.mode == 5) {
         entry.x = (viewWidth - entry.width) * 0.5;
         entry.y = topInset + entry.lane * lineHeight;
@@ -537,7 +592,8 @@ class DanmuLayoutEngine {
     }
   }
 
-  void _recordDropped(String id) {
+  void _recordDropped(DanmuItem item) {
+    final id = _dropKey(item);
     if (_droppedIds.add(id)) {
       _droppedOrder.addLast(id);
       if (_droppedOrder.length > (avoidMixedOverlap ? 4096 : 512)) {
@@ -792,6 +848,8 @@ class _DanmuLayerState extends State<DanmuLayer>
   void _attachCache(DanmuSegmentCache? cache) {
     if (cache == null || cache.isDisposed) return;
     cache.addListener(_onCacheUpdated);
+    cache.setVisibleModes(scroll: widget.settings.showScroll,
+        top: widget.settings.showTop, bottom: widget.settings.showBottom);
     cache.setTimeOffsetMs(widget.settings.timeOffsetMs);
     cache.setBlockFilter(_blockFilter);
     if (!OhosRuntime.isOhos && widget.settings.effectiveEnabled) {
@@ -844,9 +902,16 @@ class _DanmuLayerState extends State<DanmuLayer>
       shouldRepaint = true;
     }
 
+    if (_layoutEngine.avoidMixedOverlap && oldWidget.settings.effectiveEnabled &&
+        !widget.settings.effectiveEnabled) {
+      _layoutEngine.reset();
+    }
     if (oldWidget.settings.showScroll != widget.settings.showScroll ||
         oldWidget.settings.showTop != widget.settings.showTop ||
         oldWidget.settings.showBottom != widget.settings.showBottom) {
+      widget.segmentCache?.setVisibleModes(scroll: widget.settings.showScroll,
+          top: widget.settings.showTop, bottom: widget.settings.showBottom);
+      if (!widget.settings.showScroll) _layoutEngine._burst.clear();
       shouldRepaint = true;
     }
 
@@ -894,7 +959,13 @@ class _DanmuLayerState extends State<DanmuLayer>
     }
   }
 
+  int? _layoutEpoch;
   void _onCacheUpdated() {
+    final epoch = widget.segmentCache?.layoutEpoch;
+    if (_layoutEngine.avoidMixedOverlap && epoch != _layoutEpoch) {
+      _layoutEpoch = epoch;
+      _layoutEngine.reset();
+    }
     if (mounted) _frameTick.value++;
   }
 

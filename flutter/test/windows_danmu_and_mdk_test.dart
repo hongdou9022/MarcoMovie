@@ -11,6 +11,8 @@ import 'package:marco_movie/core/anime4k_controller.dart';
 import 'package:marco_movie/core/cms_client.dart';
 import 'package:marco_movie/core/danmu/danmu_prefs.dart';
 import 'package:marco_movie/core/danmu/provider.dart';
+import 'package:marco_movie/core/danmu/windows_danmu_provider.dart';
+import 'package:marco_movie/core/danmu/windows_danmu_worker.dart';
 import 'package:marco_movie/core/mdk_platform_player.dart';
 import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/ohos_runtime.dart';
@@ -572,6 +574,132 @@ void main() {
       },
     );
   });
+
+  testWidgets(
+      'CT124 PlayerScreen binds a real programme label and paints an early group',
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+      (tester) async {
+    final storage = await initTestStorage();
+    final appearance = WindowsAppearance(Directory.systemTemp);
+    addTearDown(appearance.dispose);
+    final player = _FakePlayer();
+    addTearDown(player.dispose);
+    final hud = PlayerHudPrefs.inMemory(
+        isDesktop: true,
+        initial: PlayerHudPrefsData.defaultsFor(isDesktop: true));
+    addTearDown(hud.dispose);
+    await tester.binding.setSurfaceSize(const Size(1280, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const live = bool.fromEnvironment('CT124_PUBLIC_PROBE');
+    final calls = <Map<String, dynamic>>[];
+    // Keep actual process I/O outside the fake playback clock.
+    final io = live ? await tester.runAsync(() async => Zone.current) : null;
+    final builtin = WindowsDanmuProvider(job: (request, token) async* {
+      calls.add(request);
+      if (io != null) {
+        final output = StreamController<BuiltinReply>();
+        io.run(() {
+          final worker = WindowsDanmuWorker(
+              runtime: Directory('build/windows/x64/runner/Release/data/node')
+                  .absolute
+                  .path);
+          unawaited(output
+              .addStream(worker.run(request, token))
+              .whenComplete(output.close));
+        });
+        yield* output.stream;
+        return;
+      }
+      if (request['method'] == 'search') {
+        yield {
+          'group': [
+            {
+              'title': '后会友期(2026)【综艺】from imgo',
+              'source': 'imgo',
+              'auto': 0,
+              'episodes': [
+                {
+                  'title': '2026-10-22 第1期',
+                  'url': 'https://fixture.invalid/v1'
+                },
+              ],
+            },
+          ]
+        };
+      } else {
+        yield {
+          'done': {
+            'first': 0,
+            'last': 1,
+            'rows': [
+              for (var i = 0; i < 35; i++)
+                [100 + i * 400, 1, 0xffffff, '合成评论$i']
+            ]
+          }
+        };
+      }
+    });
+    addTearDown(builtin.close);
+    const site = CmsSite(
+        key: 'fixture',
+        name: 'Test',
+        type: 1,
+        api: 'https://fixture.invalid/api');
+    const video = CmsVideo(id: 'p', title: '后会友期', year: '2026', lines: [
+      CmsLine(name: '正片', episodes: [
+        CmsEpisode(name: '20261022', url: 'https://fixture.invalid/1.mp4'),
+        CmsEpisode(name: '20261029', url: 'https://fixture.invalid/2.mp4'),
+      ]),
+      CmsLine(name: '高清', episodes: [
+        CmsEpisode(name: '20261022第1期', url: 'https://fixture.invalid/alt.mp4'),
+      ]),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) =>
+          WindowsAppearanceScope(controller: appearance, child: child!),
+      home: PlayerScreen(
+          site: site,
+          video: video,
+          initialLineIndex: 0,
+          initialEpisodeIndex: 0,
+          storage: storage,
+          debugPlayer: player,
+          debugHudPrefs: hud,
+          debugDanmuProvider: builtin,
+          debugDanmuSettings: const DanmuSettings(enabled: true),
+          debugVideoSurface: const ColoredBox(color: Colors.black)),
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    if (live) {
+      for (var tick = 0; tick < 320; tick++) {
+        final layer = tester.widget<DanmuLayer>(find.byType(DanmuLayer));
+        if (layer.segmentCache?.isWindowCached(0) == true) break;
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+    player.emitPosition(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(calls.map((r) => r['method']).take(2), ['search', 'window']);
+    expect(calls.first['title'], '后会友期');
+    expect(calls.first['year'], 2026);
+    expect(calls.first['episode'], '20261022');
+    expect(calls.first['hints'], ['20261022第1期']);
+    final layer = tester.widget<DanmuLayer>(find.byType(DanmuLayer));
+    expect(layer.segmentCache!.currentSession!.boundEpisodeId,
+        startsWith('ctdm:'));
+    final rows = layer.segmentCache!.snapshotForPosition(1500);
+    expect(rows, isNotEmpty);
+    if (!live) expect(rows.first.text, '合成评论0');
+    final painter = tester
+        .widget<CustomPaint>(find.descendant(
+            of: find.byType(DanmuLayer), matching: find.byType(CustomPaint)))
+        .painter as DanmuLayerPainter;
+    expect(painter.layoutEngine.activeCount, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  }, skip: !Platform.isWindows);
 
   group('MDK Windows iGPU Playback Engine', () {
     test('WindowsPlaybackEngine parsing and StorageService persistence', () async {
