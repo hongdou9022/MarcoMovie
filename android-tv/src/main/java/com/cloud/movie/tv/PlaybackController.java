@@ -4517,906 +4517,10 @@ final class PlaybackController {
                                                                 a.playStatus.setText("播放结束");
                                                                 controls.completed();
                                                             });
-                                                    final boolean[] cmsRefreshStarted = {false};
                                                     ready.setOnErrorListener(
-                                                            (mp, what, extra) -> {
-                                                                if (!owner.owns(ready))
-                                                                    return true;
-                                                                if (cmsRefreshStarted[0]) return true;
-                                                                boolean rejected = s.key.startsWith("ct@") && !s.isNetdiskSite()
-                                                                        && PlaybackFailure.rejectedAtStart(what, mp.libraryHttpStatus(), a.prepared);
-                                                                boolean unavailable = TvPlaybackRecovery.unavailable(s, mp) || rejected
-                                                                        || (mp.libraryHttpStatus() == 403 && mp.failedMediaSegment() && ep.media != null
-                                                                                && ep.media.optBoolean("_segmentRenewed"));
-                                                                if (PlaybackFailure.decoderFallback(what) && ep.media!=null) {
-                                                                    try { ep.media.put("_watchDecoderFailed",true); }
-                                                                    catch (org.json.JSONException ignored) {}
-                                                                }
-                                                                String libraryHold=TvPlaybackRecovery.holdMessage(a,s,mp,what);
-                                                                if(libraryHold!=null){
-                                                                    releaseFailedVod(a, ready);
-                                                                    if(a.playerChrome!=null)a.playerChrome.setTerminalError(libraryHold);
-                                                                    a.playStatus.setText(libraryHold);
-                                                                    showControls(a,true);
-                                                                    a.toast(libraryHold);
-                                                                    return true;
-                                                                }
-                                                                if (liveWatchdog != null) {
-                                                                    liveWatchdog.fail(
-                                                                            mp.getFailureMessage(
-                                                                                    what));
-                                                                    return true;
-                                                                }
-                                                                if (a.markerHost != null)
-                                                                    a.markerHost.abort();
-                                                                int currentPos =
-                                                                        mp.getCurrentPosition();
-                                                                if (what == 2004 && renewSegment(a, s, v, ep, mp, currentPos)) return true;
-                                                                int preservedResumePos =
-                                                                        currentPos > 0 && (a.prepared || a.resumeAt <= 0)
-                                                                                ? currentPos
-                                                                                : Math.max(
-                                                                                        0,
-                                                                                        a.resumeAt);
-                                                                if (audioStallFallback(mp, ep) && what != 2004) {
-                                                                    finishAudioStall(a, mp);
-                                                                    return true;
-                                                                }
-                                                                if (what == 1003 && !unavailable && !systemContainerUnsupported
-                                                                        && recoverAudioStall(a, s, v, ep, mp, currentPos,
-                                                                                ticket, sessionId, true)) return true;
-                                                                int failedExtLoopPort =
-                                                                        extractExternalLoopbackPort(
-                                                                                ep.url);
-                                                                if (failedExtLoopPort > 0
-                                                                        && PlaybackFailure.retryableAsIo(what)) {
-                                                                    markLoopbackPortUnreachable(
-                                                                            failedExtLoopPort);
-                                                                    if (tryAdvanceQualityOrLiveStream(
-                                                                            a, ticket, s, v, ep)) {
-                                                                        return true;
-                                                                    }
-                                                                }
-                                                                // A short-lived link may be refreshed by its own plugin once.
-                                                                // Never reconnect a rejected address as a network stall.
-                                                                boolean renewPlugin = rejected && mp.libraryHttpStatus() == 403
-                                                                        && a.historyFallbackBookmark != null && !s.supported()
-                                                                        && !ep.media.optBoolean("_fastPlayerReResolve");
-                                                                if ((!unavailable || renewPlugin) && a.historyResumeRecovery == null
-                                                                        && a.activeLine != null
-                                                                        && a.activeEpisode != null
-                                                                        && !mp
-                                                                                .isUnsupportedDolbyVisionProfile5()
-                                                                        && !ep.media.optBoolean(
-                                                                                "_dvProfile5Detected")
-                                                                        && !shouldProbeIsoOnPlaybackError(
-                                                                                "live"
-                                                                                        .equals(
-                                                                                                s.key),
-                                                                                mp
-                                                                                        instanceof
-                                                                                        MpvPlayer,
-                                                                                what,
-                                                                                a.prepared,
-                                                                                ep)
-                                                                        && shouldFreshReResolveOriginalLine(
-                                                                                s,
-                                                                                a.activeLine,
-                                                                                ep,
-                                                                                a.prepared,
-                                                                                currentPos,
-                                                                                a.historyFallbackBookmark)
-                                                                        && (a.activeEpisode.media
-                                                                                        == null
-                                                                                || !a.activeEpisode
-                                                                                        .media
-                                                                                        .optBoolean(
-                                                                                                "_freshReResolve",
-                                                                                                false))) {
-                                                                    try {
-                                                                        ep.media.put(
-                                                                                "_freshReResolve",
-                                                                                true);
-                                                                        if (a.activeEpisode.media
-                                                                                != null) {
-                                                                            a.activeEpisode.media
-                                                                                    .put(
-                                                                                            "_freshReResolve",
-                                                                                            true);
-                                                                        }
-                                                                    } catch (Exception ignored) {
-                                                                    }
-                                                                    triggerFreshOriginalLineReResolve(
-                                                                            a,
-                                                                            ticket,
-                                                                            s,
-                                                                            v,
-                                                                            a.activeLine,
-                                                                            a.activeEpisode,
-                                                                            ep != null
-                                                                                    ? ep.url
-                                                                                    : "",
-                                                                            preservedResumePos);
-                                                                    return true;
-                                                                }
-                                                                boolean stuckTimeout =
-                                                                        what == 1003
-                                                                                || mp
-                                                                                        .isLastErrorStuckPlayer();
-                                                                if (!unavailable && !"live".equals(s.key)
-                                                                        && (PlaybackFailure.retryableAsIo(what)
-                                                                                || stuckTimeout)
-                                                                        && (currentPos > 0
-                                                                                || preservedResumePos
-                                                                                        > 0)
-                                                                        && a.activeLine != null
-                                                                        && a.activeEpisode
-                                                                                != null) {
-                                                                    int ioRetries =
-                                                                            Math.max(
-                                                                                    ep.media.optInt(
-                                                                                            "_ioReconnectCount",
-                                                                                            0),
-                                                                                    a.activeEpisode
-                                                                                                            .media
-                                                                                                    != null
-                                                                                            ? a
-                                                                                                    .activeEpisode
-                                                                                                    .media
-                                                                                                    .optInt(
-                                                                                                            "_ioReconnectCount",
-                                                                                                            0)
-                                                                                            : 0);
-                                                                    if (ioRetries < 2) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_ioReconnectCount",
-                                                                                    ioRetries + 1);
-                                                                            if (a.activeEpisode
-                                                                                            .media
-                                                                                    != null) {
-                                                                                a.activeEpisode
-                                                                                        .media.put(
-                                                                                        "_ioReconnectCount",
-                                                                                        ioRetries
-                                                                                                + 1);
-                                                                            }
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                        int targetResumePos =
-                                                                                stuckTimeout
-                                                                                                && ioRetries
-                                                                                                        >= 1
-                                                                                        ? Math.max(
-                                                                                                0,
-                                                                                                preservedResumePos
-                                                                                                        - 5000)
-                                                                                        : preservedResumePos;
-                                                                        a.resumeAt =
-                                                                                targetResumePos;
-                                                                        a.toast(
-                                                                                stuckTimeout
-                                                                                        ? "跳转缓冲较慢，正在重新定位续播…"
-                                                                                        : "连接波动，正在刷新播放链接并续播…");
-                                                                        a.playStatus.setText(
-                                                                                stuckTimeout
-                                                                                        ? "正在重新定位续播…"
-                                                                                        : "连接波动，正在刷新播放链接…");
-                                                                        final Cms.Line retryLine =
-                                                                                a.activeLine;
-                                                                        final Cms.Episode retryEp =
-                                                                                a.activeEpisode;
-                                                                        final boolean directReopen =
-                                                                                stuckTimeout
-                                                                                        && ioRetries
-                                                                                                == 0
-                                                                                        && ep.url
-                                                                                                != null
-                                                                                        && Cms
-                                                                                                .isMedia(
-                                                                                                        ep.url);
-                                                                        a.ui.postDelayed(
-                                                                                () -> {
-                                                                                    if (owner.active()) {
-                                                                                        if (directReopen) {
-                                                                                            playerPage(
-                                                                                                    a,
-                                                                                                    s,
-                                                                                                    v,
-                                                                                                    ep,
-                                                                                                    playWhenPrepared);
-                                                                                        } else {
-                                                                                            resolveWithinPlayRequest(
-                                                                                                    a,
-                                                                                                    s,
-                                                                                                    v,
-                                                                                                    retryLine,
-                                                                                                    retryEp);
-                                                                                        }
-                                                                                    }
-                                                                                },
-                                                                                500L);
-                                                                        return true;
-                                                                    }
-                                                                }
-                                                                if (mp instanceof SystemPlayer
-                                                                        && !ep.media.optBoolean(
-                                                                                "_systemErrorFallback")) {
-                                                                    try {
-                                                                        ep.media.put(
-                                                                                "_systemErrorFallback",
-                                                                                true);
-                                                                    } catch (Exception ignored) {
-                                                                    }
-                                                                    a.resumeAt = preservedResumePos;
-                                                                    a.playStatus.setText(
-                                                                            "系统播放器不支持该格式，正在切换内置解码内核…");
-                                                                    a.ui.post(
-                                                                            () -> {
-                                                                                if (owner.active()) {
-                                                                                    playerPage(
-                                                                                            a,
-                                                                                            s,
-                                                                                            v,
-                                                                                            ep,
-                                                                                            playWhenPrepared);
-                                                                                }
-                                                                            });
-                                                                    return true;
-                                                                }
-                                                                if (mp instanceof MpvPlayer
-                                                                        && !ep.media.optBoolean(
-                                                                                "_mpvFallback")) {
-                                                                    boolean autoEnteredMpv =
-                                                                            ep.media.optBoolean(
-                                                                                            "_dvMpvFallback")
-                                                                                    || ep.media
-                                                                                            .optBoolean(
-                                                                                                    "_autoMpvFallback");
-                                                                    try {
-                                                                        ep.media.put(
-                                                                                "_mpvFallback",
-                                                                                true);
-                                                                    } catch (Exception ignored) {
-                                                                    }
-                                                                    if (!autoEnteredMpv) {
-                                                                        a.resumeAt =
-                                                                                preservedResumePos;
-                                                                        a.playStatus.setText(
-                                                                                "MPV 播放异常，正在切换 Media3"
-                                                                                        + " 内核…");
-                                                                        a.ui.post(
-                                                                                () -> {
-                                                                                    if (owner.current())
-                                                                                        playerPage(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                ep,
-                                                                                                playWhenPrepared);
-                                                                                });
-                                                                        return true;
-                                                                    }
-                                                                    boolean dvP5Marked =
-                                                                            ep.media.optBoolean(
-                                                                                    "_dvProfile5Detected");
-                                                                    if (dvP5Marked
-                                                                            && tryEmbyLegacyTranscodeFallback(
-                                                                                    a,
-                                                                                    ticket,
-                                                                                    sessionId,
-                                                                                    s,
-                                                                                    v,
-                                                                                    ep,
-                                                                                    preservedResumePos,
-                                                                                    playWhenPrepared)) {
-                                                                        return true;
-                                                                    }
-                                                                    if (!dvP5Marked
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_systemFallback")
-                                                                            && !shouldBlockSystemPlayerFallback(
-                                                                                    false,
-                                                                                    false,
-                                                                                    a.prefs.getInt(
-                                                                                            Prefs
-                                                                                                    .PLAYER_ENGINE,
-                                                                                            0))) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_systemFallback",
-                                                                                    true);
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                        a.resumeAt =
-                                                                                preservedResumePos;
-                                                                        a.playStatus.setText(
-                                                                                "正在切换至系统硬件播放器…");
-                                                                        a.ui.post(
-                                                                                () -> {
-                                                                                    if (owner.current())
-                                                                                        playerPage(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                ep,
-                                                                                                playWhenPrepared);
-                                                                                });
-                                                                        return true;
-                                                                    }
-                                                                }
-                                                                boolean isLiveForIso =
-                                                                        "live".equals(s.key)
-                                                                                || ep.media
-                                                                                        .optBoolean(
-                                                                                                "live");
-                                                                if (shouldFallbackMountedIsoToMpv(
-                                                                        isLiveForIso,
-                                                                        mp instanceof MpvPlayer,
-                                                                        what,
-                                                                        ep,
-                                                                        MpvPlayer.isAvailable())) {
-                                                                    try {
-                                                                        ep.media.put(
-                                                                                "_autoMpvFallback",
-                                                                                true);
-                                                                        ep.media.remove(
-                                                                                "_softwareFallback");
-                                                                    } catch (Exception ignored) {
-                                                                    }
-                                                                    a.resumeAt = preservedResumePos;
-                                                                    if (a.playStatus != null) {
-                                                                        a.playStatus.setText(
-                                                                                "蓝光/DVD 原盘切换 MPV 内核播放…");
-                                                                    }
-                                                                    a.ui.post(
-                                                                            () -> {
-                                                                                if (owner.active()) {
-                                                                                    playerPage(
-                                                                                            a,
-                                                                                            s,
-                                                                                            v,
-                                                                                            ep,
-                                                                                            playWhenPrepared);
-                                                                                }
-                                                                            });
-                                                                    return true;
-                                                                }
-                                                                boolean unsupportedDvP5Early =
-                                                                        mp
-                                                                                .isUnsupportedDolbyVisionProfile5();
-                                                                boolean dvP5AnyMode =
-                                                                        unsupportedDvP5Early
-                                                                                || ep.media
-                                                                                        .optBoolean(
-                                                                                                "_dvProfile5Detected");
-                                                                if (!unavailable && PlaybackFailure.decoderFallback(
-                                                                                what)
-                                                                        && (dvP5AnyMode
-                                                                                || a.prefs.getInt(
-                                                                                                Prefs
-                                                                                                        .DECODER_MODE,
-                                                                                                0)
-                                                                                        == 0)) {
-                                                                    boolean unsupportedDvP5 =
-                                                                            unsupportedDvP5Early;
-                                                                    if (unsupportedDvP5) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_dvProfile5Detected",
-                                                                                    true);
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                    }
-                                                                    boolean dvP5Marked =
-                                                                            unsupportedDvP5
-                                                                                    || ep.media
-                                                                                            .optBoolean(
-                                                                                                    "_dvProfile5Detected");
-                                                                    JSONObject drmForFallback =
-                                                                            ep.media.optJSONObject(
-                                                                                    "drm");
-                                                                    String drmSchemeForFallback =
-                                                                            drmForFallback == null
-                                                                                    ? ep.media
-                                                                                            .optString(
-                                                                                                    "drmScheme",
-                                                                                                    "")
-                                                                                    : drmForFallback
-                                                                                            .optString(
-                                                                                                    "scheme",
-                                                                                                    drmForFallback
-                                                                                                            .optString(
-                                                                                                                    "type",
-                                                                                                                    ""));
-                                                                    if (dvP5Marked
-                                                                            && tryEmbyLegacyTranscodeFallback(
-                                                                                    a,
-                                                                                    ticket,
-                                                                                    sessionId,
-                                                                                    s,
-                                                                                    v,
-                                                                                    ep,
-                                                                                    preservedResumePos,
-                                                                                    playWhenPrepared)) {
-                                                                        return true;
-                                                                    }
-                                                                    if (dvP5Marked
-                                                                            && drmSchemeForFallback
-                                                                                    .isEmpty()
-                                                                            && a.prefs.getInt(
-                                                                                            Prefs
-                                                                                                    .DECODER_MODE,
-                                                                                            0)
-                                                                                    != 2
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_dvGlToneMap")
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_dvGlFallback")) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_dvGlToneMap",
-                                                                                    true);
-                                                                            ep.media.remove(
-                                                                                    "_softwareFallback");
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                        a.resumeAt =
-                                                                                preservedResumePos;
-                                                                        a.playStatus.setText(
-                                                                                "检测到杜比视界 Profile 5，正在启用"
-                                                                                        + " GPU 零拷贝色彩映射…");
-                                                                        a.ui.post(
-                                                                                () -> {
-                                                                                    if (owner.current())
-                                                                                        playerPage(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                ep,
-                                                                                                playWhenPrepared);
-                                                                                });
-                                                                        return true;
-                                                                    }
-                                                                    if (mp.isDv5GlToneMapActive()) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_dvGlFallback",
-                                                                                    true);
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                    }
-                                                                    if (shouldRouteUnsupportedDvToMpv(
-                                                                            dvP5Marked,
-                                                                            ep.media.optBoolean(
-                                                                                    "_dvMpvFallback"),
-                                                                            ep.media.optBoolean(
-                                                                                    "_mpvFallback"),
-                                                                            drmSchemeForFallback
-                                                                                    .isEmpty(),
-                                                                            MpvPlayer
-                                                                                    .isAvailable())) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_dvMpvFallback",
-                                                                                    true);
-                                                                            ep.media.put(
-                                                                                    "_dvToneMapMpv",
-                                                                                    true);
-                                                                            ep.media.remove(
-                                                                                    "_softwareFallback");
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                        a.resumeAt =
-                                                                                preservedResumePos;
-                                                                        a.playStatus.setText(
-                                                                                "检测到杜比视界 Profile 5，正在切换"
-                                                                                        + " MPV 色彩映射内核…");
-                                                                        a.ui.post(
-                                                                                () -> {
-                                                                                    if (owner.current())
-                                                                                        playerPage(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                ep,
-                                                                                                playWhenPrepared);
-                                                                                });
-                                                                        return true;
-                                                                    }
-                                                                    if (a.prefs.getInt(
-                                                                                    Prefs
-                                                                                            .DECODER_MODE,
-                                                                                    0)
-                                                                            != 0) {
-                                                                        // Non-auto decoder modes
-                                                                        // only run DV5 recovery;
-                                                                        // skip generic SW/System
-                                                                        // decoder fallbacks.
-                                                                    } else if (currentPos >= 5000
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_hwRetry")
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_softwareFallback")
-                                                                            && !ep.media.optBoolean(
-                                                                                    "_systemFallback")
-                                                                            && !dvP5Marked) {
-                                                                        try {
-                                                                            ep.media.put(
-                                                                                    "_hwRetry",
-                                                                                    true);
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                        }
-                                                                        a.resumeAt = currentPos;
-                                                                        a.playStatus.setText(
-                                                                                "解码器波动，正在重新初始化硬件解码…");
-                                                                        a.ui.postDelayed(
-                                                                                () -> {
-                                                                                    if (owner.active()) {
-                                                                                        playerPage(
-                                                                                                a,
-                                                                                                s,
-                                                                                                v,
-                                                                                                ep,
-                                                                                                playWhenPrepared);
-                                                                                    }
-                                                                                },
-                                                                                250L);
-                                                                        return true;
-                                                                    }
-                                                                    if (a.prefs.getInt(
-                                                                                    Prefs
-                                                                                            .DECODER_MODE,
-                                                                                    0)
-                                                                            == 0) {
-                                                                        if (!ep.media.optBoolean(
-                                                                                        "_softwareFallback")
-                                                                                && !dvP5Marked) {
-                                                                            try {
-                                                                                ep.media.put(
-                                                                                        "_softwareFallback",
-                                                                                        true);
-                                                                                ep.media.put(
-                                                                                        "_fallbackMode",
-                                                                                        mp
-                                                                                                .softFallbackMode());
-                                                                            } catch (
-                                                                                    Exception
-                                                                                            ignored) {
-                                                                            }
-                                                                            a.resumeAt =
-                                                                                    preservedResumePos;
-                                                                            a.playStatus.setText(
-                                                                                    "正在尝试内置软解码…");
-                                                                            a.ui.post(
-                                                                                    () -> {
-                                                                                        if (owner.current())
-                                                                                            playerPage(
-                                                                                                    a,
-                                                                                                    s,
-                                                                                                    v,
-                                                                                                    ep,
-                                                                                                    playWhenPrepared);
-                                                                                    });
-                                                                            return true;
-                                                                        }
-                                                                        if (shouldAutoFallbackToMpvBeforeSystem(
-                                                                                ep.media.optBoolean(
-                                                                                        "_softwareFallback"),
-                                                                                ep.media.optBoolean(
-                                                                                        "_autoMpvFallback"),
-                                                                                ep.media.optBoolean(
-                                                                                        "_mpvFallback"),
-                                                                                drmSchemeForFallback
-                                                                                        .isEmpty(),
-                                                                                MpvPlayer
-                                                                                        .isAvailable())) {
-                                                                            try {
-                                                                                ep.media.put(
-                                                                                        "_autoMpvFallback",
-                                                                                        true);
-                                                                                if (mp
-                                                                                                .isDolbyVisionTrackDetected()
-                                                                                        || mp
-                                                                                                .isHdrVideo()
-                                                                                        || dvP5Marked) {
-                                                                                    ep.media.put(
-                                                                                            "_dvToneMapMpv",
-                                                                                            true);
-                                                                                }
-                                                                                ep.media.remove(
-                                                                                        "_softwareFallback");
-                                                                            } catch (
-                                                                                    Exception
-                                                                                            ignored) {
-                                                                            }
-                                                                            a.resumeAt =
-                                                                                    preservedResumePos;
-                                                                            a.playStatus.setText(
-                                                                                    "正在切换 MPV"
-                                                                                            + " 高兼容色彩内核…");
-                                                                            a.ui.post(
-                                                                                    () -> {
-                                                                                        if (owner.current())
-                                                                                            playerPage(
-                                                                                                    a,
-                                                                                                    s,
-                                                                                                    v,
-                                                                                                    ep,
-                                                                                                    playWhenPrepared);
-                                                                                    });
-                                                                            return true;
-                                                                        }
-                                                                        if (!ep.media.optBoolean(
-                                                                                        "_systemFallback")
-                                                                                && !shouldBlockSystemPlayerFallback(
-                                                                                        unsupportedDvP5,
-                                                                                        dvP5Marked,
-                                                                                        a.prefs
-                                                                                                .getInt(
-                                                                                                        Prefs
-                                                                                                                .PLAYER_ENGINE,
-                                                                                                        0))) {
-                                                                            try {
-                                                                                ep.media.put(
-                                                                                        "_systemFallback",
-                                                                                        true);
-                                                                            } catch (
-                                                                                    Exception
-                                                                                            ignored) {
-                                                                            }
-                                                                            a.resumeAt =
-                                                                                    preservedResumePos;
-                                                                            a.playStatus.setText(
-                                                                                    "正在切换至系统硬件播放器…");
-                                                                            a.ui.post(
-                                                                                    () -> {
-                                                                                        if (owner.current())
-                                                                                            playerPage(
-                                                                                                    a,
-                                                                                                    s,
-                                                                                                    v,
-                                                                                                    ep,
-                                                                                                    playWhenPrepared);
-                                                                                    });
-                                                                            return true;
-                                                                        }
-                                                                    }
-                                                                }
-                                                                final Runnable
-                                                                        continueTerminalError =
-                                                                                () -> {
-                                                                                    if (tryAdvanceQualityOrLiveStream(
-                                                                                            a,
-                                                                                            ticket,
-                                                                                            s, v,
-                                                                                            ep)) {
-                                                                                        return;
-                                                                                    }
-                                                                                    TvRouteHistory.sample(a,ready,s.key,v.id,a.activeLine,ep.name,0);
-                                                                                    FreshOriginalTarget
-                                                                                            next =
-                                                                                                    nextLineAfterPlaybackFailure(
-                                                                                                            a,s,
-                                                                                                            v,
-                                                                                                            a.activeLine,
-                                                                                                            a.activeEpisode,
-                                                                                                            ep);
-                                                                                    if (next
-                                                                                            != null) {
-                                                                                        int position = preservedResumePos;
-                                                                                        if (unavailable && !a.prepared && a.resumeAt >= 0
-                                                                                                && a.historyResumeRecovery == null && a.historyFallbackBookmark == null
-                                                                                                && a.prefs.getBoolean("cloudtv.resume", true)) {
-                                                                                            // This stream never started. Its own older checkpoint must
-                                                                                            // not mask the exact bookmark of the playable alternative.
-                                                                                            int saved = ViewingLibrary.resume(a, s.key, v.id,
-                                                                                                    next.episode.name, next.line.episodes.indexOf(next.episode));
-                                                                                            if (saved > 0) position = saved;
-                                                                                        }
-                                                                                        a.resumeAt = TvHandoffClock.confirmed(
-                                                                                                ep, next.episode, position, mp.getDuration());
-                                                                                        a.playStatus
-                                                                                                .setText(
-                                                                                                        "当前线路异常，正在切换至 "
-                                                                                                                + next.line
-                                                                                                                        .name
-                                                                                                                + "…");
-                                                                                        a.ui.post(
-                                                                                                () -> {
-                                                                                                    if (owner.current()) {
-                                                                                                        rememberEpisodeOnBackStack(
-                                                                                                                a,
-                                                                                                                next.line,
-                                                                                                                next.episode);
-                                                                                                        resolveWithinPlayRequest(
-                                                                                                                a,
-                                                                                                                s,
-                                                                                                                v,
-                                                                                                                next.line,
-                                                                                                                next.episode);
-                                                                                                    }
-                                                                                                });
-                                                                                        return;
-                                                                                    }
-                                                                                    if (tryHistoryCrossSourceFailover(
-                                                                                            a,
-                                                                                            s,
-                                                                                            v,
-                                                                                            Math
-                                                                                                    .max(
-                                                                                                            0,
-                                                                                                            mp
-                                                                                                                    .getCurrentPosition()),
-                                                                                            PlaybackFailure.startReason(what, mp.libraryHttpStatus()))) {
-                                                                                        releaseFailedVod(a, ready);
-                                                                                        return;
-                                                                                    }
-                                                                                    String failMsg = rejected
-                                                                                            ? PlaybackFailure.startReason(what, mp.libraryHttpStatus()) + "，可重试或手动换线"
-                                                                                            : mp.getFailureMessage(what) + "（" + what + "）";
-                                                                                    releaseFailedVod(a, ready);
-                                                                                    stopEmbySession(
-                                                                                            a);
-                                                                                    clearPendingHistoryMigration(
-                                                                                            a);
-                                                                                    a.prepared =
-                                                                                            false;
-                                                                                    a.playing =
-                                                                                            false;
-                                                                                    updatePlaybackScreenOn(
-                                                                                            a,
-                                                                                            false);
-                                                                                    if (a.playerChrome
-                                                                                            != null) {
-                                                                                        a
-                                                                                                .playerChrome
-                                                                                                .setTerminalError(
-                                                                                                        failMsg);
-                                                                                    } else if (a.playStatus
-                                                                                            != null) {
-                                                                                        a.playStatus
-                                                                                                .setText(
-                                                                                                        failMsg);
-                                                                                    }
-                                                                                    showControls(
-                                                                                            a,
-                                                                                            true);
-                                                                                };
-                                                                if (rejected && refreshRejectedCms(
-                                                                        a, s, v, ep, what, mp.libraryHttpStatus(),
-                                                                        preservedResumePos, continueTerminalError)) {
-                                                                    cmsRefreshStarted[0] = true;
-                                                                    return true;
-                                                                }
-                                                                if (!unavailable && shouldProbeIsoOnPlaybackError(
-                                                                        isLiveForIso,
-                                                                        mp instanceof MpvPlayer,
-                                                                        what,
-                                                                        a.prepared,
-                                                                        ep)) {
-                                                                    try {
-                                                                        ep.media.put(
-                                                                                MEDIA_KEY_ISO_PROBE_ATTEMPTED,
-                                                                                true);
-                                                                    } catch (Exception ignored) {
-                                                                    }
-                                                                    String normProbeUrl = ep.url;
-                                                                    if (Cms.isHttp(ep.url)) {
-                                                                        try {
-                                                                            normProbeUrl =
-                                                                                    ProxyAddress
-                                                                                            .normalizeMediaHttpUrl(
-                                                                                                    Cms
-                                                                                                            .normalizeHttp(
-                                                                                                                    ep.url));
-                                                                        } catch (
-                                                                                Exception ignored) {
-                                                                            normProbeUrl = ep.url;
-                                                                        }
-                                                                    }
-                                                                    final String probeTarget =
-                                                                            normProbeUrl;
-                                                                    final Map<String, String>
-                                                                            probeHeaders =
-                                                                                    Cms
-                                                                                            .inheritedHeaders(
-                                                                                                    s.api,
-                                                                                                    ep.url,
-                                                                                                    s.headers);
-                                                                    Cms.mergeHeaders(
-                                                                            probeHeaders,
-                                                                            ep.headers);
-                                                                    if (a.playStatus != null) {
-                                                                        a.playStatus.setText(
-                                                                                "正在识别媒体格式…");
-                                                                    }
-                                                                    a.pageRequests.add(
-                                                                            RequestScope.submit(
-                                                                                    PLAYER_RESOLVE,
-                                                                                    () -> {
-                                                                                        boolean
-                                                                                                detectedIso =
-                                                                                                        false;
-                                                                                        try {
-                                                                                            detectedIso =
-                                                                                                    BlurayIsoProxy
-                                                                                                            .probeIsIsoStream(
-                                                                                                                    probeTarget,
-                                                                                                                    probeHeaders);
-                                                                                        } catch (
-                                                                                                Throwable
-                                                                                                        ignored) {
-                                                                                        }
-                                                                                        final
-                                                                                        boolean
-                                                                                                isIso =
-                                                                                                        detectedIso;
-                                                                                        a.ui.post(
-                                                                                                () -> {
-                                                                                                    if (!owner.canRender(ready)) {
-                                                                                                        return;
-                                                                                                    }
-                                                                                                    if (isIso) {
-                                                                                                        try {
-                                                                                                            ep
-                                                                                                                    .media
-                                                                                                                    .put(
-                                                                                                                            "_isoHint",
-                                                                                                                            true);
-                                                                                                            ep
-                                                                                                                    .media
-                                                                                                                    .remove(
-                                                                                                                            "_mpvFallback");
-                                                                                                            ep
-                                                                                                                    .media
-                                                                                                                    .remove(
-                                                                                                                            "_autoMpvFallback");
-                                                                                                            ep
-                                                                                                                    .media
-                                                                                                                    .remove(
-                                                                                                                            "_systemErrorFallback");
-                                                                                                            ep
-                                                                                                                    .media
-                                                                                                                    .remove(
-                                                                                                                            "_softwareFallback");
-                                                                                                        } catch (
-                                                                                                                Exception
-                                                                                                                        ignored) {
-                                                                                                        }
-                                                                                                        a.resumeAt =
-                                                                                                                preservedResumePos;
-                                                                                                        if (a.playStatus
-                                                                                                                != null) {
-                                                                                                            a
-                                                                                                                    .playStatus
-                                                                                                                    .setText(
-                                                                                                                            "检测到蓝光/DVD 原盘镜像，正在挂载正片流…");
-                                                                                                        }
-                                                                                                        playerPage(
-                                                                                                                a,
-                                                                                                                s,
-                                                                                                                v,
-                                                                                                                ep,
-                                                                                                                playWhenPrepared);
-                                                                                                    } else {
-                                                                                                        continueTerminalError
-                                                                                                                .run();
-                                                                                                    }
-                                                                                                });
-                                                                                    }));
-                                                                    return true;
-                                                                }
-                                                                continueTerminalError.run();
-                                                                return true;
-                                                            });
+                                                            new PlayerErrorHandler(
+                                                                    owner, s, v, ep, ready, liveWatchdog,
+                                                                    systemContainerUnsupported, playWhenPrepared));
                                                     a.playStatus.setText("正在加载播放…");
                                                     if (ready.getClass() == MoviePlayer.class) {
                                                         ready.setSpeed(
@@ -5604,6 +4708,409 @@ final class PlaybackController {
         } else {
             a.playbackControls.timeline.requestFocus();
             if ("live".equals(s.key)) showControls(a, false);
+        }
+    }
+
+    private static final class PlayerErrorHandler implements MoviePlayer.OnErrorListener {
+        private final PlayerPageOwner owner;
+        private final MainActivity a;
+        private final int ticket, sessionId;
+        private final Cms.Site s;
+        private final Cms.Video v;
+        private final Cms.Episode ep;
+        private final MoviePlayer ready;
+        private final TvLiveWatchdog liveWatchdog;
+        private final boolean systemContainerUnsupported, playWhenPrepared;
+        private boolean cmsRefreshStarted;
+
+        PlayerErrorHandler(
+                PlayerPageOwner owner, Cms.Site s, Cms.Video v, Cms.Episode ep, MoviePlayer ready,
+                TvLiveWatchdog liveWatchdog, boolean systemContainerUnsupported, boolean playWhenPrepared) {
+            this.owner = owner;
+            this.a = owner.a;
+            this.ticket = owner.ticket;
+            this.sessionId = owner.sessionId;
+            this.s = s;
+            this.v = v;
+            this.ep = ep;
+            this.ready = ready;
+            this.liveWatchdog = liveWatchdog;
+            this.systemContainerUnsupported = systemContainerUnsupported;
+            this.playWhenPrepared = playWhenPrepared;
+        }
+
+        @Override
+        public boolean onError(MoviePlayer mp, int what, int extra) {
+            if (!owner.owns(ready)) return true;
+            if (cmsRefreshStarted) return true;
+
+            boolean rejected = s.key.startsWith("ct@") && !s.isNetdiskSite()
+                    && PlaybackFailure.rejectedAtStart(what, mp.libraryHttpStatus(), a.prepared);
+            boolean unavailable = TvPlaybackRecovery.unavailable(s, mp) || rejected
+                    || (mp.libraryHttpStatus() == 403 && mp.failedMediaSegment() && ep.media != null
+                            && ep.media.optBoolean("_segmentRenewed"));
+            if (PlaybackFailure.decoderFallback(what) && ep.media != null) {
+                try {
+                    ep.media.put("_watchDecoderFailed", true);
+                } catch (org.json.JSONException ignored) {
+                }
+            }
+            String libraryHold = TvPlaybackRecovery.holdMessage(a, s, mp, what);
+            if (libraryHold != null) {
+                releaseFailedVod(a, ready);
+                if (a.playerChrome != null) a.playerChrome.setTerminalError(libraryHold);
+                a.playStatus.setText(libraryHold);
+                showControls(a, true);
+                a.toast(libraryHold);
+                return true;
+            }
+            if (liveWatchdog != null) {
+                liveWatchdog.fail(mp.getFailureMessage(what));
+                return true;
+            }
+            if (a.markerHost != null) a.markerHost.abort();
+            int currentPos = mp.getCurrentPosition();
+            if (what == 2004 && renewSegment(a, s, v, ep, mp, currentPos)) return true;
+            int preservedResumePos = TvPlaybackErrorPolicy.resumePosition(currentPos, a.prepared, a.resumeAt);
+            if (audioStallFallback(mp, ep) && what != 2004) {
+                finishAudioStall(a, mp);
+                return true;
+            }
+            if (what == 1003 && !unavailable && !systemContainerUnsupported
+                    && recoverAudioStall(a, s, v, ep, mp, currentPos, ticket, sessionId, true)) return true;
+
+            int failedExtLoopPort = extractExternalLoopbackPort(ep.url);
+            if (failedExtLoopPort > 0 && PlaybackFailure.retryableAsIo(what)) {
+                markLoopbackPortUnreachable(failedExtLoopPort);
+                if (tryAdvanceQualityOrLiveStream(a, ticket, s, v, ep)) return true;
+            }
+
+            if (refreshOriginal(mp, what, rejected, unavailable, currentPos, preservedResumePos)) return true;
+            if (reconnect(mp, what, unavailable, preservedResumePos)) return true;
+            if (fallbackBackend(mp, preservedResumePos)) return true;
+            boolean isLiveForIso = "live".equals(s.key) || ep.media.optBoolean("live");
+            if (shouldFallbackMountedIsoToMpv(
+                    isLiveForIso, mp instanceof MpvPlayer, what, ep, MpvPlayer.isAvailable())) {
+                try {
+                    ep.media.put("_autoMpvFallback", true);
+                    ep.media.remove("_softwareFallback");
+                } catch (Exception ignored) {
+                }
+                a.resumeAt = preservedResumePos;
+                if (a.playStatus != null) a.playStatus.setText("蓝光/DVD 原盘切换 MPV 内核播放…");
+                postActiveRestart();
+                return true;
+            }
+            if (fallbackDecoder(mp, what, unavailable, currentPos, preservedResumePos)) return true;
+
+            Runnable continueTerminalError =
+                    () -> advanceOrFinish(mp, what, rejected, unavailable, preservedResumePos);
+            TvPlaybackErrorPolicy.BeforeFailover step =
+                    TvPlaybackErrorPolicy.beforeFailover(rejected, unavailable);
+            if (step == TvPlaybackErrorPolicy.BeforeFailover.REFRESH_CMS
+                    && refreshRejectedCms(a, s, v, ep, what, mp.libraryHttpStatus(),
+                            preservedResumePos, continueTerminalError)) {
+                cmsRefreshStarted = true;
+                return true;
+            }
+            if (step == TvPlaybackErrorPolicy.BeforeFailover.CHECK_ISO
+                    && shouldProbeIsoOnPlaybackError(isLiveForIso, mp instanceof MpvPlayer, what, a.prepared, ep)) {
+                probeIso(preservedResumePos, continueTerminalError);
+                return true;
+            }
+            continueTerminalError.run();
+            return true;
+        }
+
+        private boolean refreshOriginal(
+                MoviePlayer mp, int what, boolean rejected, boolean unavailable, int currentPos, int resume) {
+            boolean renewPlugin = rejected && mp.libraryHttpStatus() == 403
+                    && a.historyFallbackBookmark != null && !s.supported()
+                    && !ep.media.optBoolean("_fastPlayerReResolve");
+            if (!TvPlaybackErrorPolicy.allowOriginalRefresh(
+                        unavailable, renewPlugin, a.historyResumeRecovery != null)
+                    || a.activeLine == null || a.activeEpisode == null
+                    || mp.isUnsupportedDolbyVisionProfile5() || ep.media.optBoolean("_dvProfile5Detected")
+                    || shouldProbeIsoOnPlaybackError("live".equals(s.key), mp instanceof MpvPlayer, what, a.prepared, ep)
+                    || !shouldFreshReResolveOriginalLine(
+                            s, a.activeLine, ep, a.prepared, currentPos, a.historyFallbackBookmark)
+                    || (a.activeEpisode.media != null && a.activeEpisode.media.optBoolean("_freshReResolve", false))) {
+                return false;
+            }
+            try {
+                ep.media.put("_freshReResolve", true);
+                if (a.activeEpisode.media != null) a.activeEpisode.media.put("_freshReResolve", true);
+            } catch (Exception ignored) {
+            }
+            triggerFreshOriginalLineReResolve(a, ticket, s, v, a.activeLine, a.activeEpisode,
+                    ep != null ? ep.url : "", resume);
+            return true;
+        }
+
+        private boolean reconnect(MoviePlayer mp, int what, boolean unavailable, int preservedResumePos) {
+            boolean stuckTimeout = what == 1003 || mp.isLastErrorStuckPlayer();
+            if (!TvPlaybackErrorPolicy.canReconnect(
+                        what, stuckTimeout, unavailable, "live".equals(s.key), preservedResumePos)
+                    || a.activeLine == null || a.activeEpisode == null) return false;
+
+            TvPlaybackErrorPolicy.Reconnect retry = TvPlaybackErrorPolicy.reconnect(
+                    ep.media.optInt("_ioReconnectCount", 0),
+                    a.activeEpisode.media != null ? a.activeEpisode.media.optInt("_ioReconnectCount", 0) : 0,
+                    stuckTimeout, preservedResumePos);
+            if (retry == null) return false;
+            try {
+                ep.media.put("_ioReconnectCount", retry.attempt);
+                if (a.activeEpisode.media != null) a.activeEpisode.media.put("_ioReconnectCount", retry.attempt);
+            } catch (Exception ignored) {
+            }
+            a.resumeAt = retry.position;
+            a.toast(stuckTimeout ? "跳转缓冲较慢，正在重新定位续播…" : "连接波动，正在刷新播放链接并续播…");
+            a.playStatus.setText(stuckTimeout ? "正在重新定位续播…" : "连接波动，正在刷新播放链接…");
+            Cms.Line retryLine = a.activeLine;
+            Cms.Episode retryEp = a.activeEpisode;
+            boolean directReopen = retry.tryDirect && ep.url != null && Cms.isMedia(ep.url);
+            a.ui.postDelayed(() -> {
+                if (!owner.active()) return;
+                if (directReopen) playerPage(a, s, v, ep, playWhenPrepared);
+                else resolveWithinPlayRequest(a, s, v, retryLine, retryEp);
+            }, 500L);
+            return true;
+        }
+
+        private void postActiveRestart() {
+            a.ui.post(() -> {
+                if (owner.active()) playerPage(a, s, v, ep, playWhenPrepared);
+            });
+        }
+
+        private void restartWithFallback(int resume, String message) {
+            a.resumeAt = resume;
+            a.playStatus.setText(message);
+            a.ui.post(() -> {
+                if (owner.current()) playerPage(a, s, v, ep, playWhenPrepared);
+            });
+        }
+
+        private boolean fallbackBackend(MoviePlayer mp, int preservedResumePos) {
+            if (mp instanceof SystemPlayer && !ep.media.optBoolean("_systemErrorFallback")) {
+                try {
+                    ep.media.put("_systemErrorFallback", true);
+                } catch (Exception ignored) {
+                }
+                a.resumeAt = preservedResumePos;
+                a.playStatus.setText("系统播放器不支持该格式，正在切换内置解码内核…");
+                postActiveRestart();
+                return true;
+            }
+            if (mp instanceof MpvPlayer && !ep.media.optBoolean("_mpvFallback")) {
+                boolean autoEnteredMpv = ep.media.optBoolean("_dvMpvFallback")
+                        || ep.media.optBoolean("_autoMpvFallback");
+                try {
+                    ep.media.put("_mpvFallback", true);
+                } catch (Exception ignored) {
+                }
+                if (!autoEnteredMpv) {
+                    restartWithFallback(preservedResumePos, "MPV 播放异常，正在切换 Media3 内核…");
+                    return true;
+                }
+                boolean dvP5Marked = ep.media.optBoolean("_dvProfile5Detected");
+                if (dvP5Marked && tryEmbyLegacyTranscodeFallback(
+                        a, ticket, sessionId, s, v, ep, preservedResumePos, playWhenPrepared)) return true;
+                if (!dvP5Marked && fallbackSystem(false, false, preservedResumePos)) return true;
+            }
+            return false;
+        }
+
+        private boolean fallbackSystem(boolean unsupportedDvP5, boolean dvP5Marked, int resume) {
+            if (ep.media.optBoolean("_systemFallback")
+                    || shouldBlockSystemPlayerFallback(
+                            unsupportedDvP5, dvP5Marked, a.prefs.getInt(Prefs.PLAYER_ENGINE, 0))) return false;
+            try {
+                ep.media.put("_systemFallback", true);
+            } catch (Exception ignored) {
+            }
+            restartWithFallback(resume, "正在切换至系统硬件播放器…");
+            return true;
+        }
+
+        private boolean fallbackDecoder(
+                MoviePlayer mp, int what, boolean unavailable, int currentPos, int resume) {
+            boolean unsupportedDvP5 = mp.isUnsupportedDolbyVisionProfile5();
+            boolean dvP5AnyMode = unsupportedDvP5 || ep.media.optBoolean("_dvProfile5Detected");
+            if (unavailable || !PlaybackFailure.decoderFallback(what)
+                    || (!dvP5AnyMode && a.prefs.getInt(Prefs.DECODER_MODE, 0) != 0)) return false;
+            if (unsupportedDvP5) {
+                try {
+                    ep.media.put("_dvProfile5Detected", true);
+                } catch (Exception ignored) {
+                }
+            }
+            boolean dvP5Marked = unsupportedDvP5 || ep.media.optBoolean("_dvProfile5Detected");
+            JSONObject drm = ep.media.optJSONObject("drm");
+            String scheme = drm == null ? ep.media.optString("drmScheme", "")
+                    : drm.optString("scheme", drm.optString("type", ""));
+            if (fallbackDolbyVision(mp, dvP5Marked, scheme, resume)) return true;
+
+            // Non-auto modes only run DV5 recovery. A hardware retry starts at the current position.
+            if (a.prefs.getInt(Prefs.DECODER_MODE, 0) == 0
+                    && TvPlaybackErrorPolicy.retryHardware(currentPos, ep.media.optBoolean("_hwRetry"),
+                            ep.media.optBoolean("_softwareFallback"), ep.media.optBoolean("_systemFallback"),
+                            dvP5Marked)) {
+                try {
+                    ep.media.put("_hwRetry", true);
+                } catch (Exception ignored) {
+                }
+                a.resumeAt = currentPos;
+                a.playStatus.setText("解码器波动，正在重新初始化硬件解码…");
+                a.ui.postDelayed(() -> {
+                    if (owner.active()) playerPage(a, s, v, ep, playWhenPrepared);
+                }, 250L);
+                return true;
+            }
+            if (a.prefs.getInt(Prefs.DECODER_MODE, 0) != 0) return false;
+            if (!ep.media.optBoolean("_softwareFallback") && !dvP5Marked) {
+                try {
+                    ep.media.put("_softwareFallback", true);
+                    ep.media.put("_fallbackMode", mp.softFallbackMode());
+                } catch (Exception ignored) {
+                }
+                restartWithFallback(resume, "正在尝试内置软解码…");
+                return true;
+            }
+            if (shouldAutoFallbackToMpvBeforeSystem(
+                    ep.media.optBoolean("_softwareFallback"), ep.media.optBoolean("_autoMpvFallback"),
+                    ep.media.optBoolean("_mpvFallback"), scheme.isEmpty(), MpvPlayer.isAvailable())) {
+                try {
+                    ep.media.put("_autoMpvFallback", true);
+                    if (mp.isDolbyVisionTrackDetected() || mp.isHdrVideo() || dvP5Marked) {
+                        ep.media.put("_dvToneMapMpv", true);
+                    }
+                    ep.media.remove("_softwareFallback");
+                } catch (Exception ignored) {
+                }
+                restartWithFallback(resume, "正在切换 MPV 高兼容色彩内核…");
+                return true;
+            }
+            return fallbackSystem(unsupportedDvP5, dvP5Marked, resume);
+        }
+
+        private boolean fallbackDolbyVision(MoviePlayer mp, boolean dvP5Marked, String scheme, int resume) {
+            if (dvP5Marked && tryEmbyLegacyTranscodeFallback(
+                    a, ticket, sessionId, s, v, ep, resume, playWhenPrepared)) return true;
+            if (dvP5Marked && scheme.isEmpty() && a.prefs.getInt(Prefs.DECODER_MODE, 0) != 2
+                    && !ep.media.optBoolean("_dvGlToneMap") && !ep.media.optBoolean("_dvGlFallback")) {
+                try {
+                    ep.media.put("_dvGlToneMap", true);
+                    ep.media.remove("_softwareFallback");
+                } catch (Exception ignored) {
+                }
+                restartWithFallback(resume, "检测到杜比视界 Profile 5，正在启用 GPU 零拷贝色彩映射…");
+                return true;
+            }
+            if (mp.isDv5GlToneMapActive()) {
+                try {
+                    ep.media.put("_dvGlFallback", true);
+                } catch (Exception ignored) {
+                }
+            }
+            if (!shouldRouteUnsupportedDvToMpv(
+                    dvP5Marked, ep.media.optBoolean("_dvMpvFallback"), ep.media.optBoolean("_mpvFallback"),
+                    scheme.isEmpty(), MpvPlayer.isAvailable())) return false;
+            try {
+                ep.media.put("_dvMpvFallback", true);
+                ep.media.put("_dvToneMapMpv", true);
+                ep.media.remove("_softwareFallback");
+            } catch (Exception ignored) {
+            }
+            restartWithFallback(resume, "检测到杜比视界 Profile 5，正在切换 MPV 色彩映射内核…");
+            return true;
+        }
+
+        private void advanceOrFinish(MoviePlayer mp, int what, boolean rejected, boolean unavailable, int resume) {
+            if (tryAdvanceQualityOrLiveStream(a, ticket, s, v, ep)) return;
+            TvRouteHistory.sample(a, ready, s.key, v.id, a.activeLine, ep.name, 0);
+            FreshOriginalTarget next = nextLineAfterPlaybackFailure(a, s, v, a.activeLine, a.activeEpisode, ep);
+            if (next != null) {
+                int position = resume;
+                if (TvPlaybackErrorPolicy.useAlternativeBookmark(unavailable, a.prepared, a.resumeAt,
+                            a.historyResumeRecovery != null, a.historyFallbackBookmark != null)
+                        && a.prefs.getBoolean("cloudtv.resume", true)) {
+                    // A stream that never started cannot mask the alternative's exact bookmark.
+                    int saved = ViewingLibrary.resume(a, s.key, v.id, next.episode.name,
+                            next.line.episodes.indexOf(next.episode));
+                    if (saved > 0) position = saved;
+                }
+                a.resumeAt = TvHandoffClock.confirmed(ep, next.episode, position, mp.getDuration());
+                a.playStatus.setText("当前线路异常，正在切换至 " + next.line.name + "…");
+                a.ui.post(() -> {
+                    if (!owner.current()) return;
+                    rememberEpisodeOnBackStack(a, next.line, next.episode);
+                    resolveWithinPlayRequest(a, s, v, next.line, next.episode);
+                });
+                return;
+            }
+            if (tryHistoryCrossSourceFailover(a, s, v, Math.max(0, mp.getCurrentPosition()),
+                    PlaybackFailure.startReason(what, mp.libraryHttpStatus()))) {
+                releaseFailedVod(a, ready);
+                return;
+            }
+            String failMsg = rejected
+                    ? PlaybackFailure.startReason(what, mp.libraryHttpStatus()) + "，可重试或手动换线"
+                    : mp.getFailureMessage(what) + "（" + what + "）";
+            releaseFailedVod(a, ready);
+            stopEmbySession(a);
+            clearPendingHistoryMigration(a);
+            a.prepared = false;
+            a.playing = false;
+            updatePlaybackScreenOn(a, false);
+            if (a.playerChrome != null) a.playerChrome.setTerminalError(failMsg);
+            else if (a.playStatus != null) a.playStatus.setText(failMsg);
+            showControls(a, true);
+        }
+
+        private void probeIso(int resume, Runnable continueTerminalError) {
+            try {
+                ep.media.put(MEDIA_KEY_ISO_PROBE_ATTEMPTED, true);
+            } catch (Exception ignored) {
+            }
+            String normProbeUrl = ep.url;
+            if (Cms.isHttp(ep.url)) {
+                try {
+                    normProbeUrl = ProxyAddress.normalizeMediaHttpUrl(Cms.normalizeHttp(ep.url));
+                } catch (Exception ignored) {
+                    normProbeUrl = ep.url;
+                }
+            }
+            String probeTarget = normProbeUrl;
+            Map<String, String> probeHeaders = Cms.inheritedHeaders(s.api, ep.url, s.headers);
+            Cms.mergeHeaders(probeHeaders, ep.headers);
+            if (a.playStatus != null) a.playStatus.setText("正在识别媒体格式…");
+            a.pageRequests.add(RequestScope.submit(PLAYER_RESOLVE, () -> {
+                boolean detectedIso = false;
+                try {
+                    detectedIso = BlurayIsoProxy.probeIsIsoStream(probeTarget, probeHeaders);
+                } catch (Throwable ignored) {
+                }
+                boolean isIso = detectedIso;
+                a.ui.post(() -> {
+                    if (!owner.canRender(ready)) return;
+                    if (!isIso) {
+                        continueTerminalError.run();
+                        return;
+                    }
+                    try {
+                        ep.media.put("_isoHint", true);
+                        ep.media.remove("_mpvFallback");
+                        ep.media.remove("_autoMpvFallback");
+                        ep.media.remove("_systemErrorFallback");
+                        ep.media.remove("_softwareFallback");
+                    } catch (Exception ignored) {
+                    }
+                    a.resumeAt = resume;
+                    if (a.playStatus != null) a.playStatus.setText("检测到蓝光/DVD 原盘镜像，正在挂载正片流…");
+                    playerPage(a, s, v, ep, playWhenPrepared);
+                });
+            }));
         }
     }
 

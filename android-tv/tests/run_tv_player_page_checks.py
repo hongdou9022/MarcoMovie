@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from java_dependencies import ensure_json_jar
-from run_tv_playback_ui_checks import ROOT, SRC, between, page_owner
+from run_tv_playback_ui_checks import ROOT, SRC, between, method, page_owner
 
 
 def run(ref):
@@ -18,15 +18,23 @@ def run(ref):
         return (ROOT / path).read_text("utf8")
 
     pc, movie = read("PlaybackController"), read("MoviePlayer")
-    callbacks = (between(pc, "ready.bindSubtitles(", "ready.setOnPreparedListener(") +
-                 between(pc, "final boolean[] cmsRefreshStarted", 'a.playStatus.setText("正在加载播放…")'))
     host = Path(__file__).with_name("TvPlayerPageProbe.java.in").read_text("utf8")
     owner, capture = page_owner(pc)
+    error = "private static final class PlayerErrorHandler"
+    sources = {"PlaybackFailure": read("PlaybackFailure")}
+    if error in pc:
+        owner += method(pc, error)
+        sources["TvPlaybackErrorPolicy"] = read("TvPlaybackErrorPolicy")
+        sources["TvPlaybackErrorPolicyChecks"] = Path(__file__).with_name(
+            "TvPlaybackErrorPolicyChecks.java").read_text("utf8")
+    start = "ready.setOnErrorListener(" if error in pc else "final boolean[] cmsRefreshStarted"
+    callbacks = (between(pc, "ready.bindSubtitles(", "ready.setOnPreparedListener(") +
+                 between(pc, start, 'a.playStatus.setText("正在加载播放…")'))
     host = (host.replace("// BIND", capture + callbacks)
             .replace("// HELPERS", owner)
             .replace("// VIDEO", between(movie, "public interface OnVideoOutputListener",
                                          "public void setOnVideoOutputListener")))
-    sources = {"TvPlayerPageProbe": host, "PlaybackFailure": read("PlaybackFailure")}
+    sources["TvPlayerPageProbe"] = host
     jar = ensure_json_jar()
     build = ROOT / "android-tv/build"
     build.mkdir(exist_ok=True)
@@ -39,6 +47,9 @@ def run(ref):
         print(ref or "working tree", flush=True)
         subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-cp", jar,
                         "-d", tmp, *files], cwd=ROOT, check=True)
+        if error in pc:
+            subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.TvPlaybackErrorPolicyChecks"],
+                           cwd=ROOT, check=True, timeout=30)
         subprocess.run(["java", "-cp", tmp + os.pathsep + str(jar),
                         "com.cloud.movie.tv.TvPlayerPageProbe"], cwd=ROOT, check=True, timeout=30)
 

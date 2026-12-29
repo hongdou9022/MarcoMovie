@@ -42,14 +42,14 @@ final class TvPlayerPageProbe {
     }
     static class MoviePlayer {
         // VIDEO
-        interface Error { boolean run(MoviePlayer mp,int what,int extra); }
-        Error error;
+        interface OnErrorListener { boolean onError(MoviePlayer mp,int what,int extra); }
+        OnErrorListener error;
         Runnable audio,text;
         Consumer<String> subtitle;
         Consumer<Boolean> hdr;
         BiConsumer<Boolean,Integer> buffering;
         OnVideoOutputListener video;
-        void setOnErrorListener(Error e){error=e;}
+        void setOnErrorListener(OnErrorListener e){error=e;}
         void setOnAudioTracksChangedListener(Runnable r){audio=r;}
         void setOnTextTracksChangedListener(Runnable r){text=r;}
         void setOnHdrChangedListener(Consumer<Boolean> h){hdr=h;}
@@ -225,7 +225,7 @@ final class TvPlayerPageProbe {
         a.playbackControls=controls;
         // BIND
     }
-    void fire(int code){check(ready.error.run(ready,code,0),"unhandled "+code);}
+    void fire(int code){check(ready.error.onError(ready,code,0),"unhandled "+code);}
     void output(){
         ready.subtitle.accept("caption");
         ready.text.run();
@@ -283,6 +283,14 @@ final class TvPlayerPageProbe {
                 p.stale(i);
                 p.a.drain();
                 p.a.expect("abort","quality","sample");
+
+                p=new TvPlayerPageProbe();
+                p.ready.pos=2000;
+                p.fire(1003);
+                check(p.a.queue.size()==1,"pending reconnect");
+                p.stale(i);
+                p.a.drain();
+                p.a.expect("abort");
             }
         }
         TvPlayerPageProbe p=new TvPlayerPageProbe();
@@ -403,6 +411,35 @@ final class TvPlayerPageProbe {
         p.a.drain();
         p.a.expect("abort","play:false");
         check(p.ep.media.optBoolean("_mpvFallback"),"MPV fallback");
+
+        p=new TvPlayerPageProbe();
+        p.ep.media.put("probe",true);
+        p.ep.media.put("_softwareFallback",true);
+        p.ep.media.put("fresh",true);
+        p.ready.pos=6000;
+        p.fire(3001);
+        p.a.pageRequests.get(0).run();
+        p.a.drain();
+        p.a.expect("abort","play:false");
+        check(p.ep.media.optBoolean("_isoHint") && !p.ep.media.has("_softwareFallback")
+                && p.a.resumeAt==6000,"ISO detection wins over original refresh");
+
+        p=new TvPlayerPageProbe();
+        p.ready.unavailable=true;
+        p.ready.pos=7000;
+        p.ep.media.put("fresh",true);
+        p.fire(2001);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(!p.ep.media.has("_ioReconnectCount"),"no reconnect for unavailable source");
+
+        p=new TvPlayerPageProbe();
+        p.a.decoder=1;
+        p.ready.pos=7000;
+        p.fire(4001);
+        p.a.drain();
+        p.a.expect("abort","quality","sample","remember","alternative");
+        check(!p.ep.media.has("_softwareFallback") && !p.ep.media.has("_hwRetry"),"manual decoder");
     }
     public static void main(String[] args) {
         ownership();

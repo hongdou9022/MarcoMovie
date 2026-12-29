@@ -36,11 +36,24 @@ def source(ref):
     resume = (between(controls, "boolean explicitRestart = a.resumeAt", "pendingResumeMs = 0;") +
               between(controls, "if (!historyResume || !a.player.atHlsResume(seek))", "if (historyResume) {") +
               "}}}")
-    listener = pc[pc.index("ready.setOnErrorListener("):]
     owner, capture = page_owner(pc)
-    callback = (capture + between(listener, "if (!owner." if owner else "if (ticket", "if (cmsRefreshStarted") +
-                between(listener, "int preservedResumePos", "int failedExtLoopPort") +
-                between(listener, "boolean stuckTimeout", "if (mp instanceof MpvPlayer"))
+    if "class PlayerErrorHandler" in pc:
+        listener = method(pc, "private static final class PlayerErrorHandler")
+        # Run the same parts of the listener as the inline baseline using the enclosing test inputs.
+        policy = read("TvPlaybackErrorPolicy")
+        owner += "static " + policy[policy.index("final class TvPlaybackErrorPolicy"):]
+        callback = (capture + "class Recovery { boolean run() {\n" +
+                    between(listener, "if (!owner.owns(ready))", "if (cmsRefreshStarted") +
+                    between(listener, "int preservedResumePos =", "int failedExtLoopPort") +
+                    between(listener, "if (reconnect(", "boolean isLiveForIso") + "return false; }\n" +
+                    between(listener, "private boolean reconnect(", "private void restartWithFallback(") +
+                    between(listener, "private boolean fallbackBackend(", "if (mp instanceof MpvPlayer") +
+                    "return false; }} if (new Recovery().run()) return true;\n")
+    else:
+        listener = pc[pc.index("ready.setOnErrorListener("):]
+        callback = (capture + between(listener, "if (!owner." if owner else "if (ticket", "if (cmsRefreshStarted") +
+                    between(listener, "int preservedResumePos", "int failedExtLoopPort") +
+                    between(listener, "boolean stuckTimeout", "if (mp instanceof MpvPlayer"))
     # Execute the native backend's actual selection conditions, including container exclusions.
     system = between(pc, "else if (!ep.media.optBoolean(\"_systemErrorFallback\")", "else if (useMpv)")
     enhanced = "boolean recoverAudioStall(" in pc
