@@ -2002,19 +2002,6 @@ final class PlaybackControls {
             return;
         }
         List<String> dmCandidates = collectResolvedDanmakuUrls();
-        if (dmCandidates.isEmpty()) {
-            String recentDm = CspEngine.consumeRecentPluginDanmaku(120000L);
-            if (!recentDm.isEmpty()) {
-                String rewritten = LocalProxy.rewrite(recentDm);
-                try {
-                    resolved.media.put("danmaku", rewritten);
-                } catch (Exception ignored) {
-                }
-                if (rewritten != null && !rewritten.isEmpty()) {
-                    dmCandidates = Collections.singletonList(rewritten);
-                }
-            }
-        }
         if (!dmCandidates.isEmpty()) {
             closeSegmentedDanmuSession();
             loadDanmakuCandidateChain(dmCandidates, 0, true);
@@ -6246,19 +6233,6 @@ final class PlaybackControls {
                         return;
                     }
                     List<String> dmCandidates = collectResolvedDanmakuUrls();
-                    if (dmCandidates.isEmpty()) {
-                        String recentDm = CspEngine.consumeRecentPluginDanmaku(120000L);
-                        if (!recentDm.isEmpty()) {
-                            String rewritten = LocalProxy.rewrite(recentDm);
-                            try {
-                                resolved.media.put("danmaku", rewritten);
-                            } catch (Exception ignored) {
-                            }
-                            if (rewritten != null && !rewritten.isEmpty()) {
-                                dmCandidates = Collections.singletonList(rewritten);
-                            }
-                        }
-                    }
                     if (!dmCandidates.isEmpty()) {
                         saveDanmuToggle(true);
                         closeSegmentedDanmuSession();
@@ -9281,12 +9255,6 @@ final class PlaybackControls {
         int prepW = videoWidth > 0 ? videoWidth : a.player.getVideoWidth();
         int prepH = videoHeight > 0 ? videoHeight : a.player.getVideoHeight();
         resize(prepW, prepH);
-        if (resolved.media.optString("danmaku").isEmpty()) {
-            String recentDm = CspEngine.consumeRecentPluginDanmaku(25000L);
-            if (!recentDm.isEmpty()) {
-                applyExternalDanmaku(recentDm);
-            }
-        }
         List<String> dmCandidates = collectResolvedDanmakuUrls();
         boolean defaultDanmuOn = MobileDanmuPlayback.visible(DanmuSettingsPanel.loadConfig(a, false));
         if (defaultDanmuOn && !hasDanmuBinding() && !danmakuLoaded && !dmCandidates.isEmpty()) {

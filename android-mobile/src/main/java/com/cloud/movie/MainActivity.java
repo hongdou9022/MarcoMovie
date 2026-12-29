@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     View playbackLoadingFocus;
     int playbackResolveSerial;
     Future<?> playbackResolveRequest;
+    volatile MobilePluginDanmaku pluginDanmaku;
     GlobalSearchScreen searchScreen;
     Dialog sourceDialog, accountDialog;
     MagnetStream magnetStream;

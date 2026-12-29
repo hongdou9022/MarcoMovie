@@ -54,8 +54,6 @@ public final class CspEngine implements SourceEngine {
     private static volatile int lastSyncedLoaderGen = -1;
     static volatile String activeJarDeclaration = "";
     static volatile DexClassLoader activeProxyLoader;
-    static volatile String pendingPluginDanmaku = "";
-    static volatile long pendingPluginDanmakuAtMs = 0L;
     static volatile PluginApplication pluginAppWrapper;
     private static final ThreadLocal<Boolean> ALLOW_HOST_SYSTEM_TOAST = new ThreadLocal<>();
     private static final java.util.concurrent.atomic.AtomicBoolean TOAST_GUARD_INSTALLED =
@@ -550,40 +548,11 @@ public final class CspEngine implements SourceEngine {
     }
 
     public static void onPluginDanmaku(String path) {
-        if (path == null || path.trim().isEmpty()) return;
-        final String trimmed = path.trim();
-        pendingPluginDanmaku = trimmed;
-        pendingPluginDanmakuAtMs = System.currentTimeMillis();
-        final MainActivity activity = MainActivity.activeActivity;
-        if (activity != null && !activity.isFinishing()) {
-            activity.ui.post(
-                    () -> {
-                        if (activity.isFinishing()) return;
-                        if (activity.playbackControls != null) {
-                            activity.playbackControls.applyExternalDanmaku(trimmed);
-                        } else if (activity.inlinePlayer != null) {
-                            activity.inlinePlayer.attachPluginDanmaku(trimmed);
-                        }
-                    });
-        }
+        MobilePluginDanmaku.push(path);
     }
 
     public static void onPluginSubtitle(String path) {
         if (path == null || path.trim().isEmpty()) return;
-    }
-
-    static String consumeRecentPluginDanmaku(long maxAgeMs) {
-        String url = pendingPluginDanmaku;
-        long at = pendingPluginDanmakuAtMs;
-        if (url != null
-                && !url.isEmpty()
-                && at > 0L
-                && (System.currentTimeMillis() - at) <= maxAgeMs) {
-            pendingPluginDanmaku = "";
-            pendingPluginDanmakuAtMs = 0L;
-            return url;
-        }
-        return "";
     }
 
     final Application app;
