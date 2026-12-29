@@ -135,7 +135,7 @@ class HomeScreen {
         View entryChip(int i) { return null; } View nearest(List<View> row, View v) { return row.get(0); }
     }
     static class Screen {
-        boolean home=true;
+        boolean home=true, player;
         State homeState;
         int scroll;
         String focus,homeReturnFocus;
@@ -152,13 +152,21 @@ class HomeScreen {
         boolean startupResumed,destroyed;
         boolean layoutReady;
         int phoneticStarts;
+        boolean foreground=true;
+        Object player;
+        Runnable parkedPhoneticWarmup;
+        final java.util.concurrent.atomic.AtomicBoolean phoneticInitScheduled =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        // RESUME_WARMUP
         long lastUserInteractionUptimeMs,lastColdStartupTaskStartUptimeMs,lastColdStartupTaskEndUptimeMs;
         final java.util.concurrent.atomic.AtomicInteger activeColdStartupTasks=new java.util.concurrent.atomic.AtomicInteger();
         // DELAYS
         void schedulePhonetic() {
             // PHONETIC
         }
-        void ensurePhoneticInitialized() { phoneticStarts++; }
+        void ensurePhoneticInitialized() {
+            if (phoneticInitScheduled.compareAndSet(false, true)) phoneticStarts++;
+        }
         boolean isOwnModalDialogShowing() { return current.retainedHome.modal; }
         void logHomePerfBg(String task, String state, long cost) {}
         Runnable pendingStartupHome;
@@ -430,6 +438,46 @@ class HomeScreen {
         }
     }
 
+    static void parkedWarmup() {
+        for (int api : new int[]{23,24,35}) for (int path=0; path<4; path++) {
+            Build.VERSION.SDK_INT=api;
+            HomeScreen h=fresh(0);
+            MainActivity a=h.a;
+            a.layoutReady=true;
+            a.schedulePhonetic();
+            a.foreground=path!=0;
+            a.current.player=path==1;
+            if (path>=2) a.player=new Object();
+            now+=a.ui.delay;
+            a.ui.remove().run();
+            check(a.phoneticStarts==0 && a.ui.isEmpty() && a.parkedPhoneticWarmup!=null,
+                    "no speculative parsing or recurring timer while playing/backgrounded");
+            a.resumeTvPhoneticWarmup();
+            check(a.ui.isEmpty(), "still blocked");
+            if (path==2) a.ensurePhoneticInitialized();
+            if (path==3) a.destroyed=true;
+            a.foreground=true;
+            a.current.player=false;
+            a.player=null;
+            a.resumeTvPhoneticWarmup();
+            a.resumeTvPhoneticWarmup();
+            if (path>=2) {
+                check(a.ui.isEmpty() && a.phoneticStarts==(path==2?1:0), "search/destroy wins");
+                continue;
+            }
+            check(a.ui.size()==1 && a.ui.delay==4500, "multiple resume events coalesce");
+            a.current.player=true;
+            now+=a.ui.delay;
+            a.ui.remove().run();
+            check(a.ui.isEmpty() && a.phoneticStarts==0, "next episode starts before the delay");
+            a.current.player=false;
+            a.resumeTvPhoneticWarmup();
+            now+=a.ui.delay;
+            a.ui.remove().run();
+            check(a.phoneticStarts==1 && a.ui.isEmpty(), "idle after playback");
+        }
+    }
+
     static void posters() {
         HomeScreen h=fresh(0);
         h.a.scroll.height=540;
@@ -589,6 +637,7 @@ class HomeScreen {
         startup();
         focus();
         phonetic();
+        if (!before) parkedWarmup();
         posters();
         paging();
         grid();

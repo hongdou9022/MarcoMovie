@@ -50,6 +50,8 @@ def run(before):
             "void restore(", "boolean hasUsableHomeFocus()", "private void openStartupHomeIfResumed()",
             "static boolean shouldDeferColdStartupTaskWithActivity(", "boolean tryClaimColdStartupTaskSlot(",
             "long nextColdStartupRetryDelayMs(", "void markUserInteraction()")),
+        "RESUME_WARMUP": "" if before else between(
+            main, "private boolean holdTvPhoneticWarmup()", "void ensurePhoneticInitialized()"),
         "PHONETIC": between(main, "final Runnable deferredPhonetic =", "\n        } else {"),
         "DELAYS": between(main, "static final long TV_PHONETIC_INITIAL_DELAY_MS", "volatile long lastCold"),
         "WELCOME": between(welcome, "if (a.current != null)", "int leftPad")
@@ -68,7 +70,17 @@ def run(before):
         "PAGE_BEGIN": between(category, "final Runnable applyLoadedPage =", "int previous ="),
         "PAGE": between(category, "if (!first\n", "\n                                        });"),
     }
+    if not before:
+        for trigger in ("void presentRoot(", "protected void onResume()"):
+            assert "resumeTvPhoneticWarmup();" in method(main, trigger)
+        assert "ensurePhoneticInitialized();" in method(main, "void openSearch(String initial)")
     code = Path(__file__).with_name("HomeInputProbe.java.in").read_text("utf8")
+    if before:
+        # The previous release has no parked warmup. Only exercise this additional lifecycle
+        # on the current production implementation; the startup/navigation replay is shared.
+        code = (code[:code.index("    static void parkedWarmup()")]
+                + code[code.index("    static void posters()"):])
+        code = code.replace("        if (!before) parkedWarmup();", "")
     for key, snippet in snippets.items():
         assert code.count("// " + key + "\n") == 1, key
         code = code.replace("// " + key + "\n", snippet + "\n")

@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     final List<Future<?>> pageRequests = new ArrayList<>();
     final ExecutorService artwork = boundedTvPool(10, "tv-artwork");
     final List<Future<?>> artworkRequests = new ArrayList<>();
+    private Runnable parkedPhoneticWarmup;
     final ExecutorService phoneticWork = boundedTvPool(1, "tv-phonetic");
     final java.util.concurrent.atomic.AtomicBoolean phoneticInitScheduled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -1617,6 +1618,13 @@ public final class MainActivity extends Activity {
                             if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) {
                                 return;
                             }
+                            if (phoneticInitScheduled.get()) return;
+                            // This is speculative. A movie can outlast the entire startup window.
+                            // Pause retries until navigation or resume gives the UI a chance to idle.
+                            if (holdTvPhoneticWarmup()) {
+                                parkedPhoneticWarmup = this;
+                                return;
+                            }
                             if (!tryClaimColdStartupTaskSlot("phonetic", 4500L, deferCount)) {
                                 deferCount++;
                                 ui.postDelayed(this, nextColdStartupRetryDelayMs(4500L));
@@ -2623,6 +2631,7 @@ public final class MainActivity extends Activity {
             setContentView(nextRoot);
             return;
         }
+        resumeTvPhoneticWarmup();
         if (tvStage == null) {
             tvStage = new TvStageLayout(this);
             tvStage.setBackgroundColor(TvV17Theme.BACKGROUND);
@@ -4020,6 +4029,19 @@ public final class MainActivity extends Activity {
 
     void learnTitles(List<Cms.Video> videos) {
         SourceController.learnTitles(this, videos);
+    }
+
+    private boolean holdTvPhoneticWarmup() {
+        return !foreground || player != null || (current != null && current.player);
+    }
+
+    private void resumeTvPhoneticWarmup() {
+        if (parkedPhoneticWarmup == null || holdTvPhoneticWarmup()) return;
+        Runnable warmup = parkedPhoneticWarmup;
+        parkedPhoneticWarmup = null;
+        if (!phoneticInitScheduled.get() && !isFinishing() && !isDestroyed()) {
+            ui.postDelayed(warmup, TV_BG_TASK_GAP_MS);
+        }
     }
 
     void ensurePhoneticInitialized() {
@@ -5491,6 +5513,7 @@ public final class MainActivity extends Activity {
         CloudTvTvReceiver.resume(this);
         activeActivity = this;
         foreground = true;
+        resumeTvPhoneticWarmup();
         // Reconcile a missing exit only after a real PiP entry. On Android 7 this is a Binder call.
         if (inSystemPip && Build.VERSION.SDK_INT >= 24 && !isInPictureInPictureMode()) {
             onPictureInPictureModeChanged(false);
@@ -5639,6 +5662,7 @@ public final class MainActivity extends Activity {
         TvLanConfigBridge.disarm();
         pendingStartupHome = null;
         if (startupIntro != null) startupIntro.cancel();
+        parkedPhoneticWarmup = null;
         if (searchScreen != null) searchScreen.close();
         stopWeb();
         stopMagnet();
