@@ -309,8 +309,38 @@ class ViewingLibrary {
             must(!raw.contains(key)&&(find(kind,"show")!=null)==add,"wrong card state after "+kind+" receipt");
         }
     }
+    // A later edit can replace either member while an opening batch waits for its receipt.
+    void openingReceipt(boolean replaceTick)throws Exception{
+        reset(2);
+        raw.state.remove(pk);mirror=null;
+        String hk=pending+key("history",site,id),opening=LibraryWire.uuid();
+        SharedPreferences.Editor ed=raw.edit();
+        for(String kind:new String[]{"history","progress"})
+            must(stage(ed,kind,row(1,1200),false,revision,opening),"opening not queued");
+        ed.apply();
+        JSONObject flight=prepare(hk,get(hk));
+        JSONArray ops=flight.getJSONObject("request").getJSONArray("operations");
+        // The fixture has one synthetic binding and no v2 source database.
+        ops.getJSONObject(0).put("sourceId","source").put("sourceRevision",3);
+        combineOpening(flight,flight.getJSONObject("item"),ops);
+        must(ops.length()==2&&flight.getJSONArray("secondaries").length()==1,"opening not combined");
+        raw.state.put(setting+"flight",flight.toString());
+        String replaced=replaceTick?pk:hk;
+        ed=raw.edit();
+        must(stage(ed,replaceTick?"progress":"history",row(1,5300),false),"replacement not queued");
+        ed.apply();
+        String newer=raw.getString(replaced,null);
+        send(get(setting+"flight"));
+        must(newer.equals(raw.state.get(replaced))&&!raw.contains(replaceTick?hk:pk),
+                "opening receipt crossed pending stamps");
+        must(raw.getLong(setting+"own."+hk,-1)==16&&raw.getLong(setting+"own."+pk,-1)==16
+                &&ops.getJSONObject(1).getString("playSessionId").equals(raw.state.get(setting+"play."+pk))
+                &&!raw.contains(setting+"play."+hk)&&!raw.contains(setting+"flight"),"opening receipt ownership");
+    }
     // Use the same edits on each platform. Keep the platform's distinct captured identity fields.
     JSONObject boundaries()throws Exception{
+        openingReceipt(false);
+        openingReceipt(true);
         reset(1);
         Map<String,Object> initial=new HashMap<>(raw.state);
         SharedPreferences.Editor ed=raw.edit();
@@ -444,7 +474,7 @@ def compile_probe(edition, work):
         section("    private boolean acceptLocalResume(", "    static void markTvResume(" if tv else "    static int resume("),
         section("    static int resume(", "    private JSONObject find("),
         section("    private void consume(", "    private static volatile "),
-        section("    private long seq;", "    private JSONObject combineOpening("),
+        section("    private long seq;", "    private JSONObject combineTransition("),
         section("    private void send(JSONObject f)", "    static Set<String> availableSiteKeys(" if tv else "    private static void sortProjectedCards("),
     ]
     if not tv:
@@ -480,7 +510,7 @@ if __name__ == "__main__":
         decisions = [json.loads(subprocess.check_output([*client, "boundaries"], cwd=work, timeout=30))
                      for client in (mobile, tv)]
         assert decisions[0] == decisions[1], decisions
-        print("PASS same journal input, owner/season/edition, timer, offline replay, duplicate receipt and restart")
+        print("PASS same journal input, owner/season/edition, timer, offline replay, combined/duplicate receipt and restart")
         for client, expect, action in ((mobile, -1, 1), (tv, 24000, 2), (mobile, 0, 1)):
             subprocess.run([*client, "mirror.json", str(expect), str(action)], cwd=work, check=True, timeout=30)
         print("PASS same-account mobile favorite + history + 24s -> TV remove + restart -> mobile no cards + 0s")
