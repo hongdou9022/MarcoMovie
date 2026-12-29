@@ -1,0 +1,384 @@
+package com.cloud.movie;
+
+import java.util.*;
+import org.json.JSONObject;
+
+// Only the platform, UI, resolver, history sink and media engine are doubles. The
+// runner fills the marked sections directly from the current Android sources.
+class android {
+    static class os { static class Build { static class VERSION { static int SDK_INT = 33; } } }
+    static class content { static class pm { static class ActivityInfo {
+        static int SCREEN_ORIENTATION_PORTRAIT = 1, SCREEN_ORIENTATION_USER = 2;
+    } } }
+}
+class WindowManager { static class LayoutParams { static int FLAG_KEEP_SCREEN_ON; } }
+class View {
+    static int GONE = 8;
+    VideoOutput surface;
+    void clearFlags(int flags) {}
+    void setVisibility(int v) {}
+    void removeOnLayoutChangeListener(Object o) {}
+    Object getParent() { return null; }
+    View animate() { return this; }
+    void cancel() {}
+    void setCues(List<?> cues) {}
+    void onHandoffToMiniOrInline() {}
+    void abort() {}
+    void setText(String s) {}
+}
+class ViewGroup extends View { void removeView(View v) {} }
+class VideoOutput {
+    static class RetainedSurface {
+        int releases;
+        void releaseIfUnconsumed() { releases++; }
+    }
+    final RetainedSurface retained = new RetainedSurface();
+    boolean discarded;
+    static boolean canTransferTexture(MoviePlayer p) { return p.texture; }
+    static void setWindowHdrMode(MainActivity a, boolean b) {}
+    boolean usesSurfaceView() { return false; }
+    RetainedSurface detachTextureForHandoff() { return retained; }
+    void discard() { discarded = true; }
+}
+class MoviePlayer {
+    interface Completion { void complete(MoviePlayer p); }
+    Completion completion;
+    int releases, disconnected, paused, starts, pos = 71200;
+    boolean playing = true, texture = true, visible = true, earlyEnd = true;
+    void setOnCompletionListener(Completion c) { completion = c; }
+    void setOnPreparedListener(Object x) {}
+    void setOnVideoSizeChangedListener(Object x) {}
+    void setOnErrorListener(Object x) {}
+    void setOnHdrChangedListener(Object x) {}
+    void setOnBufferingListener(Object x) {}
+    void setOnTextTracksChangedListener(Object x) {}
+    void setOnAudioTracksChangedListener(Object x) {}
+    void setSubtitleListener(Object x) {}
+    void setCuesListener(Object x) {}
+    void setOnSeekPositionListener(Object x) {}
+    void onSurfaceVisibilityChanged(boolean v) { visible = v; }
+    void setSurface(Object o) { disconnected++; }
+    int getCurrentPosition() { return pos; }
+    int getDuration() { return 600000; }
+    int getVideoWidth() { return 1280; }
+    int getVideoHeight() { return 720; }
+    boolean isHdrVideo() { return false; }
+    boolean isPlaying() { return playing; }
+    void start() { starts++; playing = true; }
+    void pause() { paused++; playing = false; }
+    void release() { releases++; }
+    String activeEngineShortLabel() { return "fixture"; }
+    static boolean isPrematureProgressiveEnd(boolean live, int pos, int duration) {
+        return !live && pos < duration - 1000;
+    }
+}
+class SystemPlayer extends MoviePlayer {}
+class MpvPlayer extends MoviePlayer {}
+class Cms {
+    static class Site { String key = "local"; }
+    static class Video { String id = "video"; }
+    static class Line { List<Episode> episodes = new ArrayList<>(); }
+    static class Episode { String url = "fixture", name = "A"; JSONObject media = new JSONObject(); }
+}
+class CloudTvSession {
+    static CloudTvSession get(MainActivity a) { return a.account; }
+    long epoch;
+    long generation() { return epoch; }
+}
+class MobileVodRecovery {
+    static void dispose(MoviePlayer p) {}
+    static void suspend(MoviePlayer p) {}
+}
+class MobileFloatingMiniPlayer {
+    static boolean isPlaying(MainActivity a) { return false; }
+    static String activeCloudLeaseId(MainActivity a) { return ""; }
+    static String activeBlurayLeaseId(MainActivity a) { return ""; }
+}
+class MobileDownloads { static String DOWNLOAD_SITE_KEY = "download"; }
+class ViewingLibrary { static void observeFrame(Object... args) {} }
+class BlurayIsoProxy { static void releaseInactiveLeases(Object... args) {} }
+class PersonalNetdiskBrowser {
+    static List<String> dropped = new ArrayList<>();
+    static void releaseLeaseById(String id) { dropped.add(id); }
+}
+class MobileDetailScreen {
+    static MobileInlinePlayer obtainInlinePlayer(MainActivity a) { return a.destination; }
+}
+class Queue {
+    Runnable pending;
+    long delay;
+    void postDelayed(Runnable task, long ms) { pending = task; delay = ms; }
+    void post(Runnable task) { postDelayed(task, 0); }
+    void removeCallbacks(Runnable task) { if (pending == task) pending = null; }
+    void run() { Runnable task = pending; pending = null; task.run(); }
+    void clear(Queue q) {}
+    void release() {}
+    void cancel(Object... args) {}
+}
+class MainActivity {
+    static class Screen {
+        boolean player = true, mobileDetail;
+        Screen(Runnable r) {}
+    }
+    static class Bookmark { int position, duration; }
+    Screen current = new Screen(null);
+    final Deque<Screen> back = new ArrayDeque<>();
+    final CloudTvSession account = new CloudTvSession();
+    boolean prepared, playing, finishing, destroyed, miniMode, playerLocked, changingMiniEpisode;
+    boolean foreground = true, restoringWatchPlayer, background, pip;
+    int generation, playbackResolveSerial, fullscreenPlaybackSession, usableWidth, usableHeight, resumeAt;
+    int saves, resolves, completions, freshStarts;
+    Cms.Line activeLine = new Cms.Line();
+    Cms.Episode activeEpisode = new Cms.Episode();
+    String inlineReturnLeaseId = "", inlineReturnBlurayLeaseId = "";
+    Queue ui = new Queue();
+    View playbackLoading, markerHost, touchPlayerGesture, playbackControls, playStatus = new View();
+    Bookmark playingBookmark = new Bookmark();
+    MoviePlayer player;
+    MobileInlinePlayer inlinePlayer, destination;
+    PlaybackController.LivePlayerHandoff pendingLiveHandoff;
+    PlaybackController.InlineReturn fullscreenInlineReturn;
+    boolean isFinishing() { return finishing; }
+    boolean isDestroyed() { return destroyed; }
+    boolean isTvDevice() { return false; }
+    boolean isLive() { return false; }
+    boolean isCast() { return false; }
+    void syncAutoPip() {}
+    void toast(String text) {}
+    void completed() { completions++; }
+    void cancelPageRequests() {}
+    void clearPlaybackLoading() { playbackLoading = null; }
+    void restore(Screen s) {}
+    void detail(Cms.Site s, Cms.Video v, Cms.Video other) {}
+    void applyMobileSystemBars(boolean enabled) {}
+    void setRequestedOrientation(int value) {}
+    View getWindow() { return new View(); }
+}
+class MobileInlinePlayer {
+    static final long CHECKPOINT_INTERVAL_MS = 15000L;
+    final MainActivity a;
+    Cms.Site site = new Cms.Site();
+    Cms.Video video = new Cms.Video();
+    Cms.Episode rawEpisode, resolvedEpisode;
+    MoviePlayer player;
+    int loadSerial, episodeToken, lastKnownPosMs, lastKnownDurMs, completions;
+    boolean closed, prepared, userPaused, pausedForBackground, completed, playbackErrored;
+    boolean restarting, closingWithTransition, pendingExpandFullscreen, pendingExpandShortDrama;
+    boolean chromePlaying, isoProbeInFlight;
+    final List<Integer> writes = new ArrayList<>();
+    final ProgressCheckpointPolicy checkpointPolicy = new ProgressCheckpointPolicy();
+    final Queue preparation = new Queue(), danmu = new Queue();
+    Runnable ticker = () -> {}, pendingSwitch, fadeChrome;
+    View sizeHost, container, hostSlot, subtitleView;
+    Object sizeListener, renderSurface;
+    VideoOutput surfaceView = new VideoOutput();
+    PlaybackController.EnginePlan activeEnginePlan;
+    MobileInlinePlayer(MainActivity a) { this.a = a; }
+    void saveHistoryProgress(int pos, int dur, boolean force) {
+        if (checkpointPolicy.shouldWrite(12345, pos, dur, "fixture", force)) writes.add(pos);
+    }
+    void syncPlayPauseVisual(boolean playing) { chromePlaying = playing; }
+    void updateBufferingStatus(boolean b) {}
+    String activeBlurayLeaseId() { return ""; }
+    boolean allowBackgroundAudio() { return shouldContinuePlaybackInBackground(a.foreground, a.pip, a.background); }
+    void handleInlineCompletion(MoviePlayer p) { completions++; }
+    void bind(MoviePlayer mp, int serial) {
+        /* INLINE_END */
+    }
+    void schedule(Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep, int epTok) {
+        /* SWITCH */
+    }
+    void adoptLivePlayer(MoviePlayer livePlayer, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep,
+            Cms.Episode resolved, int id, boolean tv, int season, int number, boolean paused,
+            PlaybackController.EnginePlan plan, VideoOutput.RetainedSurface retained) {
+        a.inlinePlayer = this;
+        player = livePlayer;
+        prepared = true;
+        userPaused = paused;
+        bind(livePlayer, ++loadSerial);
+        /* INLINE_PLAY */
+    }
+    void startEpisode(Object... args) { a.freshStarts++; }
+    PlaybackController.LivePlayerHandoff take() {
+        return detachForFullscreenHandoff(site, video, a.activeLine, rawEpisode, resolvedEpisode);
+    }
+    /* INLINE */
+}
+class PlaybackController {
+    static final int ENGINE_MPV=1, ENGINE_SYSTEM=2, ENGINE_MEDIA3=3;
+    static class EnginePlan { EnginePlan(Object... args) {} }
+    static void cancelFullscreenLiveStallWatchdog(MainActivity a) {}
+    static void cancelFullscreenLiveHealthyReset(MainActivity a) {}
+    static boolean tryAdvanceQualityOrLiveStream(Object... args) { return false; }
+    static void resolveWithinRequest(MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        if (line != a.activeLine || ep != a.activeEpisode) throw new AssertionError("wrong retry target");
+        a.resolves++;
+    }
+    static void stopEmbySession(MainActivity a) {}
+    static void savePlaybackHistory(MainActivity a, boolean force) {
+        if (a.player != null && a.prepared) a.saves++;
+    }
+    static String readInlineReturnBlurayLeaseSafe(MainActivity a) { return a.inlineReturnBlurayLeaseId; }
+    static void setShortDramaMode(MainActivity a, boolean value) {}
+    static int resolveSmallestWidthDp(MainActivity a) { return 400; }
+    static void refreshWindowTrackerSafe(MainActivity a) {}
+    static void releasePlayer(MainActivity a, String cloud, String bluray) {
+        a.fullscreenPlaybackSession++;
+        savePlaybackHistory(a, true);
+        if (a.player != null) PlaybackEngineCleanup.release(a.player);
+        a.player = null;
+        a.prepared = false;
+        a.fullscreenInlineReturn = null;
+    }
+    static void bind(MainActivity a, MoviePlayer ready, Cms.Site s, Cms.Video v, Cms.Episode ep,
+            int ticket, int sessionId) {
+        MainActivity controls = a;
+        /* FULL_END */
+    }
+    static LivePlayerHandoff consume(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
+        return consumeMatchingLiveHandoff(a, s, v, ep);
+    }
+    static void adopt(MainActivity a, LivePlayerHandoff handoff) {
+        MoviePlayer ready = a.player = handoff.player;
+        a.prepared = true;
+        a.fullscreenInlineReturn = new InlineReturn(handoff.site, handoff.video, handoff.resolvedEpisode);
+        bind(a, ready, handoff.site, handoff.video, handoff.resolvedEpisode, a.generation, a.fullscreenPlaybackSession);
+        /* FULL_PLAY */
+    }
+    /* FULL */
+}
+
+public class MobilePlayerHandoffChecks {
+    static int checks;
+    static void check(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        checks++;
+    }
+    final MainActivity a = new MainActivity();
+    final MobileInlinePlayer inline = new MobileInlinePlayer(a);
+    final MoviePlayer mp = new MoviePlayer();
+    MobilePlayerHandoffChecks() {
+        a.activeLine.episodes.add(a.activeEpisode);
+        a.inlinePlayer = inline;
+        inline.rawEpisode = inline.resolvedEpisode = a.activeEpisode;
+        inline.player = mp;
+        inline.prepared = true;
+        inline.lastKnownPosMs = mp.pos;
+        inline.lastKnownDurMs = mp.getDuration();
+        inline.bind(mp, inline.loadSerial);
+    }
+    void roundTrip(boolean paused) {
+        MoviePlayer.Completion staleInline = mp.completion;
+        inline.userPaused = paused;
+        mp.playing = false; // buffering and user pause carry different playback intent
+        VideoOutput old = inline.surfaceView;
+        PlaybackController.LivePlayerHandoff handoff = inline.take();
+        check(handoff.player == mp && handoff.playing == !paused, "transfer preserves intent");
+        check(inline.writes.equals(Arrays.asList(mp.pos)), "one inline progress save " + inline.writes);
+        check(mp.releases == 0 && mp.completion == null && mp.disconnected == 0
+                && old.discarded && handoff.retainedSurface == old.retained, "retire the former view only");
+        PlaybackController.setPendingLiveHandoff(a, handoff);
+        check(PlaybackController.consume(a, inline.site, inline.video, a.activeEpisode) == handoff
+                && PlaybackController.consume(a, inline.site, inline.video, a.activeEpisode) == null, "one consumer");
+        PlaybackController.adopt(a, handoff);
+        staleInline.complete(mp);
+        check(inline.completions == 0 && mp.playing == !paused, "no stale inline completion");
+        MoviePlayer.Completion staleFull = mp.completion;
+        a.destination = new MobileInlinePlayer(a);
+        check(PlaybackController.returnToPortraitInline(a), "return to portrait");
+        check(mp.releases == 0 && a.player == null && a.inlinePlayer.player == mp
+                && mp.playing == !paused && a.saves == 1, "same engine, one full checkpoint");
+        Runnable inlineTick = a.ui.pending;
+        staleFull.complete(mp);
+        check(a.ui.pending == inlineTick && a.completions == 0 && a.saves == 1, "late full completion ignored");
+        mp.completion.complete(mp);
+        check(a.inlinePlayer.completions == 1, "new owner receives completion");
+        a.inlinePlayer.detach();
+        check(mp.releases == 1 && mp.completion == null, "exit releases once");
+    }
+    static void callbacks() {
+        for (String change : Arrays.asList("none","exit","page","retry","episode","line","account","owner","finishing","destroyed")) {
+            MobilePlayerHandoffChecks f = new MobilePlayerHandoffChecks();
+            MainActivity a = f.a;
+            f.inline.schedule(f.inline.site, f.inline.video, a.activeLine, a.activeEpisode, f.inline.episodeToken);
+            Runnable queued = a.ui.pending;
+            check(a.ui.delay == 800L && a.resolves == 0, "switch delay");
+            switch (change) {
+                case "exit": f.inline.detach(); break;
+                case "page": a.generation++; break;
+                case "retry": a.playbackResolveSerial++; break;
+                case "episode": a.activeEpisode = new Cms.Episode(); break;
+                case "line": a.activeLine = new Cms.Line(); break;
+                case "account": a.account.epoch++; break;
+                case "owner": a.inlinePlayer = new MobileInlinePlayer(a); break;
+                case "finishing": a.finishing = true; break;
+                case "destroyed": a.destroyed = true; break;
+            }
+            queued.run();
+            check(a.resolves == ("none".equals(change) ? 1 : 0), "inline delayed resolve after " + change);
+        }
+        for (String change : Arrays.asList("none","exit","page","retry","episode","line","screen","finishing","destroyed")) {
+            MobilePlayerHandoffChecks f = new MobilePlayerHandoffChecks();
+            MainActivity a = f.a;
+            PlaybackController.adopt(a, f.inline.take());
+            f.mp.completion.complete(f.mp);
+            check(a.ui.delay == 450 && a.resolves == 0, "EOF retry is deferred");
+            switch (change) {
+                case "exit": PlaybackController.releasePlayer(a,"",""); break;
+                case "page": a.generation++; break;
+                case "retry": a.fullscreenPlaybackSession++; break;
+                case "episode": a.activeEpisode = new Cms.Episode(); break;
+                case "line": a.activeLine = new Cms.Line(); break;
+                case "screen": a.current.player = false; break;
+                case "finishing": a.finishing = true; break;
+                case "destroyed": a.destroyed = true; break;
+            }
+            a.ui.run();
+            check(a.resolves == ("none".equals(change) ? 1 : 0), "full delayed resolve after " + change);
+        }
+    }
+    static void cleanup() {
+        MobilePlayerHandoffChecks f = new MobilePlayerHandoffChecks();
+        f.inline.onActivityStop(true);
+        check(f.inline.isActiveForPip() && !f.mp.visible && f.mp.paused == 0, "PiP preserves engine intent");
+        f.inline.onActivityStart();
+        f.inline.onActivityStop(false);
+        check(!f.inline.isActiveForPip() && f.mp.paused == 1 && f.mp.visible, "stop without PiP pauses");
+        f.inline.onActivityStart();
+        check(!f.mp.playing && f.mp.starts == 0, "resume does not undo pause");
+        f.inline.detach();
+        check(f.mp.releases == 1 && f.inline.writes.size() == 1, "pause then exit saves once");
+
+        f = new MobilePlayerHandoffChecks();
+        f.a.activeEpisode.media.put("_cloudLeaseId","orphan");
+        PlaybackController.LivePlayerHandoff handoff = f.inline.take();
+        PlaybackController.setPendingLiveHandoff(f.a, handoff);
+        Cms.Episode other = new Cms.Episode();
+        other.url = "new";
+        check(PlaybackController.consume(f.a, f.inline.site, f.inline.video, other) == null
+                && handoff.retainedSurface.releases == 1 && f.mp.releases == 1
+                && PersonalNetdiskBrowser.dropped.equals(Arrays.asList("orphan")), "mismatch releases orphan once");
+
+        f = new MobilePlayerHandoffChecks();
+        PlaybackController.adopt(f.a, f.inline.take());
+        check(PlaybackController.returnToPortraitInline(f.a) && f.mp.releases == 1,
+                "failed inline mount releases the retained engine");
+        f = new MobilePlayerHandoffChecks();
+        PlaybackController.adopt(f.a, f.inline.take());
+        f.a.playbackLoading = new View();
+        f.a.destination = new MobileInlinePlayer(f.a);
+        check(PlaybackController.returnToPortraitInline(f.a) && f.a.freshStarts == 1 && f.mp.releases == 1,
+                "an episode switch must not adopt the old player");
+        MainActivity a = new MainActivity();
+        a.current = null;
+        check(!PlaybackController.isFullscreenSessionActive(a,0,0)
+                && PlaybackController.isFullscreenRetrySessionActive(a,0,0,null,null), "null page policy differs");
+    }
+    public static void main(String[] args) {
+        new MobilePlayerHandoffChecks().roundTrip(true);
+        new MobilePlayerHandoffChecks().roundTrip(false);
+        callbacks();
+        cleanup();
+        System.out.println("PASS mobile player handoff (" + checks + " checks)");
+    }
+}
