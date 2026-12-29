@@ -67,18 +67,68 @@ final class TvDanmuProvider implements DanmuProvider {
 
     private final Recent<List<Show>> shows = new Recent<>(6);
     private final Recent<List<Candidate>> episodes = new Recent<>(10);
+    private static final String[] TIMING_FIELDS = {
+            "edition", "version", "timeline", "timelineId", "duration", "durationMs", "durationSec",
+            "offset", "offsetMs", "offsetSec", "timeOffsetMs", "intro", "introMs", "introSec", "introDurationMs"
+    };
+
+    // Missing on both sides is allowed; an invalid explicit field is never evidence.
+    // Keep the unit in the key. In particular, never guess what a bare duration means.
+    private static Map<String,String> timing(JSONObject row) {
+        Map<String,String> result=null;
+        for(String key:TIMING_FIELDS){
+            if(!row.has(key))continue;
+            Object raw=row.opt(key);
+            if(!(raw instanceof String || raw instanceof Number))return null;
+            String value=raw.toString().trim();
+            if(value.isEmpty() || value.length()>128)return null;
+            if(key.startsWith("duration") || key.startsWith("intro") || key.startsWith("offset")
+                    || key.equals("timeOffsetMs")){
+                try {
+                    java.math.BigDecimal n=new java.math.BigDecimal(value);
+                    if((key.startsWith("duration") && n.signum()<=0)
+                            || (key.startsWith("intro") && n.signum()<0))return null;
+                    value=n.stripTrailingZeros().toString();
+                } catch(NumberFormatException | ArithmeticException invalid){return null;}
+            }
+            if(result==null)result=new HashMap<>();
+            result.put(key,value);
+        }
+        return result==null?Collections.emptyMap():Collections.unmodifiableMap(result);
+    }
+
     private static final class Link {
         final String url, tvId, source;
-        volatile int year;
-        volatile long durationMs;
+        final Map<String,String> catalogTiming;
+        volatile Map<String,String> windowTiming=Collections.emptyMap();
 
         Link(String url, JSONObject row, String origin) {
             this.url = url;
             this.source = origin;
-            durationMs = row.optLong("durationMs", 0);
+            catalogTiming = timing(row);
             String id = row.optString("ctTvId", "");
             tvId = "builtin:iqiyi".equals(origin) && url.startsWith("https://www.iqiyi.com/")
                     && id.matches("[1-9][0-9]{0,17}") ? id : "";
+        }
+
+        // A later empty slice or prefetch cannot erase evidence from the mounted preview.
+        void observeWindow(JSONObject reply) {
+            Map<String,String> known = windowTiming;
+            if (known == null) return;
+            Map<String,String> next = timing(reply);
+            if (next == null || known.isEmpty()) {
+                windowTiming = next;
+            } else if (!next.isEmpty() && !next.equals(known)) {
+                Map<String,String> merged = new HashMap<>(known);
+                for (Map.Entry<String,String> entry : next.entrySet()) {
+                    String prior = merged.put(entry.getKey(), entry.getValue());
+                    if (prior != null && !prior.equals(entry.getValue())) {
+                        windowTiming = null;
+                        return;
+                    }
+                }
+                windowTiming = Collections.unmodifiableMap(merged);
+            }
         }
     }
 
@@ -117,13 +167,40 @@ final class TvDanmuProvider implements DanmuProvider {
         return sessions.get(ref) != null || urls.get(ref) != null;
     }
 
+    private static boolean sameEdition(Candidate current, Candidate alternative) {
+        return current.catalogYear > 0 && current.catalogYear == alternative.catalogYear
+                && current.timing != null && current.timing.equals(alternative.timing)
+                && TvDanmuMatch.sameTimeline(current.animeTitle, current.episodeTitle,
+                        alternative.animeTitle, alternative.episodeTitle, current.catalogYear);
+    }
+
+    static boolean confirms(Candidate current, List<Candidate> complete) {
+        for (Candidate match : complete) {
+            if (current.boundEpisodeId.equals(match.boundEpisodeId)) return sameEdition(current, match);
+        }
+        return false;
+    }
+
     boolean sameTimeline(Candidate current, Candidate alternative) {
         Link left = urls.get(current.boundEpisodeId), right = urls.get(alternative.boundEpisodeId);
-        return left != null && right != null && left.year == right.year
-                && !pageKey(left.url).equals(pageKey(right.url))
-                && (left.durationMs <= 0 || right.durationMs <= 0 || left.durationMs == right.durationMs)
-                && TvDanmuMatch.sameTimeline(current.animeTitle, current.episodeTitle,
-                        alternative.animeTitle, alternative.episodeTitle, left.year);
+        return left != null && right != null && !pageKey(left.url).equals(pageKey(right.url))
+                && sameEdition(current, alternative);
+    }
+
+    // A window reader can add duration or alignment information after selection.
+    // Compare only after both actual sessions have returned their current slices.
+    boolean aligned(EpisodeSession current, EpisodeSession alternative, Candidate selected) {
+        Link left = activeUrls.get(current), right = activeUrls.get(alternative);
+        if (left == null || right == null || selected.timing == null
+                || !selected.timing.equals(left.catalogTiming) || !selected.timing.equals(right.catalogTiming))
+            return false;
+        Map<String,String> observed = left.windowTiming;
+        if (observed == null || !observed.equals(right.windowTiming)) return false;
+        for (Map.Entry<String,String> entry : observed.entrySet()) {
+            String expected = selected.timing.get(entry.getKey());
+            if (expected != null && !expected.equals(entry.getValue())) return false;
+        }
+        return true;
     }
 
     static boolean searchable(String keyword) {
@@ -266,8 +343,9 @@ final class TvDanmuProvider implements DanmuProvider {
             if(url.isEmpty() || url.length()>4096)continue;
             String label=row.optString("episodeTitle","");
             String ref="builtin:"+UUID.nameUUIDFromBytes((origin+"\n"+url).getBytes(StandardCharsets.UTF_8));
-            pending.put(ref,new Link(url,row,origin));
-            list.add(new Candidate(origin,id,data.optString("animeTitle",""),ref,label,1));
+            Link link=new Link(url,row,origin);
+            pending.put(ref,link);
+            list.add(new Candidate(origin,id,data.optString("animeTitle",""),ref,label,1,0,link.catalogTiming));
         }
         token.throwIfCancelled();
         for(Map.Entry<String,Link> e:pending.entrySet())urls.put(e.getKey(),e.getValue());
@@ -374,12 +452,15 @@ final class TvDanmuProvider implements DanmuProvider {
             try {
                 List<Candidate> choices=listEpisodes(show.origin,show.id,token);
                 List<String> labels=new ArrayList<>();
-                Map<String,String> seen=new HashMap<>();
+                Map<String,Candidate> seen=new HashMap<>();
                 Set<String> conflicts=new HashSet<>();
+                Set<String> timingConflicts=new HashSet<>();
                 for(Candidate item:choices){
                     if((labels.size()&31)==0)token.throwIfCancelled();
                     String label=TvDanmuMatch.episodeLabel(show.name,item.episodeTitle);
-                    String prior=seen.put(item.boundEpisodeId,label);
+                    Candidate earlier=seen.put(item.boundEpisodeId,item);
+                    String prior=earlier==null?null:TvDanmuMatch.episodeLabel(show.name,earlier.episodeTitle);
+                    if(earlier!=null && !Objects.equals(earlier.timing,item.timing))timingConflicts.add(item.boundEpisodeId);
                     if(prior!=null && !prior.equals(label))conflicts.add(item.boundEpisodeId);
                     labels.add(label.equals(prior)?"":label);
                 }
@@ -390,11 +471,12 @@ final class TvDanmuProvider implements DanmuProvider {
                 if(conflicts.contains(picked.boundEpisodeId))continue;
                 Link link=urls.get(picked.boundEpisodeId);
                 if(link==null)continue;
-                link.year=TvDanmuMatch.releaseYear(show.name,show.year);
                 String page=pageKey(link.url);
                 Candidate prior=pages.get(page);
                 if(prior==null || "builtin:360".equals(prior.sourceOrigin))
-                    pages.put(page,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1));
+                    pages.put(page,new Candidate(show.origin,show.id,show.name,picked.boundEpisodeId,picked.episodeTitle,1,
+                            TvDanmuMatch.releaseYear(show.name,show.year),
+                            timingConflicts.contains(picked.boundEpisodeId)?null:picked.timing));
             } catch(IOException failed){token.throwIfCancelled();}
         }
         token.throwIfCancelled();
@@ -517,8 +599,7 @@ final class TvDanmuProvider implements DanmuProvider {
                 long called=System.nanoTime();
                 JSONObject reply=call("window",args("url",link.url,"startMs",start,"endMs",end,
                         "ctTvId",link.tvId),8000,token);
-                long duration=reply.optLong("durationMs",0);
-                if(duration>0)link.durationMs=duration;
+                link.observeWindow(reply);
                 engineNanos=System.nanoTime()-called;
                 JSONArray bridge=reply.optJSONArray("comments");
                 bridgeRows=bridge==null?0:bridge.length();
