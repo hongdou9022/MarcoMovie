@@ -57,6 +57,7 @@ import 'windows/windows_records.dart';
 import '../core/cloudtv_windows.dart';
 import '../core/windows_live.dart';
 import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
+import '../core/windows_search_session.dart';
 import 'windows/windows_search_stats.dart';
 import 'windows/windows_drive_browser.dart';
 import 'windows/windows_title_suggestions.dart';
@@ -107,6 +108,7 @@ import 'source_verification_dialog.dart';
 import 'spider_extensions_panel.dart';
 import 'windows_appearance.dart';
 part 'windows_shell.dart';
+part 'windows/windows_search_progress.dart';
 /// Immutable per-task privacy & grouping identity resolved once per refresh by
 /// [OfflineDownloadsResolver].
 class OfflineTaskResolution {
@@ -830,7 +832,15 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   bool _isHidingToTray = false;
   Future<void>? _closingHistoryFlush;
   int _tabIndex = 0;
-  String _windowsPage = 'home';
+  String _windowsPageValue = 'home';
+  String get _windowsPage => _windowsPageValue;
+  set _windowsPage(String page) {
+    if (Platform.isWindows && _windowsPageValue == 'search' && page != 'search') {
+      _searchEpoch++;
+      _stopWindowsSearch();
+    }
+    _windowsPageValue = page;
+  }
   bool? _windowsNavExpandedOverride;
   LiveChannel? _windowsLiveChannel;
   int _windowsLiveLine = 0;
@@ -897,6 +907,17 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   bool _searchPerformed = false;
   bool _searching = false;
   int _searchEpoch = 0;
+  WindowsSearchSession? _windowsSourceSearch;
+
+  void _stopWindowsSearch() {
+    final old = _windowsSourceSearch;
+    _windowsSourceSearch = null;
+    if (old == null) return;
+    old.retire();
+    _searchNotices.clear();
+    _searchVerificationSites.clear();
+    _searching = false;
+  }
   StreamSubscription<(CmsSite, List<CmsVideo>)>? _searchSubscription;
   final ValueNotifier<int> _searchStateRevision = ValueNotifier<int>(0);
   void _notifySearchUi() {
@@ -2863,6 +2884,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   Future<void> _executeWindowExit() async {
     if (_isClosingWindow) return;
     _isClosingWindow = true;
+    if (Platform.isWindows) {
+      _searchEpoch++;
+      _stopWindowsSearch();
+    }
     final isWindowsDesktop = _isWindowsDesktopHost;
     if (isWindowsDesktop) {
       await _captureWindowsBoundsBeforeHideOrExit();
@@ -2993,6 +3018,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
 
   void _onWindowsAccountChanged() {
     if (!mounted) return;
+    _searchController.clear();
+    _searchKeyword = '';
+    _searchSiteFilterKey = '';
     _privateSessionUnlocked = false;
     _reloadSavedConfig(bypassHomeSnapshot: true);
   }
@@ -3012,6 +3040,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (widget.storage != oldWidget.storage) {
       oldWidget.storage.watchHistoryRevision.removeListener(_onWatchHistoryRevision);
       if (Platform.isWindows) {
+        _searchEpoch++;
+        _stopWindowsSearch();
+        _searchResults.clear();
+        _searchController.clear();
+        _searchKeyword = '';
+        _searchSiteFilterKey = '';
+        _searchPerformed = false;
         oldWidget.storage.windowsMountsChanged.removeListener(_onWindowsMountsChanged);
         oldWidget.storage.windowsFavoritesChanged.removeListener(_onWindowsMountsChanged);
         widget.storage.windowsMountsChanged.addListener(_onWindowsMountsChanged);
@@ -3126,6 +3161,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (_liveProbeAbort != null && !_liveProbeAbort!.isCompleted) {
       _liveProbeAbort!.complete();
     }
+    _windowsSourceSearch?.dispose();
     _searchSubscription?.cancel();
     if (!_isClosingWindow) {
       unawaited(CatPawHost.instance.close());
@@ -3172,6 +3208,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     ++_categoryEpoch;
     ++_liveEpoch;
     ++_searchEpoch;
+    _stopWindowsSearch();
     _searchSubscription?.cancel();
     _searchSubscription = null;
     _searchResults.clear();
@@ -4127,20 +4164,36 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   Future<void> _runGlobalSearch(String keyword) async {
     final trimmed = keyword.trim();
-    if (trimmed.isEmpty || _config == null) return;
+    if (trimmed.isEmpty || _config == null || !mounted) return;
+    final desktop = Platform.isWindows && isWindowsDesktopUi &&
+        WindowsAppearanceScope.maybeOf(context) != null;
+    if (desktop && _isClosingWindow) return;
     final epoch = ++_searchEpoch;
-    final profile = widget.storage.windowsCatalog;
+    final storage = widget.storage;
+    final profile = storage.windowsCatalog;
+    final account = desktop ? storage.windowsAccountChanged.value : null;
+    final catalogAtStart = desktop ? profile?.config : null;
+    bool accepted() {
+      if (!mounted || epoch != _searchEpoch) return false;
+      if (!desktop) return true;
+      return identical(widget.storage, storage) &&
+          account == storage.windowsAccountChanged.value &&
+          identical(storage.windowsCatalog, profile) &&
+          identical(catalogAtStart, profile?.config);
+    }
+    _stopWindowsSearch();
     await _searchSubscription?.cancel();
+    if (desktop && !accepted()) return;
     if (profile != null) {
       await profile.routes.refresh();
-      if (!mounted || epoch != _searchEpoch || widget.storage.windowsCatalog != profile) return;
+      if (!accepted() || widget.storage.windowsCatalog != profile) return;
     }
     _searchSubscription = null;
     await widget.storage.addSearchKeyword(
       trimmed,
       forPrivate: _privateSessionUnlocked,
     );
-    if (!mounted || epoch != _searchEpoch) return;
+    if (!accepted()) return;
     final allSites = _visibleSupportedSites;
     final hasSelectedSite = _searchSiteFilterKey.isNotEmpty &&
         allSites.any((s) => '${s.subscriptionId}:${s.key}' == _searchSiteFilterKey);
@@ -4160,6 +4213,31 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _searchPerformed = true;
     });
     _notifySearchUi();
+    if (desktop) {
+      final session = WindowsSearchSession(widget.client, trimmed, orderedSites,
+          accepts: accepted, exact: profile != null && _windowsExactSearch);
+      _windowsSourceSearch = session;
+      session.addListener(() {
+        if (!session.current || !identical(_windowsSourceSearch, session)) return;
+        setState(() {
+          _searching = session.searching;
+          _searchResults
+            ..clear()
+            ..addAll(session.results);
+          _searchNotices.clear();
+          _searchVerificationSites.clear();
+          for (final line in session.lines) {
+            if (!line.failed) continue;
+            final key = WindowsSearchSession.keyOf(line.site);
+            _searchNotices[key] = line.notice;
+            if (line.verification) _searchVerificationSites[key] = line.site;
+          }
+        });
+        _notifySearchUi();
+      });
+      session.start();
+      return;
+    }
     Stream<(CmsSite,List<CmsVideo>)> start() => widget.client
         .searchAcrossSites(
           orderedSites,
@@ -4212,6 +4290,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   void _resetGlobalSearch() {
     _searchEpoch++;
+    _stopWindowsSearch();
     final activeSub = _searchSubscription;
     _searchSubscription = null;
     if (activeSub != null) {
@@ -4579,6 +4658,10 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final source = anchor;
     final painted = ohos ? PosterExpandRoute.paintedCoverOf(source) : null;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (_windowsSourceSearch?.searching == true) {
+      _searchEpoch++;
+      _stopWindowsSearch();
+    }
     if (_searchSubscription != null) {
       _searchEpoch++;
       final activeSub = _searchSubscription;

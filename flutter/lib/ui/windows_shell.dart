@@ -3019,11 +3019,22 @@ extension _WindowsShell on _AdaptiveShellState {
       : _windowsEmpty('网站暂无可用线路', '观影记录仍保存在当前账号中。',
           button: '账号与设备', action: _windowsAccount);
   Widget _windowsSearch(double pad) {
+    final session = _windowsSourceSearch;
+    void showProgress() {
+      if (session != null) {
+        _showWindowsSearchProgress(context, session, widget.client);
+      }
+    }
     final entries = <String, CmsSite>{
       for (final site in _visibleSupportedSites)
         '${site.subscriptionId}:${site.key}': site,
       for (final row in _searchResults)
         '${row.$1.subscriptionId}:${row.$1.key}': row.$1,
+    };
+    final labels = <String, String>{
+      for (final (index, entry) in entries.entries.indexed)
+        entry.key: session?.labelFor(entry.value) ??
+            windowsSearchLineLabel(entry.value, index + 1, _searchKeyword),
     };
     final preferredSiteKey = _activeSite == null
         ? null
@@ -3031,8 +3042,8 @@ extension _WindowsShell on _AdaptiveShellState {
     final allGroups = WorkAggregation.aggregateSearchResults(
       results: _searchResults,
       editionOf: widget.storage.windowsCatalog == null ? null : WindowsEpisodes.videoEdition,
-      query: _searchController.text,
-      sourceLabelOf: (site) => site.name,
+      query: _searchKeyword,
+      sourceLabelOf: (site) => labels[WindowsSearchSession.keyOf(site)] ?? '片源',
       preferredSiteKey: preferredSiteKey,
     );
     final groups = _searchSiteFilterKey.isEmpty
@@ -3178,8 +3189,8 @@ extension _WindowsShell on _AdaptiveShellState {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 168),
                         child: Tooltip(
-                          message: entry.value.name,
-                          child: WinButton(entry.value.name,
+                          message: labels[entry.key]!,
+                          child: WinButton(labels[entry.key]!,
                               selected: entry.key == _searchSiteFilterKey,
                               onPressed: () => _updateWindowsState(
                                   () => _searchSiteFilterKey = entry.key)),
@@ -3189,8 +3200,21 @@ extension _WindowsShell on _AdaptiveShellState {
                 ],
               )),
           if (_searching) const LinearProgressIndicator(minHeight: 2),
-          if (!_searching && _searchNotices.isNotEmpty && _searchResults.isNotEmpty)
-            Text('已找到 ${_searchResults.length} 项 · ${_searchNotices.length} 个片源未完成'),
+          if (session != null && session.lines.isNotEmpty)
+            Row(children: [
+              Expanded(child: Text([
+                '已找到 ${allGroups.length} 项',
+                if (_searching) '正在搜索',
+                if (_searchNotices.isNotEmpty) '${_searchNotices.length} 个片源未完成',
+              ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: winMuted(context)))),
+              TextButton.icon(
+                key: const ValueKey('win-search-progress'),
+                onPressed: showProgress,
+                icon: const Icon(Icons.list_alt, size: 16),
+                label: const Text('线路进度'),
+              ),
+            ]),
           const SizedBox(height: 16),
           Expanded(
               child: groups.isEmpty
@@ -3222,7 +3246,9 @@ extension _WindowsShell on _AdaptiveShellState {
             verificationSites:
                 Map<String, CmsSite>.unmodifiable(_searchVerificationSites),
             client: widget.client,
-            onVerified: (site) => unawaited(_retryVerifiedSearch(site)),
+            onDetails: session == null ? null : showProgress,
+            onVerified: session?.verified ??
+                (site) => unawaited(_retryVerifiedSearch(site)),
           ),
         ),
       ],
@@ -5098,6 +5124,7 @@ class WindowsSearchNoticeToast extends StatefulWidget {
   final Map<String, CmsSite> verificationSites;
   final CmsClient client;
   final ValueChanged<CmsSite> onVerified;
+  final VoidCallback? onDetails;
   final Duration autoDismissDuration;
 
   const WindowsSearchNoticeToast({
@@ -5107,6 +5134,7 @@ class WindowsSearchNoticeToast extends StatefulWidget {
     required this.verificationSites,
     required this.client,
     required this.onVerified,
+    this.onDetails,
     this.autoDismissDuration = const Duration(milliseconds: 4200),
   });
 
@@ -5145,6 +5173,7 @@ class _WindowsSearchNoticeToastState extends State<WindowsSearchNoticeToast> {
     if (widget.notices.isEmpty) {
       _hideTimer?.cancel();
       _hideTimer = null;
+      _snapshotEntries = const [];
       _lastSignature = '';
       _lastEpoch = widget.searchEpoch;
       if (_visible) {
@@ -5341,13 +5370,14 @@ class _WindowsSearchNoticeToastState extends State<WindowsSearchNoticeToast> {
                         const SizedBox(width: 8),
                         SourceVerificationButton(
                           client: widget.client,
+                          key: ValueKey(widget.searchEpoch),
                           site: firstVerifySite,
                           onVerified: () async {
                             widget.onVerified(firstVerifySite);
                           },
                         ),
                       ],
-                      if (count > 1) ...[
+                      if (count > 1 || widget.onDetails != null) ...[
                         const SizedBox(width: 6),
                         TextButton(
                           key: const ValueKey(
@@ -5362,7 +5392,7 @@ class _WindowsSearchNoticeToastState extends State<WindowsSearchNoticeToast> {
                             minimumSize: Size.zero,
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          onPressed: () => _showAllNoticesDialog(context),
+                          onPressed: widget.onDetails ?? () => _showAllNoticesDialog(context),
                           child: const Text(
                             '详情',
                             style: TextStyle(

@@ -1459,6 +1459,7 @@ class CmsClient {
   Future<String> _invokeWexGateway(CmsSite site, String scope,
       String action, Map<String, dynamic> params) async {
     _checkWexScope(site, scope);
+    if (action == 'search') _markWindowsSearchGateway();
     final String raw;
     try {
       // A cold Android plugin may still be loading after the normal 20s.
@@ -2158,12 +2159,26 @@ class CmsClient {
     return CspBridge.mergeChildListings(children, page);
   }
   static final _windowsSearchAttempt = Object();
+  static final _windowsSearchFlight = Object();
+
+  // Mark the actual invocation, not gateway configuration or eligibility.
+  static void _markWindowsSearchGateway() {
+    if (!Platform.isWindows) return;
+    final flight = Zone.current[_windowsSearchFlight] as WindowsSearchFlight?;
+    flight?.markGateway();
+  }
+
   static CmsListing _parseSearch(String raw) {
     final attempt = Zone.current[_windowsSearchAttempt] as WindowsSearchAttempt?;
-    if (attempt == null) return CmsParser.parseListing(raw);
+    final flight = Zone.current[_windowsSearchFlight] as WindowsSearchFlight?;
+    if (attempt == null && flight == null) return CmsParser.parseListing(raw);
+    void mark(WindowsSearchOutcome result) {
+      attempt?.envelope = result;
+      flight?.envelope = result;
+    }
     return CmsParser.parseListing(raw, observeEnvelope:(decoded) {
       if (decoded == null) {
-        attempt.envelope = WindowsSearchOutcome.failure;
+        mark(WindowsSearchOutcome.failure);
         return;
       }
       try {
@@ -2171,17 +2186,17 @@ class CmsClient {
         final status = [decoded['code'], decoded['status']].map((s)=>s.toString());
         if (status.contains('401') || status.contains('403') ||
             RegExp('验证码|人机验证|captcha|verification_required',caseSensitive:false).hasMatch(msg)) {
-          attempt.envelope = WindowsSearchOutcome.ignore;
+          mark(WindowsSearchOutcome.ignore);
         } else {
           final list = CmsParser.extractRawVideoList(decoded);
           if (list is! List || status.any((s)=>(int.tryParse(s)??0)>=400)) {
-            attempt.envelope = WindowsSearchOutcome.failure;
+            mark(WindowsSearchOutcome.failure);
           } else {
             _validateCmsJsonEnvelope(decoded,hasVideos:list.isNotEmpty);
           }
         }
       } catch (_) {
-        attempt.envelope = WindowsSearchOutcome.failure;
+        mark(WindowsSearchOutcome.failure);
       }
     });
   }
@@ -2209,6 +2224,7 @@ class CmsClient {
     site = site.resolvedAdapterSite;
     _requireSourceAdapter(site);
     if (_usesSpiderGateway(site)) {
+      _markWindowsSearchGateway();
       final raw = await _callSpiderGateway(site, 'search', {
         'wd': keyword.trim(),
         'pg': page,
@@ -4800,11 +4816,17 @@ class CmsClient {
           nextIndex < runnableSites.length) {
         final site = runnableSites[nextIndex++];
         final journal=Platform.isWindows?WindowsRoutes.owners[site]:null;
-        final attempt = scope == null ? null : journal?.searchBook.begin(scope, site.key, keyword);
+        final attempt = scope == null || !scope.sample
+            ? null
+            : journal?.searchBook.begin(scope, site.key, keyword);
         final hit = attempt?.cached();
         inFlight++;
         final abort = Completer<void>();
         requests.add(abort);
+        final flight = scope?.onDispatch == null
+            ? null
+            : WindowsSearchFlight(abort, cached: hit != null);
+        if (flight != null) scope!.onDispatch!(site, flight);
         final perSiteTimeout = Duration(
           seconds: _wexScope(site) != null && _shareableWexSite(site)
               ? 35
@@ -4812,15 +4834,37 @@ class CmsClient {
         );
         final response = hit != null
             ? Future.value(CmsListing(videos: hit))
-            : runZoned(() => fetchSearch(site, keyword), zoneValues: {
-                _cancelKey: abort, if (attempt != null) _windowsSearchAttempt: attempt
-              });
-        response.timeout(perSiteTimeout).then((listing) {
-          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
-          final videos = hit ?? attempt?.delivered(listing.videos) ?? listing.videos;
-          if (videos.isNotEmpty) controller.add((site, videos));
+            : runZoned(() => flight == null
+                ? fetchSearch(site, keyword)
+                : Future<CmsListing>.sync(() => fetchSearch(site, keyword)),
+                zoneValues: {
+                  _cancelKey: abort,
+                  if (attempt != null) _windowsSearchAttempt: attempt,
+                  if (flight != null) _windowsSearchFlight: flight,
+                });
+        // A superseded line may ignore cancellation. Release its slot now and
+        // reject its late result before it reaches the cache or counters.
+        final pending = flight == null ? response : Future.any<CmsListing>([
+          response,
+          abort.future.then((_) => const CmsListing()),
+        ]);
+        bool accepts() => !cancelled && !controller.isClosed &&
+            (flight == null || !abort.isCompleted) && scope?.accepts() != false;
+        pending.timeout(perSiteTimeout).then((listing) {
+          if (!accepts()) return;
+          flight?.finish();
+          final videos = hit ?? attempt?.delivered(listing.videos) ??
+              (flight != null && scope!.exact
+                  ? listing.videos.where((v) => v.title.trim() == keyword.trim()).toList()
+                  : listing.videos);
+          if (videos.isNotEmpty) {
+            controller.add((site, videos));
+          } else {
+            flight?.onEmpty?.call(flight.envelope);
+          }
         }).catchError((Object error) {
-          if (cancelled || controller.isClosed || scope?.accepts()==false) return;
+          if (!accepts()) return;
+          flight?.finish();
           attempt?.error(error, verification: needsSourceVerification(site,error));
           onSourceError?.call(site, error);
         }).whenComplete(() {

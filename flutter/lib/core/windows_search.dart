@@ -3,13 +3,46 @@ part of 'windows_routes.dart';
 /// Only explicit aggregate searches enter this scope. Detail recovery, provider
 /// verification and manual URL resolution must not change the counters.
 class WindowsSearchScope {
-  WindowsSearchScope(this.accepts, {this.exact = false});
+  WindowsSearchScope(this.accepts,
+      {this.exact = false, this.sample = true, this.onDispatch});
+  // A post-verification reload must not affect aggregate search statistics.
+  final bool sample;
+  final void Function(CmsSite, WindowsSearchFlight)? onDispatch;
   final bool Function() accepts;
   final bool exact;
   static final _key = Object();
   static WindowsSearchScope? get current =>
       Zone.current[_key] as WindowsSearchScope?;
   T run<T>(T Function() start) => runZoned(start, zoneValues: {_key: this});
+}
+
+/// Ephemeral diagnostics for one dispatched desktop search. No response,
+/// keyword, device, account or configuration data is collected here.
+class WindowsSearchFlight {
+  WindowsSearchFlight(this._abort, {required this.cached});
+  final Completer<void> _abort;
+  final bool cached;
+  final _clock = Stopwatch()..start();
+  bool _gateway = false;
+  bool get gateway => _gateway;
+  void Function()? onGateway;
+  void markGateway() {
+    if (_gateway || !pending) return;
+    _gateway = true;
+    onGateway?.call();
+  }
+
+  bool get pending => _clock.isRunning && !_abort.isCompleted;
+  int get elapsedMs => _clock.elapsedMilliseconds;
+  WindowsSearchOutcome? envelope;
+  void Function(WindowsSearchOutcome? envelope)? onEmpty;
+
+  void cancel() {
+    if (pending) _abort.complete();
+    _clock.stop();
+  }
+
+  void finish() => _clock.stop();
 }
 
 enum WindowsSearchOutcome { hit, empty, failure, timeout, ignore }
