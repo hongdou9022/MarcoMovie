@@ -140,6 +140,31 @@ class ProjectionCheck {
     static void require(boolean ok) {
         if (!ok) throw new AssertionError("episode conflict scope");
     }
+    void sameTitle() throws Exception {
+        JSONObject foreign=new JSONObject().put("site","ct@other@ct_library-only")
+                .put("id","first").put("title","Same show").put("position",47123);
+        raw.put(Prefs.WATCH_HISTORY,new JSONArray().put(foreign).toString());
+        for(String media:new String[]{"first","second","cut"}){
+            titles.put(media,new JSONObject().put("title","Same show"));
+            history.put(media,new JSONObject().put("mediaId",media)
+                    .put("editionId",media.equals("cut")?"short":"main")
+                    .put("episodeId",media.equals("second")?"s02-e1":"s01-e1")
+                    .put("watchedAt",media.equals("second")?300:media.equals("cut")?200:100));
+        }
+        favorites.put("cut",new JSONObject().put("mediaId","cut").put("addedAt",101));
+        for(int refresh=0;refresh<2;refresh++){
+            progressReads.clear();
+            JSONArray rows=project(2);
+            require(rows.length()==4 && rows.getJSONObject(0).similar(foreign));
+            require("second".equals(rows.getJSONObject(1).getString("cloudMedia")));
+            require("cut".equals(rows.getJSONObject(2).getString("cloudMedia")));
+            require("first".equals(rows.getJSONObject(3).getString("cloudMedia")));
+            require(progressReads.size()==3 && progressReads.containsAll(Arrays.asList(
+                    "first\nmain\ns01-e1","second\nmain\ns02-e1","cut\nshort\ns01-e1")));
+            JSONArray saved=new JSONArray(raw.getString(Prefs.FAVORITES,"[]"));
+            require(saved.length()==1 && saved.getJSONObject(0).getString("id").equals("cut"));
+        }
+    }
     void libraryOnly(boolean pendingEdit,boolean missing) throws Exception {
         String site=prefix+"library-only", ref=key("history",site,"work");
         JSONObject card=new JSONObject().put("site",site).put("id","work")
@@ -301,6 +326,8 @@ class ProjectionCheck {
         return time!=null ? time : row.optLong("updated",now);
     }
     public static void main(String[] args) throws Exception {
+        new ProjectionCheck().sameTitle();
+        System.out.println("Same-title season, cut, favorite and foreign account projections passed");
         for(boolean pending : new boolean[]{true,false})for(boolean missing : new boolean[]{false,true})
             new ProjectionCheck().libraryOnly(pending,missing);
         for(boolean pending : new boolean[]{true,false})new ProjectionCheck().libraryOnlyFavorite(pending);
