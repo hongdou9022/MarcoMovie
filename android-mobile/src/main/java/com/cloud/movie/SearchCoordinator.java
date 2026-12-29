@@ -168,7 +168,11 @@ public final class SearchCoordinator implements AutoCloseable {
         }
     }
 
-    private static synchronized void onJobWedged(String siteKey) {
+    private static synchronized boolean registerWedged(Job job) {
+        // Publish the flag under the same lock that removes the counters. A worker
+        // that claims cleanup in finally cannot decrement before this registration.
+        if (job.exited.get() || !job.wedged.compareAndSet(false, true)) return false;
+        String siteKey = job.site.key;
         wedgedWorkers++;
         if (siteKey != null && !siteKey.isEmpty()) {
             AtomicInteger counter = WEDGED_SITES.get(siteKey);
@@ -181,6 +185,7 @@ public final class SearchCoordinator implements AutoCloseable {
             WEDGED_AT_NANOS.put(siteKey, System.nanoTime());
         }
         syncPoolCapacity();
+        return true;
     }
 
     private static void onWedgedJobExited(String siteKey) {
@@ -558,11 +563,11 @@ public final class SearchCoordinator implements AutoCloseable {
         }
 
         void markWedgedIfRunning() {
-            if (started && !exited.get() && wedged.compareAndSet(false, true)) {
-                onJobWedged(site.key);
-                if (exited.get() && wedged.compareAndSet(true, false)) {
-                    onWedgedJobExited(site.key);
-                }
+            if (!started || !registerWedged(this)) return;
+            // Exit can precede the CAS inside registerWedged. In that case the
+            // worker did not see the flag and the timer owns cleanup.
+            if (exited.get() && wedged.compareAndSet(true, false)) {
+                onWedgedJobExited(site.key);
             }
         }
 
