@@ -238,6 +238,7 @@ final class TvPlayerMoreSheet {
         if (a == null || a.isFinishing() || sections == null || sections.isEmpty()) return null;
 
         final TvRemoteDialog dialog = new TvRemoteDialog(a);
+        if (a.playbackObserver != null) a.playbackObserver.created(dialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         final int[] initialLoc = findInitialTabAndItem(sections, initialFocusActionIndex);
@@ -524,7 +525,9 @@ final class TvPlayerMoreSheet {
             win.setAttributes(lp);
         }
 
+        if (a.playbackObserver != null) a.playbackObserver.beforeShow(dialog, panel);
         dialog.show();
+        if (a.playbackObserver != null) a.playbackObserver.shown(dialog);
         return dialog;
     }
 

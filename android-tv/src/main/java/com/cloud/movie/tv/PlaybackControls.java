@@ -7313,6 +7313,7 @@ final class PlaybackControls {
 
     void more(int initialFocusActionIndex) {
         if (site == null) return;
+        if (a.playbackObserver != null) a.playbackObserver.more(this);
         if (LiveController.isTvLivePlayback(a)) {
             moreLiveSettings(initialFocusActionIndex, () -> TvLiveQuickPanel.show(a));
             return;

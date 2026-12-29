@@ -1,0 +1,121 @@
+package com.cloud.movie.tv;
+
+import android.os.SystemClock;
+import java.util.ArrayList;
+import java.util.List;
+
+/** A single instrumentation run. Only a fixed vocabulary and numbers can leave the process. */
+final class PlaybackTrace {
+    enum Event {
+        START("sdk mode"), HOME(""), HOME_MOVE("key moved"), OPEN(""), GUIDE(""),
+        TIMEOUT("stage"), FAILED("stage"), OBSERVER_LOST(""),
+        SEND("key up"), KEY("key up age repeat more dialog"), SENT("key up"),
+        TOOLBAR("visible focused"), MORE("owner"), CREATED(""), SHOW(""), SHOWN("visible"),
+        LAYOUT("w h"), FOCUS("present"), WINDOW("present"),
+        MENU("owner showing laidOut focus window heading tab"), CLOSED(""), RETURNED(""),
+        PREPARE("p"), FRAME("p pos"), TRACKS("p audio selected"),
+        STATE("p event state intent playing pos buffered"), PAUSE(""), OUTPUT("p pos"),
+        UNDERRUN("p pos buffered size duration sinceFeed age"),
+        REQUEST("p r start end range"), RESPONSE("p r status first last total length"),
+        END("p r received"), INPUT("p fault r start end status first last total length received pos peek kind"),
+        LOAD_ERROR("p fault task start length loaded kind http"),
+        PLAYER_ERROR("p fault code kind pos buffered"),
+        WAIT("posted delay"), QUEUE("samples max pending"), STOP("stage ok");
+
+        final String[] fields;
+        Event(String names) {
+            fields = names.isEmpty() ? new String[0] : names.split(" ");
+        }
+    }
+
+    private final long origin = SystemClock.uptimeMillis();
+    private final List<Row> rows = new ArrayList<>();
+    private int regular, priority, dropped, sent;
+    private int samples, underruns, states, errors;
+    private int lastMenu = -1;
+    private long pendingAt = -1, maxWait;
+
+    private static final class Row {
+        final long ms;
+        final Event event;
+        final long[] values;
+
+        Row(long ms, Event event, long[] values) {
+            this.ms = ms;
+            this.event = event;
+            this.values = values;
+        }
+    }
+
+    static int bit(boolean yes) {
+        return yes ? 1 : 0;
+    }
+
+    synchronized void add(Event event, long... values) {
+        if (values.length != event.fields.length) throw new AssertionError(event);
+        if (event == Event.UNDERRUN) underruns++;
+        if (event == Event.STATE) states++;
+        if (event == Event.PLAYER_ERROR) errors++;
+        boolean frequent = (event == Event.STATE && values[1] < 3) || event == Event.UNDERRUN || event == Event.WAIT
+                || event == Event.REQUEST || event == Event.RESPONSE || event == Event.END;
+        // Reserve space for the menu and faults even during a storm of player callbacks.
+        if (frequent ? regular++ >= 768 : priority++ >= 256) {
+            dropped++;
+            return;
+        }
+        rows.add(new Row(SystemClock.uptimeMillis() - origin, event, values));
+    }
+
+    /** Report every changed condition, including a focus or window lost after first layout. */
+    boolean menu(boolean same, boolean visible, boolean laidOut, boolean focus,
+            boolean window, boolean heading, boolean tab) {
+        int bits = bit(same) | bit(visible) << 1 | bit(laidOut) << 2 | bit(focus) << 3
+                | bit(window) << 4 | bit(heading) << 5 | bit(tab) << 6;
+        if (bits != lastMenu) {
+            lastMenu = bits;
+            add(Event.MENU, bit(same), bit(visible), bit(laidOut), bit(focus),
+                    bit(window), bit(heading), bit(tab));
+        }
+        return same && visible && laidOut && focus && window && heading && tab;
+    }
+
+    /** Called from the watchdog. Never let probes accumulate on a busy UI. */
+    synchronized boolean beginPing() {
+        if (pendingAt != -1) return false;
+        pendingAt = SystemClock.uptimeMillis();
+        return true;
+    }
+
+    synchronized void delivered() {
+        if (pendingAt < 0) return;
+        long delay = SystemClock.uptimeMillis() - pendingAt;
+        if (delay >= 750) add(Event.WAIT, pendingAt - origin, delay);
+        maxWait = Math.max(maxWait, delay);
+        samples++;
+        pendingAt = -1;
+    }
+
+    synchronized String drain() {
+        StringBuilder out = new StringBuilder();
+        while (sent < rows.size()) {
+            Row row = rows.get(sent++);
+            out.append("CT127 t=").append(row.ms).append(' ').append(row.event.name());
+            for (int i = 0; i < row.values.length; i++) {
+                out.append(' ').append(row.event.fields[i]).append('=').append(row.values[i]);
+            }
+            out.append('\n');
+        }
+        return out.toString();
+    }
+
+    synchronized boolean failed() {
+        return errors != 0;
+    }
+
+    synchronized String finish(int stage, boolean ok) {
+        add(Event.QUEUE, samples, maxWait, pendingAt < 0 ? -1 : SystemClock.uptimeMillis() - pendingAt);
+        add(Event.STOP, stage, bit(ok));
+        return drain() + "CT127 TOTAL underruns=" + underruns + " states=" + states
+                + " errors=" + errors + " dropped=" + dropped + " stage=" + stage + " ok=" + bit(ok) + "\n";
+    }
+}

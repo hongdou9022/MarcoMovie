@@ -18,6 +18,7 @@ import java.util.concurrent.*;
 
 /** Independent first native build. No original APK code or artwork is embedded. */
 public final class MainActivity extends Activity {
+    TvPlaybackObserver playbackObserver;
     String cloudCatalogLabel="";
     boolean cloudPlayingManaged;
     Cms.Site cloudPlayingSite;
@@ -5229,6 +5230,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (playbackObserver != null && event != null) playbackObserver.key(null, event);
         if (event != null
                 && event.getAction() == KeyEvent.ACTION_DOWN
                 && current != null
