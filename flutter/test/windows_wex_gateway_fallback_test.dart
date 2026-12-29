@@ -12,6 +12,7 @@ import 'package:marco_movie/core/models.dart';
 import 'package:marco_movie/core/spider_gateway.dart';
 import 'package:marco_movie/core/spider_plugin_registry.dart';
 import 'package:marco_movie/core/windows_catalog.dart';
+import 'package:marco_movie/core/windows_search_session.dart';
 import 'ct52_drives_test.dart' show storageForTest;
 import 'guard_source_test.dart' show PortHost;
 
@@ -119,6 +120,51 @@ void main() {
   setUp(() => registry.setGatewayConfig(_gateway));
   tearDown(registry.resetForTesting);
   group('CT121 Windows WEX', () {
+    test('CT131 reports only an invoked gateway, never its request or response', () async {
+      final f = _Fixture()
+        ..failureCode = 'drpy_http_connection_failed'
+        ..status = 502;
+      final session = WindowsSearchSession(f.client, '私有搜索词', [_source],
+          accepts: () => true, exact: false);
+      addTearDown(session.dispose);
+      Future<WindowsSearchLine> dispatch(void Function() start) async {
+        final done = Completer<void>();
+        void changed() {
+          if (!session.searching && !done.isCompleted) done.complete();
+        }
+        session.addListener(changed);
+        start();
+        await done.future.timeout(const Duration(seconds: 5));
+        session.removeListener(changed);
+        final result = session.lines.single;
+        expect(result.notice, isNot(matches(
+            'invalid|import-only|private|1234|abcdef00|私有搜索词|owner|http|Exception')));
+        return result;
+      }
+
+      final local = await dispatch(session.start);
+      expect(local.detail, startsWith('本机'));
+      expect(local.detail, contains('片源连接失败'));
+      expect(local.notice, isNot(matches('网关|配对|不支持|兼容')));
+      expect(f.requests, isEmpty);
+      f.failureCode = 'drpy_crypto_invalid';
+      final failed = await dispatch(() => session.retry(local));
+      expect(failed.detail, startsWith('已配对网关'));
+      expect(failed.detail, contains('秒'));
+      expect(failed.detail, contains('网关读取失败'));
+      expect(failed.canRetry, isTrue);
+      f.status = 200;
+      final hit = await dispatch(() => session.retry(failed));
+      expect(hit.failed, isFalse);
+      expect(hit.detail, startsWith('已配对网关'));
+      expect(session.results.single.$2.title, 'Film');
+      expect(f.trace, [
+        'local search',
+        'local search', 'gateway search',
+        'local search', 'gateway search',
+      ]);
+    });
+
     test('pairing guidance is shown only for compatible unpaired sites', () {
       const error = DrpySourceException('drpy_crypto_invalid', 'private');
       expect(searchSourceNotice(error, site: _source), isNot(contains('配对')));
