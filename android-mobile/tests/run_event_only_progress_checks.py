@@ -19,7 +19,7 @@ class Probe {
  static class WatchHistory{static boolean boundary;static boolean atPlaybackBoundary(){return boundary;}}
  static final String PROCESS="one";int generation=1; static final Map<String,Long> seeks=new HashMap<>();
  Store raw=new Store();List<String> events=new ArrayList<>();String owner="a",setting="a.",pending="a.edit.";
- """+src[src.index("    private boolean switchedEdition("):src.index("    // Capture the source watermark")]+"""
+ """+src[src.index("    private String editionHint("):src.index("    // Capture the source watermark")]+"""
  """+src[src.index("    private String editionOption("):src.index("    private String playbackEdition(")]+"""
  boolean frozen;int sourceReads;long view=10,sourceRev=7;
  boolean quarantine(JSONObject row){return frozen;}
