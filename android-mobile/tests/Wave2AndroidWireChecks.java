@@ -1798,6 +1798,7 @@ public final class Wave2AndroidWireChecks {
             }
             public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
                 fetched.add(w);
+                if (w == 1) return Collections.singletonList(new DanmuItem("c1", 30350, 1, 0xffffff, "row"));
                 return Collections.singletonList(new DanmuItem("c" + w, w * 30000L, 1, 0xffffff, "row"));
             }
         };
@@ -1828,6 +1829,15 @@ public final class Wave2AndroidWireChecks {
             view.draw(canvas);
             check(observed.equals(Arrays.asList(0, 1)) && view.playingWindow(cache, 1),
                     "danmu.clock.prefetchedWindowObservedOnlyOnEntry");
+            view.enabled(false);
+            SystemClock.advanceUptimeMs(500);
+            view.enabled(true);
+            view.draw(canvas);
+            check(view.getFrameItemsForTest().isEmpty(), "danmu.clock.hiddenTimeCannotAdmitFutureRow");
+            clock.positionMs = 30350;
+            view.draw(canvas);
+            check(view.getFrameItemsForTest().size() == 1 && observed.equals(Arrays.asList(0, 1)),
+                    "danmu.clock.cachedRowVisibleOnTimeWithoutRebinding");
             cfg.showScroll = cfg.showTop = cfg.showBottom = false;
             view.applyConfig(cfg.build());
             clock.positionMs = 79300;
@@ -1844,6 +1854,84 @@ public final class Wave2AndroidWireChecks {
                     "danmu.clock.restoreOnceAtRealPosition");
         } finally {
             view.close();
+        }
+    }
+
+    private static void checkClockRecovery(DanmakuView view, MutablePlaybackClock clock,
+            String label, Runnable suspend, Runnable resume) {
+        int at = clock.positionMs + 40;
+        view.setLegacyItems(Collections.singletonList(new DanmuItem(label, at, 5, 0xffffff, "next")));
+        Canvas canvas = new Canvas();
+        view.draw(canvas);
+        suspend.run();
+        SystemClock.advanceUptimeMs(250);
+        resume.run();
+        view.draw(canvas);
+        check(view.getFrameItemsForTest().isEmpty() && canvas.drawTextCount == 0, label + ".neverEarly");
+        clock.positionMs = at;
+        view.draw(canvas);
+        check(view.getFrameItemsForTest().size() == 1 && canvas.drawTextCount > 0, label + ".onTime");
+    }
+
+    private static void testMobileClockRecovery() {
+        for (int width : new int[] {720, 1536}) {
+            int height = width == 720 ? 405 : 960;
+            String label = "danmu.clock." + width;
+            MutablePlaybackClock clock = new MutablePlaybackClock(10000, true);
+            DanmuSettingsPanel.DanmuConfig.Builder cfg = DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
+            cfg.enabled = cfg.showScroll = cfg.showTop = cfg.showBottom = true;
+            try (DanmakuView view = new DanmakuView(new Context(), clock)) {
+                view.layout(0, 0, width, height);
+                view.dispatchAttachedToWindow();
+                view.applyConfig(cfg.build());
+                view.setPlaySpeed(2f);
+                checkClockRecovery(view, clock, label + ".types", () -> {
+                    cfg.showScroll = cfg.showTop = cfg.showBottom = false;
+                    view.applyConfig(cfg.build());
+                }, () -> {
+                    cfg.showScroll = cfg.showTop = cfg.showBottom = true;
+                    view.applyConfig(cfg.build());
+                });
+                checkClockRecovery(view, clock, label + ".toggle",
+                        () -> view.enabled(false), () -> view.enabled(true));
+                checkClockRecovery(view, clock, label + ".gone",
+                        () -> view.setVisibility(View.GONE), () -> view.setVisibility(View.VISIBLE));
+                checkClockRecovery(view, clock, label + ".pause", () -> {
+                    clock.playing = false;
+                    view.draw(new Canvas());
+                }, () -> clock.playing = true);
+                checkClockRecovery(view, clock, label + ".seek",
+                        view::onSeekInitiated, () -> view.onSeekSettled(clock.positionMs));
+                checkClockRecovery(view, clock, label + ".detach",
+                        view::dispatchDetachedFromWindow, view::dispatchAttachedToWindow);
+                SystemClock.advanceUptimeMs(250);
+                view.draw(new Canvas());
+            }
+            // Both mobile players dispose of the previous overlay when switching episodes.
+            try (DanmakuView next = new DanmakuView(new Context(), clock)) {
+                next.layout(0, 0, width, height);
+                next.dispatchAttachedToWindow();
+                next.applyConfig(cfg.build());
+                next.setPlaySpeed(1.5f);
+                int start = clock.positionMs;
+                next.setLegacyItems(Arrays.asList(
+                        new DanmuItem("first", start + 40, 5, 0xffffff, "next"),
+                        new DanmuItem("late", start + 90250, 5, 0xffffff, "later")));
+                Canvas canvas = new Canvas();
+                next.draw(canvas);
+                check(canvas.drawTextCount == 0, label + ".newEpisodeStartsAtPlayerPosition");
+                for (int ms = 17; ms <= 60000; ms += 17) {
+                    SystemClock.advanceUptimeMs(17);
+                    clock.positionMs = start + Math.round(ms * 1.5f);
+                    next.draw(canvas);
+                }
+                check(canvas.drawTextCount > 0 && next.getFrameItemsForTest().isEmpty(),
+                        label + ".fractionalRateShowsFirstAndKeepsLaterRowPending");
+                clock.positionMs = start + 90250;
+                canvas.drawTextCount = 0;
+                next.draw(canvas);
+                check(canvas.drawTextCount > 0, label + ".fractionalRateShowsLaterRowOnTime");
+            }
         }
     }
 
@@ -2142,6 +2230,7 @@ public final class Wave2AndroidWireChecks {
         testL03GlassFreezePreservesCachedMaterialWithoutSolidSnap();
         testM01DanmakuViewLegacyZeroRepeatFilterPerFrame();
         testPlayingDanmuWindow();
+        testMobileClockRecovery();
         testDanmakuResumesAfterBufferingSeek();
         testFocusMotionReducedGuard();
         testTvV17EpisodeFileCaptionDecoding();

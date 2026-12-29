@@ -352,7 +352,10 @@ class DanmakuView extends View implements AutoCloseable {
         showScroll = config.showScroll;
         showTop = config.showTop;
         showBottom = config.showBottom;
-        if (!showScroll && !showTop && !showBottom && legacyRequest != null) cancelLegacyLoad();
+        if (!showScroll && !showTop && !showBottom) {
+            smoothClock.reset();
+            if (legacyRequest != null) cancelLegacyLoad();
+        }
         configuredMaxRows = config.maxRows;
         applyTypography();
         if (tvMode) {
@@ -1080,6 +1083,7 @@ class DanmakuView extends View implements AutoCloseable {
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
         if (visibility != VISIBLE) {
+            smoothClock.reset();
             lastDrawNanos = 0L;
         } else if (enabled && !closed && isAttachedToWindow()) {
             invalidate();

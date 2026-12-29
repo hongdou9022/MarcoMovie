@@ -1769,15 +1769,16 @@ public final class DanmuSegmentCache implements AutoCloseable {
      * jumps that would trigger {@link LayoutEngine#reset()}.
      */
     public static final class SmoothClock {
+        private static final long MAX_TICK_AGE_MS = 500L;
         private int lastRawPos = -1;
-        private long smoothBasePosMs = -1L;
-        private long lastSampleWallMs = 0L;
+        private long tickWallMs;
+        private long speedWallMs;
+        private double speedBaseMs;
+        private long lastShownMs;
         private float playSpeed = 1.0f;
 
         public void reset() {
             lastRawPos = -1;
-            smoothBasePosMs = -1L;
-            lastSampleWallMs = 0L;
         }
 
         public float getPlaySpeed() {
@@ -1786,40 +1787,42 @@ public final class DanmuSegmentCache implements AutoCloseable {
 
         public void setPlaySpeed(float speed, int currentRawPos, boolean playing, long wallMs) {
             float clamped = Math.max(0.5f, Math.min(2.0f, speed));
-            if (playing && lastRawPos >= 0) {
-                smoothBasePosMs = sample(currentRawPos, true, wallMs);
-                lastSampleWallMs = wallMs;
+            if (!playing) {
+                reset();
+            } else if (lastRawPos >= 0) {
+                if (currentRawPos != lastRawPos) {
+                    anchor(currentRawPos, wallMs);
+                } else if (playSpeed != clamped) {
+                    // Preserve the fraction earned at the old rate, but not a fresh 500 ms budget.
+                    speedBaseMs = estimate(wallMs);
+                    speedWallMs = wallMs;
+                }
             }
             playSpeed = clamped;
         }
 
+        private void anchor(int raw, long wallMs) {
+            // A late forward tick can hold the last frame, but only the actual player
+            // position may anchor the next interval. Never accumulate rounded frames.
+            if (lastRawPos < 0 || raw < lastRawPos) lastShownMs = raw;
+            lastRawPos = raw;
+            speedBaseMs = raw;
+            tickWallMs = speedWallMs = wallMs;
+        }
+
+        private double estimate(long wallMs) {
+            long end = Math.min(wallMs, tickWallMs + MAX_TICK_AGE_MS);
+            return speedBaseMs + Math.max(0L, end - speedWallMs) * (double) playSpeed;
+        }
+
         public long sample(int raw, boolean playing, long wallMs) {
             if (!playing) {
-                lastRawPos = raw;
-                smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
+                reset();
                 return raw;
             }
-            if (lastRawPos < 0 || Math.abs(raw - lastRawPos) > 1200) {
-                lastRawPos = raw;
-                smoothBasePosMs = raw;
-                lastSampleWallMs = wallMs;
-                return raw;
-            }
-            if (raw != lastRawPos) {
-                long prevElapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-                long prevInterp = smoothBasePosMs + Math.round(prevElapsed * playSpeed);
-                if (raw >= lastRawPos && raw < prevInterp) {
-                    smoothBasePosMs = prevInterp;
-                } else {
-                    smoothBasePosMs = raw;
-                }
-                lastRawPos = raw;
-                lastSampleWallMs = wallMs;
-                return smoothBasePosMs;
-            }
-            long elapsed = Math.max(0L, Math.min(500L, wallMs - lastSampleWallMs));
-            return smoothBasePosMs + Math.round(elapsed * playSpeed);
+            if (lastRawPos < 0 || raw != lastRawPos) anchor(raw, wallMs);
+            lastShownMs = Math.max(lastShownMs, Math.round(estimate(wallMs)));
+            return lastShownMs;
         }
     }
 }
