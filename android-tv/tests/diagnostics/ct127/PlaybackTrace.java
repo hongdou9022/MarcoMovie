@@ -23,7 +23,7 @@ final class PlaybackTrace {
         END("p r received"), INPUT("p fault r start end status first last total length received pos peek kind"),
         LOAD_ERROR("p fault task start length loaded kind http"),
         PLAYER_ERROR("p fault code kind pos buffered"),
-        TIMEOUT_CAUSE("p type depth stuck operation"),
+        TIMEOUT_CAUSE("p type depth stuck operation"), DETACH("p origin preparing"),
         WAIT("posted delay"), QUEUE("samples max pending"), STOP("stage ok");
 
         final String[] fields;
@@ -92,12 +92,39 @@ final class PlaybackTrace {
                 return;
             }
             if (cause instanceof ExoTimeoutException) {
-                add(Event.TIMEOUT_CAUSE, p, 2, depth, -1, ((ExoTimeoutException) cause).timeoutOperation);
+                int operation = ((ExoTimeoutException) cause).timeoutOperation;
+                add(Event.TIMEOUT_CAUSE, p, 2, depth, -1, operation);
+                if (operation == ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE) {
+                    detachOrigin(p, cause);
+                }
                 return;
             }
         }
         boolean missing = error.getCause() == null;
         add(Event.TIMEOUT_CAUSE, p, missing ? 0 : 3, missing ? 0 : 1, -1, -1);
+    }
+
+    // Read only the exception's own throw site. The callback's current stack may instead
+    // be inside error recovery. Never persist stack elements, file names or messages.
+    private void detachOrigin(int p, Throwable cause) {
+        int origin = 0;
+        boolean preparing = false;
+        for (StackTraceElement frame : cause.getStackTrace()) {
+            String owner = frame.getClassName(), method = frame.getMethodName();
+            if ("com.cloud.movie.tv.PlaybackController$PlayerListeners".equals(owner)
+                    && "onPrepared".equals(method)) preparing = true;
+            if (origin != 0) continue;
+            if ("com.cloud.movie.tv.PlaybackController".equals(owner) && "clock".equals(method)) {
+                origin = 1;
+            } else if (owner.startsWith("com.cloud.movie.tv.PlaybackController$")) {
+                if ("destroyed".equals(method)) origin = 2;
+                if ("available".equals(method)) origin = 3;
+            } else if ("com.cloud.movie.tv.VideoOutput".equals(owner)) {
+                if ("gone".equals(method)) origin = 2;
+                if ("ready".equals(method)) origin = 3;
+            }
+        }
+        add(Event.DETACH, p, origin, bit(preparing));
     }
 
     synchronized void add(Event event, long... values) {
@@ -107,7 +134,7 @@ final class PlaybackTrace {
             switch (event) {
                 case START: case CONTROL: case OUTPUT: case PAUSE: case TOOLBAR: case MENU:
                 case TIMEOUT: case FAILED: case OBSERVER_LOST: case PLAYER_ERROR: case TIMEOUT_CAUSE:
-                case RETURNED: case QUEUE: case STOP:
+                case DETACH: case RETURNED: case QUEUE: case STOP:
                     break;
                 default:
                     return;

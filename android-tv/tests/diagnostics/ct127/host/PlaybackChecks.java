@@ -249,6 +249,32 @@ public final class PlaybackChecks {
                 PlaybackException.ERROR_CODE_TIMEOUT);
     }
 
+    private static void detachOrigin() {
+        for (boolean control : new boolean[]{false, true}) {
+            PlaybackTrace trace = new PlaybackTrace(control);
+            String base = "com.cloud.movie.tv.";
+            String[] types = {"PlaybackController", "PlaybackController", "PlaybackController$8",
+                    "PlaybackController$8", "VideoOutput", "VideoOutput", "Other"};
+            String[] methods = {"clock", "clock", "destroyed", "available", "gone", "ready", "clock"};
+            int[] expected = {1, 1, 2, 3, 2, 3, 0};
+            for (int i = 0; i < methods.length; i++) {
+                ExoTimeoutException cause = new ExoTimeoutException(
+                        ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE);
+                cause.setStackTrace(new StackTraceElement[]{
+                        new StackTraceElement(base + types[i], methods[i], "do-not-log", 42),
+                        new StackTraceElement(base + "PlaybackController$PlayerListeners",
+                                i == 0 ? "onPrepared" : "other", "private-file", 9)});
+                trace.playerError(i, timeout(cause), 0, 0, 0, 0);
+            }
+            String output = trace.finish(4, false);
+            for (int i = 0; i < methods.length; i++) {
+                check(output.contains("DETACH p=" + i + " origin=" + expected[i] + " preparing=" + (i == 0 ? 1 : 0)));
+            }
+            check(!output.contains("private-file") && !output.contains("do-not-log")
+                    && !output.contains("PlaybackController"));
+        }
+    }
+
     private static void timeoutCauses() {
         PlaybackTrace trace = new PlaybackTrace();
         LoopbackTrace media = new LoopbackTrace(trace, 7, FIXTURE, null, null);
@@ -378,6 +404,7 @@ public final class PlaybackChecks {
         pressure();
         sampleBudget();
         timeoutCauses();
+        detachOrigin();
         control();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
