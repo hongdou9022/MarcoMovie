@@ -102,6 +102,7 @@ public final class DanmuEngineChecks {
         testLocalHttpProtocolAndFullEpisodeFallback();
         testBoundaryContinuityNegativeOffsetAndPinning();
         testConcurrent410SingleflightAndCap();
+        testSeekIdleHandoff();
         testSeekStormDebounceAndCancellation();
         testRateLimitingAnd429RetryAfter();
         testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
@@ -1412,6 +1413,57 @@ public final class DanmuEngineChecks {
         }
     }
 
+    // Force a seek to submit its fetch between the waiter starting its check
+    // and acquiring the cache lock. The zero-time poll must see the active fetch.
+    private static void testSeekIdleHandoff() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        List<Integer> requests = new CopyOnWriteArrayList<>();
+        DanmuProvider provider = new DanmuProvider() {
+            @Override public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) {
+                return Collections.emptyList();
+            }
+            @Override public List<Candidate> listEpisodes(String o, String a, CancellationToken t) {
+                return Collections.emptyList();
+            }
+            @Override public EpisodeSession openSession(String id, CancellationToken t) {
+                return new EpisodeSession(id, true, null, null);
+            }
+            @Override public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
+                requests.add(w);
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("fetch held");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return Collections.emptyList();
+            }
+        };
+        try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0)) {
+            cache.bindSession("seek-handoff");
+            check(cache.awaitIdle(3000), "Handoff session ready");
+            java.lang.reflect.Field field = DanmuSegmentCache.class.getDeclaredField("lock");
+            field.setAccessible(true);
+            FutureTask<Boolean> poll = new FutureTask<>(() -> cache.awaitIdle(0));
+            Thread waiter = new Thread(poll, "seek-idle-check");
+            waiter.setDaemon(true);
+            try {
+                synchronized (field.get(cache)) {
+                    waiter.start();
+                    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                    while (waiter.getState() != Thread.State.BLOCKED && System.nanoTime() < until)
+                        Thread.yield();
+                    check(waiter.getState() == Thread.State.BLOCKED, "Idle poll reached the cache lock");
+                    cache.onSeekSettled(305000L);
+                }
+                check(!poll.get(3, TimeUnit.SECONDS), "Seek handoff never reports idle before fetch completion");
+            } finally {
+                release.countDown();
+            }
+            check(cache.awaitIdle(3000) && requests.equals(Arrays.asList(10, 9)),
+                    "Idle follows target and surviving tail in that order: " + requests);
+        }
+    }
+
     private static void testSeekStormDebounceAndCancellation() throws Exception {
         final List<Integer> requestedWindows = new CopyOnWriteArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1503,7 +1555,7 @@ public final class DanmuEngineChecks {
                                 && !requestedWindows.contains(4)
                                 && !requestedWindows.contains(6)
                                 && !requestedWindows.contains(8),
-                        "The final seek loads window 10 before its surviving tail in 9");
+                        "The final seek loads window 10 before its surviving tail in 9: " + requestedWindows);
                 List<DanmuItem> snap = cache.visibleWindowSnapshot(10 * 30000L + 5000L);
                 check(
                         snap.size() == 1 && "seek-win-10".equals(snap.get(0).text),

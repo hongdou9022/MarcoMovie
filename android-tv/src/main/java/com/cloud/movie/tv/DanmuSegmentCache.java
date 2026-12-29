@@ -996,7 +996,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public boolean awaitIdle(long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + Math.max(0L, timeoutMs);
         synchronized (activeTasks) {
-            while (activeTasks.get() > 0 || hasPendingSeek()) {
+            while (hasPendingWork()) {
                 long rem = deadline - System.currentTimeMillis();
                 if (rem <= 0L) return false;
                 activeTasks.wait(Math.min(rem, 20L));
@@ -1005,9 +1005,11 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
     }
 
-    private boolean hasPendingSeek() {
+    private boolean hasPendingWork() {
         synchronized (lock) {
-            return pendingSeekFuture != null && !pendingSeekFuture.isDone();
+            // A settled seek clears its timer and submits the window under this lock.
+            // Observe both together so an idle poll cannot miss the handoff.
+            return activeTasks.get() > 0 || (pendingSeekFuture != null && !pendingSeekFuture.isDone());
         }
     }
 
