@@ -321,10 +321,32 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         trace.add(RETURNED);
     }
 
+    // Only framework, player and application method names. No arguments, file paths or messages.
+    private void sampleMain(long delay) {
+        Thread ui = main.getLooper().getThread();
+        StringBuilder sample = new StringBuilder("CT127 UI delay=").append(delay)
+                .append(" stage=").append(stage).append(" state=").append(ui.getState());
+        int frames = 0;
+        for (StackTraceElement frame : ui.getStackTrace()) {
+            String name = frame.getClassName();
+            if (!name.startsWith("java.") && !name.startsWith("android.")
+                    && !name.startsWith("androidx.media3.") && !name.startsWith("com.cloud.movie.tv.")) continue;
+            sample.append(' ').append(name).append('.').append(frame.getMethodName())
+                    .append('#').append(frame.getLineNumber());
+            if (++frames == 12) break;
+        }
+        sendStatus(1, report(sample.append('\n').toString()));
+    }
+
     private void monitor() {
+        boolean sample = "1".equals(args.getString("stacks"));
         int ticks = 0;
         while (monitoring) {
             if (trace.beginPing()) main.post(trace::delivered);
+            if (sample) {
+                long delay = trace.takeStackDelay();
+                if (delay >= 0) sampleMain(delay);
+            }
             if (++ticks % 4 == 0) {
                 String lines = trace.drain();
                 if (!lines.isEmpty()) sendStatus(1, report(lines));

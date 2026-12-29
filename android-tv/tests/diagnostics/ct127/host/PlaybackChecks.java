@@ -215,12 +215,32 @@ public final class PlaybackChecks {
         check(trace.drain().isEmpty());
     }
 
+    private static void sampleBudget() {
+        PlaybackTrace sampling = new PlaybackTrace();
+        check(sampling.takeStackDelay() == -1 && sampling.beginPing());
+        SystemClock.now += 2999;
+        check(sampling.takeStackDelay() == -1);
+        SystemClock.now++;
+        check(sampling.takeStackDelay() == 3000);
+        for (int i = 1; i <= 5; i++) {
+            SystemClock.now += 4999;
+            check(sampling.takeStackDelay() == -1);
+            SystemClock.now++;
+            check(sampling.takeStackDelay() == 3000 + i * 5000);
+        }
+        SystemClock.now += 5000;
+        check(sampling.takeStackDelay() == -1);
+        sampling.delivered();
+        check(sampling.takeStackDelay() == -1);
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] sample = Files.readAllBytes(Paths.get(args[0]));
         ranges(sample);
         parallel(sample);
         menu();
         pressure();
+        sampleBudget();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
 }

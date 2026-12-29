@@ -86,6 +86,18 @@ final class PlaybackTrace {
         return true;
     }
 
+    private int stackCount;
+    private long nextStackAt;
+
+    // Optional diagnostic mode only. Never hold this trace lock while sampling the main thread.
+    synchronized long takeStackDelay() {
+        long now = SystemClock.uptimeMillis();
+        if (pendingAt < 0 || now - pendingAt < 3000 || now < nextStackAt || stackCount >= 6) return -1;
+        nextStackAt = now + 5000;
+        stackCount++;
+        return now - pendingAt;
+    }
+
     synchronized void delivered() {
         if (pendingAt < 0) return;
         long delay = SystemClock.uptimeMillis() - pendingAt;
