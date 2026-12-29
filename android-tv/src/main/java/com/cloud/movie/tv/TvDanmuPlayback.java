@@ -262,10 +262,18 @@ final class TvDanmuPlayback {
         }
     }
 
-    boolean dense(DanmuOwnership.RequestContext owner, int window) {
+    boolean dense(DanmuOwnership.RequestContext owner, int window, DanmuSegmentCache cache,
+            DanmuSettingsPanel.DanmuConfig settings) {
+        // The ready slice reflects the latest display types and block rules, even
+        // if the selection was made earlier in this same 30-second window.
+        if (cache != null && cache.isCurrentWindow(window)) {
+            int visible = cache.currentWindowCount();
+            if (visible >= 0) return visible >= DENSE_WINDOW;
+        }
         Job job = current;
         return job != null && job.finished && job.result != null && job.window == window
-                && job.count >= DENSE_WINDOW && job.owner.matches(owner) && !job.token.isCancelled()
+                && job.count >= DENSE_WINDOW && job.sameFilters(settings)
+                && job.owner.matches(owner) && !job.token.isCancelled()
                 && job.epoch == CloudTvTvStation.of(a).generation();
     }
 
@@ -470,14 +478,17 @@ final class TvDanmuPlayback {
             job.pending = null;
             int count = cache.currentWindowCount();
             if (count < 0 || count >= DENSE_WINDOW) return;
+            job.comparing = token;
+            cache.setComparisonPending(token, true);
             job.pending = () -> {
-                if (!active(job, token)) return;
-                DanmuSettingsPanel.DanmuConfig cfg = playback.settings();
+                DanmuSettingsPanel.DanmuConfig cfg = active(job, token) ? playback.settings() : null;
                 EpisodeSession session = cache.getCurrentSession();
                 if (cfg == null || !cfg.enabled || !hasVisibleType(cfg) || !cfg.serverUrls.isEmpty()
                         || session == null || !session.boundEpisodeId.equals(job.result.boundEpisodeId)
-                        || !job.firstCheck(window, cfg)) return;
-                job.comparing = token;
+                        || !job.firstCheck(window, cfg)) {
+                    cache.setComparisonPending(token, false);
+                    return;
+                }
                 Candidate selected = job.result;
                 TvDanmuProvider p = catalog;
                 workers.execute(() -> compare(job, p, selected, window, count, token, cfg, cache, playback));
@@ -501,6 +512,7 @@ final class TvDanmuPlayback {
 
     private void compare(Job job, TvDanmuProvider p, Candidate selected, int window, int count,
             CancellationToken token, DanmuSettingsPanel.DanmuConfig cfg, DanmuSegmentCache cache, Playback playback) {
+        boolean awaitingUi = false;
         try {
             token.throwIfCancelled();
             DanmuProvider.BlockFilter filter = DanmuProvider.BlockFilter.compile(cfg.blockRules);
@@ -537,6 +549,7 @@ final class TvDanmuPlayback {
                         if (!shouldReplace(count, size)
                                 || !p.aligned(cache.getCurrentSession(), session, selected)) continue;
                         a.ui.post(() -> {
+                            cache.setComparisonPending(token, false);
                             if (!active(job, token) || job.result != selected
                                     || !p.aligned(cache.getCurrentSession(), session, selected)) return;
                             DanmuSettingsPanel.DanmuConfig latest = playback.settings();
@@ -549,6 +562,7 @@ final class TvDanmuPlayback {
                             job.count = size;
                             playback.changed(candidate);
                         });
+                        awaitingUi = true;
                         return;
                     } catch (IOException unavailable) {
                         token.throwIfCancelled();
@@ -557,6 +571,8 @@ final class TvDanmuPlayback {
             }
         } catch (IOException | RuntimeException ignored) {
             // An optional comparison never clears a working source or its retry state.
+        } finally {
+            if (!awaitingUi) cache.setComparisonPending(token, false);
         }
     }
 

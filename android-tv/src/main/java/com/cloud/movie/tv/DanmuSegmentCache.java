@@ -115,6 +115,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     private boolean suspended;
     private PlayingWindowListener playingListener;
     private CancellationToken playingToken;
+    private boolean comparing;
     private int playingWindow = -1;
     private long seekSequence = 0L;
     private ScheduledFuture<?> pendingSeekFuture;
@@ -291,6 +292,13 @@ public final class DanmuSegmentCache implements AutoCloseable {
         if (playingToken != null) playingToken.cancel();
         playingToken = null;
         playingWindow = -1;
+        comparing = false;
+    }
+
+    void setComparisonPending(CancellationToken token, boolean pending) {
+        synchronized (lock) {
+            if (token != null && token == playingToken) comparing = pending;
+        }
     }
 
     public void setTimeOffsetMs(long offsetMs) {
@@ -430,22 +438,31 @@ public final class DanmuSegmentCache implements AutoCloseable {
         PlayingWindowListener observer;
         CancellationToken token;
         int window;
+        boolean lookahead;
         synchronized (lock) {
             if (closed || suspended || boundEpisodeId.isEmpty()) return;
             long effectiveMs = computeEffectiveMs(rawPositionMs, timeOffsetMs);
             window = computeFetchWindowIndex(effectiveMs);
-            tickLocked(window, effectiveMs, playing);
+            lookahead = tickLocked(window, effectiveMs, playing);
             observer = playingListener;
-            if (observer == null) return;
-            if (!playing || seeking || window != playingWindow) invalidatePlayingWindowLocked();
-            if (!playing || seeking || playingToken != null || !windowCache.containsKey(window)) return;
+            if (playingToken != null && (!playing || seeking || window != playingWindow))
+                invalidatePlayingWindowLocked();
+            if (observer == null || !playing || seeking || playingToken != null || !windowCache.containsKey(window)) {
+                if (lookahead) prefetchLocked(window);
+                return;
+            }
             playingWindow = window;
             token = playingToken = new CancellationToken();
         }
+        // A seek can enter a warm window past the prefetch threshold. Let the
+        // current source comparison claim priority before scheduling w+1.
         observer.onPlayingWindow(window, token);
+        if (lookahead) synchronized (lock) {
+            if (token == playingToken) prefetchLocked(window);
+        }
     }
 
-    private void tickLocked(int w, long effectiveMs, boolean playing) {
+    private boolean tickLocked(int w, long effectiveMs, boolean playing) {
         if (!seeking) updateBackfillLocked(w, effectiveMs, playing);
         if (w == currentPinnedWindow
                 && w == fastWindowIndex
@@ -457,31 +474,33 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     || effectiveMs < windowStartMs + PREFETCH_OFFSET_MS
                     || fastNextCached
                     || activePrefetchWindow == w + 1) {
-                return;
+                return false;
             }
         }
         currentPinnedWindow = w;
         evictIfNeededLocked();
-        if (seeking) return;
+        if (seeking) return false;
 
         if (activeSession == null) {
             pendingWindowAfterOpen = w;
-            return;
+            return false;
         }
         if (!windowCache.containsKey(w) && !inFlightWindows.containsKey(w)) {
             startWindowFetchLocked(w, false, bindGeneration);
         }
         long windowStartMs = (long) w * WINDOW_DURATION_MS;
-        if (playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS) {
-            // Submission order does not guarantee which worker acquires a serial
-            // reader first. Re-evaluate lookahead on the next playing frame.
-            if (!parallelWindows && inFlightWindows.containsKey(w)) return;
-            int nextW = w + 1;
-            if (activePrefetchWindow == -1
-                    && !windowCache.containsKey(nextW)
-                    && !inFlightWindows.containsKey(nextW)) {
-                startWindowFetchLocked(nextW, true, bindGeneration);
-            }
+        return playing && effectiveMs >= windowStartMs + PREFETCH_OFFSET_MS;
+    }
+
+    private void prefetchLocked(int w) {
+        if (comparing && !playingToken.isCancelled()) return;
+        // A serial reader must finish the current request first.
+        if (!parallelWindows && inFlightWindows.containsKey(w)) return;
+        int nextW = w + 1;
+        if (activePrefetchWindow == -1
+                && !windowCache.containsKey(nextW)
+                && !inFlightWindows.containsKey(nextW)) {
+            startWindowFetchLocked(nextW, true, bindGeneration);
         }
     }
 

@@ -105,7 +105,7 @@ class TvDanmuRuntime {
     final List<String> windows=new CopyOnWriteArrayList<>();
     final CountDownLatch preview=new CountDownLatch(1),catalog=new CountDownLatch(1);
     final CountDownLatch reading=new CountDownLatch(1),release=new CountDownLatch(1);
-    boolean slow;
+    boolean slow,failLookahead;
     interface Progress {void group(JSONObject group);}
     static boolean supportsWindow(String url){return true;}
     static JSONObject call(Context app,String method,JSONObject q,long timeout,CancellationToken token)
@@ -163,6 +163,7 @@ class TvDanmuRuntime {
             catch(InterruptedException e){throw new IOException(e);}
         }
         if(early && f.first<0)throw new IOException("first unavailable");
+        if(early && index==2 && f.failLookahead)throw new IOException("lookahead unavailable");
         if(!other && !early && f.failSecond)throw new IOException("second unavailable");
         JSONArray comments=new JSONArray();
         int count=other?f.extra:early?(index>0 && f.next>=0?f.next:f.first):f.second;
@@ -238,6 +239,45 @@ public class TvPlaybackProbe implements AutoCloseable {
         }
         throw new AssertionError("chooser did not settle "+runtime.windows);
     }
+    static void prefetchAfterComparison()throws Exception{
+        for(int mode=0;mode<4;mode++)try(TvPlaybackProbe t=new TvPlaybackProbe(45,mode==1?29:80)){
+            t.runtime.next=2;t.runtime.slow=true;
+            t.runtime.failSecond=mode==2;t.runtime.failLookahead=mode==2;
+            boolean late=mode==3;
+            t.mount(late);
+            if(!late)t.drain();
+            t.tick(17000,true); // warm A1
+            if(late){
+                t.tick(47000,true); // first W1 tick is already beyond the prefetch threshold
+                check(t.runtime.windows.equals(Arrays.asList("qq0","qq1")),"A2 before late directory "+t.runtime.windows);
+                t.runtime.catalog.countDown();t.awaitReply().run();
+            }else t.tick(29000,true);
+            check(t.runtime.reading.await(3,TimeUnit.SECONDS),"B1 started");
+            t.tick(47000,true);
+            check(t.runtime.windows.equals(Arrays.asList("qq0","qq1","youku1")),
+                    "A2 must wait while B1 is pending "+t.runtime.windows);
+            t.runtime.release.countDown();
+            boolean swap=mode==0 || late;
+            if(swap){
+                Runnable publish=t.awaitReply();
+                t.tick(48000,true);
+                check(!t.runtime.windows.contains("qq2"),"wait for main thread switch");
+                publish.run();
+            }
+            t.drain();
+            for(int i=0;i<20;i++)t.tick(49000+i,true);
+            check(t.replacements==(swap?1:0) && t.runtime.windows.equals(Arrays.asList(
+                    "qq0","qq1","youku1",swap?"youku2":"qq2")),"resume once on retained track "+t.runtime.windows);
+        }
+        try(TvPlaybackProbe t=new TvPlaybackProbe(45,80)){
+            t.runtime.next=2;t.mount(false);t.drain();
+            t.playback.bind(t.site,t.video,t.ep,t.video.title,t.selected);
+            t.cache.close();t.mount(false);
+            t.tick(17000,true);t.tick(47000,true);
+            check(t.runtime.windows.equals(Arrays.asList("qq0","qq1","qq2")),"manual lookahead remains active");
+        }
+        System.out.println("PASS CT132 TV lookahead waits for B1 and resumes on winner, IO backoff, late catalogue, manual");
+    }
     static void continuous(int current,int alternative,boolean replace,boolean late)throws Exception{
         try(TvPlaybackProbe t=new TvPlaybackProbe(45,alternative)){
             t.runtime.next=current;
@@ -275,8 +315,8 @@ public class TvPlaybackProbe implements AutoCloseable {
             check(test.deliveries==1&&test.selected!=null,"one result");
             check(test.selected.sourceOrigin.contains("youku")==pickSecond,"choice "+first+" "+second);
             int best=pickSecond?second:first;
-            check(test.playback.dense(test.owner,1)==(best>=30),"dense first window");
-            check(!test.playback.dense(test.owner,2),"late source checks current window");
+            check(test.playback.dense(test.owner,1,null,test.a.settings)==(best>=30),"dense first window");
+            check(!test.playback.dense(test.owner,2,null,test.a.settings),"late source checks current window");
             check(test.playback.richerThanDirect(1,2)==(best>=4),"direct minimum and ratio");
             check(!test.playback.richerThanDirect(1,30)&&!test.playback.richerThanDirect(0,0),"protect dense and different window");
             if(best>=30)check(test.runtime.extraSearches==0,"no supplement for a dense window");
@@ -297,6 +337,20 @@ public class TvPlaybackProbe implements AutoCloseable {
                 && cache.currentWindowCount()==(compatible?80:2),"timeline "+what+" "+runtime.windows);
     }
     public static void main(String[] args)throws Exception{
+        try(TvPlaybackProbe t=new TvPlaybackProbe(45,0)){
+            t.mount(false);t.drain();
+            t.a.settings.showTop=false;
+            t.cache.setDisplayTypes(true,false,true);
+            t.tick(0,true);t.drain();
+            check(t.cache.currentWindowCount()==0 && !t.playback.dense(t.owner,0,t.cache,t.a.settings),
+                    "initial 45 cannot suppress a late direct source after all 45 were filtered");
+            t.a.settings.showTop=true;
+            t.cache.setDisplayTypes(true,true,true);
+            t.tick(29000,true);t.drain();
+            check(t.cache.currentWindowCount()==45 && t.playback.dense(t.owner,1,t.cache,t.a.settings),
+                    "a later dense window stays protected without a source switch");
+        }
+        prefetchAfterComparison();
         JSONArray timelines=new JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[1])),
                 java.nio.charset.StandardCharsets.UTF_8));
         for(int i=0;i<timelines.length();i++)try(TvPlaybackProbe t=new TvPlaybackProbe(45,80)){

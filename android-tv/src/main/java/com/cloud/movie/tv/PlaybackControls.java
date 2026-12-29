@@ -8287,8 +8287,7 @@ final class PlaybackControls {
         if (currentConfig.enabled && hasPersonalDanmuServer()) return;
         if (danmuSegmentCache != null && danmuStatus.sourceKind == DanmuOwnership.SourceKind.BUILTIN) {
             int window = currentDanmuWindow(currentConfig);
-            if (a.tvDanmu.dense(danmuOwner, window) || (danmuSegmentCache.isCurrentWindow(window)
-                    && danmuSegmentCache.currentWindowCount() >= TvDanmuPlayback.DENSE_WINDOW)) return;
+            if (a.tvDanmu.dense(danmuOwner, window, danmuSegmentCache, currentConfig)) return;
         }
         String candidate = rawUrl.trim();
         if (candidate.startsWith("[") || candidate.startsWith("{")) {
