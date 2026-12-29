@@ -2352,36 +2352,6 @@ final class ViewingLibrary {
         Collections.sort(visible, (x, y) -> Long.compare(timestamps.get(y), timestamps.get(x)));
     }
 
-    // Only a verified plain binding can establish that the remote episode is unrelated.
-    private static JSONObject otherEpisodeHistory(JSONObject edit, String owner,
-            ManagedResumeBindings index, ManagedResumeBindings.Blocked blocked, Map<String, JSONObject> history) {
-        if (!edit.has("conflict") || edit.optBoolean("local") || edit.optBoolean("remove")
-                || edit.has("mapped") || !"progress".equals(edit.optString("type"))) return null;
-        JSONObject row = edit.optJSONObject("row");
-        if (row == null || !"main".equals(row.optString("cloudEdition", "main"))) return null;
-        String line = LibraryWire.line(row.optString("site"), owner), id = row.optString("id");
-        if (line.isEmpty() || id.isEmpty()) return null;
-        String media = index.activeMedia(line + "\n" + id + "\nmain", edit.optString("capturedSource"), blocked);
-        if (media.isEmpty() || !media.equals(edit.optString("capturedMedia", media))
-                || !media.equals(row.optString("cloudMedia", media))) return null;
-        JSONObject cloud = history.get(media);
-        if (cloud == null || !line.equals(cloud.optString("lineId"))
-                || !media.equals(cloud.optString("mediaId"))
-                || !"main".equals(cloud.optString("editionId", "main"))) return null;
-        String pending = LibraryWire.episode(row), remote = cloud.optString("episodeId");
-        if (!pending.equals(edit.optString("capturedEpisode", pending)) || pending.equals(remote)
-                || !pending.matches("ep-[0-9]+") || !remote.matches("ep-[0-9]+")) return null;
-        return cloud;
-    }
-
-    private static boolean sameHistoryEpisode(JSONObject row, JSONObject cloud) {
-        String localMedia = row.optString("cloudMedia");
-        return (localMedia.isEmpty() || localMedia.equals(cloud.optString("mediaId")))
-                && "main".equals(row.optString("cloudEdition", "main"))
-                && row.optString("cloudMapping").isEmpty()
-                && LibraryWire.episode(row).equals(cloud.optString("episodeId"));
-    }
-
     private interface ProjectionTarget {
         void accept(JSONObject value) throws Exception;
     }
@@ -2497,8 +2467,6 @@ final class ViewingLibrary {
         }
     }
 
-    private static final java.util.regex.Pattern EPISODE_KEY = java.util.regex.Pattern.compile("ep-[0-9]+");
-
     private void project()throws Exception{
         boolean historyChanged = false;
         boolean favoritesChanged;
@@ -2544,25 +2512,10 @@ final class ViewingLibrary {
         }
         synchronized(writeLock){
             check();
-            Set<String> pendingProgress=new HashSet<>(), waitingMedia=new HashSet<>();
-            // A single preference snapshot covers pending operations and timer samples.
-            Map<String,JSONObject> otherEpisodes=new HashMap<>();
-            ManagedResumeBindings.Blocked blockedSource = id -> raw.getBoolean(setting+"excluded."+id,false);
             Map<String,?> projectionState = raw.getAll();
-            for(Map.Entry<String,?> item:projectionState.entrySet()){
-                String name=item.getKey();
-                if(!name.startsWith(pending+"progress."))continue;
-                JSONObject intent=new JSONObject((String)item.getValue());
-                if(intent.optBoolean("mapped"))waitingMedia.add(intent.getString("capturedMedia"));
-                else {
-                    int dot=name.lastIndexOf('.');
-                    if(dot<0)continue;
-                    String ref=name.substring(0,dot);
-                    JSONObject other=otherEpisodeHistory(intent,owner,index,blockedSource,history);
-                    if(other==null)pendingProgress.add(ref);
-                    else otherEpisodes.put(ref,other);
-                }
-            }
+            MobileHistoryProjection localHistory = new MobileHistoryProjection(
+                    projectionState, pending, owner, index,
+                    id -> raw.getBoolean(setting+"excluded."+id,false), history);
             // Preserve a newer ordinary local checkpoint across read-side refresh; never enqueue it here.
             // After a process restart a newer remote progress/deletion wins, not an old timer sample.
             ProjectionBatch sourceBatch = new ProjectionBatch(true);
@@ -2582,15 +2535,9 @@ final class ViewingLibrary {
                     String media=src==null?null:src.getString("mediaId");
                     JSONObject hist=history.get(media);
                     ProjectionTarget preserve = progress -> {
-                        long progressRev=progress==null?-1:progress.optLong("_rev");
-                        long ownAck=raw.getLong(setting+"own."+pending+ref+"."+ep,-2);
-                        // A receipt for our own anchor may postdate the local timer sample.
-                        boolean peerAdvanced=progressRev>sample.optLong("observed") && progressRev!=ownAck;
-                        if(!current && (hist==null||progress==null||peerAdvanced||!target.equals(hist.optString("episodeId")))){
-                            ed.remove(entry.getKey());return;
-                        }
-                        if(media!=null && sample.optBoolean("mapped"))waitingMedia.add(media);
-                        else pendingProgress.add(pending+ref);
+                        long ownAck = raw.getLong(setting+"own."+pending+ref+"."+ep,-2);
+                        if (!localHistory.preserve(sample, current, hist, progress, ownAck,
+                                target, media, pending+ref)) ed.remove(entry.getKey());
                     };
                     if(current || media==null)preserve.accept(null);
                     else progressBatch.add(media+"\n"+edition+"\n"+target,preserve);
@@ -2607,43 +2554,18 @@ final class ViewingLibrary {
                 Map<String,JSONObject> cache=new HashMap<>();
                 List<JSONObject> visible=new ArrayList<>();
                 Set<String> keep=new HashSet<>();
-                // A separate binding can still block the cloud card. Keep one local
-                // fallback for that case. A null entry means a local card is visible.
-                Map<String,JSONObject> deferredHistory=new HashMap<>();
                 for(int i=0;i<old.length();i++){
                     JSONObject row=old.optJSONObject(i);if(row==null)continue;
                     String site=row.optString("site"),id=row.optString("id");
                     if(!site.startsWith(prefix)){out.put(row);continue;}
                     String ref=kind+"."+LibraryWire.label(cardKey(row));
                     cache.put(ref,row);
-                    JSONObject other=null;
-                    if(!fav&&!otherEpisodes.isEmpty()){
-                        String progress=pending+key("progress",site,id);
-                        other=otherEpisodes.get(progress);
-                        if(other!=null&&!sameHistoryEpisode(row,other)){
-                            // A previously projected E5 may advance to E6 despite a dispute on E4.
-                            String local=LibraryWire.episode(row);
-                            if(!EPISODE_KEY.matcher(local).matches() || !local.equals(row.optString("cloudEpisode"))
-                                    || !other.optString("mediaId").equals(row.optString("cloudMedia"))
-                                    || !"main".equals(row.optString("cloudEdition","main"))
-                                    || !row.optString("cloudMapping").isEmpty()
-                                    || projectionState.containsKey(progress+"."+local))pendingProgress.add(progress);
-                        }
-                    }
-                    boolean pendingRow=raw.contains(pending+ref)||
-                            (!fav&&(waitingMedia.contains(row.optString("cloudMedia"))||!pendingProgress.isEmpty()&&pendingProgress.contains(pending+key("progress",site,id))));
-                    if(pendingRow||!LibraryWire.safe(id,256)||!raw.contains(setting+"seen."+ref)){
-                        keep.add(ref);visible.add(row);
-                        if(!fav&&!otherEpisodes.isEmpty()){
-                            String media=row.optString("cloudMedia");
-                            if(media.isEmpty() && "main".equals(row.optString("cloudEdition","main"))
-                                    && row.optString("cloudMapping").isEmpty())
-                                media=index.activeMedia(LibraryWire.line(site,owner)+"\n"+id+"\nmain","",blockedSource);
-                            if(!media.isEmpty())deferredHistory.put(media,null);
-                        }
-                    }else if(fav)ed.putInt(setting+key("rank",site,id),0);
-                    else if(other!=null&&!deferredHistory.containsKey(other.getString("mediaId")))
-                        deferredHistory.put(other.getString("mediaId"),row);
+                    boolean local = raw.contains(pending+ref) || !LibraryWire.safe(id,256)
+                            || !raw.contains(setting+"seen."+ref);
+                    if (fav ? local : localHistory.keepLocal(row, local)) {
+                        keep.add(ref);
+                        visible.add(row);
+                    } else if (fav) ed.putInt(setting+key("rank",site,id),0);
                 }
                 Map<String,JSONObject> items=fav?favorites:history;
                 Map<String,Long> order=new HashMap<>();
@@ -2691,13 +2613,13 @@ final class ViewingLibrary {
                     CardSource src=null;
                     JSONObject last=history.get(media);
                     String lastLine=last==null?"":last.optString("lineId");
-                    boolean pendingMedia=!fav && waitingMedia.contains(media);
+                    boolean pendingMedia = !fav && localHistory.waiting(media);
                     for(CardSource candidate:list){
                         String ref=!fav && wireVersion==2 && candidate.mapped!=null
                                 ? key(kind,candidate.site,candidate.id+"\n"+media)
                                 : kind+"."+candidate.label();
-                        if(raw.contains(pending+ref)||(!fav&&!pendingProgress.isEmpty()
-                                && pendingProgress.contains(pending+"progress."+candidate.label())))
+                        if (raw.contains(pending+ref) || (!fav && localHistory.hasPendingProgress()
+                                && localHistory.blocks(candidate.label())))
                             pendingMedia=true;
                         if(last!=null&&candidate.sourceId.equals(last.optString("sourceId")))src=candidate;
                         else if(candidate.line.equals(lastLine)){
@@ -2706,7 +2628,7 @@ final class ViewingLibrary {
                     }
                     // A pending action on any binding owns the local projection of this media.
                     if(pendingMedia){
-                        JSONObject fallback=deferredHistory.get(media);
+                        JSONObject fallback=localHistory.fallback(media);
                         if(fallback!=null)visible.add(fallback);
                         continue;
                     }
@@ -2738,11 +2660,7 @@ final class ViewingLibrary {
                         ed.putBoolean(setting+"redirect."+ref,!lastLine.equals(src.line));
                         historyChanged |= projectHidden(ed, setting+"hidden."+label, v);
                         String ep=v.getString("episodeId");
-                        row.put("cloudEpisode",ep);
-                        // Without a display episode the only possible old key is a local hash.
-                        if((!row.has("episode") && !ep.startsWith("local-")) || !LibraryWire.episode(row).equals(ep)){
-                            row.put("episode",EPISODE_KEY.matcher(ep).matches()?"第"+ep.substring(3)+"集":ep.startsWith("local-")?"":ep).put("index",0).put("line","");
-                        }
+                        MobileHistoryProjection.displayEpisode(row, ep);
                         row.put("updated",v.getLong("watchedAt"));
                         progressBatch.card(row, media, v.optString("editionId","main"), ep);
                         order.put(ref,v.getLong("watchedAt"));

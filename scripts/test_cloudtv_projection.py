@@ -380,17 +380,30 @@ for edition in ("mobile", "tv"):
         helpers += method(library, "boolean projectHidden(")
         helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
-        body = body[body.index("Set<String> pendingProgress"):body.index("if(!WorkerPreferences.persist(ed))")]
+        start = "Set<String> pendingProgress" if tv else "Map<String,?> projectionState"
+        body = body[body.index(start):body.index("if(!WorkerPreferences.persist(ed))")]
         scope_java = Path(temp) / ("TvSourceEdition.java" if tv else "MobileEpisodeScope.java")
         scope_java.write_text((src / scope_java.name).read_text("utf8").split(";", 1)[1], "utf8")
-        helpers += method(library, "static JSONObject otherEpisodeHistory(")
-        helpers += method(library, "static boolean sameHistoryEpisode(")
-        assert "otherEpisodeHistory(intent,owner,index," in projection and "sameHistoryEpisode(row,other)" in projection
         test = PROBE.replace("BIND",binding).replace("MAPPING","ownerCard" if tv else "mapped")
+        extra = []
+        if tv:
+            helpers += method(library, "static JSONObject otherEpisodeHistory(")
+            helpers += method(library, "static boolean sameHistoryEpisode(")
+            assert "otherEpisodeHistory(intent,owner,index," in projection and "sameHistoryEpisode(row,other)" in projection
+        else:
+            policy = Path(temp) / "MobileHistoryProjection.java"
+            code = (src / policy.name).read_text("utf8").split(";", 1)[1]
+            assert "new MobileHistoryProjection(" in projection and "localHistory.keepLocal(row, local)" in projection
+            assert "otherEpisodeHistory(intent, owner, index," in code and "sameHistoryEpisode(row, other)" in code
+            policy.write_text(code, "utf8")
+            extra.append(policy)
+            for name in ("otherEpisodeHistory", "sameHistoryEpisode"):
+                test = test.replace(name + "(", policy.stem + "." + name + "(")
         test = test.replace("MEDIAPROP","sampleMedia" if tv else "capturedMedia")
         test = test.replace("TARGETPROP","sampleTarget" if tv else "capturedEpisode")
         test = test.replace("PROJECT", body).replace("HELPERS", helpers + sort).replace("SharedPreferences.Editor", "Store")
         java.write_text(test.replace("CARD_REF",key), "utf8")
         print(edition, flush=True)
-        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java, scope_java, wire_java], check=True)
+        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, java, bind_java, scope_java,
+                        wire_java, *extra], check=True)
         subprocess.run([BIN / "java", "-cp", temp + os.pathsep + str(jar), "ProjectionCheck"], check=True)

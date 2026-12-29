@@ -73,6 +73,8 @@ public class Looper {
         for name in ("WorkerPreferences", "LibraryWire", "MobileEpisodeScope", "ManagedResumeBindings",
                      "MobileScopedLibrary", "Prefs", "TvLayoutPolicy"):
             (out / (name + ".java")).write_text(source(name), "utf8")
+        if not before:
+            (out / "MobileHistoryProjection.java").write_text(source("MobileHistoryProjection"), "utf8")
         jdk = resolve_jdk_bin()
         cp = os.pathsep.join(map(str, (out, ensure_json_jar(), ensure_android_jar())))
         subprocess.run([jdk / ("javac" + SUFFIX), "--release", "8", "-encoding", "UTF-8",

@@ -118,8 +118,9 @@ def compile_client(work, edition, baseline, jar):
     (target / "Host.java").write_text(header + host.replace("        // FAVORITES", show), "utf8")
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
-    # A reference checkout may predate extraction of the per-client event planner.
-    names.extend(name for name in ("MobileViewingEvent", "MobileViewingReceipt") if name in code)
+    # Compile only collaborators used at this revision, including pre-extraction references.
+    components = ("MobileViewingEvent", "MobileViewingReceipt", "MobileHistoryProjection")
+    names.extend(name for name in components if name in code)
     deps = []
     for name in ("LibraryWire", "WatchResumeGate", binding, *names):
         java = target / (name + ".java")
