@@ -19,6 +19,13 @@ def method(s, signature):
     return between(s, "\n    " + signature, "\n    }") + "\n    }\n"
 
 
+def page_owner(controller):
+    if "final PlayerPageOwner owner =" not in controller:
+        return "", ""
+    return (method(controller, "private static final class PlayerPageOwner"),
+            between(controller, "final PlayerPageOwner owner =", "\n") + "\n")
+
+
 def probe(read):
     main, controls, chrome, controller, touch, player, guard, watch = (
         read(SRC / (name + ".java")) for name in (
@@ -37,6 +44,7 @@ def probe(read):
              + "if (!a.seekGesture.active) {\n" + clock[clock.index("if (a.playbackControls != null) a.playbackControls.tick();"):])
     clock = clock.replace("} catch (Exception ignored) {\n        }", "")
     # Keep ownership and UI delivery, leaving recovery and network sampling to their own suites.
+    owner, capture = page_owner(controller)
     listener = between(controller, "ready.setOnBufferingListener(", "ready.setOnVideoOutputListener(")
     dispatch = (between(listener, "(buf, pct) ->", "return;") + "return;\n" +
                 between(listener, "outputState.onBufferingChanged(", "if (tvLiveOsd") + "}")
@@ -48,8 +56,8 @@ def probe(read):
             .replace("// PIP", method(main, "public void onPictureInPictureModeChanged(boolean") if changes else "")
             .replace("// RESUME", between(method(main, "protected void onResume()"), "foreground = true;",
                                          "if (libraryResume != null)"))
-            .replace("// CLOCK", clock + method(controller, "private static void syncChromeLoadingForOutputState("))
-            .replace("// DISPATCH", "ready.setOnBufferingListener(" + dispatch + ");")
+            .replace("// CLOCK", owner + clock + method(controller, "private static void syncChromeLoadingForOutputState("))
+            .replace("// DISPATCH", capture + "ready.setOnBufferingListener(" + dispatch + ");")
             .replace("// NOTIFY", method(player, "public void setOnBufferingListener(")
                      + method(player, "protected void notifyBufferingChanged(")
                      + (method(player, "final boolean needsRebufferUidBaseline(")

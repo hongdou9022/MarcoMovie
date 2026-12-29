@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from java_dependencies import ensure_json_jar
-from run_tv_playback_ui_checks import ROOT, SRC, between
+from run_tv_playback_ui_checks import ROOT, SRC, between, page_owner
 
 
 def run(ref):
@@ -21,7 +21,9 @@ def run(ref):
     callbacks = (between(pc, "ready.bindSubtitles(", "ready.setOnPreparedListener(") +
                  between(pc, "final boolean[] cmsRefreshStarted", 'a.playStatus.setText("正在加载播放…")'))
     host = Path(__file__).with_name("TvPlayerPageProbe.java.in").read_text("utf8")
-    host = (host.replace("// BIND", callbacks)
+    owner, capture = page_owner(pc)
+    host = (host.replace("// BIND", capture + callbacks)
+            .replace("// HELPERS", owner)
             .replace("// VIDEO", between(movie, "public interface OnVideoOutputListener",
                                          "public void setOnVideoOutputListener")))
     sources = {"TvPlayerPageProbe": host, "PlaybackFailure": read("PlaybackFailure")}

@@ -8,6 +8,7 @@ import tempfile
 import zipfile
 
 from java_dependencies import JAVA_DEPENDENCIES_DIR, ensure_json_jar, verified_file
+from run_tv_playback_ui_checks import page_owner
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = Path("android-tv/src/main/java/com/cloud/movie/tv")
@@ -36,7 +37,8 @@ def source(ref):
               between(controls, "if (!historyResume || !a.player.atHlsResume(seek))", "if (historyResume) {") +
               "}}}")
     listener = pc[pc.index("ready.setOnErrorListener("):]
-    callback = (between(listener, "if (ticket", "if (cmsRefreshStarted") +
+    owner, capture = page_owner(pc)
+    callback = (capture + between(listener, "if (!owner." if owner else "if (ticket", "if (cmsRefreshStarted") +
                 between(listener, "int preservedResumePos", "int failedExtLoopPort") +
                 between(listener, "boolean stuckTimeout", "if (mp instanceof MpvPlayer"))
     # Execute the native backend's actual selection conditions, including container exclusions.
@@ -71,7 +73,7 @@ def source(ref):
                                           "if (released)", "if (!hlsFallbackAttempted"))
             .replace("// ERROR", between(movie.split("public void onPlayerError(")[1],
                                         "lastStuckPlayer =", "for (Throwable cause = error;"))
-            .replace("// RECOVER", between(pc, "private static boolean automaticAudioRecovery(",
+            .replace("// RECOVER", owner + between(pc, "private static boolean automaticAudioRecovery(",
                                             "private static void handleRecoverablePlaybackException(")
                      if enhanced else "")
             .replace("// CASES", CASES if enhanced else "")

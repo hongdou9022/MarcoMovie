@@ -3227,6 +3227,36 @@ final class PlaybackController {
         playerPage(a, saved.site, saved.video, saved.episode, saved.playOnReturn && !timerExpired);
     }
 
+    // Capture the page once. A pending handoff or a queued restart has no player to check.
+    // Finishing suppresses UI work, but must not suppress error or resource cleanup.
+    private static final class PlayerPageOwner {
+        private final MainActivity a;
+        private final int ticket;
+        private final int sessionId;
+
+        PlayerPageOwner(MainActivity a, int ticket, int sessionId) {
+            this.a = a;
+            this.ticket = ticket;
+            this.sessionId = sessionId;
+        }
+
+        boolean current() {
+            return ticket == a.generation && sessionId == a.playbackSessionId;
+        }
+
+        boolean active() {
+            return current() && !a.isFinishing();
+        }
+
+        boolean owns(MoviePlayer player) {
+            return current() && a.player == player;
+        }
+
+        boolean canRender(MoviePlayer player) {
+            return owns(player) && !a.isFinishing();
+        }
+    }
+
     static void playerPage(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
         if(a==null||!CloudTvManagedSites.playable(a,s)){if(a!=null)a.toast("此来源不属于当前可用线路");return;}
         a.cloudPlayingManaged=CloudTvManagedSites.managed(a,s)||CloudTvManagedSites.live(a,s);a.cloudPlayingSite=a.cloudPlayingManaged?s:null;
@@ -3419,6 +3449,7 @@ final class PlaybackController {
         a.generation++;
         final int ticket = a.generation;
         final int sessionId = ++a.playbackSessionId;
+        final PlayerPageOwner owner = new PlayerPageOwner(a, ticket, sessionId);
         a.blackScreenRecoveryCount = ep.media.optInt("_blackScreenRecoveryCount", 0);
         a.playbackOutputState = null;
         if (!a.isTvDevice()) {
@@ -3593,8 +3624,7 @@ final class PlaybackController {
         final Runnable launchPlayerInit =
                 () -> {
                     if (initDispatched[0]
-                            || ticket != a.generation
-                            || sessionId != a.playbackSessionId) return;
+                            || !owner.current()) return;
                     initDispatched[0] = true;
                     final boolean foregroundVod =
                             a.foreground
@@ -3608,9 +3638,7 @@ final class PlaybackController {
                                 final boolean[] mpvBusyFallback = new boolean[1];
                                 final MpvPlayer.CancelCheck mpvCancelled =
                                         () ->
-                                                ticket != a.generation
-                                                        || sessionId != a.playbackSessionId
-                                                        || a.isFinishing();
+                                                !owner.active();
                                 try {
                                     if (mpvCancelled.isCancelled()) return;
                                     Map<String, String> mediaHeaders =
@@ -3643,9 +3671,7 @@ final class PlaybackController {
                                     if (!isLiveStream && BlurayIsoProxy.isIsoTarget(ep.url, ep)) {
                                         a.ui.post(
                                                 () -> {
-                                                    if (ticket == a.generation
-                                                            && sessionId == a.playbackSessionId
-                                                            && !a.isFinishing()) {
+                                                    if (owner.active()) {
                                                         if (a.playStatus != null) {
                                                             a.playStatus.setText(
                                                                     "正在解析蓝光/DVD 原盘目录…");
@@ -3792,8 +3818,7 @@ final class PlaybackController {
                                     final boolean notifiedMpvFallback = mpvBusyFallback[0];
                                     postPlayerHandoff(
                                             () -> {
-                                                if (ticket != a.generation
-                                                        || sessionId != a.playbackSessionId
+                                                if (!owner.current()
                                                         || (liveWatchdog != null
                                                                 && !liveWatchdog.isCurrent())
                                                         || a.isFinishing()) {
@@ -3860,20 +3885,14 @@ final class PlaybackController {
                                                     ready.bindSubtitles(
                                                             controls.subtitle,
                                                             text -> {
-                                                                if (ticket == a.generation
-                                                                        && sessionId
-                                                                                == a.playbackSessionId
-                                                                        && a.player == ready) {
+                                                                if (owner.owns(ready)) {
                                                                     controls.lastSubtitle =
                                                                             String.valueOf(text);
                                                                 }
                                                             });
                                                     ready.setOnTextTracksChangedListener(
                                                             () -> {
-                                                                if (ticket == a.generation
-                                                                        && sessionId
-                                                                                == a.playbackSessionId
-                                                                        && a.player == ready
+                                                                if (owner.owns(ready)
                                                                         && a.playbackControls
                                                                                 == controls) {
                                                                     controls
@@ -3882,10 +3901,7 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnAudioTracksChangedListener(
                                                             () -> {
-                                                                if (ticket == a.generation
-                                                                        && sessionId
-                                                                                == a.playbackSessionId
-                                                                        && a.player == ready
+                                                                if (owner.owns(ready)
                                                                         && a.playbackControls
                                                                                 == controls) {
                                                                     controls
@@ -3894,11 +3910,7 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnHdrChangedListener(
                                                             hdr -> {
-                                                                if (ticket != a.generation
-                                                                        || sessionId
-                                                                                != a.playbackSessionId
-                                                                        || a.player != ready
-                                                                        || a.isFinishing()) return;
+                                                                if (!owner.canRender(ready)) return;
                                                                 boolean hdrSurface =
                                                                         hdr
                                                                                 && surface
@@ -3914,12 +3926,8 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnBufferingListener(
                                                             (buf, pct) -> {
-                                                                if (ticket != a.generation
-                                                                        || sessionId
-                                                                                != a.playbackSessionId
-                                                                        || a.player != ready
-                                                                        || a.isFinishing()) return;
-                                                                if(s!=null&&!"live".equals(s.key))TvPlaybackRecovery.event(a,ready,s,buf,()->ticket==a.generation&&sessionId==a.playbackSessionId&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!a.seekGesture.active&&!a.seekBatch.belongsTo(ready,sessionId)&&!ready.isSeekInFlight(),()->{
+                                                                if (!owner.canRender(ready)) return;
+                                                                if(s!=null&&!"live".equals(s.key))TvPlaybackRecovery.event(a,ready,s,buf,()->owner.owns(ready)&&a.foreground&&a.prepared&&a.playing&&!a.seekGesture.active&&!a.seekBatch.belongsTo(ready,sessionId)&&!ready.isSeekInFlight(),()->{
                                                                     if(!TvPlaybackRecovery.budget(ep,SystemClock.elapsedRealtime(),false))return;
                                                                     TvRouteHistory.sample(a,ready,s.key,v.id,a.activeLine,ep.name,2);
                                                                     FreshOriginalTarget next=nextLineAfterPlaybackFailure(a,s,v,a.activeLine,a.activeEpisode,ep);
@@ -3956,11 +3964,7 @@ final class PlaybackController {
                                                                 @Override
                                                                 public void onFileOpened(
                                                                         MoviePlayer mp) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
-                                                                            || a.isFinishing())
+                                                                    if (!owner.canRender(ready))
                                                                         return;
                                                                     outputState.onFileOpened();
                                                                 }
@@ -3969,11 +3973,7 @@ final class PlaybackController {
                                                                 public void onVideoTrackPresence(
                                                                         MoviePlayer mp,
                                                                         boolean hasVideoTrack) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
-                                                                            || a.isFinishing())
+                                                                    if (!owner.canRender(ready))
                                                                         return;
                                                                     if (liveWatchdog != null
                                                                             && a.prepared
@@ -4009,11 +4009,7 @@ final class PlaybackController {
                                                                         MoviePlayer mp,
                                                                         Surface renderedSurface,
                                                                         long firstFrameMs) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
-                                                                            || a.isFinishing())
+                                                                    if (!owner.canRender(ready))
                                                                         return;
                                                                     if (liveWatchdog != null)
                                                                         liveWatchdog.ready();
@@ -4060,10 +4056,7 @@ final class PlaybackController {
                                                                 public void
                                                                         onVideoDecoderStartupStalled(
                                                                                 MoviePlayer mp) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
+                                                                    if (!owner.owns(ready)
                                                                             || a.prepared
                                                                             || a.isFinishing()
                                                                             || "live".equals(s.key)
@@ -4080,11 +4073,7 @@ final class PlaybackController {
                                                                         onVideoOutputUnconfirmed(
                                                                                 MoviePlayer mp,
                                                                                 String reason) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
-                                                                            || a.isFinishing())
+                                                                    if (!owner.canRender(ready))
                                                                         return;
                                                                     outputState
                                                                             .onVideoOutputUnconfirmed();
@@ -4100,11 +4089,7 @@ final class PlaybackController {
                                                                         MoviePlayer mp,
                                                                         Surface surf,
                                                                         boolean configured) {
-                                                                    if (ticket != a.generation
-                                                                            || sessionId
-                                                                                    != a.playbackSessionId
-                                                                            || a.player != ready
-                                                                            || a.isFinishing())
+                                                                    if (!owner.canRender(ready))
                                                                         return;
                                                                     int surfId =
                                                                             surf == null
@@ -4150,11 +4135,7 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnPreparedListener(
                                                             mp -> {
-                                                                if (ticket != a.generation
-                                                                        || sessionId
-                                                                                != a.playbackSessionId
-                                                                        || a.player != ready
-                                                                        || a.isFinishing()) return;
+                                                                if (!owner.canRender(ready)) return;
                                                                 if (liveWatchdog != null
                                                                         && !liveWatchdog
                                                                                 .isCurrent())
@@ -4371,10 +4352,7 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnVideoSizeChangedListener(
                                                             (mp, w, h) -> {
-                                                                if (ticket == a.generation
-                                                                        && sessionId
-                                                                                == a.playbackSessionId
-                                                                        && a.player == ready) {
+                                                                if (owner.owns(ready)) {
                                                                     latestVideoWidth[0] = w;
                                                                     latestVideoHeight[0] = h;
                                                                     if (w > 0 && h > 0) {
@@ -4427,10 +4405,7 @@ final class PlaybackController {
                                                             });
                                                     ready.setOnCompletionListener(
                                                             mp -> {
-                                                                if (ticket != a.generation
-                                                                        || sessionId
-                                                                                != a.playbackSessionId
-                                                                        || a.player != ready)
+                                                                if (!owner.owns(ready))
                                                                     return;
                                                                 outputState.onCompleted();
                                                                 updatePlaybackScreenOn(a, false);
@@ -4500,12 +4475,7 @@ final class PlaybackController {
                                                                             a.activeEpisode;
                                                                     a.ui.postDelayed(
                                                                             () -> {
-                                                                                if (ticket
-                                                                                                == a.generation
-                                                                                        && sessionId
-                                                                                                == a.playbackSessionId
-                                                                                        && !a
-                                                                                                .isFinishing()) {
+                                                                                if (owner.active()) {
                                                                                     resolveWithinPlayRequest(
                                                                                             a, s, v,
                                                                                             retryLine,
@@ -4550,10 +4520,7 @@ final class PlaybackController {
                                                     final boolean[] cmsRefreshStarted = {false};
                                                     ready.setOnErrorListener(
                                                             (mp, what, extra) -> {
-                                                                if (ticket != a.generation
-                                                                        || sessionId
-                                                                                != a.playbackSessionId
-                                                                        || a.player != ready)
+                                                                if (!owner.owns(ready))
                                                                     return true;
                                                                 if (cmsRefreshStarted[0]) return true;
                                                                 boolean rejected = s.key.startsWith("ct@") && !s.isNetdiskSite()
@@ -4751,12 +4718,7 @@ final class PlaybackController {
                                                                                                         ep.url);
                                                                         a.ui.postDelayed(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId
-                                                                                            && !a
-                                                                                                    .isFinishing()) {
+                                                                                    if (owner.active()) {
                                                                                         if (directReopen) {
                                                                                             playerPage(
                                                                                                     a,
@@ -4792,12 +4754,7 @@ final class PlaybackController {
                                                                             "系统播放器不支持该格式，正在切换内置解码内核…");
                                                                     a.ui.post(
                                                                             () -> {
-                                                                                if (ticket
-                                                                                                == a.generation
-                                                                                        && sessionId
-                                                                                                == a.playbackSessionId
-                                                                                        && !a
-                                                                                                .isFinishing()) {
+                                                                                if (owner.active()) {
                                                                                     playerPage(
                                                                                             a,
                                                                                             s,
@@ -4831,10 +4788,7 @@ final class PlaybackController {
                                                                                         + " 内核…");
                                                                         a.ui.post(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId)
+                                                                                    if (owner.current())
                                                                                         playerPage(
                                                                                                 a,
                                                                                                 s,
@@ -4882,10 +4836,7 @@ final class PlaybackController {
                                                                                 "正在切换至系统硬件播放器…");
                                                                         a.ui.post(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId)
+                                                                                    if (owner.current())
                                                                                         playerPage(
                                                                                                 a,
                                                                                                 s,
@@ -4922,12 +4873,7 @@ final class PlaybackController {
                                                                     }
                                                                     a.ui.post(
                                                                             () -> {
-                                                                                if (ticket
-                                                                                                == a.generation
-                                                                                        && sessionId
-                                                                                                == a.playbackSessionId
-                                                                                        && !a
-                                                                                                .isFinishing()) {
+                                                                                if (owner.active()) {
                                                                                     playerPage(
                                                                                             a,
                                                                                             s,
@@ -5026,10 +4972,7 @@ final class PlaybackController {
                                                                                         + " GPU 零拷贝色彩映射…");
                                                                         a.ui.post(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId)
+                                                                                    if (owner.current())
                                                                                         playerPage(
                                                                                                 a,
                                                                                                 s,
@@ -5077,10 +5020,7 @@ final class PlaybackController {
                                                                                         + " MPV 色彩映射内核…");
                                                                         a.ui.post(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId)
+                                                                                    if (owner.current())
                                                                                         playerPage(
                                                                                                 a,
                                                                                                 s,
@@ -5119,12 +5059,7 @@ final class PlaybackController {
                                                                                 "解码器波动，正在重新初始化硬件解码…");
                                                                         a.ui.postDelayed(
                                                                                 () -> {
-                                                                                    if (ticket
-                                                                                                    == a.generation
-                                                                                            && sessionId
-                                                                                                    == a.playbackSessionId
-                                                                                            && !a
-                                                                                                    .isFinishing()) {
+                                                                                    if (owner.active()) {
                                                                                         playerPage(
                                                                                                 a,
                                                                                                 s,
@@ -5162,10 +5097,7 @@ final class PlaybackController {
                                                                                     "正在尝试内置软解码…");
                                                                             a.ui.post(
                                                                                     () -> {
-                                                                                        if (ticket
-                                                                                                        == a.generation
-                                                                                                && sessionId
-                                                                                                        == a.playbackSessionId)
+                                                                                        if (owner.current())
                                                                                             playerPage(
                                                                                                     a,
                                                                                                     s,
@@ -5212,10 +5144,7 @@ final class PlaybackController {
                                                                                             + " 高兼容色彩内核…");
                                                                             a.ui.post(
                                                                                     () -> {
-                                                                                        if (ticket
-                                                                                                        == a.generation
-                                                                                                && sessionId
-                                                                                                        == a.playbackSessionId)
+                                                                                        if (owner.current())
                                                                                             playerPage(
                                                                                                     a,
                                                                                                     s,
@@ -5249,10 +5178,7 @@ final class PlaybackController {
                                                                                     "正在切换至系统硬件播放器…");
                                                                             a.ui.post(
                                                                                     () -> {
-                                                                                        if (ticket
-                                                                                                        == a.generation
-                                                                                                && sessionId
-                                                                                                        == a.playbackSessionId)
+                                                                                        if (owner.current())
                                                                                             playerPage(
                                                                                                     a,
                                                                                                     s,
@@ -5305,10 +5231,7 @@ final class PlaybackController {
                                                                                                                 + "…");
                                                                                         a.ui.post(
                                                                                                 () -> {
-                                                                                                    if (ticket
-                                                                                                                    == a.generation
-                                                                                                            && sessionId
-                                                                                                                    == a.playbackSessionId) {
+                                                                                                    if (owner.current()) {
                                                                                                         rememberEpisodeOnBackStack(
                                                                                                                 a,
                                                                                                                 next.line,
@@ -5438,14 +5361,7 @@ final class PlaybackController {
                                                                                                         detectedIso;
                                                                                         a.ui.post(
                                                                                                 () -> {
-                                                                                                    if (ticket
-                                                                                                                    != a.generation
-                                                                                                            || sessionId
-                                                                                                                    != a.playbackSessionId
-                                                                                                            || a.player
-                                                                                                                    != ready
-                                                                                                            || a
-                                                                                                                    .isFinishing()) {
+                                                                                                    if (!owner.canRender(ready)) {
                                                                                                         return;
                                                                                                     }
                                                                                                     if (isIso) {
@@ -5527,9 +5443,7 @@ final class PlaybackController {
                                                                 && curQIdx + 1 < liveQs.length()) {
                                                             a.ui.postDelayed(
                                                                     () -> {
-                                                                        if (ticket == a.generation
-                                                                                && sessionId
-                                                                                        == a.playbackSessionId
+                                                                        if (owner.current()
                                                                                 && !a.prepared
                                                                                 && a.current != null
                                                                                 && a.current
@@ -5563,8 +5477,7 @@ final class PlaybackController {
                                     BlurayIsoProxy.releaseLeaseIfActive(mountedIsoLease[0]);
                                     a.ui.post(
                                             () -> {
-                                                if (ticket == a.generation
-                                                        && sessionId == a.playbackSessionId) {
+                                                if (owner.current()) {
                                                     String failMsg =
                                                             ex
                                                                                     instanceof
@@ -5598,7 +5511,7 @@ final class PlaybackController {
                 new VideoOutput.Listener() {
                     public void available(Surface value) {
                         activeSurface[0] = value;
-                        if (ticket != a.generation || sessionId != a.playbackSessionId) return;
+                        if (!owner.current()) return;
                         if (a.playbackOutputState != null
                                 && a.playbackOutputState.sessionId == sessionId) {
                             a.playbackOutputState.onSurfaceAttached(
@@ -5632,8 +5545,7 @@ final class PlaybackController {
                     }
 
                     public void resized(int width, int height) {
-                        if (ticket == a.generation
-                                && sessionId == a.playbackSessionId
+                        if (owner.current()
                                 && a.player != null) {
                             final MoviePlayer currentPlayer = a.player;
                             try {
@@ -5655,7 +5567,7 @@ final class PlaybackController {
 
                     public void destroyed() {
                         activeSurface[0] = null;
-                        if (ticket != a.generation || sessionId != a.playbackSessionId) return;
+                        if (!owner.current()) return;
                         if (a.playbackOutputState != null
                                 && a.playbackOutputState.sessionId == sessionId) {
                             a.playbackOutputState.onSurfaceDestroyed(SystemClock.elapsedRealtime());

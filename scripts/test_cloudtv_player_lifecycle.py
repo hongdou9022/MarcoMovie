@@ -434,6 +434,8 @@ def tv(controller, activity, old):
     assert ("PLAYER_INIT.execute(" if old else "submitPlayerInit(a,") in controller
     ready = controller.split("final boolean notifiedMpvFallback = mpvBusyFallback[0];", 1)[1]
     post = ready[:ready.index("if (useSystemBackend")].strip()
+    if "owner.current()" in post:
+        post = between(controller, "final PlayerPageOwner owner =", "\n") + "\n" + post
     destroy = method(activity, "protected void onDestroy(")
     assert destroy.index("generation++") < destroy.index("releasePlayer()") < destroy.index("ui.removeCallbacksAndMessages(null)")
     shutdown = "pageWorker.shutdownNow();" if "pageWorker.shutdownNow();" in destroy else ""
