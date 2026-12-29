@@ -482,6 +482,83 @@
         }
     }
 
+    void stalePin() throws Exception {
+        catalog(false);
+        raw.edit().putString(editionOption("line","vod"),"cut").apply();
+        playback(row(1,16000).put("cloudEdition","main"),false);
+        JSONObject sample = saved(sampleKey(site,"vod"));
+        require(!hasWork() && sample.getLong("observed")==cursor() && "primary".equals(sample.getString("capturedSource"))
+                && "main".equals(sample.getJSONObject("row").getString("cloudEdition")), "stale pin setup");
+    }
+    void nextChange(String kind, String key, JSONObject value) throws Exception {
+        long revision = cursor()+1;
+        injected.add(page(revision,new JSONArray().put(change(kind,key,value).put("revision",revision)),null));
+        pages(false,null);
+        project();
+    }
+    void recheck(boolean held) throws Exception {
+        String sample = sampleKey(site,"vod"), hk = pending+key("history",site,"vod");
+        String pk = pending+key("progress",site,"vod")+".ep-1";
+        JSONObject prior = saved(sample);
+        long original = prior.getLong("observed");
+        boolean live = PROCESS.equals(prior.getString("process")) && generation==prior.getLong("gen");
+        int before = SQLiteDatabase.readsOpened;
+        playback(row(1,16500).put("cloudEdition","main"),false);
+        int reopened = SQLiteDatabase.readsOpened-before;
+        String frozen = prior.put("type","progress").put("conflict","peer").put("stamp","held").toString();
+        if (held) raw.edit().putString(pk,frozen).apply();
+        nextChange("media","unrelated",new JSONObject().put("mediaId","unrelated").put("title","对照"));
+        before = SQLiteDatabase.readsOpened;
+        playback(row(1,17000).put("cloudEdition","main"),false);
+        require(SQLiteDatabase.readsOpened-before==2 && !raw.contains(hk), "unrelated refresh");
+        if (held) {
+            require(frozen.equals(raw.getString(pk,null)), "unrelated change replaced conflict");
+            String retained = raw.getAll().keySet().stream().filter(k->k.startsWith(setting+"retained."))
+                    .findFirst().orElseThrow();
+            require(saved(retained).getLong("observed")==original, "retained watermark advanced");
+        } else {
+            require(!hasWork() && saved(sample).getLong("captureCursor")==cursor()
+                    && saved(sample).getLong("observed")==original, "unrelated change raised observation");
+            before = SQLiteDatabase.readsOpened;
+            for (int i=1; i<=120; i++) playback(row(1,17000+i).put("cloudEdition","main"),false);
+            require(!hasWork() && SQLiteDatabase.readsOpened==before, "timer cache missed");
+        }
+        nextChange("source","restored",new JSONObject().put("sourceId","restored").put("mediaId","show")
+                .put("lineId","line").put("vodId","vod").put("editionId","cut").put("status","active"));
+        playback(row(1,24000).put("cloudEdition","main"),false);
+        if (held) {
+            require(!raw.contains(hk) && frozen.equals(raw.getString(pk,null)), "recovery replaced conflict");
+            return;
+        }
+        require(raw.contains(hk) && raw.contains(pk), "missing cut opening, sample="+saved(sample));
+        require(saved(hk).getString("opening").equals(saved(pk).getString("opening")), "different openings");
+        for (String key : new String[]{hk,pk}) {
+            JSONObject item = saved(key);
+            require(item.getLong("observed")==cursor() && "restored".equals(item.getString("capturedSource"))
+                    && item.getLong("capturedSourceRevision")==cursor(), "stale captured owner "+item);
+            JSONObject op = firstOp(prepare(key,item));
+            require((key.equals(hk)?"history.update":"progress.update").equals(op.getString("type"))
+                    && "show".equals(op.getString("mediaId")) && "cut".equals(op.getString("editionId"))
+                    && "ep-1".equals(op.getString("episodeId")) && "restored".equals(op.getString("sourceId"))
+                    && op.getLong("sourceRevision")==cursor() && op.getLong("observedRevision")==cursor(), "wrong owner "+op);
+        }
+        require(reopened==(live ? 0 : 2), "cached source crossed a process or generation");
+    }
+    void switchAndRecheck() throws Exception {
+        String original = raw.getString(sampleKey(site,"vod"),null);
+        ViewingLibrary b = select("B");
+        b.open();
+        try {
+            b.stalePin();
+            require(original.equals(raw.getString(sampleKey(site,"vod"),null)), "B wrote A's sample");
+            String peerKey = b.sampleKey(b.site,"vod"), peer = raw.getString(peerKey,null);
+            ViewingLibrary back = select("A");
+            back.db = db;
+            back.recheck(false);
+            require(peer.equals(raw.getString(peerKey,null)) && !b.hasWork(), "A changed B's queue");
+        } finally { b.db.close(); }
+    }
+
     public static void main(String[] args) throws Exception {
         if (Files.exists(prefs)) shared.data.putAll(new JSONObject(Files.readString(prefs)).toMap());
         ViewingLibrary v = select("A");
@@ -501,6 +578,11 @@
                 case "ack": v.replayFavorite(); break;
                 case "commit": case "recover": v.crashWindow(args[0].equals("recover")); break;
                 case "timers": v.timers(); break;
+                case "recheck": v.stalePin(); v.recheck(false); break;
+                case "recheck-held": v.stalePin(); v.recheck(true); break;
+                case "recheck-account": v.stalePin(); v.switchAndRecheck(); break;
+                case "recheck-save": v.stalePin(); v.save(); break;
+                case "recheck-cold": v.recheck(false); break;
                 default:
                     String task = args[0];
                     int version = Integer.parseInt(task.substring(task.length()-1));
