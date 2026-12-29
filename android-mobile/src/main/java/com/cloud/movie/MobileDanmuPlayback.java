@@ -582,10 +582,11 @@ final class MobileDanmuPlayback {
         int attempts = 0;
         try {
             if (w.token.isCancelled() || !job.firstCheck(w.index, w.types, w.filter)) return null;
+            List<Candidate> known = directory.known(p, job.year, w.token);
+            if (!p.confirmed(original, known) && !p.confirmed(original, directory.extra)) return null;
             for (int pass = 0; pass < 2; pass++) {
                 w.token.throwIfCancelled();
-                List<Candidate> batch = pass == 0 ? directory.known(p, job.year, w.token)
-                        : directory.more(p, job.year, w.token);
+                List<Candidate> batch = pass == 0 ? known : directory.more(p, job.year, w.token);
                 for (Candidate item : p.cachedFirst(batch, w.index, DENSE_WINDOW)) {
                     if (!p.comparable(original, item) || directory.delayed(item)) continue;
                     w.token.throwIfCancelled();

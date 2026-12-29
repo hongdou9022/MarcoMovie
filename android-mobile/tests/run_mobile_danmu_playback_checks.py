@@ -104,7 +104,7 @@ class MainActivity extends Context {
     String alternateSuffix = "";
     int alternateOffset;
     Runnable beforeSearchReturns;
-    boolean variety, mirror;
+    boolean variety, mirror, ambiguous;
     final Tasks worker = new Tasks(), ui = new Tasks();
     final SharedPreferences prefs = new SharedPreferences();
     final CloudTvSession session = new CloudTvSession();
@@ -154,8 +154,9 @@ class MobileDanmuRuntime {
             }
         }
         if (a.failCatalog) throw new IOException("catalog timed out after progress");
-        return json("success", true, "animes", new JSONArray().put(show("qq", 1))
-                .put(show(a.mirror ? "360" : "youku", 2)));
+        JSONArray result = new JSONArray().put(show("qq", 1)).put(show(a.mirror ? "360" : "youku", 2));
+        if (a.ambiguous) result.put(show("qq", 4));
+        return json("success", true, "animes", result);
     }
     static JSONObject call(Context context, String method, JSONObject args, long timeout,
             CancellationToken token) throws IOException {
@@ -638,7 +639,7 @@ public class MobileDanmuPlaybackChecks {
                 check(f.unchanged(), "A slow comparison cannot overwrite after " + action);
             }
         }
-        for (String action : Arrays.asList("offset", "edition", "manual", "mirror", "hidden")) {
+        for (String action : Arrays.asList("offset", "edition", "manual", "mirror", "ambiguous", "hidden")) {
             try (Playing f = new Playing(2, 80)) {
                 switch (action) {
                     case "offset": f.a.alternateOffset = 1234; break;
@@ -648,6 +649,7 @@ public class MobileDanmuPlaybackChecks {
                         f.playback.bind(f.site, f.video, f.one, f.video.title, item);
                         break;
                     case "mirror": f.a.mirror = true; break;
+                    case "ambiguous": f.a.ambiguous = true; break;
                 }
                 f.start();
                 if ("hidden".equals(action)) f.cache.setVisibleTypes(false, false, false);

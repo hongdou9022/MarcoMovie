@@ -399,6 +399,21 @@ final class MobileDanmuProvider implements DanmuProvider {
         return verified.containsKey(item);
     }
 
+    // An early exact group may later become ambiguous. The complete automatic
+    // selection must still contain the same show, episode page and timing.
+    boolean confirmed(Candidate current, List<Candidate> matches) {
+        Link link = verified.get(current);
+        if (link == null || matches == null) return false;
+        for (Candidate item : matches) {
+            if (item == current) return true;
+            if (!current.boundEpisodeId.equals(item.boundEpisodeId) || !current.animeId.equals(item.animeId))
+                continue;
+            Link complete = verified.get(item);
+            if (complete != null && complete.timing.equals(link.timing)) return true;
+        }
+        return false;
+    }
+
     boolean comparable(Candidate current, Candidate other) {
         Link a = verified.get(current), b = verified.get(other);
         return a != null && b != null && !pageKey(a.url).equals(pageKey(b.url))
