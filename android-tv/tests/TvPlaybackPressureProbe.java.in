@@ -176,6 +176,10 @@ class Pressure extends Probe {
     static class Prefs {static final String TV_SEEK_PREVIEW="preview", TV_MPV_PASSTHROUGH="passthrough";}
     static class Context {
         SharedPreferences prefs=new SharedPreferences();
+        Pressure playbackControls;
+        FutureTask<Void> playerInit;
+        volatile boolean cancelled;
+        boolean isCancelled(){return cancelled;}
         boolean isTvDevice(){return true;}
     }
     static class TvHardwareCapability {
@@ -189,7 +193,18 @@ class Pressure extends Probe {
         }
         static Report report=new Report();
         static int calls;
-        static Report probe(Context a){calls++;return report;}
+        static Thread caller;
+        static CountDownLatch entered, release;
+        static Report probe(Context a){
+            calls++; caller=Thread.currentThread();
+            if (entered!=null) {
+                entered.countDown();
+                try {
+                    check(release.await(5,TimeUnit.SECONDS),"codec wait");
+                } catch(InterruptedException e) {throw new AssertionError(e);}
+            }
+            return report;
+        }
         static Report probe(Context a, boolean includeAudio) {
             check(!includeAudio, "seek preview must not trigger an audio route probe");
             return probe(a);
@@ -204,8 +219,12 @@ class Pressure extends Probe {
         }
     }
     void setSeekPreviewEnabled(boolean value){}
+    Context a;
+    TvSeekPreviewPreference seekPreviewPreference;
+    // PLAYER_INIT
     void bind(Context a){
-        TvSeekPreviewPreference seekPreviewPreference;
+        this.a=a;
+        Pressure controls=a.playbackControls=this;
         // BIND
     }
     static boolean more(Context a){
@@ -214,9 +233,37 @@ class Pressure extends Probe {
         }
         return true;
     }
-    static void menu(){
+    static void blockedCodec() throws Exception {
+        for (String mode:new String[]{"current","cancel","replaced"}) {
+            Context a=new Context();
+            Pressure page=new Pressure();
+            TvHardwareCapability.entered=new CountDownLatch(1);
+            CountDownLatch release=TvHardwareCapability.release=new CountDownLatch(1);
+            try {
+                page.bind(a);
+                check(TvHardwareCapability.entered.await(5,TimeUnit.SECONDS),"probe started");
+                check(TvHardwareCapability.caller!=Thread.currentThread(),"main blocked by codec list");
+                Handler.ui.add(()->check(release.getCount()==1 && page.seekPreviewPreference==null,
+                        "main heartbeat while probe blocked"));
+                Handler.deliver();
+                if ("cancel".equals(mode)) {a.cancelled=true; cancelPlayerInit(a);}
+                if ("replaced".equals(mode)) a.playbackControls=null;
+            } finally {release.countDown();}
+            PLAYER_INIT.submit(()->{}).get(5,TimeUnit.SECONDS);
+            if (!"cancel".equals(mode)) Handler.deliver();
+            check(Handler.ui.isEmpty() && (page.seekPreviewPreference!=null)=="current".equals(mode),
+                    "preview ownership "+mode);
+        }
+        System.out.println("Blocked codec probe: 3 UI heartbeats, 1 current binding, 0 stale bindings");
+    }
+    static void menu(boolean deferred) throws Exception {
         Context a=new Context();
-        new Pressure().bind(a);
+        Pressure page=new Pressure();
+        page.bind(a);
+        if(a.playerInit!=null){a.playerInit.get(5,TimeUnit.SECONDS); Handler.deliver();}
+        boolean onUi=TvHardwareCapability.caller==Thread.currentThread();
+        System.out.println("Preview capability probe on UI="+onUi);
+        check(onUi!=deferred && page.seekPreviewPreference!=null,"preview thread and delivery");
         for(int i=0;i<3;i++) check(!more(a),"locked");
         int calls=TvHardwareCapability.calls;
         System.out.printf("bind + 3 locked menus: probes=%d writes=%d%n", calls,a.prefs.writes);
@@ -244,9 +291,13 @@ class Pressure extends Probe {
             oscillate(false);
             backlog();
             sustained();
-            menu();
+            menu(Boolean.parseBoolean(args[1]));
+            blockedCodec();
             check(!Looper.wrongThread && TrafficStats.mainCalls==0 && !TrafficStats.bad,"threading");
-        } finally {worker.shutdownNow();}
+        } finally {
+            worker.shutdownNow();
+            // SHUTDOWN
+        }
     }
 }
 

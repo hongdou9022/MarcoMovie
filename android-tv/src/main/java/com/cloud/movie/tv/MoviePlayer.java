@@ -345,6 +345,9 @@ public class MoviePlayer {
     private volatile double recentVideoProcessingOffsetMs = Double.NaN;
     private volatile androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig
             activeAudioTrackConfig;
+    // DefaultAudioSink builds a fresh config on release. Even identical formats can
+    // overlap while an old output is being released, so count callbacks on the player looper.
+    private int outstandingAudioTracks;
     private final VideoDecoderInitFailure videoInitFailure = new VideoDecoderInitFailure();
     private final DecoderStartupStall decoderStartupStall = new DecoderStartupStall();
     private final Runnable checkDecoderStartup = this::checkDecoderStartup;
@@ -789,7 +792,7 @@ public class MoviePlayer {
         this.ijkMode = forceIjk;
         this.dv5GlToneMap = dv5GlToneMap;
         if (!initializeExo) return;
-        onMain(
+        initializeOnMain(
                 () -> {
                     android.content.SharedPreferences initialPrefs =
                             this.context.getSharedPreferences(Prefs.FILE, 0);
@@ -978,6 +981,8 @@ public class MoviePlayer {
                                         EventTime time,
                                         androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig
                                                 audioTrackConfig) {
+                                    if (released) return;
+                                    outstandingAudioTracks++;
                                     activeAudioTrackConfig = audioTrackConfig;
                                 }
 
@@ -986,7 +991,7 @@ public class MoviePlayer {
                                         EventTime time,
                                         androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig
                                                 audioTrackConfig) {
-                                    if (activeAudioTrackConfig == audioTrackConfig) {
+                                    if (outstandingAudioTracks > 0 && --outstandingAudioTracks == 0) {
                                         activeAudioTrackConfig = null;
                                     }
                                 }
@@ -1373,6 +1378,24 @@ public class MoviePlayer {
                             });
                     return null;
                 });
+    }
+
+    private void initializeOnMain(Callable<Void> build) {
+        try {
+            onMain(build);
+        } catch (RuntimeException | Error failure) {
+            // The caller never receives this instance. A timed-out build may still
+            // be running, so check for an engine on the same queue after it finishes.
+            main.post(() -> {
+                if (exo == null) return;
+                try {
+                    release();
+                } catch (RuntimeException cleanup) {
+                    AppLog.w("MoviePlayer", "Failed to release unclaimed player", cleanup);
+                }
+            });
+            throw failure;
+        }
     }
 
     public void configureDefaultAudio() {
@@ -2398,12 +2421,16 @@ public class MoviePlayer {
         return getClass() == MoviePlayer.class && !ijkMode && !dv5GlToneMap;
     }
 
-    // During a rebuffer there is no output, but pause must still cancel automatic resume.
-    boolean isRebufferingWithPlayIntent() {
-        return onMain(
-                () -> !released && readySent && exo != null
-                        && exo.getPlaybackState() == Player.STATE_BUFFERING
-                        && exo.getPlayerError() == null && exo.getPlayWhenReady());
+    // isPlaying() is false in both cases. Pause must still cancel automatic resume.
+    boolean hasPendingPlayIntent() {
+        return onMain(() -> {
+            if (released || !readySent || exo == null || !exo.getPlayWhenReady()
+                    || exo.getPlayerError() != null) return false;
+            int state = exo.getPlaybackState();
+            return state == Player.STATE_BUFFERING
+                    || (state == Player.STATE_READY && exo.getPlaybackSuppressionReason()
+                            == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS);
+        });
     }
 
     public int getCurrentPosition() {
@@ -3408,6 +3435,8 @@ public class MoviePlayer {
                         try {
                             if (retiring != null) retiring.release();
                         } finally {
+                            outstandingAudioTracks = 0;
+                            activeAudioTrackConfig = null;
                             releaseDv5GlBridge();
                             currentSurface = null;
                             firstFrameRenderedOnCurrentSurface = false;
@@ -3415,7 +3444,8 @@ public class MoviePlayer {
                         }
                     }
                     return null;
-                });
+                },
+                false); // A worker deadline must not revoke the only queued release.
     }
 
     private static int milliseconds(long value) {
@@ -3427,6 +3457,10 @@ public class MoviePlayer {
     }
 
     private <T> T onMain(Callable<T> work) {
+        return onMain(work, true);
+    }
+
+    private <T> T onMain(Callable<T> work, boolean cancelOnTimeout) {
         if (Looper.myLooper() == Looper.getMainLooper())
             try {
                 return work.call();
@@ -3447,7 +3481,7 @@ public class MoviePlayer {
             if (cause instanceof RuntimeException) throw (RuntimeException) cause;
             throw new IllegalStateException(cause);
         } catch (java.util.concurrent.TimeoutException e) {
-            task.cancel(false);
+            if (cancelOnTimeout) task.cancel(false);
             throw new IllegalStateException("Player UI thread timed out", e);
         }
     }

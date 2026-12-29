@@ -1,4 +1,4 @@
-"""CT-115. Replay TV Media3 events, including queued recovery, through the actual UI and UID monitor."""
+"""CT-115/134. Replay TV events, queued recovery, and a blocked codec probe."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -33,9 +33,23 @@ def sources(read):
         PlayerChrome(MainActivity a){this.a=a;""" + between(chrome, "loadingSpeedMonitor =", "loadingPill.addOnAttach")))
     # Probe calls count hardware reports. Execute the original binding and the
     # locked-switch branch, including any forced preference write.
+    binding = between(controls, "timeline = new SeekBar(a);", 'timeline.setTag("timeline");').split(";", 1)[1]
+    if "void bindSeekPreview(" in controls:
+        pc = java("PlaybackController")
+        init = between(pc, "private static final ThreadPoolExecutor PLAYER_INIT =",
+                       "private static void postPlayerHandoff(").replace("MainActivity", "Context")
+        binding += (between(pc, "final boolean tvDevice = a.isTvDevice();", "\n")
+                    + between(pc, "submitPlayerInit(a,", "MoviePlayer candidate =")
+                    + between(pc, "final TvHardwareCapability.Gate preview =", "Map<String, String> mediaHeaders =")
+                    .replace("mpvCancelled", "a")
+                    + "Handler.ui.add(() -> " + between(pc, "controls.bindSeekPreview(", ";") + "); });")
+        cases = (cases.replace("// PLAYER_INIT", init + method(controls, "void bindSeekPreview("))
+                 .replace("// SHUTDOWN", "PLAYER_INIT.shutdownNow();"))
+    else:
+        cases = cases[:cases.index("    static void blockedCodec(")] + cases[cases.index("    static void menu("):]
+        cases = cases.replace("blockedCodec();", "")
     cases = (cases.replace("// POOL", method(java("MainActivity"), "private static ThreadPoolExecutor boundedTvPool("))
-             .replace("// BIND", between(controls, "timeline = new SeekBar(a);", 'timeline.setTag("timeline");')
-                      .split(";", 1)[1])
+             .replace("// BIND", binding)
              .replace("// MORE", between(controls, "TvHardwareCapability.Report moreHwReport =", "uiItems.add("))
              .replace("// GATES", method(hardware, "static Gate gateFor(")
                       + method(hardware, "static boolean isGateUnlocked(")
@@ -56,7 +70,7 @@ def sources(read):
     return files
 
 
-def run(ref=None):
+def run(ref=None, pre_ct115=False):
     def read(path):
         if ref:
             return subprocess.check_output(["git", "show", f"{ref}:{path.as_posix()}"], cwd=ROOT, encoding="utf8")
@@ -73,14 +87,18 @@ def run(ref=None):
             file.write_text(body, encoding="utf8")
             files.append(file)
         subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", tmp, *files], check=True, cwd=ROOT)
-        subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.Pressure", str(bool(ref))], check=True,
+        subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.Pressure", str(pre_ct115),
+                        str("void bindSeekPreview(" in read(SRC / "PlaybackControls.java"))], check=True,
                        cwd=ROOT, timeout=40)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare-ref", help="also run against the pre-CT115 baseline (7051be7e)")
+    parser.add_argument("--compare-preview-ref", help="also run against pre-CT134 (f6635013)")
     args = parser.parse_args()
     if args.compare_ref:
-        run(args.compare_ref)
+        run(args.compare_ref, pre_ct115=True)
+    if args.compare_preview_ref:
+        run(args.compare_preview_ref)
     run()

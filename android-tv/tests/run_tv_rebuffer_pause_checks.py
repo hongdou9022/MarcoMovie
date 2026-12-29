@@ -7,7 +7,7 @@ import tempfile
 from run_tv_playback_ui_checks import ROOT, SRC, between, method
 
 
-def run(ref=None):
+def run(ref=None, focus_baseline=False):
     def read(name):
         path = SRC / (name + ".java")
         if ref:
@@ -51,14 +51,18 @@ def run(ref=None):
         print(ref or "working tree", flush=True)
         subprocess.run(["javac", "--release", "8", "-encoding", "UTF-8", "-d", tmp, *files],
                        cwd=ROOT, check=True)
-        subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.TvRebufferPauseProbe", str(bool(ref))],
+        mode = "focus-baseline" if focus_baseline else str(bool(ref))
+        subprocess.run(["java", "-cp", tmp, "com.cloud.movie.tv.TvRebufferPauseProbe", mode],
                        cwd=ROOT, check=True, timeout=30)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare-ref", help="also reproduce the bug on the pre-CT116 baseline (3f70c739)")
+    parser.add_argument("--compare-focus-ref", help="replay transient focus loss before CT-134 (f6635013)")
     args = parser.parse_args()
+    if args.compare_focus_ref:
+        run(args.compare_focus_ref, focus_baseline=True)
     if args.compare_ref:
         run(args.compare_ref)
     run()

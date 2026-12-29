@@ -1,0 +1,440 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+import java.util.concurrent.*;
+
+class TvAudioFocusProbe {
+    static int checks, sdk;
+    static boolean baseline;
+    static void check(boolean value,String label) {
+        checks++;
+        if (!value) throw new AssertionError(label+" @ "+checks);
+    }
+
+    static class Queue extends ArrayDeque<Runnable> {
+        boolean rejected, running;
+        boolean post(Runnable r){return add(r);}
+        void removeCallbacks(Runnable r){remove(r);}
+        void execute(Runnable r){if(rejected) throw new RejectedExecutionException(); add(r);}
+        void drain(){
+            running=true;
+            try {while(!isEmpty()) remove().run();} finally {running=false;}
+        }
+    }
+    static class ViewTreeObserver {
+        interface OnWindowFocusChangeListener {void changed(boolean has);}
+        OnWindowFocusChangeListener listener;
+        void addOnWindowFocusChangeListener(OnWindowFocusChangeListener l){listener=l;}
+        void removeOnWindowFocusChangeListener(OnWindowFocusChangeListener l){if(listener==l)listener=null;}
+    }
+    static class View {
+        static final int VISIBLE=0;
+        MainActivity host;
+        boolean attached=true, enabled=true, visible=true, accepts=true;
+        View(MainActivity a){host=a;}
+        ViewTreeObserver getViewTreeObserver(){return host.tree;}
+        void setTag(String tag){}
+        boolean isAttachedToWindow(){return attached;}
+        boolean isShown(){return visible && attached;}
+        boolean isEnabled(){return enabled;}
+        boolean isFocusable(){return true;}
+        int getVisibility(){return visible?0:8;}
+        boolean hasFocus(){return this==host.current;}
+        boolean requestFocus(){
+            if(!accepts || !enabled || !isShown())return false;
+            host.current=this;
+            return true;
+        }
+    }
+    static class Button extends View {
+        int descriptions, invalidations;
+        String label="", description;
+        Button(MainActivity a){super(a);}
+        void setContentDescription(String v){description=v; descriptions++;}
+        String getContentDescription(){return description;}
+        String getText(){return label;}
+        void setText(String text){label=text;}
+        void invalidate(){invalidations++;}
+    }
+    static class ModernIconButton extends Button {ModernIconButton(MainActivity a){super(a);}}
+    static class TextUtils {static boolean equals(CharSequence a,CharSequence b){return Objects.equals(a,b);}}
+    static class TvPlayerToolbarOrder {static final String KEY_PLAY_PAUSE="play-pause";}
+
+    // API 23/24 remove the window and call onStop synchronously. OnDismiss is a later message.
+    static class Dialog {
+        interface OnDismiss {void dismissed(Dialog d);}
+        MainActivity host;
+        OnDismiss listener;
+        Runnable leaf;
+        boolean showing=true;
+        Dialog(MainActivity a){host=a;}
+        void setOnDismissListener(OnDismiss l){listener=l;}
+        protected void onStop(){}
+        void dismiss(){
+            if(!showing)return;
+            onStop();
+            showing=false;
+            host.ui.post(()->listener.dismissed(this));
+        }
+        void dismissSilently(){}
+        void onDialogOpened(){}
+    }
+    static class TvRemoteDialog extends Dialog {TvRemoteDialog(MainActivity a){super(a);}}
+    static class TvPlayerMoreSheet {
+        static class Section {}
+        static TvRemoteDialog show(MainActivity a,String title,String subtitle,List<Section> sections,
+                int index,Runnable onClosed,Runnable onCancelBack) {
+            if(a.finishing)return null;
+            boolean[] dismissingForAction={false};
+            // SHEET
+            dialog.leaf=()->{
+                // LEAF
+            };
+            return dialog;
+        }
+    }
+    static class Chrome {
+        boolean terminalError,progressOnlyMode;
+        int errorFocus;
+        void focusPrimaryErrorAction(){errorFocus++;}
+    }
+    static class AudioManager {
+        static final int STREAM_MUSIC=3;
+        int volume=6, reads, uiReads;
+        boolean muted, fail;
+        final Queue worker;
+        AudioManager(Queue w){worker=w;}
+        void read(int stream){
+            check(stream==STREAM_MUSIC,"stream");
+            reads++;
+            if(!worker.running)uiReads++;
+            if(fail) throw new IllegalStateException();
+        }
+        int getStreamVolume(int stream){read(stream);return volume;}
+        boolean isStreamMute(int stream){read(stream);return muted;}
+    }
+    static class MainActivity {
+        Queue worker=new Queue(), ui=new Queue();
+        ViewTreeObserver tree=new ViewTreeObserver();
+        View root=new View(this), current=root;
+        AudioManager am=new AudioManager(worker);
+        MoviePlayer player=new MoviePlayer();
+        Chrome playerChrome=new Chrome();
+        Dialog touchPlayerGesture;
+        Runnable hideControls;
+        int playbackSessionId=1, hints,hides;
+        boolean controlsVisible=true,prepared=true,foreground=true,playing=true,window=true;
+        boolean playerLocked, miniMode, inSystemPip, cast, finishing, destroyed;
+        Controls playbackControls=new Controls(this);
+        MainActivity getWindow(){return this;}
+        View getDecorView(){return root;}
+        MainActivity getApplicationContext(){return this;}
+        AudioManager getSystemService(String name){return am;}
+        boolean isTvDevice(){return true;}
+        boolean isLive(){return false;}
+        boolean isCast(){return cast;}
+        boolean isFinishing(){return finishing;}
+        boolean isDestroyed(){return destroyed;}
+        boolean hasWindowFocus(){return window;}
+        View getCurrentFocus(){return current;}
+        void scheduleHide(){hides++;}
+        void toast(String text){check(!worker.running,"toast on main");hints++;}
+        void focus(boolean has){
+            window=has;
+            if(tree.listener!=null)tree.listener.changed(has);
+        }
+    }
+    static class Controls {
+        MainActivity a;
+        Map<String,Button> buttons=new LinkedHashMap<>();
+        Dialog activeDialog,skipCountdownPill;
+        View timeline, menuAnchor;
+        Button lastFocusedModernButton,activeTooltipButton;
+        String lastFocusedActionKey="more";
+        boolean dialogOpen, transitioning, tvMuteHintShownForEpisode, modernTv=true;
+        int headerReads;
+        Controls(MainActivity host){
+            a=host;
+            timeline=new View(a);
+            // BIND
+            buttons.put("more",lastFocusedModernButton=new ModernIconButton(a));
+            menuAnchor=lastFocusedModernButton;
+            buttons.put("play-pause",new ModernIconButton(a));
+        }
+        void hideButtonTooltip(boolean now){}
+        void refreshTooltipForCurrentFocus(){}
+        void updateWatchHeader(){headerReads++;}
+        String style1PillLabel(String key){return a.playing?"暂停":"播放";}
+        void showButtonTooltip(Button b,String key){}
+        void open(Runnable back){showAppleTvMoreSheet("settings","",Collections.emptyList(),0,back);}
+        // METHODS
+    }
+
+    static class TrackConfig {final int rate; TrackConfig(int hz){rate=hz;}}
+    static class EventTime {}
+    static class RequestScope {void cancel(){} void close(){}}
+    static class AppLog {static void w(String tag,String msg,Throwable error){}}
+    static class Looper {
+        static final Looper ui=new Looper();
+        static final Thread thread=Thread.currentThread();
+        static Looper myLooper(){return Thread.currentThread()==thread?ui:null;}
+        static Looper getMainLooper(){return ui;}
+    }
+    // Hold the worker at get(). Let the UI choose the deadline, including in the
+    // middle of a build. Keep FutureTask's real cancel(false) and run() behavior.
+    static class FutureTask<T> extends java.util.concurrent.FutureTask<T> {
+        static CountDownLatch posted,deadline;
+        FutureTask(Callable<T> work){super(work);}
+        public T get(long timeout, TimeUnit unit) throws TimeoutException, InterruptedException, ExecutionException {
+            check(timeout==15 && unit==TimeUnit.SECONDS,"same wait budget");
+            posted.countDown();
+            if(!deadline.await(5,TimeUnit.SECONDS))throw new AssertionError("missing deadline");
+            return super.get(0,unit);
+        }
+    }
+    static class ExoPlayer {
+        int releases;
+        Runnable during=()->{};
+        void release(){releases++;during.run();}
+    }
+    static class MoviePlayer {
+        boolean released, firstFrameRenderedOnCurrentSurface=true;
+        int preparation=1, bridges;
+        ExoPlayer exo=new ExoPlayer();
+        RequestScope probeScope=new RequestScope(), hlsPlayback;
+        Object currentSurface=new Object();
+        Queue main=new Queue();
+        Runnable checkDecoderStartup=()->{};
+        void markBaseReleased(){released=true;}
+        void releaseDv5GlBridge(){bridges++;}
+        // AUDIO
+    }
+
+    static void sheet() {
+        MainActivity a=new MainActivity();
+        Controls c=a.playbackControls;
+        c.menuAnchor.requestFocus();
+        c.open(null);
+        a.focus(false);
+        c.activeDialog.dismiss();
+        boolean stale=c.activeDialog!=null;
+        check((c.activeDialog!=null)==baseline && c.dialogOpen==baseline,"close before dismiss message");
+        a.focus(true);
+        Button choice=c.buttons.get("play-pause");
+        choice.requestFocus();
+        a.ui.drain();
+        check(a.current==(baseline?c.menuAnchor:choice),"new D-pad choice");
+        check(c.activeDialog==null && !c.dialogOpen && a.hides==1,"single cleanup");
+        int[] returned={0};
+        c.open(()->returned[0]++);
+        c.open(null);
+        Dialog next=c.activeDialog;
+        a.ui.drain();
+        check(returned[0]==(baseline?1:0) && c.activeDialog==next && c.dialogOpen,"replaced sheet");
+        next.dismiss();
+        a.ui.drain();
+        System.out.printf("After window removal: stale owner=%s, stale back callbacks=%d%n",stale,returned[0]);
+        if(baseline)return;
+        c.open(()->returned[0]++);
+        c.activeDialog.leaf.run();
+        check(c.activeDialog==null && !c.dialogOpen,"action sees cleared owner");
+        a.ui.drain();
+        check(returned[0]==0,"leaf must not reopen parent");
+        c.open(()->returned[0]++);
+        c.activeDialog.dismiss();
+        a.ui.drain();
+        check(returned[0]==1,"legitimate return");
+        c.open(()->returned[0]++);
+        a.playbackSessionId++;
+        c.activeDialog.dismiss();
+        a.ui.drain();
+        check(returned[0]==1,"previous session");
+        a.finishing=true;
+        c.open(null);
+        check(!c.dialogOpen && c.activeDialog==null,"no sheet created");
+    }
+
+    static void focus() {
+        MainActivity a=new MainActivity();
+        Controls c=a.playbackControls;
+        a.playing=false;
+        a.current=null;
+        a.focus(true);
+        check(a.current==null,"initial focus belongs to page");
+        a.focus(false);
+        check(a.current==null,"no focus request while covered");
+        c.menuAnchor.enabled=false;
+        a.focus(true);
+        check(a.current==c.buttons.get("play-pause") && !a.playing,"disabled origin, paused");
+        c.menuAnchor.enabled=true;
+        c.menuAnchor.accepts=false;
+        a.current=a.root;
+        a.focus(false);a.focus(true);
+        check(a.current==c.buttons.get("play-pause"),"focus request refused");
+        c.menuAnchor.accepts=true;
+        c.open(null); a.focus(false); a.current=null;
+        c.activeDialog.dismiss(); a.ui.drain();
+        check(a.current==null,"dismiss before gain");
+        a.focus(true);
+        check(a.current==c.menuAnchor,"late gain");
+        c.open(null);
+        a.focus(false); a.current=null;
+        c.activeDialog.dismiss();
+        a.focus(true);
+        check(a.current==c.menuAnchor,"gain before dismiss message");
+        c.timeline.requestFocus();
+        a.ui.drain();
+        check(a.current==c.timeline,"new timeline selection");
+        a.controlsVisible=false; a.current=null;
+        a.focus(false);a.focus(true);
+        check(a.current==a.root && !a.playing,"hidden paused");
+        a.controlsVisible=true;
+        for(String scenario:new String[]{"dialog","locked","pip","mini","dead","background","stale","transition","detached","progress"}){
+            MainActivity b=new MainActivity();
+            Controls old=b.playbackControls;
+            b.current=null;
+            b.focus(false);
+            switch(scenario){
+                case "dialog": old.open(null);break;
+                case "locked": b.playerLocked=true;break;
+                case "pip": b.inSystemPip=true;break;
+                case "mini": b.miniMode=true;break;
+                case "dead": b.destroyed=true;break;
+                case "background": b.foreground=false;break;
+                case "stale": b.playbackControls=null;break;
+                case "transition": old.transitioning=true;break;
+                case "detached": old.timeline.attached=false;break;
+                case "progress": b.playerChrome.progressOnlyMode=true;break;
+            }
+            b.focus(true);
+            check(b.current==null,scenario);
+        }
+        c.close();
+        check(a.tree.listener==null,"unregistered");
+    }
+
+    static void pressure() {
+        MainActivity a=new MainActivity();
+        Controls c=a.playbackControls;
+        c.warnIfTvSystemAudioMuted();
+        check(a.am.reads==(baseline?2:0),"READY returned before audio service");
+        for(int i=0;i<90;i++) c.refreshPlayPauseGlyph();
+        a.playing=false;
+        c.refreshPlayPauseGlyph();
+        c.refreshPlayPauseGlyph();
+        Button play=c.buttons.get("play-pause");
+        check(play.invalidations==(baseline?92:2) && play.descriptions==play.invalidations
+                && play.description.equals("播放") && c.headerReads==92,"glyph changes");
+        a.worker.drain();a.ui.drain();
+        check(a.hints==0 && a.am.reads==2,"normal volume");
+        System.out.printf("API%d: volume reads on UI=%d, play button redraws=%d/92%n",sdk,a.am.uiReads,play.invalidations);
+        if(baseline)return;
+        for(String scenario:new String[]{"muted","zero","switched","left","stopped","failed","rejected","cast"}){
+            MainActivity b=new MainActivity();
+            b.am.muted=true;
+            if(scenario.equals("zero")){b.am.volume=0;b.am.muted=false;}
+            if(scenario.equals("failed"))b.am.fail=true;
+            if(scenario.equals("rejected"))b.worker.rejected=true;
+            if(scenario.equals("cast"))b.cast=true;
+            b.playbackControls.warnIfTvSystemAudioMuted();
+            b.worker.drain();
+            check(b.am.uiReads==0 && b.hints==0,scenario+" no main queries");
+            if(scenario.equals("switched"))b.playbackSessionId++;
+            if(scenario.equals("left"))b.player=null;
+            if(scenario.equals("stopped"))b.foreground=false;
+            b.ui.drain();
+            check(b.hints==(scenario.equals("muted")||scenario.equals("zero")?1:0),scenario+" hint");
+        }
+    }
+
+    static void tracks() {
+        MoviePlayer p=new MoviePlayer();
+        p.onAudioTrackInitialized(null,new TrackConfig(8000));
+        p.onAudioTrackReleased(null,new TrackConfig(8000));
+        check((p.activeAudioTrackConfig!=null)==baseline,"distinct released config");
+        System.out.println("Track snapshot retained after release callback="+(p.activeAudioTrackConfig!=null));
+        if(baseline)return;
+        for(int rate:new int[]{8000,48000}){
+            p.onAudioTrackInitialized(null,new TrackConfig(8000));
+            TrackConfig replacement=new TrackConfig(rate);
+            p.onAudioTrackInitialized(null,replacement);
+            p.onAudioTrackReleased(null,new TrackConfig(8000));
+            check(p.activeAudioTrackConfig==replacement,"old release after replacement");
+            p.onAudioTrackReleased(null,new TrackConfig(rate));
+            check(p.activeAudioTrackConfig==null,"last release");
+        }
+        for(boolean throwsOnRelease:new boolean[]{false,true}){
+            MoviePlayer old=new MoviePlayer();
+            old.onAudioTrackInitialized(null,new TrackConfig(8000));
+            old.main.add(old.checkDecoderStartup);
+            ExoPlayer engine=old.exo;
+            engine.during=()->{
+                check(old.released && old.exo==null && old.main.isEmpty(),"retired before release");
+                old.release();
+                if(throwsOnRelease)throw new IllegalStateException("injected");
+            };
+            try {old.release();check(!throwsOnRelease,"expected failure");}
+            catch(IllegalStateException e){check(throwsOnRelease && "injected".equals(e.getMessage()),"release error");}
+            old.onAudioTrackInitialized(null,new TrackConfig(48000));
+            old.release();
+            check(old.activeAudioTrackConfig==null && old.currentSurface==null && old.probeScope==null
+                    && !old.firstFrameRenderedOnCurrentSurface && old.bridges==1 && engine.releases==1,
+                    "late callbacks, repeated release");
+        }
+    }
+
+    static java.util.concurrent.FutureTask<Void> caller;
+    static void expireNow() throws Exception {
+        FutureTask.deadline.countDown();
+        caller.get(5,TimeUnit.SECONDS);
+    }
+    static void expire(MoviePlayer p, Runnable call, boolean duringBuild) throws Exception {
+        FutureTask.posted=new CountDownLatch(1);
+        FutureTask.deadline=new CountDownLatch(1);
+        caller=new java.util.concurrent.FutureTask<>(()->{
+            try {call.run(); throw new AssertionError("deadline missing");}
+            catch(IllegalStateException timeout){check(timeout.getCause() instanceof TimeoutException,"timeout reported");}
+        },null);
+        new Thread(caller,"init").start();
+        check(FutureTask.posted.await(5,TimeUnit.SECONDS),"posted");
+        if (duringBuild) p.main.remove().run();
+        else expireNow();
+        caller.get(5,TimeUnit.SECONDS);
+        p.main.drain();
+    }
+    static void lateCleanup() throws Exception {
+        MoviePlayer p=new MoviePlayer();
+        ExoPlayer retired=p.exo;
+        expire(p,p::release,false);
+        check(retired.releases==(baseline?0:1),"queued release after worker timeout");
+        MoviePlayer aborted=new MoviePlayer();
+        aborted.exo=null;
+        ExoPlayer late=new ExoPlayer();
+        expire(aborted,()->aborted.construct(()->{expireNow();aborted.exo=late;return null;}),true);
+        check(late.releases==(baseline?0:1),"unclaimed engine");
+        System.out.printf("Expired worker wait: pending release=%d, orphan cleanup=%d%n",
+                retired.releases,late.releases);
+        if(baseline)return;
+        MoviePlayer fresh=new MoviePlayer();
+        expire(fresh,()->fresh.onMain(()->{fresh.preparation++;return null;}),false);
+        check(fresh.preparation==1 && !fresh.released,"ordinary command cancelled");
+        MoviePlayer failed=new MoviePlayer();
+        ExoPlayer partial=failed.exo;
+        try {failed.construct(()->{throw new IllegalStateException("init failed");});
+             throw new AssertionError("init succeeded");}
+        catch(IllegalStateException e){check("init failed".equals(e.getMessage()),"original error");}
+        failed.main.drain();
+        check(partial.releases==1 && failed.exo==null,"failed construction");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Looper.getMainLooper();
+        baseline=Boolean.parseBoolean(args[0]);
+        for(sdk=23;sdk<=24;sdk++)pressure();
+        sheet();
+        if(!baseline)focus();
+        tracks();
+        lateCleanup();
+        System.out.println("PASS TV audio and focus ("+checks+" checks)");
+    }
+}

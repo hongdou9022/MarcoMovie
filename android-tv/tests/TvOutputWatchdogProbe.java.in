@@ -73,6 +73,7 @@ final class TvOutputWatchdogProbe {
         void start(){playing=true;} void pause(){playing=false;}
         boolean isPlaying(){return playing;}
         boolean isRebufferingWithPlayIntent(){return false;}
+        boolean hasPendingPlayIntent(){return false;}
         int getCurrentPosition(){reads++;return 42;}
         int getDuration(){return 200000;}
         void seekTo(int pos){throw new AssertionError();}

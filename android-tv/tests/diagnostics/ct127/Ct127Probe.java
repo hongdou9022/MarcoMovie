@@ -40,6 +40,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     private Mode mode;
     private Uri fixture;
     private volatile MainActivity activity;
+    private final ViewTreeObserver.OnWindowFocusChangeListener activityFocus = focused ->
+            trace.add(ACTIVITY_WINDOW, bit(focused), bit(activity.getCurrentFocus() != null));
     private PlaybackControls owner;
     private MoviePlayer movie;
     private ProbeMedia media;
@@ -222,6 +224,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
     private void open() {
         MainActivity a = activity;
         require(home() && a.activeLine == null && a.activeEpisode == null && a.playingBookmark == null);
+        if (!trace.control) a.getWindow().getDecorView().getViewTreeObserver()
+                .addOnWindowFocusChangeListener(activityFocus);
         Cms.Site site = new Cms.Site();
         site.key = "download";
         site.api = "";
@@ -310,13 +314,18 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         await(9, 120000, this::ready);
         stage = 10;
         send(KeyEvent.KEYCODE_BACK);
-        await(10, 60000, () -> trace.afterMenu(!dialog.isShowing(), owner.activeDialog == null,
+        await(10, 60000, () -> trace.afterMenu(!dialog.isShowing(), owner.activeDialog == null && !owner.dialogOpen,
                 activity.hasWindowFocus(), activity.getCurrentFocus() != null));
         stage = 11;
         require(ui(() -> {
             require(activity.playbackControls == owner && activity.player == movie);
+            int p = media == null ? 0 : media.p;
+            trace.add(EXIT, p);
+            long start = SystemClock.uptimeMillis(), cpu = SystemClock.currentThreadTimeMillis();
             activity.leavePlayback();
-            return true;
+            return trace.afterExit(p, SystemClock.uptimeMillis() - start,
+                    SystemClock.currentThreadTimeMillis() - cpu, activity.player == null,
+                    activity.playbackControls == null, activity.playbackClock == null);
         }, 60000));
         await(11, 60000, this::home);
         trace.add(RETURNED);
@@ -394,6 +403,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
                 watchdog.join(2000);
                 if (activity != null) ui(() -> {
                     activity.playbackObserver = null;
+                    if (!trace.control) activity.getWindow().getDecorView().getViewTreeObserver()
+                            .removeOnWindowFocusChangeListener(activityFocus);
                     if (dialog != null && dialog.isShowing()) dialog.dismiss();
                     if (movie != null && activity.player == movie) activity.releasePlayer();
                     activity.finish();
