@@ -448,6 +448,20 @@ public final class PlaybackChecks {
                 checks++;
             }
         }
+        PlaybackSoak buffering = new PlaybackSoak(30);
+        check(!buffering.record(400, 50, 3, 4));
+        check(!buffering.record(30400, 30100, 88, 93, true));
+        check(buffering.report().endsWith("sampledBuffering=1 complete=0"));
+        check(buffering.record(31400, 31080, 90, 96, false));
+        check(buffering.report().endsWith("sampledBuffering=1 complete=1"));
+        PlaybackSoak stuck = new PlaybackSoak(30);
+        check(!stuck.record(1000, 100, 8, 10));
+        try {
+            stuck.record(31000, 30000, 8, 11, true);
+            check(false);
+        } catch (IllegalStateException expected) {
+            checks++;
+        }
         PlaybackSoak fast = new PlaybackSoak(30);
         check(!fast.record(400, 50, 3, 4));
         check(!fast.record(29400, 30050, 33, 34));

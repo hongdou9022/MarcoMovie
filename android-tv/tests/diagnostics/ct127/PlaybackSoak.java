@@ -6,7 +6,7 @@ final class PlaybackSoak {
     private long startedAt = -1;
     private long basePosition, lastPosition, lastAt;
     private int lastAudio, lastVideo;
-    private int samples;
+    private int samples, bufferingSamples;
     private boolean complete;
 
     PlaybackSoak(int seconds) {
@@ -24,6 +24,10 @@ final class PlaybackSoak {
     }
 
     boolean record(long now, long position, int audio, int video) {
+        return record(now, position, audio, video, false);
+    }
+
+    boolean record(long now, long position, int audio, int video, boolean buffering) {
         if (complete || now < 0 || position < 0 || audio < 0 || video < 0) {
             throw new IllegalStateException();
         }
@@ -38,17 +42,19 @@ final class PlaybackSoak {
             }
         }
         samples++;
+        if (buffering) bufferingSamples++;
         lastAt = now;
         lastPosition = position;
         lastAudio = audio;
         lastVideo = video;
-        complete = now - startedAt >= goalMs && position - basePosition >= goalMs;
+        complete = !buffering && now - startedAt >= goalMs && position - basePosition >= goalMs;
         return complete;
     }
 
     String report() {
         return "CT135 SAMPLE n=" + samples + " elapsed=" + (lastAt - startedAt)
                 + " advanced=" + (lastPosition - basePosition) + " position=" + lastPosition
-                + " audio=" + lastAudio + " video=" + lastVideo + " complete=" + (complete ? 1 : 0);
+                + " audio=" + lastAudio + " video=" + lastVideo
+                + " sampledBuffering=" + bufferingSamples + " complete=" + (complete ? 1 : 0);
     }
 }

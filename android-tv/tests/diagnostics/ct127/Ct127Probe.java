@@ -287,10 +287,16 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
                 require(!trace.failed() && activity.current.player && activity.player == original
                         && movie == original && media == initial && preparations == 1
                         && activity.prepared && original.hasRenderedFirstFrameOnCurrentSurface()
-                        && original.isPlaying() && initial.matchesTracks(true));
+                        && initial.matchesTracks(true));
+                // A sample can land inside a short audio rebuffer. Count it explicitly and
+                // still require BOTH output counters to have advanced since the last sample.
+                boolean buffering = initial.player.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING;
+                require(original.isPlaying() || (buffering && initial.player.getPlayWhenReady()
+                        && initial.player.getPlaybackSuppressionReason()
+                        == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_NONE));
                 return soak.record(SystemClock.uptimeMillis(), original.getCurrentPosition(),
                         rendered(initial.player.getAudioDecoderCounters()),
-                        rendered(initial.player.getVideoDecoderCounters()));
+                        rendered(initial.player.getVideoDecoderCounters()), buffering);
             }, 60_000);
             sendStatus(1, report(soak.report() + "\n"));
             if (done) return;
