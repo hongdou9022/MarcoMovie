@@ -315,8 +315,8 @@ public class TvPlaybackProbe implements AutoCloseable {
             check(test.deliveries==1&&test.selected!=null,"one result");
             check(test.selected.sourceOrigin.contains("youku")==pickSecond,"choice "+first+" "+second);
             int best=pickSecond?second:first;
-            check(test.playback.dense(test.owner,1)==(best>=30),"dense first window");
-            check(!test.playback.dense(test.owner,2),"late source checks current window");
+            check(test.playback.dense(test.owner,1,null,test.a.settings)==(best>=30),"dense first window");
+            check(!test.playback.dense(test.owner,2,null,test.a.settings),"late source checks current window");
             check(test.playback.richerThanDirect(1,2)==(best>=4),"direct minimum and ratio");
             check(!test.playback.richerThanDirect(1,30)&&!test.playback.richerThanDirect(0,0),"protect dense and different window");
             if(best>=30)check(test.runtime.extraSearches==0,"no supplement for a dense window");
@@ -337,6 +337,19 @@ public class TvPlaybackProbe implements AutoCloseable {
                 && cache.currentWindowCount()==(compatible?80:2),"timeline "+what+" "+runtime.windows);
     }
     public static void main(String[] args)throws Exception{
+        try(TvPlaybackProbe t=new TvPlaybackProbe(45,0)){
+            t.mount(false);t.drain();
+            t.a.settings.showTop=false;
+            t.cache.setDisplayTypes(true,false,true);
+            t.tick(0,true);t.drain();
+            check(t.cache.currentWindowCount()==0 && !t.playback.dense(t.owner,0,t.cache,t.a.settings),
+                    "initial 45 cannot suppress a late direct source after all 45 were filtered");
+            t.a.settings.showTop=true;
+            t.cache.setDisplayTypes(true,true,true);
+            t.tick(29000,true);t.drain();
+            check(t.cache.currentWindowCount()==45 && t.playback.dense(t.owner,1,t.cache,t.a.settings),
+                    "a later dense window stays protected without a source switch");
+        }
         prefetchAfterComparison();
         JSONArray timelines=new JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[1])),
                 java.nio.charset.StandardCharsets.UTF_8));

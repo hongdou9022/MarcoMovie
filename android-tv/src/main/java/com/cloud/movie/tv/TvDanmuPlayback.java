@@ -262,10 +262,18 @@ final class TvDanmuPlayback {
         }
     }
 
-    boolean dense(DanmuOwnership.RequestContext owner, int window) {
+    boolean dense(DanmuOwnership.RequestContext owner, int window, DanmuSegmentCache cache,
+            DanmuSettingsPanel.DanmuConfig settings) {
+        // The ready slice reflects the latest display types and block rules, even
+        // if the selection was made earlier in this same 30-second window.
+        if (cache != null && cache.isCurrentWindow(window)) {
+            int visible = cache.currentWindowCount();
+            if (visible >= 0) return visible >= DENSE_WINDOW;
+        }
         Job job = current;
         return job != null && job.finished && job.result != null && job.window == window
-                && job.count >= DENSE_WINDOW && job.owner.matches(owner) && !job.token.isCancelled()
+                && job.count >= DENSE_WINDOW && job.sameFilters(settings)
+                && job.owner.matches(owner) && !job.token.isCancelled()
                 && job.epoch == CloudTvTvStation.of(a).generation();
     }
 
