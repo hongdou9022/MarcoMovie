@@ -588,6 +588,17 @@ public class MobileDanmuPlaybackChecks {
             check(f.pinned() && !f.a.requests.contains("youku@30000"),
                     "Failure to read the current slice is not a confirmed empty window");
         }
+        for (String action : Arrays.asList("catalogue-timeout", "unverified-year")) {
+            try (Playing f = new Playing(0, 80)) {
+                if (action.equals("catalogue-timeout")) f.a.failCatalog = true;
+                else f.a.currentYear = "";
+                f.start();
+                check(f.pinned(), "The dense preview stays protected after " + action);
+                f.tick(31000, true);
+                check(!f.pinned() && f.unchanged() && !f.a.requests.contains("youku@30000"),
+                        "An empty active slice can accept direct comments without automatic reselection after " + action);
+            }
+        }
     }
 
     static void windowEvidence(String path) throws Exception {
