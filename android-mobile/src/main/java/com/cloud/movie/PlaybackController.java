@@ -334,6 +334,7 @@ final class PlaybackController {
                                     resolved.url = url;
                                     resolved.headers.putAll(headers);
                                     resolved.media = ep.media;
+                                    MobilePluginDanmaku.transfer(a, ep, resolved);
                                     openPlayer(a, s, v, resolved);
                                 }
 
@@ -689,6 +690,7 @@ final class PlaybackController {
 
     private static void resolveSelectedEpisode(
             MainActivity a, Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep) {
+        a.pluginDanmaku = null;
         if (a.miniMode) {
             a.changingMiniEpisode = true;
             showEpisodeDetails(a, s, v);
@@ -768,6 +770,7 @@ final class PlaybackController {
         }
         final int serial = a.playbackResolveSerial, ticket = a.generation;
         final String resolveNetwork = MobileLineJournal.network(a);
+        final long account = CloudTvSession.get(a).generation();
         final boolean explicitUserLineChoice =
                 !a.historyFallbackInFlight
                         && MobileDetailScreen.wasLineExplicitlyChosenByUser(a, line);
@@ -807,13 +810,11 @@ final class PlaybackController {
                                 }
                                 JSONObject result = null;
                                 Cms.Episode resolvedCandidate = null;
+                                MobilePluginDanmaku pushes = new MobilePluginDanmaku(a, account);
                                 Exception primaryError = null;
                                 try {
-                                    result =
-                                            new JSONObject(
-                                                    SourceController.engineForPlayback(
-                                                                    a, targetSite)
-                                                            .player(targetFlag, targetId));
+                                    result = pushes.resolve(SourceController.engineForPlayback(a, targetSite),
+                                            targetFlag, targetId);
                                     resolvedCandidate =
                                             MediaOptions.episode(targetSite, chosenEp, result);
                                     if (resolvedCandidate.url.regionMatches(
@@ -836,15 +837,9 @@ final class PlaybackController {
                                                             .isEmpty()) {
                                                 Cms.Line pLine =
                                                         pushList.videos.get(0).lines.get(0);
-                                                JSONObject pushRes =
-                                                        new JSONObject(
-                                                                SourceController.engineForPlayback(
-                                                                                a, pushSite)
-                                                                        .player(
-                                                                                pLine.name,
-                                                                                pLine.episodes.get(
-                                                                                                0)
-                                                                                        .url));
+                                                JSONObject pushRes = pushes.resolve(
+                                                        SourceController.engineForPlayback(a, pushSite),
+                                                        pLine.name, pLine.episodes.get(0).url);
                                                 resolvedCandidate =
                                                         MediaOptions.episode(
                                                                 pushSite, chosenEp, pushRes);
@@ -929,12 +924,10 @@ final class PlaybackController {
                                         try {
                                             hops++;
                                             triedLines.add(routeKey);
-                                            JSONObject altRes =
-                                                    new JSONObject(
-                                                            SourceController.engineForPlayback(a, s)
-                                                                    .player(
-                                                                            altLine.rawName(),
-                                                                            altEp.url));
+                                            MobilePluginDanmaku alternative = new MobilePluginDanmaku(a, account);
+                                            JSONObject altRes = alternative.resolve(
+                                                    SourceController.engineForPlayback(a, s),
+                                                    altLine.rawName(), altEp.url);
                                             Cms.Episode altResolved =
                                                     MediaOptions.episode(s, altEp, altRes);
                                             String altUrl =
@@ -951,6 +944,7 @@ final class PlaybackController {
                                                 altResolved.media.put("_triedLines", new JSONArray(triedLines));
                                                 result = altRes;
                                                 resolvedCandidate = altResolved;
+                                                pushes = alternative;
                                                 chosenLine = altLine;
                                                 chosenEp = altEp;
                                                 primaryError = null;
@@ -972,6 +966,7 @@ final class PlaybackController {
                                                         targetSite, chosenEp, finalResult);
                                 final Cms.Line finalLine = chosenLine;
                                 final Cms.Episode finalEp = chosenEp;
+                                final MobilePluginDanmaku selectedPushes = pushes;
                                 final boolean switchedLine =
                                         chosenLine != line && chosenLine != null;
                                 a.ui.post(
@@ -1051,6 +1046,7 @@ final class PlaybackController {
                                                     parseFlag = 1;
                                                 }
                                                 if (!url.isEmpty() && (parseFlag != 0 || jxFlag != 0)) {
+                                                    selectedPushes.bind(finalEp, resolved);
                                                     String playPrefix =
                                                             Cms.optSafeString(
                                                                             finalResult,
@@ -1197,6 +1193,7 @@ final class PlaybackController {
                                                     }
                                                     return;
                                                 }
+                                                selectedPushes.bind(finalEp, resolved);
                                                 openPlayer(a, s, v, resolved);
                                             } catch (Exception error) {
                                                 AppLog.w(
@@ -1576,6 +1573,7 @@ final class PlaybackController {
                                                 }
                                             }
                                             clearPlaybackLoading(a);
+                                            MobilePluginDanmaku.transfer(a, ep, directEp);
                                             openPlayer(a, s, v, directEp);
                                         } else if (ExternalParserResolver.ResolutionOutcome
                                                         .KIND_JSON_PARSER
@@ -1590,6 +1588,7 @@ final class PlaybackController {
                                                     resolved.headers.putAll(outcome.headers);
                                                 }
                                                 clearPlaybackLoading(a);
+                                                MobilePluginDanmaku.transfer(a, ep, resolved);
                                                 openPlayer(a, s, v, resolved);
                                             } catch (Exception parseErr) {
                                                 a.changingMiniEpisode = false;
@@ -1605,6 +1604,7 @@ final class PlaybackController {
                                             sniffEp.headers.putAll(ep.headers);
                                             Cms.mergeHeaders(sniffEp.headers, outcome.headers);
                                             sniffEp.media = ep.media;
+                                            MobilePluginDanmaku.transfer(a, ep, sniffEp);
                                             resolveWebPage(a, s, v, sniffEp, "");
                                         } else if (ExternalParserResolver.ResolutionOutcome
                                                 .KIND_WEB_PARSER
@@ -1870,6 +1870,7 @@ final class PlaybackController {
                                                         }
                                                         if (!a.back.isEmpty())
                                                             a.current = a.back.pop();
+                                                        MobilePluginDanmaku.transfer(a, episode, resolved);
                                                         openPlayer(a, site, video, resolved);
                                                     }
 
@@ -2835,11 +2836,6 @@ final class PlaybackController {
             String dm = ep.media.optString("danmaku");
             if (dm != null && !dm.isEmpty()) {
                 ep.media.put("danmaku", LocalProxy.rewrite(dm));
-            } else {
-                String recentDm = CspEngine.consumeRecentPluginDanmaku(120000L);
-                if (!recentDm.isEmpty()) {
-                    ep.media.put("danmaku", LocalProxy.rewrite(recentDm));
-                }
             }
             JSONArray dmList = ep.media.optJSONArray("danmakuList");
             if (dmList != null && dmList.length() > 0) {

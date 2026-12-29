@@ -2331,17 +2331,7 @@ final class MobileInlinePlayer {
         this.resolvedEpisode = resolved;
         this.playbackErrored = false;
         this.completed = false;
-        if (this.resolvedEpisode != null) {
-            if (this.resolvedEpisode.media == null) {
-                this.resolvedEpisode.media = new JSONObject();
-            }
-            if (this.resolvedEpisode.media.optString("danmaku", "").trim().isEmpty()) {
-                String pushed = CspEngine.consumeRecentPluginDanmaku(30000L);
-                if (!pushed.isEmpty()) {
-                    attachPluginDanmaku(pushed);
-                }
-            }
-        }
+        if (resolved != null && resolved.media == null) resolved.media = new JSONObject();
         if (pendingExpandFullscreen) {
             boolean sd = pendingExpandShortDrama;
             pendingExpandFullscreen = false;
@@ -2353,6 +2343,10 @@ final class MobileInlinePlayer {
         if (renderSurface != null && renderSurface.isValid()) {
             startResolvedStream();
         }
+    }
+
+    boolean ownsPluginDanmaku(Cms.Episode expected) {
+        return !closed && resolvedEpisode == expected && rawEpisode == a.activeEpisode;
     }
 
     void attachPluginDanmaku(String rawUrl) {
