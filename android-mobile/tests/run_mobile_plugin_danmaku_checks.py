@@ -5,11 +5,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from java_dependencies import ensure_json_jar
+
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 SRC = ROOT / "src/main/java/com/cloud/movie"
 BIN = Path(os.environ.get("MARCOMOVIE_JDK") or os.environ["JAVA_HOME"]) / "bin"
-JSON = TESTS / "lib/json-20240303.jar"
 
 HOST = r"""
 package com.cloud.movie;
@@ -269,7 +270,8 @@ public class CspEngine {
                                             "    static String resolveSubscriptionDanmakuUrl("))
              .replace("/* INLINE */", between(inline, "    void attachPluginDanmaku(" if base else
                                               "    boolean ownsPluginDanmaku(", "    void showAccountWaiting(")))
-    with tempfile.TemporaryDirectory(prefix="push-", dir=ROOT / "build") as temp:
+    json_jar = ensure_json_jar()
+    with tempfile.TemporaryDirectory(prefix="push-") as temp:
         work = Path(temp)
         (work / "PushCheck.java").write_text(probe, "utf8")
         (work / "CspEngine.java").write_text(bridge, "utf8")
@@ -277,9 +279,9 @@ public class CspEngine {
                    ROOT / "src/main/java/com/fongmi/android/tv/event/RefreshEvent.java"]
         if not base:
             sources.append(SRC / "MobilePluginDanmaku.java")
-        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "--release", "8", "-cp", JSON, "-d", work,
+        subprocess.run([BIN / "javac", "-encoding", "UTF-8", "--release", "8", "-cp", json_jar, "-d", work,
                         *sources], check=True, cwd=work, timeout=60)
-        subprocess.run([BIN / "java", "-cp", str(work) + os.pathsep + str(JSON), "com.cloud.movie.PushCheck"],
+        subprocess.run([BIN / "java", "-cp", str(work) + os.pathsep + str(json_jar), "com.cloud.movie.PushCheck"],
                        check=True, cwd=work, timeout=30)
 
 

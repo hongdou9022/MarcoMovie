@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def commands():
     for edition in ("mobile", "tv"):
         tests = f"android-{edition}/tests"
+        yield (f"{tests}/run_danmu_checks.py",)
         for scenario in ("match", "playback", "provider", "runtime", "ct46", "ct56"):
             yield (f"{tests}/run_{edition}_danmu_{scenario}_checks.py",)
         yield (f"{tests}/run_{edition}_request_scope_checks.py",)
@@ -20,7 +21,7 @@ def commands():
         yield (f"{tests}/run_viewing_webdav_boundary_checks.py",)
     for check in (
         "mobile_danmu_ct41", "mobile_danmu_ct100", "inline_danmu_feedback",
-        "mobile_vod_recovery", "mobile_flight_episode", "mobile_player_handoff",
+        "mobile_plugin_danmaku", "mobile_vod_recovery", "mobile_flight_episode", "mobile_player_handoff",
     ):
         yield (f"android-mobile/tests/run_{check}_checks.py",)
     for check in (
