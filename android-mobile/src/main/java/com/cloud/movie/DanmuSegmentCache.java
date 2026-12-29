@@ -41,6 +41,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
     public static final int MAX_TOTAL_ITEMS = 18000;
     public static final int MAX_SESSION_410_REFRESHES = 3;
     public static final long SEEK_DEBOUNCE_MS = 180L;
+    private static final long BACKWARD_TOLERANCE_MS = 100L;
 
     public interface Listener {
         void onWindowReady(int windowIndex, int count);
@@ -1411,7 +1412,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                     || Math.abs(fontSizePx - lastFontSizePx) > 0.25f;
             boolean timeJumped =
                     lastEffectiveMs != Long.MIN_VALUE
-                            && (effectiveMs < lastEffectiveMs - 100L
+                            && (effectiveMs < lastEffectiveMs - BACKWARD_TOLERANCE_MS
                                     || effectiveMs > lastEffectiveMs + 3000L);
             if (geometryChanged || timeJumped) {
                 reset();
@@ -1790,7 +1791,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             if (!playing) {
                 reset();
             } else if (lastRawPos >= 0) {
-                if (currentRawPos != lastRawPos) {
+                if (needsAnchor(currentRawPos)) {
                     anchor(currentRawPos, wallMs);
                 } else if (playSpeed != clamped) {
                     // Preserve the fraction earned at the old rate, but not a fresh 500 ms budget.
@@ -1799,6 +1800,12 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 }
             }
             playSpeed = clamped;
+        }
+
+        private boolean needsAnchor(int raw) {
+            // Compare with the last accepted player tick, not the interpolated frame.
+            // A small wobble must not rewind active rows or restart the 500 ms interval.
+            return lastRawPos < 0 || raw > lastRawPos || raw < lastRawPos - BACKWARD_TOLERANCE_MS;
         }
 
         private void anchor(int raw, long wallMs) {
@@ -1820,7 +1827,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 reset();
                 return raw;
             }
-            if (lastRawPos < 0 || raw != lastRawPos) anchor(raw, wallMs);
+            if (needsAnchor(raw)) anchor(raw, wallMs);
             lastShownMs = Math.max(lastShownMs, Math.round(estimate(wallMs)));
             return lastShownMs;
         }
