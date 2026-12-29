@@ -460,7 +460,8 @@ def compile_probe(edition, work):
     java.write_text("package " + package + ";\n" + fixture, "utf8")
     jar = root / "tests/lib/json-20240303.jar"
     names = (["TvOpeningBatch", "TvSourceEdition", "TvHistoryRowTarget"] if tv else
-             ["MobileEpisodeBatch", "MobileEpisodeScope", "MobileHistorySelection", "MobileViewingEvent"])
+             ["MobileEpisodeBatch", "MobileEpisodeScope", "MobileHistorySelection",
+              "MobileViewingEvent", "MobileViewingReceipt"])
     deps = [source / (n + ".java") for n in ["LibraryWire", *names]]
     subprocess.run([BIN / "javac", "-encoding", "UTF-8", "-cp", jar, "-d", out, java, *deps],
                    cwd=work, check=True)

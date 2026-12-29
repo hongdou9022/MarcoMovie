@@ -2252,20 +2252,21 @@ final class ViewingLibrary {
         JSONObject request=f.getJSONObject("request"), receipt, item=f.getJSONObject("item");
         String name=f.getString("name");
         if(!device.equals(f.getString("device"))){
-            JSONArray others=f.optJSONArray("secondaries");if(others!=null)for(int i=0;i<others.length();i++){JSONObject part=others.getJSONObject(i);consume(part.getString("name"),new JSONObject(part.getString("original")),"设备身份已变化");}
+            MobileViewingReceipt.secondaries(f.optJSONArray("secondaries"),
+                    (key, sent) -> consume(key, sent, "设备身份已变化"));
             consume(name,item,"设备身份已变化");if (!WorkerPreferences.persist(raw.edit().remove(setting+"flight"))) throw new IOException();return;
         }
         JSONObject response=null;
         try{
             response=request("me/library/sync",request);
             receipt=response.getJSONObject("receipt");
-            verifyReceipt(request,receipt);
+            MobileViewingReceipt.verify(request,receipt);
         }catch(Rejected failure){
             String error=failure.body.optString("error");
             if(failure.status!=409 && failure.status!=400)throw failure;
             if("page_expired".equals(error)||"invalid_page".equals(error))throw failure;
             receipt=failure.body.optJSONObject("receipt");
-            if(receipt!=null)verifyReceipt(request,receipt);
+            if(receipt!=null)MobileViewingReceipt.verify(request,receipt);
             if(error.startsWith("sequence_") || error.equals("batch_reused")){
                 raw.edit().remove(setting+"checked").apply();
                 JSONObject latest=request("me/library/state",null);
@@ -2277,16 +2278,8 @@ final class ViewingLibrary {
             else if(error.equals("conflict")||error.equals("identity_conflict"))refresh(false);
             if(receipt==null){
                 if(f.has("secondaries")){if(!WorkerPreferences.persist(raw.edit().putString(setting+"separateTransition",item.getString("stamp")).remove(setting+"flight")))throw new IOException();schedule(0);return;}
-                // Only the optional history operation lost its baseline. The refresh must
-                // show a changed card before retrying the original, still guarded progress.
-                JSONArray sent=request.getJSONArray("operations");
-                boolean retryProgress=false;
-                if(failure.status==409 && error.equals("conflict") && failure.body.optInt("opIndex",-1)==1
-                        && item.has("resumeRevision") && "progress".equals(item.optString("type"))
-                        && sent.length()==2 && "history.update".equals(sent.getJSONObject(1).optString("type"))){
-                    JSONObject h=find("history",sent.getJSONObject(1).getString("mediaId"));
-                    retryProgress=h==null || h.getLong("_rev")>item.getLong("resumeRevision");
-                }
+                boolean retryProgress = MobileViewingReceipt.retryProgress(
+                        failure.status, failure.body, request, item, media -> find("history", media));
                 if(!retryProgress)consume(name,item,error);
                 if (!WorkerPreferences.persist(raw.edit().remove(setting+"flight"))) throw new IOException();
                 if(retryProgress)schedule(0);
@@ -2313,7 +2306,18 @@ final class ViewingLibrary {
                 e.putString(setting+"play."+sessionKey,op.getString("playSessionId"));
             }
         }
-        if(partList!=null){synchronized(writeLock){for(int j=-1;j<partList.length();j++){JSONObject part=j<0?null:partList.getJSONObject(j);String n=part==null?name:part.getString("name");JSONObject previous=part==null?item:new JSONObject(part.getString("original"));e.putLong(setting+"own."+n,revision);String present=raw.getString(n,null);if(present!=null&&new JSONObject(present).optString("stamp").equals(previous.getString("stamp")))e.remove(n);}if(!WorkerPreferences.persist(e.remove(setting+"separateTransition")))throw new IOException();}return;}
+        if (partList != null) {
+            synchronized (writeLock) {
+                MobileViewingReceipt.Member acknowledge = (key, sent) -> {
+                    e.putLong(setting+"own."+key, revision);
+                    if (MobileViewingReceipt.ownsPart(raw.getString(key,null), sent)) e.remove(key);
+                };
+                acknowledge.accept(name, item);
+                MobileViewingReceipt.secondaries(partList, acknowledge);
+                if (!WorkerPreferences.persist(e.remove(setting+"separateTransition"))) throw new IOException();
+            }
+            return;
+        }
         if("manage".equals(item.optString("type"))){
             String action=item.optString("action");
             JSONObject target=item.optJSONObject("row");
@@ -2329,23 +2333,11 @@ final class ViewingLibrary {
         if("confirmSource".equals(item.optString("action"))&&item.has("row")){JSONObject changed=item.getJSONObject("row");e.remove(setting+"excluded."+changed.getString("sourceId"));if(changed.has("exclusionKey"))e.remove(setting+"noAuto."+changed.getString("exclusionKey"));}
         if(!f.getBoolean("follow"))consume(name,item,null);
         else synchronized(writeLock){
-            String current=raw.getString(name,null);
-            if(current!=null){
-                JSONObject waiting=new JSONObject(current);
-                if(waiting.getString("stamp").equals(item.getString("stamp"))){
-                    if(waiting.has("explicit"))waiting.put("awaitingPosition",true);
-                    waiting.remove("explicit");
-                    if(!WorkerPreferences.persist(raw.edit().putString(name,waiting.put("observed",revision).toString())))throw new IOException();
-                }
-            }
+            String next = MobileViewingReceipt.followUp(raw.getString(name,null), item, revision);
+            if (next != null && !WorkerPreferences.persist(raw.edit().putString(name,next)))
+                throw new IOException();
         }
         if(!WorkerPreferences.persist(e))throw new IOException();
-    }
-    // Validate the flight before publishing its delta or advancing the account cursor.
-    private static void verifyReceipt(JSONObject request,JSONObject receipt)throws IOException,JSONException{
-        if(!request.getString("batchId").equals(receipt.getString("batchId"))
-                || request.getLong("deviceSeq")!=receipt.getLong("deviceSeq")
-                || receipt.getLong("appliedRevision")<0)throw new IOException();
     }
     private static void sortProjectedCards(
             List<JSONObject> visible, String kind, Map<String,Long> order, long now) {

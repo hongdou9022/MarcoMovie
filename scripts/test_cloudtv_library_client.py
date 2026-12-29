@@ -119,8 +119,7 @@ def compile_client(work, edition, baseline, jar):
     names = (["TvSourceEdition", "TvOpeningBatch", "TvHistoryRowTarget", "TvActualTransition"] if tv else
              ["MobileEpisodeScope", "MobileEpisodeBatch", "MobileHistorySelection"])
     # A reference checkout may predate extraction of the per-client event planner.
-    if "MobileViewingEvent" in code:
-        names.append("MobileViewingEvent")
+    names.extend(name for name in ("MobileViewingEvent", "MobileViewingReceipt") if name in code)
     deps = []
     for name in ("LibraryWire", "WatchResumeGate", binding, *names):
         java = target / (name + ".java")

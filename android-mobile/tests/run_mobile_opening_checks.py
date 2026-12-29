@@ -242,6 +242,6 @@ with tempfile.TemporaryDirectory() as temp:
     path = Path(temp)/'OpeningProbe.java'
     path.write_text(fixture+writer+'}\n', encoding='utf8')
     deps = [base / (name+'.java') for name in ('MobileEpisodeBatch','LibraryWire','MobileEpisodeScope',
-                                               'MobileHistorySelection','MobileViewingEvent')]
+                                               'MobileHistorySelection','MobileViewingEvent','MobileViewingReceipt')]
     subprocess.run(['javac','-encoding','UTF-8','-cp',str(jar),'-d',temp,str(path),*map(str,deps)], check=True)
     subprocess.run(['java','-cp',os.pathsep.join([temp,str(jar)]),'com.cloud.movie.OpeningProbe'], check=True)
