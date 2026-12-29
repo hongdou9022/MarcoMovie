@@ -49,6 +49,7 @@ final class MobileHistoryProjection {
         long revision = progress == null ? -1 : progress.optLong("_rev");
         boolean peerAdvanced = revision > sample.optLong("observed") && revision != ownAck;
         if (!current && (history == null || progress == null || peerAdvanced
+                || !progress.optString("editionId", "main").equals(history.optString("editionId", "main"))
                 || !episode.equals(history.optString("episodeId")))) return false;
         if (media != null && sample.optBoolean("mapped")) waitingMedia.add(media);
         else pendingProgress.add(ref);

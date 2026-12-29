@@ -20,15 +20,17 @@ final class MobileViewingEvent {
     }
 
     static MobileViewingEvent card(String kind, boolean remove, String media, String line,
-            String edition, String episode, JSONObject old, long rev) throws JSONException {
+            String edition, String episode, JSONObject source, JSONObject old, long rev) throws JSONException {
         JSONObject op;
         if ("favorite".equals(kind)) {
             op = LibraryWire.op(remove ? "favorite.remove" : "favorite.add", media, rev);
         } else if (remove) {
             op = LibraryWire.op("history.remove", media, rev).put("clearProgress", false);
         } else {
-            if (old != null && episode.equals(old.optString("episodeId"))
-                    && line.equals(old.optString("lineId")) && !old.optBoolean("hidden")) {
+            // A line can carry multiple versions and multiple bindings for the same episode.
+            if (old != null && !old.optBoolean("hidden") && episode.equals(old.optString("episodeId"))
+                    && line.equals(old.optString("lineId")) && edition.equals(old.optString("editionId", "main"))
+                    && (source == null || source.getString("sourceId").equals(old.optString("sourceId")))) {
                 return skip(null);
             }
             op = LibraryWire.op("history.update", media, rev).put("lineId", line)
