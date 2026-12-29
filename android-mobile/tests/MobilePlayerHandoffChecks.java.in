@@ -238,6 +238,9 @@ class PlaybackController {
     static LivePlayerHandoff consume(MainActivity a, Cms.Site s, Cms.Video v, Cms.Episode ep) {
         return consumeMatchingLiveHandoff(a, s, v, ep);
     }
+    static boolean current(MainActivity a, MoviePlayer mp, int page, int session) {
+        return ownsFullscreenPlayer(a, page, session, mp);
+    }
     static void adopt(MainActivity a, LivePlayerHandoff handoff) {
         MoviePlayer ready = a.player = handoff.player;
         a.prepared = true;
@@ -298,6 +301,21 @@ public class MobilePlayerHandoffChecks {
         check(mp.releases == 1 && mp.completion == null, "exit releases once");
     }
     static void callbacks() {
+        MobilePlayerHandoffChecks owner = new MobilePlayerHandoffChecks();
+        MoviePlayer.Completion previous = owner.mp.completion;
+        owner.inline.bind(owner.mp, ++owner.inline.loadSerial);
+        previous.complete(owner.mp);
+        check(owner.inline.completions == 0, "old load of the same inline player");
+        owner.mp.completion.complete(owner.mp);
+        check(owner.inline.completions == 1, "current load of the same inline player");
+        PlaybackController.adopt(owner.a, owner.inline.take());
+        check(PlaybackController.current(owner.a, owner.mp, 0, 0)
+                && !PlaybackController.current(owner.a, new MoviePlayer(), 0, 0), "full player identity");
+        owner.a.fullscreenPlaybackSession++;
+        check(!PlaybackController.current(owner.a, owner.mp, 0, 0)
+                && PlaybackController.current(owner.a, owner.mp, 0, 1), "full player reacquired");
+        owner.a.current.player = false;
+        check(!PlaybackController.current(owner.a, owner.mp, 0, 1), "exit revokes full surface ownership");
         for (String change : Arrays.asList("none","exit","page","retry","episode","line","account","owner","finishing","destroyed")) {
             MobilePlayerHandoffChecks f = new MobilePlayerHandoffChecks();
             MainActivity a = f.a;
@@ -360,6 +378,19 @@ public class MobilePlayerHandoffChecks {
         check(PlaybackController.consume(f.a, f.inline.site, f.inline.video, other) == null
                 && handoff.retainedSurface.releases == 1 && f.mp.releases == 1
                 && PersonalNetdiskBrowser.dropped.equals(Arrays.asList("orphan")), "mismatch releases orphan once");
+
+        f = new MobilePlayerHandoffChecks();
+        f.a.activeEpisode.media.put("_cloudLeaseId","still-active");
+        PlaybackController.LivePlayerHandoff old = f.inline.take();
+        PlaybackController.setPendingLiveHandoff(f.a, old);
+        MobilePlayerHandoffChecks replacement = new MobilePlayerHandoffChecks();
+        replacement.a.activeEpisode.media.put("_cloudLeaseId","still-active");
+        PlaybackController.LivePlayerHandoff next = replacement.inline.take();
+        PlaybackController.setPendingLiveHandoff(f.a, next);
+        PlaybackController.setPendingLiveHandoff(f.a, next);
+        check(old.retainedSurface.releases == 1 && f.mp.releases == 1 && next.player.releases == 0
+                && PersonalNetdiskBrowser.dropped.equals(Arrays.asList("orphan")),
+                "replacing a pending handoff retires only the old owner and keeps a shared lease");
 
         f = new MobilePlayerHandoffChecks();
         PlaybackController.adopt(f.a, f.inline.take());

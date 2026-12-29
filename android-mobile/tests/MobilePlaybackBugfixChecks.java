@@ -330,7 +330,7 @@ public final class MobilePlaybackBugfixChecks {
         check(
                 inlineSrc.contains("void adoptLivePlayer(")
                         && inlineSrc.contains("detachForFullscreenHandoff(")
-                        && inlineSrc.contains("a.pendingLiveHandoff = handoff;"),
+                        && inlineSrc.contains("PlaybackController.setPendingLiveHandoff(a, handoff);"),
                 "Bug3 wiring: MobileInlinePlayer supports bidirectional live MoviePlayer handoff");
 
         int adoptIdx = inlineSrc.indexOf("void adoptLivePlayer(");

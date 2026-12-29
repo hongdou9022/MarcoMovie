@@ -36,6 +36,7 @@ for token, code in {
     "RESOLVE": section(inline, "static int resolveEpisodeIndex(", "void onActivityStop("),
     "COMPLETE": section(inline, "private void handleInlineCompletion(", "private void togglePlayPause("),
     "BIND": section(inline, "mp.setOnCompletionListener(", "final boolean[] renewing"),
+    "OWNER": section(inline, "private boolean ownsInlinePlayer(", "private void handleInlineCompletion("),
     "OUTGOING": section(inline.split("MobileOriginCredits.remember(a,s,v);", 1)[1],
                         "flushHistoryProgress();", "PlaybackController.cancelPlaybackResolution("),
     "FLUSH": section(inline, "void flushHistoryProgress()", "private void expandToShortDramaMode("),

@@ -103,7 +103,7 @@ final class PlaybackController {
                 liveTimeoutMs,
                 () -> {
                     if (resolveLiveStallTimeoutMs(a) <= 0L) return;
-                    if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready) {
+                    if (!ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                         return;
                     }
                     boolean stalled =
@@ -190,8 +190,7 @@ final class PlaybackController {
         Runnable resetTask =
                 () -> {
                     FULLSCREEN_LIVE_HEALTHY_RESETS.remove(a);
-                    if (isFullscreenSessionActive(a, ticket, sessionId)
-                            && a.player == ready
+                    if (ownsFullscreenPlayer(a, ticket, sessionId, ready)
                             && a.prepared
                             && a.playing
                             && !SeekCommitGuard.forHost(a).buffering) {
@@ -3370,7 +3369,7 @@ final class PlaybackController {
         surface.listen(
                 new VideoOutput.Listener() {
                     public void available(Surface value) {
-                        if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
+                        if (!ownsFullscreenPlayer(a, ticket, sessionId, ready))
                             return;
                         ready.setSurface(value);
                         if (surface.getWidth() > 0 && surface.getHeight() > 0) {
@@ -3379,25 +3378,25 @@ final class PlaybackController {
                     }
 
                     public void resized(int width, int height) {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.setSurfaceSize(width, height);
                         }
                     }
 
                     public void framePresented() {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.onSurfaceFramePresented();
                         }
                     }
 
                     public void visibilityChanged(boolean visible) {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.onSurfaceVisibilityChanged(visible);
                         }
                     }
 
                     public void destroyed() {
-                        if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                        if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                             ready.setSurface(null);
                         }
                     }
@@ -3673,15 +3672,12 @@ final class PlaybackController {
                                                                     "baidu".equals(fsDrive),
                                                                     fsIso);
                                                     if (prepareTimeoutMs > 0L && !a.prepared
-                                                            && a.player == ready
-                                                            && isFullscreenSessionActive(a, ticket, sessionId)) {
+                                                            && ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                                                         a.fullscreenPreparation.watch(a.ui,
                                                                 () -> {
-                                                                    if (!isFullscreenSessionActive(
-                                                                                    a, ticket,
-                                                                                    sessionId)
+                                                                    if (!ownsFullscreenPlayer(
+                                                                                    a, ticket, sessionId, ready)
                                                                             || a.prepared
-                                                                            || a.player != ready
                                                                             || isFullscreenIsoProbeInFlight(
                                                                                     a, ready)) {
                                                                         return;
@@ -3836,10 +3832,11 @@ final class PlaybackController {
                     }
                 });
         MoviePlayer.OnBufferingListener buffering = buf -> {
-                    if (isFullscreenSessionActive(a, ticket, sessionId) && a.player == ready) {
+                    if (ownsFullscreenPlayer(a, ticket, sessionId, ready)) {
                         SeekCommitGuard.forHost(a).buffering = buf;
                         if(s!=null&&!"live".equals(s.key))MobileVodRecovery.event(a,ready,s,buf,
-                            ()->isFullscreenSessionActive(a,ticket,sessionId)&&a.player==ready&&a.foreground&&a.prepared&&a.playing&&!SeekCommitGuard.forHost(a).isPendingSeek(),
+                            () -> ownsFullscreenPlayer(a, ticket, sessionId, ready) && a.foreground
+                                    && a.prepared && a.playing && !SeekCommitGuard.forHost(a).isPendingSeek(),
                             ()->{if(!MobileVodRecovery.budget(ep,android.os.SystemClock.elapsedRealtime(),false)||v==null||v.lines==null||a.activeLine==null)return;
                                 java.util.Set<String> seen=PlaybackLineSelection.tried(ep,a.activeLine);
                                 MobileLineJournal.observe(a,ready,s.key,v.id,a.activeLine,ep.name,2);
@@ -3870,8 +3867,7 @@ final class PlaybackController {
         if (ready.isBuffering()) buffering.onBufferingChanged(true);
         ready.setOnPreparedListener(
                 mp -> {
-                    if (!isFullscreenSessionActive(a, ticket, sessionId) || a.player != ready)
-                        return;
+                    if (!ownsFullscreenPlayer(a, ticket, sessionId, ready)) return;
                     if (ep.media != null && ep.media.has("_liveAttemptId")
                             && !LiveController.ownsLiveAttempt(a, ep)) return;
                     a.fullscreenPreparation.clear(a.ui);
@@ -5772,13 +5768,15 @@ final class PlaybackController {
      * {@link MobileRootShell}) or launches a newer playback session.
      */
     static boolean isFullscreenSessionActive(MainActivity a, int ticket, int sessionId) {
+        return currentFullscreenGeneration(a, ticket, sessionId) && a.current != null && a.current.player;
+    }
+
+    private static boolean currentFullscreenGeneration(MainActivity a, int ticket, int sessionId) {
         return a != null
                 && !a.isFinishing()
                 && !a.isDestroyed()
                 && a.generation == ticket
-                && a.fullscreenPlaybackSession == sessionId
-                && a.current != null
-                && a.current.player;
+                && a.fullscreenPlaybackSession == sessionId;
     }
 
     /**
@@ -5793,23 +5791,17 @@ final class PlaybackController {
             int sessionId,
             Cms.Line expectedLine,
             Cms.Episode expectedEpisode) {
-        if (a == null
-                || a.isFinishing()
-                || a.isDestroyed()
-                || a.generation != ticket
-                || a.fullscreenPlaybackSession != sessionId) {
-            return false;
-        }
-        if (a.current != null && !a.current.player) {
-            return false;
-        }
-        if (expectedLine != null && a.activeLine != expectedLine) {
-            return false;
-        }
-        if (expectedEpisode != null && a.activeEpisode != expectedEpisode) {
-            return false;
-        }
-        return true;
+        // A queued retry can outlive a transiently absent page. An explicitly
+        // different screen or a changed target must still revoke it.
+        return currentFullscreenGeneration(a, ticket, sessionId)
+                && (a.current == null || a.current.player)
+                && (expectedLine == null || a.activeLine == expectedLine)
+                && (expectedEpisode == null || a.activeEpisode == expectedEpisode);
+    }
+
+    private static boolean ownsFullscreenPlayer(
+            MainActivity a, int ticket, int sessionId, MoviePlayer expected) {
+        return isFullscreenSessionActive(a, ticket, sessionId) && a.player == expected;
     }
 
     /**

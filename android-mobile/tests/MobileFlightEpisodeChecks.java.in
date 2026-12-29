@@ -243,6 +243,7 @@ public class MobileFlightEpisodeChecks {
     boolean prepared = true, isTv = true, closed, completed, restarting, playbackErrored, userPaused;
     boolean closingWithTransition, pausedForBackground, playing;
     void syncPlayPauseVisual(boolean active) { playing = active; }
+    /* OWNER */
     void bind(MoviePlayer mp, int serial) { /* BIND */ }
     void startEpisode(Cms.Site s, Cms.Video v, Cms.Line line, Cms.Episode ep,
                       int id, boolean tv, int season, int number) {

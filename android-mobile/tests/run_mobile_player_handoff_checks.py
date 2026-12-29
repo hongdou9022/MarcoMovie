@@ -28,6 +28,7 @@ def main():
     for marker, code in {
         "INLINE": methods(inline, "static final class ProgressCheckpointPolicy", "void flushHistoryProgress(",
                           "void onActivityStop(", "void onActivityStart(", "boolean isActiveForPip(",
+                          "private boolean ownsInlinePlayer(",
                           "static boolean shouldContinuePlaybackInBackground(",
                           "private PlaybackController.LivePlayerHandoff detachForFullscreenHandoff(",
                           "private void releaseInternalPlayer(boolean", "void detach()",
@@ -42,7 +43,8 @@ def main():
                         "static String extractEpisodeBlurayLeaseId(", "static void cleanupOrphanedLiveHandoff(",
                         "private static LivePlayerHandoff consumeMatchingLiveHandoff(",
                         "static boolean returnToPortraitInline(", "static int resolveFallbackResumePosition(",
-                        "static boolean isFullscreenSessionActive(", "static boolean isFullscreenRetrySessionActive("),
+                        "static boolean isFullscreenSessionActive(", "private static boolean currentFullscreenGeneration(",
+                        "static boolean isFullscreenRetrySessionActive(", "private static boolean ownsFullscreenPlayer("),
         "FULL_END": between(full, "ready.setOnCompletionListener(", "final boolean[] renewing"),
         "FULL_PLAY": between(full, "boolean shouldPlay = a.foreground && handoff.playing;",
                              'if ("live".equals(s.key) && shouldPlay)'),
