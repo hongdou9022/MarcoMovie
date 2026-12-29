@@ -98,26 +98,15 @@ final class ViewingLibrary {
                 // identical inputs, including the potentially expensive local-episode hash.
                 boolean unchanged=old!=null && row.optLong("updated")==old.optLong("updated")
                         && row.optLong("position")==old.optLong("position");
-                if(unchanged && row.optInt("index")==old.optInt("index")
+                boolean hintChanged=old!=null && !row.optString("cloudEdition","main")
+                        .equals(old.optString("cloudEdition","main"));
+                if(unchanged && !hintChanged && row.optInt("index")==old.optInt("index")
                         && row.optString("episode").equals(old.optString("episode"))
                         && row.optString("id").equals(old.optString("id")))continue;
                 String ep=favorites?"":LibraryWire.episode(row);
                 boolean first=old==null || !ep.equals(LibraryWire.episode(old));
-                if(unchanged&&!first)continue;
+                if(unchanged&&!hintChanged&&!first)continue;
                 if(!favorites&&s.quarantine(row))continue;
-                if(!favorites){
-            String openingKey=s.setting+s.key("openingEpisode",row.getString("site"),row.getString("id"));
-            String episode=ep;
-            if(row.optLong("position")==0){
-                // A preview isn't a viewing event. Carry its transition across the first real frame/save.
-                if(first)edit.putString(openingKey,episode);
-                continue;
-            }
-            if(episode.equals(s.raw.getString(openingKey,null))){
-                first=true;
-                edit.remove(openingKey);
-            }
-            }
                 if(!favorites){
                     String site=row.getString("site"),id=row.getString("id");
                     String k=s.sampleKey(site,id);
@@ -127,6 +116,21 @@ final class ViewingLibrary {
                             && row.optString("cloudMedia").equals(priorSample.optString("cloudMedia"))
                             && row.optString("cloudEdition","main").equals(
                                     saved.optString("editionHint",priorSample.optString("cloudEdition","main")));
+                    if(!first && s.switchedEdition(old,row,same?priorSample:null)){
+                        first=true;
+                        same=false;
+                    }
+                    if(unchanged&&!first)continue;
+                    String openingKey=s.setting+s.key("openingEpisode",site,id);
+                    if(row.optLong("position")==0){
+                        // A preview isn't a viewing event. Carry its transition to the first real save.
+                        if(first)edit.putString(openingKey,ep);
+                        continue;
+                    }
+                    if(ep.equals(s.raw.getString(openingKey,null))){
+                        first=true;
+                        edit.remove(openingKey);
+                    }
                     long observed=same?saved.optLong("observed",s.cursor()):s.cursor();
                     if(!same && priorSample!=null && s.reservedProgress(site,id,saved.optString("ep")))
                         s.retainSample(edit,saved);
@@ -171,6 +175,23 @@ final class ViewingLibrary {
             }
             if(delay<Long.MAX_VALUE && s.enabled())s.schedule(delay);
         }catch(Exception ignored){/* No valid native session or malformed legacy data. */}
+    }
+    // A player save can carry "main" even when a named cut is selected. Compare with the
+    // resolved version of the last timer sample or projected card, never the title alone.
+    private boolean switchedEdition(JSONObject old,JSONObject row,JSONObject sample)throws Exception{
+        if(raw.getInt(setting+"wire",1)!=2)return false;
+        String previous=old.optString("cloudEdition","main"),hint=row.optString("cloudEdition","main");
+        if(previous.equals(hint)){
+            if(!"main".equals(hint) || sample==null && old.optString("cloudMedia").isEmpty())return false;
+            if(sample!=null)previous=sample.optString("cloudEdition","main");
+            String pin=raw.getString(editionOption(LibraryWire.line(row.getString("site"),owner),row.getString("id")),"");
+            if(pin.isEmpty() || pin.equals(previous))return false;
+        }
+        // Validate a changed hint or pin against the current bindings before opening an episode.
+        JSONObject captured=sampleRow(row);
+        recordEdition(captured);
+        String edition=captured.optString("cloudEdition","main");
+        return !"unconfirmed-edition".equals(edition) && !edition.equals(previous);
     }
     // Capture the source watermark when the intent is made, not when an offline queue later drains.
     private boolean ownsSample(JSONObject target,boolean single)throws JSONException{
@@ -1652,11 +1673,20 @@ final class ViewingLibrary {
                 check();
                 db.beginTransaction();
                 try{
-                    if(snapshot)db.execSQL("DELETE FROM entity");
-                    else try(Cursor deleted=db.rawQuery("SELECT kind,k FROM pages WHERE value IS NULL",null)){
-                        while(deleted.moveToNext())db.delete("entity","kind=? AND k=?",new String[]{deleted.getString(0),deleted.getString(1)});
+                    if(snapshot){
+                        db.execSQL("DELETE FROM entity");
+                        db.execSQL("INSERT OR REPLACE INTO entity SELECT * FROM pages WHERE value IS NOT NULL");
+                    }else{
+                        // A replay after a committed transaction need not rewrite the same entities.
+                        try(Cursor deleted=db.rawQuery("SELECT kind,k,rev FROM pages WHERE value IS NULL",null)){
+                            while(deleted.moveToNext())db.delete("entity","kind=? AND k=? AND rev<=?",
+                                    new String[]{deleted.getString(0),deleted.getString(1),deleted.getString(2)});
+                        }
+                        // Equal positions can advance sessionSeq without a new business revision.
+                        db.execSQL("INSERT OR REPLACE INTO entity SELECT p.* FROM pages p WHERE p.value IS NOT NULL "+
+                                "AND NOT EXISTS (SELECT 1 FROM entity e WHERE e.kind=p.kind AND e.k=p.k "+
+                                "AND (e.rev>p.rev OR (e.rev=p.rev AND e.value=p.value)))");
                     }
-                    db.execSQL("INSERT OR REPLACE INTO entity SELECT * FROM pages WHERE value IS NOT NULL");
                     db.setTransactionSuccessful();
                 }finally{db.endTransaction();}
                 // A crash before this commit replays the same idempotent entity changes.
@@ -2143,7 +2173,8 @@ final class ViewingLibrary {
                     .put("editionId","main").put("matchType","verified"));
             boolean card = kind.equals("favorite") || kind.equals("history");
             MobileViewingEvent event = card
-                    ? MobileViewingEvent.card(kind, remove, media, line, edition, episode, old, rev)
+                    ? MobileViewingEvent.card(kind, remove, media, line, edition, episode,
+                            wireVersion == 2 ? binding : null, old, rev)
                     : MobileViewingEvent.progress(edit, old, wireVersion == 2 ? binding : null,
                             media, edition, episode, raw.getString(setting+"play."+name,""), anchorKey(name));
             if (event.operation == null) {

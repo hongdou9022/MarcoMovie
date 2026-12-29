@@ -1,0 +1,405 @@
+    // Inserted in the temporary CT-55 mobile class. Use production request(), check(),
+    // pages(), record(), prepare(), send(), resume() and project(). No network.
+    static final SharedPreferences shared = new SharedPreferences();
+    static String selected;
+    static long epoch;
+    final CloudTvSession account = new CloudTvSession();
+    Runnable beforeReply;
+    BufferedReader snapshotInput;
+    int pagesRead;
+
+    class CloudTvSession {
+        class Reply {
+            int status = 200;
+            long revision;
+            String body;
+        }
+        void assertGeneration(long expected) throws IOException {
+            if (expected != epoch) throw new IOException("stale generation");
+        }
+        String owner() { return selected; }
+        String deviceId() { return active.device; }
+        Reply call(long gen, String method, String path, JSONObject body, String header, String schema)
+                throws Exception {
+            assertGeneration(gen);
+            require("2".equals(schema) && path.startsWith("/api/v2/me/library/"), "wrong schema");
+            Reply reply = new Reply();
+            if (snapshotInput != null) {
+                String token = pagesRead == 0 ? "" : "&page=ct138." + pagesRead;
+                require(path.equals("/api/v2/me/library/snapshot?limit=100" + token), "page token");
+                JSONArray changes = new JSONArray(snapshotInput.readLine());
+                reply.body = page(90000, changes, ++pagesRead == 900 ? null : "ct138." + pagesRead).toString();
+            } else {
+                reply.body = simulate(path.substring("/api/v2/".length()), body).toString();
+            }
+            if (beforeReply != null) beforeReply.run();
+            return reply;
+        }
+    }
+
+    static ViewingLibrary select(String user) {
+        selected = user;
+        epoch++;
+        active = new ViewingLibrary();
+        active.wireVersion = 2;
+        shared.edit().putInt(active.setting+"wire", 2).apply();
+        active.seq = shared.getLong(active.setting+"seq", 0);
+        return active;
+    }
+    static final Path prefs = Path.of("prefs.json");
+    void save() throws IOException { Files.writeString(prefs, new JSONObject(raw.data).toString()); }
+    JSONObject saved(String key) { return new JSONObject(raw.getString(key, "{}")); }
+    JSONObject firstOp(JSONObject flight) {
+        require(flight != null, "event discarded");
+        return flight.getJSONObject("request").getJSONArray("operations").getJSONObject(0);
+    }
+    void add(String kind, String key, JSONObject v) { log.put(change(kind, key, v)); }
+    void source(String name, String line, String id, String edition) {
+        add("source",name,new JSONObject().put("mediaId","show").put("sourceId",name)
+                .put("lineId",line).put("vodId",id).put("editionId",edition).put("status","active"));
+    }
+    JSONObject history(String src, String ed) {
+        return new JSONObject().put("mediaId","show").put("editionId",ed).put("episodeId","ep-1")
+                .put("sourceId",src).put("lineId","line").put("watchedAt",now);
+    }
+    void point(String edition, String ep, long pos) {
+        add("progress",edition+"-"+ep,new JSONObject().put("mediaId","show")
+                .put("editionId",edition).put("episodeId",ep).put("positionMs",pos)
+                .put("durationMs",90000).put("playSessionId","old").put("sessionSeq",1));
+    }
+    void playback(JSONObject row, boolean boundary) {
+        WatchHistory.boundary = boundary;
+        JSONArray before = cards(Prefs.WATCH_HISTORY), after = new JSONArray().put(row);
+        for (int i=0; i<before.length(); i++) {
+            JSONObject old = before.getJSONObject(i);
+            if (!cardKey(old).equals(cardKey(row))) after.put(old);
+        }
+        SharedPreferences.Editor edit = raw.edit();
+        record(a,owner,edit,Prefs.WATCH_HISTORY,before,after);
+        edit.putString(Prefs.WATCH_HISTORY,after.toString()).apply();
+    }
+    void catalog(boolean sameVod) throws Exception {
+        add("media","show",new JSONObject().put("mediaId","show").put("title","合成剧"));
+        source("primary","line","vod","main");
+        source("backup","other","v2","main");
+        source("replacement","line","v3","main");
+        source("director","line",sameVod ? "vod" : "cut-vod","cut");
+        point("main","ep-1",11000);
+        point("cut","ep-1",22000);
+        point("main","s01-e001",33000);
+        point("main","s02-e001",44000);
+        add("history","show",history("primary","main"));
+        add("favorite","show",new JSONObject().put("mediaId","show").put("addedAt",now));
+        pages(true,null);
+        project();
+    }
+    void routes() throws Exception {
+        add("media","twin",new JSONObject().put("mediaId","twin").put("title","合成剧"));
+        add("source","unrelated",new JSONObject().put("mediaId","twin").put("sourceId","unrelated")
+                .put("lineId","line").put("vodId","twin-vod").put("editionId","main").put("status","active"));
+        add("progress","twin-ep-1",new JSONObject().put("mediaId","twin").put("editionId","main")
+                .put("episodeId","ep-1").put("positionMs",56000).put("durationMs",90000));
+        catalog(false);
+        String other = prefix+"other";
+        require(resume(a,site,"twin-vod","第1集",0)==56000, "same-title work crossed accounts or media");
+        require(resume(a,other,"v2","第1集",8)==11000 && resume(a,site,"cut-vod","第1集",8)==22000,
+                "cross-line or cut");
+        require(resume(a,other,"v2","S01E01",0)==33000 && resume(a,other,"v2","S02E01",0)==44000
+                && resume(a,other,"v2","S03E01",0)==-1, "season borrowing");
+        require(resume(a,"ct@B@ct_other","v2","第1集",8)==-1, "foreign site");
+        JSONObject r = row(1,45000).put("site",other).put("id","v2").put("episode","S02E01");
+        playback(r,true);
+        String k = pending+key("progress",other,"v2")+".s02e01";
+        JSONObject item = saved(k);
+        JSONObject op = firstOp(prepare(k,item));
+        require("s02-e001".equals(op.getString("episodeId")) && "backup".equals(op.getString("sourceId"))
+                && op.getInt("positionMs")==44000 && "takeover".equals(op.getString("intent")), "wrong takeover");
+        // An offline source replacement cannot authorize an edit captured on the old one.
+        JSONObject binding = find("source","other\nv2\nmain");
+        binding.remove("_rev");
+        add("source","backup",binding.put("mediaId","other-show"));
+        injected.add(page(high(),new JSONArray().put(latest("source","backup")),null));
+        pages(false,null);
+        try { prepare(k,saved(k)); throw new AssertionError("rebound offline progress"); }
+        catch (IdentityHold expected) { consume(k,saved(k),expected.getMessage()); }
+        String unresolved = raw.getString(k,null);
+        require(saved(k).has("conflict"), "no retained dispute");
+        playback(r.put("position",49000),true);
+        require(unresolved.equals(raw.getString(k,null)), "replaced disputed edit");
+    }
+    void transition(String mode) throws Exception {
+        boolean local = mode.equals("pinned-sample");
+        boolean pinned = local || mode.equals("pinned");
+        boolean same = pinned || mode.equals("edition"), cut = !mode.equals("source");
+        catalog(same);
+        String id = same ? "vod" : cut ? "cut-vod" : "v3";
+        if (same) {
+            require(resume(a,site,id,"第1集",0)==-1, "ambiguous edition");
+            if (local) {
+                raw.edit().putString(editionOption("line",id),"main").apply();
+                playback(row(1,14000).put("cloudEdition","main"),false);
+                require(resume(a,site,id,"第1集",0)==14000, "local timer not resumable");
+            }
+            raw.edit().putString(editionOption("line",id),"cut").apply();
+            require(resume(a,site,id,"第1集",0)==22000, "pinned edition");
+        }
+        JSONObject r = row(1,same ? 11000 : 24000).put("id",id)
+                .put("cloudMedia","show").put("cloudEdition",cut ? "cut" : "main");
+        if (pinned) r = row(1,24000).put("cloudEdition","main");
+        playback(r,!local);
+        String name = pending+key("history",site,id);
+        require(raw.contains(name), "transition not recorded");
+        JSONObject item = saved(name);
+        require(raw.contains(pending+key("progress",site,id)+".ep-1"), "no opening progress");
+        JSONObject op = firstOp(prepare(name,item));
+        require("history.update".equals(op.getString("type")) && "ep-1".equals(op.getString("episodeId"))
+                && (cut ? "director" : "replacement").equals(op.getString("sourceId"))
+                && (cut ? "cut" : "main").equals(op.getString("editionId")), "wrong pointer "+op);
+        add("history","show",history(op.getString("sourceId"),op.getString("editionId")));
+        injected.add(page(high(),new JSONArray().put(latest("history","show")),null));
+        pages(false,null);
+        require(prepare(name,item.put("observed",cursor()))==null && !raw.contains(name),
+                "identical pointer was not consumed");
+        if (pinned) {
+            raw.edit().remove(pending+key("progress",site,id)+".ep-1").apply();
+            project();
+            playback(row(1,25000).put("cloudEdition","main"),false);
+            playback(row(1,26000).put("cloudEdition","main"),false);
+            require(!hasWork() && resume(a,site,id,"第1集",0)==26000, "unchanged pin uploaded timers");
+        }
+    }
+
+    void sampleBeforeExit() throws Exception {
+        catalog(false);
+        playback(row(1,14500).put("cloudMedia","show").put("cloudEdition","main"),false);
+        require(raw.contains(sampleKey(site,"vod")), "timer sample not recorded");
+        save();
+    }
+    void peerCut() throws Exception {
+        long rev = cursor()+1;
+        injected.add(page(rev,new JSONArray().put(change("history","show",history("director","cut"))
+                .put("revision",rev)),null));
+        pages(false,null);
+        project();
+        JSONArray rows = cards(Prefs.WATCH_HISTORY);
+        require(rows.length()==1 && "cut".equals(rows.getJSONObject(0).optString("cloudEdition"))
+                && rows.getJSONObject(0).getInt("position")==22000 && !raw.contains(sampleKey(site,"vod")),
+                "stale main timer masked cut "+rows);
+    }
+
+    String favoriteKey() { return pending+key("favorite",site,"vod"); }
+    void offlineRemove() throws Exception {
+        catalog(false);
+        event(Prefs.FAVORITES,null,true);
+        String k = favoriteKey();
+        JSONObject f = prepare(k,saved(k));
+        require("favorite.remove".equals(firstOp(f).getString("type")), "delete missing");
+        raw.edit().putString(setting+"flight",f.toString()).apply();
+        offline = true;
+        try { send(f); throw new AssertionError("offline send"); }
+        catch (IOException expected) { require(requests==2 && raw.contains(k), "offline queue lost"); }
+        save();
+    }
+    JSONObject receipt(JSONObject f, boolean deleted) {
+        JSONObject req = f.getJSONObject("request");
+        long rev = req.getLong("cursor")+1;
+        JSONObject favorite = deleted ? null : new JSONObject().put("mediaId","show").put("addedAt",now);
+        return page(rev,new JSONArray().put(change("favorite","show",favorite).put("revision",rev)),null)
+                .put("receipt",new JSONObject().put("batchId",req.getString("batchId"))
+                        .put("deviceSeq",req.getLong("deviceSeq")).put("appliedRevision",rev));
+    }
+    void lateReply() throws Exception {
+        ViewingLibrary b = select("B");
+        b.open();
+        try {
+            b.catalog(false);
+            b.event(Prefs.FAVORITES,null,true);
+            require(b.raw.contains(b.favoriteKey()), "B pending missing");
+            select("A");
+            JSONObject f = saved(setting+"flight");
+            ViewingLibrary retry = active;
+            retry.db = db;
+            retry.injected.add(receipt(f,true));
+            Map<String,?> before = raw.getAll();
+            retry.beforeReply = () -> select("B");
+            try { retry.send(f); throw new AssertionError("accepted late receipt"); }
+            catch (IOException expected) {
+                require(retry.requests==1 && active.owner.equals("B") && before.equals(raw.getAll())
+                        && find("favorite","show")!=null && b.find("favorite","show")!=null,
+                        "cross-account mutation");
+            }
+            save();
+        } finally { b.db.close(); }
+    }
+    void replayFavorite() throws Exception {
+        String k = favoriteKey();
+        String peer = raw.getString("library.B.edit."+key("favorite","ct@B@ct_line","vod"),null);
+        JSONObject f = saved(setting+"flight");
+        event(Prefs.FAVORITES,row(1,0),true);
+        String added = raw.getString(k,null);
+        require(!saved(k).getBoolean("remove"), "re-add missing");
+        injected.add(receipt(f,true));
+        send(f);
+        require(seq==1 && find("favorite","show")==null && added.equals(raw.getString(k,null))
+                && !raw.contains(setting+"flight"), "receipt consumed newer edit");
+        JSONObject again = prepare(k,saved(k));
+        require("favorite.add".equals(firstOp(again).getString("type")), "re-add lost");
+        raw.edit().putString(setting+"flight",again.toString()).apply();
+        injected.add(receipt(again,false));
+        send(again);
+        project();
+        require(seq==2 && !raw.contains(k) && find("favorite","show")!=null
+                && cards(Prefs.FAVORITES).length()==1 && peer!=null
+                && peer.equals(raw.getString("library.B.edit."+key("favorite","ct@B@ct_line","vod"),null)),
+                "favorite replay or B edit damaged");
+    }
+
+    long scalar(String statement) throws Exception {
+        try (java.sql.Statement s=db.connection.createStatement(); java.sql.ResultSet r=s.executeQuery(statement)) {
+            require(r.next(),statement);
+            return r.getLong(1);
+        }
+    }
+    JSONObject delta(long start, boolean scale) {
+        String media = scale ? "work-00000" : "show";
+        String key = scale ? media+"\ncut\ns02-e6" : "main-ep-1";
+        JSONObject progress = new JSONObject().put("mediaId",media).put("editionId",scale?"cut":"main")
+                .put("episodeId",scale?"s02-e6":"ep-1").put("durationMs",90000).put("positionMs",6500);
+        JSONArray changes = new JSONArray()
+                .put(change("progress",key,progress).put("revision",start+1))
+                .put(change("favorite",media,null).put("revision",start+2));
+        return page(start+2,changes,null);
+    }
+    void crashWindow(boolean recovery) throws Exception {
+        if (!recovery) {
+            catalog(false);
+            save(); // Durable preferences just before SQLite commits, no subsequent prefs flush.
+        }
+        long start = cursor();
+        if (recovery) require(find("favorite","show")==null
+                && find("progress","show\nmain\nep-1").getLong("_rev")==start+1, "wrong DB crash window");
+        injected.add(delta(start,false));
+        pages(false,null);
+        long writes = scalar("SELECT changes()");
+        project();
+        require(cursor()==start+2 && cards(Prefs.FAVORITES).length()==0
+                && cards(Prefs.WATCH_HISTORY).getJSONObject(0).getLong("position")==6500, "partial delta");
+        require(writes==(recovery ? 0 : 1), "main entity writes "+writes);
+    }
+    void sequenceWatermark() throws Exception {
+        catalog(false);
+        // Same-position playback may advance sessionSeq without a new business revision.
+        long high = cursor();
+        JSONObject point = latest("progress","main-ep-1");
+        point.getJSONObject("value").put("sessionSeq",2);
+        raw.edit().putLong(setting+"cursor",point.getLong("revision")-1).apply();
+        injected.add(page(high,new JSONArray().put(point),null));
+        pages(false,null);
+        require(find("progress","show\nmain\nep-1").getLong("sessionSeq")==2, "stale sequence");
+    }
+    void overlappingReplay() throws Exception {
+        catalog(false);
+        long start = cursor();
+        JSONObject earlier = delta(start,false);
+        injected.add(earlier);
+        pages(false,null);
+        JSONObject newer = delta(cursor(),false);
+        JSONArray later = newer.getJSONArray("changes");
+        later.getJSONObject(0).getJSONObject("value").put("positionMs",9000);
+        later.getJSONObject(1).put("deleted",false).put("value",
+                new JSONObject().put("mediaId","show").put("addedAt",now+1));
+        injected.add(newer);
+        pages(false,null);
+        // Repeat an older prefix after falling back to the old preferences file.
+        raw.edit().putLong(setting+"cursor",start).apply();
+        injected.add(earlier);
+        pages(false,null);
+        require(find("favorite","show")!=null && find("progress","show\nmain\nep-1").getLong("positionMs")==9000,
+                "old deletion or rewind replaced a newer revision");
+        injected.add(newer);
+        pages(false,null);
+        require(cursor()==start+4 && scalar("SELECT changes()")==0, "overlapping tail");
+    }
+    long dbFile(String suffix) { return new File("library-"+owner+".db"+suffix).length(); }
+    void scaleStep(String phase, JSONObject change) throws Exception {
+        boolean full = change==null;
+        boolean retry = "replay".equals(phase);
+        if (!full) injected.add(change);
+        long before = scalar("SELECT total_changes()");
+        long start = System.nanoTime();
+        pages(full,null);
+        long merged = System.nanoTime();
+        long writes = scalar("SELECT changes()");
+        // Every fixture change has its own key. Subtract its single INSERT into temp.pages.
+        long mainChanges = scalar("SELECT total_changes()")-before-(full ? 90000 : 2);
+        require(mainChanges==(full ? 90000 : retry ? 0 : 2), "main mutations "+mainChanges);
+        db.queries = 0;
+        project();
+        long finished = System.nanoTime();
+        require(writes==(full ? 90000 : retry ? 0 : 1) && db.queries==51 && db.maxBinds==100, phase+" writes/queries");
+        require(scalar("SELECT count(*) FROM entity")== (full ? 90000 : 89999) && cursor()==(full?90000:90002),
+                phase+" count/cursor");
+        JSONArray history = cards(Prefs.WATCH_HISTORY);
+        require(history.length()==5000 && cards(Prefs.FAVORITES).length()==(full?5000:4999), "card count");
+        for (int i=0; i<5000; i++) {
+            int n = 4999-i;
+            JSONObject card = history.getJSONObject(i);
+            require(String.format(Locale.ROOT,"work-%05d",n).equals(card.getString("cloudMedia"))
+                    && "cut".equals(card.getString("cloudEdition")) && "s02-e6".equals(card.getString("cloudEpisode"))
+                    && card.getLong("position")==(!full && n==0 ? 6500 : 7000+n), phase+" card "+i);
+        }
+        long logical = scalar("PRAGMA page_count")*scalar("PRAGMA page_size");
+        long temp = scalar("PRAGMA temp.page_count")*scalar("PRAGMA temp.page_size");
+        long tempUsed = temp-scalar("PRAGMA temp.freelist_count")*scalar("PRAGMA temp.page_size");
+        int prefBytes = new JSONObject(raw.data).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        System.out.printf(Locale.ROOT,
+                "%s merge_ms=%.3f project_ms=%.3f last_insert=%d main_changes=%d queries=%d db=%d wal=%d shm=%d logical=%d temp=%d temp_used=%d prefs_json=%d%n",
+                phase,(merged-start)/1e6,(finished-merged)/1e6,writes,mainChanges,db.queries,dbFile(""),dbFile("-wal"),
+                dbFile("-shm"),logical,temp,tempUsed,prefBytes);
+    }
+    void scale() throws Exception {
+        // Explicit host configuration for WAL measurements. Production open() is unchanged.
+        db.execSQL("PRAGMA journal_mode=WAL");
+        db.execSQL("PRAGMA temp_store=FILE");
+        db.execSQL("PRAGMA temp_store_directory='"+new File(".").getCanonicalPath().replace("'","''")+"'");
+        try (java.sql.Statement s=db.connection.createStatement();
+                java.sql.ResultSet r=s.executeQuery("PRAGMA journal_mode")) {
+            require(r.next() && "wal".equals(r.getString(1)), "WAL unavailable");
+        }
+        try (BufferedReader input=Files.newBufferedReader(Path.of("snapshot.ndjson"))) {
+            snapshotInput = input;
+            scaleStep("snapshot",null);
+            require(pagesRead==900 && input.readLine()==null, "incomplete fixture");
+            snapshotInput = null;
+        }
+        long start = cursor();
+        scaleStep("delta",delta(start,true));
+        String history = raw.getString(Prefs.WATCH_HISTORY,""), favorites = raw.getString(Prefs.FAVORITES,"");
+        raw.edit().putLong(setting+"cursor",start).apply();
+        scaleStep("replay",delta(start,true));
+        require(history.equals(raw.getString(Prefs.WATCH_HISTORY,"")) && favorites.equals(raw.getString(Prefs.FAVORITES,"")),
+                "replay changed projected bytes");
+    }
+    public static void main(String[] args) throws Exception {
+        if (Files.exists(prefs)) shared.data.putAll(new JSONObject(Files.readString(prefs)).toMap());
+        ViewingLibrary v = select("A");
+        v.open();
+        try {
+            switch (args[0]) {
+                case "scale": v.scale(); break;
+                case "routing": v.routes(); break;
+                case "sequence": v.sequenceWatermark(); break;
+                case "overlap": v.overlappingReplay(); break;
+                case "source": case "cut": case "edition": case "pinned": case "pinned-sample":
+                    v.transition(args[0]); break;
+                case "sample": v.sampleBeforeExit(); break;
+                case "peer": v.peerCut(); break;
+                case "offline": v.offlineRemove(); break;
+                case "late": v.lateReply(); break;
+                case "ack": v.replayFavorite(); break;
+                case "commit": case "recover": v.crashWindow(args[0].equals("recover")); break;
+                default: throw new AssertionError(args[0]);
+            }
+            System.out.println("mobile CT-138 "+args[0]+" OK");
+        } finally { v.db.close(); }
+    }
