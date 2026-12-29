@@ -31,7 +31,46 @@ public final class GlobalSearchChecks {
         return video;
     }
 
+    private static void exitBeforeTimeoutRegistration() throws Exception {
+        Cms.Site source = site("exit-before-registration");
+        AtomicReference<Thread> timer = new AtomicReference<>();
+        AtomicReference<SearchCoordinator.Outcome> result = new AtomicReference<>();
+        AtomicInteger callbacks = new AtomicInteger();
+        try (SearchCoordinator coordinator = new SearchCoordinator(
+                (s, q) -> {
+                    Thread timeout = timer.get();
+                    timeout.start();
+                    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while (timeout.getState() != Thread.State.BLOCKED && System.nanoTime() < limit)
+                        Thread.yield();
+                    return Collections.emptyList();
+                },
+                (s, v, outcome) -> {
+                    result.set(outcome);
+                    callbacks.incrementAndGet();
+                })) {
+            SearchCoordinator.Job job = coordinator.new Job(source, "timeout");
+            Thread timeout = new Thread(
+                    () -> job.finish(Collections.emptyList(), SearchCoordinator.Outcome.TIMEOUT));
+            timer.set(timeout);
+            // Pause registration at the real site-counter monitor. The worker can
+            // finish (and re-enter that monitor) before the timer gets to register.
+            synchronized (SearchCoordinator.class) {
+                job.run();
+                check(timeout.getState() == Thread.State.BLOCKED && job.done.get(),
+                        "timeout accepted before worker exit, registration still pending");
+            }
+            timeout.join(2000);
+            check(!timeout.isAlive() && callbacks.get() == 1
+                            && result.get() == SearchCoordinator.Outcome.TIMEOUT,
+                    "late registration delivers exactly the original timeout");
+            check(!SearchCoordinator.isSiteWedged(source.key),
+                    "worker that exited before timeout registration must not leave its site BUSY");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        exitBeforeTimeoutRegistration();
         Cms.Video redirect = video("msearch:36809913");
         redirect.title = "折月亮";
         check(

@@ -157,7 +157,14 @@ public final class SearchCoordinator implements AutoCloseable {
         }
     }
 
-    private static synchronized void onJobWedged(String siteKey) {
+    private enum WorkerState { UNMARKED, WEDGED, EXITED }
+
+    private static synchronized void onJobWedged(Job job) {
+        // Publish WEDGED under the same monitor as the counters. If exit wins
+        // the CAS there is nothing to count. Otherwise its decrement must wait
+        // for this registration, even if the worker returns immediately.
+        if (!job.state.compareAndSet(WorkerState.UNMARKED, WorkerState.WEDGED)) return;
+        String siteKey = job.site.key;
         wedgedWorkers++;
         if (siteKey != null && !siteKey.isEmpty()) {
             AtomicInteger counter = WEDGED_SITES.get(siteKey);
@@ -408,8 +415,7 @@ public final class SearchCoordinator implements AutoCloseable {
         final Cms.Site site;
         final String query;
         final AtomicBoolean done = new AtomicBoolean();
-        final AtomicBoolean exited = new AtomicBoolean();
-        final AtomicBoolean wedged = new AtomicBoolean();
+        private final AtomicReference<WorkerState> state = new AtomicReference<>(WorkerState.UNMARKED);
         volatile boolean started;
         volatile Thread runningThread;
         boolean allocatedHttp;
@@ -424,11 +430,11 @@ public final class SearchCoordinator implements AutoCloseable {
 
         public void run() {
             if (closed || done.get()) {
-                exited.set(true);
+                state.set(WorkerState.EXITED);
                 return;
             }
             if (isSiteWedged(site.key)) {
-                exited.set(true);
+                state.set(WorkerState.EXITED);
                 finish(Collections.emptyList(), Outcome.BUSY);
                 return;
             }
@@ -478,21 +484,15 @@ public final class SearchCoordinator implements AutoCloseable {
                                         ? Outcome.VERIFICATION_REQUIRED
                                         : Outcome.FAILED);
             } finally {
-                exited.set(true);
                 runningThread = null;
-                if (wedged.compareAndSet(true, false)) {
+                if (state.getAndSet(WorkerState.EXITED) == WorkerState.WEDGED) {
                     onWedgedJobExited(site.key);
                 }
             }
         }
 
         void markWedgedIfRunning() {
-            if (started && !exited.get() && wedged.compareAndSet(false, true)) {
-                onJobWedged(site.key);
-                if (exited.get() && wedged.compareAndSet(true, false)) {
-                    onWedgedJobExited(site.key);
-                }
-            }
+            if (started && state.get() == WorkerState.UNMARKED) onJobWedged(this);
         }
 
         void finish(List<Cms.Video> videos, Outcome outcome) {
@@ -535,12 +535,10 @@ public final class SearchCoordinator implements AutoCloseable {
             // interruptible HTTP or plugin worker needs a brief moment to unwind after
             // future.cancel(true), otherwise an immediate second search on the same page
             // falsely marks healthy sites BUSY.
-            if (started && !exited.get() && !usesHttpPool(site)) {
+            if (started && state.get() == WorkerState.UNMARKED && !usesHttpPool(site)) {
                 try {
                     TIMER.schedule(
-                            () -> {
-                                if (!exited.get()) markWedgedIfRunning();
-                            },
+                            this::markWedgedIfRunning,
                             4500,
                             TimeUnit.MILLISECONDS);
                 } catch (RejectedExecutionException ignored) {
