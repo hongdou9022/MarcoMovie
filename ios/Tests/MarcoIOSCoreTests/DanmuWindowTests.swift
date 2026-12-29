@@ -13,11 +13,18 @@ private actor WindowFixture: PortableDanmuEngine {
     let alternate: String
     let slowB: Bool
     let masked: Bool
+    let directory: [PortableDanmuShow]?
+    let early: [PortableDanmuShow]?
+    let backup: [PortableDanmuShow]
     private(set) var calls = [String]()
     private(set) var completed = 0
 
     init(a: [Int] = [45, 2], b: [Int] = [0, 80], late: Bool = true, alternate: String = "第1集",
-         slowB: Bool = false, masked: Bool = false) {
+         slowB: Bool = false, masked: Bool = false, directory: [PortableDanmuShow]? = nil,
+         early: [PortableDanmuShow]? = nil, backup: [PortableDanmuShow] = []) {
+        self.directory = directory
+        self.early = early
+        self.backup = backup
         counts = [a, b]
         self.late = late
         self.alternate = alternate
@@ -34,10 +41,10 @@ private actor WindowFixture: PortableDanmuEngine {
                 .init(source: source, title: "节目", year: 2026,
                       episodes: [.init(title: label, url: source, tvId: nil)], auto: 0)
             }
-            let rows = extra ? [] : [show("A", "第1集"), show("B", alternate)]
-            if !extra && late {
-                preview([rows[0]])
-                try await Task.sleep(nanoseconds: 165_000_000)
+            let rows = extra ? backup : directory ?? [show("A", "第1集"), show("B", alternate)]
+            if !extra && (late || early != nil) {
+                preview(early ?? [rows[0]])
+                if late { try await Task.sleep(nanoseconds: 165_000_000) }
             }
             completed += 1
             return .init(failed: false, shows: rows, full: nil, first: nil, last: nil, rows: nil)
@@ -45,6 +52,10 @@ private actor WindowFixture: PortableDanmuEngine {
         let index = input.index!
         let source = input.url!
         calls.append("\(source)\(index)")
+        if early != nil && !late && source == "A" && index == 0 {
+            // Allow the final directory to retract a preview while its first page is loading.
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
         if slowB && source == "B" {
             // Simulate a non-cooperative host that responds even after cancellation.
             try? await Task.sleep(nanoseconds: 160_000_000)
@@ -100,6 +111,163 @@ enum DanmuWindowChecks {
             _ = try await catalog.automatic(request, scope: scope, index: 1, settings: enabled)
             try check(await server.calls == calls, "same filter and window triggered another comparison")
         }
+    }
+
+    // Inject the extra fields into real protocol episode rows, including absent keys.
+    private static func show(_ page: String, _ fields: [String: Any] = [:], year: Int? = 2026,
+                             title: String = "节目", auto: Int? = 0) throws -> PortableDanmuShow {
+        var episode: [String: Any] = ["title": "第1集", "url": page]
+        episode.merge(fields) { _, new in new }
+        var show: [String: Any] = ["source": page, "title": title, "episodes": [episode]]
+        show["year"] = year
+        show["auto"] = auto
+        let data = try JSONSerialization.data(withJSONObject: ["shows": [show]])
+        return try JSONDecoder().decode(PortableDanmuResult.self, from: data).shows![0]
+    }
+
+    private static func compare(_ rows: [PortableDanmuShow], replace: Bool, detail: String,
+                                early: [PortableDanmuShow]? = nil, late: Bool = false,
+                                backup: [PortableDanmuShow] = [], query: PortableDanmuQuery = request) async throws {
+        let server = WindowFixture(late: late, directory: rows, early: early, backup: backup)
+        let catalog = PortableDanmuCatalog(engine: server)
+        let first = try await catalog.automatic(query, scope: scope, index: 0, settings: enabled)
+        try check(first?.source?.episodeId == "A" && first?.comments.count == 45, detail)
+        if late { try check(await server.completed == 0, "waited for completion \(detail)") }
+        let next = try await catalog.automatic(query, scope: scope, index: 1, settings: enabled)
+        let calls = await server.calls
+        let count = DanmuWindowScore(index: 1, settings: enabled).count(next?.comments ?? [])
+        try check(next?.source?.episodeId == (replace ? "B" : "A") && count == (replace ? 80 : 2),
+                  "\(detail) \(calls)")
+        try check(calls.contains("B1") == replace, "unconfirmed page fetched \(detail)")
+        _ = try await catalog.automatic(query, scope: scope, index: 1, settings: enabled)
+        try check(await server.calls == calls, "repeated review \(detail)")
+    }
+
+    static func timeline(at url: URL) async throws {
+        let data = try Data(contentsOf: url)
+        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]], rows.count == 16
+        else { throw Failure(details: "invalid timeline matrix") }
+        for (index, row) in rows.enumerated() {
+            guard let a = row["current"] as? [String: Any], let b = row["alternative"] as? [String: Any],
+                  let compatible = row["compatible"] as? Bool else { throw Failure(details: "row \(index)") }
+            try await compare([show("A", a), show("B", b)], replace: compatible, detail: "timeline \(index + 1)")
+        }
+    }
+
+    static func confirmation() async throws {
+        let a = try show("A"), b = try show("B")
+        let preview = [a, b]
+        try await compare(preview, replace: true, detail: "both confirmed", early: preview, late: true)
+        let revoked = try show("B", auto: nil)
+        let revisedA = try show("A", ["introMs": 900])
+        let revisedB = try show("B", ["introMs": 900])
+        for (reason, final) in [
+            ("removed alternative", [a]), ("ambiguous alternative", [a, revoked]),
+            ("changed alternative", [a, revisedB]), ("removed current", [b]),
+            ("ambiguous current", [try show("A", auto: nil), b]), ("changed current", [revisedA, b]),
+            ("changed both", [revisedA, revisedB]), ("contradictory page", [a, b, revisedB])
+        ] {
+            try await compare(final, replace: false, detail: reason, early: preview, late: true)
+        }
+        try await compare([b], replace: false, detail: "denied before A0", early: [a])
+        try await compare([a, b], replace: false, detail: "preview changed timing", early: [a, revisedB], late: true)
+        try await compare([a, b], replace: false, detail: "preview changed page",
+                          early: [a, show("B", ["tvId": "123"])], late: true)
+        try await compare([revisedA], replace: false, detail: "denied across phases", early: [a],
+                          late: true, backup: [b])
+        try await compare([a], replace: true, detail: "confirmed across phases", early: [a],
+                          late: true, backup: [b])
+    }
+
+    static func replay() async throws {
+        // Start on the supplement, then compare the cached primary, then seek back.
+        let server = WindowFixture(a: [4, 80, 2], b: [45, 2, 80], late: false,
+                                   directory: [try show("A")], backup: [try show("B")])
+        let catalog = PortableDanmuCatalog(engine: server)
+        for (index, expected) in [(0, "B"), (1, "A"), (2, "B"), (1, "A")] {
+            let page = try await catalog.automatic(request, scope: scope, index: index, settings: enabled)
+            try check(page?.source?.episodeId == expected, "replay \(index)")
+        }
+        try check(await server.calls == ["first", "A0", "extra", "B0", "B1", "A1", "A2", "B2"])
+    }
+
+    static func identity() async throws {
+        var unknown = request
+        unknown.year = nil
+        try await compare([show("A", year: nil), show("B", year: 0)],
+                          replace: false, detail: "no year anywhere", query: unknown)
+        try await compare([show("A"), show("B")], replace: true, detail: "known catalogue years", query: unknown)
+        var film = request
+        film.episode = "正片"
+        film.movie = true
+        try await compare([show("A", ["title": "正片"]), show("B", ["title": "正片"])],
+                          replace: false, detail: "same film title alone", query: film)
+        for year in [nil, 0, -1, 2025] as [Int?] {
+            try await compare([show("A", year: year), show("B", year: year)], replace: false,
+                              detail: "missing or conflicting year \(String(describing: year))")
+        }
+        try await compare([show("A"), show("B", year: nil)], replace: false, detail: "missing B year")
+        try await compare([show("A", title: "同名"), show("B", title: "同名")],
+                          replace: false, detail: "wrong programme")
+        for label in ["正片", "未标集号", "第0集", "1-2集", "第1集 untrusted cut", "20260231", "第2集", "第1集（下）"] {
+            let field = ["title": label]
+            try await compare([show("A", field), show("B", field)], replace: false, detail: label)
+        }
+        let ambiguous: [[String: Any]] = [
+            ["edition": "untrusted cut"], ["timelineId": ""], ["version": NSNull()],
+            ["durationMs": 0], ["offsetMs": false], ["introMs": ["invalid"]]
+        ]
+        for fields in ambiguous {
+            try await compare([show("A", fields), show("B", fields)], replace: false, detail: "ambiguous \(fields)")
+        }
+        try await compare([show("A", ["timelineId": "ABC"]), show("B", ["timelineId": "abc"])],
+                          replace: false, detail: "case sensitive ID")
+        try await compare([show("A", ["cut": "cinema"]), show("B", ["cut": "extended"])],
+                          replace: false, detail: "different cuts")
+        try await compare([show("A", ["title": "EP01"]), show("B", ["title": "第１集"])],
+                          replace: true, detail: "equivalent episode")
+        for label in ["第1期（下）", "20261022上", "20261022第1期（下）"] {
+            var query = request
+            query.episode = label
+            let field = ["title": label]
+            try await compare([show("A", field), show("B", field)], replace: true, detail: label, query: query)
+        }
+        var dated = request
+        dated.episode = "20261022"
+        dated.hints = ["20261022第1期"]
+        try await compare([show("A", ["title": "【A】2026-10-22 第1期:首播"], title: "节目(2026)【综艺】from A"),
+                           show("B", ["title": "20261022第1期"], title: "节目(2026)【综艺】from B")],
+                          replace: true, detail: "date resolved by local hint", query: dated)
+        dated.hints.append("20261022第2期")
+        try await compare([show("A", ["title": "第1期"]), show("B", ["title": "第1期"])],
+                          replace: false, detail: "conflicting hints", query: dated)
+        // Old comments for the same opaque page on another timeline must not be reused.
+        let timed = try [show("A", ["timelineId": "v2"]), show("B", ["timelineId": "v2"])]
+        let server = WindowFixture(late: false, directory: timed)
+        let bank = PortableDanmuCatalog(engine: server)
+        var stale = DanmuMatchCandidate(sourceOrigin: "builtin:B", animeId: "B", animeTitle: "节目",
+                                        episodeId: "B", episodeTitle: "第1集")
+        stale.portableTimeline = try show("B", ["timelineId": "v1"]).episodes[0].timeline
+        _ = try await bank.track(stale, scope: scope, index: 1)
+        _ = try await bank.automatic(request, scope: scope, index: 0, settings: enabled)
+        let fresh = try await bank.automatic(request, scope: scope, index: 1, settings: enabled)
+        try check(fresh?.source?.episodeId == "B")
+        try check(await server.calls == ["B1", "first", "A0", "A1", "B1"])
+
+        let edition = try [show("A", ["version": "v1"]), show("B", ["version": "v2"])]
+        let initial = WindowFixture(a: [29], b: [30], late: false, directory: edition)
+        let catalog = PortableDanmuCatalog(engine: initial)
+        let selected = try await catalog.automatic(request, scope: scope, index: 0, settings: enabled)
+        try check(selected?.source?.episodeId == "B", "initial choice was restricted")
+        let picked = VisibleWindow()
+        let manual = PortableDanmuCatalog(engine: WindowFixture(late: false, directory: edition))
+        _ = try await manual.automatic(request, scope: scope, index: 0, settings: enabled)
+        try await manual.manual(request) { rows in
+            if let page = rows.last, let track = try? await manual.track(page, scope: scope, index: 0) {
+                await picked.record(track)
+            }
+        }
+        try check(await picked.source == "B", "manual choice was restricted")
     }
 
     static func protection() async throws {
@@ -257,7 +425,11 @@ final class DanmuWindowTests: XCTestCase {
             throw XCTSkip("Run the repository matrix in the host test target")
         }
         try await DanmuWindowChecks.matrix(at: fixture)
+        try await DanmuWindowChecks.timeline(at: root.appendingPathComponent("scripts/fixtures/ct125/timeline.json"))
     }
+    func testDirectoryConfirmation() async throws { try await DanmuWindowChecks.confirmation() }
+    func testReplayingConfirmedSources() async throws { try await DanmuWindowChecks.replay() }
+    func testTrustedEpisodeAndTiming() async throws { try await DanmuWindowChecks.identity() }
     func testVisibilityAndBindingProtection() async throws { try await DanmuWindowChecks.protection() }
     func testSlowResultAfterSeek() async throws { try await DanmuWindowChecks.lateResult() }
     func testPlayerWindowScheduling() async throws { try await DanmuWindowChecks.scheduler() }

@@ -40,3 +40,22 @@ python3 ios/run_ios_simulator_verify.py
 ```
 
 后续用隔离测试媒体分别复测 AVPlayer 和 mpv，覆盖 iPhone、iPad 分屏、小窗与全屏交接、横竖屏、暂停快进、切集、切号、全隐藏后恢复、手选及自配来源。记录真实首窗延迟、第二窗密度、换轨时画面与字幕是否连续。
+
+## CT-125 补充复核　完整目录和时间轴
+
+基线 `f82c5c7f`，本地提交 `680f8cbc`。修改限原生 iOS 的内置弹幕目录、候选与缓存、Swift 测试和离线测试入口。小窗和全屏共用该目录。首轮密度选择、用户手选、直链与自配服务的规则保持原样。
+
+在基线上复现了两种误切。共享时间轴样本第 4 组的两条轨道相差一秒，第二窗仍请求 B。另一组在预览中给出 A、B，最终目录撤回 B，第二窗却直接使用早期预览的 B。两组当时的调用顺序均为首轮目录、A0、A1、B1。
+
+- 首窗仍能先显示 A 的 45 条。后续只对已绑定的自动内置轨道加验。原轨可见 2 条时先交付原轨，复用完整目录或按需完成原轨所属的那轮查询。主源和补源分开确认。原轨被撤回、候选不再唯一、预览和最终结果冲突、目录未完成时，都不能据此切换。重放已有决策同样要核实双方。
+- 即使没有额外字段，两侧也须有明确且一致的年份、节目和可靠的集号、期号或日期，分段需对齐。仅同名正片、两侧年份都未知、不同上下段和不可信剪辑均维持原轨。按日期对应期号时继续使用本地提示，不按列表顺序推断。
+- Swift 从分集行读取版本、剪辑、时长、时间轴、片头与偏移。字段名、单位、值和标识大小写均需一致。仅单侧有值、值不可信或单位不同就不换轨。相同页面不同时间轴隔离缓存。附加字段不写进网络请求、用户配置或持久化数据。
+
+### 本地离线验证
+
+- Windows Swift 6.4.4 实际编译并运行生产目录和窗口代码。`python -B -X utf8 -m unittest discover -s ios -p "test_ct124_danmu.py"` 通过 2 项，最终 `python -B -X utf8 -m unittest discover -s ios -p "test_*.py"` 通过 60 项，无跳过。
+- [timeline.json](../../../scripts/fixtures/ct125/timeline.json) 的 16 组样本逐行注入两个节目候选的分集 JSON，经过生产解码和同实例连续两窗调用。3 组切至 B 的 80 条，13 组留在 A 的 2 条且未请求 B 的窗口。[reselection.json](../../../scripts/fixtures/ct125/reselection.json) 原 11 组全部通过。另测了目录先后撤回、主补源交叉复核、同页不同时间轴、快退重放、缺年份、同名正片、期号冲突、手选和首轮选择。
+- `swiftc -sdk $winSdk -parse` 解析修改的 5 个 Swift 文件、播放服务、小窗和全屏入口，另解析 `ios/Package.swift`。清空当前进程的 SDKROOT 后，用 `swiftc -frontend -parse -swift-version 5 -target arm64-apple-ios15.0` 对上述 8 个源文件做语法检查。
+- `node scripts/test_portable_danmu.cjs`、`python -B -X utf8 scripts/check_public_content.py`（5210 个文件）、`python -B -X utf8 scripts/sync_readme_versions.py --check`、`python -B -X utf8 scripts/test_readme_sync.py`（4 项）和 `git diff --check f82c5c7f` 通过。
+
+**验证边界**　基线的共享 `protocol.js` 构造分集行时只输出标题、页面地址和可选的 tvId。新增保护能核对传到 Swift 的字段。本次未改共享协议，不能据离线注入样本断言上游已有的所有时间轴信息均能到达客户端，未标注的实际剪辑差异也无法自动识别。Apple SDK 编译、XCTest、模拟器、真机和真实正片未验。按上节 macOS 步骤补验，并核对目录被撤回时小窗和全屏是否保留原显示。

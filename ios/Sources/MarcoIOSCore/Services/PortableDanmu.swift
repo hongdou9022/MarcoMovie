@@ -46,15 +46,75 @@ struct PortableDanmuShow: Decodable, Sendable {
         let title: String
         let url: String
         let tvId: String?
+        var timeline = PortableDanmuTimeline()
     }
     let source: String
     let title: String
-    let year: Int
+    let year: Int?
     let episodes: [Episode]
     let auto: Int?
     var exact: Episode? {
         guard let auto, episodes.indices.contains(auto) else { return nil }
         return episodes[auto]
+    }
+}
+
+/// Local evidence only. Preserve the field (including its unit), type and value.
+/// Malformed evidence vetoes a switch without dropping a playable or manual row.
+struct PortableDanmuTimeline: Hashable, Sendable {
+    private enum Field: String, CodingKey {
+        case duration, durationMs, durationSec, durationSeconds
+        case edition, editionId, version, versionId, cut, cutId, timeline, timelineId
+        case offset, offsetMs, offsetSec, timeOffsetMs, intro, introMs, introSec, startMs
+    }
+    private enum Value: Hashable, Sendable {
+        case number(Decimal)
+        case text(String)
+    }
+    private var values = [Field: Value]()
+    private(set) var trusted = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Field.self)
+        for key in fields.allKeys {
+            switch key {
+            case .edition, .editionId, .version, .versionId, .cut, .cutId, .timeline, .timelineId:
+                if let text = try? fields.decode(String.self, forKey: key),
+                   text.utf16.count <= 128, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   text.range(of: #"(?i)://|[\x00-\x1f]|untrusted|unknown|未标|未知|^n/a$"#,
+                              options: .regularExpression) == nil {
+                    values[key] = .text(text)
+                } else if let id = try? fields.decode(Int64.self, forKey: key), id > 0 {
+                    values[key] = .number(Decimal(id))
+                } else { trusted = false }
+            default:
+                guard let number = try? fields.decode(Decimal.self, forKey: key), number.isFinite else {
+                    trusted = false
+                    continue
+                }
+                switch key {
+                case .duration, .durationMs, .durationSec, .durationSeconds:
+                    if number <= 0 { trusted = false }
+                case .intro, .introMs, .introSec, .startMs:
+                    if number < 0 { trusted = false }
+                default: break
+                }
+                values[key] = .number(number)
+            }
+        }
+    }
+}
+
+extension PortableDanmuShow.Episode {
+    private enum Keys: String, CodingKey { case title, url, tvId }
+    init(from decoder: Decoder) throws {
+        let row = try decoder.container(keyedBy: Keys.self)
+        title = try row.decode(String.self, forKey: .title)
+        url = try row.decode(String.self, forKey: .url)
+        tvId = try row.decodeIfPresent(String.self, forKey: .tvId)
+        timeline = try PortableDanmuTimeline(from: decoder)
     }
 }
 
