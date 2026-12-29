@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -197,6 +198,10 @@ public interface DanmuProvider {
         public final String boundEpisodeId; // mmdanmu://v1?src=...&ep=...
         public final String episodeTitle;
         public final double confidence;
+        // Built-in TV only. Keep each catalogue snapshot with its own candidate:
+        // a later search can publish a different edit at the same page URL.
+        final int catalogYear;
+        final Map<String, String> timing;
 
         public Candidate(
                 String sourceOrigin,
@@ -205,12 +210,19 @@ public interface DanmuProvider {
                 String boundEpisodeId,
                 String episodeTitle,
                 double confidence) {
+            this(sourceOrigin, animeId, animeTitle, boundEpisodeId, episodeTitle, confidence, 0, null);
+        }
+
+        Candidate(String sourceOrigin, String animeId, String animeTitle, String boundEpisodeId,
+                String episodeTitle, double confidence, int catalogYear, Map<String, String> timing) {
             this.sourceOrigin = sourceOrigin == null ? "" : sourceOrigin;
             this.animeId = animeId == null ? "" : animeId;
             this.animeTitle = animeTitle == null ? "" : animeTitle;
             this.boundEpisodeId = boundEpisodeId == null ? "" : boundEpisodeId;
             this.episodeTitle = episodeTitle == null ? "" : episodeTitle;
             this.confidence = confidence;
+            this.catalogYear = catalogYear;
+            this.timing = timing;
         }
     }
 

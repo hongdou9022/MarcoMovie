@@ -66,7 +66,9 @@ final class TvDanmuPlayback {
         // final list separately, without making playback or a second worker wait.
         volatile boolean directoryReady;
         volatile Runnable pending;
-        volatile List<Candidate> matches = Collections.emptyList();
+        // Null means interrupted before the full catalogue. An empty catalogue
+        // explicitly denied the preview and cannot be refreshed into a match.
+        volatile List<Candidate> matches;
         DanmuProvider.MatchQuery query;
         boolean supplemented;
         long nextRefresh;
@@ -505,17 +507,14 @@ final class TvDanmuPlayback {
             List<Candidate> batch = job.matches;
             // A suspended early search or an expired directory can be refreshed at most
             // once per provider cache lifetime. Never restart attach for a sparse window.
-            if (batch.isEmpty() || !p.canReopen(selected.boundEpisodeId)) {
+            if (batch != null && !TvDanmuProvider.confirms(selected, batch)) return;
+            if (batch == null || !p.canReopen(selected.boundEpisodeId)) {
                 if (!job.claimRefresh(token)) return;
                 batch = p.match(job.query, job.year, job.query.isMovie, token);
                 token.throwIfCancelled();
                 job.matches = batch;
+                if (!TvDanmuProvider.confirms(selected, batch)) return;
             }
-            boolean confirmed = false;
-            for (Candidate candidate : batch) {
-                if (candidate.boundEpisodeId.equals(selected.boundEpisodeId)) confirmed = true;
-            }
-            if (!confirmed) return; // The final directory no longer confirms the preview.
             int attempts = 0;
             for (int pass = 0; pass < 2; pass++) {
                 if (pass == 1) {
@@ -535,9 +534,11 @@ final class TvDanmuPlayback {
                         List<DanmuItem> filtered = DanmuSegmentCache.filterItems(rows, filter);
                         int size = DanmuSegmentCache.enabledCount(filtered, 0, filtered.size(),
                                 DanmuProvider.BlockFilter.EMPTY, cfg.showScroll, cfg.showTop, cfg.showBottom);
-                        if (!shouldReplace(count, size) || !p.sameTimeline(selected, candidate)) continue;
+                        if (!shouldReplace(count, size)
+                                || !p.aligned(cache.getCurrentSession(), session, selected)) continue;
                         a.ui.post(() -> {
-                            if (!active(job, token) || job.result != selected) return;
+                            if (!active(job, token) || job.result != selected
+                                    || !p.aligned(cache.getCurrentSession(), session, selected)) return;
                             DanmuSettingsPanel.DanmuConfig latest = playback.settings();
                             if (latest == null || !latest.enabled || !latest.serverUrls.isEmpty()
                                     || latest.showScroll != cfg.showScroll || latest.showTop != cfg.showTop

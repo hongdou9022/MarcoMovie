@@ -99,6 +99,9 @@ class TvDanmuRuntime {
     int first,second,extra,extraSearches,searches;
     int next=-1,secondMode=0;
     boolean failCatalog,failSecond,ambiguous,differentDuration,differentEdition;
+    JSONObject current=new JSONObject(),alternative=new JSONObject(),finalCurrent;
+    boolean omitCurrent,missingYears,oneSidedDuration,duplicateTiming,emptyOnce,previewDuration;
+    String currentLabel="第1集",alternativeLabel="第1集";
     final List<String> windows=new CopyOnWriteArrayList<>();
     final CountDownLatch preview=new CountDownLatch(1),catalog=new CountDownLatch(1);
     final CountDownLatch reading=new CountDownLatch(1),release=new CountDownLatch(1);
@@ -120,19 +123,30 @@ class TvDanmuRuntime {
                 return reply.put("animes",more);
             }
             JSONObject one=show("qq",1);
+            if(f.missingYears)one.remove("startDate");
             if(progress!=null)progress.group(new JSONObject().put("success",true).put("animes",new JSONArray().put(one)));
             try{if(!f.catalog.await(5,TimeUnit.SECONDS))throw new IOException("catalog gate timeout");}
             catch(InterruptedException e){throw new IOException(e);}
             if(f.failCatalog)throw new IOException("offline");
-            return reply.put("animes",new JSONArray().put(one).put(show("youku",2)));
+            if(f.emptyOnce && f.searches==1)return reply.put("animes",new JSONArray());
+            JSONArray complete=new JSONArray();
+            if(!f.omitCurrent)complete.put(f.finalCurrent==null?one:show("qq",5));
+            JSONObject other=show("youku",2);
+            if(f.missingYears)other.remove("startDate");
+            return reply.put("animes",complete.put(other));
         }
         if(method.equals("detail")){
             int id=q.getInt("animeId");
-            String source=id==4?"migu":id==3?"sohu":id==1?"qq":"youku";
+            String source=id==4?"migu":id==3?"sohu":id==1||id==5?"qq":"youku";
             JSONArray episodes=new JSONArray();
-            for(int i=1;i<=2;i++)episodes.put(new JSONObject().put("episodeTitle","第"+i+"集"
-                    +(id==2&&f.differentEdition?" 海外版":""))
-                    .put("url","https://"+source+".invalid/"+i));
+            for(int i=1;i<=2;i++){
+                JSONObject fields=id==1?f.current:id==5?f.finalCurrent:f.alternative;
+                String label=i==1?(id==2?f.alternativeLabel:f.currentLabel):"第"+i+"集";
+                JSONObject row=new JSONObject(fields.toString()).put("episodeTitle",label+(id==2&&f.differentEdition?" 海外版":""))
+                        .put("url","https://"+source+".invalid/"+i);
+                episodes.put(row);
+                if(id==2 && i==1 && f.duplicateTiming)episodes.put(new JSONObject(row.toString()).put("offsetMs",1500));
+            }
             if(id==2 && f.ambiguous)episodes.put(new JSONObject().put("episodeTitle","第1集")
                     .put("url","https://youku.invalid/another"));
             return reply.put("bangumi",new JSONObject().put("animeTitle","星海实验室").put("episodes",episodes));
@@ -157,6 +171,8 @@ class TvDanmuRuntime {
         // Out-of-window rows and aggregate metadata must not decide the current density.
         comments.put(new JSONObject().put("time",index*30.0+30).put("text","下一窗"));
         if(f.differentDuration)reply.put("durationMs",early?1200000:1500000);
+        if(f.oneSidedDuration && early)reply.put("durationMs",1200000);
+        if(f.previewDuration && early && index==0)reply.put("durationMs",1200000);
         return reply.put("comments",comments).put("nativeValid",10000);
     }
     static JSONObject show(String source,int id){return new JSONObject().put("animeTitle","星海实验室")
@@ -268,7 +284,57 @@ public class TvPlaybackProbe implements AutoCloseable {
             else check(test.runtime.windows.equals(Arrays.asList("qq1","youku1")),"deduplicate preview");
         }
     }
+    void verifyTiming(boolean compatible, String what)throws Exception{
+        runtime.next=2;
+        mount(true);
+        tick(29000,true);
+        check(cache.currentWindowCount()==2 && replacements==0,"A retained before full directory "+what);
+        runtime.catalog.countDown();
+        drain();
+        check(deliveries==1 && replacements==(compatible?1:0)
+                && selected.sourceOrigin.equals(compatible?"builtin:youku":"builtin:qq")
+                && cache.getCurrentSession().boundEpisodeId.equals(selected.boundEpisodeId)
+                && cache.currentWindowCount()==(compatible?80:2),"timeline "+what+" "+runtime.windows);
+    }
     public static void main(String[] args)throws Exception{
+        JSONArray timelines=new JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[1])),
+                java.nio.charset.StandardCharsets.UTF_8));
+        for(int i=0;i<timelines.length();i++)try(TvPlaybackProbe t=new TvPlaybackProbe(45,80)){
+            JSONObject row=timelines.getJSONObject(i);
+            t.runtime.current=row.getJSONObject("current");
+            t.runtime.alternative=row.getJSONObject("alternative");
+            t.verifyTiming(row.getBoolean("compatible"),row.toString());
+        }
+        for(int i=0;i<12;i++)try(TvPlaybackProbe t=new TvPlaybackProbe(45,80)){
+            switch(i){
+                case 0:t.runtime.missingYears=true;break;
+                case 1:t.ep.name=t.runtime.currentLabel=t.runtime.alternativeLabel="正片";break;
+                case 2:t.runtime.omitCurrent=true;break;
+                case 3:t.runtime.current.put("edition","初版");
+                    t.runtime.finalCurrent=t.runtime.alternative.put("edition","重剪");break;
+                case 4:t.runtime.oneSidedDuration=true;break;
+                case 5:t.runtime.duplicateTiming=true;break;
+                case 6:t.runtime.finalCurrent=new JSONObject().put("timelineId","新时间轴");break;
+                case 7:t.runtime.emptyOnce=true;break;
+                case 8:t.runtime.previewDuration=true;break;
+                case 9:t.runtime.current=t.runtime.alternative.put("offsetMs","未知");break;
+                case 10:t.ep.name="20261022";t.runtime.currentLabel="20261022第1期";
+                    t.runtime.alternativeLabel="20261022第2期";break;
+                case 11:t.ep.name="第3期上";t.runtime.currentLabel="20261029第3期上";
+                    t.runtime.alternativeLabel="第3期上";break;
+            }
+            t.verifyTiming(false,"guard "+i);
+        }
+        try(TvPlaybackProbe t=new TvPlaybackProbe(2,80)){
+            t.runtime.current.put("offsetMs",1000);
+            t.start(0);t.waitPreview();t.runtime.catalog.countDown();t.awaitReply().run();
+            check(t.selected.sourceOrigin.equals("builtin:youku"),"initial selection does not apply reselection rules");
+            t.playback.bind(t.site,t.video,t.ep,t.video.title,t.selected);
+            t.runtime.second=1;t.runtime.next=80;t.start(31000);t.awaitReply().run();
+            check(t.selected.sourceOrigin.equals("builtin:youku") && !t.runtime.windows.contains("qq1"),
+                    "timing metadata cannot replace a manual choice");
+        }
+        System.out.println("PASS CT125 TV timeline="+timelines.length()+" and preview, year, episode and duration guards");
         JSONArray shared=new JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])),
                 java.nio.charset.StandardCharsets.UTF_8));
         for(int i=0;i<shared.length();i++){
@@ -488,7 +554,8 @@ def main():
         subprocess.run([tool("javac"), "-encoding", "UTF-8", "--release", "8", "-cp", str(jar),
                         "-d", out, *sources, *work.glob("*.java")], check=True)
         subprocess.run([tool("java"), "-cp", out + os.pathsep + str(jar),
-                        "com.cloud.movie.tv.TvPlaybackProbe", str(TV.parent / "scripts/fixtures/ct125/reselection.json")],
+                        "com.cloud.movie.tv.TvPlaybackProbe", str(TV.parent / "scripts/fixtures/ct125/reselection.json"),
+                        str(TV.parent / "scripts/fixtures/ct125/timeline.json")],
                        check=True, timeout=40)
 
 if __name__ == "__main__":
