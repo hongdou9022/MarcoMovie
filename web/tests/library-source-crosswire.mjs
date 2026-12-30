@@ -66,13 +66,15 @@ class ScopeBridge {
   return (action, data) => JSON.parse(run('java', ['-Dfile.encoding=UTF-8','-cp',
     dir+delimiter+jar,pkg+'.ScopeBridge',action], JSON.stringify(data)));
 }
-async function exercise(initiator, clients) {
+async function exercise(initiator, clients, pair) {
   const peer = initiator==='mobile'?'tv':'mobile';
-  const account=uid(), x=await fixture({identityAccounts:[account],upgrade:true});
+  const account=pair?.account ?? uid();
+  const x=pair?.x ?? await fixture({identityAccounts:[account],upgrade:true});
+  const initialMs=pair?.initialMs ?? 83000, finalMs=pair?.finalMs ?? 34000;
   try {
     const a=uid(),b=uid(), line='range-fixture', episode='s02-e005', editionId='main';
     const devices={mobile:await x.device(await x.user('vip',account)),tv:await x.device(account,'android_tv')};
-    await sqlLine(x.db,line);
+    if (!pair) await sqlLine(x.db,line);
     const request=(who,path,body)=>x.request('/api/v2/me/library/'+path,body?'POST':'GET',body,
       devices[who],{'X-Library-Schema':'2'});
     const ok=r=>{assert.equal(r.status,200,JSON.stringify(r.data));return r.data};
@@ -83,12 +85,13 @@ async function exercise(initiator, clients) {
       assert.equal(r.status,expect,JSON.stringify(r.data));
       return body;
     }
-    const read=async who=>{
+    const read=async (who,secondSource)=>{
       const rows=ok(await request(who,'snapshot')).changes.filter(c=>!c.deleted);
       const all=k=>rows.filter(c=>c.kind===k).map(c=>({...c.value,_rev:c.revision}));
       const of=(k,id)=>all(k).find(v=>v.mediaId===id);
       return {cursor:Math.max(...rows.map(c=>c.revision)),first:of('media',a),second:of('media',b),
-        one:of('source',a),two:of('source',b),favorites:all('favorite'),progress:all('progress'),history:all('history')};
+        one:of('source',a),two:all('source').find(v=>v.mediaId===b&&(!secondSource||v.sourceId===secondSource)),
+        favorites:all('favorite'),progress:all('progress'),history:all('history')};
     };
     const bind={type:'source.bind',mediaId:a,mediaRevision:0,baseRevision:0,editionId,vodId:'v42',
       lineId:line,matchType:'confirmed',scope:{kind:'whole'},ruleVersion:1,evidence:['manual'],
@@ -125,39 +128,103 @@ async function exercise(initiator, clients) {
     assert.deepEqual(projections[0],projections[1]);
     const [s]=snapshots, session=uid(), next=uid();
     const event=(who,source,prior,ms,intent,session)=>clients[who]('play',{source,episode,prior,ms,intent,session});
-    const play=event(initiator,s.two,null,83000,'tick',session);
+    const play=event(initiator,s.two,null,initialMs,'tick',session);
     const history={type:'history.update',mediaId:b,baseRevision:0,editionId,episodeId:episode,lineId:line,
       sourceId:s.two.sourceId,sourceRevision:s.two._rev};
     await send(initiator,[{...play,sourceRevision:parts.two._rev}],409);
     await send(initiator,[history,play]);
-    const verify=async(who,ms)=>{
-      const state=await read(who), p=state.progress[0];
+    const verify=async(who,ms,source=s.two)=>{
+      const state=await read(who,source.sourceId), p=state.progress[0];
       assert.equal(state.progress.length,1);
       assert.equal(p.positionMs,ms);
       for(const row of [p,state.history[0]]){
-        assert.equal(row.mediaId,b);assert.equal(row.sourceId,s.two.sourceId);
+        assert.equal(row.mediaId,b);assert.equal(row.sourceId,source.sourceId);
         assert.equal(row.episodeId,episode);assert.equal(row.editionId,editionId);
       }
       assert.equal(clients[who]('read',{source:state.two})[p.episodeId],17);
       return p;
     };
-    const before=await verify(peer,83000);
-    await send(peer,[event(peer,s.two,before,83000,'takeover',next)]);
-    const owned=await verify(peer,83000);
-    const seek=await send(peer,[event(peer,s.two,owned,34000,'seek',next)]);
+    const prior=await verify(peer,initialMs);
+    const full=async who=>ok(await request(who,'snapshot?limit=100'));
+    let source=s.two, before;
+    const takeover=[], rewind=[];
+    if (pair) {
+      // The initiating client goes offline at this revision. Its progress and history
+      // must move together even though both lines can play the same edition and episode.
+      before=await full(initiator);
+      await send(peer,[{...bind,mediaId:b,mediaRevision:s.second._rev,lineId:'range-alt',
+        vodId:'v43',scope:s.two.scope,mapping:s.two.mapping}]);
+      const alt=(await full(peer)).changes.find(c=>c.kind==='source'&&c.value.lineId==='range-alt');
+      source={...alt.value,_rev:alt.revision};
+      assert.notEqual(source.sourceId,s.two.sourceId);
+      const old=(await read(peer)).history[0];
+      takeover.push({...history,baseRevision:old._rev,lineId:source.lineId,
+        sourceId:source.sourceId,sourceRevision:source._rev});
+      rewind.push(favorite(a,'remove',s.favorites.find(v=>v.mediaId===a)._rev));
+    }
+    await send(peer,[...takeover,event(peer,source,prior,initialMs,'takeover',next)]);
+    const owned=await verify(peer,initialMs,source);
+    const seek=await send(peer,[event(peer,source,owned,finalMs,'seek',next),...rewind]);
     assert.equal(ok(await request(peer,'sync',seek)).receipt.replayed,true);
-    await send(initiator,[event(initiator,s.two,before,99000,'tick',session)],409);
-    await verify(initiator,34000);
+    await send(initiator,[event(initiator,s.two,prior,99000,'tick',session)],409);
+    await verify(initiator,finalMs,source);
+    if (pair) {
+      const delta=ok(await request(initiator,'sync',
+        {schemaVersion:2,cursor:before.nextCursor,operations:[]}));
+      const after=await full(initiator);
+      for (const response of [before,delta,after]) assert.equal(response.hasMore,false);
+      assert.equal(delta.nextCursor,after.nextCursor);
+      assert.deepEqual(delta.changes.map(c=>c.kind).sort(),['favorite','history','progress','source']);
+      assert.equal(delta.changes.find(c=>c.kind==='favorite').deleted,true);
+      assert.deepEqual(after.changes.filter(c=>c.kind==='favorite').map(c=>c.value.mediaId),[b]);
+      assert.equal(after.changes.find(c=>c.kind==='history').value.lineId,'range-alt');
+      const state=new Map(), key=c=>JSON.stringify([c.kind,c.key]);
+      for (const c of before.changes) state.set(key(c),c);
+      // Reapplying a lost acknowledgement must give the same view as a new device.
+      for (let i=0;i<2;i++) {
+        for (const c of delta.changes) {
+          if (c.deleted) state.delete(key(c));
+          else state.set(key(c),c);
+        }
+        assert.deepEqual(state,new Map(after.changes.map(c=>[key(c),c])));
+      }
+      return {account,first:a,second:b,after};
+    }
     return {initiator,peer,upstream:'v42',owners:['season 1','season 2'],favorites:2,
       projection:projections[0],progressOwner:'season 2',editionId,episode,peerReadMs:83000,
       afterTakeoverAndSeekMs:34000,staleSplitAtomic:true,staleMapAndSourceRejected:true,
       lateSessionRejected:true,idempotentReplay:true,actualDeviceResumeMs:null};
+  } finally {if (!pair) await x.close()}
+}
+
+// Leave both accounts on the same database with overlapping catalog keys and titles.
+async function pairedRecovery(clients) {
+  const accounts=[uid(),uid()];
+  const x=await fixture({identityAccounts:accounts,upgrade:true});
+  try {
+    await sqlLine(x.db,'range-fixture');
+    await sqlLine(x.db,'range-alt');
+    const a=await exercise('mobile',clients,{x,account:accounts[0],initialMs:83000,finalMs:34000});
+    const b=await exercise('tv',clients,{x,account:accounts[1],initialMs:91000,finalMs:42000});
+    for (const [own,other] of [[a,b],[b,a]]) {
+      const device=await x.device(own.account,'android_tv');
+      const fresh=await x.request('/api/v2/me/library/snapshot?limit=100','GET',undefined,device,
+        {'X-Library-Schema':'2'});
+      assert.equal(fresh.status,200);
+      assert.deepEqual(fresh.data.changes,own.after.changes);
+      assert.deepEqual(new Set(fresh.data.changes.filter(c=>c.kind==='media').map(c=>c.value.mediaId)),
+        new Set([own.first,own.second]));
+      const data=JSON.stringify(fresh.data.changes);
+      for (const id of [other.account,other.first,other.second]) assert.ok(!data.includes(id));
+    }
+    console.log('PASS paired accounts, cross-line resume, favorite deletion, replay and cold read');
   } finally {await x.close()}
 }
 try {
   const clients={mobile:compile('mobile'),tv:compile('tv')};
   const runs=[];
   for(const k of Object.keys(clients))runs.push(await exercise(k,clients));
+  await pairedRecovery(clients);
   if (!process.argv.includes('--no-write')) writeFileSync(new URL('../../docs/client-upgrade/android-library/al14-evidence/source-crosswire.json',import.meta.url),
     JSON.stringify({basis:'Native Java editors, episode projection and play operations. Synthetic local Worker/D1 sessions. No Android UI or real playback.',runs},null,2)+'\n');
   console.log('PASS mobile → TV → mobile and TV → mobile → TV, two seasons, remap, takeover, seek, replay, stale edits');
