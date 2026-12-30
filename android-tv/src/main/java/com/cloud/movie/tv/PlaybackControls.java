@@ -96,13 +96,15 @@ final class PlaybackControls {
         if (!watchStream.update(a,site)) return;
         a.playerChrome.setWatchInfo(watchStream.summary);
         Button source=buttons.get(TvPlayerToolbarOrder.KEY_LINES);
-        if (source!=null) {
-            source.setContentDescription("切换线路 "+watchStream.station);
+        String sourceLabel="切换线路 "+watchStream.station;
+        if (source!=null && !TextUtils.equals(sourceLabel,source.getContentDescription())) {
+            source.setContentDescription(sourceLabel);
             source.invalidate();
         }
         Button quality=buttons.get(TvPlayerToolbarOrder.KEY_QUALITY);
-        if (quality!=null) {
-            quality.setContentDescription("画质与播放详情 "+watchStream.resolution);
+        String qualityLabel="画质与播放详情 "+watchStream.resolution;
+        if (quality!=null && !TextUtils.equals(qualityLabel,quality.getContentDescription())) {
+            quality.setContentDescription(qualityLabel);
             quality.invalidate();
         }
     }
@@ -168,13 +170,31 @@ final class PlaybackControls {
         private String activeDramaKey = "";
         private float speed = 1.0f;
 
-        static String buildDramaKey(Cms.Site site, Cms.Video video) {
+        // Draws and tooltip updates read the speed repeatedly. Snapshot the mutable CMS
+        // fields by value under the session lock, without retaining the site or video.
+        private String lastSite, lastId, lastTitle, lastKey;
+
+        private String buildDramaKey(Cms.Site site, Cms.Video video) {
             if (video == null) return "";
-            String siteKey = site != null && site.key != null ? site.key.trim() : "";
+            String siteKey = site == null ? null : site.key;
+            String id = video.id;
+            String title = video.title;
+            if (lastKey != null && java.util.Objects.equals(lastSite, siteKey)
+                    && java.util.Objects.equals(lastId, id)
+                    && java.util.Objects.equals(lastTitle, title)) return lastKey;
+            lastKey = normalizeDramaKey(siteKey, id, title);
+            lastSite = siteKey;
+            lastId = id;
+            lastTitle = title;
+            return lastKey;
+        }
+
+        private static String normalizeDramaKey(String siteKey, String id, String rawTitle) {
+            siteKey = siteKey == null ? "" : siteKey.trim();
             if ("live".equals(siteKey)) return "";
-            String id = video.id != null ? video.id.trim() : "";
+            id = id == null ? "" : id.trim();
             boolean placeholderId = id.isEmpty() || "0".equals(id) || "1".equals(id);
-            String rawTitle = video.title != null ? video.title.trim() : "";
+            rawTitle = rawTitle == null ? "" : rawTitle.trim();
             String cleanTitle = HistoryResumeMatcher.cleanSearchTitle(rawTitle);
             String titleSeed =
                     (cleanTitle != null && !cleanTitle.isEmpty()) ? cleanTitle : rawTitle;
@@ -198,8 +218,7 @@ final class PlaybackControls {
         synchronized void onEnterDetailPage(Cms.Site site, Cms.Video video) {
             String key = buildDramaKey(site, video);
             if (key.isEmpty() || !key.equals(activeDramaKey)) {
-                activeDramaKey = "";
-                speed = 1.0f;
+                reset();
             }
         }
 
@@ -225,6 +244,7 @@ final class PlaybackControls {
         }
 
         synchronized void reset() {
+            lastSite = lastId = lastTitle = lastKey = null;
             activeDramaKey = "";
             speed = 1.0f;
         }
