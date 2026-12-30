@@ -424,7 +424,7 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
             require(port >= 1024 && port <= 65535);
             if (args.containsKey("soakSeconds")) {
                 require(mode == Mode.audio && !trace.control);
-                soak = new PlaybackSoak(Integer.parseInt(args.getString("soakSeconds")));
+                soak = new PlaybackSoak(Integer.parseInt(args.getString("soakSeconds")), trace);
             }
             fixture = Uri.parse("http://127.0.0.1:" + port
                     + (soak != null ? "/ct135-long.mp4" : mode == Mode.video ? "/ct127-v.mp4" : "/ct127-a.mp4"));

@@ -193,23 +193,27 @@ public final class PlaybackChecks {
         check(trace.drain().isEmpty());
     }
 
+    private static ExoPlayer statePlayer(int[] state) {
+        return (ExoPlayer) Proxy.newProxyInstance(PlaybackChecks.class.getClassLoader(),
+                new Class<?>[]{ExoPlayer.class}, (obj, method, args) -> {
+                    switch (method.getName()) {
+                        case "getPlayWhenReady": return true;
+                        case "isPlaying": return state[0] == Player.STATE_READY;
+                        case "getPlaybackState": return state[0];
+                        case "getCurrentPosition": return 4400L;
+                        case "getTotalBufferedDuration": return 85600L;
+                        default: throw new AssertionError(method);
+                    }
+                });
+    }
+
     static void pressure() {
         PlaybackTrace trace = new PlaybackTrace();
         check(trace.beginPing());
         SystemClock.now += 19435;
         check(!trace.beginPing());
         trace.delivered();
-        ExoPlayer player = (ExoPlayer) Proxy.newProxyInstance(PlaybackChecks.class.getClassLoader(),
-                new Class<?>[]{ExoPlayer.class}, (obj, method, args) -> {
-                    switch (method.getName()) {
-                        case "getPlayWhenReady": return true;
-                        case "isPlaying": return false;
-                        case "getPlaybackState": return 2;
-                        case "getCurrentPosition": return 4400L;
-                        case "getTotalBufferedDuration": return 85600L;
-                        default: throw new AssertionError(method);
-                    }
-                });
+        ExoPlayer player = statePlayer(new int[]{Player.STATE_BUFFERING});
         LoopbackTrace media = new LoopbackTrace(trace, 1, FIXTURE, player, null);
         media.onPlaybackStateChanged(TIME, 2);
         media.snapshot(3);
@@ -222,6 +226,7 @@ public final class PlaybackChecks {
         check(output.contains("UNDERRUN p=1 pos=4400 buffered=85600 size=256 duration=10 sinceFeed=75 age=19435"));
         check(output.contains("event=0 state=2 intent=1 playing=0 pos=4400 buffered=85600"));
         check(output.contains("event=3 state=2 intent=1 playing=0 pos=4400 buffered=85600"));
+        check(output.contains("phase=preFrame starts=1 carryIn=0 sumMs=800 maxMs=800 open=0 cut=1"));
         check(output.contains("TOTAL underruns=1000 states=2 errors=0 dropped=234 stage=9 ok=0"));
         check(trace.drain().isEmpty());
     }
@@ -360,6 +365,8 @@ public final class PlaybackChecks {
         check(output.contains("TIMEOUT_CAUSE p=1 type=1 depth=2 stuck=1 operation=-1"));
         check(output.contains("QUEUE samples=1 max=10000 pending=-1"));
         check(output.contains("TOTAL underruns=-1 states=-1 errors=1 dropped=0 stage=4 ok=0"));
+        check(output.contains("phase=preFrame starts=-1 carryIn=-1 sumMs=-1 maxMs=-1 open=-1 cut=-1"));
+        check(output.contains("phase=postFrame starts=-1"));
         check(!output.contains("do-not-log") && !output.contains("://") && !output.contains("FOCUS")
                 && !output.contains("STATE") && !output.contains("WAIT") && !output.contains("REQUEST"));
 
@@ -416,8 +423,92 @@ public final class PlaybackChecks {
         }
     }
 
+    private static void callbackBuffering() {
+        PlaybackTrace trace = new PlaybackTrace();
+        PlaybackSoak soak = new PlaybackSoak(25, trace);
+        int[] state = {Player.STATE_BUFFERING};
+        LoopbackTrace media = new LoopbackTrace(trace, 1, FIXTURE, statePlayer(state), null);
+        // Both detail budgets exhausted before the first transition. Draining never refills them.
+        for (int i = 0; i < 768; i++) media.onAudioUnderrun(TIME, 256, 10, 75);
+        for (int i = 0; i < 256; i++) media.onTracksChanged(TIME, Tracks.EMPTY);
+        trace.drain();
+        media.onPlaybackStateChanged(TIME, state[0]);
+        SystemClock.now += 1845;
+        media.onRenderedFirstFrame(TIME, null, 0);
+        SystemClock.now += 22;
+        media.onPlaybackStateChanged(TIME, state[0] = Player.STATE_READY);
+        media.onIsPlayingChanged(TIME, true);
+        long start = SystemClock.now;
+        check(!soak.record(start, 1643, 16, 6));
+        for (int i = 0; i < 1003; i++) {
+            SystemClock.now += 20;
+            media.onPlaybackStateChanged(TIME, state[0] = Player.STATE_BUFFERING);
+            media.onIsPlayingChanged(TIME, false);
+            int duration = i == 0 ? 2 : i == 1 ? 114 : i == 2 ? 0 : 3;
+            SystemClock.now += duration;
+            if (i == 1) {
+                media.onRenderedFirstFrame(TIME, null, 0);
+                media.onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+            }
+            media.onPlaybackStateChanged(TIME, state[0] = Player.STATE_READY);
+            media.onIsPlayingChanged(TIME, true);
+        }
+        SystemClock.now = start + 30000;
+        check(soak.record(SystemClock.now, 26643, 200, 80));
+        check(soak.report().equals("CT135 SAMPLE n=2 elapsed=30000 advanced=25000 position=26643"
+                + " audio=200 video=80 sampledBuffering=0 complete=1\n"
+                + "CT135 BUFFERING n=2 wallMinusMediaMs=5000 starts=1003 carryIn=0 sumMs=3116 maxMs=114 open=0 cut=0"));
+        trace.beforeMenu(true, true, true, true, true, true);
+        media.onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+        SystemClock.now += 9000;
+        check(trace.drain().isEmpty() && !trace.failed());
+        String output = trace.finish(11, true);
+        check(output.contains("phase=preFrame starts=1 carryIn=0 sumMs=1845 maxMs=1845 open=0 cut=1"));
+        check(output.contains("phase=postFrame starts=1003 carryIn=1 sumMs=3138 maxMs=114 open=0 cut=0"));
+        check(output.contains("phase=soak starts=1003 carryIn=0 sumMs=3116 maxMs=114 open=0 cut=0 complete=1 elapsedMs=30000"));
+        check(output.contains("TOTAL underruns=768 states=4017 errors=0 dropped=") && !output.contains("dropped=0"));
+    }
+
+    private static void interruptedBuffering() {
+        PlaybackTrace trace = new PlaybackTrace();
+        PlaybackSoak soak = new PlaybackSoak(60, trace);
+        int[] state = {Player.STATE_READY};
+        ExoPlayer player = statePlayer(state);
+        LoopbackTrace first = new LoopbackTrace(trace, 1, FIXTURE, player, null);
+        first.onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+        SystemClock.now += 80;
+        LoopbackTrace media = new LoopbackTrace(trace, 2, FIXTURE, player, null);
+        media.onPlaybackStateChanged(TIME, Player.STATE_READY);
+        media.onRenderedFirstFrame(TIME, null, 0);
+        media.onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+        SystemClock.now += 15;
+        check(!soak.record(SystemClock.now, 3000, 1, 2, true));
+        check(soak.report().contains("starts=0 carryIn=1 sumMs=0 maxMs=0 open=1 cut=0"));
+        first.onPlaybackStateChanged(TIME, Player.STATE_READY);
+        first.onPlayerReleased(TIME);
+        media.onIsPlayingChanged(TIME, true);
+        media.onPlayWhenReadyChanged(TIME, true, 0);
+        media.snapshot(3);
+        media.snapshot(4);
+        SystemClock.now += 100;
+        check(!soak.record(SystemClock.now, 3090, 3, 4, true));
+        check(soak.report().contains("starts=0 carryIn=1 sumMs=100 maxMs=100 open=1 cut=0"));
+        SystemClock.now += 25;
+        media.onPlaybackStateChanged(TIME, Player.STATE_READY);
+        media.onPlaybackStateChanged(TIME, Player.STATE_BUFFERING);
+        SystemClock.now += 70;
+        trace.add(PlaybackTrace.Event.TIMEOUT, 13);
+        SystemClock.now += 10000;
+        media.onPlayerReleased(TIME);
+        String output = trace.finish(13, false);
+        check(output.contains("phase=preFrame starts=1 carryIn=0 sumMs=80 maxMs=80 open=0 cut=1"));
+        check(output.contains("phase=postFrame starts=2 carryIn=0 sumMs=210 maxMs=140 open=0 cut=1"));
+        check(output.contains("phase=soak starts=1 carryIn=1 sumMs=195 maxMs=125 open=0 cut=1 complete=0 elapsedMs=195"));
+    }
+
     private static void continuousPlayback() {
-        PlaybackSoak soak = new PlaybackSoak(7200);
+        PlaybackTrace trace = new PlaybackTrace();
+        PlaybackSoak soak = new PlaybackSoak(7200, trace);
         long start = 810000, position = 445;
         check(soak.timeoutMs() == 9000000);
         for (int n = 0; n <= 240; n++) {
@@ -428,17 +519,17 @@ public final class PlaybackChecks {
         }
         check(soak.record(start + 7201000, position + 7200000, 50500, 21700));
         check(soak.report().contains("elapsed=7201000 advanced=7200000"));
-        check(soak.report().endsWith("complete=1"));
+        check(soak.report().contains("complete=1\nCT135 BUFFERING n=242 wallMinusMediaMs=1000 starts=-1"));
         for (int invalid : new int[]{-1, 0, 86401, Integer.MAX_VALUE}) {
             try {
-                new PlaybackSoak(invalid);
+                new PlaybackSoak(invalid, trace);
                 check(false);
             } catch (IllegalArgumentException expected) {
                 checks++;
             }
         }
         for (int bad = 0; bad < 6; bad++) {
-            PlaybackSoak sample = new PlaybackSoak(30);
+            PlaybackSoak sample = new PlaybackSoak(30, trace);
             check(!sample.record(1000, 5000, 2, 3));
             try {
                 sample.record(bad == 0 ? 1000 : 31000, bad == 1 ? 5000 : bad == 2 ? 50000 : 35000,
@@ -448,13 +539,13 @@ public final class PlaybackChecks {
                 checks++;
             }
         }
-        PlaybackSoak buffering = new PlaybackSoak(30);
+        PlaybackSoak buffering = new PlaybackSoak(30, trace);
         check(!buffering.record(400, 50, 3, 4));
         check(!buffering.record(30400, 30100, 88, 93, true));
-        check(buffering.report().endsWith("sampledBuffering=1 complete=0"));
+        check(buffering.report().contains("sampledBuffering=1 complete=0\nCT135 BUFFERING n=2 wallMinusMediaMs=-50 "));
         check(buffering.record(31400, 31080, 90, 96, false));
-        check(buffering.report().endsWith("sampledBuffering=1 complete=1"));
-        PlaybackSoak stuck = new PlaybackSoak(30);
+        check(buffering.report().contains("sampledBuffering=1 complete=1\nCT135 BUFFERING n=3 wallMinusMediaMs=-30 "));
+        PlaybackSoak stuck = new PlaybackSoak(30, trace);
         check(!stuck.record(1000, 100, 8, 10));
         try {
             stuck.record(31000, 30000, 8, 11, true);
@@ -462,7 +553,7 @@ public final class PlaybackChecks {
         } catch (IllegalStateException expected) {
             checks++;
         }
-        PlaybackSoak fast = new PlaybackSoak(30);
+        PlaybackSoak fast = new PlaybackSoak(30, trace);
         check(!fast.record(400, 50, 3, 4));
         check(!fast.record(29400, 30050, 33, 34));
         check(fast.record(30400, 31000, 34, 35));
@@ -508,6 +599,8 @@ public final class PlaybackChecks {
         detachOrigin();
         control();
         continuousPlayback();
+        callbackBuffering();
+        interruptedBuffering();
         System.out.println("PASS CT127 " + checks + " assertions");
     }
 }
