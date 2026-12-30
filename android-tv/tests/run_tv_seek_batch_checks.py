@@ -24,7 +24,7 @@ detach = method(controller, "private static void detachPlayer(", "static void re
 for boundary in (switch, release, failure):
     assert boundary.index("finishAndFlushSeek(a)") < boundary.index("a.playbackSessionId++") < boundary.index("detachPlayer(a)")
 assert detach.index("a.player = null") < detach.index("TvPlaybackRecovery.forget(old)") < detach.index("safeReleasePlayer(old)")
-assert "WatchHistory.Seek seek = explicitSeek >= 0 ? WatchHistory.Seek.REMOTE" in controller
+assert "WatchHistory.Seek seek = explicitSeek >= 0 ? WatchHistory.Seek.REMOTE" in " ".join(controller.split())
 assert "savePlaybackHistory(a, true, target)" in controller
 assert "PlaybackController.finishAndFlushSeek(this)" in pause
 assert "finishAndFlushSeek(a)" in toggle

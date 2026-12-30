@@ -613,7 +613,8 @@ public final class TvOverhaulAcceptanceChecks {
                         && !curatedRoute.contains("new TvV17DetailScreen(")
                         && watch.contains("screen.directWatch = true;")
                         && watch.contains("new TvWatchStage(")
-                        && watch.contains("a.resolvePlayer(selected,video,line,episode)")
+                        && watch.replaceAll("\\s+", "")
+                                .contains("a.resolvePlayer(selected,video,line,episode)")
                         && !watch.contains("new TvV17DetailScreen("),
                 "Curated playback opens the watch stage without first mounting the poster detail page");
         String controls = readTvSrc("PlaybackControls.java");

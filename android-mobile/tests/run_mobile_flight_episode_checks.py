@@ -1,5 +1,6 @@
 """Offline JVM tests of scoped SingleFlight and the inline player's real completion methods."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from android_compile_support import SUFFIX, resolve_jdk_bin
@@ -28,16 +29,16 @@ assert "activeLine.episodes.indexOf(rawEpisode)" not in inline
 assert "() -> stepNextEpisode(true)" in inline
 assert "repeatMode != 1 && hasNextEpisode()" in inline and "autoNext || repeatMode == 2" in inline
 assert "ViewingLibrary.resume(a, s.key, v.id, ep.name, episodeIndex)" in inline
-assert "ep.name, episodeIndex, Math.max(a.resumeAt, resumeFloor)" in inline
+assert "ep.name, episodeIndex, Math.max(a.resumeAt, resumeFloor)" in " ".join(inline.split())
 fixture = (tests / "MobileFlightEpisodeChecks.java.in").read_text("utf8")
 for token, code in {
-    "DETAIL": section(routes.split("raw = a.detailFlights.get(key, () -> {", 1)[1],
+    "DETAIL": section(re.split(r"raw\s*=\s*a\.detailFlights\.get\(\s*key,\s*\(\) -> \{", routes, maxsplit=1)[1],
                       "if (!context.matches(", "});"),
     "RESOLVE": section(inline, "static int resolveEpisodeIndex(", "void onActivityStop("),
     "COMPLETE": section(inline, "private void handleInlineCompletion(", "private void togglePlayPause("),
     "BIND": section(inline, "mp.setOnCompletionListener(", "final boolean[] renewing"),
     "OWNER": section(inline, "private boolean ownsInlinePlayer(", "private void handleInlineCompletion("),
-    "OUTGOING": section(inline.split("MobileOriginCredits.remember(a,s,v);", 1)[1],
+    "OUTGOING": section(inline.split("MobileOriginCredits.remember(a, s, v);", 1)[1],
                         "flushHistoryProgress();", "PlaybackController.cancelPlaybackResolution("),
     "FLUSH": section(inline, "void flushHistoryProgress()", "private void expandToShortDramaMode("),
     "SAVE": section(inline, "private void saveHistoryProgress(", "static final int NETDISK_RECOVERY_FAIL"),

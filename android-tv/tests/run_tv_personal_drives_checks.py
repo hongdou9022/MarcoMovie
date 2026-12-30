@@ -10,12 +10,12 @@ JAVA = ROOT / "android-tv/src/main/java/com/cloud/movie/tv"
 
 
 def main():
-    mine = (JAVA / "TvV17MineScreen.java").read_text("utf8")
+    mine = " ".join((JAVA / "TvV17MineScreen.java").read_text("utf8").split())
     home = (JAVA / "HomeDock.java").read_text("utf8")
     settings = (JAVA / "SettingsScreen.java").read_text("utf8")
-    playback = (JAVA / "PlaybackController.java").read_text("utf8")
+    playback = "".join((JAVA / "PlaybackController.java").read_text("utf8").split())
     assert playback.index("TvCloudShareResolver.isActiveLeaseUrl(ep.url)") < playback.index(
-        "TvWebsiteDriveAccess.player(a, targetSite, targetFlag, targetId)")
+        "TvWebsiteDriveAccess.player(a,targetSite,targetFlag,targetId)")
     assert 'driveEntries == 0 ? null' in mine and 'action != null' in mine
     assert 'TvPersonalDrives.show(a)' in mine and 'TvPersonalDrives.show(a)' in home
     assert 'AccountPanel.show(' not in mine + home

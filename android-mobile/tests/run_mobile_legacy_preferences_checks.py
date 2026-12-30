@@ -33,7 +33,7 @@ def run(before):
     # Include the actual constructor and generation checks, not just the projection body.
     writer = "\n".join([
         section("private final MainActivity a;", "    static boolean identityReady("),
-        section("private String key(", "\n"),
+        section("private String key(", "    private static Map<"),
         section("private static String cardKey("),
         section("private static boolean plainActive("),
         section("private void consume("),

@@ -463,7 +463,7 @@ def compile_probe(edition, work):
         return code[i:code.index(stop, i)]
 
     methods = [
-        section("    private String sampleKey(", "\n"),
+        section("    private String sampleKey(", "\n    }") + "\n    }",
         section("    private String key(", "    // Capture the source watermark"),
         section("    private boolean sampleBelongsTo(" if tv else "    private boolean ownsSample(",
                 "    private void stampSource("),

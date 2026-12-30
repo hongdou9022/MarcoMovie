@@ -333,7 +333,7 @@ def run(tv):
     else:
         worker = between("    private interface LocalEdit ", "    private void manageSources(")
         stop = "    private JSONObject sourceForEdit("
-    assert "if(i==1){s.manualProgressSync(updated)" in library
+    assert "if(i==1){s.manualProgressSync(updated)" in "".join(library.split())
     # The Android session constructor is the only host-specific part of the menu.
     menu = between("    private static long historyMenuRequest;", "    static void show(MainActivity")
     menu = menu.replace("new ViewingLibrary(a)", "a.library()")

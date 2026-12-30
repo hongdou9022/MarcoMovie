@@ -18,7 +18,7 @@ def section(start, end, text=screen):
 
 
 client = (src / 'TvNativeCheckClient.java').read_text('utf8')
-direct = section('static Cms.Listing fetchPage(MainActivity', 'private static final class Binding', client)
+direct = section('static Cms.Listing fetchPage(', 'private static final class Binding', client)
 service = (src / 'TvNativeCheckService.java').read_text('utf8')
 request = section('data.putString("term", term);', 'long budgetMs =', client)
 worker = section('RequestScope scope = new RequestScope();', '} catch (Throwable err)', service)

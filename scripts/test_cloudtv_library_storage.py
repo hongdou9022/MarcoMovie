@@ -120,15 +120,15 @@ def measure(edition, count):
     if edition == "tv":
         src /= "tv"
     code = (src / "ViewingLibrary.java").read_text("utf8")
-    statements = re.findall(r'db.execSQL\("([^"\n]*)"\)', code)
+    statements = re.findall(r'db\.execSQL\(\s*"([^"\n]*)"\s*\)', code)
     table = next(s for s in statements if s.startswith("CREATE TABLE IF NOT EXISTS entity"))
     lookup = next(s for s in statements if s.startswith("CREATE INDEX IF NOT EXISTS lookup"))
     media_key = next(s for s in statements if s.startswith("CREATE INDEX IF NOT EXISTS media_key"))
     staging = next(s for s in statements if s.startswith("CREATE TEMP TABLE pages"))
     replace = next(s for s in statements if s.startswith("INSERT OR REPLACE INTO entity SELECT"))
-    find = code.split("private JSONObject find(String kind,String ref)", 1)[1]
-    point_query = re.search(r'db.rawQuery\("([^"]+)"', find)[1]
-    query = re.search(r'db.rawQuery\("(SELECT kind,media,value FROM entity[^"\n]+)"', code)[1]
+    find = code.split("private JSONObject find(String kind, String ref)", 1)[1]
+    point_query = re.search(r'db\.rawQuery\(\s*"([^"]+)"', find)[1]
+    query = re.search(r'db\.rawQuery\(\s*"(SELECT kind,media,value FROM entity[^"\n]+)"', code)[1]
     base = ROOT / f"android-{edition}/build"
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ct48-storage-", dir=base) as folder:

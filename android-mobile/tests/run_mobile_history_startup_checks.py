@@ -1,10 +1,18 @@
 """Compile the mobile application and exercise real history selection with offline listings."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 
 from android_compile_support import SUFFIX, compile_real_android_sources, resolve_jdk_bin
+
+
+def recovery_path(code, qualifier):
+    start = re.search(r"if \(rejected\s+&& MobileCmsRenewal\.start\(", code).start()
+    stop = re.search(r"if \(!unavailable\s+&& " + re.escape(qualifier) +
+                     r"shouldProbeIsoOnPlaybackError\(", code[start:]).start()
+    return code[start:start + stop]
 
 
 if __name__ == "__main__":
@@ -74,10 +82,8 @@ if __name__ == "__main__":
             "CONTROLS": controls[controls.rindex("int resumePos = 0;", 0, choice):controls.index(end, choice) + len(end)],
             "SESSION": playback[playback.index("    static boolean isFullscreenSessionActive("):
                                 playback.index("    /**", playback.index("    static boolean isFullscreenSessionActive("))],
-            "INLINE": inline[inline.index("if (rejected && MobileCmsRenewal.start("):
-                             inline.index("if (!unavailable && PlaybackController.shouldProbeIsoOnPlaybackError(")],
-            "FULL": playback[playback.index("if (rejected && MobileCmsRenewal.start("):
-                             playback.index("if (!unavailable && shouldProbeIsoOnPlaybackError(")],
+            "INLINE": recovery_path(inline, "PlaybackController."),
+            "FULL": recovery_path(playback, ""),
         }.items():
             fixture = fixture.replace("/* " + marker + " */", body)
         test_file = cms / "MobileCmsFlow.java"

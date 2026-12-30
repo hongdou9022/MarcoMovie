@@ -503,8 +503,10 @@ public final class MobilePerfSyncUxChecks {
         String shellSrc = readUtf8(root, javaBase + "MobileRootShell.java");
         check(
                 syncDlgSrc.contains("WatchHistory.isMalformed(currentRaw)")
-                        && syncDlgSrc.contains(
-                                "if (!WorkerPreferences.persist(ed.putString(Prefs.FAVORITES, favoritesJson)")
+                        && syncDlgSrc
+                                .replaceAll("\\s+", "")
+                                .contains(
+                                        "if(!WorkerPreferences.persist(ed.putString(Prefs.FAVORITES,favoritesJson)")
                         && syncDlgSrc.contains(
                                 ".putString(Prefs.SYNC_TOMBSTONES, tombstonesJson)))")
                         && syncDlgSrc.contains("throw new IllegalStateException(\"无法保存合并结果\")")

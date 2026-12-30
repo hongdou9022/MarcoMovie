@@ -13,7 +13,7 @@ assert 'MobileHistoryProjection.displayEpisode(row, ep)' in library
 assert 'row.put("cloudEpisode", episode)' in projection
 assert "resumeBindings = index;" in library
 assert "known.current(lib.owner, lib.generation)" in library
-assert "known.canBorrow(target, ref" in library
+assert "known.canBorrow(target,ref" in "".join(library.split())
 assert "return ViewingLibrary.cloudMatch(video, bookmark)" in matcher
 assert "crossSourceFailover && bookmark.cloudEpisode.startsWith" in matcher
 method = library[library.index("    static HistoryResumeMatcher.EpisodeMatch cloudMatch("):library.index("    static void bindEpisode(")]

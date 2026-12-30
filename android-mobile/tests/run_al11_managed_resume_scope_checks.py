@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess,tempfile
 src=Path(__file__).resolve().parents[1]/'src/main/java/com/cloud/movie'
 detail=(src/'MobileDetailScreen.java').read_text('utf8')
-assert detail.count('ViewingLibrary.resumeHistory(a, curSite, v, a.watchHistory())')==3,'All 3 initial/async/late detail paths must use the selected cloud media'
+assert ''.join(detail.split()).count('ViewingLibrary.resumeHistory(a,curSite,v,a.watchHistory())')==3,'All 3 initial/async/late detail paths must use the selected cloud media'
 with tempfile.TemporaryDirectory() as td:
     p=Path(td)/'Test.java';p.write_text('''package com.cloud.movie;
 import java.util.*;

@@ -13,9 +13,10 @@ focus = detail.split('static void bindFavoriteAction(',1)[1].split('static Butto
 assert 'favorite.isSelected()' in focus and 'TvScopedFavorite.selected' not in focus
 assert (src/'TvV17DetailScreen.java').read_text('utf8').count('favoriteSelection.bind(') == 2
 batch = library[library.index('    private JSONObject sourceEditBatch('):library.index('    private JSONObject manageBatch(')]
-envelope = next(line for line in library.splitlines() if 'private JSONObject envelope(' in line)
+envelope = library[library.index('    private JSONObject envelope('):]
+envelope = envelope[:envelope.index('}') + 1]
 available = library[library.index('    static Set<String> availableSiteKeys('):library.index('    private void sortProjectedCards(')]
-assert 'if(action.equals("editSource"))return sourceEditBatch(name,edit,row,base);' in library
+assert 'if (action.equals("editSource")) return sourceEditBatch(name, edit, row, base);' in library
 queue = """
 package com.cloud.movie.tv;
 import org.json.*;

@@ -41,7 +41,7 @@ start = inline.split("void startEpisode(", 2)[2].split("void adoptLivePlayer(", 
 assert start.index("cancelPlaybackResolution(a)") < start.index("releaseInternalPlayer()")
 assert start.index("syncActiveEpisodeHighlight") < start.index("postDelayed(pendingSwitch")
 assert "else if (!burst)" in start and "now - lastManualSwitchMs < 1000L" in start
-delayed = start.split("pendingSwitch = () -> {", 1)[1].split("PlaybackController.resolveWithinRequest", 1)[0]
+delayed = " ".join(start.split()).split("pendingSwitch = () -> {", 1)[1].split("PlaybackController.resolveWithinRequest", 1)[0]
 for guard in ("episodeToken != epTok", "a.inlinePlayer != this", "a.generation != page",
               "a.playbackResolveSerial != serial", "a.activeEpisode != ep", "a.activeLine != line",
               "account != CloudTvSession.get(a).generation()"):

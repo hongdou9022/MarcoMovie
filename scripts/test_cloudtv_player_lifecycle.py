@@ -399,9 +399,11 @@ def mobile(read, controller, activity, old, tmp):
         code += method(controller, "static void pausePlaybackTicks(")
         submit = "a.fullscreenPreparation.submit(PLAYER_INIT, work)"
         watch = "b.fullscreenPreparation.watch(b.ui,()->{},25000)"
-        assert "a.fullscreenPreparation.submit(PLAYER_INIT," in controller
-        assert "a.fullscreenPreparation.watch(a.ui," in controller
-        assert "preparation.submit(a.worker," in inline and "preparation.watch(a.ui," in inline
+        full_calls = "".join(controller.split())
+        inline_calls = "".join(inline.split())
+        assert "a.fullscreenPreparation.submit(PLAYER_INIT," in full_calls
+        assert "a.fullscreenPreparation.watch(a.ui," in full_calls
+        assert "preparation.submit(a.worker," in inline_calls and "preparation.watch(a.ui," in inline_calls
         assert "preparation.clear(a.ui)" in method(inline, "private void releaseInternalPlayer(boolean")
         assert "clearFullscreenTasks(a)" in method(controller, "static void prepareInPlaceSwitch(")
         assert "pausePlaybackTicks(this, false)" in method(activity, "protected void onStart(")
@@ -431,7 +433,7 @@ def tv(controller, activity, old):
         assert body.index("a.playbackSessionId++") < body.index("detachPlayer(a)")
     assert "releasePlayer(a, true)" in method(controller, "static void suspendStoppedPlayback(")
     submit = "PLAYER_INIT.execute(work)" if old else "submitPlayerInit(a, work)"
-    assert ("PLAYER_INIT.execute(" if old else "submitPlayerInit(a,") in controller
+    assert ("PLAYER_INIT.execute(" if old else "submitPlayerInit(a,") in "".join(controller.split())
     ready = controller.split("final boolean notifiedMpvFallback = mpvBusyFallback[0];", 1)[1]
     post = ready[:ready.index("if (useSystemBackend")].strip()
     if "owner.current()" in post:

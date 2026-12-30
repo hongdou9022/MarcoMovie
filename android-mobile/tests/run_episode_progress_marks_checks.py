@@ -57,7 +57,7 @@ class EpisodeMarksTests(unittest.TestCase):
             subprocess.run([java, "-cp", temp, "MarksTest"], check=True)
 
     def test_production_query_is_scoped_to_source(self):
-        declaration = re.search(r'String sql = (.*?);', SOURCE, re.S)
+        declaration = re.search(r'String sql\s*=\s*(.*?);', SOURCE, re.S)
         self.assertIsNotNone(declaration)
         sql = "".join(json.loads(s) for s in re.findall(r'"(?:\\.|[^"\\])*"', declaration.group(1)))
         with sqlite3.connect(":memory:") as db:

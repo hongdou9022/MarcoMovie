@@ -1,8 +1,8 @@
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 src=root/"src/main/java/com/cloud/movie"
-helper=(src/"LibraryPoster.java").read_text("utf8")
-library=(src/"ViewingLibrary.java").read_text("utf8")
+helper=" ".join((src/"LibraryPoster.java").read_text("utf8").split()).replace("( ", "(")
+library="".join((src/"ViewingLibrary.java").read_text("utf8").split())
 binding=(src/"FavoritesScreen.java").read_text("utf8")
 assert 'site.startsWith("ct@" + owner + "@ct_")' in helper
 assert 'a.privateMode' in helper and 'accountGeneration(a)' in helper

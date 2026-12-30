@@ -10,6 +10,7 @@ assert close.index("detach(false)") < close.index("onClosed.run()")
 detach = player.split("private void detach(boolean", 1)[1]
 assert "flushHistoryProgress();" in detach
 
+detail = " ".join(detail.split()).replace("( ", "(").replace(" .", ".")
 closed = detail.split("new MobileInlinePlayer(", 1)[1].split("if (slot.getVisibility()", 1)[0]
 assert "WatchHistory.STORAGE_EXECUTOR.execute" in closed
 assert "a.ui.post" in closed

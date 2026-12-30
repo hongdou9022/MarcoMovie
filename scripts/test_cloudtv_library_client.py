@@ -52,12 +52,16 @@ def compile_client(work, edition, baseline, jar):
         left = code.index("    " + start)
         return code[left:code.index(end, left)]
 
-    def line(start):
-        return section(start, "\n")
+    def short_method(start):
+        # Baseline revisions used one-line methods. The formatter expands them.
+        header = section(start, "\n")
+        if header.rstrip().endswith("}"):
+            return header
+        return section(start, "\n    }") + "\n    }"
 
     binding = ("Tv" if tv else "") + "ManagedResumeBindings"
     methods = [
-        line("private String sampleKey("),
+        short_method("private String sampleKey("),
         section("private boolean currentScreen(", "\n    }") + "\n    }",
         section("private boolean enabled(", "    private static JSONObject sampleRow("),
         section("private static JSONObject sampleRow(", "    private boolean needsResumeRead("),
@@ -79,7 +83,7 @@ def compile_client(work, edition, baseline, jar):
         section("private JSONObject find(", "    private static volatile "),
         section("private static boolean plainActive(", "    private String knownSeries("),
         section("private JSONObject scoped(", "    // One bounded, account-scoped checkpoint."),
-        line("private JSONObject envelope("),
+        short_method("private JSONObject envelope("),
         code[code.index("    private long seq;"):code.rindex("\n}")],
     ]
     # The harness owns one activity and serial writer per JVM, and controls the clock.
@@ -156,7 +160,7 @@ def compile_client(work, edition, baseline, jar):
 
 
 def seed(path, code, count):
-    statements = re.findall(r'db.execSQL\("([^"\n]*)"\)', code)
+    statements = re.findall(r'db\.execSQL\(\s*"([^"\n]*)"\s*\)', code)
     db = sqlite3.connect(path)
     try:
         # Start with an old store lacking media_key. Let the client's open() upgrade it.

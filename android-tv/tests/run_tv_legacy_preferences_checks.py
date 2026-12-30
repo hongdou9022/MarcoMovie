@@ -32,13 +32,13 @@ def run(before):
     projection = library[library.index("    private void sortProjectedCards("):
                          library.index("    private void notifyLibraryPage(")]
     projection += library[library.index("    private String key("):
-                          library.index("    private static Map<String,JSONObject> managed(")]
+                          library.index("    private static Map<", library.index("    private String key("))]
     projection += method(library, "private static boolean plainActive(")
     projection += method(library, "private boolean projectHidden(")
     probe = (ROOT / "android-tv/tests/LegacyPreferencesProbe.java.in").read_text("utf8")
     probe = probe.replace("// PROJECT", projection).replace(
         "// ACCESSOR", method(source("MainActivity"), "public SharedPreferences getSharedPreferences("))
-    assert "raw=a.getSharedPreferences(Prefs.FILE,0);" in library
+    assert "raw=a.getSharedPreferences(Prefs.FILE,0);" in "".join(library.split())
     assert "ViewingLibrary.foreground(this);" in source("MainActivity")
     probe = probe.replace("// FOCUS", method(source("FocusMotion"), "static boolean isReducedMotion("))
     files = ["WorkerPreferences", "LibraryWire", "TvSourceEdition", "TvManagedResumeBindings",

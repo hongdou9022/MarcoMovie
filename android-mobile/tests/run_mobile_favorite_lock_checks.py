@@ -70,7 +70,7 @@ def run(base, folder, cp):
         assert 'MobileIcons.IC_STAR,"收藏",favorite::performClick' in "".join(source("MobileWatchPage").split())
         assert "a.paragraph(MobileLibraryPage.FAVORITE_GUIDE)" in source("FavoritesScreen")
         recovery = source("CatalogScreen").split('.setTitle("确认收藏来源")', 1)[1].split(".setNegativeButton(", 1)[0]
-        assert "a.openListing(hit.site, readyVideo)" in recovery and "播放页" in recovery and "仅打开详情" not in recovery
+        assert "a.openListing(hit.site,readyVideo)" in "".join(recovery.split()) and "播放页" in recovery and "仅打开详情" not in recovery
         pill = source("MobileDynamicPill").split("private void openFavoritesQuickSheet()", 1)[1]
         empty = pill.split("if (favs.isEmpty())", 1)[1].split("return;", 1)[0]
         more = pill.split("moreBtn.setOnClickListener(", 1)[1].split("list.addView(moreBtn", 1)[0]

@@ -575,13 +575,15 @@ public final class TvP0FluencyChecks {
                 viewingSrc
                         .substring(
                                 notifyStart, viewingSrc.indexOf("private boolean projectHidden("))
-                        .replaceAll("\\s+", " ");
-        String hide = "historyChanged |= projectHidden(ed, setting+\"hidden.\"+label, v);";
-        int libraryOnlyLabel = projection.indexOf("label=LibraryWire.label(site+\"\\n\"+media);");
+                        .replaceAll("\\s+", " ")
+                        .replace("( ", "(");
+        String hide = "historyChanged |= projectHidden(ed, setting + \"hidden.\" + label, v);";
+        int libraryOnlyLabel =
+                projection.indexOf("label = LibraryWire.label(site + \"\\n\" + media);");
         int libraryOnlyHide = projection.indexOf(hide, libraryOnlyLabel);
         int sourceLabel =
                 projection.indexOf(
-                        "label=mapped?LibraryWire.label(site+\"\\n\"+id+\"\\n\"+media):src.label();");
+                        "label = mapped ? LibraryWire.label(site + \"\\n\" + id + \"\\n\" + media) : src.label();");
         int sourceHide = projection.indexOf(hide, sourceLabel);
         check(
                 projection.contains(

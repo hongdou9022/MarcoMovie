@@ -8,7 +8,7 @@ def method(action):
 
 
 notify = method("runAndNotify")
-assert notify.index('setting+"retry"') < notify.index("IO.execute(")
+assert notify.index('setting + "retry"') < notify.index("IO.execute(")
 assert notify.index("run();") < notify.index("runOnUiThread") < notify.index("a.current != screen") < notify.index("check();") < notify.index("updated.run()")
 barrier = method("afterHistory")
 assert barrier.index("WatchHistory.STORAGE_EXECUTOR.execute") < barrier.index("IO.execute(work)")
@@ -21,10 +21,10 @@ for action in ("confirmHistory", "showProgressChoices", "resolve"):
     body = method(action)
     persist = ".apply()" if action=="confirmHistory" else "WorkerPreferences.persist("
     save = body[body.index("saveChoice("):]
-    assert save.index("synchronized(raw)") < save.index(persist), action
+    assert save.index("synchronized (raw)") < save.index(persist), action
     assert "runAndNotify(" not in body and "updated.run()" not in body, action
 choices = method("progressChoices")
 assert choices.index("afterHistory(") < choices.index("raw.getAll()") < choices.index("a.ui.post(") < choices.index("currentScreen(screen)") < choices.index("showProgressChoices(")
-assert 'before.equals(raw.getString(k,null))' in method("showProgressChoices")
-assert 'remove(setting+"play."+k)' in library
+assert 'before.equals(raw.getString(k,null))' in "".join(method("showProgressChoices").split())
+assert 'remove(setting+"play."+k)' in "".join(library.split())
 print("PASS viewing sync projection and callback ordering")

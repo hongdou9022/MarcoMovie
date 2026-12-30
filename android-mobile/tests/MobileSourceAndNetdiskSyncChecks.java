@@ -237,6 +237,7 @@ public final class MobileSourceAndNetdiskSyncChecks {
                 readUtf8(
                         root,
                         "android-mobile/src/main/java/com/cloud/movie/PersonalNetdiskBrowser.java");
+        accountSrc = accountSrc.replaceAll("\\s+", " ").replace("( ", "(");
         for (MobileSettingsIndex.Entry e : MobileSettingsIndex.all()) {
             check(
                     !"ms-manage-sources".equals(e.key),
@@ -249,7 +250,7 @@ public final class MobileSourceAndNetdiskSyncChecks {
                         && settingsSrc.contains("MobileAccountPage.open(a)")
                         && accountSrc.contains("row(SOURCES, \"网站线路\"")
                         && accountSrc.contains(
-                                "MobileWebsiteSources.activate(a,cfg,site,generation)")
+                                "MobileWebsiteSources.activate(a, cfg, site, generation)")
                         && accountSrc.contains("\"刷新订阅和设置\", \"\", \"\", TEAL, this::refresh")
                         && accountSrc.contains("CloudTvMobilePanel.refreshAccount(a,")
                         && !settingsSrc.contains("\"ms-manage-sources\"")

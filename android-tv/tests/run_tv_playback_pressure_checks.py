@@ -39,7 +39,7 @@ def sources(read):
         init = between(pc, "private static final ThreadPoolExecutor PLAYER_INIT =",
                        "private static void postPlayerHandoff(").replace("MainActivity", "Context")
         binding += (between(pc, "final boolean tvDevice = a.isTvDevice();", "\n")
-                    + between(pc, "submitPlayerInit(a,", "MoviePlayer candidate =")
+                    + between(pc[pc.index("final boolean tvDevice = a.isTvDevice();"):], "submitPlayerInit(", "MoviePlayer candidate =")
                     + between(pc, "final TvHardwareCapability.Gate preview =", "Map<String, String> mediaHeaders =")
                     .replace("mpvCancelled", "a")
                     + "Handler.ui.add(() -> " + between(pc, "controls.bindSeekPreview(", ";") + "); });")

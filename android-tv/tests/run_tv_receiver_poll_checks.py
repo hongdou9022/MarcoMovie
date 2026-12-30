@@ -18,14 +18,15 @@ assert request.index("CloudTvLanBridge.flush") < request.index('"pushes/claim"')
 assert request.index("CloudTvLanBridge.hasPending") > request.index('"pushes/claim"')
 assert "startupFetched.contains(scope)" in request and "startupFetched.add(scope)" in request
 assert '"pushes/claim"' not in monitor and '"/renew"' in monitor
-assert "scheduleMonitor(a,p)" in monitor
+assert "scheduleMonitor(a, p)" in monitor
 assert "CloudTvTvReceiver.resume(this)" in activity and "CloudTvTvReceiver.pause(this)" in activity
 assert 'case "nav-push"' in home and "CloudTvTvReceiver.getPushes(a)" in home
-assert "cancelForPairRevocation" in bridge and '"lan-pairs/"+client' in bridge
+assert "cancelForPairRevocation" in bridge and '"lan-pairs/"+client' in "".join(bridge.split())
 
 source=receiver
-assert 'service(a).api(p.ownerGen,"pushes/"+p.id+"/ack"' in source
-assert 'service(a).api(p.ownerGen,"pushes/"+p.id+"/release"' in source
+compact = "".join(source.split())
+assert 'service(a).api(p.ownerGen,"pushes/"+p.id+"/ack"' in compact
+assert 'service(a).api(p.ownerGen,"pushes/"+p.id+"/release"' in compact
 expiry = source[source.index('    static void sessionExpired('):source.index('    enum Setting')]
 playback = source[source.index('    private static void start('):source.index('    private static void done(')]
 activity = (root / 'android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java').read_text('utf-8')
@@ -129,7 +130,7 @@ def java_tool(name):
     return result
 
 authorize=receiver[receiver.index("private static void authorizeStart("):receiver.index("private static void start(")]
-assert authorize.index("WorkerPreferences.persist") < authorize.index("ui.post(()->start(a,p))")
+assert authorize.index("WorkerPreferences.persist") < authorize.index("ui.post(() -> start(a, p))")
 assert 'service(a).assertGeneration(p.ownerGen)' in receiver and 's.assertGeneration(ownerGen)' in request
 with tempfile.TemporaryDirectory(prefix="tv-push-check-") as tmp:
     probe=Path(tmp)/"PollChecks.java"

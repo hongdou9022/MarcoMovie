@@ -14,10 +14,10 @@ def extend(source):
     assert more.index("isTvLivePlayback") < more.index('if ("live".equals(site.key))') < more.index("TvPlayerFavorite.create")
     assert 'TvPlayerToolbarOrder.KEY_MORE, ICON_MORE, this::more' in controls
     assert 'add(row, "更多", "more", this::more)' in controls
-    assert 'else if (isLive() || isCast() || !isTvDevice() || current.directWatch) leavePlayback();' in read("MainActivity")
+    assert 'else if (isLive() || isCast() || !isTvDevice() || current.directWatch) leavePlayback();' in " ".join(read("MainActivity").split())
     for screen, call in [("FavoritesScreen", "a.paragraph"), ("TvV17MineScreen", "renderEmptyBanner")]:
         assert call + '("点播时，打开「更多 → 剧集与时间」，选择「加入收藏」。")' in read(screen)
-    favorites = read("FavoritesScreen")
+    favorites = " ".join(read("FavoritesScreen").split()).replace("{ ", "{")
     assert "确认打开影片，长按确认或按菜单键管理" in favorites and "打开详情" not in favorites
     assert 'new String[] {"打开影片", ViewingLibrary.pinned' in favorites
     assert "if (n == 0) open(e);" in favorites and "a.openListing(selected, e.video());" in favorites

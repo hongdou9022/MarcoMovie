@@ -126,7 +126,7 @@ def run(source_ref=None):
         start = code.index(first)
         return code[start:code.index(last, start)]
 
-    methods = (section("    private String key(", "    private static Map<String,JSONObject> managed")
+    methods = (section("    private String key(", "    private static Map<String, JSONObject> managed")
                + section("    private static String cardKey(", "    // Save the intent")
                + section("    private boolean ownsSample(", "    private void stampSource(")
                + section("    private static JSONObject sampleRow(", "    private void schedule(")

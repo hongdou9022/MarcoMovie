@@ -23,7 +23,7 @@ def run(ref):
 
     pc, movie = read("PlaybackController"), read("MoviePlayer")
     host = Path(__file__).with_name("TvOutputWatchdogProbe.java.in").read_text("utf8")
-    callbacks = (nested(pc, "public void onFirstFrameRendered(MoviePlayer mp,")
+    callbacks = (nested(pc, "public void onFirstFrameRendered(")
                  + between(pc, "private void onPrepared(MoviePlayer mp)", "private void warnAboutDolbyVision("))
     controller = (page_owner(pc)[0] + method(pc, "static void clock(")
                   + method(pc, "static void requestPlayback(") + method(pc, "private static boolean isMedia3Vod("))

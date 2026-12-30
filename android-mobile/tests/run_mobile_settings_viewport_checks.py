@@ -28,7 +28,7 @@ search = source("MobileSearchPage")
 chrome = source("MobileEditorialChrome")
 library = source("MobileLibraryPage")
 assert "controlsViewport.addView(controls" in search and "controls.addView(statusRow," in search
-assert "controlsHeightLimit(MeasureSpec.getSize(h), bottomPad, a.dp(48))" in search
+assert "controlsHeightLimit(MeasureSpec.getSize(h),bottomPad,a.dp(48))" in "".join(search.split())
 assert "if (narrowToolbar) modeRow.addView(pasteChip, pLp)" in search
 assert "toolbarWidth < a.dp(304)" in search and "int goPad = narrowToolbar ? 0 : a.dp(12)" in search
 assert "MeasureSpec.getSize(w) < a.dp(160)" in groups and "tight ? 6 : 12" in groups

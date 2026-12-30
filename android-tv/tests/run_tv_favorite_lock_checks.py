@@ -1,6 +1,7 @@
 """CT-103. Exercise real TV favorite taps against a stalled library writer, without a device."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -30,6 +31,9 @@ def run(before, extend=None):
     detail, lib, sites = map(read, ("DetailScreen", "ViewingLibrary", "CloudTvManagedSites"))
     # Keep the actual click listener, account guard, scoped edit and outbox. Only model the
     # Android boundary, unrelated history inputs and the network scheduler.
+    request = re.search(r"JSONObject info\s*=\s*request\([^;]+;\s*(?=negotiate\()", lib)
+    assert request
+    catch = list(re.finditer(r"\}\s*catch\s*\(Exception err\)\s*\{", lib))[-1]
     methods = [
         section(lib, "    private String sampleKey(", "    static void userSeek("),
         section(lib, "    private final MainActivity a;", "    private void stampSource("),
@@ -42,8 +46,8 @@ def run(before, extend=None):
         # The first capability check always returns a synthetic 503. Exercise the original
         # dispatch guard, request, failure, and retry code without a SQLite file or network.
         section(lib, "    private void run(boolean needRead)", "            retireLegacyTicks();"),
-        section(lib, "                JSONObject info=request(", ";negotiate(") + ";",
-        lib[lib.rindex("        }catch(Exception err){"):lib.rindex("\n}")],
+        request.group(),
+        lib[catch.start():lib.rindex("\n}")],
     ]
     adapters = (TESTS / "TvScopedFavoriteChecks.java").read_text("utf8")
     source = ((TESTS / "TvFavoriteLockProbe.java.in").read_text("utf8")

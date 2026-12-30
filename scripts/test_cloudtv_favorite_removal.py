@@ -208,11 +208,12 @@ def run(tv):
     last = action.index('    void manage(' if tv else '    static void toggleFavoriteWithTombstone(', first)
     method = 'removeFavorite' if tv else 'removeFavoriteWithTombstone'
     page = (src / 'FavoritesScreen.java').read_text('utf8')
-    assert 'Favorites.toggle(' not in page and method + '(action, e.site, e.id, a::refresh)' in page
+    assert 'Favorites.toggle(' not in page and method + '(action,e.site,e.id,a::refresh)' in ''.join(page.split())
     if tv:
         assert 'handler.manage(entry, action)' in (src / 'TvV17MineScreen.java').read_text('utf8')
     else:
-        assert method + '(action, f.site, f.id, reload)' in (src / 'MobileLibraryPage.java').read_text('utf8')
+        library = (src / 'MobileLibraryPage.java').read_text('utf8')
+        assert method + '(action,f.site,f.id,reload)' in ''.join(library.split())
     host = HOST.replace('SESSION', 'CloudTvTvStation' if tv else 'CloudTvSession')
     host = host.replace('GET', 'of' if tv else 'get').replace('OWNER', 'accountScope' if tv else 'owner')
     host = host.replace('WRITE_LOCK', 'p' if tv else 'MobileScopedLibrary.writeLock((SharedPreferences) p)')

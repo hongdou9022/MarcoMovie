@@ -698,7 +698,10 @@ public final class Tv0721FixesChecks {
                         && "action:scan-more".equals(rowsA.get(2).key),
                 "TvInPlayerSourceSwitcher menu signature deduplicates identical updates and keeps scan-more non-dismissing");
 
-        String switcherSrc = readTvSource("TvInPlayerSourceSwitcher.java");
+        String switcherSrc =
+                readTvSource("TvInPlayerSourceSwitcher.java")
+                        .replaceAll("\\s+", " ")
+                        .replace("( ", "(");
         String warmSection =
                 switcherSrc.substring(
                         switcherSrc.indexOf("warmSourcesInBackground(a, controls, found ->"),

@@ -250,7 +250,7 @@ def verify_source_contracts() -> None:
         "warmSourcesInBackground(a, controls, found -> { "
         "if (a.playbackControls != controls || controls.activeDialog != menu "
         "|| menu == null || !menu.isShowing() || DIALOG_GENERATION.get() != openGen) return;"
-        in " ".join(switcher.split())
+        in " ".join(switcher.split()).replace("( ", "(")
     ), "source warmup must update only the current, showing dialog for this open generation"
     warmup = switcher.split("private static void warmSourcesInBackground(", 1)[1]
     warmup = warmup.split("\n    }", 1)[0]
@@ -263,7 +263,7 @@ def verify_source_contracts() -> None:
         "if (!refreshScheduled[0]) { refreshScheduled[0] = true; a.ui.postDelayed(() -> { "
         "if (controls.sourceWarmCoordinator != owner[0]) return; refreshScheduled[0] = false; "
         "WarmListener listener = controls.sourceWarmListener; if (listener != null) listener.accept(true);"
-        in " ".join(result_branch.group(2).split())
+        in " ".join(result_branch.group(2).split()).replace("( ", "(")
         and warmup.count("refreshScheduled[0] = true;") == 1
         and warmup.count("listener.accept(true);") == 1
     ), "only RESULT may schedule a refresh, and pending refreshes must be coalesced"

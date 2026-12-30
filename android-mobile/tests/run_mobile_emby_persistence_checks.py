@@ -206,7 +206,7 @@ def run():
     production += host.section(engine, '    private static void removeLibrary(', '    private static void openEmbySite(')
     callbacks = host.section(accounts, '        final UiOwner owner = ', '        final View.OnClickListener submitAction')
     guard = host.section(accounts, 'if (!submitBtn.isEnabled()', 'final String label = nameInput')
-    assert accounts.count('site, connected, finish, failed)') == 2
+    assert ' '.join(accounts.split()).count('site, connected, finish, failed)') == 2
     assert 'setOnUserDismissInitiated(() -> owner.cancelled = true)' in accounts and 'owner.window.cancel()' in accounts
     code = HARNESS.replace('PRODUCTION', production).replace('EDITOR_CALLBACKS', callbacks).replace('CLICK_GUARD', guard)
     prefs = host.PREFS.replace('public volatile boolean fail;', '''

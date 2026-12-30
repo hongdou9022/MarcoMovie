@@ -375,12 +375,12 @@ for edition in ("mobile", "tv"):
         bind_java.write_text((src / bind_java.name).read_text("utf8").split(";", 1)[1], "utf8")
         wire_java = Path(temp) / "LibraryWire.java"
         wire_java.write_text(wire, "utf8")
-        helpers += next(line for line in library.splitlines() if "private String key(" in line)
+        helpers += method(library, "private String key(")
         helpers += method(library, "static boolean plainActive(")
         helpers += method(library, "boolean projectHidden(")
         helpers += library[library.index("private interface ProjectionTarget"):library.index("private void project()")]
         body = library.split("private void project()", 1)[1]
-        body = body[body.index("Map<String,?> projectionState"):body.index("if(!WorkerPreferences.persist(ed))")]
+        body = body[body.index("Map<String, ?> projectionState"):body.index("if (!WorkerPreferences.persist(ed))")]
         scope_java = Path(temp) / ("TvSourceEdition.java" if tv else "MobileEpisodeScope.java")
         scope_java.write_text((src / scope_java.name).read_text("utf8").split(";", 1)[1], "utf8")
         test = PROBE.replace("BIND",binding).replace("MAPPING","ownerCard" if tv else "mapped")

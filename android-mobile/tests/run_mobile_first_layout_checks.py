@@ -44,7 +44,7 @@ def check(base):
     assert "a.setContentView(shellRoot)" in shell
     watch = source("MobileWatchPage")
     live = source("MobileLivePage")
-    assert "a.inlinePlayer.rebindHostSlot(slot,width,mediaHeight,inset)" in watch
+    assert "a.inlinePlayer.rebindHostSlot(slot,width,mediaHeight,inset)" in "".join(watch.split())
     # Only UI construction and geometry. Click handlers never execute. Use the same
     # inputs for the original and current builders, including the pre-30 insets branch.
     parts = {
@@ -58,7 +58,7 @@ def check(base):
                 + between(shell, "contentContainer = new FrameLayout(a);\n                if (rightRail)", "statusBarVeil ="),
         "BARS": "" if base else method(source("UiCompat"), "static Rect systemBarInsets("),
         "APPLY": between(shell, "if (insets != null) {", "if (horizontalInsetsChanged &&") + "}}",
-        "PILL": between(pill, "hostStage = new FrameLayout(a)", "hostStage.setTag")
+        "PILL": between(pill, "hostStage =", "hostStage.setTag")
                 + between(pill, "pillBody = a.row()", "pillBody.setTag")
                 + between(pill, "int availW =" if base else "hostStage.addView(", "hostStage.addOnAttach"),
         "INTRO": between(intro, "this.rootCol = new LinearLayout(context);", "this.skipBtn =")
@@ -74,22 +74,22 @@ def check(base):
         "CHANGE": method(shell, "static boolean shouldRelayoutForResize("),
         "RESIZE": between(shell, "final boolean builtPortrait =", "ambientCanvas = new AmbientCanvasView"),
         "REBUILD": "" if base else method(shell, "private void rebuildAfterResize()"),
-        "BRAND": between(chrome, "FrameLayout trigger = new FrameLayout(a)", "trigger.setTag"),
+        "BRAND": between(chrome, "FrameLayout trigger =", "trigger.setTag"),
         "CELL": method(chrome, "static int tabCellWidth("),
         "HEIGHT": method(shell, "int getTopDockClearancePx(")
                   + method(shell, "int getPersistentTopBarHeightPx("),
         "LIVE": between(live, "page.setPadding(\n                0,\n                classicStyle", "if (classicStyle) {"),
         "PANES": between(live, "LinearLayout leftStudioPane = null;", "final FrameLayout previewSurfaceHost")
                  + between(live, "LinearLayout dualPane = a.row();", "ScrollView groupSv ="),
-        "WATCH": between(watch, "int inset=a.statusBarHeight();" if base else "int inset=Math.max(a.statusBarHeight()",
-                         "ViewGroup.LayoutParams lp=stage"),
+        "WATCH": between(watch, "int inset=a.statusBarHeight();" if base else "int inset = Math.max(a.statusBarHeight()",
+                         "ViewGroup.LayoutParams lp=stage" if base else "ViewGroup.LayoutParams lp = stage"),
         "POLICY": "" if base else method(watch, "static int inlineHeight("),
-        "BIND": between(inline, "int topInset = activity.statusBarHeight();", "videoArea = new FrameLayout(activity)")
+        "BIND": between(inline, "int topInset = activity.statusBarHeight();", "videoArea =")
                 + between(inline, "vLp = new FrameLayout.LayoutParams(", "videoArea.addOnLayoutChangeListener("),
         "REBIND": method(inline, "void rebindHostSlot(\n")
                   + ("" if base else method(inline, "private void setBounds(")),
         "VIDEO": method(inline, "private int videoHeight(" if base else "private int stageHeight("),
-        "MEASURE": "" if base else between(inline, "@Override protected void onMeasure(int widthSpec", "            @Override public boolean dispatchTouchEvent"),
+        "MEASURE": "" if base else "@Override " + between(inline, "protected void onMeasure(int widthSpec", "@Override"),
         "FIT": "" if base else method(inline, "private void fitControls(") + method(inline, "private void fitStatus("),
         "BACK": between(inline, "topBar.addView(\n                collapseBtn,", "titleLabel = activity.text("),
         "SETTINGS": between(inline, "topBar.addView(more,", "// Show a card only"),

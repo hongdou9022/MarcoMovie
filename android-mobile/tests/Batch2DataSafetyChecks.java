@@ -902,6 +902,7 @@ public final class Batch2DataSafetyChecks {
                 new String(
                         Files.readAllBytes(new File(srcRoot, "MobileLibraryPage.java").toPath()),
                         StandardCharsets.UTF_8);
+        libPage = libPage.replaceAll("\\s*\\.\\s*", ".");
         check(
                 libPage.contains("CloudSyncDialog.clearHistoryWithTombstone(")
                         && (libPage.contains("CloudSyncDialog.removeHistoryWithTombstone(")

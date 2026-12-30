@@ -16,7 +16,7 @@ def methods(start, end):
 
 
 writer = ''.join([
-    methods('    private String key(', '    private static Map<String,JSONObject> managed'),
+    methods('    private String key(', '    private static Map<String, JSONObject> managed'),
     methods('    private static String cardKey(', '    // Save the intent'),
     methods('    private static JSONObject sampleRow(', '    private void schedule('),
     methods('    private static final class Rejected ', '    private JSONObject request('),
@@ -27,7 +27,7 @@ writer = ''.join([
     methods('    private void shapeV2(', '    private void negotiate('),
     methods('    private long seq;', '    private static void sortProjectedCards('),
 ])
-available = methods('        Set<String> availableSites=new HashSet<>();', '        check();')
+available = methods('        Set<String> availableSites = new HashSet<>();', '        check();')
 fixture = r'''
 package com.cloud.movie;
 import java.io.*;

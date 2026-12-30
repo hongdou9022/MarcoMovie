@@ -256,6 +256,10 @@ with tempfile.TemporaryDirectory(prefix="ct59-") as tmp:
     subprocess.run([jdk / ("javac" + SUFFIX), "-encoding", "UTF-8", "-d", tmp, fixture], check=True)
     subprocess.run([jdk / ("java" + SUFFIX), "-cp", tmp, "com.cloud.movie.SheetProbe"], check=True)
 
+def normalized(name):
+    return " ".join(source(name).split()).replace(" .", ".").replace("( ", "(")
+
+
 # Deliberately scope checks to the CloudTV additions. Upstream dialogs remain independent.
 for name in ("MobileLibraryPage", "MobileGroupSeparation", "MobileHistorySettings",
              "MobileWebsiteDriveAccess", "MobileWebsiteSources", "MobileSettingsActions",
@@ -267,15 +271,15 @@ for name in ("MobileLibraryPage", "MobileGroupSeparation", "MobileHistorySetting
 
 for name, title in (("MobileSearchPage", "选择来源"), ("GlobalSearchScreen", "选择来源"),
                     ("MobileRootShell", "片源与账号"), ("SourcePicker", "选择片源库")):
-    assert 'new MobileWebsiteDialog(a).setTitle("' + title + '")' in source(name), name
+    assert 'new MobileWebsiteDialog(a).setTitle("' + title + '")' in normalized(name), name
 assert "new MobileWebsiteDialog(a)" in source("FavoritesScreen").split("    void manage(")[1]
-assert catalog.count("sheets.nextChoice()") == 5 and "sheets.progress" in catalog
+assert normalized("CatalogScreen").count("sheets.nextChoice()") == 5 and "sheets.progress" in catalog
 assert catalog.index("sheets.dismiss();") < catalog.index("if (coordRef[0] != null)")
-assert 'MobileBottomSheet.showConfirm(a, "重置此源评分"' in source("MobileRouteScoreSheet")
-assert 'MobileBottomSheet.showConfirm(a, "取消追剧？"' in source("MobileLibraryPage")
-assert 'title.showDropDown()' not in source("MobileLibraryPage")
-assert 'showPlayerHandle(a, "选集", panel.content(), false' in source("WatchEpisodePanel")
-assert 'extends Dialog' not in source("WatchEpisodePanel")
+assert 'MobileBottomSheet.showConfirm(a, "重置此源评分"' in normalized("MobileRouteScoreSheet")
+assert 'MobileBottomSheet.showConfirm(a, "取消追剧？"' in normalized("MobileLibraryPage")
+assert 'title.showDropDown()' not in normalized("MobileLibraryPage")
+assert 'showPlayerHandle(a, "选集", panel.content(), false' in normalized("WatchEpisodePanel")
+assert 'extends Dialog' not in normalized("WatchEpisodePanel")
 assert 'MobileBottomSheet.showHandle(' in source("AccountPanel")
 assert 'MobileBottomSheet.showHandle(' in source("MobileDanmuPicker")
 assert 'MobileBottomSheet.showPicker(' in source("MobileWatchPage")

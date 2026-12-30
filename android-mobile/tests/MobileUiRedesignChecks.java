@@ -4566,10 +4566,10 @@ public final class MobileUiRedesignChecks {
                         && settings.contains("\"ms-web-metadata\"")
                         && metadataPanel.contains(
                                 "MobileWebsiteMetadata value = session.metadata()")
-                        && metadataPanel.contains("mode(value.tmdbMode),PURPLE,null)")
-                        && metadataPanel.contains("mode(value.listMode),PURPLE,null)")
+                        && metadataPanel.contains("mode(value.tmdbMode), PURPLE, null)")
+                        && metadataPanel.contains("mode(value.listMode), PURPLE, null)")
                         && metadataPanel.contains(
-                                "MobileRatingBadges.settingsSummary(a),BLUE,null)")
+                                "MobileRatingBadges.settingsSummary(a), BLUE, null)")
                         && metadataPanel.contains("网站管理员统一配置，所有账号共用")
                         && !metadataPanel.contains("当前账号的网站设置")
                         && metadataPanel.contains("刷新网站设置")

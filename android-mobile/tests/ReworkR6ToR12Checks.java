@@ -1347,7 +1347,7 @@ public final class ReworkR6ToR12Checks {
                         && home.contains("切换片源 / 管理线路")
                         && home.contains("手动重试该片源")
                         && root.contains("MobileWebsiteSources.selected(a)")
-                        && root.contains("if(MobileWebsiteSources.websiteOnly())"),
+                        && root.contains("if (MobileWebsiteSources.websiteOnly())"),
                 "R12 website: homepage uses managed selection and exposes switch/retry controls");
         cfg.sites.remove(1);
         check(

@@ -10,7 +10,8 @@ const asset = path.join(__dirname, "../src/main/assets/local_danmaku/engine.js")
 const runtime = path.join(__dirname, "../src/main/java/com/cloud/movie/tv/TvDanmuScript.java");
 const script = fs.readFileSync(asset);
 const digest = crypto.createHash("sha256").update(script).digest("hex");
-assert.ok(fs.readFileSync(runtime, "utf8").includes('SHA256 = "' + digest + '"'));
+const pin = fs.readFileSync(runtime, "utf8").match(/\bSHA256\s*=\s*"([a-f0-9]{64})"\s*;/);
+assert.equal(pin?.[1], digest, "Java digest must match the packaged danmu engine");
 
 const keyword = "云端列车";
 const requests = new Set();

@@ -74,7 +74,7 @@ def source(ref):
         player += "void onAudioUnderrun(EventTime t,int b,long ms,long elapsed){}"
         player += "void pause(){} void seek(){} void prepare(){}"
     edge_end = "\n        }" if "private void onBuffering(boolean buf," in pc else "});"
-    active = (between(pc, "if (!buf && !systemContainerUnsupported", edge_end)
+    active = (between(pc, "if (!buf", edge_end)
               if "ready.hasSustainedAudioUnderruns()" in pc else "")
     return (HOST.replace("// CALLBACK", callback)
             .replace("// ACTIVE", active)

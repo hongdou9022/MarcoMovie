@@ -157,7 +157,8 @@ public final class MobileSearchTmdbDetailOverhaulChecks {
 
         String mobileDetail = readUtf8(new File(srcRoot, "MobileDetailScreen.java"));
         String appDialog = readUtf8(new File(srcRoot, "AppDialog.java"));
-        String bottomSheet = readUtf8(new File(srcRoot, "MobileBottomSheet.java"));
+        String bottomSheet =
+                readUtf8(new File(srcRoot, "MobileBottomSheet.java")).replaceAll("\\s+", " ");
 
         check(
                 !mobileDetail.contains("AlertDialog.Builder")

@@ -4,7 +4,7 @@ import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[1]
 src=(root/"src/main/java/com/cloud/movie/ViewingLibrary.java").read_text("utf8")
 wire=(root/"src/main/java/com/cloud/movie/LibraryWire.java").read_text("utf8")
-branch=src[src.index("if(old!=null && favorites)"):src.index("for(Map.Entry<String,JSONObject> old:prior.entrySet())")]
+branch=src[src.index("if (old != null && favorites)"):src.index("for (Map.Entry<String, JSONObject> old : prior.entrySet())")]
 branch=branch[:branch.rfind("}")].replace("continue;","return;")
 stub="""import org.json.*;import java.util.*;
 class Probe {
@@ -77,10 +77,11 @@ with tempfile.TemporaryDirectory() as td:
  subprocess.run(["java","-cp",os.pathsep.join([td,str(jar)]),"Probe"],check=True)
 # ordinary samples must never be scanned by a scheduler/flight writer
 assert 'urgent.' not in src and 'nextDelay(' not in src and 'progressAt' not in src
-assert 'retireLegacyTicks();open()' in src and 'if(k.startsWith(pending))names.add(k)' in src
+compact=''.join(src.split())
+assert 'retireLegacyTicks();open()' in compact and 'if(k.startsWith(pending))names.add(k)' in compact
 manual=src[src.index('private void manualProgressSync('):src.index('private void syncNow(')]
 local=src[src.index('private void localEdit('):src.index('private void manageSources(')]
 assert 's.manualProgressSync(updated)' in src
-assert 'if(!live){localEdit(this::submitCurrentSample, () -> syncNow(updated), null);return;}' in manual
+assert 'if(!live){localEdit(this::submitCurrentSample,()->syncNow(updated),null);return;}' in "".join(manual.split())
 assert local.index('WatchHistory.STORAGE_EXECUTOR.execute') < local.index('edit.write();') < local.index('a.runOnUiThread(') < local.index('if (error == null) saved.run();')
 assert manual.index('a.savePlaybackHistory(true)') < manual.index('WatchHistory.STORAGE_EXECUTOR.execute') < manual.rindex('syncNow(updated)')

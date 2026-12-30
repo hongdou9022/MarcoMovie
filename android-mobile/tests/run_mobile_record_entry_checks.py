@@ -241,7 +241,7 @@ with tempfile.TemporaryDirectory(prefix="mobile-record-entry-") as tmp:
     subprocess.run([str(jdk / ("java" + SUFFIX)), "-cp", str(classes),
                     "com.cloud.movie.RecordEntryChecks"], cwd=ROOT, check=True)
 
-page = (SRC / "MobileLibraryPage.java").read_text("utf-8")
+page = " ".join((SRC / "MobileLibraryPage.java").read_text("utf-8").split()).replace("( ", "(")
 history = page.split("private static void renderHistoryList(", 1)[1]
 assert "history-records-sync" not in page and "MobileHistorySettings.showFromLibrary" not in history
 assert "MobileHistorySettings.CLEAR_NOTE" in history
@@ -249,13 +249,13 @@ assert "MobileHistorySettings.showFromLibrary(a," in page and "UiCompat.isAttach
 assert page.index('"library-cloud-drives"') < page.index('"library-cloud-sync"')
 assert 'classicAction(a, p, actions.get(i))' in page and 'shell.setLibraryTopActions(actions)' in page
 assert '"同步", true, onRecords' in page
-shell = (SRC / "MobileRootShell.java").read_text("utf-8")
+shell = " ".join((SRC / "MobileRootShell.java").read_text("utf-8").split()).replace("( ", "(")
 assert '"lib_manage"' not in shell
 assert 'setTopBarActions(MobileEditorialChrome.indexOfPrimaryTab(TAB_LIBRARY), specs)' in shell
 assert "MobileDriveFiles.bind(a, page," in page and "AccountPanel.show(" not in page
 assert "if (browse != null)" in page
 assert "shell.selectLibrarySubTab(idx)" in page
-settings = (SRC / "MobileSettingsScreen.java").read_text("utf-8")
+settings = " ".join((SRC / "MobileSettingsScreen.java").read_text("utf-8").split()).replace("( ", "(").replace(" .", ".")
 assert "MobileHistorySettings.show(a, () -> reloadPreservingScroll(shell, sv))" in settings
 assert "MobileAccountPage.open(shell.a)" in settings
 index = (SRC / "MobileSettingsIndex.java").read_text("utf-8")
