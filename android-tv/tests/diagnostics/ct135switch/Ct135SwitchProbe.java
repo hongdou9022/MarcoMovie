@@ -14,6 +14,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import androidx.media3.common.C;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -279,17 +280,39 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         report(evidence[0]);
     }
 
-    private int advance(int delta) throws Exception {
-        stage = "advance";
-        return ui(() -> {
+    private int advance(int number, int delta) throws Exception {
+        int[] target = {-1}, buffering = {0};
+        // Output was verified in a previous main-thread turn. Recheck the same
+        // owner atomically with the action. No seek is posted while buffering.
+        await("advance", 60000, () -> {
             MainActivity a = activity;
-            check(a.player == output.owner && a.prepared && a.player.isPlaying(), "seek_owner");
+            boolean owns = opened == number && !output.retired && a.player == output.owner
+                    && a.prepared && a.playbackSessionId == output.session;
+            if (!owns) {
+                last = "expected=" + number + " opened=" + opened + " retired=" + output.retired
+                        + " prepared=" + a.prepared + " session=" + output.session
+                        + " currentSession=" + a.playbackSessionId + " bound=" + (a.player == output.owner);
+                throw new Failure("seek_owner");
+            }
+            int state = output.player.getPlaybackState();
+            boolean intent = output.player.getPlayWhenReady();
+            boolean suppressed = output.player.getPlaybackSuppressionReason()
+                    != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+            boolean playing = a.player.isPlaying();
+            last = "session=" + output.session + " playing=" + playing + " state=" + state
+                    + " intent=" + intent + " suppressed=" + suppressed + " bufferingChecks=" + buffering[0];
+            if (!readyForSeek(playing, intent, suppressed, state == Player.STATE_BUFFERING)) {
+                buffering[0]++;
+                return false;
+            }
             requestTime = SystemClock.uptimeMillis();
             PlaybackController.remoteSeekDelta(a, delta);
-            int target = a.seekBatch.position(a.player, a.playbackSessionId, -1);
-            check(target >= delta, "seek_not_queued");
-            return target; // Production handler flushes the batch and updates history.
-        }, 60000);
+            target[0] = a.seekBatch.position(a.player, a.playbackSessionId, -1);
+            check(target[0] >= delta, "seek_not_queued");
+            return true; // Production handler flushes the batch and updates history.
+        });
+        report("player=" + number + " target=" + target[0] + " bufferingChecks=" + buffering[0]);
+        return target[0];
     }
 
     private void measure(String action, Runnable change) {
@@ -315,7 +338,7 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         });
         report(transition);
         play("A2", fixture.a2, 2, 0);
-        play("A2_seek", fixture.a2, 2, advance(600000));
+        play("A2_seek", fixture.a2, 2, advance(2, 600000));
         int[] anchor = new int[1];
         await("line", 60000, () -> {
             MainActivity a = activity;
@@ -333,7 +356,7 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         report(transition);
         play("B2", fixture.b2, 3, anchor[0]);
         // A second, distinct seek makes stale A2 progress detectable after restart.
-        play("B2_seek", fixture.b2, 3, advance(180000));
+        play("B2_seek", fixture.b2, 3, advance(3, 180000));
     }
 
     private void leave() throws Exception {

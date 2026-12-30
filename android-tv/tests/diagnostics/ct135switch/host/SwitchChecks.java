@@ -21,6 +21,11 @@ public final class SwitchChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        ok(readyForSeek(true, true, false, false));
+        ok(!readyForSeek(false, true, false, true));
+        reject(() -> readyForSeek(false, false, false, true));
+        reject(() -> readyForSeek(false, true, true, true));
+        reject(() -> readyForSeek(false, true, false, false));
         String run = "000abc13";
         isolated(TARGET, PROBE, "ct135switch", "seed", run);
         isolated(TARGET, PROBE, "ct135switch", "resume", run);

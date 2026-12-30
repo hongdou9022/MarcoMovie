@@ -28,6 +28,12 @@ final class SwitchFixture implements SourceEngine {
         if (!ok) throw new Failure(reason);
     }
 
+    static boolean readyForSeek(boolean playing, boolean intent, boolean suppressed, boolean buffering) {
+        check(intent && !suppressed, "seek_paused");
+        check(playing || buffering, "seek_inactive");
+        return playing;
+    }
+
     static void isolated(String target, String probe, String consent, String phase, String run) {
         check(TARGET.equals(target) && PROBE.equals(probe) && "ct135switch".equals(consent), "isolation");
         check("seed".equals(phase) || "resume".equals(phase), "phase");
