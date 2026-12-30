@@ -68,6 +68,7 @@ if ($LASTEXITCODE -ne 0) { throw '安装探针失败' }
 ```powershell
 $run = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $status = 403
+$approach = 'continuous'
 "python -B -X utf8 android-tv/tests/ct135renew_origin.py --run $run --status $status"
 ```
 
@@ -77,19 +78,27 @@ $status = 403
 
 ```powershell
 if (-not $serial -or $run -cnotmatch '^[0-9a-f]{8}$' -or $status -notin 403,404) { throw '缺少测试参数' }
+if ($approach -cnotin 'continuous','seek') { throw '场景错误' }
+$expected = if ($approach -ceq 'seek') { "PASS_seek_$status" } else { "PASS_$status" }
 $component = 'local.ct135renew.probe/com.cloud.movie.tv.Ct135RenewProbe'
 adb -s $serial reverse --no-rebind tcp:18135 tcp:18135
 if ($LASTEXITCODE -ne 0) { throw '回环映射不可用或已存在' }
 try {
-    $result = adb -s $serial shell am instrument -w -r -e isolated ct135renew -e run $run -e status $status $component
+    $result = adb -s $serial shell am instrument -w -r -e isolated ct135renew -e run $run -e status $status -e approach $approach $component
     $code = $LASTEXITCODE
     $result
-    if ($code -ne 0 -or -not ($result -match "ct135renew=PASS_$status$") -or
+    if ($code -ne 0 -or -not ($result -contains "INSTRUMENTATION_RESULT: ct135renew=$expected") -or
         -not ($result -match '^INSTRUMENTATION_CODE: -1$')) { throw '续期验证未通过' }
 } finally {
     adb -s $serial reverse --remove tcp:18135
 }
 ```
+
+## 顺播和快进分开验证
+
+- 默认 `continuous` 与省略参数时均从头连续播放，保留原有判定。先跑这一组。
+- 补测将 `$approach` 设为 `'seek'`，换新编号和回环服务。选中音视频并画出首帧后，等待播放器累计实际播放满 60 秒。暂停和缓冲不算。然后通过 `remoteSeekDelta` 发一次快进到约 96 秒，观察原播放器的目标和完成代次、实际进度与恢复播放。读到旧代次、超过目标范围、播放器被替换和失败后才收到确认均不能通过。若有效时间达到要求时已播到 94 秒，本次没有留下足够的快进空间，也判失败。
+- 两种场景都在初次出画后用同一个 210 秒时限等待，故障仍在第 62 片。快进场景还须出现 `seek queued` 和 `confirmed seek`，结果分别为 `PASS_seek_403`、`PASS_seek_404`。快进组通过不抵消顺播失败。
 
 ## 验收与排查
 

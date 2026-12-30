@@ -205,7 +205,7 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
             }
             failedAt = t.currentPlaybackPositionMs;
             trace("player_error code=" + error.errorCode + " http=" + http + " posMs=" + failedAt
-                    + " playedMs=" + (activeMs + (activeSince < 0 ? 0 : t.realtimeMs - activeSince))
+                    + " playedMs=" + activePlayback(activeMs, activeSince, t.realtimeMs)
                     + " loadErrors=" + errors + " attempts=" + attempts.get());
         }
 
@@ -321,6 +321,43 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
         });
     }
 
+    private boolean seek, confirmed;
+    private int target;
+    private long before;
+
+    // Position alone does not qualify a segment for recovery. Count active playback
+    // from the listener. A single remote seek still uses the original deadline.
+    private boolean renewal() {
+        if (seek && !confirmed) {
+            MainActivity a = activity;
+            MoviePlayer player = old.owner;
+            check(!old.retired && a.player == player && a.playbackSessionId == old.session
+                    && next == null && !fixture.renewed(), "seek_owner");
+            int pos = player.getCurrentPosition();
+            if (target == 0) {
+                long played = activePlayback(old.activeMs, old.activeSince, SystemClock.elapsedRealtime());
+                last = "before seek playedMs=" + played + " posMs=" + pos;
+                if (played < 60000 || !a.prepared || !player.isPlaying() || player.isSeekInFlight()) return false;
+                check(pos >= 0 && pos < 94000, "missed_seek");
+                before = player.seekGeneration();
+                PlaybackController.remoteSeekDelta(a, 96000L - pos);
+                target = a.seekBatch.position(a.player, a.playbackSessionId, -1);
+                check(target > pos, "not_queued");
+                trace("seek queued=" + target + " generation=" + before + " playedMs=" + played + " from=" + pos);
+                return false;
+            }
+            last = "seek target=" + target + " posMs=" + pos + " issued=" + player.seekGeneration()
+                    + " done=" + player.completedSeekGeneration();
+            if (!a.prepared || player.isSeekInFlight() || !player.isPlaying()
+                    || !player.hasRenderedFirstFrameOnCurrentSurface()
+                    || !reached(target, before, player.seekGeneration(), player.completedSeekGeneration(),
+                            player.lastSeekTargetMs(), pos)) return false;
+            trace("confirmed " + last);
+            confirmed = true;
+        }
+        return sample(true);
+    }
+
     private int checkpoint, buffers;
     private long lastSample;
 
@@ -418,10 +455,11 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
         String error = null;
         try {
             isolated(getTargetContext().getPackageName(), getContext().getPackageName(), args.getString("isolated"));
+            seek = seekApproach(args.getString("approach"));
             fixture = new RenewFixture(args.getString("run"), args.getString("status"), PORT);
             open();
             await("initial", 45000, () -> sample(false));
-            await("renewal", 210000, () -> sample(true));
+            await("renewal", 210000, this::renewal);
             stage = "origin";
             trace(fixture.confirm(next.first, next.recoveredBytes));
             leave();
@@ -437,7 +475,8 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
             if (error == null) error = fault;
             Bundle result = new Bundle();
             boolean ok = error == null;
-            result.putString("ct135renew", ok ? "PASS_" + fixture.status : "FAIL_" + stage + "_" + error);
+            result.putString("ct135renew", ok ? (seek ? "PASS_seek_" : "PASS_") + fixture.status
+                    : "FAIL_" + stage + "_" + error);
             if (!ok) result.putString("last", last);
             finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
         }

@@ -42,6 +42,22 @@ final class RenewFixture {
                 && site.headers.size() == 1 && Cms.USER_AGENT.equals(site.headers.get("User-Agent"));
     }
 
+    static long activePlayback(long played, long since, long now) {
+        return played + (since < 0 ? 0 : Math.max(0, now - since));
+    }
+
+    static boolean seekApproach(String value) {
+        check(value == null || "continuous".equals(value) || "seek".equals(value), "approach");
+        return "seek".equals(value);
+    }
+
+    static boolean reached(int target, long before, long issued, long done, int actualTarget, int position) {
+        check(target >= 94000 && target <= 98000, "seek_target");
+        if (issued <= before || issued != done) return false;
+        check(actualTarget == target, "seek_changed");
+        return position >= target - SEGMENT_MS && position <= target + 3 * SEGMENT_MS;
+    }
+
     static void resume(long failedAt, int hint, int firstNew, long frameAt) {
         check(failedAt >= 59000 && failedAt <= (FAILED_SEGMENT + 1) * SEGMENT_MS
                 && Math.abs(failedAt - hint) <= 1500 && firstNew > 0 && firstNew <= FAILED_SEGMENT

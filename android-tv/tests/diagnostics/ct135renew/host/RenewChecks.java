@@ -67,6 +67,18 @@ public final class RenewChecks {
                 && !labSite(parsed, labApi("https://127.0.0.1:19137")), "lab_catalog");
         parsed.headers.put("X-Extra", "test");
         check(!labSite(parsed, api), "custom_headers");
+        check(!seekApproach(null) && !seekApproach("continuous") && seekApproach("seek"), "approach");
+        rejects(() -> seekApproach("skip"));
+        check(activePlayback(500, -1, 70000) == 500, "buffering_time");
+        check(activePlayback(500, 71000, 70000) == 500, "backwards_clock");
+        check(activePlayback(500, 10500, 70000) == 60000, "active_threshold");
+        check(reached(96000, 2, 3, 3, 96000, 96300), "seek_confirmed");
+        check(!reached(96000, 2, 2, 2, 96000, 96000), "stale_seek");
+        check(!reached(96000, 2, 3, 2, 96000, 96000), "incomplete_seek");
+        check(!reached(96000, 2, 3, 3, 96000, 1200), "not_moved");
+        check(!reached(96000, 2, 3, 3, 96000, 125000), "past_failure");
+        rejects(() -> reached(96000, 2, 3, 3, 95000, 96000));
+        rejects(() -> reached(124000, 2, 3, 3, 124000, 124000));
         resume(90500, 90500, 45, 90550);
         rejects(() -> resume(90500, 90500, 0, 90550));
         rejects(() -> resume(90500, 90500, 45, 0));
