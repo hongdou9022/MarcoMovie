@@ -92,10 +92,20 @@ public final class History138 extends Instrumentation {
         File xml = new File(dir, file + ".xml");
         require(absent(new File(dir, Prefs.FILE + ".xml"))
                 && absent(new File(dir, "cloudtv_mobile_session.xml")), "nonempty target");
-        require(write ? absent(xml) : xml.isFile() && xml.length() > 0 && !new File(xml + ".bak").exists(),
-                "reused run or missing final file");
+        if (write) require(absent(xml), "reused run");
+        // Capture both files before Android gets a chance to recover an interrupted write.
+        long bytes = xml.isFile() ? xml.length() : -1;
+        boolean backup = new File(xml + ".bak").exists();
         SharedPreferences raw = target.getSharedPreferences(file, Context.MODE_PRIVATE);
-        if (write) require(raw.getAll().isEmpty(), "nonempty test file");
+        if (write) {
+            require(raw.getAll().isEmpty(), "nonempty test file");
+        } else if (bytes <= 0 || backup) {
+            JSONArray rows = new JSONArray(raw.getString(Prefs.WATCH_HISTORY, "[]"));
+            JSONObject row = rows.optJSONObject(0);
+            long recovered = row != null && ("fixture-" + run).equals(row.optString("site"))
+                    && ("vod-" + receipt).equals(row.optString("id")) ? row.optLong("position", -1) : -1;
+            throw new AssertionError("incomplete file bytes=" + bytes + " backup=" + backup + " readMs=" + recovered);
+        }
 
         stage = "activity";
         // Initialize the signed-out owner from the verified empty target. Construct the real

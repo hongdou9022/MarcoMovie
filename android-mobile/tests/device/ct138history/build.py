@@ -35,6 +35,9 @@ def build(args):
     sdk = Path(os.environ["MARCOMOVIE_BUILD_TOOLS"]).resolve()
     android = Path(os.environ["MARCOMOVIE_ANDROID_JAR"]).resolve()
     require(android.is_file() and args.apk.suffix == ".apk", "cached SDK and .apk required")
+    destination = args.apk.resolve()
+    require(destination.is_relative_to(BUILD.resolve()) and not destination.exists()
+            and not args.apk.is_symlink(), "use a NEW .apk path under android-mobile/build")
     BUILD.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="ct138-history-") as tmp:
         work = Path(tmp)
@@ -80,8 +83,9 @@ def build(args):
         definitions = re.findall(r"Class descriptor\s*:\s*'([^']+)'", dump)
         require("Lcom/cloud/movie/History138;" in definitions and all(
             s.startswith("Lcom/cloud/movie/History138") for s in definitions), "probe definitions")
-        args.apk.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(work / "unsigned.apk", args.apk)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with (work / "unsigned.apk").open("rb") as source, destination.open("xb") as output:
+            shutil.copyfileobj(source, output)
         print(f"UNSIGNED {args.apk.resolve()} target={TARGET} sha256={hashlib.sha256(args.apk.read_bytes()).hexdigest()}")
 
 
@@ -114,7 +118,7 @@ def verify(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--apk", type=Path, help="write aligned unsigned APK without signing, installing or adb")
+    mode.add_argument("--apk", type=Path, help="write a new unsigned .apk under android-mobile/build without signing or adb")
     mode.add_argument("--write", type=Path, help="validate write log and print receipt for -e receipt")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--classes", type=Path, help="compiled mobile target classes directory")
