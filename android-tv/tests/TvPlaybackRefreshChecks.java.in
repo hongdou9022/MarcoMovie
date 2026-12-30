@@ -1,0 +1,197 @@
+package com.cloud.movie.tv;
+
+import java.util.*;
+
+final class TvPlaybackRefreshChecks {
+    static int checks, cleans, formats;
+    static void check(boolean ok, String name) {
+        checks++;
+        if (!ok) throw new AssertionError(name);
+    }
+    static class Cms {
+        static class Site { String key="vod", name="Site A"; }
+        static class Video { String id="0", title="Example【4K】"; }
+        static class Line { String name="Line A"; }
+        static class Episode {}
+    }
+    static class SystemClock {
+        static long now;
+        static long uptimeMillis(){return now;}
+    }
+    static class HistoryResumeMatcher {
+        // CLEAN
+    }
+    static class Prefs {
+        static final String PLAY_SPEED="speed";
+        float getFloat(String key,float fallback){throw new AssertionError("non-TV path");}
+    }
+    static class JSONObject extends HashMap<String,Object> {
+        String optString(String k){return (String)getOrDefault(k,"");}
+        int optInt(String k){return optInt(k,0);}
+        int optInt(String k,int d){return (int)getOrDefault(k,d);}
+        double optDouble(String k,double d){return (double)getOrDefault(k,d);}
+    }
+    static class MoviePlayer {
+        int reads, width, height;
+        boolean fail;
+        JSONObject info=new JSONObject();
+        JSONObject decoderDiagnostics(){
+            reads++;
+            if (fail) throw new IllegalStateException("detached");
+            return info;
+        }
+        int getVideoWidth(){return width;}
+        int getVideoHeight(){return height;}
+    }
+    static class Chrome {
+        String label;
+        void setWatchInfo(String value){label=value;}
+    }
+    static class MainActivity {
+        boolean prepared=true;
+        boolean isTvDevice(){return true;}
+        Prefs prefs;
+        MoviePlayer player=new MoviePlayer();
+        Cms.Line activeLine=new Cms.Line();
+        Cms.Episode activeEpisode=new Cms.Episode();
+        Chrome playerChrome=new Chrome();
+    }
+    static class TvPlayerToolbarOrder { static String KEY_LINES="lines", KEY_QUALITY="quality"; }
+    static class TextUtils { static boolean equals(String a, String b){return Objects.equals(a,b);} }
+    static class Button {
+        int writes, draws;
+        String description;
+        String getContentDescription(){return description;}
+        void setContentDescription(String d){writes++; description=d;}
+        void invalidate(){draws++;}
+    }
+    final MainActivity a=new MainActivity();
+    final Cms.Site site=new Cms.Site();
+    final Cms.Video video=new Cms.Video();
+    final TvDramaSpeedSession TV_DRAMA_SPEED_SESSION=new TvDramaSpeedSession();
+    final boolean modernTv=true;
+    final WatchStreamInfo watchStream=new WatchStreamInfo();
+    final Map<String,Button> buttons=new HashMap<>();
+    // SESSION
+    // SPEED
+    // WATCH
+    // HEADER
+
+    void speed(boolean baseline) {
+        TvDramaSpeedSession session=TV_DRAMA_SPEED_SESSION;
+        check(session.onEnterDramaPlayback(site,video)==1f,"new drama");
+        session.setSpeedForDrama(site,video,1.5f);
+        for (int i=0;i<240;i++) {
+            video.title=new String(video.title);
+            check(effectivePlaybackSpeed()==1.5f,"same title");
+        }
+        System.out.println("240 speed reads + entry + set, title normalizations="+cleans);
+        check(cleans==(baseline?242:1),"stable speed cost");
+        video.title="example (1080p)";
+        check(effectivePlaybackSpeed()==1.5f,"equivalent title");
+        video.title="Other";
+        check(effectivePlaybackSpeed()==1f,"placeholder id separates titles");
+        video.title="Example";
+        video.id="33";
+        check(effectivePlaybackSpeed()==1f,"new id");
+        video.id="1";
+        site.key="other";
+        check(effectivePlaybackSpeed()==1f,"other site");
+        site.key="vod";
+        check(effectivePlaybackSpeed()==1.5f,"reads do not overwrite active speed");
+        session.setSpeedForDrama(site,video,3f);
+        check(effectivePlaybackSpeed()==2f,"clamped write");
+        session.onEnterDetailPage(site,video);
+        check(effectivePlaybackSpeed()==2f,"same detail");
+        Cms.Video other=new Cms.Video();
+        other.title="Different";
+        session.onEnterDetailPage(site,other);
+        check(effectivePlaybackSpeed()==1f,"different detail");
+        session.setSpeedForDrama(site,video,1.5f);
+        session.reset();
+        check(effectivePlaybackSpeed()==1f,"exit");
+        site.key="live";
+        session.setSpeedForDrama(site,video,2f);
+        check(session.getSpeedForDrama(site,video)==1f,"live");
+        video.title=video.id=null;
+        session.setSpeedForDrama(null,video,1.5f);
+        check(session.getSpeedForDrama(null,video)==1f && session.getSpeedForDrama(null,null)==1f,"blank");
+    }
+
+    void poll(long ms, String expected) {
+        SystemClock.now+=ms;
+        updateWatchHeader();
+        check(a.playerChrome.label.equals(expected),"expected "+expected+" got "+a.playerChrome.label);
+    }
+    void stream(boolean baseline) {
+        MoviePlayer player=a.player;
+        JSONObject info=player.info;
+        info.put("width",1920); info.put("height",1080); info.put("video_mime","video/avc");
+        info.put("frame_rate",23.976); info.put("audio_language","en"); info.put("audio_channels",2);
+        Button source=new Button(), quality=new Button();
+        buttons.put("lines",source); buttons.put("quality",quality);
+        String label="Line A   1080P   H.264   23.98 fps   英语   立体声";
+        for (int i=0;i<90;i++) poll(i==0?0:1000,label);
+        System.out.printf("90 ticks, diagnostics=%d formats=%d button writes=%d draws=%d%n",
+                player.reads,formats,source.writes+quality.writes,source.draws+quality.draws);
+        check(player.reads==12 && formats==(baseline?12:1),"stable poll cost");
+        check(source.draws==(baseline?12:1) && quality.draws==source.draws
+                && source.writes==source.draws && quality.writes==quality.draws,"stable redraw cost");
+        info.put("audio_language","zh");
+        poll(6999,label);
+        poll(1,label=label.replace("英语","中文"));
+        info.put("channels",6);
+        watchStream.invalidate();
+        poll(0,label=label.replace("立体声","6 声道"));
+        check(player.reads==14,"invalidate reads tracks immediately");
+        info.put("frame_rate",30.0);
+        poll(8000,label=label.replace("23.98","30"));
+        info.put("video_mime","video/hevc");
+        poll(8000,label=label.replace("264","265"));
+        info.put("height",1440);
+        poll(8000,label=label.replace("1080P","1440P"));
+        info.put("width",3840);
+        poll(8000,label=label.replace("1440P","4K"));
+        check(quality.description.equals("画质与播放详情 4K"),"quality button");
+        if (!baseline) check(source.draws==1 && quality.draws==3,"only changed button");
+        a.activeLine.name="\t";
+        poll(8000,label=label.replace("Line A","Site A"));
+        site.name="Site B";
+        poll(8000,label=label.replace("Site A","Site B"));
+        check(source.description.equals("切换线路 Site B"),"source button");
+        Button rebuilt=new Button();
+        buttons.put("lines",rebuilt);
+        a.playerChrome=new Chrome();
+        a.activeEpisode=new Cms.Episode();
+        poll(0,label);
+        check(rebuilt.description.equals(source.description),"rebuilt toolbar");
+        player.fail=true;
+        a.activeLine=new Cms.Line();
+        int beforeFailure=formats;
+        poll(0,"Line A");
+        check(formats==beforeFailure,"detached decoder uses just the source label");
+        player.fail=false;
+        poll(2499,"Line A");
+        poll(1,label.replace("Site B","Line A"));
+        int beforePrepare=formats;
+        a.prepared=false;
+        poll(0,"Line A");
+        a.prepared=true;
+        poll(0,label.replace("Site B","Line A"));
+        check(formats==beforePrepare+1,"reprepare restores identical stream fields");
+        a.player=new MoviePlayer();
+        a.player.info=null;
+        poll(0,"Line A");
+        a.player.width=1280; a.player.height=720;
+        poll(2500,"Line A   720P");
+        a.player=null;
+        poll(0,"Line A");
+        check(quality.description.equals("画质与播放详情 "),"released");
+    }
+    public static void main(String[] args) {
+        boolean baseline=Boolean.parseBoolean(args[0]);
+        new TvPlaybackRefreshChecks().speed(baseline);
+        new TvPlaybackRefreshChecks().stream(baseline);
+        System.out.println("PASS "+checks+" TV playback refresh checks");
+    }
+}

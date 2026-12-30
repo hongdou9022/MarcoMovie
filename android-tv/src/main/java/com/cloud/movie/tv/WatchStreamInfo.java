@@ -10,6 +10,9 @@ final class WatchStreamInfo {
     private Cms.Line line;
     private Cms.Episode episode;
     private boolean prepared;
+    private String lastSite, lastLine, lastMime, lastLanguage;
+    private int lastWidth, lastHeight, lastChannels;
+    private double lastRate;
     String station = "", resolution = "", summary = "";
 
     boolean update(MainActivity a, Cms.Site site) {
@@ -21,9 +24,8 @@ final class WatchStreamInfo {
         episode = a.activeEpisode;
         prepared = a.prepared;
         nextRead = now + 2500;
-        station = WatchSpecs.source(site == null ? "" : site.name, line == null ? "" : line.name);
-        summary = station;
-        resolution = "";
+        String siteName = site == null ? "" : site.name;
+        String lineName = line == null ? "" : line.name;
         if (owner != null && prepared) {
             try {
                 JSONObject info = owner.decoderDiagnostics();
@@ -33,16 +35,43 @@ final class WatchStreamInfo {
                     width = owner.getVideoWidth();
                     height = owner.getVideoHeight();
                 }
-                resolution = WatchSpecs.resolution(width,height);
-                summary = WatchSpecs.summary(station, resolution, info.optString("video_mime"),
+                updateLabels(siteName, lineName, width, height, info.optString("video_mime"),
                         info.optDouble("frame_rate", 0), info.optString("audio_language"),
                         info.optInt("channels",info.optInt("audio_channels")));
                 if (!resolution.isEmpty()) nextRead = now + 8000;
+                return true;
             } catch (RuntimeException ignored) {
                 // A released engine can be replaced while a line change is pending.
             }
         }
+        lastMime = null;
+        station = WatchSpecs.source(siteName, lineName);
+        summary = station;
+        resolution = "";
         return true;
+    }
+
+    // Poll and rebind on schedule even when the displayed fields have not changed.
+    // A missing or failed player clears lastMime so the next good read rebuilds the labels.
+    private void updateLabels(String site, String line, int width, int height,
+            String mime, double rate, String language, int channels) {
+        if (lastMime != null && lastMime.equals(mime)
+                && lastWidth == width && lastHeight == height && lastChannels == channels
+                && Double.compare(lastRate, rate) == 0
+                && java.util.Objects.equals(lastSite, site)
+                && java.util.Objects.equals(lastLine, line)
+                && java.util.Objects.equals(lastLanguage, language)) return;
+        station = WatchSpecs.source(site, line);
+        resolution = WatchSpecs.resolution(width, height);
+        summary = WatchSpecs.summary(station, resolution, mime, rate, language, channels);
+        lastSite = site;
+        lastLine = line;
+        lastWidth = width;
+        lastHeight = height;
+        lastMime = mime;
+        lastRate = rate;
+        lastLanguage = language;
+        lastChannels = channels;
     }
 
     void invalidate() { nextRead = 0; }
