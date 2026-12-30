@@ -113,3 +113,52 @@ python -B -X utf8 android-tv/tests/run_tv_danmu_ct101_checks.py --clock-ref c67e
 python -B -X utf8 android-tv/tests/run_tv_danmu_render_checks.py
 python -B -X utf8 android-tv/tests/run_tv_danmu_ct46_checks.py
 ```
+
+## 120 帧零分配检查复核
+
+在 `ce1e04c1` 上复现并定位了前述 144 字节。Temurin 17.0.21.1+2、Windows 64 位、2 个可用处理器。HotSpot 在测试主线程把 `DanmuSegmentCache.prefixSlot` 提交给 C2 编译时，发生一次性分配。旧预热在 10 个时间点上循环 400 帧，提交编译的时机有时落入接下来测量的 120 帧。
+
+- 用单独的诊断 JVM 关闭 TLAB，开启 JFR 的 `jdk.ObjectAllocationOutsideTLAB` 和调用栈记录。失败样本中，`fillVisibleWindowSnapshot` 调用的 `prefixSlot` 方法入口出现两个 24 字节的 `String` 和 40、56 字节的两个 `byte[]`，共 144 字节。栈顶为 JIT 编译帧，字节码位置为 -1。行号落在方法首行，不能据此把分配归到字符串哈希计算。
+- 最小对照只反复调用同一个静态方法，复用一个 ID、一个空表和一个空列表。另起 5 个 JVM，调用序号从 1 开始。每次单笔 144 字节出现的序号依次是 9728、8305、9728、10752、9728，与对应编译日志里该方法进入高层编译队列的 `count` 逐一相等。此对照不执行缓存取段、列表扩容或排轨。
+- 只调整[测试预热](../../../android-tv/tests/DanmuEngineChecks.java)。每轮重置排轨器，先走 4084 毫秒的起始帧，再走 4100 至 6004 毫秒、间隔 16 毫秒的 120 帧，均相对第 180 窗起点。固定预热 16 轮后独立重置并测量一轮。修正后的 JFR 对照在预热中看到相同四次分配。正式计量仍覆盖全部 120 帧的进度更新、可见快照和排轨，沿用 `deltaBytes == 0L`，不重试，不扣除任何字节。
+- 用相同的生产类，交替串行启动两版各 16 个 JVM，参数为 `-XX:ActiveProcessorCount=2 -XX:-UsePerfData` 和 `--render-only`。旧版 6 次为 0、10 次为 144 字节。修正后 16 次均为 0。未切换编译策略。另在临时测试副本的第 61 帧将 `new byte[128]` 写入静态 `volatile` 字段，两次都报 144 字节失败。只在最后一帧写入 `new byte[1]` 时报 24 字节失败。故障注入和诊断参数均未写入测试入口。
+- 原运行器 `--render-only` 289 项及 `--clearance-only` 通过。本次仅验宿主离线绘制，未执行带回环 HTTP 的整套测试，未访问设备。该结果只说明当前 JVM 的测量行为。
+
+### 独立核对编译入队时机
+
+在仓库根目录使用 JDK 17。以下最小复现只在测试构建目录生成临时类和日志。逐次分配可能也包含方法句柄初始化的其他开销。用 144 字节所在的调用序号对照 `prefixSlot` 的 `task_queued`，不同 JVM 的序号可能变化。
+
+```powershell
+python -B -X utf8 android-tv/tests/run_danmu_checks.py --render-only
+$out = 'android-tv/build/danmu-check'
+@'
+import com.cloud.movie.tv.DanmuSegmentCache;
+import java.lang.invoke.*;
+import java.util.*;
+public class SlotAlloc {
+    public static void main(String[] args) throws Throwable {
+        var mx = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long tid = Thread.currentThread().getId();
+        var slot = MethodHandles.privateLookupIn(DanmuSegmentCache.class, MethodHandles.lookup())
+                .findStatic(DanmuSegmentCache.class, "prefixSlot",
+                        MethodType.methodType(int.class, short[].class, List.class, String.class));
+        short[] table = new short[4096];
+        List<?> rows = new ArrayList<>();
+        String id = "single";
+        long[] bytes = new long[75000];
+        int sum = 0;
+        for (int i = 0; i < bytes.length; i++) {
+            long start = mx.getThreadAllocatedBytes(tid);
+            sum += (int) slot.invokeExact(table, rows, id);
+            bytes[i] = mx.getThreadAllocatedBytes(tid) - start;
+        }
+        System.out.println("sum=" + sum);
+        for (int i = 0; i < bytes.length; i++)
+            if (bytes[i] != 0) System.out.println("call=" + (i + 1) + " bytes=" + bytes[i]);
+    }
+}
+'@ | Set-Content -Encoding ascii -LiteralPath "$out/SlotAlloc.java"
+javac -cp $out -d $out "$out/SlotAlloc.java"
+java -XX:+UnlockDiagnosticVMOptions -XX:+LogCompilation "-XX:LogFile=$out/slot.xml" -cp $out SlotAlloc
+Select-String -LiteralPath "$out/slot.xml" -Pattern 'task_queued.*prefixSlot'
+```
