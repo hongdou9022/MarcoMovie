@@ -31,11 +31,12 @@ def commands():
     for check in (
         "tv_danmu_render", "tv_danmu_ct101", "tv_playback_pressure",
         "tv_rebuffer_pause", "tv_buffer_recovery", "tv_home_remote", "tv_traffic_io",
-        "tv_home_input", "tv_audio_focus", "tv_first_play",
+        "tv_home_input", "tv_audio_focus", "tv_playback_refresh", "tv_first_play",
         "tv_audio_stall", "tv_segment_renewal", "tv_player_page", "tv_output_watchdog", "decoder",
     ):
         yield (f"android-tv/tests/run_{check}_checks.py",)
     yield ("android-tv/tests/run_tv_playback_diagnostics_checks.py", "--host-only")
+    yield ("android-tv/tests/diagnostics/ct136/test_check_log.py",)
     # The danmu JVM checks above fetch and verify each project's pinned JSON jar.
     for check in (
         "player_lifecycle", "persistence", "projection", "viewing_choices",
