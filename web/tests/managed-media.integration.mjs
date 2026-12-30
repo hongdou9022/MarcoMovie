@@ -34,11 +34,13 @@ const mf = new Miniflare({
 const root = await mf.ready;
 const db = await mf.getD1Database("DB");
 let checks=0;
+const loginMinutes=[];
 async function api(path,auth,body,method=body===undefined?"GET":"POST",expect=200,extra={}){
   const res=await mf.dispatchFetch(new URL(path.startsWith("/")?path:"/api/v2/"+path,root),{
     method,headers:{...(typeof auth==="string"?{Authorization:"Bearer "+auth}:auth),
       ...(body===undefined?{}:{"Content-Type":"application/json"}),...extra},
     body:body===undefined?undefined:JSON.stringify(body)});
+  if(path==="auth/login") loginMinutes.push(Math.floor(Date.now()/60000));
   const raw=await res.text();
   let data;try{data=JSON.parse(raw)}catch{data={}}
   assert.equal(res.status,expect,method+" "+path.split("/")[0]+" returned "+res.status+" "+(data.error||""));
@@ -330,6 +332,15 @@ try{
   await api(driveDevice,pad,undefined,"GET",401,{"If-None-Match":otherAccount.headers.get("etag")});
   console.log("PASS masked Web reads, device scope, reset, wrong account, encrypted storage and revocation");
   if(process.argv.includes("--browser")) {
+    // The role checks and this browser share the fixture's 20 logins/minute.
+    // Leave room for both form submissions without changing the service or its counters.
+    const minute=Math.floor(Date.now()/60000);
+    const used=loginMinutes.filter(t=>t===minute).length;
+    if(used+2>20){
+      console.log("Waiting for the next browser login window after",used,"fixture logins");
+      const end=(minute+1)*60000;
+      while(Date.now()<end) await new Promise(resolve=>setTimeout(resolve,end-Date.now()));
+    }
     const { chromium }=await import("playwright-core");
     const browser=await chromium.launch({channel:"msedge",headless:true});
     try {
@@ -337,6 +348,15 @@ try{
       page.setDefaultTimeout(7000);
       const errors=[];
       page.on("pageerror",e=>errors.push(e.name));
+      async function signIn(username){
+        await page.getByLabel("用户名",{exact:true}).fill(username);
+        await page.locator('[autocomplete="current-password"]').fill(pw);
+        const [reply]=await Promise.all([
+          page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/api/v2/auth/login"),
+          page.locator('[data-action="login"]').click()
+        ]);
+        assert.equal(reply.status(),200,"browser sign-in");
+      }
       const nav=key=>page.locator('[data-page="'+key+'"]').click();
       const click=(name,target=page)=>target.getByRole("button",{name,exact:true}).click();
       const dialog=page.getByRole("dialog");
@@ -361,9 +381,7 @@ try{
         assert.equal(await dialog.getByRole("alert").count(),0);
       };
       await page.goto(root.href);
-      await page.getByLabel("用户名",{exact:true}).fill("owner");
-      await page.locator('[autocomplete="current-password"]').fill(pw);
-      await page.locator('[data-action="login"]').click();
+      await signIn("owner");
       await nav("live");
       await click("新增直播源");
       await dialog.getByLabel("名称",{exact:true}).fill("夜间电影");
@@ -414,9 +432,7 @@ try{
       await page.setViewportSize({width:1366,height:900});
       await click("账户菜单");
       await click("退出登录");
-      await page.getByLabel("用户名",{exact:true}).fill("primary");
-      await page.locator('[autocomplete="current-password"]').fill(pw);
-      await page.locator('[data-action="login"]').click();
+      await signIn("primary");
       await nav("drives");
       assert.equal(await page.locator('[data-page="metadata"]').count(),0);
       assert.equal(await page.locator('[data-page="recycle-bin"]').count(),0);
