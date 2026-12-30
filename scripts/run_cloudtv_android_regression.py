@@ -23,6 +23,8 @@ def commands():
         yield ("scripts/test_cloudtv_identity.py", edition)
         yield (f"{tests}/run_viewing_refresh_checks.py",)
         yield (f"{tests}/run_viewing_webdav_boundary_checks.py",)
+    yield ("android-mobile/tests/run_mobile_history_persistence_checks.py",)
+    yield ("android-tv/tests/run_tv_history_boundary_checks.py",)
     for check in (
         "mobile_danmu_ct41", "mobile_danmu_ct100", "inline_danmu_feedback",
         "mobile_plugin_danmaku", "mobile_vod_recovery", "mobile_flight_episode", "mobile_player_handoff",
