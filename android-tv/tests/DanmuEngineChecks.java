@@ -79,6 +79,10 @@ public final class DanmuEngineChecks {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 1 && "--clearance-only".equals(args[0])) {
+            testTvScrollClearance();
+            return;
+        }
         if (args.length == 1 && "--render-only".equals(args[0])) {
             testBlockFilterAndReDoS();
             testDenseBoundarySnapshot();
@@ -87,6 +91,7 @@ public final class DanmuEngineChecks {
             testTvP90AdaptiveDegradation();
             testSpeedBoostMonotonicReAnchorAndModePurge(false);
             testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
+            testTvScrollClearance();
             testDanmuOwnershipAndStaleRejection();
             System.out.println("ALL OFFLINE DANMU RENDER CHECKS PASSED (" + passed + " assertions)");
             return;
@@ -106,6 +111,7 @@ public final class DanmuEngineChecks {
         testSeekStormDebounceAndCancellation();
         testRateLimitingAnd429RetryAfter();
         testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min();
+        testTvScrollClearance();
         testStrictEpisodeAndSeasonMatching();
         testDanmuOwnershipAndStaleRejection();
         testMatch404405FallbackErrorsAndTimeMs();
@@ -594,6 +600,106 @@ public final class DanmuEngineChecks {
             test.frame(scenario.equals("timeout") ? 1601 : 1300, rows);
             check(activeScroll(test.engine, "b") == null, "No stale burst after " + scenario);
         }
+    }
+
+    // Evaluate the two moving text rectangles independently of the allocator. Positions use
+    // quarter pixels times both durations, so a 24 px equality needs no rounding tolerance.
+    private static long scaledScrollGap(long t, long screen, long first, long second,
+            long delay, long firstDuration, long secondDuration) {
+        long right = (screen + first) * (firstDuration - t);
+        long left = screen * secondDuration - (screen + second) * (t - delay);
+        return left * firstDuration - right * secondDuration;
+    }
+
+    private static void testTvScrollClearance() {
+        LayoutEngine engine = new LayoutEngine();
+        int[] widths = {160, 320, 961, 1922, 3600, 5440}; // 40 to 1360 px, including 240.25 and 480.5
+        long[] durations = {6560, 8200};
+        int rejected = 0, unsafe = 0;
+        long base = 0;
+        for (int view : new int[] {1280, 1920, 3840}) {
+            int pairs = 0, safe = 0, denied = 0, leaked = 0;
+            for (long d1 : durations) for (long d2 : durations) {
+                for (int a : widths) for (int b : widths) {
+                    for (long delay = 0; delay <= d1; delay++) {
+                        long end = Math.min(d1, delay + d2);
+                        long entryGap = scaledScrollGap(delay, view * 4L, a, b, delay, d1, d2);
+                        long exitGap = scaledScrollGap(end, view * 4L, a, b, delay, d1, d2);
+                        // Relative velocity is constant. The gap attains its minimum at an endpoint.
+                        boolean fits = Math.min(entryGap, exitGap) >= 24L * 4 * d1 * d2;
+                        if (engine.allocateScrollLane(base, view, a / 4f, d1, 1) != 0)
+                            throw new AssertionError("previous pair has expired");
+                        boolean admitted = engine.allocateScrollLane(base + delay, view, b / 4f, d2, 1) == 0;
+                        base += d1 + d2 + 1;
+                        pairs++;
+                        if (fits) safe++;
+                        if (fits && !admitted) denied++;
+                        if (!fits && admitted) leaked++;
+                    }
+                }
+            }
+            System.out.printf("TV width=%d pairs=%d safe=%d admitted=%d falseRejects=%d unsafe=%d%n",
+                    view, pairs, safe, safe - denied + leaked, denied, leaked);
+            rejected += denied;
+            unsafe += leaked;
+        }
+        check(unsafe == 0, "No unsafe scroll pair admitted across TV sizes and speeds");
+
+        // A wide fixed comment blocks its own lane for the full overlap. The other lane
+        // has an 80 px roll. At its exit a 1360 px follower has 23.6, 24 or 24.4 px left.
+        for (int pinMode : new int[] {5, 4}) {
+            for (int delay : new int[] {3459, 3460, 3461}) {
+                engine.reset();
+                List<DanmuItem> rows = Arrays.asList(
+                        new DanmuItem("pin", 0, pinMode, 0, "pin"),
+                        new DanmuItem("front", 0, 1, 0, "front"),
+                        new DanmuItem("back", delay, 1, 0, "back"));
+                for (int t : new int[] {0, 2000, delay, 3999, 4000, 6000, 8199, 8200}) {
+                    clearanceFrame(engine, rows, t, 2);
+                    ActiveSlot pin = activeScroll(engine, "pin");
+                    ActiveSlot front = activeScroll(engine, "front");
+                    ActiveSlot back = activeScroll(engine, "back");
+                    if ((pin != null) != (t < 4000) || pin != null && pin.lane != (pinMode == 5 ? 0 : 1))
+                        throw new AssertionError("fixed comment lane or deadline " + t);
+                    if ((front != null) != (t < 8200)) throw new AssertionError("front lifetime " + t);
+                    if ((back != null) != (t >= delay && delay >= 3460))
+                        throw new AssertionError("follower admission delay=" + delay + " at " + t + " pin=" + pinMode);
+                    if (back != null && (back.startMs != delay || back.lane != (pinMode == 5 ? 1 : 0)
+                            || front != null && back.x - front.x - front.widthPx < 24))
+                        throw new AssertionError("TV clearance on shared lane " + t);
+                }
+                check(engine.getVisibleAdmissions() == (delay < 3460 ? 2 : 3),
+                        "TV pin " + pinMode + " protects its row at follower delay " + delay);
+            }
+        }
+        check(rejected == 0, "All safe pairs admitted, false rejects=" + rejected);
+        // Narrow rounding of 1920 + width to a float would erase both differences.
+        for (float width : new float[] {Math.nextDown(1360f), Math.nextUp(1360f)}) {
+            engine.reset();
+            engine.allocateScrollLane(0, 1920, 80, 8200, 1);
+            boolean admitted = engine.allocateScrollLane(3460, 1920, width, 8200, 1) == 0;
+            check(admitted == (width < 1360), "Fractional width at the 24 px threshold " + width);
+        }
+
+        List<DanmuItem> burst = Arrays.asList(
+                new DanmuItem("front", 0, 1, 0, "front"),
+                new DanmuItem("first", 3000, 1, 0, "first"),
+                new DanmuItem("retry", 3000, 1, 0, "retry"));
+        for (int retryAt : new int[] {3460, 3600, 3601}) {
+            engine.reset();
+            for (int t : new int[] {0, 3000, 3459}) clearanceFrame(engine, burst, t, 1);
+            check(engine.getActiveCount() == 1, "No unsafe whole-second retry before 3460 ms");
+            clearanceFrame(engine, burst, retryAt, 1);
+            ActiveSlot retry = activeScroll(engine, "retry");
+            check(activeScroll(engine, "first") == null && (retryAt == 3601 ? retry == null
+                            : retry != null && retry.startMs == retryAt && retry.durationMs == 8200),
+                    "TV whole-second retry keeps the 600 ms limit at " + retryAt);
+        }
+    }
+
+    private static void clearanceFrame(LayoutEngine engine, List<DanmuItem> items, long now, int rows) {
+        engine.step(now, items, 1920, 1080, 48, 0, 104, 1, rows, 64,
+                8200, true, true, true, text -> "front".equals(text) ? 80 : "pin".equals(text) ? 1600 : 1360);
     }
 
     private static void testCollisionFreeLinearKinematics() {

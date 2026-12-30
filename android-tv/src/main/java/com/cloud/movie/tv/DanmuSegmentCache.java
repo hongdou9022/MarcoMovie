@@ -1123,8 +1123,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
         private static final int DROPPED_TABLE_SIZE = 8192;
 
         private final double[] entryClearTimeMs = new double[MAX_SUPPORTED_LANES];
-        private final double[] tailExitTimeMs = new double[MAX_SUPPORTED_LANES];
-        private final double[] prevVelocity = new double[MAX_SUPPORTED_LANES];
+        private final long[] tailExitTimeMs = new long[MAX_SUPPORTED_LANES];
         private final long[] topPinnedUntilMs = new long[MAX_SUPPORTED_LANES];
         private final long[] bottomPinnedUntilMs = new long[MAX_SUPPORTED_LANES];
         private final ActiveSlot[] slots = new ActiveSlot[MAX_ACTIVE_SLOTS];
@@ -1202,8 +1201,8 @@ public final class DanmuSegmentCache implements AutoCloseable {
         }
 
         private void clearScroll(int row) {
-            entryClearTimeMs[row] = tailExitTimeMs[row] = Double.NEGATIVE_INFINITY;
-            prevVelocity[row] = 0;
+            entryClearTimeMs[row] = Double.NEGATIVE_INFINITY;
+            tailExitTimeMs[row] = Long.MIN_VALUE;
         }
 
         // A feed with whole-second timestamps can put more scrolls at one instant
@@ -1261,7 +1260,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             slot.startMs = start;
             slot.durationMs = duration;
             slot.widthPx = width;
-            slot.velocityPxPerMs = (viewWidth + width) / (double) duration;
+            slot.velocityPxPerMs = (viewWidth + (double) width) / duration;
             slot.countedVisible = false;
         }
 
@@ -1293,15 +1292,17 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 long startMs, float viewWidthPx, float textWidthPx, long durationMs,
                 int maxRows, int blockedLanes) {
             int rows = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, maxRows));
-            double vCurr = (viewWidthPx + textWidthPx) / (double) durationMs;
-            double arriveLeftMs = startMs + (viewWidthPx / vCurr);
+            double travelPx = viewWidthPx + (double) textWidthPx;
+            double travelLimit = (viewWidthPx - (double) CLEARANCE_PX) * durationMs;
             for (int r = 0; r < rows; r++) {
                 if ((blockedLanes & (1 << r)) != 0) continue;
                 if ((double) startMs < entryClearTimeMs[r]) continue;
-                if (vCurr > prevVelocity[r] && arriveLeftMs < tailExitTimeMs[r]) continue;
-                entryClearTimeMs[r] = startMs + (textWidthPx + CLEARANCE_PX) / vCurr;
-                tailExitTimeMs[r] = startMs + durationMs + (CLEARANCE_PX / vCurr);
-                prevVelocity[r] = vCurr;
+                // The gap is linear. At the previous tail's actual exit, the new head
+                // must still be at x >= CLEARANCE_PX. Compare before dividing by duration.
+                if (tailExitTimeMs[r] > startMs
+                        && (tailExitTimeMs[r] - startMs) * travelPx > travelLimit) continue;
+                entryClearTimeMs[r] = startMs + (textWidthPx + (double) CLEARANCE_PX) * durationMs / travelPx;
+                tailExitTimeMs[r] = startMs + durationMs;
                 return r;
             }
             return -1;
@@ -1638,7 +1639,7 @@ public final class DanmuSegmentCache implements AutoCloseable {
             for (int i = 0; i < MAX_ACTIVE_SLOTS; i++) {
                 ActiveSlot slot = slots[i];
                 if (!slot.active || slot.mode == 1) continue; // Scroll allocator handles catch-up.
-                double speed = (viewW + width) / (double) duration;
+                double speed = (viewW + (double) width) / duration;
                 if (!passesOutsidePin(start, duration, speed, slot.startMs,
                         slot.startMs + slot.durationMs, (viewW - slot.widthPx) * .5 - CLEARANCE_PX))
                     mask |= 1 << slot.lane;
