@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Tracks;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
@@ -35,6 +36,8 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
     private final long start = SystemClock.uptimeMillis();
     private volatile MainActivity activity;
     private volatile String fault;
+    private volatile String playerFault;
+    private volatile String transition;
     private volatile String last = "initial";
     private Bundle args;
     private String stage = "isolation", phase, witness;
@@ -73,6 +76,7 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         final ExoPlayer player;
         final String uri;
         final int session;
+        final int number;
         int loads, frames;
         boolean retired;
 
@@ -81,6 +85,7 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
             this.player = player;
             this.uri = uri;
             session = activity.playbackSessionId;
+            number = opened + 1;
         }
 
         @Override public void onLoadStarted(EventTime event, LoadEventInfo info, MediaLoadData data) {
@@ -98,7 +103,25 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         }
 
         @Override public void onPlayerError(EventTime event, PlaybackException error) {
-            fault = "player_" + error.errorCode;
+            // A timeout while releasing the previous decoder can be delivered after the
+            // probe has begun checking its successor. Keep the failure and the real owner.
+            if (playerFault == null) {
+                Throwable cause = error.getCause();
+                String operation = "other";
+                if (cause instanceof ExoTimeoutException) {
+                    int op = ((ExoTimeoutException) cause).timeoutOperation;
+                    operation = op == ExoTimeoutException.TIMEOUT_OPERATION_RELEASE ? "release"
+                            : op == ExoTimeoutException.TIMEOUT_OPERATION_DETACH_SURFACE ? "detach"
+                            : op == ExoTimeoutException.TIMEOUT_OPERATION_SET_FOREGROUND_MODE ? "foreground"
+                            : "unknown_timeout";
+                }
+                playerFault = "player=" + number + " session=" + session
+                        + " currentSession=" + activity.playbackSessionId
+                        + " bound=" + (activity.player == owner) + " released=" + retired
+                        + " code=" + error.errorCode + " operation=" + operation
+                        + " at=" + (SystemClock.uptimeMillis() - start);
+            }
+            if (fault == null) fault = "player_" + error.errorCode;
         }
 
         @Override public void onPlayerReleased(EventTime time) {
@@ -269,14 +292,28 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
         }, 60000);
     }
 
+    private void measure(String action, Runnable change) {
+        int previous = activity.playbackSessionId;
+        long t = SystemClock.uptimeMillis();
+        long cpu = SystemClock.currentThreadTimeMillis();
+        try {
+            change.run();
+        } finally {
+            transition = "op=" + action + " from=" + previous + " to=" + activity.playbackSessionId
+                    + " elapsed=" + (SystemClock.uptimeMillis() - t)
+                    + " cpu=" + (SystemClock.currentThreadTimeMillis() - cpu);
+        }
+    }
+
     private void switchEpisodes() throws Exception {
         play("A1", fixture.a1, 1, 0);
         await("next", 60000, () -> {
             expected = fixture.a2;
             requestTime = SystemClock.uptimeMillis();
-            check(activity.playbackControls.step(1), "step");
+            measure("next", () -> check(activity.playbackControls.step(1), "step"));
             return true;
         });
+        report(transition);
         play("A2", fixture.a2, 2, 0);
         play("A2_seek", fixture.a2, 2, advance(600000));
         int[] anchor = new int[1];
@@ -289,9 +326,11 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
             anchor[0] = to.resumePosMs;
             PlaybackControls.markSleepTimerInPlaceSwitch();
             requestTime = SystemClock.uptimeMillis();
-            a.changeEpisode(fixture.site, fixture.video, to.line, to.episode, to.resumePosMs);
+            measure("line", () -> a.changeEpisode(fixture.site, fixture.video, to.line,
+                    to.episode, to.resumePosMs));
             return true;
         });
+        report(transition);
         play("B2", fixture.b2, 3, anchor[0]);
         // A second, distinct seek makes stale A2 progress detectable after restart.
         play("B2_seek", fixture.b2, 3, advance(180000));
@@ -304,11 +343,12 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
                     && !a.player.isSeekInFlight() && !a.seekBatch.belongsTo(a.player, a.playbackSessionId), "exit_owner");
             exitPosition = a.player.getCurrentPosition();
             exitTime = System.currentTimeMillis();
-            a.leavePlayback();
+            measure("exit", a::leavePlayback);
             check(a.player == null && a.playbackControls == null && a.playbackClock == null
                     && a.activeLine == null && a.activeEpisode == null, "not_detached");
             return true;
         });
+        report(transition);
         await("returned", 90000, () -> {
             boolean returned = home();
             last = "home=" + returned + " opened=" + opened + " released=" + released;
@@ -383,6 +423,8 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
             result.putString("ct135switch", ok ? "PASS_" + phase : "FAIL_" + stage + "_" + error);
             result.putInt("pid", pid);
             if (!ok) result.putString("last", last);
+            if (!ok && transition != null) result.putString("transition", transition);
+            if (playerFault != null) result.putString("playerError", playerFault);
             if (ok && witness != null) result.putString("receipt", witness);
             finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, result);
         }
