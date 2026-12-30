@@ -21,6 +21,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import com.cloud.movie.tv.Ct136Data.Row;
@@ -85,7 +86,7 @@ public final class Ct136Draw extends Instrumentation {
             presentation = new Presentation(context, display.getDisplay());
             presentation.getWindow().setType(WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION);
             root = new FrameLayout(presentation.getContext()) {
-                // Attach the real View, but exclude automatic draws between our explicit media ticks.
+                // Only the software canvas should draw the probe child.
                 @Override protected void dispatchDraw(Canvas canvas) {}
             };
             presentation.setContentView(root);
@@ -172,25 +173,26 @@ public final class Ct136Draw extends Instrumentation {
     private final class Replay implements DanmakuView.Clock {
         final Ct136Data data;
         final boolean classic;
-        final float speed;
+        final Ct136Data.Ticks ticks;
         final String key;
         final Row[] rows;
         InkCanvas canvas;
         DanmuConfig profile;
-        int at, frame, peak, minCap;
+        int unique, peak, minCap;
+        long admissions;
         float widthError, maxWidthError, px;
         long start, prepUs, firstDrawUs, firstInkUs = -1, firstInkDrawUs, drawNs;
 
         Replay(Ct136Data data, boolean classic, float speed) {
             this.data = data;
             this.classic = classic;
-            this.speed = speed;
+            ticks = new Ct136Data.Ticks(hz, speed);
             rows = new Row[data.rows.length];
             key = "sample=" + data.name + " profile=" + (classic ? "classic" : "default")
                     + " speed=" + speed + " hz=" + hz;
         }
 
-        public int position() { return data.minute + at; }
+        public int position() { return data.minute + ticks.at; }
         public boolean playing() { return true; }
 
         void prepare() {
@@ -201,10 +203,11 @@ public final class Ct136Draw extends Instrumentation {
             cfg.enabled = true;
             profile = classic ? DanmuSettingsPanel.classicDisplay(cfg.build()) : cfg.build();
             view.applyConfig(profile);
-            view.setPlaySpeed(speed);
+            view.setPlaySpeed(ticks.speed);
+            view.setVisibility(View.INVISIBLE);
             root.addView(view, new FrameLayout.LayoutParams(W, H));
             view.layout(0, 0, W, H);
-            require(view.isShown() && view.isAttachedToWindow(), "overlay not attached");
+            require(view.isAttachedToWindow(), "overlay not attached");
             px = view.textSize * view.getResources().getDisplayMetrics().scaledDensity;
             Paint measure = new Paint(view.paint);
             measure.setTextSize(px);
@@ -229,13 +232,13 @@ public final class Ct136Draw extends Instrumentation {
 
         void draw() {
             require(view.isShown() && view.getWidth() == W && view.getHeight() == H, "overlay geometry");
-            canvas.at = at;
+            int at = canvas.at = ticks.at;
             bitmap.eraseColor(Color.TRANSPARENT);
             long begin = SystemClock.elapsedRealtimeNanos();
             view.draw(canvas);
             long end = SystemClock.elapsedRealtimeNanos();
             drawNs += end - begin;
-            if (frame == 0) firstDrawUs = (end - begin) / 1000;
+            if (ticks.frames == 1) firstDrawUs = (end - begin) / 1000;
             if (canvas.hits > 0 && firstInkUs < 0) {
                 firstInkUs = (end - start) / 1000;
                 firstInkDrawUs = (end - begin) / 1000;
@@ -246,22 +249,35 @@ public final class Ct136Draw extends Instrumentation {
                     continue;
                 Row row = canvas.textRows.get(slot.text);
                 require(row != null && Math.abs(row.width - slot.widthPx) <= 1f, "slot width or identity");
-                if (row.slot < 0) row.slot = at;
+                if (row.slot < 0) {
+                    row.slot = at;
+                    unique++;
+                }
                 count++;
             }
+            // Compare the real counter and the observed IDs in the very same UI turn.
+            admissions = view.layoutEngine.getVisibleAdmissions();
+            if (admissions != unique) throw new AssertionError("admission mismatch atMs=" + at
+                    + " admissions=" + admissions + " unique=" + unique);
             peak = Math.max(peak, count);
             minCap = Math.min(minCap, view.getEffectiveMaxRows());
         }
 
         boolean batch() {
             long end = SystemClock.elapsedRealtime() + 32;
-            do {
-                at = Ct136Data.mediaMs(frame, hz, speed);
-                if (at >= 60000) return false;
-                draw();
-                frame++;
-            } while (SystemClock.elapsedRealtime() < end);
-            return true;
+            require(view.layoutEngine.getVisibleAdmissions() == admissions, "unmeasured draw between batches");
+            view.setVisibility(View.VISIBLE);
+            try {
+                do {
+                    if (!ticks.advance()) return false;
+                    draw();
+                } while (SystemClock.elapsedRealtime() < end);
+                return true;
+            } finally {
+                // The framework can refresh an invalidated child's display list
+                // independently of the parent's dispatchDraw. Do not advance it.
+                view.setVisibility(View.INVISIBLE);
+            }
         }
 
         void checkHidden() {
@@ -269,8 +285,9 @@ public final class Ct136Draw extends Instrumentation {
             DanmuConfig.Builder off = profile.toBuilder();
             off.showScroll = off.showTop = off.showBottom = false;
             view.applyConfig(off.build());
+            require(view.isShown(), "hidden test requires an attached visible overlay");
             view.onSeekInitiated();
-            at = canvas.at = 19000;
+            ticks.at = canvas.at = 19000;
             view.onSeekSettled(position());
             bitmap.eraseColor(Color.TRANSPARENT);
             view.draw(canvas);
@@ -297,13 +314,13 @@ public final class Ct136Draw extends Instrumentation {
             }
             long elapsedUs = (SystemClock.elapsedRealtimeNanos() - start) / 1000;
             Window[] windows = {new Window(0), new Window(30000)};
-            int step = Ct136Data.stepBound(hz, speed);
+            int step = Ct136Data.stepBound(hz, ticks.speed);
             for (Row row : rows) windows[row.stamp / 30000].add(row, step);
-            long admissions = ui(() -> view.layoutEngine.getVisibleAdmissions());
+            require(ui(() -> view.layoutEngine.getVisibleAdmissions()) == admissions, "unmeasured draw after batch");
             for (Window w : windows) log("WINDOW " + key + " " + w.report(data.minute));
             log("COST " + key + " widthInput=" + (data.historicalPx ? "historicalPx" : "estimatedEm")
                     + " textPx=" + px + " meanErrPx=" + widthError / rows.length + " maxErrPx=" + maxWidthError
-                    + " frames=" + frame + " minRowCap=" + minCap + " peak=" + peak + " admissions=" + admissions
+                    + " frames=" + ticks.frames + " minRowCap=" + minCap + " peak=" + peak + " admissions=" + admissions
                     + " lateLimitMs=" + (600 + step) + " prepUs=" + prepUs + " firstDrawUs=" + firstDrawUs
                     + " firstInkUs=" + firstInkUs + " firstInkDrawUs=" + firstInkDrawUs
                     + " totalDrawUs=" + drawNs / 1000 + " elapsedUs=" + elapsedUs);
