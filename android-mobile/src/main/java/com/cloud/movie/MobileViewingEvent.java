@@ -19,8 +19,17 @@ final class MobileViewingEvent {
         return new MobileViewingEvent(null, conflict, false);
     }
 
-    static MobileViewingEvent card(String kind, boolean remove, String media, String line,
-            String edition, String episode, JSONObject source, JSONObject old, long rev) throws JSONException {
+    static MobileViewingEvent card(
+            String kind,
+            boolean remove,
+            String media,
+            String line,
+            String edition,
+            String episode,
+            JSONObject source,
+            JSONObject old,
+            long rev)
+            throws JSONException {
         JSONObject op;
         if ("favorite".equals(kind)) {
             op = LibraryWire.op(remove ? "favorite.remove" : "favorite.add", media, rev);
@@ -28,19 +37,33 @@ final class MobileViewingEvent {
             op = LibraryWire.op("history.remove", media, rev).put("clearProgress", false);
         } else {
             // A line can carry multiple versions and multiple bindings for the same episode.
-            if (old != null && !old.optBoolean("hidden") && episode.equals(old.optString("episodeId"))
-                    && line.equals(old.optString("lineId")) && edition.equals(old.optString("editionId", "main"))
-                    && (source == null || source.getString("sourceId").equals(old.optString("sourceId")))) {
+            if (old != null
+                    && !old.optBoolean("hidden")
+                    && episode.equals(old.optString("episodeId"))
+                    && line.equals(old.optString("lineId"))
+                    && edition.equals(old.optString("editionId", "main"))
+                    && (source == null
+                            || source.getString("sourceId").equals(old.optString("sourceId")))) {
                 return skip(null);
             }
-            op = LibraryWire.op("history.update", media, rev).put("lineId", line)
-                    .put("editionId", edition).put("episodeId", episode);
+            op =
+                    LibraryWire.op("history.update", media, rev)
+                            .put("lineId", line)
+                            .put("editionId", edition)
+                            .put("episodeId", episode);
         }
         return new MobileViewingEvent(op, null, false);
     }
 
-    static MobileViewingEvent progress(JSONObject edit, JSONObject old, JSONObject source,
-            String media, String edition, String episode, String session, String anchorKey)
+    static MobileViewingEvent progress(
+            JSONObject edit,
+            JSONObject old,
+            JSONObject source,
+            String media,
+            String edition,
+            String episode,
+            String session,
+            String anchorKey)
             throws JSONException {
         JSONObject row = edit.getJSONObject("row");
         String intent = "tick";
@@ -66,12 +89,20 @@ final class MobileViewingEvent {
             long position = row.optLong("position"), previous = old.getLong("positionMs");
             if (edit.optBoolean("seek") && position != previous) intent = "seek";
             else if (position < previous) return skip("位置回退需确认");
-            else if (position == previous && LibraryWire.complete(row) == old.optBoolean("completed"))
-                return skip(null);
+            else if (position == previous
+                    && LibraryWire.complete(row) == old.optBoolean("completed")) return skip(null);
         }
         // Takeover sends the peer position first. Only its receipt releases the local position.
-        JSONObject op = LibraryWire.play(media, edition, episode, row, old,
-                old == null ? 0 : old.getLong("_rev"), session, intent);
+        JSONObject op =
+                LibraryWire.play(
+                        media,
+                        edition,
+                        episode,
+                        row,
+                        old,
+                        old == null ? 0 : old.getLong("_rev"),
+                        session,
+                        intent);
         return new MobileViewingEvent(op, null, "takeover".equals(intent));
     }
 }

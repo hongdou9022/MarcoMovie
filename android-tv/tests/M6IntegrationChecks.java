@@ -284,13 +284,23 @@ final class M6IntegrationChecks {
     private static void checkWebsitePluginPolicy() throws Exception {
         String uri = "https://tv.测试域.example:8443/插件.jar";
         String checksum = ";md5;0123456789abcdef0123456789abcdef";
-        for (String api : new String[]{"csp_JPJGuard", "csp_JpysGuard", "csp_T4Guard"}) {
-            org.json.JSONObject entry = new org.json.JSONObject().put("key", "ct_test")
-                    .put("type", 3).put("api", api).put("jar", uri + checksum);
-            String raw = new org.json.JSONObject().put("sites", new org.json.JSONArray().put(entry)).toString();
+        for (String api : new String[] {"csp_JPJGuard", "csp_JpysGuard", "csp_T4Guard"}) {
+            org.json.JSONObject entry =
+                    new org.json.JSONObject()
+                            .put("key", "ct_test")
+                            .put("type", 3)
+                            .put("api", api)
+                            .put("jar", uri + checksum);
+            String raw =
+                    new org.json.JSONObject()
+                            .put("sites", new org.json.JSONArray().put(entry))
+                            .toString();
             Cms.Site site = Cms.parseConfig(raw, "").sites.get(0);
-            check(TvWebsiteSources.allowed(site) && CloudTvManagedSites.csp(site)
-                    && site.jar.equals(uri + checksum), "TV IDN site accepted intact " + api);
+            check(
+                    TvWebsiteSources.allowed(site)
+                            && CloudTvManagedSites.csp(site)
+                            && site.jar.equals(uri + checksum),
+                    "TV IDN site accepted intact " + api);
         }
         Cms.Site site = new Cms.Site();
         site.api = "csp_T4Guard";
@@ -298,11 +308,19 @@ final class M6IntegrationChecks {
         String cleartext = uri.replace("https:", "http:");
         site.jar = cleartext + checksum;
         check(TvWebsiteSources.allowed(site), "TV HTTP with valid checksum");
-        for (String blocked : new String[]{cleartext, uri + ";md5;bad", uri + checksum + checksum,
-                "file:///test.jar", "https://user@测试域.example/p.jar", "https://测试域.example:-1/p.jar"}) {
+        for (String blocked :
+                new String[] {
+                    cleartext,
+                    uri + ";md5;bad",
+                    uri + checksum + checksum,
+                    "file:///test.jar",
+                    "https://user@测试域.example/p.jar",
+                    "https://测试域.example:-1/p.jar"
+                }) {
             site.jar = blocked;
             String issue = TvWebsiteSources.unavailableReason(site);
-            check(!CloudTvManagedSites.csp(site) && !issue.isEmpty() && !issue.contains("测试域"),
+            check(
+                    !CloudTvManagedSites.csp(site) && !issue.isEmpty() && !issue.contains("测试域"),
                     "TV blocked plug-in with redacted reason");
         }
     }
@@ -310,12 +328,16 @@ final class M6IntegrationChecks {
     public static void main(String[] args) throws Exception {
         checkWebsitePluginPolicy();
         for (TvSettingsRegistry.CategorySpec category : TvSettingsRegistry.CATEGORIES) {
-            check(TvSettingsRegistry.resolveCategoryIndex(category.id) == category.index
-                            && TvSettingsRegistry.resolveCategoryIndex(category.title) == category.index
-                            && TvSettingsRegistry.resolveCategoryIndex(category.navTag) == category.index,
+            check(
+                    TvSettingsRegistry.resolveCategoryIndex(category.id) == category.index
+                            && TvSettingsRegistry.resolveCategoryIndex(category.title)
+                                    == category.index
+                            && TvSettingsRegistry.resolveCategoryIndex(category.navTag)
+                                    == category.index,
                     "TV settings navigation round trip for " + category.id);
         }
-        check(TvSettingsRegistry.CAT_DATA_SYNC.equals(
+        check(
+                TvSettingsRegistry.CAT_DATA_SYNC.equals(
                         TvSettingsRegistry.resolveInitialHomeEntryCategory("updates_diag")),
                 "TV legacy update category opens Storage and About");
         Path root = Paths.get(".").toAbsolutePath().normalize();
@@ -325,11 +347,16 @@ final class M6IntegrationChecks {
         String regSrc = readSrc(root, tvDir + "TvSettingsRegistry.java");
         String setSrc = readSrc(root, tvDir + "SettingsScreen.java");
         String account = readSrc(root, tvDir + "TvAccountPage.java");
-        String mediaPanel = account.substring(account.indexOf("} else if (section == MEDIA) {"),
-                account.indexOf("} else if (section == DEVICES || section == REVOKE) devices();"));
-        check(mediaPanel.contains("网站管理员统一配置，所有账号共用")
+        String mediaPanel =
+                account.substring(
+                        account.indexOf("} else if (section == MEDIA) {"),
+                        account.indexOf(
+                                "} else if (section == DEVICES || section == REVOKE) devices();"));
+        check(
+                mediaPanel.contains("网站管理员统一配置，所有账号共用")
                         && !mediaPanel.contains("仅当前账号生效")
-                        && mediaPanel.contains("TvTmdbArtworkClient.statusSummary(a), PURPLE, null)")
+                        && mediaPanel.contains(
+                                "TvTmdbArtworkClient.statusSummary(a), PURPLE, null)")
                         && mediaPanel.contains("刷新网站配置")
                         && mediaPanel.contains("this::refresh")
                         && !mediaPanel.contains("EditText"),
@@ -366,7 +393,8 @@ final class M6IntegrationChecks {
                                 TvSettingsRegistry.categoryIdForRowTag("settings-tmdb-artwork")),
                 "TvSettingsRegistry registers settings-tmdb-artwork under CAT_MEDIA");
         check(
-                setSrc.contains("TvAccountPage.openMedia(a)") && !setSrc.contains("tmdbArtworkDialog")
+                setSrc.contains("TvAccountPage.openMedia(a)")
+                        && !setSrc.contains("tmdbArtworkDialog")
                         && setSrc.contains("\"极简无框影院（默认）\"")
                         && setSrc.contains("\"专业双层无大框仪表面板\"")
                         && setSrc.contains("modernStyle ? \"极简无框影院\" : \"专业双层无大框仪表面板\"")

@@ -24,20 +24,41 @@ public final class MobilePlaybackPolicyChecks {
         Cms.Line blocked = line("blocked", "2");
         Cms.Line preferred = line("preferred", "1", "EP02");
         Cms.Line backup = line("backup", "第2集");
-        java.util.List<Cms.Line> ranked = java.util.Arrays.asList(null, current, tried,
-                line("wrong", "第3集"), line("ambiguous", "2", "EP02"), blocked, preferred, backup);
+        java.util.List<Cms.Line> ranked =
+                java.util.Arrays.asList(
+                        null,
+                        current,
+                        tried,
+                        line("wrong", "第3集"),
+                        line("ambiguous", "2", "EP02"),
+                        blocked,
+                        preferred,
+                        backup);
         java.util.Set<String> seen = java.util.Collections.singleton("tried");
         java.util.List<Cms.Line> checked = new java.util.ArrayList<>();
-        MobileRecoveryTarget result = MobileRecoveryTarget.first(current, selected, seen, ranked,
-                (candidate, episode) -> {
-                    checked.add(candidate);
-                    return candidate != blocked;
-                });
+        MobileRecoveryTarget result =
+                MobileRecoveryTarget.first(
+                        current,
+                        selected,
+                        seen,
+                        ranked,
+                        (candidate, episode) -> {
+                            checked.add(candidate);
+                            return candidate != blocked;
+                        });
         check(checked.equals(java.util.Arrays.asList(blocked, preferred)));
-        check(result != null && result.line == preferred && result.episode == preferred.episodes.get(1));
+        check(
+                result != null
+                        && result.line == preferred
+                        && result.episode == preferred.episodes.get(1));
         check(MobileRecoveryTarget.first(current, selected, seen, ranked, (l, e) -> false) == null);
-        check(MobileRecoveryTarget.first(current, selected, seen, ranked, (l, e) -> l == backup).line == backup);
-        check(!result.episode.media.has("_lineHopCount") && !result.episode.media.has("_triedLines"));
+        check(
+                MobileRecoveryTarget.first(current, selected, seen, ranked, (l, e) -> l == backup)
+                                .line
+                        == backup);
+        check(
+                !result.episode.media.has("_lineHopCount")
+                        && !result.episode.media.has("_triedLines"));
 
         // The resolver may have renamed the failed media. Use its attempted lines
         // but continue matching against the user's original episode selection.
@@ -46,10 +67,15 @@ public final class MobilePlaybackPolicyChecks {
         Cms.Episode resolved = new Cms.Episode();
         resolved.name = "resolved";
         PlaybackLineSelection.markHop(null, tried, resolved);
-        MobileRecoveryTarget retry = MobileRecoveryTarget.afterError(
-                null, null, video, current, resolved, selected);
-        check(retry != null && retry.line == preferred && retry.episode == preferred.episodes.get(1));
-        check(resolved.media.optInt("_lineHopCount") == 1 && !retry.episode.media.has("_lineHopCount"));
+        MobileRecoveryTarget retry =
+                MobileRecoveryTarget.afterError(null, null, video, current, resolved, selected);
+        check(
+                retry != null
+                        && retry.line == preferred
+                        && retry.episode == preferred.episodes.get(1));
+        check(
+                resolved.media.optInt("_lineHopCount") == 1
+                        && !retry.episode.media.has("_lineHopCount"));
     }
 
     public static void main(String[] args) throws Exception {

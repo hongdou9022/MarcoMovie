@@ -9,10 +9,14 @@ final class TvBufferRecoveryClock {
 
     static int limit(int mode) {
         switch (mode) {
-            case 1: return 5000;
-            case 2: return 15000;
-            case 3: return Integer.MAX_VALUE;
-            default: return 8000;
+            case 1:
+                return 5000;
+            case 2:
+                return 15000;
+            case 3:
+                return Integer.MAX_VALUE;
+            default:
+                return 8000;
         }
     }
 
@@ -23,7 +27,9 @@ final class TvBufferRecoveryClock {
         java.util.Arrays.fill(lengths, 0);
     }
 
-    TvBufferRecoveryClock() { suspend(); }
+    TvBufferRecoveryClock() {
+        suspend();
+    }
 
     /** A pause, seek, offline interval, or actual playback movement restarts the window. */
     boolean observe(long now, long currentPosition, boolean eligible, int mode) {
@@ -44,7 +50,8 @@ final class TvBufferRecoveryClock {
                 previous += lengths[i];
             }
         }
-        return elapsed >= limit(mode) || (runs >= 3 && elapsed >= 3000 && elapsed + previous > limit(mode));
+        return elapsed >= limit(mode)
+                || (runs >= 3 && elapsed >= 3000 && elapsed + previous > limit(mode));
     }
 
     /** Only completed, eligible buffering intervals contribute to the rolling window. */

@@ -195,7 +195,8 @@ final class MobileImmersiveBackdropView extends View {
             curW = currentBitmap.getWidth();
             curH = currentBitmap.getHeight();
         }
-        int effectiveSlotW = slotWidthPx > 0 ? slotWidthPx : Math.max(getWidth(), getMeasuredWidth());
+        int effectiveSlotW =
+                slotWidthPx > 0 ? slotWidthPx : Math.max(getWidth(), getMeasuredWidth());
         return shouldAcceptArtworkReplacement(
                 curW,
                 curH,

@@ -521,7 +521,8 @@ final class CrashReportDialog {
                                                 a, chosen, res.errorMessage, preparedFallback);
                                     }
                                 } catch (Throwable t) {
-                                    AppLog.w("CrashReportDialog", "Failed to show submit result", t);
+                                    AppLog.w(
+                                            "CrashReportDialog", "Failed to show submit result", t);
                                     if (preparedFallback != null
                                             && preparedFallback.server != null
                                             && activeShareServer != preparedFallback.server) {

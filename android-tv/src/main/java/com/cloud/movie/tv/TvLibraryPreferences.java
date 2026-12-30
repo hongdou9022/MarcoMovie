@@ -23,21 +23,49 @@ final class TvLibraryPreferences implements SharedPreferences {
         return movie;
     }
 
-    public Map<String, ?> getAll() { return file.getAll(); }
-    public String getString(String key, String fallback) { return file.getString(key, fallback); }
+    public Map<String, ?> getAll() {
+        return file.getAll();
+    }
+
+    public String getString(String key, String fallback) {
+        return file.getString(key, fallback);
+    }
+
     public Set<String> getStringSet(String key, Set<String> fallback) {
         return file.getStringSet(key, fallback);
     }
-    public int getInt(String key, int fallback) { return file.getInt(key, fallback); }
-    public long getLong(String key, long fallback) { return file.getLong(key, fallback); }
-    public float getFloat(String key, float fallback) { return file.getFloat(key, fallback); }
-    public boolean getBoolean(String key, boolean fallback) { return file.getBoolean(key, fallback); }
-    public boolean contains(String key) { return file.contains(key); }
-    public Editor edit() { return file.edit(); }
-    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
+
+    public int getInt(String key, int fallback) {
+        return file.getInt(key, fallback);
+    }
+
+    public long getLong(String key, long fallback) {
+        return file.getLong(key, fallback);
+    }
+
+    public float getFloat(String key, float fallback) {
+        return file.getFloat(key, fallback);
+    }
+
+    public boolean getBoolean(String key, boolean fallback) {
+        return file.getBoolean(key, fallback);
+    }
+
+    public boolean contains(String key) {
+        return file.contains(key);
+    }
+
+    public Editor edit() {
+        return file.edit();
+    }
+
+    public void registerOnSharedPreferenceChangeListener(
+            OnSharedPreferenceChangeListener listener) {
         file.registerOnSharedPreferenceChangeListener(listener);
     }
-    public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
+
+    public void unregisterOnSharedPreferenceChangeListener(
+            OnSharedPreferenceChangeListener listener) {
         file.unregisterOnSharedPreferenceChangeListener(listener);
     }
 }

@@ -227,10 +227,8 @@ public final class Tv063Batch3Checks {
 
         String accountSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/AccountPanel.java");
-        String pickerSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourcePicker.java");
-        String scSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
+        String pickerSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourcePicker.java");
+        String scSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
         check(
                 "AccountPanel renders inline multi-Config-Center tabs & ConfigLibrary merge bar",
                 accountSrc.contains("account-config-center-tabs")
@@ -315,13 +313,10 @@ public final class Tv063Batch3Checks {
                 "SingleFlight cleans up finished entries and supports retries",
                 "val-1".equals(v1) && "val-2".equals(v2));
 
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
-        String scSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String scSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
         String doubanSrc =
-                readSrc(
-                        "android-tv/src/main/java/com/cloud/movie/tv/DoubanScoreRepository.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/DoubanScoreRepository.java");
         check(
                 "MainActivity.engines uses access-order LRU LinkedHashMap and SourceController caps TV engines",
                 mainSrc.contains("new LinkedHashMap<>(16, 0.75f, true)")
@@ -338,14 +333,10 @@ public final class Tv063Batch3Checks {
 
     private static void checkIssue74TvAnrAndMemoryBudget() throws Exception {
         String cspSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/CspEngine.java");
-        String castSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CastService.java");
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
-        String scSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
-        String homeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
+        String castSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/CastService.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String scSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
+        String homeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/HomeScreen.java");
         String posterSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/ImmersivePoster.java");
 
@@ -445,8 +436,7 @@ public final class Tv063Batch3Checks {
                         && !UpdateScreen.shouldPreferDirectInstallOnTv(false, false)
                         && !UpdateScreen.shouldPreferDirectInstallOnTv(true, true));
 
-        String updateSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
+        String updateSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/UpdateScreen.java");
         check(
                 "UpdateScreen.result surfaces showInstallBlockedDialog() on TV install failure",
                 updateSrc.contains("shouldPreferDirectInstallOnTv(a.isTvDevice(), false)")
@@ -497,8 +487,7 @@ public final class Tv063Batch3Checks {
         //    and TvMarkerHost.confirm propagates series skip seconds to VideoSkipStore
         String ctrlSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
-        String hostSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvMarkerHost.java");
+        String hostSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvMarkerHost.java");
         int resetStart = ctrlSrc.indexOf("void resetEpisodeTransientState()");
         int resetEnd = ctrlSrc.indexOf("private void cancelPendingSkipTap()");
         String resetBody =

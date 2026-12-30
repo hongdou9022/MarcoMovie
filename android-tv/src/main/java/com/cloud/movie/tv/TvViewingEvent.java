@@ -21,29 +21,51 @@ final class TvViewingEvent {
 
     private static final TvViewingEvent UNCHANGED = new TvViewingEvent(null, false, null);
 
-    static TvViewingEvent favorite(String media, long revision, boolean remove) throws JSONException {
+    static TvViewingEvent favorite(String media, long revision, boolean remove)
+            throws JSONException {
         String type = remove ? "favorite.remove" : "favorite.add";
         return new TvViewingEvent(LibraryWire.op(type, media, revision), false, null);
     }
 
-    static TvViewingEvent history(String media, String line, String edition, String episode,
-            boolean remove, JSONObject source, JSONObject previous, long revision) throws JSONException {
+    static TvViewingEvent history(
+            String media,
+            String line,
+            String edition,
+            String episode,
+            boolean remove,
+            JSONObject source,
+            JSONObject previous,
+            long revision)
+            throws JSONException {
         if (remove) {
-            JSONObject op = LibraryWire.op("history.remove", media, revision).put("clearProgress", false);
+            JSONObject op =
+                    LibraryWire.op("history.remove", media, revision).put("clearProgress", false);
             return new TvViewingEvent(op, false, null);
         }
-        if (previous != null && episode.equals(previous.optString("episodeId"))
+        if (previous != null
+                && episode.equals(previous.optString("episodeId"))
                 && edition.equals(previous.optString("editionId", "main"))
-                && (source == null || source.getString("sourceId").equals(previous.optString("sourceId")))
-                && line.equals(previous.optString("lineId")) && !previous.optBoolean("hidden"))
-            return UNCHANGED;
-        JSONObject op = LibraryWire.op("history.update", media, revision).put("lineId", line)
-                .put("editionId", edition).put("episodeId", episode);
+                && (source == null
+                        || source.getString("sourceId").equals(previous.optString("sourceId")))
+                && line.equals(previous.optString("lineId"))
+                && !previous.optBoolean("hidden")) return UNCHANGED;
+        JSONObject op =
+                LibraryWire.op("history.update", media, revision)
+                        .put("lineId", line)
+                        .put("editionId", edition)
+                        .put("episodeId", episode);
         return new TvViewingEvent(op, false, null);
     }
 
-    static TvViewingEvent progress(String media, String edition, String episode, JSONObject edit,
-            JSONObject previous, JSONObject source, String session, String checkpointScope)
+    static TvViewingEvent progress(
+            String media,
+            String edition,
+            String episode,
+            JSONObject edit,
+            JSONObject previous,
+            JSONObject source,
+            String session,
+            String checkpointScope)
             throws JSONException {
         JSONObject row = edit.getJSONObject("row");
         String intent = "tick";
@@ -70,12 +92,14 @@ final class TvViewingEvent {
                 intent = "seek";
             } else if (position < last) {
                 return hold("位置回退需确认");
-            } else if (position == last && LibraryWire.complete(row) == previous.optBoolean("completed")) {
+            } else if (position == last
+                    && LibraryWire.complete(row) == previous.optBoolean("completed")) {
                 return UNCHANGED;
             }
         }
         long revision = previous == null ? 0 : previous.getLong("_rev");
-        JSONObject op = LibraryWire.play(media, edition, episode, row, previous, revision, session, intent);
+        JSONObject op =
+                LibraryWire.play(media, edition, episode, row, previous, revision, session, intent);
         return new TvViewingEvent(op, "takeover".equals(intent), null);
     }
 }

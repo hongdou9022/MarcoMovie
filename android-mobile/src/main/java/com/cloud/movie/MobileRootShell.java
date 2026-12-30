@@ -572,10 +572,7 @@ final class MobileRootShell {
     }
 
     boolean isHomeTabActive() {
-        return activeTab == TAB_HOME
-                && a != null
-                && !a.isFinishing()
-                && a.root == shellRoot;
+        return activeTab == TAB_HOME && a != null && !a.isFinishing() && a.root == shellRoot;
     }
 
     void updateTopBarOverHero(int targetTab, boolean overHero) {
@@ -611,7 +608,8 @@ final class MobileRootShell {
         if (slot >= 0) {
             tabChrome[slot].overDarkHero = overHero;
         }
-        if (persistentTopBar != null && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
+        if (persistentTopBar != null
+                && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
             persistentTopBar.setOverHero(overHero);
         }
     }
@@ -621,7 +619,8 @@ final class MobileRootShell {
         if (slot >= 0) {
             tabChrome[slot].scrolled = scrolled;
         }
-        if (persistentTopBar != null && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
+        if (persistentTopBar != null
+                && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
             persistentTopBar.setScrolled(scrolled);
         }
     }
@@ -640,7 +639,8 @@ final class MobileRootShell {
             tabChrome[slot].useBrandHub = false;
             tabChrome[slot].actionSpecs = specs;
         }
-        if (persistentTopBar != null && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
+        if (persistentTopBar != null
+                && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
             persistentTopBar.setRightActions(specs);
         }
     }
@@ -652,7 +652,8 @@ final class MobileRootShell {
             tabChrome[slot].brandTap = onTap;
             tabChrome[slot].brandLongPress = onLongPress;
         }
-        if (persistentTopBar != null && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
+        if (persistentTopBar != null
+                && slot == MobileEditorialChrome.indexOfPrimaryTab(activeTab)) {
             persistentTopBar.setRightBrandHub(onTap, onLongPress);
         }
     }
@@ -751,8 +752,13 @@ final class MobileRootShell {
     private String lastAdaptiveLayoutSig = "";
 
     private void rebuildAfterResize() {
-        if (a.root != shellRoot || a.current == null || !a.current.home
-                || a.isFinishing() || a.isDestroyed() || !a.foreground || a.isInPipModeSafe()) return;
+        if (a.root != shellRoot
+                || a.current == null
+                || !a.current.home
+                || a.isFinishing()
+                || a.isDestroyed()
+                || !a.foreground
+                || a.isInPipModeSafe()) return;
         View intro = a.activeOnboarding;
         if (intro == null) {
             show(a);
@@ -762,15 +768,19 @@ final class MobileRootShell {
         // then rebuild the page underneath once, only if it still belongs to this shell.
         if (intro.getParent() != shellRoot || waitingForIntro == intro) return;
         waitingForIntro = intro;
-        intro.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
+        intro.addOnAttachStateChangeListener(
+                new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {}
 
-            @Override public void onViewDetachedFromWindow(View v) {
-                v.removeOnAttachStateChangeListener(this);
-                waitingForIntro = null;
-                if (a.activeOnboarding == null) a.ui.post(MobileRootShell.this::rebuildAfterResize);
-            }
-        });
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                        v.removeOnAttachStateChangeListener(this);
+                        waitingForIntro = null;
+                        if (a.activeOnboarding == null)
+                            a.ui.post(MobileRootShell.this::rebuildAfterResize);
+                    }
+                });
     }
 
     private static String adaptiveLayoutSignature(MobilePostureLayout.AdaptiveShellSpec spec) {
@@ -1297,7 +1307,14 @@ final class MobileRootShell {
         activeSite = null;
         if (a.config == null || a.config.sites.isEmpty()) return;
         String saved = MobileWebsiteSources.selected(a);
-        if(MobileWebsiteSources.websiteOnly()){for(Cms.Site site:a.config.sites)if(site.key.equals(saved)&&MobileWebsiteSources.allowed(site)){activeSite=site;break;}return;}
+        if (MobileWebsiteSources.websiteOnly()) {
+            for (Cms.Site site : a.config.sites)
+                if (site.key.equals(saved) && MobileWebsiteSources.allowed(site)) {
+                    activeSite = site;
+                    break;
+                }
+            return;
+        }
         String rawSkip = a.prefs.getString(Prefs.RECOVERED_SKIP_SITE, "");
         String skipSite = rawSkip == null ? "" : rawSkip.trim();
         for (Cms.Site s : a.config.sites) {
@@ -1617,9 +1634,12 @@ final class MobileRootShell {
             a.current.home = true;
             MainActivity.Screen page = a.current;
             page.mobileHome = this;
-            page.historyChanged = page.favoritesChanged = () -> {
-                if (page.mobileHome != null) page.mobileHome.refreshVisibleLibrary();
-            };
+            page.historyChanged =
+                    page.favoritesChanged =
+                            () -> {
+                                if (page.mobileHome != null)
+                                    page.mobileHome.refreshVisibleLibrary();
+                            };
         }
         if (a.inlinePlayer != null) {
             a.inlinePlayer.detach();
@@ -1816,9 +1836,7 @@ final class MobileRootShell {
                 shellRoot.addView(
                         statusBarVeil,
                         new FrameLayout.LayoutParams(
-                                -1,
-                                a.statusBarHeight() + a.dp(topDock ? 74 : 14),
-                                Gravity.TOP));
+                                -1, a.statusBarHeight() + a.dp(topDock ? 74 : 14), Gravity.TOP));
 
                 floatingDockWrap = buildFloatingHorizontalDock(p, topDock);
                 FrameLayout.LayoutParams dockLp =
@@ -1833,7 +1851,8 @@ final class MobileRootShell {
             }
         } else {
             // 1. 120fps persistent 3-page ViewPager stage wrapping primary tabs (发现 ↔ 直播 ↔ 我的),
-            // keeping all 3 primary tabs cached & warm so horizontal swipes track 1:1 with ZERO rebuild.
+            // keeping all 3 primary tabs cached & warm so horizontal swipes track 1:1 with ZERO
+            // rebuild.
             swipeHost =
                     new MobileEditorialChrome.HorizontalTabSwipeContainer(
                             a,
@@ -1868,7 +1887,8 @@ final class MobileRootShell {
             contentContainer = swipeHost;
             shellRoot.addView(swipeHost, new FrameLayout.LayoutParams(-1, -1));
 
-            // 1b. Dedicated overlay host for Search & Settings so opening/closing them NEVER destroys
+            // 1b. Dedicated overlay host for Search & Settings so opening/closing them NEVER
+            // destroys
             // or rebuilds the warm primary tab pages underneath!
             overlayPageHost = new FrameLayout(a);
             overlayPageHost.setTag("mobile-overlay-page-host");
@@ -1881,10 +1901,10 @@ final class MobileRootShell {
             persistentTopBar =
                     new MobileEditorialChrome.PersistentTopBarView(
                             a, adaptive, this::onDockTabTapped);
-            shellRoot.addView(
-                    persistentTopBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+            shellRoot.addView(persistentTopBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-            // 3. Floating Bottom Dynamic Pill (120fps stacked card deck + instant Search & Settings).
+            // 3. Floating Bottom Dynamic Pill (120fps stacked card deck + instant Search &
+            // Settings).
             dynamicPill =
                     new MobileDynamicPill.Controller(
                             this,
@@ -1951,12 +1971,14 @@ final class MobileRootShell {
                                             changed = true;
                                         }
                                     } else {
-                                        // Before API 30 the bottom system inset may include the IME.
-                                        int clampedBottom = Build.VERSION.SDK_INT >= 30
-                                                ? lastInsetBottom : Math.min(a.dp(56), lastInsetBottom);
+                                        // Before API 30 the bottom system inset may include the
+                                        // IME.
+                                        int clampedBottom =
+                                                Build.VERSION.SDK_INT >= 30
+                                                        ? lastInsetBottom
+                                                        : Math.min(a.dp(56), lastInsetBottom);
                                         int targetBottom =
-                                                clampedBottom
-                                                        + a.dp(classicChromeStyle ? 10 : 22);
+                                                clampedBottom + a.dp(classicChromeStyle ? 10 : 22);
                                         if (dlp.bottomMargin != targetBottom) {
                                             dlp.bottomMargin = targetBottom;
                                             changed = true;
@@ -2092,8 +2114,7 @@ final class MobileRootShell {
             cell.setTag(idx == TAB_SEARCH ? "mobile-nav-search" : ("mobile-nav:" + idx));
 
             FrameLayout iconSlot = new FrameLayout(a);
-            MobileIcons.IconView icon =
-                    MobileIcons.create(a, TAB_ICON_IDS[i], 20.5f, inactiveInk);
+            MobileIcons.IconView icon = MobileIcons.create(a, TAB_ICON_IDS[i], 20.5f, inactiveInk);
             icon.setStrokeWidthUnits(1.85f);
             tabIconViews[i] = icon;
             iconSlot.addView(
@@ -2160,7 +2181,8 @@ final class MobileRootShell {
 
         collapsedPillIcon = MobileIcons.create(a, TAB_ICON_IDS[TAB_HOME], 17.5f, p.accent);
         collapsedPillIcon.setFilled(true);
-        LinearLayout.LayoutParams miniIconLp = new LinearLayout.LayoutParams(a.dp(17.5f), a.dp(17.5f));
+        LinearLayout.LayoutParams miniIconLp =
+                new LinearLayout.LayoutParams(a.dp(17.5f), a.dp(17.5f));
         miniIconLp.rightMargin = a.dp(7);
         miniExpand.addView(collapsedPillIcon, miniIconLp);
 
@@ -2171,8 +2193,7 @@ final class MobileRootShell {
         MobileIcons.IconView expandChevron =
                 MobileIcons.create(a, MobileIcons.IC_CHEVRON_DOWN, 12f, p.textTertiary);
         expandChevron.setRotation(isTopDock ? 0f : 180f);
-        LinearLayout.LayoutParams miniChevLp =
-                new LinearLayout.LayoutParams(a.dp(12), a.dp(12));
+        LinearLayout.LayoutParams miniChevLp = new LinearLayout.LayoutParams(a.dp(12), a.dp(12));
         miniChevLp.leftMargin = a.dp(6);
         miniExpand.addView(expandChevron, miniChevLp);
 
@@ -2186,7 +2207,8 @@ final class MobileRootShell {
             miniSearch.setContentDescription(TAB_NAMES[TAB_SEARCH]);
             miniSearch.setBackground(MobileTheme.dockFrostBg(a, 23f));
             UiCompat.setElevation(miniSearch, dockElev);
-            collapsedSearchIcon = MobileIcons.create(a, MobileIcons.IC_SEARCH, 18.5f, p.textPrimary);
+            collapsedSearchIcon =
+                    MobileIcons.create(a, MobileIcons.IC_SEARCH, 18.5f, p.textPrimary);
             collapsedSearchIcon.setStrokeWidthUnits(1.9f);
             miniSearch.addView(
                     collapsedSearchIcon,
@@ -2224,8 +2246,7 @@ final class MobileRootShell {
             cell.setTag(i == TAB_SEARCH ? "mobile-nav-search" : ("mobile-nav:" + i));
 
             FrameLayout iconSlot = new FrameLayout(a);
-            MobileIcons.IconView icon =
-                    MobileIcons.create(a, TAB_ICON_IDS[i], 20.5f, inactiveInk);
+            MobileIcons.IconView icon = MobileIcons.create(a, TAB_ICON_IDS[i], 20.5f, inactiveInk);
             icon.setStrokeWidthUnits(1.85f);
             tabIconViews[i] = icon;
             iconSlot.addView(
@@ -2815,10 +2836,17 @@ final class MobileRootShell {
      * Movie Brand Hub pill — replaces cramped multi-pill headers with one calm control sheet.
      */
     void showUnifiedSourceHubSheet() {
-        new MobileWebsiteDialog(a).setTitle("片源与账号").setItems(
-            new String[]{"网站线路","网站账号与设备","网盘账号"},(dialog,which)->{
-                if(which==0)MobileWebsiteSources.choose(a);else if(which==1)CloudTvMobilePanel.show(a);else AccountPanel.show(a);
-            }).setNegativeButton("关闭",null).show();
+        new MobileWebsiteDialog(a)
+                .setTitle("片源与账号")
+                .setItems(
+                        new String[] {"网站线路", "网站账号与设备", "网盘账号"},
+                        (dialog, which) -> {
+                            if (which == 0) MobileWebsiteSources.choose(a);
+                            else if (which == 1) CloudTvMobilePanel.show(a);
+                            else AccountPanel.show(a);
+                        })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private LinearLayout.LayoutParams withRightMargin(LinearLayout.LayoutParams lp, int rightPx) {
@@ -2863,7 +2891,10 @@ final class MobileRootShell {
     }
 
     void showQuickSourceAndModeSheet() {
-        if(MobileWebsiteSources.websiteOnly()){MobileWebsiteSources.choose(a);return;}
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.choose(a);
+            return;
+        }
         final MobileTheme.Palette p = MobileTheme.of(a);
         final MobileBottomSheet.SheetHandle[] handleRef = new MobileBottomSheet.SheetHandle[1];
         LinearLayout content = a.vertical();
@@ -2879,7 +2910,8 @@ final class MobileRootShell {
                     final int mySerial = ++buildSerial[0];
                     cardsHost.removeAllViews();
                     if (a.config == null || a.config.sites.isEmpty()) {
-                        TextView empty = a.text("暂无可用的网站线路。登录并刷新网站订阅，或先浏览推荐榜单。", 13f, p.textSecondary);
+                        TextView empty =
+                                a.text("暂无可用的网站线路。登录并刷新网站订阅，或先浏览推荐榜单。", 13f, p.textSecondary);
                         empty.setPadding(a.dp(4), a.dp(8), a.dp(4), a.dp(12));
                         cardsHost.addView(empty);
                         return;
@@ -3018,10 +3050,7 @@ final class MobileRootShell {
                                 int remain = availableSites.size() - cursor[0];
                                 if (remain > 0) {
                                     TextView moreBtn =
-                                            a.text(
-                                                    "加载更多片源（剩余 " + remain + " 个）",
-                                                    12.5f,
-                                                    p.accent);
+                                            a.text("加载更多片源（剩余 " + remain + " 个）", 12.5f, p.accent);
                                     moreBtn.setTypeface(null, Typeface.BOLD);
                                     moreBtn.setGravity(Gravity.CENTER);
                                     moreBtn.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
@@ -3141,10 +3170,15 @@ final class MobileRootShell {
     }
 
     void refreshVisibleLibrary() {
-        if (activeTab != TAB_LIBRARY || refreshLibraryList == null || a.root != shellRoot
-                || a.current == null || a.current.mobileHome != this || a.mobileShell != this) return;
+        if (activeTab != TAB_LIBRARY
+                || refreshLibraryList == null
+                || a.root != shellRoot
+                || a.current == null
+                || a.current.mobileHome != this
+                || a.mobileShell != this) return;
         if ((librarySubTab == 0 && cachedLibraryHistoryRev != WatchHistory.revision())
-                || (librarySubTab == 1 && cachedLibraryFavoritesRev != ViewingLibrary.favoritesRevision)) {
+                || (librarySubTab == 1
+                        && cachedLibraryFavoritesRev != ViewingLibrary.favoritesRevision)) {
             refreshLibraryList.run();
         }
     }
@@ -3284,14 +3318,17 @@ final class MobileRootShell {
             MobileLivePage.onPageExit();
             MobileLivePage.releasePendingReturnHandoff();
         }
-        if ((activeTab == TAB_SETTINGS || lastRenderedTab == TAB_SETTINGS) && index != TAB_SETTINGS) {
+        if ((activeTab == TAB_SETTINGS || lastRenderedTab == TAB_SETTINGS)
+                && index != TAB_SETTINGS) {
             settingsQuery = "";
             settingsOverviewY = -1;
             a.pendingSettingsScrollY = -1;
         }
         int prevTab = lastRenderedTab;
         boolean switched = prevTab >= 0 && prevTab != index;
-        if (prevTab == TAB_LIBRARY && index == TAB_LIBRARY && cachedLibrarySubTab != librarySubTab
+        if (prevTab == TAB_LIBRARY
+                && index == TAB_LIBRARY
+                && cachedLibrarySubTab != librarySubTab
                 && (librarySubTab == 0 || librarySubTab == 1)) ViewingLibrary.foreground(a);
         int primaryIdx = MobileEditorialChrome.indexOfPrimaryTab(index);
         boolean wasPrimary = MobileEditorialChrome.indexOfPrimaryTab(prevTab) >= 0;
@@ -3376,8 +3413,7 @@ final class MobileRootShell {
         } else if (index == TAB_SEARCH) {
             MobileSearchPage.render(this, overlayPageHost);
         }
-        boolean animateOverlaySwap =
-                switched || index != TAB_SETTINGS || settingsSubDir != 0;
+        boolean animateOverlaySwap = switched || index != TAB_SETTINGS || settingsSubDir != 0;
         if (animateOverlaySwap
                 && !MobileMotion.isReduced(a)
                 && overlayPageHost.getChildCount() > 0) {
@@ -3585,8 +3621,7 @@ final class MobileRootShell {
             this(activity, vertical, fillColor, true);
         }
 
-        SpringNavTrackView(
-                MainActivity activity, boolean vertical, int fillColor, boolean isDark) {
+        SpringNavTrackView(MainActivity activity, boolean vertical, int fillColor, boolean isDark) {
             super(activity);
             this.a = activity;
             this.vertical = vertical;
@@ -3726,8 +3761,7 @@ final class MobileRootShell {
                     MobileTheme.withAlpha(
                             isDark ? 0xFFFFFFFF : baseFillColor,
                             Math.round((isDark ? 0x26 : Math.min(0x38, origAlpha + 12)) * aFrac));
-            int botTint =
-                    MobileTheme.withAlpha(baseFillColor, Math.round(origAlpha * aFrac));
+            int botTint = MobileTheme.withAlpha(baseFillColor, Math.round(origAlpha * aFrac));
             if (cachedPillShader == null
                     || Math.abs(pillRect.top - shaderTop) > 0.5f
                     || Math.abs(pillRect.bottom - shaderBottom) > 0.5f

@@ -40,6 +40,7 @@ public final class TvNativeCheckService extends Service {
         pool.allowCoreThreadTimeOut(true);
         return pool;
     }
+
     private final Messenger inbox =
             new Messenger(
                     new Handler(
@@ -251,8 +252,7 @@ public final class TvNativeCheckService extends Service {
                                 if (!TvNativeSearchPage.canRun(
                                         until, android.os.SystemClock.elapsedRealtime()))
                                     return null;
-                                long remainingMs =
-                                        until - android.os.SystemClock.elapsedRealtime();
+                                long remainingMs = until - android.os.SystemClock.elapsedRealtime();
                                 RequestScope scope = new RequestScope();
                                 String raw =
                                         scope.call(
@@ -260,10 +260,13 @@ public final class TvNativeCheckService extends Service {
                                                     RequestScope.configureSearchBudget(
                                                             Math.max(1500L, remainingMs), true);
                                                     java.util.concurrent.Callable<String> search =
-                                                            () -> source.search(data.getString("term"),
-                                                                    data.getInt("page"));
+                                                            () ->
+                                                                    source.search(
+                                                                            data.getString("term"),
+                                                                            data.getInt("page"));
                                                     return data.getBoolean("observeSearch")
-                                                            ? TvNativeSearchPage.observed(stream, search)
+                                                            ? TvNativeSearchPage.observed(
+                                                                    stream, search)
                                                             : search.call();
                                                 });
                                 if (TvNativeSearchPage.canRun(

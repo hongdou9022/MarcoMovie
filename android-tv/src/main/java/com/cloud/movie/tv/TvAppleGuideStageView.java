@@ -53,18 +53,10 @@ public final class TvAppleGuideStageView extends View {
             switch (i) {
                 case 0:
                     return new ChapterInfo(
-                            0,
-                            "episodes",
-                            "选集 / 线路",
-                            "选集与切换线路",
-                            "在底部工具栏选择「选集」或「线路 / 画质」，切换剧集或线路。");
+                            0, "episodes", "选集 / 线路", "选集与切换线路", "在底部工具栏选择「选集」或「线路 / 画质」，切换剧集或线路。");
                 case 1:
                     return new ChapterInfo(
-                            1,
-                            "more",
-                            "解码 / 内核",
-                            "硬解、软解与内核切换",
-                            "打开「更多」，选择「播放器内核」或「解码方式」。");
+                            1, "more", "解码 / 内核", "硬解、软解与内核切换", "打开「更多」，选择「播放器内核」或「解码方式」。");
                 case 2:
                     return new ChapterInfo(
                             2, "danmaku", "弹幕", "实时弹幕与样式调节", "随时开关弹幕并匹配弹幕源，支持调整字号、透明度与同屏显示区域。");
@@ -77,11 +69,7 @@ public final class TvAppleGuideStageView extends View {
                             "在工具栏切换字幕、音轨和倍速。部分布局将字幕和音轨合并在同一菜单。");
                 case 4:
                     return new ChapterInfo(
-                            4,
-                            "more",
-                            "片头 / 定时",
-                            "片头片尾与定时关闭",
-                            "打开「更多」设置「片头片尾」，或用「定时关闭」让播放到时停止。");
+                            4, "more", "片头 / 定时", "片头片尾与定时关闭", "打开「更多」设置「片头片尾」，或用「定时关闭」让播放到时停止。");
                 default:
                     return new ChapterInfo(
                             5,

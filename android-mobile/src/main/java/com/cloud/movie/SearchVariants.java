@@ -182,12 +182,12 @@ final class SearchVariants {
     // (e.g. 第第二季季 -> 第2季 -> 2), so the passes must stay in this order.
     private static final class RomanSequel {
         static final Pattern NUMBER =
-                Pattern.compile("(?<=[\\u4e00-\\u9fa5])\\s*(IX|VIII|VII|VI|V|IV|III|II)(?![A-Za-z])");
+                Pattern.compile(
+                        "(?<=[\\u4e00-\\u9fa5])\\s*(IX|VIII|VII|VI|V|IV|III|II)(?![A-Za-z])");
     }
 
     private static final class ChineseSeason {
-        static final Pattern NUMBER =
-                Pattern.compile("第\\s*([二三四五六七八九]|十[一二三四五]?)\\s*[季部]");
+        static final Pattern NUMBER = Pattern.compile("第\\s*([二三四五六七八九]|十[一二三四五]?)\\s*[季部]");
         static final Pattern DIGITS = Pattern.compile("第\\s*(1[0-5]|[2-9])\\s*[季部]");
         static final Pattern FIRST = Pattern.compile("第\\s*[一1]\\s*[季部]");
 
@@ -199,10 +199,12 @@ final class SearchVariants {
     }
 
     private static final class SearchKey {
-        static final Pattern SEASON = Pattern.compile(
-                "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*|s0*)(1[0-5]|[2-9])(?![0-9A-Za-z])");
-        static final Pattern FIRST = Pattern.compile(
-                "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*1|s0*1)(?![0-9A-Za-z])");
+        static final Pattern SEASON =
+                Pattern.compile(
+                        "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*|s0*)(1[0-5]|[2-9])(?![0-9A-Za-z])");
+        static final Pattern FIRST =
+                Pattern.compile(
+                        "(?i)(?<=[\\u4e00-\\u9fa5])\\s*(?:season\\s*0*1|s0*1)(?![0-9A-Za-z])");
         static final Pattern PUNCTUATION =
                 Pattern.compile("[\\s·:：\\-—_（）()【】\\[\\]《》〈〉\"“”'’!！?？,，.。/\\\\]");
     }
@@ -240,7 +242,11 @@ final class SearchVariants {
     static int scoreVideo(String query, Cms.Video v, String siteName, boolean preferredSite) {
         if (v == null) return Integer.MIN_VALUE / 2;
         return scoreVideo(
-                canonicalSearchKey(query), wantsComicOrShortDrama(query), v, siteName, preferredSite);
+                canonicalSearchKey(query),
+                wantsComicOrShortDrama(query),
+                v,
+                siteName,
+                preferredSite);
     }
 
     private static int scoreVideo(
@@ -255,7 +261,8 @@ final class SearchVariants {
             else if (tKey.contains(qKey)) score += 140;
         }
         String tag = v.tag == null ? "" : v.tag;
-        boolean media = tag.contains("动漫") || tag.contains("番") || tag.contains("剧") || tag.contains("影");
+        boolean media =
+                tag.contains("动漫") || tag.contains("番") || tag.contains("剧") || tag.contains("影");
         boolean comic = (media || !wantsComic) && isComicOrShortDrama(v, siteName);
         if (media && !comic) score += 45;
         if (!wantsComic && comic) score -= 600;

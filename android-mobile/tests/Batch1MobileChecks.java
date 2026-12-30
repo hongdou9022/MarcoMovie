@@ -94,8 +94,7 @@ public final class Batch1MobileChecks {
         // 2. Source contract checks for 0.7.0+ fixes vs 0.6.0 NPE & native lifecycle hazards
         String mpvSrc =
                 Files.readString(
-                        root.resolve(
-                                "android-mobile/src/main/java/com/cloud/movie/MpvPlayer.java"),
+                        root.resolve("android-mobile/src/main/java/com/cloud/movie/MpvPlayer.java"),
                         StandardCharsets.UTF_8);
         String movieSrc =
                 Files.readString(

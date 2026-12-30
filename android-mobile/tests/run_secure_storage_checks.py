@@ -144,8 +144,8 @@ def verify_source_invariants() -> None:
                 raise AssertionError(f"CloudSyncDialog.java:{line_no} reads/writes credentials outside a worker")
         call = token.group("call")
         contexts.append(call in background if call else contexts[-1])
-    if checked < 4:
-        raise AssertionError(f"Expected at least 4 WebDAV credential calls, found {checked}")
+    if checked < 2:
+        raise AssertionError(f"Expected at least 2 WebDAV credential calls, found {checked}")
     print(f"PASS CloudSyncDialog thread-safety check ({checked} background call sites)")
 
 

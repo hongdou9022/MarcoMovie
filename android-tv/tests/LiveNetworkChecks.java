@@ -175,7 +175,8 @@ public final class LiveNetworkChecks {
         }
         source.url += "-recover";
         LiveCatalog.Catalog retried = LiveCatalog.load(source);
-        if (retried.channelCount() != 2 || !retried.groups.get(0).channels.get(1).name.equals("Two"))
+        if (retried.channelCount() != 2
+                || !retried.groups.get(0).channels.get(1).name.equals("Two"))
             throw new AssertionError("invalid TV retry after missing terminal chunk");
         System.out.println("PASS 2 TV chunk framing checks");
         statusBudget();
@@ -192,12 +193,24 @@ public final class LiveNetworkChecks {
             this.direct = direct;
         }
 
-        @Override public void connect() {}
-        @Override public void disconnect() {}
-        @Override public boolean usingProxy() { return !direct; }
-        @Override public String getHeaderField(String key) { return null; }
+        @Override
+        public void connect() {}
 
-        @Override public int getResponseCode() throws IOException {
+        @Override
+        public void disconnect() {}
+
+        @Override
+        public boolean usingProxy() {
+            return !direct;
+        }
+
+        @Override
+        public String getHeaderField(String key) {
+            return null;
+        }
+
+        @Override
+        public int getResponseCode() throws IOException {
             if (++count > 2) throw new AssertionError("proxy and EOF retries stacked");
             switch (url.getPath()) {
                 case "/proxy":
@@ -206,14 +219,18 @@ public final class LiveNetworkChecks {
                 case "/certificate":
                     throw new javax.net.ssl.SSLException("fixture", new EOFException());
                 case "/success":
-                    if (count == 2 && "identity".equals(getRequestProperty("Accept-Encoding"))) return 200;
+                    if (count == 2 && "identity".equals(getRequestProperty("Accept-Encoding")))
+                        return 200;
                     break;
                 case "/switch":
                     RequestScope.current().cancel();
                     break;
                 case "/slow":
-                    try { Thread.sleep(100); }
-                    catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException stop) {
+                        Thread.currentThread().interrupt();
+                    }
                     break;
                 default:
                     break;
@@ -221,47 +238,71 @@ public final class LiveNetworkChecks {
             throw new IOException("opaque", new EOFException("private"));
         }
 
-        @Override public InputStream getInputStream() {
-            return new ByteArrayInputStream("Station,ok.ts\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        @Override
+        public InputStream getInputStream() {
+            return new ByteArrayInputStream(
+                    "Station,ok.ts\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
     }
 
     private static void statusBudget() throws Exception {
         ProxySelector previous = ProxySelector.getDefault();
-        ProxySelector.setDefault(new ProxySelector() {
-            public java.util.List<Proxy> select(URI uri) {
-                return java.util.Collections.singletonList(new Proxy(Proxy.Type.HTTP,
-                        new InetSocketAddress("127.0.0.1", 1)));
-            }
-            public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {}
-        });
-        URL.setURLStreamHandlerFactory(scheme -> scheme.equals("http") ? new URLStreamHandler() {
-            protected URLConnection openConnection(URL u) { return new Attempt(u, false); }
-            protected URLConnection openConnection(URL u, Proxy p) { return new Attempt(u, p == Proxy.NO_PROXY); }
-        } : null);
+        ProxySelector.setDefault(
+                new ProxySelector() {
+                    public java.util.List<Proxy> select(URI uri) {
+                        return java.util.Collections.singletonList(
+                                new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1)));
+                    }
+
+                    public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {}
+                });
+        URL.setURLStreamHandlerFactory(
+                scheme ->
+                        scheme.equals("http")
+                                ? new URLStreamHandler() {
+                                    protected URLConnection openConnection(URL u) {
+                                        return new Attempt(u, false);
+                                    }
+
+                                    protected URLConnection openConnection(URL u, Proxy p) {
+                                        return new Attempt(u, p == Proxy.NO_PROXY);
+                                    }
+                                }
+                                : null);
         try {
-            for (String path : new String[] {"success", "fail", "proxy", "certificate", "switch", "slow"}) {
+            for (String path :
+                    new String[] {"success", "fail", "proxy", "certificate", "switch", "slow"}) {
                 Attempt.count = 0;
                 LiveCatalog.Source choice = new LiveCatalog.Source();
-                choice.url = "http://" + (path.equals("proxy") ? "fixture.invalid" : "localhost") + "/" + path;
+                choice.url =
+                        "http://"
+                                + (path.equals("proxy") ? "fixture.invalid" : "localhost")
+                                + "/"
+                                + path;
                 choice.timeoutMs = path.equals("slow") ? 50 : 3000;
                 try {
-                    LiveCatalog.Catalog result = new RequestScope().call(() -> LiveCatalog.load(choice));
+                    LiveCatalog.Catalog result =
+                            new RequestScope().call(() -> LiveCatalog.load(choice));
                     if (!path.equals("success") || result.channelCount() != 1 || Attempt.count != 2)
                         throw new AssertionError(path);
                 } catch (IOException failure) {
                     if (path.equals("success")) throw failure;
                     if (path.equals("fail") || path.equals("proxy")) {
-                        if (Attempt.count != 2 || !(failure instanceof LiveCatalog.NoResponse)
-                                || !LiveCatalog.loadFailure(failure).contains("响应前") || failure.getCause() == null)
-                            throw new AssertionError(path);
-                    } else if (Attempt.count != 1 || (path.equals("switch") && !(failure instanceof InterruptedIOException))
+                        if (Attempt.count != 2
+                                || !(failure instanceof LiveCatalog.NoResponse)
+                                || !LiveCatalog.loadFailure(failure).contains("响应前")
+                                || failure.getCause() == null) throw new AssertionError(path);
+                    } else if (Attempt.count != 1
+                            || (path.equals("switch")
+                                    && !(failure instanceof InterruptedIOException))
                             || (path.equals("slow") && !(failure instanceof SocketTimeoutException))
-                            || (path.equals("certificate") && !(failure instanceof javax.net.ssl.SSLException)))
+                            || (path.equals("certificate")
+                                    && !(failure instanceof javax.net.ssl.SSLException)))
                         throw new AssertionError(path);
                 }
             }
-            System.out.println("PASS 6 TV wrapped status EOF, proxy, TLS, switch and timeout checks");
+            System.out.println(
+                    "PASS 6 TV wrapped status EOF, proxy, TLS, switch and timeout checks");
         } finally {
             ProxySelector.setDefault(previous);
         }

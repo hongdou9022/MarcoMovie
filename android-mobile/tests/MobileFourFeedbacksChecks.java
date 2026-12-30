@@ -63,20 +63,22 @@ public final class MobileFourFeedbacksChecks {
         // 1. Container extension fallback preserves .mkv / .ts from episode title when proxy URL is
         // /cloud/<leaseId> with application/octet-stream
         check(
-                ".mkv".equals(
-                        DownloadManager.extensionWithFallbackHint(
-                                "/cloud/9f8e7d6c5b4a",
-                                "application/octet-stream",
-                                null,
-                                "[1.88GB] 4KSDR（全） 01.mkv")),
+                ".mkv"
+                        .equals(
+                                DownloadManager.extensionWithFallbackHint(
+                                        "/cloud/9f8e7d6c5b4a",
+                                        "application/octet-stream",
+                                        null,
+                                        "[1.88GB] 4KSDR（全） 01.mkv")),
                 "CloudMediaProxy /cloud/<leaseId> preserves .mkv extension from episode title");
         check(
-                ".mkv".equals(
-                        DownloadManager.extensionWithFallbackHint(
-                                "/proxy",
-                                "application/octet-stream",
-                                "attachment; filename=\"EP01.mkv\"",
-                                "第01集")),
+                ".mkv"
+                        .equals(
+                                DownloadManager.extensionWithFallbackHint(
+                                        "/proxy",
+                                        "application/octet-stream",
+                                        "attachment; filename=\"EP01.mkv\"",
+                                        "第01集")),
                 "CatVod /proxy preserves .mkv extension from Content-Disposition");
 
         // 2. Real HTTP server simulating CloudMediaProxy 206, CatVod chunked 206, strict 412 CDN,
@@ -139,7 +141,9 @@ public final class MobileFourFeedbacksChecks {
                     ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
                     ex.getResponseHeaders().set("ETag", "W/\"spider-chunked\"");
                     ex.getResponseHeaders()
-                            .set("Content-Range", "bytes " + start + "-" + end + "/" + payload.length);
+                            .set(
+                                    "Content-Range",
+                                    "bytes " + start + "-" + end + "/" + payload.length);
                     ex.sendResponseHeaders(206, sliceLen);
                     try (OutputStream os = ex.getResponseBody()) {
                         os.write(payload, start, sliceLen);
@@ -168,7 +172,8 @@ public final class MobileFourFeedbacksChecks {
                     }
                 });
 
-        // Case D: Unsolicited non-zero start 206 (bytes 1024-...) on initial request MUST be rejected!
+        // Case D: Unsolicited non-zero start 206 (bytes 1024-...) on initial request MUST be
+        // rejected!
         server.createContext(
                 "/bad_nonzero_206.mp4",
                 (HttpExchange ex) -> {
@@ -290,7 +295,8 @@ public final class MobileFourFeedbacksChecks {
             deleteRecursively(tempRoot.toFile());
         }
 
-        // 3. CspEngine retains bounded multi-lease ring so background downloads never revoke live playback
+        // 3. CspEngine retains bounded multi-lease ring so background downloads never revoke live
+        // playback
         String cspSrc = readUtf8(srcDir.resolve("CspEngine.java"));
         check(
                 cspSrc.contains("MAX_RETAINED_SHARE_LEASES = 6")
@@ -313,7 +319,8 @@ public final class MobileFourFeedbacksChecks {
     }
 
     private static void verifyBug3HomeHeroSeamlessAtmosphere(Path srcDir) throws Exception {
-        // 1. Light Mode poster colors (including 云初令 dark reddish-brown #5B2820, deep black, crimson, gold)
+        // 1. Light Mode poster colors (including 云初令 dark reddish-brown #5B2820, deep black,
+        // crimson, gold)
         // harmonize to airy high-key Daylight Alabaster tints with zero dark muddy block!
         int[] posterSeeds = {0xFF5B2820, 0xFF101216, 0xFFB81D24, 0xFFE8B949, 0xFF1D4E89};
         for (int seed : posterSeeds) {
@@ -346,7 +353,8 @@ public final class MobileFourFeedbacksChecks {
                         && homeSrc.contains("(!titleCentered && p.isDark)")
                         && homeSrc.contains("int solidPast = 0;")
                         && backdropSrc.contains("void setCanvasColor(int nextCanvasColor)")
-                        && backdropSrc.contains("ambMid = MobileTheme.blend(canvasOpaque, rawMid, 0.18f);")
+                        && backdropSrc.contains(
+                                "ambMid = MobileTheme.blend(canvasOpaque, rawMid, 0.18f);")
                         && titleSrc.contains("resolvedLogo.avgLuma > 0.88f"),
                 "MobileHomePage removes 78% poster cutoff seam, unifies liveAtmo across all postures (including split & wide tablet Light Mode), removes solid color slab below Hero, and inverts pure-white ClearLogos on light fades");
     }
@@ -400,10 +408,10 @@ public final class MobileFourFeedbacksChecks {
                 "Limited-range 4K Wide-Gamut SDR (臻彩 4KSDR) on opaque mediacodec keeps hardware decode");
 
         // 1b. Untitled libmpv DASH representations (codec=hevc, codec-profile=Main 10,
-        // dolby-vision-profile=5) & AV1/VP9 10-bit CICP PQ/HLG codecs resolve to 8-bit 4K SDR sibling
+        // dolby-vision-profile=5) & AV1/VP9 10-bit CICP PQ/HLG codecs resolve to 8-bit 4K SDR
+        // sibling
         check(
-                MpvPlayer.looksExplicitHdrTrackDescriptor(
-                                "", "av01.0.13M.10.0.110.09.16.09.0")
+                MpvPlayer.looksExplicitHdrTrackDescriptor("", "av01.0.13M.10.0.110.09.16.09.0")
                         && MpvPlayer.looksExplicitHdrTrackDescriptor(
                                 "", "vp09.02.51.10.01.09.18.09.01")
                         && MpvPlayer.looksExplicitHdrTrackDescriptor("", "dav1.08.09")
@@ -461,7 +469,8 @@ public final class MobileFourFeedbacksChecks {
                         == 3,
                 "Untitled Main-10 HDR10 DASH track switches to 8-bit 4K SDR vid=3 at FILE_LOADED before video-params observation");
 
-        // 1c. Preflight MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI override when an SDR/HDR10 sibling track is selected
+        // 1c. Preflight MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI override when an SDR/HDR10 sibling track
+        // is selected
         org.json.JSONObject doviPreflightOpts =
                 new org.json.JSONObject()
                         .put(PlaybackController.MEDIA_KEY_FORCE_MPV_SOFTWARE_DOVI, true);
@@ -481,10 +490,13 @@ public final class MobileFourFeedbacksChecks {
                         .equals(MpvPlayer.resolveLavfDemuxerOptions("/storage/Movies/ep06.ts")),
                 "Local TS download keeps +genpts+discardcorrupt for valid PES PTS");
 
-        // 3. selectInitialHwdecMode honors non-empty unsafeCsv even when knownCodec is empty at prepareAsync
+        // 3. selectInitialHwdecMode honors non-empty unsafeCsv even when knownCodec is empty at
+        // prepareAsync
         check(
                 "mediacodec-copy"
-                        .equals(MpvPlayer.selectInitialHwdecMode(0, false, true, false, "hevc", "")),
+                        .equals(
+                                MpvPlayer.selectInitialHwdecMode(
+                                        0, false, true, false, "hevc", "")),
                 "Blacklisted direct codec switches initial hwdec to mediacodec-copy even before codec probe");
         check(
                 "mediacodec,mediacodec-copy"
@@ -506,19 +518,20 @@ public final class MobileFourFeedbacksChecks {
                         && mpvSrc.contains("restoreDefaultPipelineAfterDoviExit()"),
                 "MpvPlayer evaluates adaptive DASH/HLS SDR sibling track on load and restores hardware decode despite catalog DV preflight");
 
-        // Verify evaluateDolbyVisionDecodePipeline body performs ZERO MPVLib.getProperty* or mpvTracks calls
+        // Verify evaluateDolbyVisionDecodePipeline body performs ZERO MPVLib.getProperty* or
+        // mpvTracks calls
         int evalIdx = mpvSrc.indexOf("private void evaluateDolbyVisionDecodePipeline()");
         int nextIdx = mpvSrc.indexOf("private void scheduleFreezeWatchdog()", evalIdx);
-        check(evalIdx > 0 && nextIdx > evalIdx, "Located evaluateDolbyVisionDecodePipeline method body");
-        String evalBody =
-                mpvSrc.substring(evalIdx, nextIdx).replaceAll("(?m)^\\s*//.*$", "");
+        check(
+                evalIdx > 0 && nextIdx > evalIdx,
+                "Located evaluateDolbyVisionDecodePipeline method body");
+        String evalBody = mpvSrc.substring(evalIdx, nextIdx).replaceAll("(?m)^\\s*//.*$", "");
         check(
                 !evalBody.contains("MPVLib.getProperty") && !evalBody.contains("mpvTracks("),
                 "evaluateDolbyVisionDecodePipeline performs zero synchronous JNI property reads");
     }
 
-    private static void verifyBug5WebViewIsolatedExitReportFiltering(Path srcDir)
-            throws Exception {
+    private static void verifyBug5WebViewIsolatedExitReportFiltering(Path srcDir) throws Exception {
         String pkg = "com.cloud.movie";
         check(
                 CrashReportStore.isOwnedAppProcessName(pkg, pkg)
@@ -543,7 +556,8 @@ public final class MobileFourFeedbacksChecks {
                                 100, pkg, pkg, "isolated not needed"),
                 "CrashReportStore.shouldRecordLowMemoryExit filters WebView 'isolated not needed' and non-perceptible Importance >= 300");
 
-        // Reproduce exact realme RMX3461 fingerprint ed5a4587989e report on disk and verify auto-purge
+        // Reproduce exact realme RMX3461 fingerprint ed5a4587989e report on disk and verify
+        // auto-purge
         long nowMs = 1_800_000_000_000L;
         CrashReportStore.CrashReport isolatedReport = new CrashReportStore.CrashReport();
         isolatedReport.id = "exit_1797497280000_0003";
@@ -595,13 +609,11 @@ public final class MobileFourFeedbacksChecks {
 
         String catPawSrc = readUtf8(srcDir.resolve("CatPawSettings.java"));
         check(
-                catPawSrc.contains("onRenderProcessGone(")
-                        && catPawSrc.contains("removeView(web)"),
+                catPawSrc.contains("onRenderProcessGone(") && catPawSrc.contains("removeView(web)"),
                 "CatPawSettings isolates WebView onRenderProcessGone on API 26+ and detaches WebView before destroy");
     }
 
-    private static void verifyBug6QuarkHttp500AndBaiduEmptyUrlFixes(Path srcDir)
-            throws Exception {
+    private static void verifyBug6QuarkHttp500AndBaiduEmptyUrlFixes(Path srcDir) throws Exception {
         // 1. Provider-scoped cloud CDN redirect cookie rules (Quark, UC, Baidu PCS)
         java.net.URL loopbackSpider =
                 new java.net.URL("http://127.0.0.1:6677/proxy/play/quark/video.mkv");
@@ -742,7 +754,8 @@ public final class MobileFourFeedbacksChecks {
             Cms.Line quarkLine = new Cms.Line();
             quarkLine.name = "夸父原画";
 
-            // Case A: Unencoded brackets, spaces, full-width parens, CJK + Origin header + HTTP 500 on missing Range
+            // Case A: Unencoded brackets, spaces, full-width parens, CJK + Origin header + HTTP 500
+            // on missing Range
             Cms.Episode epA = new Cms.Episode();
             epA.name = "[3.72GB] （2026） 西班牙 Proxies.2026.mkv";
             epA.url = base + "/proxy/quark/[3.72GB] （2026） 西班牙 Proxies.2026.mkv";
@@ -802,7 +815,8 @@ public final class MobileFourFeedbacksChecks {
                                     .equals(extracted.get(0).headers.get("Referer")),
                     "extractFallbackQualities preserves top-level spider result headers for alternate qualities");
 
-            // Attach qualities with inherited headers on a direct-site episode and verify automatic fallback
+            // Attach qualities with inherited headers on a direct-site episode and verify automatic
+            // fallback
             resolvedMulti
                     .media
                     .getJSONArray("qualities")
@@ -842,7 +856,8 @@ public final class MobileFourFeedbacksChecks {
             deleteRecursively(tempRoot.toFile());
         }
 
-        // 3. Baidu Netdisk: cloud-drive.json + Cloud-drive.txt baiduCookie, cloneDepotSite siteScope
+        // 3. Baidu Netdisk: cloud-drive.json + Cloud-drive.txt baiduCookie, cloneDepotSite
+        // siteScope
         //    preservation, FtyBaiduStream Baidu line matching, and CspEngine/SourceController hooks
         java.util.Map<String, String> baiduOnly =
                 Collections.singletonMap(
@@ -887,7 +902,8 @@ public final class MobileFourFeedbacksChecks {
             deleteRecursively(syncTmp.toFile());
         }
 
-        // Sub-depot cloneDepotSite must preserve siteId() so NetdiskCookieSync.siteScope matches shared_sites
+        // Sub-depot cloneDepotSite must preserve siteId() so NetdiskCookieSync.siteScope matches
+        // shared_sites
         Cms.Config subDepotCfg = new Cms.Config();
         subDepotCfg.origin = "https://depot.example/fty.json";
         subDepotCfg.spider = "https://depot.example/fty.jar;md5;abcd";
@@ -897,8 +913,7 @@ public final class MobileFourFeedbacksChecks {
         rawSubSite.api = "csp_WoGGGuard";
         rawSubSite.sourceOrigin = subDepotCfg.origin;
         rawSubSite.ownerConfig = subDepotCfg;
-        Cms.Site clonedSubSite =
-                MobileSearchPage.cloneDepotSite(rawSubSite, 1, "饭太硬", subDepotCfg);
+        Cms.Site clonedSubSite = MobileSearchPage.cloneDepotSite(rawSubSite, 1, "饭太硬", subDepotCfg);
         check(
                 "d1:csp_WoGGGuard".equals(clonedSubSite.key)
                         && "csp_WoGGGuard".equals(clonedSubSite.siteId())
@@ -911,22 +926,27 @@ public final class MobileFourFeedbacksChecks {
                                 "百度原画",
                                 "http://127.0.0.1:6678/proxy/play/%E5%98%9F%E5%98%9F%E7%9B%98/a.mkv")
                         && FtyBaiduStream.matches(
-                                "嘟嘟无限2",
-                                "http://127.0.0.1:6678/proxy/play/嘟嘟盘/100%纯真.mkv")
+                                "嘟嘟无限2", "http://127.0.0.1:6678/proxy/play/嘟嘟盘/100%纯真.mkv")
                         && !FtyBaiduStream.matches(
                                 "夸父原2", "http://127.0.0.1:6678/proxy/play/嘟嘟盘/a.mkv"),
                 "FtyBaiduStream matches both 百度* and 嘟嘟* Baidu flags (even with literal % in filename) while rejecting non-Baidu lines");
 
-        // Literal non-hex % in raw media filename must percent-encode to %25 without double-encoding valid %XX
+        // Literal non-hex % in raw media filename must percent-encode to %25 without
+        // double-encoding valid %XX
         String normLiteralPct =
                 ProxyAddress.normalizeMediaHttpUrl(
                         "http://127.0.0.1:6677/proxy/play/100%纯真 100% Love %E4%B8%AD.mkv");
         check(
                 normLiteralPct.contains("100%25%E7%BA%AF%E7%9C%9F%20100%25%20Love%20%E4%B8%AD.mkv")
-                        && java.net.URI.create(normLiteralPct).getPath().contains("100%纯真 100% Love 中.mkv"),
+                        && java.net
+                                .URI
+                                .create(normLiteralPct)
+                                .getPath()
+                                .contains("100%纯真 100% Love 中.mkv"),
                 "ProxyAddress.normalizeMediaHttpUrl encodes bare literal % to %25 while preserving valid %XX escapes");
 
-        // _mm_token rotation and dynamic loopback /proxy ports (9978..9999) canonicalize to identical mediaIdentity
+        // _mm_token rotation and dynamic loopback /proxy ports (9978..9999) canonicalize to
+        // identical mediaIdentity
         check(
                 DownloadManager.mediaIdentity(
                                 "http://127.0.0.1:9978/proxy?do=quark&fid=abc&_mm_token=uuid-session-1")
@@ -944,15 +964,18 @@ public final class MobileFourFeedbacksChecks {
         check(
                 cspSrc.contains("if (isBaiduLine) prepareBaiduDrive();")
                         && !cspSrc.contains("&& !(initExt instanceof JSONObject)")
-                        && cspSrc.contains("ProxyAddress.sanitizeLoopbackHeaders(targetUrl.getHost(), headers)"),
+                        && cspSrc.contains(
+                                "ProxyAddress.sanitizeLoopbackHeaders(targetUrl.getHost(), headers)"),
                 "CspEngine refreshes Baidu session on player(), initializes Pan for Guard JSONObject sites, and sanitizes Origin in deliversLocalProxyBytes");
         check(
                 scSrc.contains("static Cms.Site findSiteForDownload(")
                         && scSrc.contains("static String resolvePlayerForDownload(")
-                        && scSrc.contains("NetdiskCookieSync.authorizeExtraConfigIfDriveAlreadyConsented(")
+                        && scSrc.contains(
+                                "NetdiskCookieSync.authorizeExtraConfigIfDriveAlreadyConsented(")
                         && scSrc.contains("!NetdiskCookieSync.isDriveCredentialSynced(a, drive)")
                         && scSrc.contains("diagnoseEmptyDownloadResult(")
-                        && syncSrc.contains("Map<String, String> consentedOnly = readUnifiedVaultMap(app);")
+                        && syncSrc.contains(
+                                "Map<String, String> consentedOnly = readUnifiedVaultMap(app);")
                         && pcSrc.contains("MobileSearchPage.cloneDepotSite("),
                 "SourceController, NetdiskCookieSync & PlaybackController enforce consented-only sub-depot grant without exporting unsynced drives and clone sub-depot push sites safely");
         check(

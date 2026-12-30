@@ -585,7 +585,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
     }
 
     boolean contextMatches() {
-        return pageContext != null && driveRevision == NetdiskStore.revision()
+        return pageContext != null
+                && driveRevision == NetdiskStore.revision()
                 && pageContext.matches(a.config, a.privateMode, a.engineEpoch);
     }
 
@@ -1414,7 +1415,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                                 || a.phonetic.matches(title, query),
                 term -> {
                     try {
-                        return MobileDriveSearch.listing(a, site, a.engine(site).search(term, 1)).videos;
+                        return MobileDriveSearch.listing(a, site, a.engine(site).search(term, 1))
+                                .videos;
                     } catch (com.pilipala.catpaw.CatPawHost.DrpySourceException error) {
                         if ("drpy_verification_required".equals(error.code))
                             throw new SearchCoordinator.VerificationRequiredException();
@@ -1897,7 +1899,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
                 rawHits.add(new MobileSearchPage.Hit(source.site, video));
         }
         boolean group = activeFilter.isEmpty() && finished >= sourceCount;
-        List<MobileSearchPage.Hit> hits = group ? MobileSearchPage.groupConfirmedHits(rawHits) : rawHits;
+        List<MobileSearchPage.Hit> hits =
+                group ? MobileSearchPage.groupConfirmedHits(rawHits) : rawHits;
         String signature = group ? searchSerial + ":" + rawHits.size() : "";
         if (!signature.equals(groupedResultSignature)) {
             groupedResultSignature = signature;
@@ -1905,51 +1908,50 @@ public final class GlobalSearchScreen implements AutoCloseable {
             resetGrid();
         }
         for (MobileSearchPage.Hit hit : hits) {
-                    SourceResult source = results.get(hit.site.key);
-                    Cms.Video video = hit.video;
-                    available++;
-                    if (available > shownLimit) continue;
-                    String key = source.site.key + ":" + video.id;
-                    if (displayed.contains(key)) continue;
-                    if (added >= 4) {
-                        remaining = true;
-                        continue;
-                    }
-                    if (displayed.size() % columns == 0 || lastRow == null) {
-                        lastRow = a.row();
-                        lastRow.setGravity(Gravity.TOP);
-                        lastRow.setClipChildren(false);
-                        resultGrid.addView(lastRow);
-                        for (int column = 0; column < columns; column++) {
-                            LinearLayout.LayoutParams blank =
-                                    new LinearLayout.LayoutParams(0, 1, 1);
-                            blank.setMargins(a.dp(3), a.dp(3), a.dp(8), a.dp(13));
-                            lastRow.addView(new View(a), blank);
-                        }
-                    }
-                    LinearLayout card = posterCards.get(key);
-                    if (card == null) {
-                        card = makeCard(source, video, hit.alternatives);
-                        posterCards.put(key, card);
-                    }
-                    if (card.getParent() instanceof ViewGroup)
-                        ((ViewGroup) card.getParent()).removeView(card);
-                    int column = displayed.size() % columns;
-                    LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
-                    cell.setMargins(a.dp(3), a.dp(3), a.dp(8), a.dp(13));
-                    if (column < lastRow.getChildCount()) {
-                        lastRow.removeViewAt(column);
-                        lastRow.addView(card, column, cell);
-                    } else {
-                        lastRow.addView(card, cell);
-                    }
-                    displayed.add(key);
-                    added++;
-                    if (focusNewResults) {
-                        card.requestFocus();
-                        focusNewResults = false;
-                    }
+            SourceResult source = results.get(hit.site.key);
+            Cms.Video video = hit.video;
+            available++;
+            if (available > shownLimit) continue;
+            String key = source.site.key + ":" + video.id;
+            if (displayed.contains(key)) continue;
+            if (added >= 4) {
+                remaining = true;
+                continue;
+            }
+            if (displayed.size() % columns == 0 || lastRow == null) {
+                lastRow = a.row();
+                lastRow.setGravity(Gravity.TOP);
+                lastRow.setClipChildren(false);
+                resultGrid.addView(lastRow);
+                for (int column = 0; column < columns; column++) {
+                    LinearLayout.LayoutParams blank = new LinearLayout.LayoutParams(0, 1, 1);
+                    blank.setMargins(a.dp(3), a.dp(3), a.dp(8), a.dp(13));
+                    lastRow.addView(new View(a), blank);
                 }
+            }
+            LinearLayout card = posterCards.get(key);
+            if (card == null) {
+                card = makeCard(source, video, hit.alternatives);
+                posterCards.put(key, card);
+            }
+            if (card.getParent() instanceof ViewGroup)
+                ((ViewGroup) card.getParent()).removeView(card);
+            int column = displayed.size() % columns;
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+            cell.setMargins(a.dp(3), a.dp(3), a.dp(8), a.dp(13));
+            if (column < lastRow.getChildCount()) {
+                lastRow.removeViewAt(column);
+                lastRow.addView(card, column, cell);
+            } else {
+                lastRow.addView(card, cell);
+            }
+            displayed.add(key);
+            added++;
+            if (focusNewResults) {
+                card.requestFocus();
+                focusNewResults = false;
+            }
+        }
         emptyResult.setVisibility(displayed.isEmpty() ? View.VISIBLE : View.GONE);
         if (displayed.isEmpty()) {
             SourceResult selected = results.get(activeFilter);
@@ -2023,7 +2025,8 @@ public final class GlobalSearchScreen implements AutoCloseable {
         }
     }
 
-    LinearLayout makeCard(SourceResult source, Cms.Video video, List<MobileSearchPage.Hit> alternatives) {
+    LinearLayout makeCard(
+            SourceResult source, Cms.Video video, List<MobileSearchPage.Hit> alternatives) {
         LinearLayout card = a.vertical();
         card.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(8));
         ImageView poster = new ImageView(a);
@@ -2058,8 +2061,13 @@ public final class GlobalSearchScreen implements AutoCloseable {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(a.dp(2), a.dp(6), 0, 0);
         card.addView(title);
-        TextView origin = a.text(alternatives != null && alternatives.size() > 1
-                ? alternatives.size() + " 个来源" : clean(source.site.name), 11, MainActivity.MUTED);
+        TextView origin =
+                a.text(
+                        alternatives != null && alternatives.size() > 1
+                                ? alternatives.size() + " 个来源"
+                                : clean(source.site.name),
+                        11,
+                        MainActivity.MUTED);
         origin.setSingleLine(true);
         origin.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(origin);
@@ -2080,13 +2088,20 @@ public final class GlobalSearchScreen implements AutoCloseable {
                     }
                     String[] labels = new String[alternatives.size()];
                     for (int i = 0; i < labels.length; i++)
-                        labels[i] = alternatives.get(i).site.name + " · " + alternatives.get(i).site.key;
-                    new MobileWebsiteDialog(a).setTitle("选择来源")
-                            .setItems(labels, (dialog, which) -> {
-                                MobileSearchPage.Hit selected = alternatives.get(which);
-                                if (a.available(selected.site))
-                                    a.openListing(selected.site, selected.video);
-                            }).show();
+                        labels[i] =
+                                alternatives.get(i).site.name
+                                        + " · "
+                                        + alternatives.get(i).site.key;
+                    new MobileWebsiteDialog(a)
+                            .setTitle("选择来源")
+                            .setItems(
+                                    labels,
+                                    (dialog, which) -> {
+                                        MobileSearchPage.Hit selected = alternatives.get(which);
+                                        if (a.available(selected.site))
+                                            a.openListing(selected.site, selected.video);
+                                    })
+                            .show();
                 });
         card.setOnFocusChangeListener(
                 (view, selected) -> {

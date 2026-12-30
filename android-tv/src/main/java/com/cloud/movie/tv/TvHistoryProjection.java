@@ -20,9 +20,14 @@ final class TvHistoryProjection {
     private final Map<String, JSONObject> otherEpisodes = new HashMap<>();
     private final Map<String, JSONObject> deferred = new HashMap<>();
 
-    TvHistoryProjection(Map<String, ?> snapshot, String pending, String owner,
-            TvManagedResumeBindings index, TvManagedResumeBindings.Blocked exclusions,
-            Map<String, JSONObject> history) throws JSONException {
+    TvHistoryProjection(
+            Map<String, ?> snapshot,
+            String pending,
+            String owner,
+            TvManagedResumeBindings index,
+            TvManagedResumeBindings.Blocked exclusions,
+            Map<String, JSONObject> history)
+            throws JSONException {
         this.owner = owner;
         this.progressPrefix = pending + "progress.";
         this.snapshot = snapshot;
@@ -44,13 +49,22 @@ final class TvHistoryProjection {
     }
 
     // A local checkpoint from another process cannot override a newer peer or a deletion.
-    boolean preserve(JSONObject sample, boolean current, JSONObject history, JSONObject progress,
-            long ownAck, String canonical, String ref) throws JSONException {
+    boolean preserve(
+            JSONObject sample,
+            boolean current,
+            JSONObject history,
+            JSONObject progress,
+            long ownAck,
+            String canonical,
+            String ref)
+            throws JSONException {
         if (!current) {
-            if (history == null || progress == null || !canonical.equals(history.optString("episodeId"))
-                    || !sample.getJSONObject("row").optString("cloudEdition", "main")
-                            .equals(history.optString("editionId", "main")))
-                return false;
+            if (history == null
+                    || progress == null
+                    || !canonical.equals(history.optString("episodeId"))
+                    || !sample.getJSONObject("row")
+                            .optString("cloudEdition", "main")
+                            .equals(history.optString("editionId", "main"))) return false;
             long rev = progress.optLong("_rev");
             if (rev > sample.optLong("observed") && rev != ownAck) return false;
         }
@@ -79,17 +93,24 @@ final class TvHistoryProjection {
         JSONObject other = otherEpisodes.get(ref);
         if (other != null && !sameHistoryEpisode(row, other)) {
             String ep = LibraryWire.episode(row);
-            boolean projected = NUMBER.matcher(ep).matches() && ep.equals(row.optString("cloudEpisode"))
-                    && other.optString("mediaId").equals(media)
-                    && "main".equals(row.optString("cloudEdition", "main"))
-                    && row.optString("cloudMapping").isEmpty();
+            boolean projected =
+                    NUMBER.matcher(ep).matches()
+                            && ep.equals(row.optString("cloudEpisode"))
+                            && other.optString("mediaId").equals(media)
+                            && "main".equals(row.optString("cloudEdition", "main"))
+                            && row.optString("cloudMapping").isEmpty();
             if (!projected || snapshot.containsKey(ref + "." + ep)) pendingProgress.add(ref);
         }
         if (local || waiting(media) || pendingProgress.contains(ref)) {
             if (!otherEpisodes.isEmpty()) {
-                if (media.isEmpty() && "main".equals(row.optString("cloudEdition", "main"))
+                if (media.isEmpty()
+                        && "main".equals(row.optString("cloudEdition", "main"))
                         && row.optString("cloudMapping").isEmpty())
-                    media = index.activeMedia(LibraryWire.line(site, owner) + "\n" + vod + "\nmain", "", exclusions);
+                    media =
+                            index.activeMedia(
+                                    LibraryWire.line(site, owner) + "\n" + vod + "\nmain",
+                                    "",
+                                    exclusions);
                 // An already visible row suppresses a fallback regardless of binding order.
                 if (!media.isEmpty()) deferred.put(media, null);
             }
@@ -110,29 +131,45 @@ final class TvHistoryProjection {
         row.put("cloudEpisode", episode);
         boolean local = episode.startsWith("local-");
         if ((row.has("episode") || local) && LibraryWire.episode(row).equals(episode)) return;
-        String label = NUMBER.matcher(episode).matches() ? "第" + episode.substring(3) + "集" : local ? "" : episode;
+        String label =
+                NUMBER.matcher(episode).matches()
+                        ? "第" + episode.substring(3) + "集"
+                        : local ? "" : episode;
         row.put("episode", label).put("index", 0).put("line", "");
     }
 
     // Only a verified plain binding can establish that the remote episode is unrelated.
-    static JSONObject otherEpisodeHistory(JSONObject edit, String owner,
-            TvManagedResumeBindings index, TvManagedResumeBindings.Blocked blocked, Map<String, JSONObject> history) {
-        if (!edit.has("conflict") || edit.optBoolean("local") || edit.optBoolean("remove")
-                || edit.has("ownerCard") || !"progress".equals(edit.optString("type"))) return null;
+    static JSONObject otherEpisodeHistory(
+            JSONObject edit,
+            String owner,
+            TvManagedResumeBindings index,
+            TvManagedResumeBindings.Blocked blocked,
+            Map<String, JSONObject> history) {
+        if (!edit.has("conflict")
+                || edit.optBoolean("local")
+                || edit.optBoolean("remove")
+                || edit.has("ownerCard")
+                || !"progress".equals(edit.optString("type"))) return null;
         JSONObject row = edit.optJSONObject("row");
         if (row == null || !"main".equals(row.optString("cloudEdition", "main"))) return null;
         String line = LibraryWire.line(row.optString("site"), owner), id = row.optString("id");
         if (line.isEmpty() || id.isEmpty()) return null;
-        String media = index.activeMedia(line + "\n" + id + "\nmain", edit.optString("capturedSource"), blocked);
-        if (media.isEmpty() || !media.equals(edit.optString("sampleMedia", media))
+        String media =
+                index.activeMedia(
+                        line + "\n" + id + "\nmain", edit.optString("capturedSource"), blocked);
+        if (media.isEmpty()
+                || !media.equals(edit.optString("sampleMedia", media))
                 || !media.equals(row.optString("cloudMedia", media))) return null;
         JSONObject cloud = history.get(media);
-        if (cloud == null || !line.equals(cloud.optString("lineId"))
+        if (cloud == null
+                || !line.equals(cloud.optString("lineId"))
                 || !media.equals(cloud.optString("mediaId"))
                 || !"main".equals(cloud.optString("editionId", "main"))) return null;
         String pending = LibraryWire.episode(row), remote = cloud.optString("episodeId");
-        if (!pending.equals(edit.optString("sampleTarget", pending)) || pending.equals(remote)
-                || !NUMBER.matcher(pending).matches() || !NUMBER.matcher(remote).matches()) return null;
+        if (!pending.equals(edit.optString("sampleTarget", pending))
+                || pending.equals(remote)
+                || !NUMBER.matcher(pending).matches()
+                || !NUMBER.matcher(remote).matches()) return null;
         return cloud;
     }
 

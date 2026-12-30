@@ -291,7 +291,9 @@ final class TvV17PosterCard {
 
     /** Hides redundant rounded-rect placeholder overdraw once an opaque poster bitmap is bound. */
     static void onPosterBitmapBound(ImageView art, android.graphics.Bitmap bitmap) {
-        if (art == null || !shouldClearPlaceholderBackground(isOpaqueCoverBitmap(bitmap), art.getScaleType())) {
+        if (art == null
+                || !shouldClearPlaceholderBackground(
+                        isOpaqueCoverBitmap(bitmap), art.getScaleType())) {
             return;
         }
         Drawable artBg = art.getBackground();
@@ -521,7 +523,8 @@ final class TvV17PosterCard {
                     ImageView innerArt = findPosterView(artSurface);
                     if (innerArt != null && innerArt != artSurface) {
                         Drawable placeholder = innerArt.getBackground();
-                        if (placeholder == null && innerArt.getTag(TAG_PLACEHOLDER_BG) instanceof Drawable) {
+                        if (placeholder == null
+                                && innerArt.getTag(TAG_PLACEHOLDER_BG) instanceof Drawable) {
                             placeholder = (Drawable) innerArt.getTag(TAG_PLACEHOLDER_BG);
                         }
                         if (placeholder != null && artSurface.getTag(TAG_PLACEHOLDER_BG) == null) {

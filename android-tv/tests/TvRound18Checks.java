@@ -224,7 +224,8 @@ public final class TvRound18Checks {
         Bitmap bmpC = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas();
 
-        // Case 1: Stopped mid-blend (alpha=0.5 < 255) -> MUST invalidateSelf() once to finish visually
+        // Case 1: Stopped mid-blend (alpha=0.5 < 255) -> MUST invalidateSelf() once to finish
+        // visually
         drawable.snap(bmpA);
         drawable.transitionTo(bmpB);
         drawable.setProgress(0.5f, false);
@@ -237,13 +238,15 @@ public final class TvRound18Checks {
                         && invalidates.count == beforeMidFinish + 1,
                 "HeroCrossfadeDrawable.finishTransition invalidates once when stopped mid-blend (<255 alpha)");
 
-        // Case 2: Stopped after 333ms draw() already drew currBmp at full 255 opacity -> skips redundant invalidate!
+        // Case 2: Stopped after 333ms draw() already drew currBmp at full 255 opacity -> skips
+        // redundant invalidate!
         drawable.transitionTo(bmpC);
         drawable.setProgress(0.9991924f, false);
         check(
                 !drawable.isFinished() && drawable.prevBmp == bmpB,
                 "Non-terminal 333ms update still keeps prevBmp and unfinished state");
-        drawable.draw(canvas); // renders steady currBmp at alpha 255 -> sets renderedSteadyCurrent=true
+        drawable.draw(
+                canvas); // renders steady currBmp at alpha 255 -> sets renderedSteadyCurrent=true
         int beforeSteadyFinish = invalidates.count;
         drawable.finishTransition();
         check(
@@ -270,8 +273,10 @@ public final class TvRound18Checks {
 
         check(
                 homeSrc.contains("static boolean shouldUseHorizontalStripCulling(int childCount)")
-                        && homeSrc.contains("if (shouldUseHorizontalStripCulling(s.getChildCount()))")
-                        && homeSrc.contains("if (vw <= 0 || !shouldUseHorizontalStripCulling(getChildCount()))")
+                        && homeSrc.contains(
+                                "if (shouldUseHorizontalStripCulling(s.getChildCount()))")
+                        && homeSrc.contains(
+                                "if (vw <= 0 || !shouldUseHorizontalStripCulling(getChildCount()))")
                         && homeSrc.contains("triggerFocusedCuratedPosterOnFocus(v, art);"),
                 "HomeScreen wires horizontal strip viewport culling and navigation-gated curated focus poster loads");
 
@@ -280,8 +285,10 @@ public final class TvRound18Checks {
                         && homeSrc.contains("if (!heroTextAnimating) return;")
                         && homeSrc.contains("boolean renderedSteadyCurrent = true;")
                         && homeSrc.contains("final HeroDotsView dotsRow = new HeroDotsView(")
-                        && homeSrc.contains("final FixedBoundsTextView eyebrow = new FixedBoundsTextView(a);")
-                        && homeSrc.contains("final FixedBoundsTextView descTv = new FixedBoundsTextView(a);"),
+                        && homeSrc.contains(
+                                "final FixedBoundsTextView eyebrow = new FixedBoundsTextView(a);")
+                        && homeSrc.contains(
+                                "final FixedBoundsTextView descTv = new FixedBoundsTextView(a);"),
                 "HomeScreen wires beginNavigation fast-path, heroTextAnimating guard, steady finishTransition skip, HeroDotsView, and FixedBoundsTextView");
 
         check(
@@ -292,7 +299,8 @@ public final class TvRound18Checks {
         // Confirm Round 17 fixes and DST_IN feather mask remain completely intact
         check(
                 ambientSrc.contains("return morphProgress < 1f || tvTerminalWaitTicks > 0;")
-                        && homeSrc.contains("anim.setInterpolator(MotionTokens.createLinearInterpolator());")
+                        && homeSrc.contains(
+                                "anim.setInterpolator(MotionTokens.createLinearInterpolator());")
                         && homeSrc.contains("PorterDuff.Mode.DST_IN"),
                 "Round 17 HomeAmbient/Hero fixes and DST_IN feather mask remain intact");
     }

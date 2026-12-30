@@ -494,9 +494,21 @@ public final class Wave2AndroidWireChecks {
         }
         DanmuSegmentCache.LayoutEngine layout = new DanmuSegmentCache.LayoutEngine();
         float px = cfg.fontSizeSp * 2f;
-        return layout.step(8000L, stream, 720, 405, px, 0f, 44f * 2f, cfg.displayArea,
-                cfg.maxRows, 120, DanmuSegmentCache.LayoutEngine.computeScrollDurationMs(
-                        false, cfg.speedMultiplier), cfg.showScroll, cfg.showTop, cfg.showBottom,
+        return layout.step(
+                8000L,
+                stream,
+                720,
+                405,
+                px,
+                0f,
+                44f * 2f,
+                cfg.displayArea,
+                cfg.maxRows,
+                120,
+                DanmuSegmentCache.LayoutEngine.computeScrollDurationMs(false, cfg.speedMultiplier),
+                cfg.showScroll,
+                cfg.showTop,
+                cfg.showBottom,
                 text -> text.length() * px);
     }
 
@@ -545,13 +557,20 @@ public final class Wave2AndroidWireChecks {
         checkEq("", mobileDef.serverUrls, "danmu.mobile.defaultServerEmpty");
         checkEq("", tvDef.serverUrls, "danmu.tv.defaultServerEmpty");
         checkEq(false, mobileDef.enabled, "danmu.mobile.defaultDisabled");
-        check(mobileDef.displayArea == 1f && mobileDef.fontSizeSp == 12f
-                        && mobileDef.fontWeight == 40 && mobileDef.speedMultiplier == 1.5f
+        check(
+                mobileDef.displayArea == 1f
+                        && mobileDef.fontSizeSp == 12f
+                        && mobileDef.fontWeight == 40
+                        && mobileDef.speedMultiplier == 1.5f
                         && mobileDef.maxRows == 14,
                 "danmu.mobile.denseProfile");
-        checkEq("常规", DanmuSettingsPanel.formatFontWeightLabel(mobileDef.fontWeight),
+        checkEq(
+                "常规",
+                DanmuSettingsPanel.formatFontWeightLabel(mobileDef.fontWeight),
                 "danmu.mobile.normalFont");
-        checkEq("14行 · 12sp · 1.5x · 全屏", DanmuSettingsPanel.formatCompactStatus(mobileDef),
+        checkEq(
+                "14行 · 12sp · 1.5x · 全屏",
+                DanmuSettingsPanel.formatCompactStatus(mobileDef),
                 "danmu.mobile.denseProfileSummary");
         checkEq(false, tvDef.enabled, "danmu.tv.defaultDisabled");
         {
@@ -563,17 +582,28 @@ public final class Wave2AndroidWireChecks {
             prior.blockRules.add("屏蔽样例");
             DanmuSettingsPanel.DanmuConfig original = prior.build();
             DanmuSettingsPanel.DanmuConfig preset = DanmuSettingsPanel.classicDisplay(original);
-            check(preset.maxRows == 14 && preset.displayArea == 1f && preset.fontSizeSp == 11.2f
-                            && preset.speedMultiplier == 1.5f && Math.abs(preset.opacity - .90f) < .001f,
+            check(
+                    preset.maxRows == 14
+                            && preset.displayArea == 1f
+                            && preset.fontSizeSp == 11.2f
+                            && preset.speedMultiplier == 1.5f
+                            && Math.abs(preset.opacity - .90f) < .001f,
                     "danmu.mobile.classicDisplay");
             int baseline = visibleAfterEightSeconds(mobileDef);
-            check(baseline > 0 && visibleAfterEightSeconds(preset) >= baseline,
+            check(
+                    baseline > 0 && visibleAfterEightSeconds(preset) >= baseline,
                     "danmu.mobile.classicKeepsVisibleDensity");
-            check(!preset.enabled && !preset.showBottom && preset.timeOffsetMs == 500L
-                            && preset.serverUrls.equals(original.serverUrls) && preset.blockRules.size() == 1
-                            && preset.blockRules.equals(original.blockRules) && original.fontSizeSp == 12f,
+            check(
+                    !preset.enabled
+                            && !preset.showBottom
+                            && preset.timeOffsetMs == 500L
+                            && preset.serverUrls.equals(original.serverUrls)
+                            && preset.blockRules.size() == 1
+                            && preset.blockRules.equals(original.blockRules)
+                            && original.fontSizeSp == 12f,
                     "danmu.mobile.classicPreservesFiltersTimingAndSource");
-            check(DanmuSettingsPanel.formatCompactStatus(preset).contains("11.2sp"),
+            check(
+                    DanmuSettingsPanel.formatCompactStatus(preset).contains("11.2sp"),
                     "danmu.mobile.classicExactSize");
         }
         checkEq(
@@ -893,28 +923,41 @@ public final class Wave2AndroidWireChecks {
                         && mobileSettings.contains("a.isDestroyed()"),
                 "mobileSettings.guardsDanmuDismissListener");
         String settingsIndex = readUtf8(src.resolve("MobileSettingsIndex.java"));
+        String flatSettingsIndex = settingsIndex.replaceAll("\\s+", " ");
         check(
                 !mobileSettings.contains("重新查看新手引导")
                         && !mobileSettings.contains("OnboardingScreen.resetForReplay(")
                         && !settingsIndex.contains("新手引导")
                         && mobileSettings.contains("MobileAccountPage.open(a)")
-                        && settingsIndex.contains("SUB_ACCOUNT, \"ms-account\""),
+                        && flatSettingsIndex.contains("SUB_ACCOUNT, \"ms-account\""),
                 "mobileSettings.accountReplacesOnboardingReplay");
         String accountPage = readUtf8(src.resolve("MobileAccountPage.java"));
-        check(accountPage.contains("登录 CloudTV") && accountPage.contains("网站线路")
+        check(
+                accountPage.contains("登录 CloudTV")
+                        && accountPage.contains("网站线路")
                         && accountPage.contains("MobileWebsiteSources.activate(")
                         && accountPage.contains("CloudTvMobilePanel.refreshAccount(")
-                        && accountPage.contains("登录设备") && !accountPage.contains("配对电视"),
+                        && accountPage.contains("登录设备")
+                        && !accountPage.contains("配对电视"),
                 "mobileSettings.accountOffersLoginSourceSelectionRefreshAndDevices");
-        int aboutStart = mobileSettings.indexOf("addSection(a, body, \"关于\"");
-        int aboutEnd = mobileSettings.indexOf("private static void showCacheCleanupSheet", aboutStart);
-        String about = aboutStart >= 0 && aboutEnd > aboutStart
-                ? mobileSettings.substring(aboutStart, aboutEnd) : "";
+        int aboutMarker = mobileSettings.indexOf("\"关于\"");
+        int aboutStart =
+                aboutMarker >= 0 ? mobileSettings.lastIndexOf("addSection(", aboutMarker) : -1;
+        int aboutEnd =
+                mobileSettings.indexOf("private static void showCacheCleanupSheet", aboutStart);
+        String about =
+                aboutStart >= 0 && aboutEnd > aboutStart
+                        ? mobileSettings.substring(aboutStart, aboutEnd)
+                        : "";
         check(
                 !mobileSettings.contains("new AuroraSurfaceView(")
-                        && about.contains("检查软件更新") && about.contains("new UpdateScreen(a).show()")
-                        && about.contains("当前版本号") && about.contains("UpdateManager.installedVersion(a)")
-                        && !about.contains("诊断") && !about.contains("备份") && !about.contains("联系"),
+                        && about.contains("检查软件更新")
+                        && about.contains("new UpdateScreen(a).show()")
+                        && about.contains("当前版本号")
+                        && about.contains("UpdateManager.installedVersion(a)")
+                        && !about.contains("诊断")
+                        && !about.contains("备份")
+                        && !about.contains("联系"),
                 "mobileSettings.aboutShowsVersionAndUpdateWithoutRetiredTools");
 
         // MainActivity wiring: Onboarding, GlassFreezeController, graded transitions, TV page fade,
@@ -1671,9 +1714,15 @@ public final class Wave2AndroidWireChecks {
             checkEq(40, view.directWindowCount(29999), "direct.currentWindowExcludesBlockedRows");
 
             float inlineInset = DanmakuView.bottomInsetPx(405, 1.84375f, 0f);
-            checkEq(11, DanmuSegmentCache.LayoutEngine.computeMaxRows(
-                    405, 0f, inlineInset, 1f, 12f * 1.84375f, 14), "inline.compactPhoneRows");
-            checkEq(104, (int) DanmakuView.bottomInsetPx(405, 2f, 52f), "inline.externalSubtitleInsetWins");
+            checkEq(
+                    11,
+                    DanmuSegmentCache.LayoutEngine.computeMaxRows(
+                            405, 0f, inlineInset, 1f, 12f * 1.84375f, 14),
+                    "inline.compactPhoneRows");
+            checkEq(
+                    104,
+                    (int) DanmakuView.bottomInsetPx(405, 2f, 52f),
+                    "inline.externalSubtitleInsetWins");
             checkEq(0, view.directWindowCount(30000), "direct.noPreviousWindowLeak");
             long evalAfterLoad = regexFilter.getEvaluationCount();
             checkEq(items.size(), (int) evalAfterLoad, "m01.legacy.evaluatedOnceOnIngest");
@@ -1790,21 +1839,34 @@ public final class Wave2AndroidWireChecks {
     private static void testPlayingDanmuWindow() throws Exception {
         List<Integer> fetched = Collections.synchronizedList(new ArrayList<>());
         List<Integer> observed = Collections.synchronizedList(new ArrayList<>());
-        DanmuProvider provider = new DanmuProvider() {
-            public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) { throw new AssertionError(); }
-            public List<Candidate> listEpisodes(String o, String id, CancellationToken t) { throw new AssertionError(); }
-            public EpisodeSession openSession(String id, CancellationToken t) {
-                return new EpisodeSession(id, true, null, null);
-            }
-            public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
-                fetched.add(w);
-                if (w == 1) return Collections.singletonList(new DanmuItem("c1", 30350, 1, 0xffffff, "row"));
-                return Collections.singletonList(new DanmuItem("c" + w, w * 30000L, 1, 0xffffff, "row"));
-            }
-        };
+        DanmuProvider provider =
+                new DanmuProvider() {
+                    public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) {
+                        throw new AssertionError();
+                    }
+
+                    public List<Candidate> listEpisodes(String o, String id, CancellationToken t) {
+                        throw new AssertionError();
+                    }
+
+                    public EpisodeSession openSession(String id, CancellationToken t) {
+                        return new EpisodeSession(id, true, null, null);
+                    }
+
+                    public List<DanmuItem> fetchWindow(
+                            EpisodeSession s, int w, CancellationToken t) {
+                        fetched.add(w);
+                        if (w == 1)
+                            return Collections.singletonList(
+                                    new DanmuItem("c1", 30350, 1, 0xffffff, "row"));
+                        return Collections.singletonList(
+                                new DanmuItem("c" + w, w * 30000L, 1, 0xffffff, "row"));
+                    }
+                };
         MutablePlaybackClock clock = new MutablePlaybackClock(100, true);
         RecordingDanmakuView view = new RecordingDanmakuView(new Context(), clock);
-        DanmuSettingsPanel.DanmuConfig.Builder cfg = DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
+        DanmuSettingsPanel.DanmuConfig.Builder cfg =
+                DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
         cfg.enabled = cfg.showScroll = true;
         try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L)) {
             Canvas canvas = new Canvas();
@@ -1813,43 +1875,55 @@ public final class Wave2AndroidWireChecks {
             view.applyConfig(cfg.build());
             view.attachSegmentCache(cache);
             cache.bindSession("selected");
-            cache.watchCurrentWindow(w -> {
-                observed.add(w.index);
-                cache.finishComparison(w, null, null, null);
-            });
+            cache.watchCurrentWindow(
+                    w -> {
+                        observed.add(w.index);
+                        cache.finishComparison(w, null, null, null);
+                    });
             view.draw(canvas);
             check(cache.awaitIdle(2000) && observed.equals(Arrays.asList(0)), "danmu.clock.first");
             clock.positionMs = 29950;
             view.draw(canvas);
-            check(cache.awaitIdle(2000) && fetched.equals(Arrays.asList(0, 1)), "danmu.clock.lookahead");
+            check(
+                    cache.awaitIdle(2000) && fetched.equals(Arrays.asList(0, 1)),
+                    "danmu.clock.lookahead");
             SystemClock.advanceUptimeMs(250L);
             view.draw(canvas);
             check(observed.equals(Arrays.asList(0)), "danmu.clock.interpolationCannotSwitchEarly");
             clock.positionMs = 30100;
             view.draw(canvas);
-            check(observed.equals(Arrays.asList(0, 1)) && view.playingWindow(cache, 1),
+            check(
+                    observed.equals(Arrays.asList(0, 1)) && view.playingWindow(cache, 1),
                     "danmu.clock.prefetchedWindowObservedOnlyOnEntry");
             view.enabled(false);
             SystemClock.advanceUptimeMs(500);
             view.enabled(true);
             view.draw(canvas);
-            check(view.getFrameItemsForTest().isEmpty(), "danmu.clock.hiddenTimeCannotAdmitFutureRow");
+            check(
+                    view.getFrameItemsForTest().isEmpty(),
+                    "danmu.clock.hiddenTimeCannotAdmitFutureRow");
             clock.positionMs = 30350;
             view.draw(canvas);
-            check(view.getFrameItemsForTest().size() == 1 && observed.equals(Arrays.asList(0, 1)),
+            check(
+                    view.getFrameItemsForTest().size() == 1 && observed.equals(Arrays.asList(0, 1)),
                     "danmu.clock.cachedRowVisibleOnTimeWithoutRebinding");
             cfg.showScroll = cfg.showTop = cfg.showBottom = false;
             view.applyConfig(cfg.build());
             clock.positionMs = 79300;
             view.draw(canvas);
-            check(!PlaybackControls.shouldApplyAsyncMatchResult(cfg.build(), cfg.build())
-                            && view.enabled && cache.awaitIdle(2000) && fetched.size() == 2,
+            check(
+                    !PlaybackControls.shouldApplyAsyncMatchResult(cfg.build(), cfg.build())
+                            && view.enabled
+                            && cache.awaitIdle(2000)
+                            && fetched.size() == 2,
                     "danmu.clock.hiddenKeepsPreferenceWithoutFetching");
             cfg.showScroll = true;
             clock.positionMs = 104000;
             view.applyConfig(cfg.build());
             view.draw(canvas);
-            check(cache.awaitIdle(2000) && fetched.equals(Arrays.asList(0, 1, 3))
+            check(
+                    cache.awaitIdle(2000)
+                            && fetched.equals(Arrays.asList(0, 1, 3))
                             && observed.equals(Arrays.asList(0, 1, 3)),
                     "danmu.clock.restoreOnceAtRealPosition");
         } finally {
@@ -1857,20 +1931,29 @@ public final class Wave2AndroidWireChecks {
         }
     }
 
-    private static void checkClockRecovery(DanmakuView view, MutablePlaybackClock clock,
-            String label, Runnable suspend, Runnable resume) {
+    private static void checkClockRecovery(
+            DanmakuView view,
+            MutablePlaybackClock clock,
+            String label,
+            Runnable suspend,
+            Runnable resume) {
         int at = clock.positionMs + 40;
-        view.setLegacyItems(Collections.singletonList(new DanmuItem(label, at, 5, 0xffffff, "next")));
+        view.setLegacyItems(
+                Collections.singletonList(new DanmuItem(label, at, 5, 0xffffff, "next")));
         Canvas canvas = new Canvas();
         view.draw(canvas);
         suspend.run();
         SystemClock.advanceUptimeMs(250);
         resume.run();
         view.draw(canvas);
-        check(view.getFrameItemsForTest().isEmpty() && canvas.drawTextCount == 0, label + ".neverEarly");
+        check(
+                view.getFrameItemsForTest().isEmpty() && canvas.drawTextCount == 0,
+                label + ".neverEarly");
         clock.positionMs = at;
         view.draw(canvas);
-        check(view.getFrameItemsForTest().size() == 1 && canvas.drawTextCount > 0, label + ".onTime");
+        check(
+                view.getFrameItemsForTest().size() == 1 && canvas.drawTextCount > 0,
+                label + ".onTime");
     }
 
     private static void testMobileClockRecovery() {
@@ -1878,32 +1961,59 @@ public final class Wave2AndroidWireChecks {
             int height = width == 720 ? 405 : 960;
             String label = "danmu.clock." + width;
             MutablePlaybackClock clock = new MutablePlaybackClock(10000, true);
-            DanmuSettingsPanel.DanmuConfig.Builder cfg = DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
+            DanmuSettingsPanel.DanmuConfig.Builder cfg =
+                    DanmuSettingsPanel.DanmuConfig.defaults(false).toBuilder();
             cfg.enabled = cfg.showScroll = cfg.showTop = cfg.showBottom = true;
             try (DanmakuView view = new DanmakuView(new Context(), clock)) {
                 view.layout(0, 0, width, height);
                 view.dispatchAttachedToWindow();
                 view.applyConfig(cfg.build());
                 view.setPlaySpeed(2f);
-                checkClockRecovery(view, clock, label + ".types", () -> {
-                    cfg.showScroll = cfg.showTop = cfg.showBottom = false;
-                    view.applyConfig(cfg.build());
-                }, () -> {
-                    cfg.showScroll = cfg.showTop = cfg.showBottom = true;
-                    view.applyConfig(cfg.build());
-                });
-                checkClockRecovery(view, clock, label + ".toggle",
-                        () -> view.enabled(false), () -> view.enabled(true));
-                checkClockRecovery(view, clock, label + ".gone",
-                        () -> view.setVisibility(View.GONE), () -> view.setVisibility(View.VISIBLE));
-                checkClockRecovery(view, clock, label + ".pause", () -> {
-                    clock.playing = false;
-                    view.draw(new Canvas());
-                }, () -> clock.playing = true);
-                checkClockRecovery(view, clock, label + ".seek",
-                        view::onSeekInitiated, () -> view.onSeekSettled(clock.positionMs));
-                checkClockRecovery(view, clock, label + ".detach",
-                        view::dispatchDetachedFromWindow, view::dispatchAttachedToWindow);
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".types",
+                        () -> {
+                            cfg.showScroll = cfg.showTop = cfg.showBottom = false;
+                            view.applyConfig(cfg.build());
+                        },
+                        () -> {
+                            cfg.showScroll = cfg.showTop = cfg.showBottom = true;
+                            view.applyConfig(cfg.build());
+                        });
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".toggle",
+                        () -> view.enabled(false),
+                        () -> view.enabled(true));
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".gone",
+                        () -> view.setVisibility(View.GONE),
+                        () -> view.setVisibility(View.VISIBLE));
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".pause",
+                        () -> {
+                            clock.playing = false;
+                            view.draw(new Canvas());
+                        },
+                        () -> clock.playing = true);
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".seek",
+                        view::onSeekInitiated,
+                        () -> view.onSeekSettled(clock.positionMs));
+                checkClockRecovery(
+                        view,
+                        clock,
+                        label + ".detach",
+                        view::dispatchDetachedFromWindow,
+                        view::dispatchAttachedToWindow);
                 SystemClock.advanceUptimeMs(250);
                 view.draw(new Canvas());
             }
@@ -1914,9 +2024,10 @@ public final class Wave2AndroidWireChecks {
                 next.applyConfig(cfg.build());
                 next.setPlaySpeed(1.5f);
                 int start = clock.positionMs;
-                next.setLegacyItems(Arrays.asList(
-                        new DanmuItem("first", start + 40, 5, 0xffffff, "next"),
-                        new DanmuItem("late", start + 90250, 5, 0xffffff, "later")));
+                next.setLegacyItems(
+                        Arrays.asList(
+                                new DanmuItem("first", start + 40, 5, 0xffffff, "next"),
+                                new DanmuItem("late", start + 90250, 5, 0xffffff, "later")));
                 Canvas canvas = new Canvas();
                 next.draw(canvas);
                 check(canvas.drawTextCount == 0, label + ".newEpisodeStartsAtPlayerPosition");
@@ -1925,7 +2036,8 @@ public final class Wave2AndroidWireChecks {
                     clock.positionMs = start + Math.round(ms * 1.5f);
                     next.draw(canvas);
                 }
-                check(canvas.drawTextCount > 0 && next.getFrameItemsForTest().isEmpty(),
+                check(
+                        canvas.drawTextCount > 0 && next.getFrameItemsForTest().isEmpty(),
                         label + ".fractionalRateShowsFirstAndKeepsLaterRowPending");
                 clock.positionMs = start + 90250;
                 canvas.drawTextCount = 0;
@@ -1936,26 +2048,36 @@ public final class Wave2AndroidWireChecks {
     }
 
     private static void testFrozenDanmu() throws Exception {
-        List<DanmuItem> rows = Arrays.asList(
-                new DanmuItem("first", 10450, 1, 0xffffff, "first"),
-                new DanmuItem("next", 10600, 1, 0xffffff, "next"));
-        DanmuProvider provider = new DanmuProvider() {
-            public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) { throw new AssertionError(); }
-            public List<Candidate> listEpisodes(String o, String id, CancellationToken t) { throw new AssertionError(); }
-            public EpisodeSession openSession(String id, CancellationToken t) {
-                return new EpisodeSession(id, true, null, null);
-            }
-            public List<DanmuItem> fetchWindow(EpisodeSession s, int w, CancellationToken t) {
-                if (w != 0) throw new AssertionError("Unexpected window " + w);
-                return rows;
-            }
-        };
+        List<DanmuItem> rows =
+                Arrays.asList(
+                        new DanmuItem("first", 10450, 1, 0xffffff, "first"),
+                        new DanmuItem("next", 10600, 1, 0xffffff, "next"));
+        DanmuProvider provider =
+                new DanmuProvider() {
+                    public List<Candidate> matchOrSearch(MatchQuery q, CancellationToken t) {
+                        throw new AssertionError();
+                    }
+
+                    public List<Candidate> listEpisodes(String o, String id, CancellationToken t) {
+                        throw new AssertionError();
+                    }
+
+                    public EpisodeSession openSession(String id, CancellationToken t) {
+                        return new EpisodeSession(id, true, null, null);
+                    }
+
+                    public List<DanmuItem> fetchWindow(
+                            EpisodeSession s, int w, CancellationToken t) {
+                        if (w != 0) throw new AssertionError("Unexpected window " + w);
+                        return rows;
+                    }
+                };
         for (int width : new int[] {720, 1536}) {
             for (boolean segmented : new boolean[] {false, true}) {
                 String label = "danmu.freeze." + width + (segmented ? ".segment" : ".direct");
                 MutablePlaybackClock clock = new MutablePlaybackClock(10000, true);
                 try (DanmuSegmentCache cache = new DanmuSegmentCache(provider, 0L);
-                     DanmakuView view = new DanmakuView(new Context(), clock)) {
+                        DanmakuView view = new DanmakuView(new Context(), clock)) {
                     view.layout(0, 0, width, width == 720 ? 405 : 960);
                     view.dispatchAttachedToWindow();
                     view.enabled(true);
@@ -1980,11 +2102,16 @@ public final class Wave2AndroidWireChecks {
                         view.draw(canvas);
                         float x = -1;
                         for (DanmuSegmentCache.ActiveSlot slot : view.layoutEngine.getSlots()) {
-                            if (slot.active && slot.visibleReported && "first".equals(slot.id)) x = slot.x;
+                            if (slot.active && slot.visibleReported && "first".equals(slot.id))
+                                x = slot.x;
                         }
                         if (i == 0) firstX = x;
-                        check(x >= 0 && x == firstX && view.getFrameItemsForTest().size() == 1
-                                        && canvas.drawTextCount > 0, label + ".holdsOnlyFirst." + i);
+                        check(
+                                x >= 0
+                                        && x == firstX
+                                        && view.getFrameItemsForTest().size() == 1
+                                        && canvas.drawTextCount > 0,
+                                label + ".holdsOnlyFirst." + i);
                     }
                     clock.playing = false;
                     view.draw(canvas);
@@ -1997,11 +2124,13 @@ public final class Wave2AndroidWireChecks {
                     view.onSeekSettled(clock.positionMs);
                     canvas.drawTextCount = 0;
                     view.draw(canvas);
-                    check(canvas.drawTextCount == 0 && view.getFrameItemsForTest().isEmpty(),
+                    check(
+                            canvas.drawTextCount == 0 && view.getFrameItemsForTest().isEmpty(),
                             label + ".explicitShortRewind");
                     clock.positionMs = 10480;
                     view.draw(canvas);
-                    check(canvas.drawTextCount > 0 && view.getFrameItemsForTest().size() == 1,
+                    check(
+                            canvas.drawTextCount > 0 && view.getFrameItemsForTest().size() == 1,
                             label + ".replayOnlyAfterSeek");
                 }
             }
@@ -2140,9 +2269,10 @@ public final class Wave2AndroidWireChecks {
             waiting.layout(0, 0, 720, 405);
             waiting.dispatchAttachedToWindow();
             waiting.enabled(true);
-            waiting.setLegacyItems(Arrays.asList(
-                    new DanmuItem("skip", 140, 1, 0, "屏蔽"),
-                    new DanmuItem("first", 200, 5, 0xffcc00, "首条")));
+            waiting.setLegacyItems(
+                    Arrays.asList(
+                            new DanmuItem("skip", 140, 1, 0, "屏蔽"),
+                            new DanmuItem("first", 200, 5, 0xffcc00, "首条")));
             waiting.setBlockFilter(BlockFilter.compile(Collections.singletonList("屏蔽")));
             Canvas frame = new Canvas();
             waiting.draw(frame);
@@ -2228,50 +2358,70 @@ public final class Wave2AndroidWireChecks {
     private static void testDanmuPreferenceUpgrade() throws Exception {
         SharedPreferences main = new Batch2DataSafetyChecks.MapPrefs();
         SharedPreferences mobile = new Batch2DataSafetyChecks.MapPrefs();
-        Context ctx = new Context() {
-            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
-                if (name.equals(DanmuSettingsPanel.PREFS_FILE)) return main;
-                if (name.equals(Prefs.MOBILE_FILE)) return mobile;
-                throw new AssertionError(name);
-            }
-        };
-        org.json.JSONObject legacy = new org.json.JSONObject()
-                .put("danmuEnabled", true).put("danmuSize", 1)
-                .put("danmuArea", 0.5).put("danmuOpacity", 0.85);
+        Context ctx =
+                new Context() {
+                    @Override
+                    public SharedPreferences getSharedPreferences(String name, int mode) {
+                        if (name.equals(DanmuSettingsPanel.PREFS_FILE)) return main;
+                        if (name.equals(Prefs.MOBILE_FILE)) return mobile;
+                        throw new AssertionError(name);
+                    }
+                };
+        org.json.JSONObject legacy =
+                new org.json.JSONObject()
+                        .put("danmuEnabled", true)
+                        .put("danmuSize", 1)
+                        .put("danmuArea", 0.5)
+                        .put("danmuOpacity", 0.85);
         CloudTvDanmuPrefs.apply(ctx, false, legacy);
         main.edit().putString(DanmuSettingsPanel.KEY_BLOCK_RULES, "剧透").apply();
         java.util.Map<String, ?> before = main.getAll();
         DanmuSettingsPanel.DanmuConfig adjusted = DanmuSettingsPanel.loadConfig(ctx, false);
-        check(adjusted.enabled && adjusted.displayArea == 1f && adjusted.fontSizeSp == 12f
-                        && adjusted.fontWeight == 40 && adjusted.speedMultiplier == 1.5f
+        check(
+                adjusted.enabled
+                        && adjusted.displayArea == 1f
+                        && adjusted.fontSizeSp == 12f
+                        && adjusted.fontWeight == 40
+                        && adjusted.speedMultiplier == 1.5f
                         && adjusted.blockRules.equals(Collections.singletonList("剧透")),
                 "danmu.cloud.legacyDefaultsUseDenseProfile");
         check(main.getAll().equals(before) && mobile.getAll().isEmpty(), "danmu.cloud.readOnly");
         DanmuSettingsPanel.DanmuConfig tv = DanmuSettingsPanel.loadConfig(ctx, true);
-        check(tv.displayArea == .5f && tv.fontSizeSp == 20f && tv.fontWeight == 70,
+        check(
+                tv.displayArea == .5f && tv.fontSizeSp == 20f && tv.fontWeight == 70,
                 "danmu.cloud.mobileUpgradeDoesNotAffectTv");
 
         main.edit().remove(DanmuSettingsPanel.KEY_OPACITY).apply();
-        check(DanmuSettingsPanel.loadConfig(ctx, false).fontSizeSp == 20f,
+        check(
+                DanmuSettingsPanel.loadConfig(ctx, false).fontSizeSp == 20f,
                 "danmu.cloud.partialProfileUnchanged");
         CloudTvDanmuPrefs.apply(ctx, false, legacy);
-        for (String key : Arrays.asList(DanmuSettingsPanel.KEY_MAX_ROWS,
-                DanmuSettingsPanel.KEY_FONT_WEIGHT, DanmuSettingsPanel.KEY_SPEED_MULTIPLIER)) {
+        for (String key :
+                Arrays.asList(
+                        DanmuSettingsPanel.KEY_MAX_ROWS,
+                        DanmuSettingsPanel.KEY_FONT_WEIGHT,
+                        DanmuSettingsPanel.KEY_SPEED_MULTIPLIER)) {
             if (key.equals(DanmuSettingsPanel.KEY_SPEED_MULTIPLIER))
                 main.edit().putFloat(key, 1f).apply();
             else main.edit().putInt(key, 6).apply();
             DanmuSettingsPanel.DanmuConfig explicit = DanmuSettingsPanel.loadConfig(ctx, false);
-            check(explicit.fontSizeSp == 20f && explicit.displayArea == .5f,
+            check(
+                    explicit.fontSizeSp == 20f && explicit.displayArea == .5f,
                     "danmu.cloud.preserveMarkedDisplay." + key);
             main.edit().remove(key).apply();
         }
-        for (String key : Arrays.asList(DanmuSettingsPanel.KEY_FONT_SIZE,
-                DanmuSettingsPanel.KEY_DISPLAY_AREA, DanmuSettingsPanel.KEY_OPACITY)) {
+        for (String key :
+                Arrays.asList(
+                        DanmuSettingsPanel.KEY_FONT_SIZE,
+                        DanmuSettingsPanel.KEY_DISPLAY_AREA,
+                        DanmuSettingsPanel.KEY_OPACITY)) {
             boolean font = key.equals(DanmuSettingsPanel.KEY_FONT_SIZE);
             boolean area = key.equals(DanmuSettingsPanel.KEY_DISPLAY_AREA);
             main.edit().putFloat(key, font ? 18f : .75f).apply();
             DanmuSettingsPanel.DanmuConfig custom = DanmuSettingsPanel.loadConfig(ctx, false);
-            check(custom.fontSizeSp == (font ? 18f : 20f) && custom.displayArea == (area ? .75f : .5f)
+            check(
+                    custom.fontSizeSp == (font ? 18f : 20f)
+                            && custom.displayArea == (area ? .75f : .5f)
                             && custom.opacity == (font || area ? .85f : .75f),
                     "danmu.cloud.preserveCustom." + key);
             CloudTvDanmuPrefs.apply(ctx, false, legacy);
@@ -2283,12 +2433,18 @@ public final class Wave2AndroidWireChecks {
         DanmuSettingsPanel.saveConfig(ctx, b.build());
         CloudTvDanmuPrefs.apply(ctx, false, legacy);
         DanmuSettingsPanel.DanmuConfig saved = DanmuSettingsPanel.loadConfig(ctx, false);
-        check(saved.fontSizeSp == 20f && saved.displayArea == .5f,
+        check(
+                saved.fontSizeSp == 20f && saved.displayArea == .5f,
                 "danmu.cloud.reselectOldValuesAndResync");
         DanmuSettingsPanel.saveConfig(ctx, DanmuSettingsPanel.resetDisplayDefaults(saved));
         DanmuSettingsPanel.DanmuConfig reset = DanmuSettingsPanel.loadConfig(ctx, false);
-        check(reset.fontSizeSp == 12f && reset.displayArea == 1f && reset.fontWeight == 40
-                        && reset.speedMultiplier == 1.5f && reset.enabled && reset.blockRules.equals(adjusted.blockRules),
+        check(
+                reset.fontSizeSp == 12f
+                        && reset.displayArea == 1f
+                        && reset.fontWeight == 40
+                        && reset.speedMultiplier == 1.5f
+                        && reset.enabled
+                        && reset.blockRules.equals(adjusted.blockRules),
                 "danmu.cloud.resetDisplayKeepsEnabledAndBlocklist");
     }
 

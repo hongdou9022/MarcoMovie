@@ -684,8 +684,8 @@ public final class LiveQualityPolicy {
     }
 
     // Keep the row's replay contract on its own line through ranking and disk round trips.
-    private static LiveCatalog.Stream mergedStream(LiveCatalog.Stream stream, LiveCatalog.Channel row,
-            String udpxy, Set<List<?>> seen) {
+    private static LiveCatalog.Stream mergedStream(
+            LiveCatalog.Stream stream, LiveCatalog.Channel row, String udpxy, Set<List<?>> seen) {
         LiveCatalog.Stream copy = new LiveCatalog.Stream();
         copy.url = stream.url;
         copy.headers.putAll(stream.headers);
@@ -695,8 +695,13 @@ public final class LiveQualityPolicy {
             if (!value.isEmpty() && optionIgnoreCase(copy.options, key).isEmpty())
                 copy.options.put(key, value);
         }
-        return seen.add(java.util.Arrays.asList(rewriteMulticastUrl(stream.url.trim(), udpxy),
-                copy.headers, copy.options)) ? copy : null;
+        return seen.add(
+                        java.util.Arrays.asList(
+                                rewriteMulticastUrl(stream.url.trim(), udpxy),
+                                copy.headers,
+                                copy.options))
+                ? copy
+                : null;
     }
 
     private static final class IndexedStream {
@@ -833,7 +838,8 @@ public final class LiveQualityPolicy {
                                 target.options.put("epg", incomingEpg.trim());
                             }
                             String alias = srcCh.options.get("tvg-name");
-                            if (alias != null && !alias.trim().isEmpty()
+                            if (alias != null
+                                    && !alias.trim().isEmpty()
                                     && optionIgnoreCase(target.options, "tvg-name").isEmpty())
                                 target.options.put("tvg-name", alias.trim());
                         }
@@ -860,7 +866,8 @@ public final class LiveQualityPolicy {
             }
         }
 
-        if (!guideSpecs.isEmpty()) merged.options.put("x-tvg-url", LiveCatalog.joinGuides(guideSpecs));
+        if (!guideSpecs.isEmpty())
+            merged.options.put("x-tvg-url", LiveCatalog.joinGuides(guideSpecs));
         for (LiveCatalog.Group g : groupMap.values()) {
             if (g.channels.isEmpty()) continue;
             if ("央视频道".equals(g.name)) {
@@ -969,7 +976,8 @@ public final class LiveQualityPolicy {
                         target.options.put("epg", incomingEpg.trim());
                     }
                     String alias = srcCh.options.get("tvg-name");
-                    if (alias != null && !alias.trim().isEmpty()
+                    if (alias != null
+                            && !alias.trim().isEmpty()
                             && optionIgnoreCase(target.options, "tvg-name").isEmpty())
                         target.options.put("tvg-name", alias.trim());
                 }

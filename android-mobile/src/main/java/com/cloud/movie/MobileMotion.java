@@ -499,9 +499,7 @@ final class MobileMotion {
                         ? 0f
                         : (direction > 0 ? dpPx(incoming, slideDp) : -dpPx(incoming, slideDp));
         final int inDur =
-                Math.abs(direction) >= 2
-                        ? MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS
-                        : 210;
+                Math.abs(direction) >= 2 ? MotionTokens.DURATION_MOBILE_SHARED_BOUNDS_MS : 210;
         final int outDur = Math.abs(direction) >= 2 ? 180 : 155;
 
         incoming.setAlpha(0.02f);

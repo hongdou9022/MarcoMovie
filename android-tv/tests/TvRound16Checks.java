@@ -75,7 +75,8 @@ public final class TvRound16Checks {
         pacer.recordSubmission(0L);
         gpuSubmitFrames.add(0L);
 
-        // Simulate HomeAmbient async bitmap arriving at t=17ms (VSYNC 1, 28ms after post, 17ms after draw)
+        // Simulate HomeAmbient async bitmap arriving at t=17ms (VSYNC 1, 28ms after post, 17ms
+        // after draw)
         check(
                 !pacer.tryAcquire(17L, false),
                 "True-VSYNC draw timestamp blocks HomeAmbient from firing 16.7ms after Hero upload");
@@ -108,7 +109,8 @@ public final class TvRound16Checks {
 
             long ambientTickMs = vsyncMs + 1L;
             if (!ambientDone && vsyncMs >= 17L) {
-                float morphProgress = Math.min(1f, (vsyncMs - 17L) / (HomeAmbient.MORPH_SECONDS * 1000f));
+                float morphProgress =
+                        Math.min(1f, (vsyncMs - 17L) / (HomeAmbient.MORPH_SECONDS * 1000f));
                 if (morphProgress < 1f) {
                     ambientWaitTicks = 0;
                     if ((pacer.canCoalesce(ambientTickMs) || (frame % 2 == 0))
@@ -156,7 +158,8 @@ public final class TvRound16Checks {
 
     private static void testDecelerateEarlyTerminalGuard() {
         // Real PathInterpolator(0.05, 0.7, 0.1, 1.0) values verified against device probe.csv:
-        // t=333ms -> linear=0.9250, visualAlpha~=0.99919; t=350ms -> linear=0.9722, visualAlpha~=0.99970
+        // t=333ms -> linear=0.9250, visualAlpha~=0.99919; t=350ms -> linear=0.9722,
+        // visualAlpha~=0.99970
         float alphaAt333 = decelerateCurve(333f / 360f);
         float alphaAt350 = decelerateCurve(350f / 360f);
         check(
@@ -184,7 +187,8 @@ public final class TvRound16Checks {
         check(
                 !HomeScreen.shouldAdvanceHeroCrossfadeFrame(
                                 pacer, 350L, alphaAt350, 350f / 360f, true)
-                        && !HomeScreen.shouldAdvanceHeroCrossfadeFrame(pacer, 367L, 1.0f, 1.0f, true),
+                        && !HomeScreen.shouldAdvanceHeroCrossfadeFrame(
+                                pacer, 367L, 1.0f, 1.0f, true),
                 "Finished HeroCrossfadeDrawable suppresses trailing animator ticks completely");
 
         // True linear end (linearProgress=1.0) when still unfinished always completes
@@ -259,7 +263,8 @@ public final class TvRound16Checks {
                         && homeSrc.contains("crossfade.setDrawPacer(pacer);")
                         && homeSrc.contains("boolean isFinished()")
                         && homeSrc.contains("void setProgress(float visualAlpha, boolean terminal)")
-                        && homeSrc.contains("anim.setInterpolator(MotionTokens.createLinearInterpolator());")
+                        && homeSrc.contains(
+                                "anim.setInterpolator(MotionTokens.createLinearInterpolator());")
                         && homeSrc.contains("flushPendingOffscreenHeroTextIfVisible(scrollY);")
                         && homeSrc.contains("heroLogoStaggerDelayMs(")
                         && homeSrc.contains("BOTTOM_FEATHER_POSITIONS")
@@ -268,8 +273,10 @@ public final class TvRound16Checks {
 
         check(
                 ambientSrc.contains("static boolean shouldDeferTerminalAmbientDraw(")
-                        && ambientSrc.contains("return morphProgress < 1f || tvTerminalWaitTicks > 0;")
-                        && ambientSrc.contains("backdropFramePacer.recordSubmission(android.os.SystemClock.uptimeMillis());")
+                        && ambientSrc.contains(
+                                "return morphProgress < 1f || tvTerminalWaitTicks > 0;")
+                        && ambientSrc.contains(
+                                "backdropFramePacer.recordSubmission(android.os.SystemClock.uptimeMillis());")
                         && ambientSrc.contains("frameAccum >= 0.032f"),
                 "HomeAmbient wires pending-terminal animation continuation, terminal VSYNC alignment, and true-VSYNC draw stamping while keeping 30fps pacing");
 
@@ -281,8 +288,7 @@ public final class TvRound16Checks {
                 "TvClearLogoResolver backs UI-thread logo lookup with async disk index and negative cache");
 
         check(
-                titleSrc.contains("CachedCalligraphyLayout")
-                        && titleSrc.contains("cachedOrnBarW"),
+                titleSrc.contains("CachedCalligraphyLayout") && titleSrc.contains("cachedOrnBarW"),
                 "TvArtisticTitleView caches calligraphy text measurements and ornament gradient shader");
     }
 }

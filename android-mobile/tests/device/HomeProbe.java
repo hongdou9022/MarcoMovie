@@ -239,7 +239,6 @@ public final class HomeProbe extends Instrumentation {
             // Context wrapping begins after attachBaseContext/Application creation. It cannot
             // isolate every process-global service: never run this on a user's installation.
             if (!isolatedTarget
-
                     || !context.getSharedPreferences("movie", 0).getAll().isEmpty()
                     || !context.getSharedPreferences("movie-private", 0).getAll().isEmpty()
                     || new File(context.getFilesDir(), "config.json").exists())

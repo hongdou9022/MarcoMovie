@@ -731,8 +731,13 @@ final class MarcoRemoteServer {
                 cred = MarcoRemoteCodec.generateToken32b();
                 String credHash = MarcoRemoteCodec.sha256Hex(cred);
                 revokedClientIds.remove(clientId);
-                PairedClient next = new PairedClient(
-                        clientId, clientName, credHash, pairedAt, MarcoRemoteCodec.randomHex128());
+                PairedClient next =
+                        new PairedClient(
+                                clientId,
+                                clientName,
+                                credHash,
+                                pairedAt,
+                                MarcoRemoteCodec.randomHex128());
                 replaced = pairedClients.put(clientId, next) != null;
                 if (activeSession != null && clientId.equals(activeSession.clientId)) {
                     previous = activeSession;
@@ -752,7 +757,8 @@ final class MarcoRemoteServer {
         // Retire the previous TV grant before the new phone can request a cloud link.
         if (previous != null) {
             closeQuietlyAsync(previous.socket);
-            if (listener != null) listener.onSessionStateChanged(false, clientId, previous.clientName);
+            if (listener != null)
+                listener.onSessionStateChanged(false, clientId, previous.clientName);
         }
         if (replaced) handler.clientRevoked(clientId);
 

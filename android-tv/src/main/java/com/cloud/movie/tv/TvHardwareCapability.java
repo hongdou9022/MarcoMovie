@@ -272,7 +272,8 @@ final class TvHardwareCapability {
         Report withHdmiFormats(String summary) {
             boolean connected = !summary.isEmpty();
             Snapshot s = snapshot;
-            if (s.hasHdmiPassthrough == connected && s.hdmiFormatsSummary.equals(summary)) return this;
+            if (s.hasHdmiPassthrough == connected && s.hdmiFormatsSummary.equals(summary))
+                return this;
             return evaluate(
                     new Snapshot(
                             s.sdkInt,
@@ -678,7 +679,9 @@ final class TvHardwareCapability {
     /** Enforce an already probed gate without querying the attached devices again. */
     static boolean enforceGate(Gate gate, SharedPreferences prefs, boolean defaultValue) {
         if (isGateUnlocked(gate, prefs)) return true;
-        if (!gate.dynamicPeripheral && prefs != null && prefs.getBoolean(gate.prefKey, defaultValue)) {
+        if (!gate.dynamicPeripheral
+                && prefs != null
+                && prefs.getBoolean(gate.prefKey, defaultValue)) {
             prefs.edit().putBoolean(gate.prefKey, false).apply();
         }
         return false;
@@ -738,8 +741,21 @@ final class TvHardwareCapability {
         // Pure-JVM unit tests without an Android framework have SDK_INT == 0.
         if (Build.VERSION.SDK_INT <= 0) {
             return new Snapshot(
-                    33, 4096L * 1024L * 1024L, 512, 512L * 1024L * 1024L,
-                    false, 4, 3, 2, true, 2, true, true, "AC3/E-AC3", true, true);
+                    33,
+                    4096L * 1024L * 1024L,
+                    512,
+                    512L * 1024L * 1024L,
+                    false,
+                    4,
+                    3,
+                    2,
+                    true,
+                    2,
+                    true,
+                    true,
+                    "AC3/E-AC3",
+                    true,
+                    true);
         }
         Context app = context != null ? context.getApplicationContext() : null;
         TvMemoryBudget.Profile mem = TvMemoryBudget.current(app);
@@ -897,11 +913,16 @@ final class TvHardwareCapability {
 
     private static String digitalRoute(int type) {
         switch (type) {
-            case AudioDeviceInfo.TYPE_HDMI_EARC: return "HDMI eARC";
-            case AudioDeviceInfo.TYPE_HDMI_ARC: return "HDMI ARC";
-            case AudioDeviceInfo.TYPE_HDMI: return "HDMI";
-            case AudioDeviceInfo.TYPE_LINE_DIGITAL: return "光纤/同轴";
-            default: return "";
+            case AudioDeviceInfo.TYPE_HDMI_EARC:
+                return "HDMI eARC";
+            case AudioDeviceInfo.TYPE_HDMI_ARC:
+                return "HDMI ARC";
+            case AudioDeviceInfo.TYPE_HDMI:
+                return "HDMI";
+            case AudioDeviceInfo.TYPE_LINE_DIGITAL:
+                return "光纤/同轴";
+            default:
+                return "";
         }
     }
 
@@ -944,8 +965,13 @@ final class TvHardwareCapability {
         String out = output == null ? "" : output.trim().toLowerCase(Locale.ROOT);
         String arc = connection == null ? "" : connection.trim().toLowerCase(Locale.ROOT);
         if (out.equals("optical") || out.equals("spdif") || out.equals("coax")) return "光纤/同轴";
-        if (arc.equals("0") || arc.equals("false") || arc.equals("off") || arc.equals("none")
-                || arc.contains("disconnect") || arc.contains("unplug") || arc.contains("_off")) {
+        if (arc.equals("0")
+                || arc.equals("false")
+                || arc.equals("off")
+                || arc.equals("none")
+                || arc.contains("disconnect")
+                || arc.contains("unplug")
+                || arc.contains("_off")) {
             return "";
         }
         if (out.equals("hdmi earc") || out.equals("earc")) return "HDMI eARC";
@@ -1133,7 +1159,8 @@ final class TvHardwareCapability {
             try {
                 AudioAttributes attrs = movieAudioAttributes();
                 List<AudioDeviceInfo> routed = audio.getAudioDevicesForAttributes(attrs);
-                if (routed != null && !routed.isEmpty()) return routed.toArray(new AudioDeviceInfo[0]);
+                if (routed != null && !routed.isEmpty())
+                    return routed.toArray(new AudioDeviceInfo[0]);
             } catch (RuntimeException ignored) {
             }
             return null;
@@ -1171,9 +1198,11 @@ final class TvHardwareCapability {
             int[] pluggedHdmi = null;
             if (active == null) {
                 try {
-                    Intent plug = context.registerReceiver(
-                            null, new IntentFilter(AudioManager.ACTION_HDMI_AUDIO_PLUG));
-                    if (plug != null && plug.getIntExtra(AudioManager.EXTRA_AUDIO_PLUG_STATE, 0) == 1) {
+                    Intent plug =
+                            context.registerReceiver(
+                                    null, new IntentFilter(AudioManager.ACTION_HDMI_AUDIO_PLUG));
+                    if (plug != null
+                            && plug.getIntExtra(AudioManager.EXTRA_AUDIO_PLUG_STATE, 0) == 1) {
                         pluggedHdmi = plug.getIntArrayExtra(AudioManager.EXTRA_ENCODINGS);
                     }
                 } catch (RuntimeException ignored) {
@@ -1183,19 +1212,24 @@ final class TvHardwareCapability {
             String oem = "";
             if (!digital && pluggedHdmi == null) {
                 if (!speakerBitstream) return PassthroughProbe.NONE;
-                oem = parseOemExternalAudioRoute(
-                        readSystemPropertySafe("persist.tv.sound_output"),
-                        readSystemPropertySafe("persist.sys.arc_connect"));
+                oem =
+                        parseOemExternalAudioRoute(
+                                readSystemPropertySafe("persist.tv.sound_output"),
+                                readSystemPropertySafe("persist.sys.arc_connect"));
                 if (oem.isEmpty()) return PassthroughProbe.NONE;
             }
             int[] manual = null;
             try {
-                int surroundMode = Settings.Global.getInt(
-                        context.getContentResolver(), "encoded_surround_output", 0);
+                int surroundMode =
+                        Settings.Global.getInt(
+                                context.getContentResolver(), "encoded_surround_output", 0);
                 if (surroundMode == 1) return PassthroughProbe.NONE;
                 if (surroundMode == 3) {
-                    manual = parseEncodedSurroundFormats(Settings.Global.getString(
-                            context.getContentResolver(), "encoded_surround_output_enabled_formats"));
+                    manual =
+                            parseEncodedSurroundFormats(
+                                    Settings.Global.getString(
+                                            context.getContentResolver(),
+                                            "encoded_surround_output_enabled_formats"));
                 }
             } catch (RuntimeException ignored) {
             }
@@ -1204,9 +1238,10 @@ final class TvHardwareCapability {
             // A direct playback probe can require up to twelve binder calls. Only consult it
             // when an external digital path exists but its codec list is incomplete.
             if (probe != PassthroughProbe.NONE || Build.VERSION.SDK_INT < 29) return probe;
-            int[] direct = Build.VERSION.SDK_INT >= 33
-                    ? PassthroughProbeApi33.queryDirectProfiles(audio)
-                    : PassthroughProbeApi29.queryDirectSupportedEncodings();
+            int[] direct =
+                    Build.VERSION.SDK_INT >= 33
+                            ? PassthroughProbeApi33.queryDirectProfiles(audio)
+                            : PassthroughProbeApi29.queryDirectSupportedEncodings();
             return evaluatePassthrough(devices, direct, pluggedHdmi, manual, oem);
         } catch (RuntimeException | LinkageError ignored) {
             return PassthroughProbe.NONE;

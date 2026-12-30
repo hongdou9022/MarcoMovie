@@ -96,10 +96,7 @@ final class TvMemoryBudget {
                                 || (maxHeapBytes > 0L && maxHeapBytes <= 256L * 1024L * 1024L)
                                 || (totalMemBytes > 0L
                                         && totalMemBytes <= CONSTRAINED_TOTAL_MEM_BYTES));
-        int tier =
-                severe
-                        ? TIER_SEVERE_LOW_RAM
-                        : (constrained ? TIER_CONSTRAINED : TIER_STANDARD);
+        int tier = severe ? TIER_SEVERE_LOW_RAM : (constrained ? TIER_CONSTRAINED : TIER_STANDARD);
         int artworkPoolCap = tier == TIER_STANDARD ? 12 : 8;
         int imageCacheBytes = ImageDecodePolicy.cacheBytes(memoryClassMb > 0 ? memoryClassMb : 192);
         int wideCacheBytes;
@@ -126,7 +123,8 @@ final class TvMemoryBudget {
             detailWideMaxW = STANDARD_WIDE_MAX_W;
         }
         if (homeWideOverride > 0 && tier != TIER_SEVERE_LOW_RAM) {
-            int clamped = Math.max(SEVERE_WIDE_MAX_W, Math.min(STANDARD_WIDE_MAX_W, homeWideOverride));
+            int clamped =
+                    Math.max(SEVERE_WIDE_MAX_W, Math.min(STANDARD_WIDE_MAX_W, homeWideOverride));
             homeWideMaxW = clamped;
         }
         return new Profile(

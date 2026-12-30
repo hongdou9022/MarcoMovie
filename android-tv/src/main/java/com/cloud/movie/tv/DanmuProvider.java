@@ -210,11 +210,26 @@ public interface DanmuProvider {
                 String boundEpisodeId,
                 String episodeTitle,
                 double confidence) {
-            this(sourceOrigin, animeId, animeTitle, boundEpisodeId, episodeTitle, confidence, 0, null);
+            this(
+                    sourceOrigin,
+                    animeId,
+                    animeTitle,
+                    boundEpisodeId,
+                    episodeTitle,
+                    confidence,
+                    0,
+                    null);
         }
 
-        Candidate(String sourceOrigin, String animeId, String animeTitle, String boundEpisodeId,
-                String episodeTitle, double confidence, int catalogYear, Map<String, String> timing) {
+        Candidate(
+                String sourceOrigin,
+                String animeId,
+                String animeTitle,
+                String boundEpisodeId,
+                String episodeTitle,
+                double confidence,
+                int catalogYear,
+                Map<String, String> timing) {
             this.sourceOrigin = sourceOrigin == null ? "" : sourceOrigin;
             this.animeId = animeId == null ? "" : animeId;
             this.animeTitle = animeTitle == null ? "" : animeTitle;
@@ -1539,7 +1554,9 @@ public interface DanmuProvider {
     EpisodeSession openSession(String boundEpisodeId, CancellationToken token) throws IOException;
 
     /** Can a speculative read run alongside the visible window of this episode? */
-    default boolean supportsParallelWindows() { return true; }
+    default boolean supportsParallelWindows() {
+        return true;
+    }
 
     List<DanmuItem> fetchWindow(EpisodeSession session, int windowIndex, CancellationToken token)
             throws IOException;

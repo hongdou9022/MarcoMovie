@@ -194,8 +194,10 @@ final class MobileTheme {
     /** Preserve the preferred tint where possible on opaque UI surfaces. */
     static int readableText(int ink, int surface) {
         if (com.pilipala.glass.GlassworkMaterial.contrast(ink, surface) >= 4.5) return ink;
-        int end = com.pilipala.glass.GlassworkMaterial.contrast(0xFFFFFFFF, surface) >= 4.5
-                ? 0xFFFFFFFF : 0xFF000000;
+        int end =
+                com.pilipala.glass.GlassworkMaterial.contrast(0xFFFFFFFF, surface) >= 4.5
+                        ? 0xFFFFFFFF
+                        : 0xFF000000;
         for (int step = 1; step < 10; step++) {
             int candidate = blend(ink, end, step / 10f);
             if (com.pilipala.glass.GlassworkMaterial.contrast(candidate, surface) >= 4.5) {

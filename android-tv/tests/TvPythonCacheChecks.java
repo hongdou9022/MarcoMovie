@@ -47,7 +47,9 @@ public final class TvPythonCacheChecks {
         Field ready = NativePythonEngine.class.getDeclaredField("runtimeReady");
         ready.setAccessible(true);
         ready.setBoolean(null, false);
-        Method method = NativePythonEngine.class.getDeclaredMethod("ensureRuntimeInitialized", Application.class);
+        Method method =
+                NativePythonEngine.class.getDeclaredMethod(
+                        "ensureRuntimeInitialized", Application.class);
         method.setAccessible(true);
         int before = calls;
         try {
@@ -71,7 +73,8 @@ public final class TvPythonCacheChecks {
 
     private static void checkAbi(String abi) throws IOException {
         try (ZipFile zip = new ZipFile(archive(abi).toFile())) {
-            byte[] bytes = zip.getInputStream(zip.getEntry(SSL.getFileName().toString())).readAllBytes();
+            byte[] bytes =
+                    zip.getInputStream(zip.getEntry(SSL.getFileName().toString())).readAllBytes();
             check(Arrays.equals(bytes, Files.readAllBytes(SSL)), "wrong _ssl for " + abi);
         }
     }
@@ -89,7 +92,8 @@ public final class TvPythonCacheChecks {
         Files.delete(SSL);
         start(ARM32);
         check(!Files.exists(SSL), "baseline should miss deleted _ssl");
-        System.out.println("BASE reproduced missing/empty spider, stale 32-bit _ssl on 64-bit, missing _ssl");
+        System.out.println(
+                "BASE reproduced missing/empty spider, stale 32-bit _ssl on 64-bit, missing _ssl");
     }
 
     private static void reused(String abi) throws Exception {
@@ -102,7 +106,8 @@ public final class TvPythonCacheChecks {
         } finally {
             System.clearProperty("fixture.hit");
         }
-        check(Files.exists(SENTINEL) && Files.getLastModifiedTime(MARKER).equals(time),
+        check(
+                Files.exists(SENTINEL) && Files.getLastModifiedTime(MARKER).equals(time),
                 "cache or marker rewritten on hit: " + abi);
     }
 
@@ -130,7 +135,9 @@ public final class TvPythonCacheChecks {
         Path baseInit = ROOT.resolve("runner/base/__init__.py");
         Files.delete(baseInit);
         rebuilt(ARM32);
-        check(Files.isRegularFile(baseInit) && Files.size(baseInit) == 0, "generated package initializer");
+        check(
+                Files.isRegularFile(baseInit) && Files.size(baseInit) == 0,
+                "generated package initializer");
         Files.delete(SSL);
         Files.createDirectory(SSL);
         rebuilt(ARM32);
@@ -221,7 +228,8 @@ public final class TvPythonCacheChecks {
         failureChecks();
         check(Arrays.equals(Files.readAllBytes(data), new byte[] {42}), "sibling data changed");
         check(Files.isRegularFile(other), "unrelated file in Python home changed");
-        System.out.println("PASS TV Python cache reuse, legacy/version/ABI changes, missing and empty files,"
-                + " failed extraction and init, recovery and sibling isolation");
+        System.out.println(
+                "PASS TV Python cache reuse, legacy/version/ABI changes, missing and empty files,"
+                        + " failed extraction and init, recovery and sibling isolation");
     }
 }

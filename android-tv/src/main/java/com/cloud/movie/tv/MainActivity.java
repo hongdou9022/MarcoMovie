@@ -19,10 +19,10 @@ import java.util.concurrent.*;
 /** Independent first native build. No original APK code or artwork is embedded. */
 public final class MainActivity extends Activity {
     TvPlaybackObserver playbackObserver;
-    String cloudCatalogLabel="";
+    String cloudCatalogLabel = "";
     boolean cloudPlayingManaged;
     Cms.Site cloudPlayingSite;
-    private final TvAccountSyncLifecycle cloudSyncLifecycle=new TvAccountSyncLifecycle();
+    private final TvAccountSyncLifecycle cloudSyncLifecycle = new TvAccountSyncLifecycle();
     static final int WHITE = 0xfff5f5f7, MUTED = 0xffa1a1aa, DARK = 0xff101013;
 
     private static ThreadPoolExecutor boundedTvPool(int maxThreads, final String threadName) {
@@ -1121,7 +1121,9 @@ public final class MainActivity extends Activity {
                             // Crash handlers cannot depend on a surviving worker. Only this
                             // recovery marker may bypass the scoped editor's main-thread guard.
                             activity.getSharedPreferences(Prefs.FILE, MODE_PRIVATE)
-                                    .edit().putString(Prefs.LOADING_SITE, "").commit();
+                                    .edit()
+                                    .putString(Prefs.LOADING_SITE, "")
+                                    .commit();
                             activity.ui.post(
                                     () -> {
                                         if (!activity.isFinishing()) activity.toast("扩展操作未能完成，请重试");
@@ -1576,11 +1578,12 @@ public final class MainActivity extends Activity {
             getWindow().setFormat(android.graphics.PixelFormat.RGBA_8888);
         }
         activeActivity = this;
-        NetdiskCookieSync.website = (site, drive) -> {
-            MainActivity owner = MainActivity.activeActivity;
-            return TvWebsiteDriveAccess.profile(owner).has(drive)
-                    && (site == null || CloudTvManagedSites.managed(owner, site));
-        };
+        NetdiskCookieSync.website =
+                (site, drive) -> {
+                    MainActivity owner = MainActivity.activeActivity;
+                    return TvWebsiteDriveAccess.profile(owner).has(drive)
+                            && (site == null || CloudTvManagedSites.managed(owner, site));
+                };
         installPluginCrashGuard();
         setRequestedOrientation(
                 isTvDevice()
@@ -1593,7 +1596,7 @@ public final class MainActivity extends Activity {
         } else {
             applyMobileSystemBars(false);
         }
-        prefs = TvScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
+        prefs = TvScopedLibrary.wrap(this, getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
         CrashReportStore.noteExitState(this, CrashReportStore.ExitPhase.STARTUP, -1, -1);
         // Keep the watch guard tiny and ordered with onPause/onDestroy cleanup. The actual
         // restore, recursive cache cleanup, reads and subscription parsing run on a worker.
@@ -1620,7 +1623,8 @@ public final class MainActivity extends Activity {
                             }
                             if (phoneticInitScheduled.get()) return;
                             // This is speculative. A movie can outlast the entire startup window.
-                            // Pause retries until navigation or resume gives the UI a chance to idle.
+                            // Pause retries until navigation or resume gives the UI a chance to
+                            // idle.
                             if (holdTvPhoneticWarmup()) {
                                 parkedPhoneticWarmup = this;
                                 return;
@@ -1709,13 +1713,23 @@ public final class MainActivity extends Activity {
     private void loadStartupSources(int priorBootCrashes) {
         long start = SystemClock.elapsedRealtime();
         // Detect a previous installation only to explain migration; the address is never activated.
-        if(!privateMode && !prefs.getString("origin", "").isEmpty()) cloudCatalogLabel="旧版手工配置已保留但不再使用，请登录大会员账号";
-        final CloudTvTvStation station=CloudTvTvStation.of(this);
-        final long g=station.generation();
-        Cms.Config local=null;String owner="";
-        try{if(!privateMode){owner=station.accountScope();local=station.cachedConfig();}}catch(Exception ignored){}
-        final Cms.Config loaded=local;final String account=owner;
-        Future<HomeScreen.StartupCache> homeCache=null;  // Legacy disk cache is not account-scoped.
+        if (!privateMode && !prefs.getString("origin", "").isEmpty())
+            cloudCatalogLabel = "旧版手工配置已保留但不再使用，请登录大会员账号";
+        final CloudTvTvStation station = CloudTvTvStation.of(this);
+        final long g = station.generation();
+        Cms.Config local = null;
+        String owner = "";
+        try {
+            if (!privateMode) {
+                owner = station.accountScope();
+                local = station.cachedConfig();
+            }
+        } catch (Exception ignored) {
+        }
+        final Cms.Config loaded = local;
+        final String account = owner;
+        Future<HomeScreen.StartupCache> homeCache =
+                null; // Legacy disk cache is not account-scoped.
         final long readElapsed = SystemClock.elapsedRealtime() - start;
         HomeScreen.StartupCache prepared = null;
         long waitStart = SystemClock.elapsedRealtime();
@@ -1739,8 +1753,9 @@ public final class MainActivity extends Activity {
         String deferred = "";
         if (recoveredFromCrash || priorBootCrashes >= 2) {
             String selected = prefs.getString(Prefs.SELECTED_SITE, "");
-            if (g == station.generation() && HomeScreen.canRestoreDeferredLibrary(
-                    isTvDevice() && !privateMode, loaded, selected, crashedSite)) {
+            if (g == station.generation()
+                    && HomeScreen.canRestoreDeferredLibrary(
+                            isTvDevice() && !privateMode, loaded, selected, crashedSite)) {
                 deferred = selected;
                 prefs.edit().putString(Prefs.LOADING_SITE, "").apply();
             } else {
@@ -1765,8 +1780,11 @@ public final class MainActivity extends Activity {
                                     recreate();
                                     return;
                                 }
-                                if(!account.isEmpty() && g==station.generation()) TvWebsiteSources.install(this,account,g,loaded,station.cacheLabel());
-                                if (g == station.generation()) crashRecoveredDeferredSite = recoveredSite;
+                                if (!account.isEmpty() && g == station.generation())
+                                    TvWebsiteSources.install(
+                                            this, account, g, loaded, station.cacheLabel());
+                                if (g == station.generation())
+                                    crashRecoveredDeferredSite = recoveredSite;
                                 finishStartup(priorBootCrashes, recoveredFromCrash);
                             };
                     openStartupHomeIfResumed();
@@ -2427,7 +2445,9 @@ public final class MainActivity extends Activity {
             // A same-size retained root can miss layout while another page is active.
             // Its descendants' requests stop at the still-dirty root. Propagate the
             // pending request on activation so the first synced history card can bind.
-            if (nextActive != null && nextActive.getParent() == this && nextActive.isLayoutRequested()) {
+            if (nextActive != null
+                    && nextActive.getParent() == this
+                    && nextActive.isLayoutRequested()) {
                 requestLayout();
             }
             invalidate();
@@ -3500,8 +3520,13 @@ public final class MainActivity extends Activity {
 
     boolean hasUsableHomeFocus() {
         View focus = getCurrentFocus();
-        return focus != null && focus != root && focus != scroll && focus.isAttachedToWindow()
-                && focus.isShown() && focus.isEnabled() && focus.isFocusable()
+        return focus != null
+                && focus != root
+                && focus != scroll
+                && focus.isAttachedToWindow()
+                && focus.isShown()
+                && focus.isEnabled()
+                && focus.isFocusable()
                 && !isInsideBlockedDescendant(focus);
     }
 
@@ -3512,7 +3537,8 @@ public final class MainActivity extends Activity {
                 () -> {
                     if (current != s) return;
                     // A refresh can reuse the Screen. Respect navigation since this render.
-                    if (s.home && isTvDevice()
+                    if (s.home
+                            && isTvDevice()
                             && (generation != page
                                     || (keys != homeKeySequence && hasUsableHomeFocus()))) return;
                     if (scroll != null && scroll.getScrollY() != s.scroll) {
@@ -3668,7 +3694,10 @@ public final class MainActivity extends Activity {
             cancelPageRequests();
             stopWeb();
             if (current != null && current.directWatch && !current.player && !back.isEmpty()) {
-                current=back.pop();renderReturn(current);restore(current);return;
+                current = back.pop();
+                renderReturn(current);
+                restore(current);
+                return;
             }
             if (current != null && current.player && !prepared) {
                 if (playerChrome != null) playerChrome.setLoading(false);
@@ -3692,7 +3721,8 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (controlsVisible) showControls(false);
-                else if (isLive() || isCast() || !isTvDevice() || current.directWatch) leavePlayback();
+                else if (isLive() || isCast() || !isTvDevice() || current.directWatch)
+                    leavePlayback();
                 else minimizePlayback();
                 return;
             }
@@ -4165,14 +4195,14 @@ public final class MainActivity extends Activity {
     }
 
     boolean hasZeroEnabledSubscriptions() {
-        if(TvWebsiteSources.websiteOnly())return false;
+        if (TvWebsiteSources.websiteOnly()) return false;
         if (!isTvDevice() || privateMode || multiSourceStore == null) return false;
         TvMultiSourceStore.State st = multiSourceStore.readState();
         return st.initialized && !st.subscriptions.isEmpty() && st.enabledCount() == 0;
     }
 
     boolean hasNoEnabledVodSitesWithEnabledSubscriptions() {
-        if(TvWebsiteSources.websiteOnly())return false;
+        if (TvWebsiteSources.websiteOnly()) return false;
         if (!isTvDevice() || privateMode || multiSourceStore == null) return false;
         TvMultiSourceStore.State st = multiSourceStore.readState();
         if (!st.initialized || st.enabledCount() <= 0) return false;
@@ -4180,7 +4210,11 @@ public final class MainActivity extends Activity {
     }
 
     boolean isSiteEnabledInMultiSource(String siteKey) {
-        if(TvWebsiteSources.websiteOnly()){if(config!=null)for(Cms.Site s:config.sites)if(s.key.equals(siteKey))return true;return false;}
+        if (TvWebsiteSources.websiteOnly()) {
+            if (config != null)
+                for (Cms.Site s : config.sites) if (s.key.equals(siteKey)) return true;
+            return false;
+        }
         if (multiSourceStore == null || privateMode) return true;
         return multiSourceStore.isSiteCurrentlyEnabled(siteKey);
     }
@@ -4250,7 +4284,10 @@ public final class MainActivity extends Activity {
     }
 
     void importDialog() {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(this);
+            return;
+        }
         if (!isTvDevice()) {
             MobileShell.showMobileImportDialog(this);
             return;
@@ -4261,12 +4298,18 @@ public final class MainActivity extends Activity {
     }
 
     void addressImportDialog() {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(this);
+            return;
+        }
         SourceController.addressImportDialog(this);
     }
 
     void pickConfig() {
-        if (TvWebsiteSources.websiteOnly()) { TvWebsiteSources.account(this); return; }
+        if (TvWebsiteSources.websiteOnly()) {
+            TvWebsiteSources.account(this);
+            return;
+        }
         SourceController.pickDocument(this, 41, "请用手机扫码选择配置文件");
     }
 
@@ -4309,8 +4352,12 @@ public final class MainActivity extends Activity {
     }
 
     void detail(Cms.Site s, Cms.Video listing, Cms.Video ready) {
-        // Curated metadata is not a subscription or a playback grant; actual playback still checks the chosen website site.
-        if(!CloudTvManagedSites.playable(this,s)&&!TvCuratedHome.isCuratedSite(s)){toast("该节目来源不在当前账号目录中");return;}
+        // Curated metadata is not a subscription or a playback grant; actual playback still checks
+        // the chosen website site.
+        if (!CloudTvManagedSites.playable(this, s) && !TvCuratedHome.isCuratedSite(s)) {
+            toast("该节目来源不在当前账号目录中");
+            return;
+        }
         if (!isTvDevice()) {
             MobileDetailScreen.show(this, s, listing, ready);
             return;
@@ -4404,10 +4451,10 @@ public final class MainActivity extends Activity {
             return;
         }
         invalidateLiveAutoPlayIntents();
-        Screen target=new Screen(this::liveSources);
-        target.liveScreen=true;
+        Screen target = new Screen(this::liveSources);
+        target.liveScreen = true;
         target.websiteLiveKey = sources.get(index).selectionKey();
-        open(target,true);
+        open(target, true);
     }
 
     void liveSources() {
@@ -4728,8 +4775,13 @@ public final class MainActivity extends Activity {
     }
 
     void playerPage(Cms.Site s, Cms.Video v, Cms.Episode ep) {
-        if(!CloudTvManagedSites.playable(this,s)){toast("当前账号没有这条播放线路");return;}
-        cloudPlayingManaged=CloudTvManagedSites.managed(this,s)||CloudTvManagedSites.live(this,s);cloudPlayingSite=cloudPlayingManaged?s:null;
+        if (!CloudTvManagedSites.playable(this, s)) {
+            toast("当前账号没有这条播放线路");
+            return;
+        }
+        cloudPlayingManaged =
+                CloudTvManagedSites.managed(this, s) || CloudTvManagedSites.live(this, s);
+        cloudPlayingSite = cloudPlayingManaged ? s : null;
         MediaOptions.copyRecoveryState(null, activeEpisode);
         MediaOptions.copyRecoveryState(null, ep);
         PlaybackController.playerPage(this, s, v, ep);
@@ -5157,11 +5209,12 @@ public final class MainActivity extends Activity {
     void historyPage() {
         ViewingLibrary.foreground(this);
         Screen page = current;
-        page.historyChanged = () -> {
-            capture();
-            CatalogScreen.historyPage(this, true);
-            restore(page);
-        };
+        page.historyChanged =
+                () -> {
+                    capture();
+                    CatalogScreen.historyPage(this, true);
+                    restore(page);
+                };
         CatalogScreen.historyPage(this);
     }
 

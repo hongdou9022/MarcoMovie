@@ -292,9 +292,7 @@ public final class TvSearchPreviewBadgeMoreChecks {
 
         // Source contracts for seek preview fixes
         String hlsSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvHlsFramePreview.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvHlsFramePreview.java");
         String prevSrc =
                 readSrc(
                         root,
@@ -395,23 +393,15 @@ public final class TvSearchPreviewBadgeMoreChecks {
 
         // Glasswork & zero-setShadowLayer hardware safety contracts
         String badgeSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvMediaBadgePacks.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvMediaBadgePacks.java");
         String moreSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
         String chromeSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
         String controlsSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
         String settingsSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
 
         check(
                 !badgeSrc.contains(".setShadowLayer(") && !moreSrc.contains(".setShadowLayer("),
@@ -629,23 +619,16 @@ public final class TvSearchPreviewBadgeMoreChecks {
 
         // Source contracts: greyed-out non-focusable UI + runtime enforcement across consumers
         String settingsSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/SettingsScreen.java");
         String moreSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
         String movieSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
-        String mpvSrc =
-                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
+        String mpvSrc = readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         String guardSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/GuardEngine.java");
         String sourceSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/SourceController.java");
         String seekSrc =
                 readSrc(
                         root,
@@ -772,9 +755,7 @@ public final class TvSearchPreviewBadgeMoreChecks {
                 "TvDetailSourceDrawer formats hero source/line trigger and pins active source");
 
         String detSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvV17DetailScreen.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvV17DetailScreen.java");
         String hostSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
         String epCardSrc =
@@ -799,9 +780,7 @@ public final class TvSearchPreviewBadgeMoreChecks {
 
         // 3. Cloud QR focus-leak & Home key-penetration fix contracts
         String qrSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/NetdiskQrBubble.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/NetdiskQrBubble.java");
         String accSrc =
                 readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/AccountPanel.java");
         String mainSrc =
@@ -1138,8 +1117,7 @@ public final class TvSearchPreviewBadgeMoreChecks {
                         && "gpu-next".equals(MpvPlayer.selectSafeTvVo(true, false, false, false)),
                 "MpvPlayer.selectSafeTvVo starts unsafe 32-bit Mali/MTK TVs with vo=gpu while preserving DV5/Anime4K and non-Mali gpu-next");
 
-        String mpvSrc =
-                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
+        String mpvSrc = readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         int attachIdx = mpvSrc.indexOf("private void applyNativeSurfaceAttach(");
         int detachIdx = mpvSrc.indexOf("private void applyNativeSurfaceDetach(");
         String attachBody =
@@ -1425,15 +1403,10 @@ public final class TvSearchPreviewBadgeMoreChecks {
     private static void checkAdversarialRedTeamFixes(Path root) throws Exception {
         // 1. Player, MPV lifecycle, telemetry honesty, and MoreSheet API 23 / focus safety
         String moreSheetSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/TvPlayerMoreSheet.java");
         String controlsSrc =
-                readSrc(
-                        root,
-                        "android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
-        String mpvSrc =
-                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
+                readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
+        String mpvSrc = readSrc(root, "android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         String pbSrc =
                 readSrc(
                         root,
@@ -1836,8 +1809,8 @@ public final class TvSearchPreviewBadgeMoreChecks {
                                         "setting-" + Prefs.TV_DETAIL_ARTWORK))
                         && TvSettingsRegistry.CAT_MEDIA.equals(
                                 TvSettingsRegistry.categoryIdForRowTag("setting-tmdb-artwork"))
-                        && "settings-cloudtv-media".equals(
-                                TvSettingsRegistry.canonicalRowTag("setting-tmdb-artwork"))
+                        && "settings-cloudtv-media"
+                                .equals(TvSettingsRegistry.canonicalRowTag("setting-tmdb-artwork"))
                         && TvSettingsRegistry.CAT_APPEARANCE_REMOTE.equals(
                                 TvSettingsRegistry.categoryIdForRowTag(
                                         "setting-" + TvHomeRecommendationPolicy.CATEGORY_KEY))

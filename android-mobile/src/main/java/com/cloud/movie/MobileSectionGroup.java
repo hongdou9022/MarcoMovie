@@ -138,20 +138,27 @@ final class MobileSectionGroup {
         LinearLayout.LayoutParams valueLp = new LinearLayout.LayoutParams(-2, -2);
         value.setMaxLines(2);
         value.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout captions = new LinearLayout(a) {
-            @Override protected void onMeasure(int w, int h) {
-                boolean stacked = MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
-                        && stackValue(MeasureSpec.getSize(w),
-                                label.getPaint().measureText(label.getText().toString()),
-                                value.getPaint().measureText(value.getText().toString()), gap);
-                setOrientation(stacked ? VERTICAL : HORIZONTAL);
-                titleLp.width = stacked ? LayoutParams.MATCH_PARENT : 0;
-                titleLp.weight = stacked ? 0f : 1f;
-                valueLp.leftMargin = stacked ? 0 : gap;
-                valueLp.topMargin = stacked ? a.dp(3) : 0;
-                super.onMeasure(w, h);
-            }
-        };
+        LinearLayout captions =
+                new LinearLayout(a) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        boolean stacked =
+                                MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
+                                        && stackValue(
+                                                MeasureSpec.getSize(w),
+                                                label.getPaint()
+                                                        .measureText(label.getText().toString()),
+                                                value.getPaint()
+                                                        .measureText(value.getText().toString()),
+                                                gap);
+                        setOrientation(stacked ? VERTICAL : HORIZONTAL);
+                        titleLp.width = stacked ? LayoutParams.MATCH_PARENT : 0;
+                        titleLp.weight = stacked ? 0f : 1f;
+                        valueLp.leftMargin = stacked ? 0 : gap;
+                        valueLp.topMargin = stacked ? a.dp(3) : 0;
+                        super.onMeasure(w, h);
+                    }
+                };
         captions.setGravity(Gravity.CENTER_VERTICAL);
         captions.addView(label, titleLp);
         captions.addView(value, valueLp);
@@ -161,7 +168,8 @@ final class MobileSectionGroup {
     }
 
     /** Two-line label for long account entries; the accessible touch target stays a single row. */
-    static LinearLayout subtitleNavRow(MainActivity a, int icon, int tint, String title, String subtitle, Runnable action) {
+    static LinearLayout subtitleNavRow(
+            MainActivity a, int icon, int tint, String title, String subtitle, Runnable action) {
         MobileTheme.Palette p = MobileTheme.of(a);
         LinearLayout row = navRow(a, icon, tint, title, "", action);
         int at = icon == 0 ? 0 : 1;
@@ -540,7 +548,8 @@ final class MobileSectionGroup {
             setPadding(0, a.dp(6), 0, a.dp(6));
         }
 
-        @Override protected void onMeasure(int w, int h) {
+        @Override
+        protected void onMeasure(int w, int h) {
             int count = getChildCount();
             int width = resolveSize(target * count, w);
             if (MeasureSpec.getMode(w) == MeasureSpec.AT_MOST) width = MeasureSpec.getSize(w);
@@ -548,14 +557,18 @@ final class MobileSectionGroup {
             for (int i = 0; i < count; i++) {
                 int col = i % columns;
                 int cell = (col + 1) * width / columns - col * width / columns;
-                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY));
+                getChildAt(i)
+                        .measure(
+                                MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY),
+                                MeasureSpec.makeMeasureSpec(target, MeasureSpec.EXACTLY));
             }
             int rows = count / columns;
-            setMeasuredDimension(width, resolveSize(getPaddingTop() + rows * target + getPaddingBottom(), h));
+            setMeasuredDimension(
+                    width, resolveSize(getPaddingTop() + rows * target + getPaddingBottom(), h));
         }
 
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
             for (int i = 0; i < getChildCount(); i++) {
                 int left = (i % columns) * (r - l) / columns;
                 int top = getPaddingTop() + (i / columns) * target;
@@ -657,16 +670,19 @@ final class MobileSectionGroup {
         final GradientDrawable barBg = MobileTheme.subtleBg(a, 14);
         MobileIcons.IconView searchIcon =
                 MobileIcons.create(a, MobileIcons.IC_SEARCH, 17f, p.textSecondary);
-        final LinearLayout bar = new LinearLayout(a) {
-            @Override protected void onMeasure(int w, int h) {
-                // In a crowded toolbar reserve the editable field before decoration.
-                boolean tight = MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
-                        && MeasureSpec.getSize(w) < a.dp(160);
-                searchIcon.setVisibility(tight ? GONE : VISIBLE);
-                setPadding(a.dp(tight ? 6 : 12), 0, 0, 0);
-                super.onMeasure(w, h);
-            }
-        };
+        final LinearLayout bar =
+                new LinearLayout(a) {
+                    @Override
+                    protected void onMeasure(int w, int h) {
+                        // In a crowded toolbar reserve the editable field before decoration.
+                        boolean tight =
+                                MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED
+                                        && MeasureSpec.getSize(w) < a.dp(160);
+                        searchIcon.setVisibility(tight ? GONE : VISIBLE);
+                        setPadding(a.dp(tight ? 6 : 12), 0, 0, 0);
+                        super.onMeasure(w, h);
+                    }
+                };
         bar.setBackground(barBg);
         bar.setBaselineAligned(false);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -714,7 +730,8 @@ final class MobileSectionGroup {
         closeIcon.setStrokeWidthUnits(2.3f);
         clearPlate.addView(
                 closeIcon, new FrameLayout.LayoutParams(a.dp(11), a.dp(11), Gravity.CENTER));
-        clearBtn.addView(clearPlate, new FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER));
+        clearBtn.addView(
+                clearPlate, new FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.CENTER));
         MobileMotion.bindPress(clearBtn, 0.90f);
         boolean initialHasText = input.getText() != null && input.getText().length() > 0;
         clearBtn.setVisibility(initialHasText ? View.VISIBLE : View.GONE);

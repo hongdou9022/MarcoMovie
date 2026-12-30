@@ -730,7 +730,8 @@ final class AlistEngine implements SourceEngine {
                     conn.setDoOutput(true);
                     conn.setInstanceFollowRedirects(false);
                     conn.setRequestProperty("Content-Type", "application/octet-stream");
-                    conn.setRequestProperty("File-Path", URLEncoder.encode(norm, "UTF-8").replace("+", "%20"));
+                    conn.setRequestProperty(
+                            "File-Path", URLEncoder.encode(norm, "UTF-8").replace("+", "%20"));
                     conn.setRequestProperty("As-Task", "false");
                     conn.setRequestProperty("User-Agent", Cms.USER_AGENT);
                     if (config.folderPassword != null && !config.folderPassword.isEmpty()) {
@@ -789,7 +790,8 @@ final class AlistEngine implements SourceEngine {
             if (downloadUrl == null || downloadUrl.isEmpty()) {
                 throw new IOException("AList 未返回有效下载地址");
             }
-            int limit = Math.max(4096, Math.min(Cms.MAX_JSON, maxBytes > 0 ? maxBytes : Cms.MAX_JSON));
+            int limit =
+                    Math.max(4096, Math.min(Cms.MAX_JSON, maxBytes > 0 ? maxBytes : Cms.MAX_JSON));
             String current = downloadUrl;
             String tok = currentAuthToken();
             for (int hop = 0; hop < 8; hop++) {
@@ -802,10 +804,15 @@ final class AlistEngine implements SourceEngine {
                     Map<String, String> hdrs = new LinkedHashMap<>(item.headers);
                     if (!hdrs.containsKey("User-Agent")) hdrs.put("User-Agent", Cms.USER_AGENT);
                     boolean sameOrig = isSameOrigin(current);
-                    if (sameOrig && tok != null && !tok.isEmpty() && !hdrs.containsKey("Authorization")) {
+                    if (sameOrig
+                            && tok != null
+                            && !tok.isEmpty()
+                            && !hdrs.containsKey("Authorization")) {
                         hdrs.put("Authorization", tok);
                     }
-                    if (sameOrig && config.folderPassword != null && !config.folderPassword.isEmpty()) {
+                    if (sameOrig
+                            && config.folderPassword != null
+                            && !config.folderPassword.isEmpty()) {
                         hdrs.put("Password", config.folderPassword);
                     }
                     for (Map.Entry<String, String> e : hdrs.entrySet()) {
@@ -822,7 +829,11 @@ final class AlistEngine implements SourceEngine {
                         conn.setRequestProperty(k, v);
                     }
                     int status = conn.getResponseCode();
-                    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    if (status == 301
+                            || status == 302
+                            || status == 303
+                            || status == 307
+                            || status == 308) {
                         String loc = conn.getHeaderField("Location");
                         if (loc == null || loc.trim().isEmpty()) {
                             throw new IOException("AList 下载重定向缺少地址（HTTP " + status + "）");

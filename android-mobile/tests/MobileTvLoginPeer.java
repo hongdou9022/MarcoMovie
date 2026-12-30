@@ -14,19 +14,28 @@ public final class MobileTvLoginPeer implements AutoCloseable {
     private final SSLServerSocket listener;
 
     public MobileTvLoginPeer() throws Exception {
-        MarcoRemoteCert.Identity identity = MarcoRemoteCert.createEphemeral("CloudTV login fixture");
+        MarcoRemoteCert.Identity identity =
+                MarcoRemoteCert.createEphemeral("CloudTV login fixture");
         fingerprint = identity.fingerprintSha256;
-        listener = (SSLServerSocket) MarcoRemoteCert.createServerSslContext(identity)
-                .getServerSocketFactory().createServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        listener =
+                (SSLServerSocket)
+                        MarcoRemoteCert.createServerSslContext(identity)
+                                .getServerSocketFactory()
+                                .createServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
         listener.setSoTimeout(4000);
-        raw = "cloudtv://login?host=127.0.0.1&port=" + listener.getLocalPort()
-                + "&fp=" + fingerprint + "&nonce=" + nonce;
+        raw =
+                "cloudtv://login?host=127.0.0.1&port="
+                        + listener.getLocalPort()
+                        + "&fp="
+                        + fingerprint
+                        + "&nonce="
+                        + nonce;
     }
 
-    public Map<String,Object> respond(Map<String,Object> reply) throws Exception {
+    public Map<String, Object> respond(Map<String, Object> reply) throws Exception {
         try (SSLSocket s = (SSLSocket) listener.accept()) {
             s.setSoTimeout(4000);
-            Map<String,Object> request;
+            Map<String, Object> request;
             try {
                 request = MarcoRemoteCodec.readFrame(s.getInputStream());
             } catch (IOException noRequest) {
@@ -38,5 +47,8 @@ public final class MobileTvLoginPeer implements AutoCloseable {
         }
     }
 
-    @Override public void close() throws IOException { listener.close(); }
+    @Override
+    public void close() throws IOException {
+        listener.close();
+    }
 }

@@ -118,8 +118,7 @@ final class DanmuOwnership {
     static final class Coordinator {
         private static final long POST_EXIT_AMBIGUITY_WINDOW_MS = 4000L;
 
-        private final ThreadLocal<RequestContext> threadScope =
-                new ThreadLocal<RequestContext>();
+        private final ThreadLocal<RequestContext> threadScope = new ThreadLocal<RequestContext>();
         private final Object lock = new Object();
 
         private long nextRequestId = 1L;
@@ -259,7 +258,8 @@ final class DanmuOwnership {
         void endActiveResolveCall(RequestContext ctx) {
             if (ctx == null) return;
             synchronized (lock) {
-                if (resolvingContext != null && resolvingContext.matches(ctx)
+                if (resolvingContext != null
+                        && resolvingContext.matches(ctx)
                         && resolvingThread == Thread.currentThread()) {
                     resolvingContext = null;
                     resolvingThread = null;
@@ -510,7 +510,8 @@ final class DanmuOwnership {
                 case EMPTY_NO_MATCH:
                     return ep + " · 尚未匹配";
                 case EMPTY_NO_COMMENTS:
-                    return ep + (src.isEmpty() ? "" : " · " + src)
+                    return ep
+                            + (src.isEmpty() ? "" : " · " + src)
                             + (sourceKind == SourceKind.BUILTIN ? " · 当前时段暂无弹幕" : " · 本集暂无弹幕");
                 case DISABLED:
                     return ep + " · 弹幕已关闭";

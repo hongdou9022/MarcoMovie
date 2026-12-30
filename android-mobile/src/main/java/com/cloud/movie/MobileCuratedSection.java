@@ -1020,10 +1020,7 @@ final class MobileCuratedSection {
         pill.setGravity(stretchToFill ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
         pill.setMinimumHeight(a.dp(56));
         pill.setPadding(
-                a.dp(stretchToFill ? 10 : 11),
-                a.dp(6),
-                a.dp(stretchToFill ? 12 : 16),
-                a.dp(6));
+                a.dp(stretchToFill ? 10 : 11), a.dp(6), a.dp(stretchToFill ? 12 : 16), a.dp(6));
         GradientDrawable bg = a.bg(p.isDark ? 0xFF1C1F28 : p.bgCard, 16);
         bg.setStroke(MobileTheme.hairlinePx(a), p.isDark ? 0x1FFFFFFF : 0x10000000);
         pill.setBackground(bg);
@@ -1208,9 +1205,7 @@ final class MobileCuratedSection {
                 stretchToFill
                         ? Math.min(
                                 Math.round(cardW * 0.56f),
-                                Math.max(
-                                        a.dp(Math.round(136f * fs)),
-                                        Math.round(cardW * 0.50f)))
+                                Math.max(a.dp(Math.round(136f * fs)), Math.round(cardW * 0.50f)))
                         : Math.min(a.dp(132), Math.round(cardW * 0.56f));
         card.addView(emblem, new FrameLayout.LayoutParams(emblemW, -1, Gravity.LEFT));
 

@@ -20,7 +20,8 @@ final class DanmakuData {
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
-            if (Character.isHighSurrogate(ch) && i + 1 < s.length()
+            if (Character.isHighSurrogate(ch)
+                    && i + 1 < s.length()
                     && Character.isLowSurrogate(s.charAt(i + 1))) {
                 sb.append(ch).append(s.charAt(++i));
             } else if (ch == 0x9
@@ -260,15 +261,23 @@ final class DanmakuData {
                         // A local file or direct URL may use the same millisecond clock as the
                         // segmented service. Never collapse the entire episode into frame zero.
                         boolean millis = !o.isNull("timeMs");
-                        Object rawTime = millis ? o.opt("timeMs") : o.has("time") ? o.opt("time")
-                                : o.has("t") ? o.opt("t") : o.opt("timepoint");
+                        Object rawTime =
+                                millis
+                                        ? o.opt("timeMs")
+                                        : o.has("time")
+                                                ? o.opt("time")
+                                                : o.has("t") ? o.opt("t") : o.opt("timepoint");
                         double time = parseDoubleValue(rawTime, -1d);
-                        c.time = time >= 0 && !Double.isInfinite(time)
-                                ? Math.round(millis ? time : time * 1000d) : -1L;
+                        c.time =
+                                time >= 0 && !Double.isInfinite(time)
+                                        ? Math.round(millis ? time : time * 1000d)
+                                        : -1L;
                         Object rawMode = o.has("mode") ? o.opt("mode") : o.opt("type");
                         c.mode = parseModeValue(rawMode, 1, false);
-                        c.color = parseColorValue(o.isNull("color") ? o.opt("rgbColor") : o.opt("color"),
-                                0xffffff);
+                        c.color =
+                                parseColorValue(
+                                        o.isNull("color") ? o.opt("rgbColor") : o.opt("color"),
+                                        0xffffff);
                         String body = "";
                         for (String tk :
                                 new String[] {"text", "m", "content", "txt", "msg", "v", "body"}) {
@@ -285,7 +294,8 @@ final class DanmakuData {
                             String[] p = o.optString("p", "").split(",");
                             if (p.length >= 1) {
                                 double pSec = parseDoubleValue(p[0], -1d);
-                                if (pSec >= 0d && !Double.isInfinite(pSec)) c.time = Math.round(pSec * 1000d);
+                                if (pSec >= 0d && !Double.isInfinite(pSec))
+                                    c.time = Math.round(pSec * 1000d);
                             }
                             if (p.length > 2) {
                                 String s1 = p[1].trim();

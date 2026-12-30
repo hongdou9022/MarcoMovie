@@ -981,11 +981,12 @@ public final class DandanplayProvider implements DanmuProvider {
     }
 
     // The reserve depends only on ID. An evicted ID cannot re-enter with a later time.
-    private static final Comparator<String> SEGMENT_ID_ORDER = (left, right) -> {
-        int a = Integer.rotateLeft(left.hashCode() * 0x9e3779b9, 11);
-        int b = Integer.rotateLeft(right.hashCode() * 0x9e3779b9, 11);
-        return a == b ? left.compareTo(right) : Integer.compare(a, b);
-    };
+    private static final Comparator<String> SEGMENT_ID_ORDER =
+            (left, right) -> {
+                int a = Integer.rotateLeft(left.hashCode() * 0x9e3779b9, 11);
+                int b = Integer.rotateLeft(right.hashCode() * 0x9e3779b9, 11);
+                return a == b ? left.compareTo(right) : Integer.compare(a, b);
+            };
 
     /** TV reads in manifest order, so identical (time, ID) pairs keep their first style. */
     private static final class TvWindowMerge {
@@ -1010,7 +1011,8 @@ public final class DandanplayProvider implements DanmuProvider {
         private static void addPair(DanmuItem[] pairs, DanmuItem row) {
             int pos = 2 * ((int) (row.timeMs % 1000) / STRIDE_MS);
             if (pairs[pos] == null || ITEM_ORDER.compare(row, pairs[pos]) < 0) pairs[pos] = row;
-            if (pairs[pos + 1] == null || ITEM_ORDER.compare(row, pairs[pos + 1]) > 0) pairs[pos + 1] = row;
+            if (pairs[pos + 1] == null || ITEM_ORDER.compare(row, pairs[pos + 1]) > 0)
+                pairs[pos + 1] = row;
         }
 
         // Keep every raw entry in a sparse second until duplicates can be ruled
@@ -1066,7 +1068,8 @@ public final class DandanplayProvider implements DanmuProvider {
 
         private void reduce(DanmuItem row) {
             firstOccurrence(row, true);
-            if (reserve.size() == ID_LIMIT && SEGMENT_ID_ORDER.compare(row.id, reserve.lastKey()) > 0) return;
+            if (reserve.size() == ID_LIMIT
+                    && SEGMENT_ID_ORDER.compare(row.id, reserve.lastKey()) > 0) return;
             DanmuItem prior = reserve.get(row.id);
             if (prior != null && prior.timeMs <= row.timeMs) return;
             if (prior == null && reserve.size() == ID_LIMIT) reserve.pollLastEntry();
@@ -1077,7 +1080,9 @@ public final class DandanplayProvider implements DanmuProvider {
             if (reserve != null) {
                 for (DanmuItem[] second : seconds) {
                     for (DanmuItem row : second) {
-                        if (row != null && !reserve.containsKey(row.id) && firstOccurrence(row, false)) {
+                        if (row != null
+                                && !reserve.containsKey(row.id)
+                                && firstOccurrence(row, false)) {
                             reserve.put(row.id, row);
                         }
                     }
@@ -1095,7 +1100,8 @@ public final class DandanplayProvider implements DanmuProvider {
         if (sortedComments == null || sortedComments.isEmpty()) return Collections.emptyList();
         int first = lowerBound(sortedComments, windowStartMs);
         int end = lowerBound(sortedComments, windowEndMs);
-        return DanmuSegmentCache.sampleMergedWindow(sortedComments.subList(first, end), windowStartMs);
+        return DanmuSegmentCache.sampleMergedWindow(
+                sortedComments.subList(first, end), windowStartMs);
     }
 
     private static int lowerBound(List<DanmuItem> rows, long timeMs) {
@@ -1456,8 +1462,10 @@ public final class DandanplayProvider implements DanmuProvider {
                         timeMs = Math.round(o.optDouble("time", o.optDouble("t", 0.0)) * 1000.0);
                     }
                     int mode = normalizeMode(o.optInt("mode", 1));
-                    int color = DanmakuData.parseColorValue(o.opt("color"),
-                            DanmakuData.parseColorValue(o.opt("rgbColor"), 0xffffff));
+                    int color =
+                            DanmakuData.parseColorValue(
+                                    o.opt("color"),
+                                    DanmakuData.parseColorValue(o.opt("rgbColor"), 0xffffff));
                     String text = o.optString("m", o.optString("text", o.optString("content", "")));
                     if (o.has("p")) {
                         String pStr = o.optString("p", "");
@@ -1545,15 +1553,17 @@ public final class DandanplayProvider implements DanmuProvider {
         List<DanmuItem> result = new ArrayList<>(maxItems);
         if (groups > maxItems) {
             for (int i = 0; i < maxItems; i++) {
-                result.add(rows.get((int) ((long) i * (rows.size() - 1) / Math.max(1, maxItems - 1))));
+                result.add(
+                        rows.get((int) ((long) i * (rows.size() - 1) / Math.max(1, maxItems - 1))));
             }
             return result;
         }
         int free = maxItems - groups;
         int extra = rows.size() - groups;
-        for (int i = 0; i < rows.size();) {
+        for (int i = 0; i < rows.size(); ) {
             int end = i + 1;
-            while (end < rows.size() && rows.get(end).timeMs / 1000 == rows.get(i).timeMs / 1000) end++;
+            while (end < rows.size() && rows.get(end).timeMs / 1000 == rows.get(i).timeMs / 1000)
+                end++;
             int span = end - i - 1;
             int take = extra == 0 ? 0 : (int) ((long) free * span / extra);
             for (int j = 0; j <= take; j++) {

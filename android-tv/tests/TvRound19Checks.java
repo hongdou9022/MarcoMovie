@@ -101,9 +101,7 @@ public final class TvRound19Checks {
 
         // Reset restores immediate grant.
         pacer.reset();
-        check(
-                pacer.tryAcquireFresh(500L),
-                "tryAcquireFresh grants immediately after pacer reset");
+        check(pacer.tryAcquireFresh(500L), "tryAcquireFresh grants immediately after pacer reset");
     }
 
     private static void testRound17TerminalDeferralUnaffected() {
@@ -134,9 +132,12 @@ public final class TvRound19Checks {
 
         check(
                 homeSrc.contains("boolean needsFocusedCuratedArt()")
-                        && homeSrc.contains("private boolean posterNeedsFocusedLoad(ImageView image)")
-                        && homeSrc.contains("if (card == null || art == null || !art.needsFocusedCuratedArt()) return;")
-                        && homeSrc.contains("if (focusedPoster != null && posterNeedsFocusedLoad(focusedPoster))")
+                        && homeSrc.contains(
+                                "private boolean posterNeedsFocusedLoad(ImageView image)")
+                        && homeSrc.contains(
+                                "if (card == null || art == null || !art.needsFocusedCuratedArt()) return;")
+                        && homeSrc.contains(
+                                "if (focusedPoster != null && posterNeedsFocusedLoad(focusedPoster))")
                         && homeSrc.contains("if (art.needsCuratedArt()) {"),
                 "HomeScreen routes focused curated poster checks through needsFocusedCuratedArt/posterNeedsFocusedLoad while keeping visible backfill gated on needsCuratedArt");
 
@@ -148,7 +149,8 @@ public final class TvRound19Checks {
         check(
                 ambientSrc.contains("boolean tryAcquireFresh(long nowMs)")
                         && ambientSrc.contains("backdropFramePacer.tryAcquireFresh(")
-                        && ambientSrc.contains("return morphProgress < 1f || tvTerminalWaitTicks > 0;")
+                        && ambientSrc.contains(
+                                "return morphProgress < 1f || tvTerminalWaitTicks > 0;")
                         && ambientSrc.contains("backdropFramePacer.tryAcquire(nowMs, false)"),
                 "HomeAmbient uses tryAcquireFresh() on async field commit while keeping Choreographer advanceDrift pacing and Round 17 terminal draw intact");
     }

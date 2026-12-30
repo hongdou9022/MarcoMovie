@@ -198,8 +198,7 @@ final class PluginDialogStyler {
                 return true;
             }
             long now = SystemClock.uptimeMillis();
-            boolean hasForward =
-                    pendingForwardDriveKey != null && now <= pendingForwardExpiresAtMs;
+            boolean hasForward = pendingForwardDriveKey != null && now <= pendingForwardExpiresAtMs;
             boolean onConfigSite = isViewingConfigSiteOnHome(a);
             int raceDepth = a != null ? a.backgroundRaceDepth.get() : 0;
             return isInteractivePluginUiAllowedNow(
@@ -481,10 +480,7 @@ final class PluginDialogStyler {
             }
             if (isDarkSurface && lum < 0.24f) {
                 return Color.argb(
-                        255,
-                        Math.min(255, r + 90),
-                        Math.min(255, g + 90),
-                        Math.min(255, b + 90));
+                        255, Math.min(255, r + 90), Math.min(255, g + 90), Math.min(255, b + 90));
             }
             return curColor;
         }
@@ -1006,7 +1002,9 @@ final class PluginDialogStyler {
 
     private static boolean tryDismissOwningDialog(ViewGroup decor) {
         if (decor == null) return false;
-        for (Class<?> cls = decor.getClass(); cls != null && cls != Object.class; cls = cls.getSuperclass()) {
+        for (Class<?> cls = decor.getClass();
+                cls != null && cls != Object.class;
+                cls = cls.getSuperclass()) {
             for (Field f : cls.getDeclaredFields()) {
                 try {
                     if (!android.view.Window.class.isAssignableFrom(f.getType())) continue;
@@ -1513,7 +1511,8 @@ final class PluginDialogStyler {
                 && cardRoot.getChildCount() >= 2) {
             View existingAutoSv = cardRoot.findViewWithTag("plugin-dialog-auto-scroll");
             if (existingAutoSv != null) {
-                if (clampedHeight && existingAutoSv.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                if (clampedHeight
+                        && existingAutoSv.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                     LinearLayout.LayoutParams svLp =
                             (LinearLayout.LayoutParams) existingAutoSv.getLayoutParams();
                     if (svLp.height != 0 || svLp.weight <= 0f) {
@@ -1776,7 +1775,8 @@ final class PluginDialogStyler {
                     }
                 } else if (!isClickableRow
                         && !preserveCustomSurface
-                        && (v.getPaddingLeft() > a.dp(16) || v.getPaddingRight() > a.dp(16)
+                        && (v.getPaddingLeft() > a.dp(16)
+                                || v.getPaddingRight() > a.dp(16)
                                 || isFrameworkPanel)) {
                     int newH = isFrameworkPanel ? 0 : Math.min(v.getPaddingLeft(), a.dp(12));
                     int topP = Math.min(v.getPaddingTop(), a.dp(6));
@@ -2084,7 +2084,8 @@ final class PluginDialogStyler {
             if (isPluginToggleWidget(child)) return false;
             if (child instanceof TextView) {
                 String t = textOf((TextView) child);
-                if (isChevronLabel(t)) return false; // 4-col status list rows handled cleanly by row normalizer
+                if (isChevronLabel(t))
+                    return false; // 4-col status list rows handled cleanly by row normalizer
                 if (!isDriveLoginBadgeLabel(t)
                         && (detectDriveKeyFromLabel(t) != null || t.contains("登录"))) {
                     hasDriveLabel = true;
@@ -2173,8 +2174,7 @@ final class PluginDialogStyler {
             only.setMinimumWidth(0);
             if (only.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) only.getLayoutParams();
-                if (isPluginToggleWidget(only)
-                        || isLeadingFixedIconOrDot(only, maxFixedBadgePx)) {
+                if (isPluginToggleWidget(only) || isLeadingFixedIconOrDot(only, maxFixedBadgePx)) {
                     clp.weight = 0f;
                     if (isPluginToggleWidget(only)) clp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
                     only.setLayoutParams(clp);
@@ -2192,7 +2192,8 @@ final class PluginDialogStyler {
 
         // Pattern 1: 3- or 4-child status list row with trailing chevron
         // e.g. [green dot View, "夸克网盘" TextView, "未登录" TextView, ">" TextView] (Screenshot 1!)
-        boolean leadingDeco4 = visible.size() == 4 && isLeadingFixedIconOrDot(visible.get(0), maxFixedBadgePx);
+        boolean leadingDeco4 =
+                visible.size() == 4 && isLeadingFixedIconOrDot(visible.get(0), maxFixedBadgePx);
         boolean lastChevron =
                 visible.size() >= 3
                         && isPlainDisplayTextView(visible.get(visible.size() - 1))
@@ -2280,10 +2281,12 @@ final class PluginDialogStyler {
         }
 
         // Pattern 2: 2-child header row with leading fixed icon/badge + text or vertical column
-        // e.g. [44dp blue icon View/FrameLayout/ImageView, LinearLayout("夸克网盘" / "未登录")] (Screenshot 2!)
+        // e.g. [44dp blue icon View/FrameLayout/ImageView, LinearLayout("夸克网盘" / "未登录")]
+        // (Screenshot 2!)
         if (visible.size() == 2
                 && isLeadingFixedIconOrDot(visible.get(0), maxFixedBadgePx)
-                && (visible.get(1) instanceof ViewGroup || isPlainDisplayTextView(visible.get(1)))) {
+                && (visible.get(1) instanceof ViewGroup
+                        || isPlainDisplayTextView(visible.get(1)))) {
             row.setGravity(Gravity.CENTER_VERTICAL);
             View iconView = visible.get(0);
             View bodyView = visible.get(1);
@@ -2397,7 +2400,8 @@ final class PluginDialogStyler {
         // Pattern 4: 2-child setting row with trailing Switch / CheckBox / Spinner / Badge / Button
         boolean isTwoColWithTrailingControl =
                 visible.size() == 2
-                        && (visible.get(0) instanceof TextView || visible.get(0) instanceof ViewGroup)
+                        && (visible.get(0) instanceof TextView
+                                || visible.get(0) instanceof ViewGroup)
                         && !(visible.get(0) instanceof EditText)
                         && (isPluginToggleWidget(visible.get(1))
                                 || visible.get(1) instanceof Spinner
@@ -2408,8 +2412,7 @@ final class PluginDialogStyler {
                                                         textOf((TextView) visible.get(1)))
                                                 || isDriveLoginBadgeLabel(
                                                         textOf((TextView) visible.get(1)))
-                                                || isChevronLabel(
-                                                        textOf((TextView) visible.get(1)))
+                                                || isChevronLabel(textOf((TextView) visible.get(1)))
                                                 || (visible.get(1).getLayoutParams() != null
                                                         && visible.get(1).getLayoutParams().width
                                                                 == ViewGroup.LayoutParams
@@ -2486,8 +2489,7 @@ final class PluginDialogStyler {
                     continue;
                 }
                 boolean keepFixed =
-                        isShortLabel
-                                || shouldPreserveRowWidgetWidth(c, clp.width, maxFixedBadgePx);
+                        isShortLabel || shouldPreserveRowWidgetWidth(c, clp.width, maxFixedBadgePx);
                 if (keepFixed) {
                     clp.weight = 0f;
                     if (clp.width > maxInnerW / 2) {
@@ -2929,10 +2931,7 @@ final class PluginDialogStyler {
                 Canvas canvas, RectF box, boolean checked, boolean tv, MobileTheme.Palette mp) {
             float r = box.height() * 0.5f;
             int onBg = tv ? 0xff30d158 : (mp != null ? mp.accent : 0xff007aff);
-            int offBg =
-                    tv
-                            ? 0xa63a3a42
-                            : (mp != null && mp.isDark ? 0xff343946 : 0xffcfd6e2);
+            int offBg = tv ? 0xa63a3a42 : (mp != null && mp.isDark ? 0xff343946 : 0xffcfd6e2);
             fillPaint.setColor(checked ? onBg : offBg);
             canvas.drawRoundRect(box, r, r, fillPaint);
             float thumbR = Math.max(dpPx(6f), box.height() * 0.40f);
@@ -3229,8 +3228,7 @@ final class PluginDialogStyler {
             return;
         }
 
-        boolean positive =
-                label.contains("已登录") || label.contains("启用中") || label.contains("已启用");
+        boolean positive = label.contains("已登录") || label.contains("启用中") || label.contains("已启用");
         boolean cancel = isCancelLabel(label);
 
         int fill;

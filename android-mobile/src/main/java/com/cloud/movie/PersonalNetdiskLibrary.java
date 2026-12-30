@@ -1038,8 +1038,8 @@ final class PersonalNetdiskLibrary {
         return refreshQuarkPuus(cookies, null);
     }
 
-    private boolean refreshQuarkPuus(
-            Map<String, String> cookies, CloudMediaProxy.AccessGuard guard) throws IOException {
+    private boolean refreshQuarkPuus(Map<String, String> cookies, CloudMediaProxy.AccessGuard guard)
+            throws IOException {
         if (cookies == null || cookies.isEmpty()) return false;
         if (guard != null && !guard.isCurrent()) return false;
         String prevPuus = NetdiskStore.cookieValueIgnoreCase(cookies, "__puus");
@@ -1879,9 +1879,7 @@ final class PersonalNetdiskLibrary {
         if (b0 == 0x00 && b1 == 0x00 && b2 == 0x01 && (b3 == 0xBA || b3 == 0xB3)) return true;
         // MPEG-TS (188-byte packet sync 0x47) or BDAV M2TS (192-byte packet sync at +4 and +196)
         if (b0 == 0x47 && (len < 189 || (header[188] & 0xFF) == 0x47)) return true;
-        if (len >= 197
-                && (header[4] & 0xFF) == 0x47
-                && (header[196] & 0xFF) == 0x47) {
+        if (len >= 197 && (header[4] & 0xFF) == 0x47 && (header[196] & 0xFF) == 0x47) {
             return true;
         }
         return false;
@@ -1995,7 +1993,8 @@ final class PersonalNetdiskLibrary {
                         && BlurayIsoProxy.HttpRangeIsoReader.isPrivateOrLoopbackHost(host)) {
                     return new MediaProbeResult(new byte[0], -1);
                 }
-                boolean sameOrigin = !crossedOrigin && CloudMediaProxy.isSameOrigin(originUri, hopUri);
+                boolean sameOrigin =
+                        !crossedOrigin && CloudMediaProxy.isSameOrigin(originUri, hopUri);
                 if (!sameOrigin) {
                     crossedOrigin = true;
                 }
@@ -3128,31 +3127,35 @@ final class PersonalNetdiskLibrary {
             } catch (java.net.URISyntaxException invalid) {
                 continue;
             }
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
-                    || uri.getUserInfo() != null || (uri.getPort() != -1 && uri.getPort() != 443))
-                continue;
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || uri.getHost() == null
+                    || uri.getUserInfo() != null
+                    || (uri.getPort() != -1 && uri.getPort() != 443)) continue;
             String host = uri.getHost().toLowerCase(Locale.ROOT);
-            boolean official = ("quark".equals(provider) && host.endsWith(".quark.cn"))
-                    || ("uc".equals(provider) && host.endsWith(".uc.cn"))
-                    || ("baidu".equals(provider) && host.endsWith(".baidu.com"));
-            Map<String,String> safe = new LinkedHashMap<>();
-            for (Map.Entry<String,String> header : variant.headers.entrySet()) {
+            boolean official =
+                    ("quark".equals(provider) && host.endsWith(".quark.cn"))
+                            || ("uc".equals(provider) && host.endsWith(".uc.cn"))
+                            || ("baidu".equals(provider) && host.endsWith(".baidu.com"));
+            Map<String, String> safe = new LinkedHashMap<>();
+            for (Map.Entry<String, String> header : variant.headers.entrySet()) {
                 if (CloudMediaProxy.isSensitiveHeader(header.getKey())
                         && !(official && clean.isEmpty() && variant.useProxy)) continue;
                 safe.put(header.getKey(), header.getValue());
             }
             clean.add(new PlayVariant(variant.name, variant.url, safe, variant.useProxy));
         }
-        if (clean.isEmpty()) throw new PersonalCloudException(
-                "resolve_failed", "未获取到安全的 HTTPS 播放地址", false);
+        if (clean.isEmpty())
+            throw new PersonalCloudException("resolve_failed", "未获取到安全的 HTTPS 播放地址", false);
         return clean;
     }
 
     private ResolvedMedia wrapWithLease(
             final String provider, CloudItem item, List<PlayVariant> variants) throws IOException {
         final String activeAccountId = NetdiskStore.getAccountId(store, provider);
-        boolean website = store.websiteManaged(provider)
-                || ("uc".equals(provider) && store.websiteManaged(NetdiskStore.DRIVE_UC_TV));
+        boolean website =
+                store.websiteManaged(provider)
+                        || ("uc".equals(provider)
+                                && store.websiteManaged(NetdiskStore.DRIVE_UC_TV));
         if (website) variants = websiteVariants(provider, variants);
         PlayVariant primary = variants.get(0);
         CloudMediaProxy.Lease lease = null;
@@ -3173,7 +3176,9 @@ final class PersonalNetdiskLibrary {
             lease = proxy.createLease(primary.url, primary.headers, guard);
             effectiveUrl = proxy.leaseUrl(lease);
             effectiveHeaders = Collections.emptyMap();
-            if (website) variants.set(0, new PlayVariant(primary.name, effectiveUrl, effectiveHeaders, true));
+            if (website)
+                variants.set(
+                        0, new PlayVariant(primary.name, effectiveUrl, effectiveHeaders, true));
         }
 
         return new ResolvedMedia(
@@ -3806,7 +3811,8 @@ final class PersonalNetdiskLibrary {
         } else {
             cookies =
                     new LinkedHashMap<>(
-                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+                            NetdiskStore.parseCookieMap(
+                                    requireCredential(NetdiskStore.DRIVE_QUARK)));
         }
         String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, true);
         String base = isUc ? endpoints.ucApiBase : endpoints.quarkDriveBase;
@@ -3849,9 +3855,10 @@ final class PersonalNetdiskLibrary {
                         .replaceFirst("^https?://", "")
                         .replaceAll("/+$", "");
         String authInfo = preData.optString("auth_info", "").trim();
-        String callbackJson = preData.optJSONObject("callback") != null
-                ? preData.optJSONObject("callback").toString()
-                : "";
+        String callbackJson =
+                preData.optJSONObject("callback") != null
+                        ? preData.optJSONObject("callback").toString()
+                        : "";
         if (taskId.isEmpty() || objKey.isEmpty() || bucket.isEmpty() || uploadUrlHost.isEmpty()) {
             throw new IOException(label + "预上传参数不完整");
         }
@@ -3945,11 +3952,19 @@ final class PersonalNetdiskLibrary {
                                 android.util.Base64.NO_WRAP);
         String completeDate = formatRfc1123GmtNow();
         StringBuilder compMeta = new StringBuilder();
-        compMeta.append("POST\n").append(xmlMd5B64).append("\napplication/xml\n").append(completeDate);
+        compMeta.append("POST\n")
+                .append(xmlMd5B64)
+                .append("\napplication/xml\n")
+                .append(completeDate);
         if (!cbB64.isEmpty()) compMeta.append("\nx-oss-callback:").append(cbB64);
         compMeta.append("\nx-oss-date:").append(completeDate);
         compMeta.append("\nx-oss-user-agent:").append(ossUa);
-        compMeta.append("\n/").append(bucket).append("/").append(objKey).append("?uploadId=").append(uploadId);
+        compMeta.append("\n/")
+                .append(bucket)
+                .append("/")
+                .append(objKey)
+                .append("?uploadId=")
+                .append(uploadId);
 
         JSONObject auth2Body = new JSONObject();
         try {
@@ -3978,7 +3993,14 @@ final class PersonalNetdiskLibrary {
         compHdrs.put("x-oss-date", completeDate);
         compHdrs.put("x-oss-user-agent", ossUa);
         postBinaryBytes(
-                "https://" + bucket + "." + uploadUrlHost + "/" + objKey + "?uploadId=" + urlEncode(uploadId),
+                "https://"
+                        + bucket
+                        + "."
+                        + uploadUrlHost
+                        + "/"
+                        + objKey
+                        + "?uploadId="
+                        + urlEncode(uploadId),
                 compHdrs,
                 xmlBytes);
 
@@ -4009,7 +4031,8 @@ final class PersonalNetdiskLibrary {
         } else {
             cookies =
                     new LinkedHashMap<>(
-                            NetdiskStore.parseCookieMap(requireCredential(NetdiskStore.DRIVE_QUARK)));
+                            NetdiskStore.parseCookieMap(
+                                    requireCredential(NetdiskStore.DRIVE_QUARK)));
         }
         String folderFid = ensureQuarkOrUcBackupFolder(isUc, cookies, false);
         if (folderFid.isEmpty()) return Collections.emptyList();
@@ -4217,9 +4240,7 @@ final class PersonalNetdiskLibrary {
         String s = iso.trim();
         if (s.isEmpty()) return 0L;
         String[] patterns = {
-            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            "yyyy-MM-dd HH:mm:ss"
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd HH:mm:ss"
         };
         for (String p : patterns) {
             try {

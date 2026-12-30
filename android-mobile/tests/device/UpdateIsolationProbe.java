@@ -56,7 +56,10 @@ public final class UpdateIsolationProbe extends Instrumentation {
     }
 
     File fixture(String name, String abi) throws Exception {
-        File file = new File(getTargetContext().getCacheDir(), "update-isolation-" + abi + "-" + name + ".apk");
+        File file =
+                new File(
+                        getTargetContext().getCacheDir(),
+                        "update-isolation-" + abi + "-" + name + ".apk");
         try (InputStream in = getContext().getAssets().open(abi + "/" + name + ".apk");
                 FileOutputStream out = new FileOutputStream(file)) {
             byte[] buffer = new byte[8192];
@@ -69,10 +72,11 @@ public final class UpdateIsolationProbe extends Instrumentation {
         Context c = getTargetContext();
         String[] parts = UpdateManager.installedVersion(c).split("\\.");
         String version = parts[0] + "." + parts[1] + "." + (Integer.parseInt(parts[2]) + 1);
-        JSONObject artifact = new JSONObject()
-                .put("size", file.length())
-                .put("sha256", UpdateManager.sha(file))
-                .put("url", UpdatePolicy.artifact(version, mobile, ABI));
+        JSONObject artifact =
+                new JSONObject()
+                        .put("size", file.length())
+                        .put("sha256", UpdateManager.sha(file))
+                        .put("url", UpdatePolicy.artifact(version, mobile, ABI));
         return new JSONObject()
                 .put("schema", 2)
                 .put("platform", UpdatePolicy.platform(mobile))
@@ -94,13 +98,15 @@ public final class UpdateIsolationProbe extends Instrumentation {
                 .putString("mode", "notify")
                 .putString("metadata", cached == null ? "" : cached.toString())
                 .commit();
-        Context isolated = new android.content.ContextWrapper(c) {
-            @Override public File getCacheDir() {
-                return new File(super.getCacheDir(), "update-isolation-" + id);
-            }
-        };
+        Context isolated =
+                new android.content.ContextWrapper(c) {
+                    @Override
+                    public File getCacheDir() {
+                        return new File(super.getCacheDir(), "update-isolation-" + id);
+                    }
+                };
         // The CI host is x86_64. Simulate the ARM split for this process width.
-        UpdateManager manager = new UpdateManager(isolated, prefs, connector, new String[]{ABI});
+        UpdateManager manager = new UpdateManager(isolated, prefs, connector, new String[] {ABI});
         managers.add(manager);
         return manager;
     }
@@ -156,8 +162,10 @@ public final class UpdateIsolationProbe extends Instrumentation {
             JSONObject ownFeed = feed(own, mobile), otherFeed = feed(other, !mobile);
             UpdateManager.verifyApk(c, own, new UpdateManager.Release(ownFeed, "stable", mobile));
             check("same_edition_same_signer_apk_accepted", true);
-            File wrongSplit = fixture(actual, ABI.equals("arm64-v8a") ? "armeabi-v7a" : "arm64-v8a");
-            // The offer, digest, version, edition and signer match. Only the actual native ABI differs.
+            File wrongSplit =
+                    fixture(actual, ABI.equals("arm64-v8a") ? "armeabi-v7a" : "arm64-v8a");
+            // The offer, digest, version, edition and signer match. Only the actual native ABI
+            // differs.
             UpdateManager.Release mislabeled =
                     new UpdateManager.Release(feed(wrongSplit, mobile), "stable", mobile);
             try {
@@ -199,29 +207,44 @@ public final class UpdateIsolationProbe extends Instrumentation {
             JSONObject artifact = ownFeed.getJSONObject("artifacts").getJSONObject(ABI);
             String expected = artifact.getString("url");
             List<String> requests = new ArrayList<>();
-            UpdateManager primary = manager("primary", null, (url, offset) -> {
-                requests.add(url);
-                return response(url, ownFeed);
-            });
+            UpdateManager primary =
+                    manager(
+                            "primary",
+                            null,
+                            (url, offset) -> {
+                                requests.add(url);
+                                return response(url, ownFeed);
+                            });
             primary.check(true);
             idle(primary);
-            check("cloudtv_feed_selects_current_abi",
+            check(
+                    "cloudtv_feed_selects_current_abi",
                     primary.available != null && expected.equals(primary.available.url));
             String[] urls = UpdatePolicy.feeds("stable", mobile);
-            check("single_edition_feed",
+            check(
+                    "single_edition_feed",
                     urls.length == 1 && requests.size() == 1 && requests.get(0).equals(urls[0]));
-            check("only_current_abi_can_download", primary.available.downloads.length == 1
-                    && expected.equals(primary.available.downloads[0]));
+            check(
+                    "only_current_abi_can_download",
+                    primary.available.downloads.length == 1
+                            && expected.equals(primary.available.downloads[0]));
             requests.clear();
-            UpdateManager foreign = manager("foreign", null, (url, offset) -> {
-                requests.add(url);
-                return response(url, otherFeed);
-            });
+            UpdateManager foreign =
+                    manager(
+                            "foreign",
+                            null,
+                            (url, offset) -> {
+                                requests.add(url);
+                                return response(url, otherFeed);
+                            });
             foreign.check(true);
             idle(foreign);
-            check("foreign_feed_never_falls_back_or_offers_install",
-                    requests.size() == 1 && urls[0].equals(requests.get(0))
-                            && foreign.available == null && !foreign.ready());
+            check(
+                    "foreign_feed_never_falls_back_or_offers_install",
+                    requests.size() == 1
+                            && urls[0].equals(requests.get(0))
+                            && foreign.available == null
+                            && !foreign.ready());
             byte[] payload;
             try (InputStream in = new java.io.FileInputStream(own);
                     java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {

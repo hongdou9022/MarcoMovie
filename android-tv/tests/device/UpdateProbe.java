@@ -83,10 +83,11 @@ public final class UpdateProbe extends Instrumentation {
     }
 
     JSONObject metadata(File f, int code, String version) throws Exception {
-        JSONObject artifact = new JSONObject()
-                .put("size", f.length())
-                .put("sha256", UpdateManager.sha(f))
-                .put("url", UpdatePolicy.artifact(version, MOBILE, ABI));
+        JSONObject artifact =
+                new JSONObject()
+                        .put("size", f.length())
+                        .put("sha256", UpdateManager.sha(f))
+                        .put("url", UpdatePolicy.artifact(version, MOBILE, ABI));
         return new JSONObject()
                 .put("schema", 2)
                 .put("platform", UpdatePolicy.platform(MOBILE))
@@ -186,16 +187,25 @@ public final class UpdateProbe extends Instrumentation {
                                 context,
                                 f,
                                 new UpdateManager.Release(
-                                        metadata(f, nextCode - 2, olderVersion), "preview", MOBILE));
+                                        metadata(f, nextCode - 2, olderVersion),
+                                        "preview",
+                                        MOBILE));
                     });
             JSONObject tampered = new JSONObject(json.toString());
-            tampered.getJSONObject("artifacts").getJSONObject(ABI)
+            tampered.getJSONObject("artifacts")
+                    .getJSONObject(ABI)
                     .put("sha256", new String(new char[64]).replace('\0', '0'));
             JSONObject wrongAbi = new JSONObject(json.toString());
-            wrongAbi.getJSONObject("artifacts").getJSONObject(ABI)
-                    .put("url", UpdatePolicy.artifact(nextVersion, MOBILE,
-                            "arm64-v8a".equals(ABI) ? "armeabi-v7a" : "arm64-v8a"));
-            rejected("foreign_abi_rejected",
+            wrongAbi.getJSONObject("artifacts")
+                    .getJSONObject(ABI)
+                    .put(
+                            "url",
+                            UpdatePolicy.artifact(
+                                    nextVersion,
+                                    MOBILE,
+                                    "arm64-v8a".equals(ABI) ? "armeabi-v7a" : "arm64-v8a"));
+            rejected(
+                    "foreign_abi_rejected",
                     () -> new UpdateManager.Release(wrongAbi, "preview", MOBILE));
             rejected(
                     "tampered_hash_rejected",
@@ -213,7 +223,8 @@ public final class UpdateProbe extends Instrumentation {
                                     new UpdateManager.Release(
                                             new JSONObject(json.toString())
                                                     .put("versionCode", nextCode + 1),
-                                            "preview", MOBILE)));
+                                            "preview",
+                                            MOBILE)));
             final byte[] payload = read(newer), feed = json.toString().getBytes("UTF-8");
             final int[] feedCalls = {0}, apkCalls = {0};
             final long[] resumed = {-1};
@@ -240,7 +251,8 @@ public final class UpdateProbe extends Instrumentation {
                                     return new Response(address, feed, 200, null);
                                 }
                                 apkCalls[0]++;
-                                if (!release.url.equals(address)) throw new IOException("wrong artifact");
+                                if (!release.url.equals(address))
+                                    throw new IOException("wrong artifact");
                                 if (apkCalls[0] == 1) throw new IOException("temporary outage");
                                 resumed[0] = offset;
                                 return new Response(
@@ -349,7 +361,8 @@ public final class UpdateProbe extends Instrumentation {
             check("update_mode_uses_app_dialog", a.appDialog != null && a.appDialog.isShowing());
             // No published preview is required to verify local signed fixtures.
             if (checkPublished) {
-                HttpURLConnection live = UpdateManager.open(UpdatePolicy.feeds("preview", MOBILE)[0]);
+                HttpURLConnection live =
+                        UpdateManager.open(UpdatePolicy.feeds("preview", MOBILE)[0]);
                 JSONObject liveJson;
                 try (InputStream in = live.getInputStream();
                         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -359,9 +372,13 @@ public final class UpdateProbe extends Instrumentation {
                 } finally {
                     live.disconnect();
                 }
-                UpdateManager.Release published = new UpdateManager.Release(liveJson, "preview", MOBILE);
-                check("live_cloudtv_feed_for_process", published.code > 0 && published.url.equals(
-                        UpdatePolicy.artifact(published.version, MOBILE, ABI)));
+                UpdateManager.Release published =
+                        new UpdateManager.Release(liveJson, "preview", MOBILE);
+                check(
+                        "live_cloudtv_feed_for_process",
+                        published.code > 0
+                                && published.url.equals(
+                                        UpdatePolicy.artifact(published.version, MOBILE, ABI)));
                 HttpURLConnection download = UpdateManager.open(published.url);
                 File networkFile = new File(isolated.getCacheDir(), "network-release.apk");
                 try (InputStream in = download.getInputStream();

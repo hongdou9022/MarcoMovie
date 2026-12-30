@@ -513,11 +513,18 @@ public final class LaneEChecks {
                 allowedSecureStorageCount > 0,
                 "E1: SecureStorage keeps synchronous commit() matched by method name");
         check(workerCommitCount == 2, "E1: WorkerPreferences and marker cleanup require a worker");
-        String restore = new String(Files.readAllBytes(root.resolve("SettingsScreen.java")), StandardCharsets.UTF_8);
+        String restore =
+                new String(
+                        Files.readAllBytes(root.resolve("SettingsScreen.java")),
+                        StandardCharsets.UTF_8);
         int wal = restore.indexOf("edit.putString(ConfigLibrary.RESTORE_TX_APPLIED_ID_PREF");
         int syncGuard = restore.indexOf("if (syncCommit)", wal);
-        check(allowedBackupRestoreCount == 0 && wal >= 0 && syncGuard > wal
-                        && restore.indexOf("WorkerPreferences.persist(edit)", syncGuard) > syncGuard,
+        check(
+                allowedBackupRestoreCount == 0
+                        && wal >= 0
+                        && syncGuard > wal
+                        && restore.indexOf("WorkerPreferences.persist(edit)", syncGuard)
+                                > syncGuard,
                 "E1: WAL backup-restore snapshot keeps the guarded worker acknowledgement");
         check(
                 violations.isEmpty(),
@@ -1144,12 +1151,10 @@ public final class LaneEChecks {
     // =========================================================================
 
     private static void testE5DynamicUserAgentContract() throws IOException {
-        Path playerPath =
-                Paths.get("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
+        Path playerPath = Paths.get("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         if (!Files.exists(playerPath)) {
             playerPath =
-                    Paths.get(
-                            "../../android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
+                    Paths.get("../../android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
         }
         check(Files.exists(playerPath), "E5: MoviePlayer.java exists");
         String content = Files.readString(playerPath, StandardCharsets.UTF_8);

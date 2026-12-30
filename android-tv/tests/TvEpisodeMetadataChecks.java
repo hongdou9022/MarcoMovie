@@ -38,48 +38,83 @@ public final class TvEpisodeMetadataChecks {
 
     private static void varietyIssueLabels() throws Exception {
         String[] names = {
-            "第1期", "第2期", "第3期上", "第3期下", "第4期上",
-            "20261022(第1期)", "20261022(第2期)", "20261023(抢鲜版)", "20261023(加更版)",
-            "20261029(第3期上)", "20261022第1期", "20261022第2期", "20261029第3期上",
-            "20261029第3期下", "20261030加更版第2期", "第20261022期第01期",
-            "2026-10-22 第1期 正片", "20261022上", "20261022-01",
+            "第1期",
+            "第2期",
+            "第3期上",
+            "第3期下",
+            "第4期上",
+            "20261022(第1期)",
+            "20261022(第2期)",
+            "20261023(抢鲜版)",
+            "20261023(加更版)",
+            "20261029(第3期上)",
+            "20261022第1期",
+            "20261022第2期",
+            "20261029第3期上",
+            "20261029第3期下",
+            "20261030加更版第2期",
+            "第20261022期第01期",
+            "2026-10-22 第1期 正片",
+            "20261022上",
+            "20261022-01",
             "2026年10月29日 第三期（下） 嘉宾小林"
         };
         StringBuilder play = new StringBuilder();
         for (int i = 0; i < 53; i++) {
             if (i > 0) play.append('#');
-            play.append(names[i % names.length]).append("$https://media.test/").append(i).append(".mp4");
+            play.append(names[i % names.length])
+                    .append("$https://media.test/")
+                    .append(i)
+                    .append(".mp4");
         }
-        Cms.Video show = parse(new JSONObject().put("vod_id", "fixture").put("vod_name", "后会友期")
-                .put("vod_play_from", "样本$$$序号")
-                .put("vod_play_url", play + "$$$1$https://media.test/a.mp4#2$https://media.test/b.mp4"));
+        Cms.Video show =
+                parse(
+                        new JSONObject()
+                                .put("vod_id", "fixture")
+                                .put("vod_name", "后会友期")
+                                .put("vod_play_from", "样本$$$序号")
+                                .put(
+                                        "vod_play_url",
+                                        play
+                                                + "$$$1$https://media.test/a.mp4#2$https://media.test/b.mp4"));
         Cms.Line line = show.lines.get(0);
         expect(line.episodes.size() == 53 && "后会友期".equals(show.title), "CT-119 CMS input");
-        TvSeriesScraper.ScrapedLine scraped = TvSeriesScraper.scrapeLine(show.title, line.name, line.episodes, null);
+        TvSeriesScraper.ScrapedLine scraped =
+                TvSeriesScraper.scrapeLine(show.title, line.name, line.episodes, null);
         for (int i = 0; i < names.length; i++) {
             TvSeriesScraper.ScrapedEpisode item = scraped.atSourceIndex(i);
             String label = TvSeriesScraper.formatGridEpisodeCardParts(item, false, true)[0];
             expect(names[i].equals(label), "CT-119 detail " + label);
-            expect(TvSeriesScraper.formatGridEpisodeLabel(item, true, true).startsWith("● " + names[i]),
+            expect(
+                    TvSeriesScraper.formatGridEpisodeLabel(item, true, true)
+                            .startsWith("● " + names[i]),
                     "CT-119 text picker " + names[i]);
             Cms.Episode ep = line.episodes.get(i);
             ep.details = new JSONObject().put("episode_number", i + 1);
-            expect(names[i].equals(TvEpisodeFocusCard.numberLabel(label, ep, item)),
+            expect(
+                    names[i].equals(TvEpisodeFocusCard.numberLabel(label, ep, item)),
                     "CT-119 metadata must not replace " + label);
             String badge = TvEpisodeFocusCard.compactEpisodeBadge(label, ep, item);
-            expect(badge.isEmpty() || names[i].equals(badge), "CT-119 avoid partial date or E badge");
+            expect(
+                    badge.isEmpty() || names[i].equals(badge),
+                    "CT-119 avoid partial date or E badge");
         }
-        for (boolean reverse : new boolean[]{false, true}) {
+        for (boolean reverse : new boolean[] {false, true}) {
             for (int group = 0; group < 2; group++) {
-                WatchEpisodePanel.Page page = new WatchEpisodePanel.Page(show, line, group, reverse);
-                expect(page.indices.length == (group == 0 ? 50 : 3) && page.columns <= 2,
+                WatchEpisodePanel.Page page =
+                        new WatchEpisodePanel.Page(show, line, group, reverse);
+                expect(
+                        page.indices.length == (group == 0 ? 50 : 3) && page.columns <= 2,
                         "CT-119 retain page size and widen names");
                 for (int j = 0; j < page.indices.length; j++) {
                     int pos = group * 50 + j;
                     int original = reverse ? 52 - pos : pos;
-                    expect(page.indices[j] == original && EpisodeSelection.pageFor(original, 53, reverse) == group,
+                    expect(
+                            page.indices[j] == original
+                                    && EpisodeSelection.pageFor(original, 53, reverse) == group,
                             "CT-119 selection and focus use the source index");
-                    expect(names[original % names.length].equals(page.labels[j])
+                    expect(
+                            names[original % names.length].equals(page.labels[j])
                                     && page.labels[j].equals(line.episodes.get(original).name),
                             "CT-119 visible label " + original);
                 }
@@ -87,21 +122,30 @@ public final class TvEpisodeMetadataChecks {
         }
         Cms.Line single = new Cms.Line();
         single.episodes.add(line.episodes.get(8));
-        expect(TvSeriesScraper.singleIssue(show, single)
-                        && names[8].equals(new WatchEpisodePanel.Page(show, single, 0, false).labels[0]),
+        expect(
+                TvSeriesScraper.singleIssue(show, single)
+                        && names[8].equals(
+                                new WatchEpisodePanel.Page(show, single, 0, false).labels[0]),
                 "CT-119 a single bonus issue can open the episode picker");
         show.genre = "大陆综艺";
-        WatchEpisodePanel.Page numbers = new WatchEpisodePanel.Page(show, show.lines.get(1), 0, true);
-        expect(Arrays.equals(numbers.labels, new String[]{"2", "1"}) && numbers.columns == 5,
+        WatchEpisodePanel.Page numbers =
+                new WatchEpisodePanel.Page(show, show.lines.get(1), 0, true);
+        expect(
+                Arrays.equals(numbers.labels, new String[] {"2", "1"}) && numbers.columns == 5,
                 "CT-119 numeric source never borrows another line's dates or issues");
         single.episodes.clear();
         single.episodes.add(show.lines.get(1).episodes.get(0));
-        expect(!TvSeriesScraper.singleIssue(show, single), "CT-119 a single ordinal is not evidence of an issue");
+        expect(
+                !TvSeriesScraper.singleIssue(show, single),
+                "CT-119 a single ordinal is not evidence of an issue");
         show.genre = "电视剧";
         single.episodes.get(0).name = "第009集";
         WatchEpisodePanel.Page drama = new WatchEpisodePanel.Page(show, single, 0, false);
-        expect(drama.columns == 5 && "9".equals(drama.labels[0]), "CT-119 preserve ordinary episode numbers");
-        System.out.println("PASS CT-119 后会友期 CMS, detail, text picker, side sheet, 53 items both ways");
+        expect(
+                drama.columns == 5 && "9".equals(drama.labels[0]),
+                "CT-119 preserve ordinary episode numbers");
+        System.out.println(
+                "PASS CT-119 后会友期 CMS, detail, text picker, side sheet, 53 items both ways");
     }
 
     private static void sourcePolicyTests() throws Exception {
@@ -670,7 +714,8 @@ public final class TvEpisodeMetadataChecks {
         TvPublicEpisodeCache maze =
                 new TvPublicEpisodeCache(
                         directory, () -> true, mazeShow, Collections.<String>emptyList(), 1, 1);
-        TvEpisodeMetadata restoredMaze = maze.remembered(false, "zh-CN", TvPublicEpisodeCache.FRESH);
+        TvEpisodeMetadata restoredMaze =
+                maze.remembered(false, "zh-CN", TvPublicEpisodeCache.FRESH);
         expect(
                 restoredMaze.overview.equals("英文简介 · Real episode one")
                         && restoredMaze.stillUrl.endsWith("/1/2.jpg"),
@@ -783,30 +828,49 @@ public final class TvEpisodeMetadataChecks {
         String[] plots = {"简体剧情", "繁體劇情", "English episode plot"};
         if (seed) {
             for (int i = 0; i < languages.length; i++)
-                cache.save("tmdb", languages[i], "732", 2,
+                cache.save(
+                        "tmdb",
+                        languages[i],
+                        "732",
+                        2,
                         TvEpisodeMetadata.EMPTY.fill("", plots[i], ""));
             return;
         }
         for (int i = 0; i < languages.length; i++)
-            expect(cache.remembered(true, languages[i], TvPublicEpisodeCache.FRESH)
-                            .overview.equals(plots[i]),
-                    "website language " + languages[i] + " survives fresh JVM without another script");
-        expect(cache.remembered(false, "zh-TW", TvPublicEpisodeCache.FRESH)
+            expect(
+                    cache.remembered(true, languages[i], TvPublicEpisodeCache.FRESH)
+                            .overview
+                            .equals(plots[i]),
+                    "website language "
+                            + languages[i]
+                            + " survives fresh JVM without another script");
+        expect(
+                cache.remembered(false, "zh-TW", TvPublicEpisodeCache.FRESH)
                         == TvEpisodeMetadata.EMPTY,
                 "disabled TMDB cannot restore any configured language");
         // A partial traditional row may use an English image, but never a simplified plot.
-        cache.save("tmdb", "en-US", "732", 2,
-                TvEpisodeMetadata.EMPTY.fill("", "English episode plot",
+        cache.save(
+                "tmdb",
+                "en-US",
+                "732",
+                2,
+                TvEpisodeMetadata.EMPTY.fill(
+                        "",
+                        "English episode plot",
                         "https://image.tmdb.org/t/p/w300/language.jpg"));
-        TvEpisodeMetadata traditional =
-                cache.remembered(true, "zh-TW", TvPublicEpisodeCache.FRESH);
-        expect(traditional.overview.equals("繁體劇情")
+        TvEpisodeMetadata traditional = cache.remembered(true, "zh-TW", TvPublicEpisodeCache.FRESH);
+        expect(
+                traditional.overview.equals("繁體劇情")
                         && traditional.stillUrl.endsWith("/language.jpg"),
                 "selected language keeps its text and fills only missing English artwork");
-        cache.save("tmdb", "ja-JP", "732", 2,
+        cache.save(
+                "tmdb",
+                "ja-JP",
+                "732",
+                2,
                 TvEpisodeMetadata.EMPTY.fill("", "unsupported language", ""));
-        expect(cache.read("tmdb", "ja-JP", TvPublicEpisodeCache.FRESH)
-                        == TvEpisodeMetadata.EMPTY,
+        expect(
+                cache.read("tmdb", "ja-JP", TvPublicEpisodeCache.FRESH) == TvEpisodeMetadata.EMPTY,
                 "unsupported website language does not create a cache record");
     }
 
@@ -817,22 +881,30 @@ public final class TvEpisodeMetadataChecks {
             return;
         }
         for (String language : Arrays.asList("zh-CN", "zh-TW", "en-US")) {
-            okhttp3.HttpUrl search = TvEpisodeMetadata.tmdbPublicWebUrl(
-                    "search/tv", "同名剧 & title", language);
-            okhttp3.HttpUrl season = TvEpisodeMetadata.tmdbPublicWebUrl(
-                    "tv/732/season/2", null, language);
-            expect(language.equals(search.queryParameter("language"))
+            okhttp3.HttpUrl search =
+                    TvEpisodeMetadata.tmdbPublicWebUrl("search/tv", "同名剧 & title", language);
+            okhttp3.HttpUrl season =
+                    TvEpisodeMetadata.tmdbPublicWebUrl("tv/732/season/2", null, language);
+            expect(
+                    language.equals(search.queryParameter("language"))
                             && language.equals(season.queryParameter("language"))
                             && "同名剧 & title".equals(search.queryParameter("query"))
                             && season.queryParameter("query") == null,
                     "public TMDB search and season preserve selected language " + language);
-            expect(TvEpisodeMetadata.tmdbPublicWebRequest(search).header("Accept-Language")
-                            .startsWith(language + ",")
+            expect(
+                    TvEpisodeMetadata.tmdbPublicWebRequest(search)
+                                    .header("Accept-Language")
+                                    .startsWith(language + ",")
                             && TvEpisodeMetadata.tmdbPublicWebRequest(season).url().equals(season),
                     "public TMDB request header agrees with selected language " + language);
-            expect(!search.toString().equals(TvEpisodeMetadata.tmdbPublicWebUrl(
-                            "search/tv", "同名剧 & title",
-                            "zh-CN".equals(language) ? "en-US" : "zh-CN").toString()),
+            expect(
+                    !search.toString()
+                            .equals(
+                                    TvEpisodeMetadata.tmdbPublicWebUrl(
+                                                    "search/tv",
+                                                    "同名剧 & title",
+                                                    "zh-CN".equals(language) ? "en-US" : "zh-CN")
+                                            .toString()),
                     "public TMDB cache URL isolates " + language);
         }
         watchedEpisodeIdentity();

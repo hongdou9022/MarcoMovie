@@ -17,13 +17,14 @@ import java.util.concurrent.*;
 
 /** Independent first native build. No original APK code or artwork is embedded. */
 public final class MainActivity extends Activity {
-    String cloudCatalogLabel="";
+    String cloudCatalogLabel = "";
     boolean cloudPlayingManaged;
     Cms.Site cloudPlayingSite;
-    private final MobileAccountSyncLifecycle cloudSyncLifecycle=new MobileAccountSyncLifecycle();
+    private final MobileAccountSyncLifecycle cloudSyncLifecycle = new MobileAccountSyncLifecycle();
     static final int WHITE = 0xfff5f5f7, MUTED = 0xffa1a1aa, DARK = 0xff101013;
     final Handler ui = new Handler(Looper.getMainLooper());
     int cloudFilePlaySequence;
+
     private static ExecutorService createTimeoutFixedPool(int threads, final String name) {
         ThreadPoolExecutor exec =
                 new ThreadPoolExecutor(
@@ -843,9 +844,11 @@ public final class MainActivity extends Activity {
                             }
                             settled[0] = true;
                             if (copyResult == android.view.PixelCopy.SUCCESS) {
-                                // Commit new theme FIRST (setContentView wipes android.R.id.content),
+                                // Commit new theme FIRST (setContentView wipes
+                                // android.R.id.content),
                                 // then immediately mount the old-theme snapshot on top in the same
-                                // frame before Choreographer draws so it dissolves at locked 120fps!
+                                // frame before Choreographer draws so it dissolves at locked
+                                // 120fps!
                                 commitMobileThemeRender();
                                 ImageView overlay = mountThemeDissolveOverlay(bmp);
                                 if (overlay != null) {
@@ -934,7 +937,10 @@ public final class MainActivity extends Activity {
                     int[] loc = new int[2];
                     target.getLocationOnScreen(loc);
                     return new android.graphics.Rect(
-                            loc[0], loc[1], loc[0] + target.getWidth(), loc[1] + target.getHeight());
+                            loc[0],
+                            loc[1],
+                            loc[0] + target.getWidth(),
+                            loc[1] + target.getHeight());
                 }
             }
             if (current != null
@@ -992,6 +998,7 @@ public final class MainActivity extends Activity {
                 || isFinishing()
                 || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed());
     }
+
     TextView playStatus, playClock;
     final SeekGesture seekGesture = new SeekGesture();
     String seekStatus = "";
@@ -1703,7 +1710,7 @@ public final class MainActivity extends Activity {
         } else {
             applyMobileSystemBars(false);
         }
-        prefs = MobileScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
+        prefs = MobileScopedLibrary.wrap(this, getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
         MobileRouteConnection.start(this);
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
         if (isTvDevice() && !prefs.getBoolean("tv_top_nav_default_v1", false)) {
@@ -1741,8 +1748,10 @@ public final class MainActivity extends Activity {
                 pendingQaIntent = launchIntent;
             }
         }
-        // No legacy config, warehouse or private-space fallback. Only read this account's verified local file.
-        configOrigin="";config=null;
+        // No legacy config, warehouse or private-space fallback. Only read this account's verified
+        // local file.
+        configOrigin = "";
+        config = null;
         // Phone / tablet only: restore the offline download queue (never started on TV).
         if (!isTvDevice()) {
             DownloadManager.get(this).setPrivateSpaceActive(privateMode);
@@ -1797,7 +1806,8 @@ public final class MainActivity extends Activity {
                             recreate();
                             return;
                         }
-                        prepareStartupSources(priorBootCrashes,
+                        prepareStartupSources(
+                                priorBootCrashes,
                                 (recoveredFromCrash, resetSelectedOnCrash) -> {
                                     worker.execute(
                                             () ->
@@ -1829,7 +1839,8 @@ public final class MainActivity extends Activity {
                                     }
                                     open(new Screen(() -> home()), false);
                                     layoutReady = true;
-                                    if (foreground) CloudTvMobilePanel.foreground(MainActivity.this);
+                                    if (foreground)
+                                        CloudTvMobilePanel.foreground(MainActivity.this);
                                     final Intent qaPending = pendingQaIntent;
                                     pendingQaIntent = null;
                                     if (qaPending != null) {
@@ -1886,52 +1897,74 @@ public final class MainActivity extends Activity {
     private void prepareStartupSources(int priorBootCrashes, StartupReady ready) {
         final SharedPreferences startupPrefs = prefs;
         final long account = CloudTvSession.get(this).generation();
-        worker.execute(() -> {
-            if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted()) return;
-            String pending = startupPrefs.getString(Prefs.LOADING_SITE, "");
-            String confirmed = startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, "");
-            boolean crash = false;
-            if (!confirmed.isEmpty() || !pending.isEmpty()) {
-                int[] exit = queryLastProcessExitInfo();
-                crash = shouldTreatLoadingSiteAsCrash(pending, confirmed, exit[0], exit[1]);
-            }
-            if (priorBootCrashes >= 1 || crash) purgeVolatileCrashCaches(getCacheDir());
-            if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted()) return;
-            boolean reset = false;
-            if (account == CloudTvSession.get(this).generation()
-                    && pending.equals(startupPrefs.getString(Prefs.LOADING_SITE, ""))
-                    && confirmed.equals(startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, ""))) {
-                if (crash) {
-                    String before = startupPrefs.getString(Prefs.SELECTED_SITE, "");
-                    clearRecoveredCrashSite(startupPrefs);
-                    reset = !before.isEmpty() && (startupPrefs.getString(Prefs.SELECTED_SITE, "").isEmpty()
-                            || before.equals(startupPrefs.getString(Prefs.RECOVERED_SKIP_SITE, "")));
-                } else if (!pending.isEmpty()) {
-                    // Process reclaim or a normal exit must not reset a healthy selection.
-                    startupPrefs.edit().putString(Prefs.LOADING_SITE, "").apply();
-                }
-            }
-            CloudTvManagedCatalog.Snapshot cached = null;
-            if (!privateMode && account == CloudTvSession.get(this).generation()) {
-                try {
-                    cached = new CloudTvManagedCatalog(this).current();
-                } catch (Exception unavailable) {
-                    // No verified local catalogue. Continue to the ordinary website refresh.
-                }
-            }
-            final CloudTvManagedCatalog.Snapshot snapshot = cached;
-            final boolean recovered = crash, cleared = reset;
-            ui.post(() -> {
-                if (isFinishing() || isDestroyed() || layoutReady) return;
-                // A refresh, including an access denial or an empty catalogue, wins over disk.
-                if (snapshot != null && config == null && cloudCatalogLabel.isEmpty()
-                        && startupPrefs == prefs && account == CloudTvSession.get(this).generation()) {
-                    MobileWebsiteSources.install(this, snapshot.owner, account, snapshot.config,
-                            (snapshot.data.empty() ? "此账号暂无已启用线路 · " : "") + snapshot.data.cacheLabel());
-                }
-                ready.open(recovered, cleared);
-            });
-        });
+        worker.execute(
+                () -> {
+                    if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted())
+                        return;
+                    String pending = startupPrefs.getString(Prefs.LOADING_SITE, "");
+                    String confirmed = startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, "");
+                    boolean crash = false;
+                    if (!confirmed.isEmpty() || !pending.isEmpty()) {
+                        int[] exit = queryLastProcessExitInfo();
+                        crash = shouldTreatLoadingSiteAsCrash(pending, confirmed, exit[0], exit[1]);
+                    }
+                    if (priorBootCrashes >= 1 || crash) purgeVolatileCrashCaches(getCacheDir());
+                    if (isFinishing() || isDestroyed() || Thread.currentThread().isInterrupted())
+                        return;
+                    boolean reset = false;
+                    if (account == CloudTvSession.get(this).generation()
+                            && pending.equals(startupPrefs.getString(Prefs.LOADING_SITE, ""))
+                            && confirmed.equals(
+                                    startupPrefs.getString(Prefs.CONFIRMED_CRASH_SITE, ""))) {
+                        if (crash) {
+                            String before = startupPrefs.getString(Prefs.SELECTED_SITE, "");
+                            clearRecoveredCrashSite(startupPrefs);
+                            reset =
+                                    !before.isEmpty()
+                                            && (startupPrefs
+                                                            .getString(Prefs.SELECTED_SITE, "")
+                                                            .isEmpty()
+                                                    || before.equals(
+                                                            startupPrefs.getString(
+                                                                    Prefs.RECOVERED_SKIP_SITE,
+                                                                    "")));
+                        } else if (!pending.isEmpty()) {
+                            // Process reclaim or a normal exit must not reset a healthy selection.
+                            startupPrefs.edit().putString(Prefs.LOADING_SITE, "").apply();
+                        }
+                    }
+                    CloudTvManagedCatalog.Snapshot cached = null;
+                    if (!privateMode && account == CloudTvSession.get(this).generation()) {
+                        try {
+                            cached = new CloudTvManagedCatalog(this).current();
+                        } catch (Exception unavailable) {
+                            // No verified local catalogue. Continue to the ordinary website
+                            // refresh.
+                        }
+                    }
+                    final CloudTvManagedCatalog.Snapshot snapshot = cached;
+                    final boolean recovered = crash, cleared = reset;
+                    ui.post(
+                            () -> {
+                                if (isFinishing() || isDestroyed() || layoutReady) return;
+                                // A refresh, including an access denial or an empty catalogue, wins
+                                // over disk.
+                                if (snapshot != null
+                                        && config == null
+                                        && cloudCatalogLabel.isEmpty()
+                                        && startupPrefs == prefs
+                                        && account == CloudTvSession.get(this).generation()) {
+                                    MobileWebsiteSources.install(
+                                            this,
+                                            snapshot.owner,
+                                            account,
+                                            snapshot.config,
+                                            (snapshot.data.empty() ? "此账号暂无已启用线路 · " : "")
+                                                    + snapshot.data.cacheLabel());
+                                }
+                                ready.open(recovered, cleared);
+                            });
+                });
     }
 
     private long lastSystemPipExitUptimeMs = -10_000L;
@@ -2158,7 +2191,8 @@ public final class MainActivity extends Activity {
         if (current != null
                 && (current.player
                         || current.mobileDetail
-                        || (current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE))) {
+                        || (current.home
+                                && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE))) {
             syncAutoPip();
         }
     }
@@ -2738,8 +2772,12 @@ public final class MainActivity extends Activity {
         if (!history && !isTvDevice()) {
             MobilePosterTransition.clearSavedState(this);
         }
-        if (s != null && s.player && current != null && current.directWatch
-                && fullscreenInlineReturn == null && pendingLiveHandoff == null) {
+        if (s != null
+                && s.player
+                && current != null
+                && current.directWatch
+                && fullscreenInlineReturn == null
+                && pendingLiveHandoff == null) {
             // The landscape loading stage and the live player are a single navigation entry.
             openScreenNow(s, false);
             return;
@@ -3681,7 +3719,10 @@ public final class MainActivity extends Activity {
     }
 
     void importDialog() {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(this);
+            return;
+        }
         if (!isTvDevice()) {
             MobileShell.showMobileImportDialog(this);
             return;
@@ -3692,12 +3733,18 @@ public final class MainActivity extends Activity {
     }
 
     void addressImportDialog() {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(this);
+            return;
+        }
         SourceController.addressImportDialog(this);
     }
 
     void pickConfig() {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(this); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(this);
+            return;
+        }
         SourceController.pickDocument(this, 41, "当前设备没有系统文件选择器。请安装文件管理器，或使用配置地址导入。");
     }
 
@@ -3745,8 +3792,7 @@ public final class MainActivity extends Activity {
                     });
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(
-                    Intent.createChooser(intent, "选择媒体徽章包 (.zip / .json)"),
-                    REQ_PICK_BADGE_PACK);
+                    Intent.createChooser(intent, "选择媒体徽章包 (.zip / .json)"), REQ_PICK_BADGE_PACK);
         } catch (Throwable err) {
             pendingBadgePackCallback = null;
             toast("无法打开系统文件选择器，请改用链接导入");
@@ -3819,8 +3865,14 @@ public final class MainActivity extends Activity {
     }
 
     void detail(Cms.Site s, Cms.Video listing, Cms.Video ready) {
-        // Curated metadata is not a subscription or a playback grant; actual playback still checks the chosen website site.
-        if(!CloudTvManagedSites.playable(this,s)&&!TvCuratedHome.isCuratedSite(s)&&!MobileCuratedDiscovery.isCuratedSite(s)){toast("该节目来源不在当前账号目录中");return;}
+        // Curated metadata is not a subscription or a playback grant; actual playback still checks
+        // the chosen website site.
+        if (!CloudTvManagedSites.playable(this, s)
+                && !TvCuratedHome.isCuratedSite(s)
+                && !MobileCuratedDiscovery.isCuratedSite(s)) {
+            toast("该节目来源不在当前账号目录中");
+            return;
+        }
         if (!isTvDevice()) {
             MobileDetailScreen.show(this, s, listing, ready);
             return;
@@ -3845,10 +3897,10 @@ public final class MainActivity extends Activity {
             toast("该直播源已停用或已更新，请刷新网站线路");
             return;
         }
-        MobileShell.activeTab=2;
-        Screen target=new Screen(this::home);
+        MobileShell.activeTab = 2;
+        Screen target = new Screen(this::home);
         target.websiteLiveKey = sources.get(index).selectionKey();
-        open(target,false);
+        open(target, false);
     }
 
     void liveSources() {
@@ -4073,8 +4125,13 @@ public final class MainActivity extends Activity {
     }
 
     void playerPage(Cms.Site s, Cms.Video v, Cms.Episode ep) {
-        if(!CloudTvManagedSites.playable(this,s)){toast("当前账号没有这条播放线路");return;}
-        cloudPlayingManaged=CloudTvManagedSites.managed(this,s)||CloudTvManagedSites.live(this,s);cloudPlayingSite=cloudPlayingManaged?s:null;
+        if (!CloudTvManagedSites.playable(this, s)) {
+            toast("当前账号没有这条播放线路");
+            return;
+        }
+        cloudPlayingManaged =
+                CloudTvManagedSites.managed(this, s) || CloudTvManagedSites.live(this, s);
+        cloudPlayingSite = cloudPlayingManaged ? s : null;
         PlaybackController.playerPage(this, s, v, ep);
     }
 
@@ -4325,8 +4382,6 @@ public final class MainActivity extends Activity {
         editor.commit();
     }
 
-
-
     WatchHistory.Persistence historyPersistence() {
         if (privateMode) {
             return new WatchHistory.Persistence() {
@@ -4420,7 +4475,8 @@ public final class MainActivity extends Activity {
                 && snap.prefsRef == curPrefs
                 && rev == snap.rev
                 && Objects.equals(raw, snap.raw)) {
-            java.util.List<WatchHistory.Entry> copy = new java.util.ArrayList<>(snap.entries.size());
+            java.util.List<WatchHistory.Entry> copy =
+                    new java.util.ArrayList<>(snap.entries.size());
             for (int i = 0; i < snap.entries.size(); i++) {
                 copy.add(WatchHistory.cloneEntry(snap.entries.get(i)));
             }
@@ -4437,7 +4493,8 @@ public final class MainActivity extends Activity {
                                         .apply();
                             }
                         });
-        if (!WatchHistory.historyCorrupted && !curPrefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
+        if (!WatchHistory.historyCorrupted
+                && !curPrefs.getBoolean(WatchHistory.CORRUPTED_PREF, false)) {
             java.util.List<WatchHistory.Entry> stored = new java.util.ArrayList<>(parsed.size());
             for (int i = 0; i < parsed.size(); i++) {
                 stored.add(WatchHistory.cloneEntry(parsed.get(i)));
@@ -4905,9 +4962,7 @@ public final class MainActivity extends Activity {
             if (!active) {
                 active = MobileFloatingMiniPlayer.isActiveForPip(this);
             }
-            if (!active
-                    && current.home
-                    && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
+            if (!active && current.home && MobileRootShell.activeTab == MobileRootShell.TAB_LIVE) {
                 active = MobileLivePage.isActiveForPip(this);
             }
         } catch (IllegalStateException unavailable) {

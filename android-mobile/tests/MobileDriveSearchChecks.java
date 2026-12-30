@@ -58,21 +58,25 @@ public final class MobileDriveSearchChecks {
         check(!show(pool, plain) && show(pool, plain, "uc"), "generic pan source");
         check(!show(pool, plain, "uc_tv", "bili"), "acceleration and Bili are not drive logins");
         check(!show(quark, plain, "uc") && show(quark, plain, "quark"), "site provider");
-        check(show(site("夸克网盘", "alist://library"), plain)
-                        && show(site("UC网盘", "emby://library"), plain), "independent libraries");
+        check(
+                show(site("夸克网盘", "alist://library"), plain)
+                        && show(site("UC网盘", "emby://library"), plain),
+                "independent libraries");
         check(show(ordinary, video("x", "SUCCESS 123集")), "ASCII and episode boundaries");
         check(!show(ordinary, video("x", "UC网盘"), "uc_tv"), "UC TV alone");
         check(show(ordinary, video("x", "夸克 / UC"), "uc"), "multiple providers in remarks");
         check(show(ordinary, video("x", "夸克 / UC"), "quark"), "first provider in remarks");
         check(!show(ordinary, video("x", "夸克 / UC"), "ali"), "wrong provider in remarks");
         check(show(ordinary, video("x", "天翼云盘"), "189"), "China Telecom alias");
-        for (String number : new String[]{"115", "123", "139", "189"}) {
-            check(show(ordinary, video("x", "更新至 " + number))
+        for (String number : new String[] {"115", "123", "139", "189"}) {
+            check(
+                    show(ordinary, video("x", "更新至 " + number))
                             && show(ordinary, video("x", "HD " + number + "分钟")),
                     "counts are not providers: " + number);
             Cms.Video numeric = video("x", "");
             numeric.lines.add(line(number, "opaque"));
-            check(!show(ordinary, numeric) && show(ordinary, numeric, number),
+            check(
+                    !show(ordinary, numeric) && show(ordinary, numeric, number),
                     "numeric drive line: " + number);
         }
         check(show(pool, video("x", "直链秒播")), "direct label on aggregator");
@@ -83,10 +87,10 @@ public final class MobileDriveSearchChecks {
         label.title = "阿里巴巴与四十大盗";
         check(show(ordinary, label), "ordinary film title is not a drive label");
         String[][] providers = {
-                {"quark", "pan.quark.cn"}, {"uc", "drive.uc.cn"}, {"ali", "alipan.com"},
-                {"baidu", "pan.baidu.com"}, {"115", "115.com"}, {"189", "cloud.189.cn"},
-                {"139", "yun.139.com"}, {"123", "123pan.com"}, {"thunder", "pan.xunlei.com"},
-                {"pikpak", "mypikpak.com"}, {"guangya", "guangyapan.com"}
+            {"quark", "pan.quark.cn"}, {"uc", "drive.uc.cn"}, {"ali", "alipan.com"},
+            {"baidu", "pan.baidu.com"}, {"115", "115.com"}, {"189", "cloud.189.cn"},
+            {"139", "yun.139.com"}, {"123", "123pan.com"}, {"thunder", "pan.xunlei.com"},
+            {"pikpak", "mypikpak.com"}, {"guangya", "guangyapan.com"}
         };
         for (String[] pair : providers) {
             String key = pair[0], link = share(pair[1]);
@@ -105,18 +109,30 @@ public final class MobileDriveSearchChecks {
         multi.lines.add(line("正片", "https://example.test/video.m3u8"));
         check(show(pool, multi) && multi.lines.size() == 3, "mixed direct route preserved");
         check(show(quark, video("https://example.test/video.mp4", "夸克")), "direct media id");
-        Cms.Video onlyFrom = Cms.listing("{\"list\":[{\"vod_id\":\"v\",\"vod_name\":\"剧集\","
-                + "\"vod_play_from\":\"UC$$$天翼云盘\"}]}").videos.get(0);
-        check(!show(ordinary, onlyFrom, "quark") && show(ordinary, onlyFrom, "uc")
-                && show(ordinary, onlyFrom, "189"), "source name without episodes");
-        List<Cms.Video> original = Collections.unmodifiableList(Arrays.asList(
-                video("a","百度"), plain, video("b","百度"), multi));
+        Cms.Video onlyFrom =
+                Cms.listing(
+                                "{\"list\":[{\"vod_id\":\"v\",\"vod_name\":\"剧集\","
+                                        + "\"vod_play_from\":\"UC$$$天翼云盘\"}]}")
+                        .videos
+                        .get(0);
+        check(
+                !show(ordinary, onlyFrom, "quark")
+                        && show(ordinary, onlyFrom, "uc")
+                        && show(ordinary, onlyFrom, "189"),
+                "source name without episodes");
+        List<Cms.Video> original =
+                Collections.unmodifiableList(
+                        Arrays.asList(video("a", "百度"), plain, video("b", "百度"), multi));
         AtomicInteger reads = new AtomicInteger();
-        List<Cms.Video> filtered = new MobileDriveSearch(key -> {
-            reads.incrementAndGet();
-            return false;
-        }).filter(ordinary, original);
-        check(filtered.equals(Arrays.asList(plain, multi)) && original.size() == 4,
+        List<Cms.Video> filtered =
+                new MobileDriveSearch(
+                                key -> {
+                                    reads.incrementAndGet();
+                                    return false;
+                                })
+                        .filter(ordinary, original);
+        check(
+                filtered.equals(Arrays.asList(plain, multi)) && original.size() == 4,
                 "stable order and original list retained");
         check(reads.get() == 1, "one readiness check per drive per result page");
         System.out.println("PASS mobile drive search (" + count + ")");

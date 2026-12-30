@@ -88,21 +88,25 @@ final class MobileQrScannerDialog {
     static void showTv(MainActivity a, boolean login, ScanCallback callback) {
         if (a.isFinishing() || a.isDestroyed() || a.privateMode) return;
         long generation = CloudTvSession.get(a).generation();
-        a.runWithCameraPermission(() -> {
-            MobileQrScannerDialog scanner = new MobileQrScannerDialog(a, callback);
-            scanner.tvGeneration = generation;
-            scanner.purpose = login ? "扫码登录电视" : "扫码配对电视";
-            scanner.instructions = login
-                    ? "仅扫描自己的电视。同一局域网可自动带入网站并登录当前大会员账号"
-                    : "请扫描同一局域网内电视显示的遥控配对码，再在电视上确认";
-            scanner.open();
-        });
+        a.runWithCameraPermission(
+                () -> {
+                    MobileQrScannerDialog scanner = new MobileQrScannerDialog(a, callback);
+                    scanner.tvGeneration = generation;
+                    scanner.purpose = login ? "扫码登录电视" : "扫码配对电视";
+                    scanner.instructions =
+                            login
+                                    ? "仅扫描自己的电视。同一局域网可自动带入网站并登录当前大会员账号"
+                                    : "请扫描同一局域网内电视显示的遥控配对码，再在电视上确认";
+                    scanner.open();
+                });
     }
 
     private boolean currentSession() {
-        return !a.isFinishing() && !a.isDestroyed()
+        return !a.isFinishing()
+                && !a.isDestroyed()
                 && (tvGeneration == null
-                        || (!a.privateMode && tvGeneration.longValue() == CloudTvSession.get(a).generation()));
+                        || (!a.privateMode
+                                && tvGeneration.longValue() == CloudTvSession.get(a).generation()));
     }
 
     // Only check the window on the UI thread. Android may hide it before onDismiss runs.
@@ -175,9 +179,11 @@ final class MobileQrScannerDialog {
 
         TextView hint = new TextView(a);
         hint.setText(
-                instructions != null ? instructions : hasCameraPermission()
-                        ? "请将电视 / 电脑端「局域网接收码」或「扫码配置」二维码放入框内"
-                        : "未开启相机权限：可从相册选择二维码图片或从剪贴板粘贴");
+                instructions != null
+                        ? instructions
+                        : hasCameraPermission()
+                                ? "请将电视 / 电脑端「局域网接收码」或「扫码配置」二维码放入框内"
+                                : "未开启相机权限：可从相册选择二维码图片或从剪贴板粘贴");
         hint.setTextColor(0xffe4e4e7);
         hint.setTextSize(13.5f);
         hint.setGravity(Gravity.CENTER);

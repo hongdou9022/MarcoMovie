@@ -18,19 +18,28 @@ public final class UpdateLayoutChecks {
         check("未知更新渠道".equals(UpdatePolicy.channelLabel("other")), "unknown channel label");
         check("未知更新渠道".equals(UpdatePolicy.channelLabel(null)), "missing channel label");
         String hash = new String(new char[64]).replace('\0', 'a');
-        String[] urls = {UpdatePolicy.artifact("0.4.12",false,"arm64-v8a"),
-                UpdatePolicy.artifact("0.4.12",false,"armeabi-v7a")};
+        String[] urls = {
+            UpdatePolicy.artifact("0.4.12", false, "arm64-v8a"),
+            UpdatePolicy.artifact("0.4.12", false, "armeabi-v7a")
+        };
         for (String url : urls) {
             check(UpdatePolicy.editionUrl(url, "0.4.12", false), "exact TV release");
             check(!UpdatePolicy.editionUrl(url, "0.4.12", true), "strict edition");
             check(UpdatePolicy.transferUrl(url), "release transfer");
-            for (String bad : new String[]{url.replace("https:", "http:"), url+"?q=1",
-                    url+"#fragment", url.replace("github.com", "github.com.evil"),
-                    url.replace("/download/", "/../download/"), url.replace("hongdou9022", "other"),
-                    url.replace("github.com","name@github.com"), url.replace("github.com","github.com:443")})
-                bad(bad);
+            for (String bad :
+                    new String[] {
+                        url.replace("https:", "http:"),
+                        url + "?q=1",
+                        url + "#fragment",
+                        url.replace("github.com", "github.com.evil"),
+                        url.replace("/download/", "/../download/"),
+                        url.replace("hongdou9022", "other"),
+                        url.replace("github.com", "name@github.com"),
+                        url.replace("github.com", "github.com:443")
+                    }) bad(bad);
         }
-        check(!UpdatePolicy.transferUrl("https://github.com/other/repo/releases/download/x"),
+        check(
+                !UpdatePolicy.transferUrl("https://github.com/other/repo/releases/download/x"),
                 "unrelated release rejected");
         check(
                 UpdatePolicy.transferUrl(
@@ -47,7 +56,7 @@ public final class UpdateLayoutChecks {
                         23,
                         mode == 1 ? 0 : 1000,
                         mode == 2 ? "invalid" : hash,
-                        mode == 3 ? UpdatePolicy.artifact("0.4.11",false,"arm64-v8a") : urls[0],
+                        mode == 3 ? UpdatePolicy.artifact("0.4.11", false, "arm64-v8a") : urls[0],
                         true,
                         mode == 4 ? "stable" : "preview");
             } catch (IllegalArgumentException expected) {

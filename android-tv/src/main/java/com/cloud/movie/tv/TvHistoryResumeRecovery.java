@@ -23,7 +23,9 @@ final class TvHistoryResumeRecovery {
         return attempted.contains(source + "\n" + id);
     }
 
-    boolean atStartLimit() { return attempted.size() >= MAX_STARTS; }
+    boolean atStartLimit() {
+        return attempted.size() >= MAX_STARTS;
+    }
 
     boolean acceptsDuration(long duration) {
         return (duration <= 0 || original.resume() < duration)
@@ -49,7 +51,8 @@ final class TvHistoryResumeRecovery {
     Runnable timeout;
     private String site = "", video = "";
 
-    TvHistoryResumeRecovery(WatchHistory.Entry bookmark, TvSearchContext context, long account, long now) {
+    TvHistoryResumeRecovery(
+            WatchHistory.Entry bookmark, TvSearchContext context, long account, long now) {
         this.account = account;
         original = WatchHistory.cloneEntry(bookmark);
         this.context = context;
@@ -73,15 +76,20 @@ final class TvHistoryResumeRecovery {
         // The general TV search filter compares series IDs. History also carries typed movie IDs.
         if (work.tmdbMovieId != null && !work.tmdbMovieId.isEmpty()) {
             if (candidate.tmdbSeriesId != null && !candidate.tmdbSeriesId.isEmpty()) return false;
-            if (candidate.tmdbMovieId != null && !candidate.tmdbMovieId.isEmpty()
+            if (candidate.tmdbMovieId != null
+                    && !candidate.tmdbMovieId.isEmpty()
                     && !work.tmdbMovieId.equals(candidate.tmdbMovieId)) return false;
         }
-        if (work.tmdbSeriesId != null && !work.tmdbSeriesId.isEmpty()
-                && candidate.tmdbMovieId != null && !candidate.tmdbMovieId.isEmpty()) return false;
+        if (work.tmdbSeriesId != null
+                && !work.tmdbSeriesId.isEmpty()
+                && candidate.tmdbMovieId != null
+                && !candidate.tmdbMovieId.isEmpty()) return false;
         return TvDetailHost.sameEdition(work, candidate);
     }
 
-    long remaining(long now) { return Math.max(0, deadline - now); }
+    long remaining(long now) {
+        return Math.max(0, deadline - now);
+    }
 
     boolean takeDetail(long now) {
         if (remaining(now) == 0 || details >= MAX_DETAILS) return false;
@@ -94,8 +102,8 @@ final class TvHistoryResumeRecovery {
     }
 
     boolean arm(String source, String id, Cms.Line line, Cms.Episode episode, long now) {
-        if (remaining(now) == 0 || atStartLimit()
-                || !attempted.add(source + "\n" + id)) return false;
+        if (remaining(now) == 0 || atStartLimit() || !attempted.add(source + "\n" + id))
+            return false;
         site = source;
         video = id;
         this.line = line;
@@ -104,20 +112,31 @@ final class TvHistoryResumeRecovery {
     }
 
     boolean matches(String source, String id, Cms.Line activeLine, Cms.Episode activeEpisode) {
-        return line != null && line == activeLine && episode == activeEpisode
-                && site.equals(source) && video.equals(id);
+        return line != null
+                && line == activeLine
+                && episode == activeEpisode
+                && site.equals(source)
+                && video.equals(id);
     }
 
     boolean follow(Cms.Site source, Cms.Video work, Cms.Line nextLine, Cms.Episode next) {
-        if (source == null || work == null || line == null || !site.equals(source.key) || !video.equals(work.id)) return false;
+        if (source == null
+                || work == null
+                || line == null
+                || !site.equals(source.key)
+                || !video.equals(work.id)) return false;
         if (!matches(source.key, work.id, nextLine, next)) {
-            if (nextLine == null || nextLine == line || !work.lines.contains(nextLine)
-                    || PlaybackLineSelection.matchBackup(work, line, episode, nextLine) != next) return false;
+            if (nextLine == null
+                    || nextLine == line
+                    || !work.lines.contains(nextLine)
+                    || PlaybackLineSelection.matchBackup(work, line, episode, nextLine) != next)
+                return false;
             Cms.Video scoped = new Cms.Video();
             scoped.title = work.title;
             scoped.id = work.id;
             scoped.lines.add(nextLine);
-            HistoryResumeMatcher.EpisodeMatch same = HistoryResumeMatcher.matchAlternativeEpisode(scoped, original);
+            HistoryResumeMatcher.EpisodeMatch same =
+                    HistoryResumeMatcher.matchAlternativeEpisode(scoped, original);
             if (same == null || same.episode != next) return false;
             line = nextLine;
             episode = next;
@@ -131,19 +150,22 @@ final class TvHistoryResumeRecovery {
             if (episode.media == null) episode.media = new org.json.JSONObject();
             episode.media.put("_al14TransferAnchorMs", bookmark.resume());
             episode.media.put("_al14OriginDurationMs", bookmark.duration);
-        } catch (org.json.JSONException ignored) {}
+        } catch (org.json.JSONException ignored) {
+        }
     }
 
-    static int position(Cms.Episode episode, WatchHistory.Entry bookmark, boolean observing, boolean modern) {
+    static int position(
+            Cms.Episode episode, WatchHistory.Entry bookmark, boolean observing, boolean modern) {
         tag(episode, bookmark);
         int position = bookmark.resume();
         return modern ? TvHandoffClock.start(position, -1, true, observing, -1) : position;
     }
 
     boolean current(MainActivity a) {
-        return a.historyResumeRecovery == this && !a.isFinishing() && !a.isDestroyed()
+        return a.historyResumeRecovery == this
+                && !a.isFinishing()
+                && !a.isDestroyed()
                 && account == CloudTvTvStation.of(a).generation()
                 && context.matches(a.config, a.privateMode, a.engineEpoch);
     }
-
 }

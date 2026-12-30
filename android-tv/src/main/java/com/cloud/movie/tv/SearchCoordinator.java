@@ -157,7 +157,11 @@ public final class SearchCoordinator implements AutoCloseable {
         }
     }
 
-    private enum WorkerState { UNMARKED, WEDGED, EXITED }
+    private enum WorkerState {
+        UNMARKED,
+        WEDGED,
+        EXITED
+    }
 
     private static synchronized void onJobWedged(Job job) {
         // Publish WEDGED under the same monitor as the counters. If exit wins
@@ -415,7 +419,8 @@ public final class SearchCoordinator implements AutoCloseable {
         final Cms.Site site;
         final String query;
         final AtomicBoolean done = new AtomicBoolean();
-        private final AtomicReference<WorkerState> state = new AtomicReference<>(WorkerState.UNMARKED);
+        private final AtomicReference<WorkerState> state =
+                new AtomicReference<>(WorkerState.UNMARKED);
         volatile boolean started;
         volatile Thread runningThread;
         boolean allocatedHttp;
@@ -537,10 +542,7 @@ public final class SearchCoordinator implements AutoCloseable {
             // falsely marks healthy sites BUSY.
             if (started && state.get() == WorkerState.UNMARKED && !usesHttpPool(site)) {
                 try {
-                    TIMER.schedule(
-                            this::markWedgedIfRunning,
-                            4500,
-                            TimeUnit.MILLISECONDS);
+                    TIMER.schedule(this::markWedgedIfRunning, 4500, TimeUnit.MILLISECONDS);
                 } catch (RejectedExecutionException ignored) {
                 }
             }

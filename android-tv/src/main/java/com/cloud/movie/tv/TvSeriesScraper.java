@@ -319,10 +319,11 @@ final class TvSeriesScraper {
     private static final Pattern VARIETY_DATE_CAPTURE_PATTERN =
             Pattern.compile(
                     "(?<![0-9])((?:19|20)\\d{2})[.\\-/]?(0[1-9]|1[0-2])[.\\-/]?(0[1-9]|[12]\\d|3[01])(?![0-9])");
-    private static final Pattern ISSUE_LABEL_MARKER = Pattern.compile(
-            "[0-9零〇一二三四五六七八九十百两兩]\\s*期|\\d{1,2}月\\d{1,2}日"
-                    + "|(?:19|20)\\d\\d[-./]\\d{1,2}[-./]\\d{1,2}"
-                    + "|加更|抢鲜版|搶鮮版|纯享|純享|先导片|先導片|嘉宾|嘉賓|[（(][上中下][）)]");
+    private static final Pattern ISSUE_LABEL_MARKER =
+            Pattern.compile(
+                    "[0-9零〇一二三四五六七八九十百两兩]\\s*期|\\d{1,2}月\\d{1,2}日"
+                            + "|(?:19|20)\\d\\d[-./]\\d{1,2}[-./]\\d{1,2}"
+                            + "|加更|抢鲜版|搶鮮版|纯享|純享|先导片|先導片|嘉宾|嘉賓|[（(][上中下][）)]");
     private static final Pattern VARIETY_CATEGORY = Pattern.compile("综艺|綜藝|真人秀|脱口秀|脫口秀");
     private static final Pattern TRAILING_NETDISK_FOLDER_AFTER_EXT =
             Pattern.compile(
@@ -458,8 +459,11 @@ final class TvSeriesScraper {
         boolean plainHan = TvTitleNormalizer.Chars.plainHan(raw, false);
         String s = raw;
         if (!plainHan) {
-            s = WorkTitlePatterns.CONTROLS.matcher(normalizeSequelNumerals(raw))
-                    .replaceAll(" ").trim();
+            s =
+                    WorkTitlePatterns.CONTROLS
+                            .matcher(normalizeSequelNumerals(raw))
+                            .replaceAll(" ")
+                            .trim();
         }
         s = TITLE_NOISE_TAGS.matcher(s).replaceAll(" ");
         // All technical tokens require at least one non-Han character (including digits).
@@ -469,7 +473,8 @@ final class TvSeriesScraper {
         }
         // Both runs of dots/underscores and whitespace become a single space.
         String withoutTech = TECH_NOISE_PATTERN.matcher(s).replaceAll(" ");
-        String techTrimmed = WorkTitlePatterns.SEPARATORS.matcher(withoutTech).replaceAll(" ").trim();
+        String techTrimmed =
+                WorkTitlePatterns.SEPARATORS.matcher(withoutTech).replaceAll(" ").trim();
         if (!techTrimmed.isEmpty()) s = techTrimmed;
 
         // Only strip delimited release years (e.g. "三体 2023" / "三体.2023") while preserving
@@ -477,7 +482,8 @@ final class TvSeriesScraper {
         if (s.contains("19") || s.contains("20")) {
             String withoutYear = DELIMITED_YEAR_PATTERN.matcher(s).replaceAll(" ");
             if (!withoutYear.equals(s)) {
-                String trimmed = WorkTitlePatterns.SPACES.matcher(withoutYear).replaceAll(" ").trim();
+                String trimmed =
+                        WorkTitlePatterns.SPACES.matcher(withoutYear).replaceAll(" ").trim();
                 if (!trimmed.isEmpty()) s = trimmed;
             }
         }
@@ -1868,8 +1874,10 @@ final class TvSeriesScraper {
         if (name == null || name.isEmpty()) return false;
         if (VARIETY_DATE_CAPTURE_PATTERN.matcher(name).find()
                 || ISSUE_LABEL_MARKER.matcher(name).find()) return true;
-        if (video == null || !((video.genre != null && VARIETY_CATEGORY.matcher(video.genre).find())
-                || (video.tag != null && VARIETY_CATEGORY.matcher(video.tag).find()))) return false;
+        if (video == null
+                || !((video.genre != null && VARIETY_CATEGORY.matcher(video.genre).find())
+                        || (video.tag != null && VARIETY_CATEGORY.matcher(video.tag).find())))
+            return false;
         return !name.matches("(?:第\\s*)?\\d{1,5}(?:\\s*[集话話])?|播放|正片|HD|4K|1080P|超清");
     }
 
@@ -2392,7 +2400,8 @@ final class TvSeriesScraper {
         String clean = cleanWorkTitle(rawTitle);
         if (!clean.isEmpty()) out.add(clean);
         String noSeason =
-                WorkTitlePatterns.SPACES.matcher(SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" "))
+                WorkTitlePatterns.SPACES
+                        .matcher(SEASON_ONLY_PATTERN.matcher(clean).replaceAll(" "))
                         .replaceAll(" ")
                         .trim();
         if (!noSeason.isEmpty()) out.add(noSeason);

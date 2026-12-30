@@ -463,7 +463,9 @@ final class MobileCuratedDiscovery {
         return "豆瓣近期热榜 · " + cat;
     }
 
-    private static final String[] CACHE_FILES = {DISK_CACHE_V1, DISK_CACHE_V2, STUDIO_POSTERS_CACHE};
+    private static final String[] CACHE_FILES = {
+        DISK_CACHE_V1, DISK_CACHE_V2, STUDIO_POSTERS_CACHE
+    };
 
     static long cacheBytes(File cacheDir) {
         long bytes = 0;
@@ -543,17 +545,36 @@ final class MobileCuratedDiscovery {
     static String moduleFingerprint(List<Cms.Video> items) {
         StringBuilder out = new StringBuilder();
         out.append(items == null ? 0 : items.size()).append('|');
-        if (items != null) for (Cms.Video item : items) {
-            if (item == null) { out.append("null|"); continue; }
-            for (String field : new String[] {item.id, item.title, item.poster, item.remarks,
-                    item.year, item.area, item.genre, item.description, item.actor, item.director,
-                    item.action, item.tag, item.doubanScore, item.doubanId,
-                    item.tmdbSeriesId, item.tmdbMovieId}) {
-                String value = field == null ? "" : field;
-                out.append(value.length()).append(':').append(value);
+        if (items != null)
+            for (Cms.Video item : items) {
+                if (item == null) {
+                    out.append("null|");
+                    continue;
+                }
+                for (String field :
+                        new String[] {
+                            item.id,
+                            item.title,
+                            item.poster,
+                            item.remarks,
+                            item.year,
+                            item.area,
+                            item.genre,
+                            item.description,
+                            item.actor,
+                            item.director,
+                            item.action,
+                            item.tag,
+                            item.doubanScore,
+                            item.doubanId,
+                            item.tmdbSeriesId,
+                            item.tmdbMovieId
+                        }) {
+                    String value = field == null ? "" : field;
+                    out.append(value.length()).append(':').append(value);
+                }
+                out.append('|');
             }
-            out.append('|');
-        }
         return out.toString();
     }
 
@@ -917,7 +938,8 @@ final class MobileCuratedDiscovery {
                 int filmId = candidate.optInt("id", 0);
                 if (filmId <= 0) continue;
                 JSONObject detail =
-                        TmdbService.studioJson(a, studioPath("/movie/" + filmId, metadata.language));
+                        TmdbService.studioJson(
+                                a, studioPath("/movie/" + filmId, metadata.language));
                 if (!verifiedStudioFilm(spec.id, filmId, detail)) continue;
                 String date = detail.optString("release_date", "");
                 if (!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) continue;
@@ -977,9 +999,11 @@ final class MobileCuratedDiscovery {
         } catch (Exception ignored) {
             return previous;
         }
-        if (found.isEmpty() || a.privateMode || Thread.currentThread().isInterrupted()
-                || ticket != a.generation || metadata != TmdbService.website(a))
-            return previous;
+        if (found.isEmpty()
+                || a.privateMode
+                || Thread.currentThread().isInterrupted()
+                || ticket != a.generation
+                || metadata != TmdbService.website(a)) return previous;
         // Only the bundled, hand-picked studio catalog is trusted offline. Never pad from charts.
         for (Cms.Video seed : spec.seedItems) {
             if (seen.add(seed.title + "|" + seed.year)) {

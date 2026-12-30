@@ -377,7 +377,8 @@ final class TvFirstPlayGuideOverlay extends FrameLayout {
                 TvAppleGuideStageView.getPlayerChapter(stageView.getChapter(), zh);
         View btn = buttonLookup.findToolbarButton(info.buttonKey);
         // The modern toolbar splits the classic combined tracks action into two buttons.
-        if ((btn == null || !btn.isShown()) && TvPlayerToolbarOrder.KEY_TRACKS.equals(info.buttonKey)) {
+        if ((btn == null || !btn.isShown())
+                && TvPlayerToolbarOrder.KEY_TRACKS.equals(info.buttonKey)) {
             btn = buttonLookup.findToolbarButton(TvPlayerToolbarOrder.KEY_SUBTITLES);
             if (btn == null || !btn.isShown()) {
                 btn = buttonLookup.findToolbarButton(TvPlayerToolbarOrder.KEY_AUDIO_TRACKS);

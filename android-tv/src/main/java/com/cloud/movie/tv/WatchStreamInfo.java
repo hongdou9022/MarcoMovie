@@ -17,8 +17,11 @@ final class WatchStreamInfo {
 
     boolean update(MainActivity a, Cms.Site site) {
         long now = SystemClock.uptimeMillis();
-        if (owner == a.player && line == a.activeLine && episode == a.activeEpisode
-                && prepared == a.prepared && now < nextRead) return false;
+        if (owner == a.player
+                && line == a.activeLine
+                && episode == a.activeEpisode
+                && prepared == a.prepared
+                && now < nextRead) return false;
         owner = a.player;
         line = a.activeLine;
         episode = a.activeEpisode;
@@ -35,9 +38,15 @@ final class WatchStreamInfo {
                     width = owner.getVideoWidth();
                     height = owner.getVideoHeight();
                 }
-                updateLabels(siteName, lineName, width, height, info.optString("video_mime"),
-                        info.optDouble("frame_rate", 0), info.optString("audio_language"),
-                        info.optInt("channels",info.optInt("audio_channels")));
+                updateLabels(
+                        siteName,
+                        lineName,
+                        width,
+                        height,
+                        info.optString("video_mime"),
+                        info.optDouble("frame_rate", 0),
+                        info.optString("audio_language"),
+                        info.optInt("channels", info.optInt("audio_channels")));
                 if (!resolution.isEmpty()) nextRead = now + 8000;
                 return true;
             } catch (RuntimeException ignored) {
@@ -53,10 +62,20 @@ final class WatchStreamInfo {
 
     // Poll and rebind on schedule even when the displayed fields have not changed.
     // A missing or failed player clears lastMime so the next good read rebuilds the labels.
-    private void updateLabels(String site, String line, int width, int height,
-            String mime, double rate, String language, int channels) {
-        if (lastMime != null && lastMime.equals(mime)
-                && lastWidth == width && lastHeight == height && lastChannels == channels
+    private void updateLabels(
+            String site,
+            String line,
+            int width,
+            int height,
+            String mime,
+            double rate,
+            String language,
+            int channels) {
+        if (lastMime != null
+                && lastMime.equals(mime)
+                && lastWidth == width
+                && lastHeight == height
+                && lastChannels == channels
                 && Double.compare(lastRate, rate) == 0
                 && java.util.Objects.equals(lastSite, site)
                 && java.util.Objects.equals(lastLine, line)
@@ -74,5 +93,7 @@ final class WatchStreamInfo {
         lastChannels = channels;
     }
 
-    void invalidate() { nextRead = 0; }
+    void invalidate() {
+        nextRead = 0;
+    }
 }

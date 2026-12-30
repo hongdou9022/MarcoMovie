@@ -52,11 +52,25 @@ final class MobileSettingsIndex {
 
     static {
         add(SUB_SYNC, "ms-tv-remote", "局域网", "电视遥控器与推送", "扫码配对 遥控器 远程配对 远程推送 局域网");
-        add(SUB_ACCOUNT, "ms-account", "账号与设备", "账号与设备", "登录大会员账号 网站账号 网站线路 刷新订阅和设置 登录设备 扫码登录电视 设置冲突 退出登录");
+        add(
+                SUB_ACCOUNT,
+                "ms-account",
+                "账号与设备",
+                "账号与设备",
+                "登录大会员账号 网站账号 网站线路 刷新订阅和设置 登录设备 扫码登录电视 设置冲突 退出登录");
         add(SUB_SOURCES, "ms-search-clean-title", "搜索与直播", "净化搜索结果标题", "本地 搜索 标题 净化");
         add(SUB_PLAYBACK, "ms-cloudtv-resume", "播放与手势", "自动恢复上次播放位置", "续播 进度 恢复");
-        add(SUB_SERVICES, "ms-web-metadata", "媒体库与刮削", "影视元数据", "网站影视元数据 TMDB MDBList 评分铭牌 网站 同步 反代 代理 密钥 豆瓣 烂番茄 影片资料 API");
-        add(SUB_STORAGE, "ms-watch-history", "存储与关于", "记录与同步",
+        add(
+                SUB_SERVICES,
+                "ms-web-metadata",
+                "媒体库与刮削",
+                "影视元数据",
+                "网站影视元数据 TMDB MDBList 评分铭牌 网站 同步 反代 代理 密钥 豆瓣 烂番茄 影片资料 API");
+        add(
+                SUB_STORAGE,
+                "ms-watch-history",
+                "存储与关于",
+                "记录与同步",
                 "观影历史 观看历史 观看记录 记录管理 立即同步 冲突处理 处理单集续播冲突 其他冲突 合并本机离线记录 网站记录 来源绑定与纠错 本机暂存 卡顿自动换线 上次换源的进度检查点");
         add(SUB_STORAGE, "ms-clear-search", "存储与关于", "清空搜索历史", "搜索 记录 清理");
         add(SUB_STORAGE, "ms-version", "存储与关于", "当前版本号", "版本 关于");
@@ -195,7 +209,12 @@ final class MobileSettingsIndex {
                 "弹幕样式与屏蔽设置",
                 "弹幕 屏蔽词 样式 行数 字体 字体样式 粗细 字重 颜色 配色 渐变 区域 透明度 不透明度 滚动 速度 高级");
         add(SUB_SUBTITLE, "ms-danmaku-src", "字幕与弹幕", "弹幕源管理与测速", "弹弹play dandan logvar 测速 弹幕源");
-        add(SUB_SERVICES, "ms-netdisk", "媒体库与刮削", "网盘配置", "我的云盘 夸克 阿里 百度 uc 115 123 139 189 迅雷 PikPak 网盘 扫码 账号 授权 云盘 网站 同步 凭证");
+        add(
+                SUB_SERVICES,
+                "ms-netdisk",
+                "媒体库与刮削",
+                "网盘配置",
+                "我的云盘 夸克 阿里 百度 uc 115 123 139 189 迅雷 PikPak 网盘 扫码 账号 授权 云盘 网站 同步 凭证");
         add(
                 SUB_SERVICES,
                 "ms-media-badges",
@@ -212,12 +231,7 @@ final class MobileSettingsIndex {
                 "追剧 日历 bangumi trakt 豆瓣 douban cookie");
         add(SUB_SYNC, "ms-spider-gw", "局域网", "局域网爬虫网关 (Spider)", "spider 网关 局域网 共享 扩展 高级 调试");
         add(SUB_STORAGE, "ms-disk-cache", "存储与关于", "视频缓存上限", "缓存 空间 磁盘 视频 mb");
-        add(
-                SUB_STORAGE,
-                "ms-clear-caches",
-                "存储与关于",
-                "清理缓存",
-                "临时缓存 图片缓存 首页快照 推荐榜单 评分缓存 视频缓存 边播边存");
+        add(SUB_STORAGE, "ms-clear-caches", "存储与关于", "清理缓存", "临时缓存 图片缓存 首页快照 推荐榜单 评分缓存 视频缓存 边播边存");
         add(SUB_STORAGE, "ms-updates", "存储与关于", "检查软件更新", "更新 升级 版本 android-mobile");
     }
 

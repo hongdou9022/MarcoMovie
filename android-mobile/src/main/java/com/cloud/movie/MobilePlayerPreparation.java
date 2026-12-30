@@ -29,13 +29,15 @@ final class MobilePlayerPreparation {
 
     void watch(Handler ui, Runnable timeout, long delayMs) {
         if (deadline != null) ui.removeCallbacks(deadline);
-        deadline = new Runnable() {
-            @Override public void run() {
-                if (deadline != this) return;
-                deadline = null;
-                timeout.run();
-            }
-        };
+        deadline =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (deadline != this) return;
+                        deadline = null;
+                        timeout.run();
+                    }
+                };
         ui.postDelayed(deadline, delayMs);
     }
 

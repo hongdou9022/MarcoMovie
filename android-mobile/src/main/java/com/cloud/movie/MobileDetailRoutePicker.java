@@ -321,9 +321,13 @@ final class MobileDetailRoutePicker {
         MobileLineJournal.Sites scores = new MobileLineJournal.Sites(a);
         CuratedSourceRace.Match chosen = null;
         for (CuratedSourceRace.Match m : matches) {
-            if (m == null || m.site == null || !isPlayableWithoutUnconfiguredNetdisk(a, m.site, m.video)) continue;
-            if (chosen == null || m.score > chosen.score
-                    || (m.score == chosen.score && scores.priority(m.site) > scores.priority(chosen.site))) {
+            if (m == null
+                    || m.site == null
+                    || !isPlayableWithoutUnconfiguredNetdisk(a, m.site, m.video)) continue;
+            if (chosen == null
+                    || m.score > chosen.score
+                    || (m.score == chosen.score
+                            && scores.priority(m.site) > scores.priority(chosen.site))) {
                 chosen = m;
             }
         }
@@ -331,19 +335,26 @@ final class MobileDetailRoutePicker {
     }
 
     static CuratedSourceRace.Match preferredCached(MainActivity a, String title, String excluded) {
-        CuratedSourceRace.Match single = CuratedSourceRace.getCached(a.engineEpoch, title, a.config);
+        CuratedSourceRace.Match single =
+                CuratedSourceRace.getCached(a.engineEpoch, title, a.config);
         List<CuratedSourceRace.Match> cached = new ArrayList<>();
         if (single != null) cached.add(single);
-        for (CuratedSourceRace.Match m : CuratedSourceRace.getAllCached(a.engineEpoch, CURRENT_DEPOT_ID, title)) {
-            if (m == null || m.site == null || m.video == null || !a.available(m.site)
+        for (CuratedSourceRace.Match m :
+                CuratedSourceRace.getAllCached(a.engineEpoch, CURRENT_DEPOT_ID, title)) {
+            if (m == null
+                    || m.site == null
+                    || m.video == null
+                    || !a.available(m.site)
                     || MainActivity.QUARANTINED_FINISH_SITES.contains(m.site.key)
                     || (excluded != null && excluded.equals(m.site.key))) continue;
             cached.add(m);
         }
         if (cached.size() <= 1) return single;
-        if (single != null && (!a.available(single.site)
-                || MainActivity.QUARANTINED_FINISH_SITES.contains(single.site.key)
-                || (excluded != null && excluded.equals(single.site.key)))) cached.remove(single);
+        if (single != null
+                && (!a.available(single.site)
+                        || MainActivity.QUARANTINED_FINISH_SITES.contains(single.site.key)
+                        || (excluded != null && excluded.equals(single.site.key))))
+            cached.remove(single);
         CuratedSourceRace.Match best = bestReady(a, cached);
         return best != null ? best : single;
     }
@@ -406,10 +417,10 @@ final class MobileDetailRoutePicker {
     }
 
     private static final Pattern NON_FEATURE_WORD_TOKEN =
-            Pattern.compile(
-                    "(?i)(?:^|[^a-z0-9])(mv|ost|ktv|reaction|amv)(?:$|[^a-z0-9])");
+            Pattern.compile("(?i)(?:^|[^a-z0-9])(mv|ost|ktv|reaction|amv)(?:$|[^a-z0-9])");
     private static final Pattern BRACKETED_MAD_TOKEN =
-            Pattern.compile("(?i)(?:\\[|【)\\s*mad\\s*(?:\\]|】)|(?:^|[^a-z0-9])mad/amv(?:$|[^a-z0-9])");
+            Pattern.compile(
+                    "(?i)(?:\\[|【)\\s*mad\\s*(?:\\]|】)|(?:^|[^a-z0-9])mad/amv(?:$|[^a-z0-9])");
     private static final Pattern SITE_MV_OR_LIVE_TAG =
             Pattern.compile(
                     "(?i)(?:^|[^\\u4e00-\\u9fa5a-z0-9])(mv|ktv|直播|直播间|音乐|电台|听书|戏曲|相声|评书)(?:$|[^\\u4e00-\\u9fa5a-z0-9])");
@@ -431,8 +442,7 @@ final class MobileDetailRoutePicker {
     private static final Pattern BRACKETED_YEAR_PATTERN =
             Pattern.compile("[\\[（(【]\\s*(?:19\\d{2}|20[0-3]\\d)\\s*[\\]）)】]");
     private static final Pattern ANY_FOUR_DIGIT_YEAR_PATTERN =
-            Pattern.compile(
-                    "(?i)(?:^|[^0-9])(19\\d{2}|20\\d{2})(?=$|[^0-9])");
+            Pattern.compile("(?i)(?:^|[^0-9])(19\\d{2}|20\\d{2})(?=$|[^0-9])");
     private static final Pattern TRAILING_RELEASE_YEAR_SUFFIX =
             Pattern.compile(
                     "(?i)([\\s._\\-·》】)\\]])(19\\d{2}|20[0-3]\\d)(?=$|[\\s._\\-·]|国语|粤语|中字|双语|hd|bd|全\\d+集)");
@@ -503,42 +513,16 @@ final class MobileDetailRoutePicker {
     }
 
     private static final String[] NON_FEATURE_TITLE_KEYWORDS = {
-        "超清mv",
-        "高清mv",
-        "主题曲",
-        "片尾曲",
-        "片头曲",
-        "插曲",
-        "推广曲",
-        "概念曲",
-        "原声带",
-        "翻唱",
-        "伴奏",
-        "纯音乐",
-        "直播中",
-        "直播间",
-        "解说",
-        "速看",
-        "一口气看完",
-        "几分钟看完",
-        "分钟看完",
-        "深度解析",
-        "剧情解析",
-        "大结局解析",
-        "影评",
-        "混剪",
-        "鬼畜",
-        "二创",
-        "发布会"
+        "超清mv", "高清mv", "主题曲", "片尾曲", "片头曲", "插曲", "推广曲", "概念曲", "原声带", "翻唱", "伴奏", "纯音乐", "直播中",
+        "直播间", "解说", "速看", "一口气看完", "几分钟看完", "分钟看完", "深度解析", "剧情解析", "大结局解析", "影评", "混剪", "鬼畜",
+        "二创", "发布会"
     };
 
     private static final String[] NON_FEATURE_EXTRA_KEYWORDS = {
         "定档预告", "终极预告", "先导预告", "预告片", "花絮", "幕后"
     };
 
-    private static final String[] NON_FEATURE_RECAP_PHRASES = {
-        "那个男人", "这个男人", "那个女人", "这个女人"
-    };
+    private static final String[] NON_FEATURE_RECAP_PHRASES = {"那个男人", "这个男人", "那个女人", "这个女人"};
 
     /**
      * Pure-JVM detector for MV/OST songs, game livestream rooms, trailers, commentary recaps, and
@@ -548,8 +532,7 @@ final class MobileDetailRoutePicker {
     static boolean isLikelyNonFeatureItem(
             String targetTitle, Cms.Video candidate, String siteName) {
         if (candidate == null) return true;
-        String targetLower =
-                targetTitle == null ? "" : targetTitle.trim().toLowerCase(Locale.ROOT);
+        String targetLower = targetTitle == null ? "" : targetTitle.trim().toLowerCase(Locale.ROOT);
         String safeSite = siteName == null ? "" : siteName.toLowerCase(Locale.ROOT);
         if (!safeSite.isEmpty() && SITE_MV_OR_LIVE_TAG.matcher(safeSite).find()) {
             return true;
@@ -594,9 +577,7 @@ final class MobileDetailRoutePicker {
                 if (line.episodes != null) {
                     totalEps += line.episodes.size();
                     for (Cms.Episode ep : line.episodes) {
-                        if (ep != null
-                                && ep.name != null
-                                && ep.name.contains("未知视频")) {
+                        if (ep != null && ep.name != null && ep.name.contains("未知视频")) {
                             hasUnknownSingleEp = true;
                         }
                     }
@@ -689,7 +670,8 @@ final class MobileDetailRoutePicker {
             String yr = m.group(1);
             int yrStart = m.start(1);
             int yrEnd = m.end(1);
-            String after = yrEnd < withoutBracketed.length() ? withoutBracketed.substring(yrEnd) : "";
+            String after =
+                    yrEnd < withoutBracketed.length() ? withoutBracketed.substring(yrEnd) : "";
             if (RELEASE_TAG_FOLLOWING_YEAR.matcher(after).find()) {
                 continue;
             }
@@ -699,7 +681,8 @@ final class MobileDetailRoutePicker {
             } catch (NumberFormatException ignored) {
                 continue;
             }
-            boolean precededBySep = yrStart > 0 && isYearDelimiter(withoutBracketed.charAt(yrStart - 1));
+            boolean precededBySep =
+                    yrStart > 0 && isYearDelimiter(withoutBracketed.charAt(yrStart - 1));
             // Separator-preceded recent release years (2020..2039) after a title like "庆余年 2024"
             // or "沙丘2 2024" are CMS metadata tags, NOT mandatory intrinsic title years.
             if (yearNum >= 2020 && yearNum <= 2039 && precededBySep) {
@@ -808,7 +791,10 @@ final class MobileDetailRoutePicker {
     }
 
     private static boolean startsWithAtNonDigitBoundary(String haystack, String prefix) {
-        if (haystack == null || prefix == null || prefix.isEmpty() || !haystack.startsWith(prefix)) {
+        if (haystack == null
+                || prefix == null
+                || prefix.isEmpty()
+                || !haystack.startsWith(prefix)) {
             return false;
         }
         boolean endsDigit = Character.isDigit(prefix.charAt(prefix.length() - 1));
@@ -954,10 +940,8 @@ final class MobileDetailRoutePicker {
                         best = Math.max(best, 84);
                     }
                 } else if (containsAtNonDigitBoundary(ck, tk)) {
-                    boolean quotedExact =
-                            c.contains("《" + t + "》") || c.contains("〈" + t + "〉");
-                    if (extraChars <= maxAllowedExtra
-                            && (tk.length() >= 3 || quotedExact)) {
+                    boolean quotedExact = c.contains("《" + t + "》") || c.contains("〈" + t + "〉");
+                    if (extraChars <= maxAllowedExtra && (tk.length() >= 3 || quotedExact)) {
                         best = Math.max(best, 72);
                     }
                 } else if (containsAtNonDigitBoundary(tk, ck)) {
@@ -1086,7 +1070,8 @@ final class MobileDetailRoutePicker {
         }
 
         private void buildDepotList() {
-            String curOrigin=""; String currentName="当前网站线路";
+            String curOrigin = "";
+            String currentName = "当前网站线路";
             DepotOption curOpt =
                     new DepotOption(CURRENT_DEPOT_ID, currentName, curOrigin, true, null);
             depots.add(curOpt);
@@ -1318,7 +1303,12 @@ final class MobileDetailRoutePicker {
                 final boolean cascadeIfEmpty,
                 final String excludeSiteKey) {
             launchDepotStreamWave(
-                    st, autoApplyFirst, forceReplaceExisting, cascadeIfEmpty, excludeSiteKey, false);
+                    st,
+                    autoApplyFirst,
+                    forceReplaceExisting,
+                    cascadeIfEmpty,
+                    excludeSiteKey,
+                    false);
         }
 
         private void launchDepotStreamWave(
@@ -1360,7 +1350,10 @@ final class MobileDetailRoutePicker {
                 // background detailContent never spams third-party cookie prompts.
                 toProbe.addAll(directSites);
                 deferNetdiskFallbackWave = false;
-            } else if (autoApplyFirst && !quarkReady && !directSites.isEmpty() && !netdiskSites.isEmpty()) {
+            } else if (autoApplyFirst
+                    && !quarkReady
+                    && !directSites.isEmpty()
+                    && !netdiskSites.isEmpty()) {
                 // Curated card resolution without Quark configured: race direct VOD sources first;
                 // only fall back to netdisk sources if direct sources yield 0 matches.
                 toProbe.addAll(directSites);
@@ -1394,9 +1387,7 @@ final class MobileDetailRoutePicker {
             final CuratedSourceRace.Match[] deferredUnconfiguredMatch = {null};
             final long[] lastProgressUiPostAtMs = {0L};
             st.cancelActiveWave();
-            if (!isAlive()
-                    || a.raceCoord.isShutdown()
-                    || a.details.isShutdown()) {
+            if (!isAlive() || a.raceCoord.isShutdown() || a.details.isShutdown()) {
                 st.searching = false;
                 return;
             }
@@ -1730,14 +1721,15 @@ final class MobileDetailRoutePicker {
             avail.add(s);
         }
         String prefKey = a.prefs != null ? a.prefs.getString(Prefs.SELECTED_SITE, "") : "";
-        List<Cms.Site> candidates = collectSearchableCandidates(avail, prefKey, warmKeys, excludeSiteKey);
+        List<Cms.Site> candidates =
+                collectSearchableCandidates(avail, prefKey, warmKeys, excludeSiteKey);
         new MobileLineJournal.Sites(a).prioritize(candidates);
         return candidates;
     }
 
     private static Cms.Config loadDepotOptionConfigSync(MainActivity a, DepotOption opt)
             throws Exception {
-        return (a!=null && opt!=null && opt.isCurrent) ? a.config : null;
+        return (a != null && opt != null && opt.isCurrent) ? a.config : null;
     }
 
     // =========================================================================
@@ -1922,11 +1914,7 @@ final class MobileDetailRoutePicker {
                                 "已拉取 " + matchedSrc + " 个可用源 · 共 " + matchedLines + " 条线路");
                     } else {
                         subtitleTv.setText(
-                                "「"
-                                        + st.option.name
-                                        + "」共 "
-                                        + st.searchableSiteCount()
-                                        + " 个可搜源");
+                                "「" + st.option.name + "」共 " + st.searchableSiteCount() + " 个可搜源");
                     }
 
                     // 1. Render Tier 1: Sub-depots

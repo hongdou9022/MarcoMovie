@@ -725,24 +725,26 @@ jobs:
             macos/dist/macos-verification-artifacts/**
 
   build-ios:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
+    if: github.event_name != 'workflow_dispatch'
     needs: [verify-and-checks]
     uses: ./.github/workflows/build-ios-ipa.yml
 
   build-ios14:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
-    name: Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)
-    needs: [verify-and-checks]
-    runs-on: macos-15
+    if: ${{ !failure() && !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios') }}
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Build iOS 15.0+ Native Compat (.ipa unsigned, Xcode 26 / iOS 15.0+ Universal)' || 'Build iOS 14.0+ Native Compat (.ipa unsigned, Xcode 16 / iOS 14.0+ Universal)' }}
+    needs: [verify-and-checks, verify-ios-simulator]
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 60
     env:
-      MARCOMOVIE_IOS_MIN_TARGET: "14.0"
+      MARCOMOVIE_IOS_MIN_TARGET: ${{ github.event_name == 'workflow_dispatch' && '15.0' || '14.0' }}
+      IOS_COMPAT_SUFFIX: ${{ github.event_name == 'workflow_dispatch' && 'ios15' || 'ios14' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Select newest installed Xcode 16 (supports real iOS 14.0 deployment target)
+        if: github.event_name != 'workflow_dispatch'
         run: |
           BEST_XCODE=""
           for candidate in $(ls -d /Applications/Xcode_16*.app /Applications/Xcode.app 2>/dev/null | sort -V); do
@@ -757,6 +759,8 @@ jobs:
             echo "Selecting Xcode toolchain: $BEST_XCODE"
             sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
           fi
+      - name: Show selected Xcode toolchain
+        run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Fetch verified iOS native runtime inputs (CPython + CatPaw + libmpv v0.6.0)
@@ -805,16 +809,16 @@ jobs:
         with:
           path: ios/Stage/python-runtime
           key: ${{ steps.ios-python-cache-key.outputs.key }}
-      - name: Stage CatPaw NodeMobile XCFramework & prepare native iOS 14.0 Xcode project
+      - name: Stage CatPaw NodeMobile XCFramework & prepare native iOS Xcode project
         run: |
           python3 scripts/prepare_catpaw_runtime.py --platform ios --destination ios/Stage/catpaw-frameworks
           python3 ios/prepare_ios.py \
-            --min-ios 14.0 \
+            --min-ios "$MARCOMOVIE_IOS_MIN_TARGET" \
             --sdk iphoneos \
             --python-stage-dir ios/Stage/python-runtime \
             --catpaw-frameworks-dir ios/Stage/catpaw-frameworks \
             --mpv-xcframeworks-dir ios/Stage/mpv-xcframeworks
-      - name: Build native iOS 14.0+ Release .app, embed runtimes & pack verified IPA
+      - name: Build native iOS Release .app, embed runtimes & pack verified IPA
         run: |
           set -euo pipefail
           VERSION=$(python3 -c "import json; print(json.load(open('ios/edition-versions.json'))['ios']['versionName'])")
@@ -833,7 +837,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             build > ios/build-ios.log 2>&1; then
-            echo "=== xcodebuild Release (iOS 14) failed; last 200 lines of ios/build-ios.log ===" >&2
+            echo "=== xcodebuild Release (iOS $MARCOMOVIE_IOS_MIN_TARGET) failed; last 200 lines of ios/build-ios.log ===" >&2
             tail -n 200 ios/build-ios.log >&2
             exit 1
           fi
@@ -846,9 +850,9 @@ jobs:
             --catpaw-frameworks-dir ios/Stage/catpaw-frameworks \
             --mpv-xcframeworks-dir ios/Stage/mpv-xcframeworks
           mkdir -p ios/dist
-          IPA_NAME="MarcoMovie-$VERSION-ios14-unsigned.ipa"
+          IPA_NAME="MarcoMovie-$VERSION-${IOS_COMPAT_SUFFIX}-unsigned.ipa"
           python3 ios/patch_ios_ipa.py "$APP_PATH" \
-            --min-ios 14.0 \
+            --min-ios "$MARCOMOVIE_IOS_MIN_TARGET" \
             --expected-version "$VERSION" \
             --expected-build "$BUILD_NUM" \
             --ipa "ios/dist/$IPA_NAME"
@@ -856,15 +860,15 @@ jobs:
           cat "ios/dist/$IPA_NAME.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: MarcoMovie-iOS14-Compat-IPA
+          name: ${{ github.event_name == 'workflow_dispatch' && 'MarcoMovie-iOS15-Compat-IPA' || 'MarcoMovie-iOS14-Compat-IPA' }}
           path: |
-            ios/dist/*ios14*.ipa
-            ios/dist/*ios14*.sha256
-      - name: Retain iOS 14 build diagnostics on failure
+            ios/dist/*${{ env.IOS_COMPAT_SUFFIX }}*.ipa
+            ios/dist/*${{ env.IOS_COMPAT_SUFFIX }}*.sha256
+      - name: Retain iOS compat build diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: iOS14-build-diagnostics
+          name: ${{ github.event_name == 'workflow_dispatch' && 'iOS15-build-diagnostics' || 'iOS14-build-diagnostics' }}
           retention-days: 7
           if-no-files-found: ignore
           path: |
@@ -874,11 +878,11 @@ jobs:
             ios/Stage/python-runtime/lxml-logs/*.json
 
   verify-ios-simulator:
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'ios'
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all'
     name: Verify iOS & iPadOS Simulator (iPhone + iPad Portrait/Landscape HD Screenshots)
     needs: [verify-and-checks]
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-26-intel' || 'macos-15' }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -247,8 +247,11 @@ public final class MediaDiskCache {
     }
 
     private static boolean forwardedHeader(String name, String value) {
-        return name != null && value != null && !name.equalsIgnoreCase("Host")
-                && !name.equalsIgnoreCase("Range") && !name.equalsIgnoreCase("Accept-Encoding");
+        return name != null
+                && value != null
+                && !name.equalsIgnoreCase("Host")
+                && !name.equalsIgnoreCase("Range")
+                && !name.equalsIgnoreCase("Accept-Encoding");
     }
 
     // A resolver can reuse the URL and select a different episode or line by header.
@@ -525,8 +528,11 @@ public final class MediaDiskCache {
 
     private static long[] checkedRange(Response response, long start, long end, long total)
             throws IOException {
-        long[] range = LocalProxy.checkedContentRange(
-                response.headers("Content-Range"), response.headers("Content-Length"), total);
+        long[] range =
+                LocalProxy.checkedContentRange(
+                        response.headers("Content-Range"),
+                        response.headers("Content-Length"),
+                        total);
         if (range[0] != start || range[1] > end) {
             throw new IOException("Unexpected upstream media range at offset " + start);
         }
@@ -535,7 +541,9 @@ public final class MediaDiskCache {
 
     private static ResponseBody checkedFullBody(Response response, long total) throws IOException {
         ResponseBody body = response.body();
-        if (response.code() != 200 || response.header("Content-Range") != null || body == null
+        if (response.code() != 200
+                || response.header("Content-Range") != null
+                || body == null
                 || (body.contentLength() >= 0 && body.contentLength() != total)) {
             throw new IOException("Expected complete media response for Range fallback");
         }
@@ -1034,7 +1042,8 @@ public final class MediaDiskCache {
                 data =
                         readSliceFromFull(
                                 checkedFullBody(up.response, meta.contentLength).byteStream(),
-                                blockStart, (int) (blockEnd - blockStart + 1L));
+                                blockStart,
+                                (int) (blockEnd - blockStart + 1L));
             }
             if (maxBytes > 0 && data.length == blockEnd - blockStart + 1L) {
                 enqueueBlockWrite(entryDir, blockIndex, data);
@@ -1043,8 +1052,8 @@ public final class MediaDiskCache {
         }
     }
 
-    private byte[] fetchBlockWithoutRange(Session session, long blockStart, long blockEnd, long total)
-            throws IOException {
+    private byte[] fetchBlockWithoutRange(
+            Session session, long blockStart, long blockEnd, long total) throws IOException {
         if (blockStart > 2L * 1024L * 1024L) {
             throw new IOException("Upstream rejected Range for tail offset " + blockStart);
         }
@@ -1152,7 +1161,9 @@ public final class MediaDiskCache {
             if (code == 206) {
                 // Check before forwarding a single value from a possibly repeated header.
                 LocalProxy.checkedContentRange(
-                        up.response.headers("Content-Range"), up.response.headers("Content-Length"), -1);
+                        up.response.headers("Content-Range"),
+                        up.response.headers("Content-Length"),
+                        -1);
             }
             String ct = up.response.header("Content-Type");
             long len = parseOkHttpContentLength(up.response);

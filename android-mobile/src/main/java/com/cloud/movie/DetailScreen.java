@@ -401,21 +401,32 @@ final class DetailScreen {
         return false;
     }
 
-    static void toggleFavorite(MainActivity a, Cms.Site site, Cms.Video video, CloudSyncDialog.BooleanCallback updated) {
-        MobileFavoriteScope.route(a,site,video,
-                (scope,bound) -> CloudSyncDialog.toggleFavoriteWithTombstone(a,site,video,scope,bound,updated),updated);
+    static void toggleFavorite(
+            MainActivity a,
+            Cms.Site site,
+            Cms.Video video,
+            CloudSyncDialog.BooleanCallback updated) {
+        MobileFavoriteScope.route(
+                a,
+                site,
+                video,
+                (scope, bound) ->
+                        CloudSyncDialog.toggleFavoriteWithTombstone(
+                                a, site, video, scope, bound, updated),
+                updated);
     }
 
     static void bindFavoriteAction(MainActivity a, Cms.Site s, Cms.Video v, Button favorite) {
         boolean isFav = Favorites.contains(a.prefs.getString(Prefs.FAVORITES, "[]"), s.key, v.id);
         favorite.setText(isFav ? "♥ 已收藏" : "♡ 加入收藏");
         styleGlassButton(a, favorite, favorite.hasFocus(), isFav);
-        CloudSyncDialog.BooleanCallback update = selected -> {
-            favorite.setText(selected ? "♥ 已收藏" : "♡ 加入收藏");
-            styleGlassButton(a, favorite, favorite.hasFocus(), selected);
-        };
-        MobileFavoriteScope.route(a,s,v,null,update);
-        favorite.setOnClickListener(view -> toggleFavorite(a,s,v,update));
+        CloudSyncDialog.BooleanCallback update =
+                selected -> {
+                    favorite.setText(selected ? "♥ 已收藏" : "♡ 加入收藏");
+                    styleGlassButton(a, favorite, favorite.hasFocus(), selected);
+                };
+        MobileFavoriteScope.route(a, s, v, null, update);
+        favorite.setOnClickListener(view -> toggleFavorite(a, s, v, update));
         favorite.setOnFocusChangeListener(
                 (view, focus) -> {
                     boolean nowFav =
@@ -1278,7 +1289,9 @@ final class DetailScreen {
                             () -> {
                                 try {
                                     List<Cms.Video> found =
-                                            MobileDriveSearch.listing(a, site,
+                                            MobileDriveSearch.listing(
+                                                            a,
+                                                            site,
                                                             SourceController.engine(a, site)
                                                                     .search(curMeta.baseTitle, 1))
                                                     .videos;

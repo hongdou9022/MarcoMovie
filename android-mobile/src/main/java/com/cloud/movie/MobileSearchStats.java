@@ -23,11 +23,13 @@ import org.json.JSONObject;
 
 /** One aggregate search or one settings sheet. Never retains titles, queries or exceptions. */
 final class MobileSearchStats {
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "mobile-search-stats");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ExecutorService IO =
+            Executors.newSingleThreadExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "mobile-search-stats");
+                        t.setDaemon(true);
+                        return t;
+                    });
 
     private static final Pattern XML_LIST = Pattern.compile("<list\\b", Pattern.CASE_INSENSITIVE);
     private final MainActivity a;
@@ -47,8 +49,12 @@ final class MobileSearchStats {
     }
 
     boolean current() {
-        return network != null && !owner.isEmpty() && !a.privateMode && config != null
-                && a.config == config && owner.equals(session.ownerAt(generation))
+        return network != null
+                && !owner.isEmpty()
+                && !a.privateMode
+                && config != null
+                && a.config == config
+                && owner.equals(session.ownerAt(generation))
                 && network.equals(MobileLineJournal.network(a));
     }
 
@@ -66,7 +72,8 @@ final class MobileSearchStats {
             if (!eligible) return null;
             // The winning deadline can interrupt the worker before the listener runs.
             if (outcome == SearchCoordinator.Outcome.TIMEOUT) return outcome;
-            if (ignore || outcome == SearchCoordinator.Outcome.BUSY
+            if (ignore
+                    || outcome == SearchCoordinator.Outcome.BUSY
                     || outcome == SearchCoordinator.Outcome.VERIFICATION_REQUIRED) return null;
             if (timeout) return SearchCoordinator.Outcome.TIMEOUT;
             return rejected ? SearchCoordinator.Outcome.FAILED : outcome;
@@ -75,10 +82,15 @@ final class MobileSearchStats {
         private boolean verification(String text) {
             if (text == null) return false;
             String message = text.toLowerCase(java.util.Locale.ROOT);
-            return message.contains("验证码") || message.contains("drpy_verification_required")
-                    || message.contains("请登录") || message.contains("需要登录") || message.contains("先登录")
-                    || message.contains("未登录") || message.contains("登录过期")
-                    || message.contains("http 401") || message.contains("login required")
+            return message.contains("验证码")
+                    || message.contains("drpy_verification_required")
+                    || message.contains("请登录")
+                    || message.contains("需要登录")
+                    || message.contains("先登录")
+                    || message.contains("未登录")
+                    || message.contains("登录过期")
+                    || message.contains("http 401")
+                    || message.contains("login required")
                     || message.contains("unauthorized");
         }
 
@@ -89,10 +101,16 @@ final class MobileSearchStats {
             if (body.startsWith("{")) {
                 JSONObject response = new JSONObject(raw);
                 int code = response.optInt("code");
-                ignore = code == 401 || "drpy_verification_required".equals(response.optString("code"))
-                        || verification(response.optString("msg"))
-                        || verification(response.optString("message")) || verification(response.optString("error"));
-                rejected = code < 0 || (code >= 400 && code < 600) || !response.optBoolean("success", true);
+                ignore =
+                        code == 401
+                                || "drpy_verification_required".equals(response.optString("code"))
+                                || verification(response.optString("msg"))
+                                || verification(response.optString("message"))
+                                || verification(response.optString("error"));
+                rejected =
+                        code < 0
+                                || (code >= 400 && code < 600)
+                                || !response.optBoolean("success", true);
                 return Cms.jsonListing(response).videos;
             }
             if (!body.startsWith("<") || !XML_LIST.matcher(body).find()) {
@@ -107,7 +125,8 @@ final class MobileSearchStats {
             for (int i = 0; cause != null && i < 12; i++, cause = cause.getCause()) {
                 if (cause instanceof SocketTimeoutException || cause instanceof TimeoutException) {
                     timeout = true;
-                } else if (cause instanceof InterruptedException || cause instanceof InterruptedIOException
+                } else if (cause instanceof InterruptedException
+                        || cause instanceof InterruptedIOException
                         || cause instanceof CancellationException) {
                     // RequestScope publishes cancellation before interrupting a timed-out fetch.
                     // A source can also interrupt itself before the deadline.
@@ -116,8 +135,8 @@ final class MobileSearchStats {
                 } else if (cause instanceof SearchCoordinator.VerificationRequiredException
                         || verification(cause.getMessage())
                         || (cause instanceof CatPawHost.DrpySourceException
-                            && "drpy_verification_required".equals(
-                                    ((CatPawHost.DrpySourceException) cause).code))) {
+                                && "drpy_verification_required"
+                                        .equals(((CatPawHost.DrpySourceException) cause).code))) {
                     ignore = true;
                 }
             }
@@ -151,21 +170,22 @@ final class MobileSearchStats {
 
     void accept(Cms.Site site, SearchCoordinator.Outcome counted, long ms, boolean matched) {
         if (counted == null) return;
-        IO.execute(() -> {
-            if (!current() || !MobileLineJournal.verify(a, network) || !current()) return;
-            SharedPreferences p = store();
-            Row row = read(p, site);
-            if (counted == SearchCoordinator.Outcome.TIMEOUT) row.timeouts++;
-            else if (counted == SearchCoordinator.Outcome.FAILED) row.failures++;
-            else {
-                if (matched) row.hits++;
-                else row.empty++;
-                row.responseMs += ms;
-            }
-            SharedPreferences.Editor edit = p.edit();
-            if (row.raw.isEmpty()) trim(p, edit);
-            edit.putString(row.key, row.encode()).apply();
-        });
+        IO.execute(
+                () -> {
+                    if (!current() || !MobileLineJournal.verify(a, network) || !current()) return;
+                    SharedPreferences p = store();
+                    Row row = read(p, site);
+                    if (counted == SearchCoordinator.Outcome.TIMEOUT) row.timeouts++;
+                    else if (counted == SearchCoordinator.Outcome.FAILED) row.failures++;
+                    else {
+                        if (matched) row.hits++;
+                        else row.empty++;
+                        row.responseMs += ms;
+                    }
+                    SharedPreferences.Editor edit = p.edit();
+                    if (row.raw.isEmpty()) trim(p, edit);
+                    edit.putString(row.key, row.encode()).apply();
+                });
     }
 
     private SharedPreferences store() {
@@ -186,8 +206,9 @@ final class MobileSearchStats {
             if (freeSlots <= 0) {
                 List<String> keys = new ArrayList<>(all.keySet());
                 // Each value starts with the update time in epoch milliseconds.
-                Collections.sort(keys, (x, y) ->
-                        String.valueOf(all.get(x)).compareTo(String.valueOf(all.get(y))));
+                Collections.sort(
+                        keys,
+                        (x, y) -> String.valueOf(all.get(x)).compareTo(String.valueOf(all.get(y))));
                 for (int i = 0; i < keys.size() - 3840; i++) edit.remove(keys.get(i));
                 freeSlots = 256;
             }
@@ -196,7 +217,8 @@ final class MobileSearchStats {
     }
 
     private String key(Cms.Site site) {
-        return LibraryWire.label(owner + "\n" + MobileLineJournal.bucket(network) + "\n" + site.key);
+        return LibraryWire.label(
+                owner + "\n" + MobileLineJournal.bucket(network) + "\n" + site.key);
     }
 
     private Row read(SharedPreferences p, Cms.Site site) {
@@ -215,10 +237,13 @@ final class MobileSearchStats {
     }
 
     boolean reset(Row row) {
-        if (!current() || row.total() == 0 || !config.sites.contains(row.site)
+        if (!current()
+                || row.total() == 0
+                || !config.sites.contains(row.site)
                 || !row.key.equals(key(row.site))) return false;
         SharedPreferences p = store();
-        if (!row.raw.equals(p.getString(row.key, "")) || !MobileLineJournal.verify(a, network)
+        if (!row.raw.equals(p.getString(row.key, ""))
+                || !MobileLineJournal.verify(a, network)
                 || !current()) return false;
         p.edit().remove(row.key).apply();
         return true;
@@ -249,11 +274,20 @@ final class MobileSearchStats {
 
         private String encode() {
             // A new revision also distinguishes a reset followed by identical counts.
-            return new JSONArray().put(System.currentTimeMillis()).put(UUID.randomUUID().toString())
-                    .put(hits).put(empty).put(failures).put(timeouts).put(responseMs).toString();
+            return new JSONArray()
+                    .put(System.currentTimeMillis())
+                    .put(UUID.randomUUID().toString())
+                    .put(hits)
+                    .put(empty)
+                    .put(failures)
+                    .put(timeouts)
+                    .put(responseMs)
+                    .toString();
         }
 
-        long total() { return hits + empty + failures + timeouts; }
+        long total() {
+            return hits + empty + failures + timeouts;
+        }
 
         private String rate(long count) {
             return count + "/" + total() + "（" + Math.round(100.0 * count / total()) + "%）";
@@ -262,10 +296,20 @@ final class MobileSearchStats {
         String summary() {
             if (total() == 0) return "未采样 · 成功率和耗时未知";
             long responses = hits + empty;
-            String average = responses == 0 ? "未知" : Math.round((double) responseMs / responses) + " 毫秒";
-            return "响应成功 " + rate(responses) + " · 命中 " + rate(hits)
-                    + "\n无匹配 " + empty + " · 失败 " + failures + " · 超时 " + timeouts
-                    + "\n平均响应耗时 " + average;
+            String average =
+                    responses == 0 ? "未知" : Math.round((double) responseMs / responses) + " 毫秒";
+            return "响应成功 "
+                    + rate(responses)
+                    + " · 命中 "
+                    + rate(hits)
+                    + "\n无匹配 "
+                    + empty
+                    + " · 失败 "
+                    + failures
+                    + " · 超时 "
+                    + timeouts
+                    + "\n平均响应耗时 "
+                    + average;
         }
     }
 }

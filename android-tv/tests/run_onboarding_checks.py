@@ -130,6 +130,8 @@ def main() -> int:
     if not dispatch_start < interception < quick_exit:
         raise SystemExit("First-launch press must be captured before app Back shortcuts")
     onboarding = (java / "OnboardingScreen.java").read_text(encoding="utf-8")
+    onboarding_flat = " ".join(onboarding.split())
+    activity_flat = " ".join(activity.split())
     guide = (java / "TvSetupGuide.java").read_text(encoding="utf-8")
     player = (java / "TvAppleGuideStageView.java").read_text(encoding="utf-8")
     for target, labels in {
@@ -156,9 +158,9 @@ def main() -> int:
     show_welcome = tv_text.split("void showFirstWelcome", 1)[1].split(
         "boolean interceptWelcomeKey", 1
     )[0]
-    if ("compactSetup.interceptWelcomeKey(event)" not in onboarding
-            or "screen.prepareTvWelcome(!isReplay && isFreshTvGuideInstall(), isReplay)" not in activity
-            or "&& !isReplay && shouldShowOnLaunch(store)" not in onboarding
+    if ("compactSetup.interceptWelcomeKey(event)" not in onboarding_flat
+            or "screen.prepareTvWelcome(!isReplay && isFreshTvGuideInstall(), isReplay)" not in activity_flat
+            or "&& !isReplay && shouldShowOnLaunch(store)" not in onboarding_flat
             or "scroll.setVisibility(GONE)" not in show_welcome
             or "pinnedExitHost.setVisibility(GONE)" not in show_welcome
             or "Button" in welcome or "setOnClickListener" in welcome

@@ -125,14 +125,17 @@ final class VideoOutput extends FrameLayout
     // A translated Android 15 decoder may pin a full queue per surface switch.
     // On SDR displays prefer transferring one texture. Explicit preferences still win.
     static int defaultMode(Context context) {
-        if (!DecoderRenderersFactory.translatedOutputQuirk(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS))
-            return 0;
+        if (!DecoderRenderersFactory.translatedOutputQuirk(
+                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS)) return 0;
         return !displaySupportsHdr(context) && !detectTvContext(context) ? 1 : 0;
     }
 
     static boolean canTransferTexture(MoviePlayer player) {
-        return player instanceof MpvPlayer || (player != null && player.getClass() == MoviePlayer.class
-                && DecoderRenderersFactory.translatedOutputQuirk(Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS));
+        return player instanceof MpvPlayer
+                || (player != null
+                        && player.getClass() == MoviePlayer.class
+                        && DecoderRenderersFactory.translatedOutputQuirk(
+                                Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS));
     }
 
     static boolean displaySupportsHdr(Context context) {

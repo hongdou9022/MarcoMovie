@@ -14,8 +14,7 @@ final class FtyBaiduStream {
     private static volatile FtyBaiduStream current;
     private static final Map<String, FtyBaiduStream> activeStreams =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.ArrayDeque<String> streamOrder =
-            new java.util.ArrayDeque<>();
+    private static final java.util.ArrayDeque<String> streamOrder = new java.util.ArrayDeque<>();
     private final String id = UUID.randomUUID().toString();
     private final Method read;
     private final CspEngine owner;
@@ -50,8 +49,7 @@ final class FtyBaiduStream {
 
     private static boolean isBaiduLineFlag(String flag) {
         if (flag == null || flag.isEmpty()) return false;
-        return flag.contains("嘟嘟")
-                || "baidu".equals(NetdiskStore.detectDriveKeyFromLineName(flag));
+        return flag.contains("嘟嘟") || "baidu".equals(NetdiskStore.detectDriveKeyFromLineName(flag));
     }
 
     static boolean matches(String flag, String address) {
@@ -65,8 +63,7 @@ final class FtyBaiduStream {
                     && uri.getPort() >= 6677
                     && uri.getPort() < 7000
                     && path != null
-                    && (path.startsWith("/proxy/play/嘟嘟盘/")
-                            || path.startsWith("/proxy/play/百度"));
+                    && (path.startsWith("/proxy/play/嘟嘟盘/") || path.startsWith("/proxy/play/百度"));
         } catch (IllegalArgumentException invalid) {
             return false;
         }
@@ -135,8 +132,7 @@ final class FtyBaiduStream {
     static Object[] resolve(String id, Map<String, String> requestHeaders) throws Exception {
         FtyBaiduStream stream = lookupStream(id);
         MainActivity activity = MainActivity.activeActivity;
-        if (stream == null || activity == null || activity.privateMode)
-            return null;
+        if (stream == null || activity == null || activity.privateMode) return null;
         String cookie =
                 NetdiskCookieSync.authorizedSiteAccounts(
                                 stream.owner.app, stream.owner.accountScope)

@@ -18,11 +18,15 @@ final class DanmakuData {
 
     static String stripIllegalXmlChars(String s) {
         StringBuilder clean = new StringBuilder(s.length());
-        for (int i = 0; i < s.length();) {
+        for (int i = 0; i < s.length(); ) {
             int cp = s.codePointAt(i);
             i += Character.charCount(cp);
-            if (cp == 9 || cp == 10 || cp == 13 || (cp >= 32 && cp <= 0xd7ff)
-                    || (cp >= 0xe000 && cp <= 0xfffd) || cp >= 0x10000) {
+            if (cp == 9
+                    || cp == 10
+                    || cp == 13
+                    || (cp >= 32 && cp <= 0xd7ff)
+                    || (cp >= 0xe000 && cp <= 0xfffd)
+                    || cp >= 0x10000) {
                 clean.appendCodePoint(cp);
             }
         }
@@ -270,7 +274,10 @@ final class DanmakuData {
                         JSONObject o = (JSONObject) item;
                         if (o.has("timeMs") && !o.isNull("timeMs")) {
                             double msVal = parseDoubleValue(o.opt("timeMs"), Double.NaN);
-                            c.time = msVal >= 0 && !Double.isInfinite(msVal) ? Math.round(msVal) : -1L;
+                            c.time =
+                                    msVal >= 0 && !Double.isInfinite(msVal)
+                                            ? Math.round(msVal)
+                                            : -1L;
                         } else {
                             double sec =
                                     parseDoubleValue(
@@ -280,7 +287,10 @@ final class DanmakuData {
                                                             ? o.opt("t")
                                                             : o.opt("timepoint")),
                                             -1d);
-                            c.time = sec >= 0 && !Double.isInfinite(sec) ? Math.round(sec * 1000d) : -1L;
+                            c.time =
+                                    sec >= 0 && !Double.isInfinite(sec)
+                                            ? Math.round(sec * 1000d)
+                                            : -1L;
                         }
                         Object rawMode = o.has("mode") ? o.opt("mode") : o.opt("type");
                         c.mode = parseModeValue(rawMode, 1, false);
@@ -304,7 +314,8 @@ final class DanmakuData {
                                 String[] p = pRaw.split(",");
                                 if (p.length >= 1 && !p[0].trim().isEmpty()) {
                                     double pSec = parseDoubleValue(p[0], -1d);
-                                    if (pSec >= 0d && !Double.isInfinite(pSec)) c.time = Math.round(pSec * 1000d);
+                                    if (pSec >= 0d && !Double.isInfinite(pSec))
+                                        c.time = Math.round(pSec * 1000d);
                                 }
                                 if (p.length > 2) {
                                     String s1 = p[1].trim();

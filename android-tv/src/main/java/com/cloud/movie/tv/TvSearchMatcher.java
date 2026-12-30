@@ -167,7 +167,9 @@ final class TvSearchMatcher {
         final Cms.Video video;
         final HitId hitId;
         List<Hit> alternatives;
-        String displayAnchor; // UI identity only; authorization and playback continue to use hitId().
+        String displayAnchor; // UI identity only; authorization and playback continue to use
+
+        // hitId().
 
         Hit(Cms.Site site, Cms.Video video) {
             this.site = site;
@@ -180,7 +182,7 @@ final class TvSearchMatcher {
         }
 
         String stableKey() {
-            return displayAnchor==null?hitId.stableKey():displayAnchor;
+            return displayAnchor == null ? hitId.stableKey() : displayAnchor;
         }
     }
 
@@ -248,8 +250,8 @@ final class TvSearchMatcher {
     }
 
     private static boolean isSubtitleDelimiter(char c) {
-        return c == ':' || c == '：' || c == '-' || c == '—' || c == '–'
-                || c == '/' || c == '|' || c == '｜' || c == '·';
+        return c == ':' || c == '：' || c == '-' || c == '—' || c == '–' || c == '/' || c == '|'
+                || c == '｜' || c == '·';
     }
 
     private static String stripTitleEdgeNoise(String normalized) {
@@ -306,7 +308,8 @@ final class TvSearchMatcher {
                     return true;
                 }
             } else if (keyCanon.length() >= 3) {
-                // Multi-word ASCII continuation on a clean word boundary (e.g. "Star Wars The Force Awakens").
+                // Multi-word ASCII continuation on a clean word boundary (e.g. "Star Wars The Force
+                // Awakens").
                 return true;
             }
         }
@@ -334,7 +337,8 @@ final class TvSearchMatcher {
                 return true;
             }
         }
-        // Accept trailing CJK title after a foreign-language prefix (e.g. "펜트하우스 顶楼" / "The Penthouse 顶楼").
+        // Accept trailing CJK title after a foreign-language prefix (e.g. "펜트하우스 顶楼" / "The
+        // Penthouse 顶楼").
         if (keyStrict != null
                 && !keyStrict.isEmpty()
                 && containsCjk(keyStrict)
@@ -427,7 +431,8 @@ final class TvSearchMatcher {
             this.qStrict = normalizeStrict(query);
             String qBare = stripTitleEdgeNoise(qStrict);
             this.qCanon = SearchVariants.canonicalSearchKey(qStrict);
-            String cleanedQuery = normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(qStrict));
+            String cleanedQuery =
+                    normalizeStrict(TvTitleNormalizer.normalizeTitleForBackdrop(qStrict));
             String cleanedBare = stripTitleEdgeNoise(cleanedQuery);
             String cleanKey = SearchVariants.canonicalSearchKey(cleanedBare);
             this.qCleanCanon = cleanKey.isEmpty() ? this.qCanon : cleanKey;
@@ -467,8 +472,7 @@ final class TvSearchMatcher {
             this.nonYearTokenCount = nonYear;
         }
 
-        private static void addVariant(
-                Map<String, VariantPair> map, String strict, String canon) {
+        private static void addVariant(Map<String, VariantPair> map, String strict, String canon) {
             if (canon == null || canon.isEmpty()) return;
             if (!map.containsKey(canon)) {
                 map.put(canon, new VariantPair(strict == null ? "" : strict, canon));

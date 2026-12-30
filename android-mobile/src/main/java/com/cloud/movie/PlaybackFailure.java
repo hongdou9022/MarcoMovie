@@ -20,8 +20,10 @@ final class PlaybackFailure {
     static String startReason(int code, int status) {
         if (mediaResponseError(code)) return message(code, status);
         if (code != 2004) return "原片源启动失败";
-        String reason = status == 401 || status == 403 ? "原线路拒绝访问"
-                : status == 404 || status == 410 ? "原线路资源不可用" : "原线路响应异常";
+        String reason =
+                status == 401 || status == 403
+                        ? "原线路拒绝访问"
+                        : status == 404 || status == 410 ? "原线路资源不可用" : "原线路响应异常";
         return reason + (status >= 300 && status <= 599 ? "（HTTP " + status + "）" : "（播放器 2004）");
     }
 

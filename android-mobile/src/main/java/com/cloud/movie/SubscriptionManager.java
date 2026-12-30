@@ -963,8 +963,7 @@ final class SubscriptionManager {
             }
             boolean modified = false;
             if (hasDepots) {
-                JSONArray existing =
-                        rebuiltObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
+                JSONArray existing = rebuiltObj.optJSONArray(com.pilipala.source.Warehouse.DEPOTS);
                 if (existing == null || existing.length() == 0) {
                     rebuiltObj.put(
                             com.pilipala.source.Warehouse.DEPOTS,

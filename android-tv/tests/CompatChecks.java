@@ -361,7 +361,8 @@ public final class CompatChecks {
         }
         List<WatchHistory.Entry> entries = WatchHistory.read(history);
         check(
-                entries.size() == WatchHistory.LIMIT && entries.get(0).id.equals("id200")
+                entries.size() == WatchHistory.LIMIT
+                        && entries.get(0).id.equals("id200")
                         && entries.get(entries.size() - 1).id.equals("id1"),
                 "TV evicts the oldest entry after the 201st distinct title");
         WatchHistory.Entry e = entries.get(12);
@@ -377,7 +378,8 @@ public final class CompatChecks {
                 !new JSONObject(history.substring(1, history.indexOf("}") + 1)).has("url"),
                 "history does not store expiring playback URL");
         check(
-                WatchHistory.read(WatchHistory.remove(history, e.key())).size() == WatchHistory.LIMIT - 1,
+                WatchHistory.read(WatchHistory.remove(history, e.key())).size()
+                        == WatchHistory.LIMIT - 1,
                 "history item removal");
         check(WatchHistory.read("bad JSON").isEmpty(), "invalid history recovers safely");
         WatchHistory.setCorrupted(false);

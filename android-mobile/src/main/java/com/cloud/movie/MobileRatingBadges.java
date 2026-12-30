@@ -64,7 +64,8 @@ final class MobileRatingBadges {
             // One snapshot for this render only. A later render must see any new metadata.
             ImmersivePoster.Ratings local =
                     needDb || needRt ? ImmersivePoster.extractImmediateRatings(video) : null;
-            return new Scores(needDb ? local.douban : doubanScore, needRt ? local.rtPercent : rtPercent);
+            return new Scores(
+                    needDb ? local.douban : doubanScore, needRt ? local.rtPercent : rtPercent);
         }
     }
 
@@ -240,7 +241,9 @@ final class MobileRatingBadges {
                 badge.setTag("detail-tmdb-rating");
                 badge.setContentDescription(formatTmdbScore(st.tmdbScore));
                 addBadgeWithGap(a, host, badge);
-            } else if (!st.hideSetup && !isTmdbConfigured(a) && !TrackingRatingService.hasMdblistKey(a)) {
+            } else if (!st.hideSetup
+                    && !isTmdbConfigured(a)
+                    && !TrackingRatingService.hasMdblistKey(a)) {
                 View guide =
                         createBadgePill(
                                 a,
@@ -477,9 +480,7 @@ final class MobileRatingBadges {
                 KIND_MDBLIST,
                 "MDBList 评分",
                 st.mdblistScore > 0 ? (st.mdblistScore + " / 100") : "未获取",
-                TrackingRatingService.hasMdblistKey(a)
-                        ? "综合多平台加权指数（满分 100）"
-                        : "MDBList 由网站管理员统一配置",
+                TrackingRatingService.hasMdblistKey(a) ? "综合多平台加权指数（满分 100）" : "MDBList 由网站管理员统一配置",
                 TrackingRatingService.hasMdblistKey(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();

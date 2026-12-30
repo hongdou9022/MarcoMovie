@@ -470,26 +470,37 @@ public final class DecoderAudioFallbackChecks {
 
     private static void verifyLegacyDecoderPolicy() {
         for (int mode : new int[] {0, 1, 2, 3}) {
-            check(!DecoderRenderersFactory.shouldProbeRelaxedVideoCodecs(23, mode),
+            check(
+                    !DecoderRenderersFactory.shouldProbeRelaxedVideoCodecs(23, mode),
                     "no relaxed Main10/AVC probes on API 23 in mode " + mode);
-            check(DecoderRenderersFactory.shouldProbeRelaxedVideoCodecs(24, mode) == (mode != 2),
+            check(
+                    DecoderRenderersFactory.shouldProbeRelaxedVideoCodecs(24, mode) == (mode != 2),
                     "API 24+ relaxed probes preserve manual software-only selection " + mode);
         }
         int on = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON;
-        check(DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(25, 512, false, on)
-                        && DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(33, 192, false, on)
-                        && DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(33, 256, true, on),
+        check(
+                DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(25, 512, false, on)
+                        && DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(
+                                33, 192, false, on)
+                        && DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(
+                                33, 256, true, on),
                 "legacy or memory constrained TVs may defer common PCM-compatible audio");
-        check(!DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(26, 193, false, on)
-                        && !DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(26, 0, false, on)
+        check(
+                !DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(26, 193, false, on)
                         && !DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(
-                                23, 128, true, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                                26, 0, false, on)
+                        && !DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(
+                                23,
+                                128,
+                                true,
+                                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                         && !DecoderRenderersFactory.shouldDeferFfmpegForCommonAudio(
                                 23, 128, true, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF),
                 "do not override explicit software preference or extension OFF");
         MediaCodecInfo vendor = fakeCodec("OMX.amlogic.audio.decoder.aac", MimeTypes.AUDIO_AAC);
         MediaCodecInfo platform = fakeCodec("OMX.google.aac.decoder", MimeTypes.AUDIO_AAC);
-        check(!DecoderRenderersFactory.hasReliablePlatformAudioCodec(
+        check(
+                !DecoderRenderersFactory.hasReliablePlatformAudioCodec(
                                 MimeTypes.AUDIO_AAC, Collections.singletonList(vendor))
                         && DecoderRenderersFactory.hasReliablePlatformAudioCodec(
                                 MimeTypes.AUDIO_AAC, Arrays.asList(vendor, platform)),
@@ -497,21 +508,26 @@ public final class DecoderAudioFallbackChecks {
         Format aac = formatOf(MimeTypes.AUDIO_AAC, C.CRYPTO_TYPE_NONE, false);
         Format stereo = aac.buildUpon().setChannelCount(2).build();
         Format mono = aac.buildUpon().setChannelCount(1).build();
-        check(FfmpegAudioRenderer.canDeferForPlatform(stereo, stereo)
+        check(
+                FfmpegAudioRenderer.canDeferForPlatform(stereo, stereo)
                         && FfmpegAudioRenderer.canDeferForPlatform(mono, mono),
                 "accepted mono and stereo AAC defer the first native load");
-        check(!FfmpegAudioRenderer.canDeferForPlatform(stereo, null)
+        check(
+                !FfmpegAudioRenderer.canDeferForPlatform(stereo, null)
                         && !FfmpegAudioRenderer.canDeferForPlatform(stereo, mono),
                 "missing or different platform support keeps FFmpeg available");
-        for (Format f : new Format[] {
-                aac,
-                aac.buildUpon().setChannelCount(Format.NO_VALUE).build(),
-                stereo.buildUpon().setDrmInitData(new DrmInitData("cenc")).build(),
-                stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_AC3).build(),
-                stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3).build(),
-                stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_DTS).build(),
-                stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_TRUEHD).build()}) {
-            check(!FfmpegAudioRenderer.canDeferForPlatform(f, f),
+        for (Format f :
+                new Format[] {
+                    aac,
+                    aac.buildUpon().setChannelCount(Format.NO_VALUE).build(),
+                    stereo.buildUpon().setDrmInitData(new DrmInitData("cenc")).build(),
+                    stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_AC3).build(),
+                    stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3).build(),
+                    stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_DTS).build(),
+                    stereo.buildUpon().setSampleMimeType(MimeTypes.AUDIO_TRUEHD).build()
+                }) {
+            check(
+                    !FfmpegAudioRenderer.canDeferForPlatform(f, f),
                     "no lazy path for DRM, unknown channel count or surround " + f.sampleMimeType);
         }
         check(!FfmpegLibrary.isLoaded(), "querying library load state must not trigger JNI");
@@ -525,8 +541,21 @@ public final class DecoderAudioFallbackChecks {
         TvHardwareCapability.Report base =
                 TvHardwareCapability.evaluate(
                         new TvHardwareCapability.Snapshot(
-                                24, 1536L << 20, 256, 256L << 20, true, 1, 2, 0,
-                                false, 1, false, false, "", false, false));
+                                24,
+                                1536L << 20,
+                                256,
+                                256L << 20,
+                                true,
+                                1,
+                                2,
+                                0,
+                                false,
+                                1,
+                                false,
+                                false,
+                                "",
+                                false,
+                                false));
         TvHardwareCapability.resetForTest();
         TvHardwareCapability.Report first = TvHardwareCapability.probe(null);
         for (int i = 0; i < 300; i++) {
@@ -543,18 +572,23 @@ public final class DecoderAudioFallbackChecks {
         TvHardwareCapability.Report changed = plugged.withHdmiFormats("E-AC3");
         check("E-AC3".equals(changed.snapshot.hdmiFormatsSummary), "changed HDMI formats");
         TvHardwareCapability.Report unplugged = changed.withHdmiFormats("");
-        check(!unplugged.hdmiPassthrough.supported && !base.hdmiPassthrough.supported,
+        check(
+                !unplugged.hdmiPassthrough.supported && !base.hdmiPassthrough.supported,
                 "disconnect and static report stay independent");
-        check(!base.snapshot.hasHdmiPassthrough && plugged.snapshot.hasHdmiPassthrough,
+        check(
+                !base.snapshot.hasHdmiPassthrough && plugged.snapshot.hasHdmiPassthrough,
                 "older observations remain immutable");
-        check(base.seekPreview.supported == plugged.seekPreview.supported
+        check(
+                base.seekPreview.supported == plugged.seekPreview.supported
                         && base.episodeCards.supported == unplugged.episodeCards.supported
-                        && changed.snapshot.cpuCores == 1 && changed.snapshot.amLowRam,
+                        && changed.snapshot.cpuCores == 1
+                        && changed.snapshot.amLowRam,
                 "audio changes preserve hardware constraints");
     }
 
     private static void verifyExternalAudioRoutes() {
-        check(TvHardwareCapability.allowPassthrough(true, 0, 0)
+        check(
+                TvHardwareCapability.allowPassthrough(true, 0, 0)
                         && !TvHardwareCapability.allowPassthrough(false, 0, 0)
                         && !TvHardwareCapability.allowPassthrough(true, 1, 0)
                         && !TvHardwareCapability.allowPassthrough(true, 0, 4),
@@ -564,59 +598,103 @@ public final class DecoderAudioFallbackChecks {
         TvHardwareCapability.OutputDeviceSnapshot hdmi =
                 output(AudioDeviceInfo.TYPE_HDMI_EARC, 2, 5, 6, 7, 29, 14, 32);
         String arc = TvHardwareCapability.parseOemExternalAudioRoute("HDMI eARC", "earc_on");
-        check("HDMI eARC".equals(arc)
-                        && TvHardwareCapability.parseOemExternalAudioRoute("TV Speaker", "earc_on").isEmpty()
-                        && TvHardwareCapability.parseOemExternalAudioRoute("HDMI eARC", "earc_off").isEmpty(),
+        check(
+                "HDMI eARC".equals(arc)
+                        && TvHardwareCapability.parseOemExternalAudioRoute("TV Speaker", "earc_on")
+                                .isEmpty()
+                        && TvHardwareCapability.parseOemExternalAudioRoute("HDMI eARC", "earc_off")
+                                .isEmpty(),
                 "stale OEM eARC flags cannot override an internal output or disconnection");
         TvHardwareCapability.PassthroughProbe vidaa =
                 TvHardwareCapability.evaluatePassthrough(
                         Collections.singletonList(speaker), null, null, null, arc);
-        check("HDMI eARC · AC3/E-AC3".equals(vidaa.summary)
+        check(
+                "HDMI eARC · AC3/E-AC3".equals(vidaa.summary)
                         && "ac3,eac3".equals(vidaa.mpvSpdifFormats)
                         && vidaa.verifiedAudioApiEncodings.length == 3,
                 "verified VIDAA eARC speaker HAL excludes PCM and vendor-only encodings");
-        check(TvHardwareCapability.evaluatePassthrough(
-                        Collections.singletonList(speaker), new int[] {5, 6}, null, new int[] {5}, "")
+        check(
+                TvHardwareCapability.evaluatePassthrough(
+                                Collections.singletonList(speaker),
+                                new int[] {5, 6},
+                                null,
+                                new int[] {5},
+                                "")
                         == TvHardwareCapability.PassthroughProbe.NONE,
                 "built-in speakers, direct profiles and settings alone do not prove an external output");
-        check(TvHardwareCapability.evaluatePassthrough(
-                        Collections.singletonList(output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 2)),
-                        null, null, null, arc) == TvHardwareCapability.PassthroughProbe.NONE,
+        check(
+                TvHardwareCapability.evaluatePassthrough(
+                                Collections.singletonList(
+                                        output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 2)),
+                                null,
+                                null,
+                                null,
+                                arc)
+                        == TvHardwareCapability.PassthroughProbe.NONE,
                 "OEM hints alone must never invent AC3 support on PCM-only speakers");
         TvHardwareCapability.PassthroughProbe full =
                 TvHardwareCapability.evaluatePassthrough(
                         Arrays.asList(hdmi, speaker), null, null, null, "");
-        check("ac3,eac3,dts,dts-hd,truehd".equals(full.mpvSpdifFormats)
+        check(
+                "ac3,eac3,dts,dts-hd,truehd".equals(full.mpvSpdifFormats)
                         && full.verifiedAudioApiEncodings.length == 5,
                 "only eARC device encodings count when speaker and eARC are both present");
         TvHardwareCapability.PassthroughProbe optical =
                 TvHardwareCapability.evaluatePassthrough(
-                        Collections.singletonList(output(AudioDeviceInfo.TYPE_LINE_DIGITAL, 2, 5, 7)),
-                        new int[] {6, 14}, null, null, "");
-        check("光纤/同轴 · AC3/DTS".equals(optical.summary)
+                        Collections.singletonList(
+                                output(AudioDeviceInfo.TYPE_LINE_DIGITAL, 2, 5, 7)),
+                        new int[] {6, 14},
+                        null,
+                        null,
+                        "");
+        check(
+                "光纤/同轴 · AC3/DTS".equals(optical.summary)
                         && "ac3,dts".equals(optical.mpvSpdifFormats),
                 "optical output excludes HDMI-only formats");
         TvHardwareCapability.PassthroughProbe dual =
                 TvHardwareCapability.evaluatePassthrough(
                         Arrays.asList(hdmi, output(AudioDeviceInfo.TYPE_LINE_DIGITAL, 2, 5, 6, 7)),
-                        new int[] {6, 14}, new int[] {6, 14}, null, "");
-        check("ac3,dts".equals(dual.mpvSpdifFormats),
+                        new int[] {6, 14},
+                        new int[] {6, 14},
+                        null,
+                        "");
+        check(
+                "ac3,dts".equals(dual.mpvSpdifFormats),
                 "when the active device is ambiguous only common digital encodings survive");
         TvHardwareCapability.PassthroughProbe direct =
                 TvHardwareCapability.evaluatePassthrough(
                         Collections.singletonList(output(AudioDeviceInfo.TYPE_HDMI_ARC, 2, 13)),
-                        new int[] {5, 6}, null, null, "");
-        check("ac3,eac3".equals(direct.mpvSpdifFormats),
+                        new int[] {5, 6},
+                        null,
+                        null,
+                        "");
+        check(
+                "ac3,eac3".equals(direct.mpvSpdifFormats),
                 "a direct playback profile can fill a missing external HDMI codec list");
-        check(TvHardwareCapability.evaluatePassthrough(
-                        Collections.singletonList(output(AudioDeviceInfo.TYPE_LINE_DIGITAL, 13)),
-                        null, null, null, "") == TvHardwareCapability.PassthroughProbe.NONE,
+        check(
+                TvHardwareCapability.evaluatePassthrough(
+                                Collections.singletonList(
+                                        output(AudioDeviceInfo.TYPE_LINE_DIGITAL, 13)),
+                                null,
+                                null,
+                                null,
+                                "")
+                        == TvHardwareCapability.PassthroughProbe.NONE,
                 "IEC61937 without a codec list never assumes AC3/DTS support");
-        for (int type : new int[] {AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                AudioDeviceInfo.TYPE_USB_HEADSET}) {
-            check(TvHardwareCapability.evaluatePassthrough(
-                            Arrays.asList(hdmi, output(type, 2)), new int[] {6}, new int[] {7}, null, arc)
+        for (int type :
+                new int[] {
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLE_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET
+                }) {
+            check(
+                    TvHardwareCapability.evaluatePassthrough(
+                                    Arrays.asList(hdmi, output(type, 2)),
+                                    new int[] {6},
+                                    new int[] {7},
+                                    null,
+                                    arc)
                             == TvHardwareCapability.PassthroughProbe.NONE,
                     "headphone route takes priority over stale HDMI capabilities " + type);
         }
@@ -626,9 +704,13 @@ public final class DecoderAudioFallbackChecks {
         check("ac3,eac3,dts".equals(legacy.mpvSpdifFormats), "API 23 HDMI plug encodings");
         TvHardwareCapability.PassthroughProbe manual =
                 TvHardwareCapability.evaluatePassthrough(
-                        Collections.singletonList(hdmi), null, null,
-                        TvHardwareCapability.parseEncodedSurroundFormats("6, 2, 18, invalid, 7"), "");
-        check("eac3,dts".equals(manual.mpvSpdifFormats)
+                        Collections.singletonList(hdmi),
+                        null,
+                        null,
+                        TvHardwareCapability.parseEncodedSurroundFormats("6, 2, 18, invalid, 7"),
+                        "");
+        check(
+                "eac3,dts".equals(manual.mpvSpdifFormats)
                         && manual.verifiedAudioApiEncodings.length == 2,
                 "manual surround allowlist only narrows verified formats");
     }
@@ -663,8 +745,7 @@ public final class DecoderAudioFallbackChecks {
         // 3. Normalizes Android API 34 ENCODING_DTS_HD_MA (29) to Media3 C.ENCODING_DTS_HD (8)
         int[] mergedDtsMa =
                 DecoderRenderersFactory.selectMergedPassthroughEncodings(
-                        new int[] {AudioFormat.ENCODING_DTS_HD_MA},
-                        new int[] {C.ENCODING_AC3});
+                        new int[] {AudioFormat.ENCODING_DTS_HD_MA}, new int[] {C.ENCODING_AC3});
         check(
                 mergedDtsMa != null
                         && mergedDtsMa.length == 3

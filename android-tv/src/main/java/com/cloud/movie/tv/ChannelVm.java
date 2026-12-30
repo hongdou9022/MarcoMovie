@@ -44,11 +44,9 @@ final class ChannelVm {
             Pattern.compile(
                     "(?i)(?<![0-9A-Za-z])(2160|1440|1080|720|576|480)([pi])(?:\\s*/?\\s*(24|25|30|50|60)(?:\\s*(?:fps|hz|帧))?)?(?![0-9A-Za-z])");
     private static final Pattern INTERLACE_WORD_PATTERN =
-            Pattern.compile(
-                    "(?i)(?:隔行扫描|隔行扫|隔行|交错扫描|交错|(?<![A-Za-z])interlaced(?![A-Za-z]))");
+            Pattern.compile("(?i)(?:隔行扫描|隔行扫|隔行|交错扫描|交错|(?<![A-Za-z])interlaced(?![A-Za-z]))");
     private static final Pattern PROGRESSIVE_WORD_PATTERN =
-            Pattern.compile(
-                    "(?i)(?:逐行扫描|逐行扫|逐行|(?<![A-Za-z])progressive(?![A-Za-z]))");
+            Pattern.compile("(?i)(?:逐行扫描|逐行扫|逐行|(?<![A-Za-z])progressive(?![A-Za-z]))");
     private static final Pattern FPS_RATE_PATTERN =
             Pattern.compile(
                     "(?i)(?<![0-9A-Za-z])(24|25|30|48|50|60|120)\\s*(fps|hz|帧)(?![0-9A-Za-z])");
@@ -58,8 +56,7 @@ final class ChannelVm {
     private static final Pattern BRACKET_4K_PATTERN =
             Pattern.compile("(?i)(?<![0-9A-Za-z])(8K|4K|2K)(?![0-9A-Za-z])");
     private static final Pattern DELIMITED_4K_PATTERN =
-            Pattern.compile(
-                    "(?i)(?<=[\\s_·/|])(8K|4K|2K)(?=$|[\\s\\-_·/|\\u4e00-\\u9fff])");
+            Pattern.compile("(?i)(?<=[\\s_·/|])(8K|4K|2K)(?=$|[\\s\\-_·/|\\u4e00-\\u9fff])");
     private static final Pattern EXTRA_SPEC_PATTERN =
             Pattern.compile(
                     "(?i)(?<![0-9A-Za-z])(HDR10\\+|HDR10|HDR|HLG|HEVC|H\\.?265|H\\.?264|AVC|AVS[23]|10bit|8bit|UHD|FHD)(?![0-9A-Za-z])");
@@ -79,7 +76,8 @@ final class ChannelVm {
         List<String> rateTags = new ArrayList<>();
         List<String> extraTags = new ArrayList<>();
 
-        // 1. Inspect bracketed groups first so "(欧洲 1080i)" keeps "(欧洲)" while "[1080i 隔行]" drops cleanly.
+        // 1. Inspect bracketed groups first so "(欧洲 1080i)" keeps "(欧洲)" while "[1080i 隔行]" drops
+        // cleanly.
         StringBuffer afterBrackets = new StringBuffer();
         Matcher bm = BRACKET_GROUP.matcher(original);
         while (bm.find()) {
@@ -112,8 +110,11 @@ final class ChannelVm {
         cleaned = cleaned.replaceAll("\\s{2,}", " ");
         cleaned = DANGLING_EDGE.matcher(cleaned).replaceAll("").trim();
 
-        // Preserve dedicated channel identities such as "CCTV-4K" / "CCTV-8K" / degenerate all-spec names.
-        if (cleaned.isEmpty() || cleaned.equalsIgnoreCase("CCTV") || cleaned.equalsIgnoreCase("CGTN")) {
+        // Preserve dedicated channel identities such as "CCTV-4K" / "CCTV-8K" / degenerate all-spec
+        // names.
+        if (cleaned.isEmpty()
+                || cleaned.equalsIgnoreCase("CCTV")
+                || cleaned.equalsIgnoreCase("CGTN")) {
             return new TitleSpec(original, Collections.emptyList());
         }
 
@@ -244,14 +245,19 @@ final class ChannelVm {
         km.appendTail(sb);
         s = sb.toString();
 
-        // Extra technical specs (HDR, HEVC, H265, UHD, FHD, 10bit) when inside brackets or alongside res/scan
+        // Extra technical specs (HDR, HEVC, H265, UHD, FHD, 10bit) when inside brackets or
+        // alongside res/scan
         boolean hasResOrScan =
                 !resolutionTags.isEmpty() || !scanTags.isEmpty() || !rateTags.isEmpty();
         if (insideBrackets || hasResOrScan) {
             sb = new StringBuffer();
             Matcher em = EXTRA_SPEC_PATTERN.matcher(s);
             while (em.find()) {
-                String tok = em.group(1).toUpperCase(Locale.ROOT).replace("H.265", "H265").replace("H.264", "H264");
+                String tok =
+                        em.group(1)
+                                .toUpperCase(Locale.ROOT)
+                                .replace("H.265", "H265")
+                                .replace("H.264", "H264");
                 if ("H265".equals(tok)) tok = "HEVC";
                 extraTags.add(tok);
                 em.appendReplacement(sb, " ");
@@ -322,7 +328,8 @@ final class ChannelVm {
         String nextRow = "";
         if (guide != null) {
             for (LiveEpgService.Program program :
-                    guide.programsFor(channel.id, channel.options.get("tvg-name"), rawName, nowMs)) {
+                    guide.programsFor(
+                            channel.id, channel.options.get("tvg-name"), rawName, nowMs)) {
                 if (current == null && program.isLiveAt(nowMs)) current = program;
                 if (program.startMs > nowMs && next.size() < MAX_UPCOMING) {
                     String label = withRange(program.timeRangeLabel(), program.title);

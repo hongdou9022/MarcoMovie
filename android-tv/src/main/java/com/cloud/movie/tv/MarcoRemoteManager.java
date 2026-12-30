@@ -106,7 +106,8 @@ final class MarcoRemoteManager {
         String id = getActiveClientId();
         if (id == null) return null;
         for (MarcoRemoteServer.PairedClient c : listPairedClients()) {
-            if (id.equals(c.clientId)) return TvPairNotes.tail(id) + " · " + TvPairNotes.clean(c.clientName, 64);
+            if (id.equals(c.clientId))
+                return TvPairNotes.tail(id) + " · " + TvPairNotes.clean(c.clientName, 64);
         }
         return null;
     }
@@ -179,8 +180,12 @@ final class MarcoRemoteManager {
                                                 public void run() {
                                                     if (destroyed || a.isFinishing()) return;
                                                     if (connected) {
-                                                        a.toast("手机遥控已连接：" + TvPairNotes.tail(clientId)
-                                                                + " · " + TvPairNotes.clean(clientName, 64));
+                                                        a.toast(
+                                                                "手机遥控已连接："
+                                                                        + TvPairNotes.tail(clientId)
+                                                                        + " · "
+                                                                        + TvPairNotes.clean(
+                                                                                clientName, 64));
                                                     }
                                                 }
                                             });
@@ -261,11 +266,11 @@ final class MarcoRemoteManager {
             }
             credentialStore.saveState(kept, revoked);
         }
-        CloudTvLanBridge.revoke(a,clientId);
+        CloudTvLanBridge.revoke(a, clientId);
     }
 
     void revokeAllClients() {
-        List<MarcoRemoteServer.PairedClient> former=listPairedClients();
+        List<MarcoRemoteServer.PairedClient> former = listPairedClients();
         MarcoRemoteServer s = server;
         if (s != null) {
             s.revokeAllClients();
@@ -278,7 +283,8 @@ final class MarcoRemoteManager {
             credentialStore.saveState(
                     Collections.<MarcoRemoteServer.PairedClient>emptyList(), revoked);
         }
-        for (MarcoRemoteServer.PairedClient client:former) CloudTvLanBridge.revoke(a,client.clientId);
+        for (MarcoRemoteServer.PairedClient client : former)
+            CloudTvLanBridge.revoke(a, client.clientId);
     }
 
     void registerActiveInput(
@@ -523,7 +529,9 @@ final class MarcoRemoteManager {
                         // Before local notes existed each stored client had only one grant.
                         String localId = obj.optString("localPairId", cid);
                         if (!localId.matches("[0-9a-f]{32}")) localId = cid;
-                        out.add(new MarcoRemoteServer.PairedClient(cid, name, hash, pairedAt, localId));
+                        out.add(
+                                new MarcoRemoteServer.PairedClient(
+                                        cid, name, hash, pairedAt, localId));
                     }
                 }
             } catch (Throwable ignored) {

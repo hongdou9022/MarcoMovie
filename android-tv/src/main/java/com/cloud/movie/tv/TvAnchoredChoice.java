@@ -20,6 +20,7 @@ import android.widget.TextView;
 /** Remote-first, content-width menu. Larger forms use the regular settings dialog. */
 final class TvAnchoredChoice {
     static final String TAG_OWNED_POPUP = "tv-anchored-choice";
+
     interface OnChoice {
         void select(int index);
     }
@@ -176,8 +177,15 @@ final class TvAnchoredChoice {
                         }
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             userMovedFocus[0] = true;
-                            int next = Math.max(0, Math.min(rows.length - 1,
-                                    index + (key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1)));
+                            int next =
+                                    Math.max(
+                                            0,
+                                            Math.min(
+                                                    rows.length - 1,
+                                                    index
+                                                            + (key == KeyEvent.KEYCODE_DPAD_UP
+                                                                    ? -1
+                                                                    : 1)));
                             if (next != index) rows[next].requestFocus();
                         }
                         return true;

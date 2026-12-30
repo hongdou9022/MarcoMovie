@@ -25,12 +25,16 @@ final class MobileViewingReceipt {
     }
 
     // Only a rejected, optional history pointer can leave a valid progress change to retry.
-    static boolean retryProgress(int status, JSONObject error, JSONObject request,
-            JSONObject item, History history) throws Exception {
+    static boolean retryProgress(
+            int status, JSONObject error, JSONObject request, JSONObject item, History history)
+            throws Exception {
         JSONArray sent = request.getJSONArray("operations");
-        if (status != 409 || !"conflict".equals(error.optString("error"))
-                || error.optInt("opIndex", -1) != 1 || !item.has("resumeRevision")
-                || !"progress".equals(item.optString("type")) || sent.length() != 2) return false;
+        if (status != 409
+                || !"conflict".equals(error.optString("error"))
+                || error.optInt("opIndex", -1) != 1
+                || !item.has("resumeRevision")
+                || !"progress".equals(item.optString("type"))
+                || sent.length() != 2) return false;
         JSONObject pointer = sent.getJSONObject(1);
         if (!"history.update".equals(pointer.optString("type"))) return false;
         JSONObject current = history.find(pointer.getString("mediaId"));
@@ -46,7 +50,8 @@ final class MobileViewingReceipt {
     }
 
     static boolean ownsPart(String current, JSONObject sent) throws JSONException {
-        return current != null && new JSONObject(current).optString("stamp").equals(sent.getString("stamp"));
+        return current != null
+                && new JSONObject(current).optString("stamp").equals(sent.getString("stamp"));
     }
 
     // Do not clear a later local choice when an old takeover receipt arrives again.

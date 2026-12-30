@@ -128,13 +128,18 @@ final class TvDualStackHttp {
         static final ThreadPoolExecutor WORKERS = workers();
 
         private static ThreadPoolExecutor workers() {
-            ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                    8, 8, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<Runnable>(32),
-                    r -> {
-                        Thread thread = new Thread(r, "tv-search-dns");
-                        thread.setDaemon(true);
-                        return thread;
-                    });
+            ThreadPoolExecutor pool =
+                    new ThreadPoolExecutor(
+                            8,
+                            8,
+                            30L,
+                            TimeUnit.SECONDS,
+                            new LinkedBlockingQueue<Runnable>(32),
+                            r -> {
+                                Thread thread = new Thread(r, "tv-search-dns");
+                                thread.setDaemon(true);
+                                return thread;
+                            });
             pool.allowCoreThreadTimeOut(true);
             return pool;
         }
@@ -151,11 +156,15 @@ final class TvDualStackHttp {
                 Throwable cause = error.getCause();
                 if (cause instanceof UnknownHostException) throw (UnknownHostException) cause;
                 if (cause instanceof RuntimeException) throw (RuntimeException) cause;
-                throw (UnknownHostException) new UnknownHostException("DNS failed").initCause(cause);
-            } catch (InterruptedException | TimeoutException | CancellationException
+                throw (UnknownHostException)
+                        new UnknownHostException("DNS failed").initCause(cause);
+            } catch (InterruptedException
+                    | TimeoutException
+                    | CancellationException
                     | RejectedExecutionException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-                throw (UnknownHostException) new UnknownHostException("DNS stopped").initCause(error);
+                throw (UnknownHostException)
+                        new UnknownHostException("DNS stopped").initCause(error);
             } finally {
                 RequestScope.offCancel(cancel);
                 task.cancel(true);
@@ -170,9 +179,10 @@ final class TvDualStackHttp {
                     throw new UnknownHostException("hostname == null");
                 }
                 Dns delegate = systemLookupDelegate;
-                List<InetAddress> raw = RequestScope.remainingBudgetMs() == Long.MAX_VALUE
-                        ? delegate.lookup(hostname)
-                        : SearchDns.lookup(delegate, hostname);
+                List<InetAddress> raw =
+                        RequestScope.remainingBudgetMs() == Long.MAX_VALUE
+                                ? delegate.lookup(hostname)
+                                : SearchDns.lookup(delegate, hostname);
                 return Cms.orderDualStackAddresses(raw);
             };
 
@@ -284,10 +294,11 @@ final class TvDualStackHttp {
         static synchronized OkHttpClient.Builder newBuilder(
                 SSLSocketFactory factory, X509TrustManager manager) {
             if (template == null) {
-                template = new OkHttpClient.Builder()
-                        .proxySelector(DYNAMIC_PROXY_SELECTOR)
-                        .sslSocketFactory(factory, manager)
-                        .build();
+                template =
+                        new OkHttpClient.Builder()
+                                .proxySelector(DYNAMIC_PROXY_SELECTOR)
+                                .sslSocketFactory(factory, manager)
+                                .build();
             }
             return template.newBuilder();
         }
@@ -340,8 +351,7 @@ final class TvDualStackHttp {
         ScopedHostDns(String targetHost, List<InetAddress> scopedAddresses, Dns fallback) {
             this.targetHostLower =
                     targetHost == null ? "" : targetHost.trim().toLowerCase(Locale.ROOT);
-            this.scopedAddresses =
-                    Collections.unmodifiableList(new ArrayList<>(scopedAddresses));
+            this.scopedAddresses = Collections.unmodifiableList(new ArrayList<>(scopedAddresses));
             List<String> keys = new ArrayList<>(this.scopedAddresses.size());
             for (InetAddress addr : this.scopedAddresses) {
                 if (addr != null) keys.add(addr.getHostAddress());
@@ -515,9 +525,7 @@ final class TvDualStackHttp {
             boolean hasPinned = pinnedAddrs != null && !pinnedAddrs.isEmpty();
             OkHttpClient baseClient =
                     hasPinned
-                            ? (useDohPool
-                                    ? SharedClients.DOH_CLIENT
-                                    : SharedClients.PINNED_CLIENT)
+                            ? (useDohPool ? SharedClients.DOH_CLIENT : SharedClients.PINNED_CLIENT)
                             : SharedClients.SYSTEM_CLIENT;
 
             OkHttpClient.Builder cb =
@@ -540,9 +548,7 @@ final class TvDualStackHttp {
             if (remaining < Integer.MAX_VALUE) cb.callTimeout(remaining, TimeUnit.MILLISECONDS);
 
             if (hasPinned) {
-                cb.dns(
-                        new ScopedHostDns(
-                                url.getHost(), pinnedAddrs, DUAL_STACK_SYSTEM_DNS));
+                cb.dns(new ScopedHostDns(url.getHost(), pinnedAddrs, DUAL_STACK_SYSTEM_DNS));
                 // Avoid double-connecting a single pinned endpoint on error, while allowing
                 // automatic failover across multiple resolved addresses (e.g. IPv4 -> IPv6).
                 cb.retryOnConnectionFailure(pinnedAddrs.size() > 1);
@@ -599,16 +605,28 @@ final class TvDualStackHttp {
                 String sendMethod = "GET".equals(upperMethod) ? "POST" : upperMethod;
                 // CMS handles redirects explicitly. A buffered form must not be replayed
                 // inside OkHttp (for example on a 503 with Retry-After: 0).
-                RequestBody body = new RequestBody() {
-                    @Override public MediaType contentType() { return mt; }
-                    @Override public long contentLength() { return payload.length; }
-                    @Override public void writeTo(okio.BufferedSink sink) throws IOException {
-                        sink.write(payload);
-                    }
-                    @Override public boolean isOneShot() {
-                        return !followRedirects && "POST".equals(sendMethod);
-                    }
-                };
+                RequestBody body =
+                        new RequestBody() {
+                            @Override
+                            public MediaType contentType() {
+                                return mt;
+                            }
+
+                            @Override
+                            public long contentLength() {
+                                return payload.length;
+                            }
+
+                            @Override
+                            public void writeTo(okio.BufferedSink sink) throws IOException {
+                                sink.write(payload);
+                            }
+
+                            @Override
+                            public boolean isOneShot() {
+                                return !followRedirects && "POST".equals(sendMethod);
+                            }
+                        };
                 rb.method(sendMethod, body);
             } else if ("HEAD".equals(upperMethod)) {
                 rb.head();
@@ -656,7 +674,8 @@ final class TvDualStackHttp {
             } else if (explicitSslFactory != null) {
                 X509TrustManager tm = extractTrustManager(explicitSslFactory, 0);
                 if (tm == null) {
-                    throw new javax.net.ssl.SSLException("Missing trust manager for explicit TLS factory");
+                    throw new javax.net.ssl.SSLException(
+                            "Missing trust manager for explicit TLS factory");
                 }
                 cb.sslSocketFactory(explicitSslFactory, tm);
             }

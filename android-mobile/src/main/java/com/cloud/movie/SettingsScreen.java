@@ -557,8 +557,13 @@ final class SettingsScreen {
     }
 
     void link(String title, String detail, String key, Runnable action) {
-        if ("settings-import".equals(key)||"settings-source-manager".equals(key)||"settings-live-import".equals(key)
-            ||"settings-qr-remote-console".equals(key)||"settings-refresh-subs".equals(key)||"settings-depots".equals(key)||"settings-source-check".equals(key))return;
+        if ("settings-import".equals(key)
+                || "settings-source-manager".equals(key)
+                || "settings-live-import".equals(key)
+                || "settings-qr-remote-console".equals(key)
+                || "settings-refresh-subs".equals(key)
+                || "settings-depots".equals(key)
+                || "settings-source-check".equals(key)) return;
         boolean tv = a.isTvDevice();
         LinearLayout row = a.row();
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -3170,7 +3175,8 @@ final class SettingsScreen {
                                         a.prefs.getString(Prefs.LIVE_NAME, "自定义直播源"));
                             }
                             try {
-                                ConfigLibrary lib = ConfigLibrary.forWebsiteClient(a.configStore.directory);
+                                ConfigLibrary lib =
+                                        ConfigLibrary.forWebsiteClient(a.configStore.directory);
                                 org.json.JSONArray subs = new org.json.JSONArray();
                                 for (ConfigLibrary.Entry entry : lib.entries()) {
                                     String rawSub = lib.raw(entry);
@@ -3280,9 +3286,10 @@ final class SettingsScreen {
                                                                             != null) {
                                                                         try {
                                                                             ConfigLibrary lib =
-                                                                                    ConfigLibrary.forWebsiteClient(
-                                                                                            a.configStore
-                                                                                                    .directory);
+                                                                                    ConfigLibrary
+                                                                                            .forWebsiteClient(
+                                                                                                    a.configStore
+                                                                                                            .directory);
                                                                             for (int idx = 0;
                                                                                     idx
                                                                                             < savedSubscriptions

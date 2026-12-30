@@ -261,6 +261,7 @@ final class TmdbService {
     // Take one snapshot for both credential and destination, including during logout/rotation.
     static final class Endpoint {
         final String key, base, language;
+
         Endpoint(MainActivity a) {
             MobileWebsiteMetadata w = website(a);
             key = w.tmdbKey;
@@ -991,12 +992,12 @@ final class TmdbService {
             Pattern.compile(
                     "(?i)(?:[\\s·:：\\-—]*(?:[（(\\[【]\\s*)?(?:最终季|完结篇|Final\\s+Season)(?:\\s*[)）\\]】])?)+$");
     private static final Pattern DELIMITED_YEAR_PATTERN =
-            Pattern.compile("(?:[（(\\[【]\\s*((?:19|20)\\d{2})\\s*[)）\\]】]|\\s+((?:19|20)\\d{2})\\s*$)");
+            Pattern.compile(
+                    "(?:[（(\\[【]\\s*((?:19|20)\\d{2})\\s*[)）\\]】]|\\s+((?:19|20)\\d{2})\\s*$)");
 
     static String extractDelimitedReleaseYear(String title) {
         if (title == null || title.trim().isEmpty()) return "";
-        int maxPlausibleYear =
-                java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
+        int maxPlausibleYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
         Matcher m = DELIMITED_YEAR_PATTERN.matcher(title.trim());
         String found = "";
         while (m.find()) {
@@ -1826,8 +1827,7 @@ final class TmdbService {
                             if (a.isFinishing()
                                     || ticket != a.generation
                                     || (scope != null
-                                            && !scope.matchesSession(
-                                                    a.config, a.privateMode))) {
+                                            && !scope.matchesSession(a.config, a.privateMode))) {
                                 return;
                             }
                             hit = searchSmartHitSync(a, smart, lang);
@@ -1869,8 +1869,7 @@ final class TmdbService {
                             }
                             return;
                         }
-                        if (scope != null && !scope.matchesSession(a.config, a.privateMode))
-                            return;
+                        if (scope != null && !scope.matchesSession(a.config, a.privateMode)) return;
 
                         boolean isTv = "tv".equals(hit.optString("media_type", "tv"));
                         int id = hit.optInt("id", 0);
@@ -2337,8 +2336,13 @@ final class TmdbService {
                 }
             }
             okhttp3.OkHttpClient client = getTmdbOkHttpClient();
-            if (urlStr.contains("api_key=") || (headers != null && headers.containsKey("Authorization")))
-                client = client.newBuilder().followRedirects(false).followSslRedirects(false).build();
+            if (urlStr.contains("api_key=")
+                    || (headers != null && headers.containsKey("Authorization")))
+                client =
+                        client.newBuilder()
+                                .followRedirects(false)
+                                .followSslRedirects(false)
+                                .build();
             okhttp3.Call call = client.newCall(rb.build());
             Runnable cancelHook = call::cancel;
             RequestScope.onCancel(cancelHook);
@@ -2360,7 +2364,8 @@ final class TmdbService {
         }
         Cms.ensureApi23RootTrust();
         HttpURLConnection conn = ProxyAddress.openHttpConnection(u);
-        if (urlStr.contains("api_key=") || (headers != null && headers.containsKey("Authorization")))
+        if (urlStr.contains("api_key=")
+                || (headers != null && headers.containsKey("Authorization")))
             conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(15000);

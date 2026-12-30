@@ -39,7 +39,11 @@ public final class Cms {
             new ConcurrentHashMap<>();
     private static final ExecutorService DOH_EXECUTOR =
             new ThreadPoolExecutor(
-                    4, 4, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<Runnable>(64),
+                    4,
+                    4,
+                    0L,
+                    TimeUnit.MILLISECONDS,
+                    new LinkedBlockingQueue<Runnable>(64),
                     r -> {
                         Thread t = new Thread(r, "cms-doh");
                         t.setDaemon(true);
@@ -404,7 +408,8 @@ public final class Cms {
 
     static String scoreText(Video v) {
         // A label in remarks can introduce a value at the start of the description.
-        return (v.remarks == null ? "" : v.remarks) + " "
+        return (v.remarks == null ? "" : v.remarks)
+                + " "
                 + (v.description == null ? "" : v.description);
     }
 
@@ -2035,11 +2040,7 @@ public final class Cms {
             Class<?> cls = Class.forName("com.cloud.movie.tv.TvDualStackHttp");
             java.lang.reflect.Method m =
                     cls.getDeclaredMethod(
-                            "openConnection",
-                            URL.class,
-                            List.class,
-                            boolean.class,
-                            boolean.class);
+                            "openConnection", URL.class, List.class, boolean.class, boolean.class);
             m.setAccessible(true);
             return m;
         } catch (Throwable ignored) {
@@ -2128,8 +2129,7 @@ public final class Cms {
 
     static String sanitizeEndpointForLog(URL url) {
         if (url == null) return "<unknown>";
-        String scheme =
-                url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
+        String scheme = url.getProtocol() == null ? "" : url.getProtocol().toLowerCase(Locale.ROOT);
         String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT);
         if (scheme.isEmpty() || host.isEmpty()) return "<unknown>";
         int port = url.getPort();
@@ -2277,7 +2277,8 @@ public final class Cms {
                 java.security.cert.X509Certificate isrgCert =
                         (java.security.cert.X509Certificate)
                                 cf.generateCertificate(
-                                        new ByteArrayInputStream(ISRG_ROOT_X1_PEM.getBytes("UTF-8")));
+                                        new ByteArrayInputStream(
+                                                ISRG_ROOT_X1_PEM.getBytes("UTF-8")));
                 java.security.KeyStore ks =
                         java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
                 ks.load(null, null);
@@ -2971,8 +2972,10 @@ public final class Cms {
                 // OkHttp buffers the form before DNS. Only a first-hop name or connect
                 // failure is known to precede transmission. Never replay on a read timeout,
                 // an HTTP rejection or failure of a later redirect.
-                boolean beforeSend = hop == 0 && (kind == NetworkFailureKind.DNS_NO_ADDRESS
-                        || kind == NetworkFailureKind.TCP_CONNECT);
+                boolean beforeSend =
+                        hop == 0
+                                && (kind == NetworkFailureKind.DNS_NO_ADDRESS
+                                        || kind == NetworkFailureKind.TCP_CONNECT);
                 if ((initialBody != null && !beforeSend)
                         || failure.getCause() instanceof RejectedExecutionException
                         || kind == NetworkFailureKind.TLS_HOSTNAME_MISMATCH
@@ -3134,7 +3137,8 @@ public final class Cms {
 
     private static boolean stopResolving() {
         RequestScope parent = RequestScope.current();
-        return Thread.currentThread().isInterrupted() || (parent != null && parent.cancelled)
+        return Thread.currentThread().isInterrupted()
+                || (parent != null && parent.cancelled)
                 || RequestScope.remainingBudgetMs() <= 0;
     }
 
@@ -3143,8 +3147,10 @@ public final class Cms {
                 new ExecutorCompletionService<>(DOH_EXECUTOR);
         List<Future<IndexedDohQueryResult>> futures = new ArrayList<>(endpoints.length);
         final long startAllNs = System.nanoTime();
-        long dohBudgetMs = Math.min(RequestScope.remainingBudgetMs(),
-                RequestScope.isSearchFastFail() ? 1800L : 4000L);
+        long dohBudgetMs =
+                Math.min(
+                        RequestScope.remainingBudgetMs(),
+                        RequestScope.isSearchFastFail() ? 1800L : 4000L);
         long deadlineNs = startAllNs + TimeUnit.MILLISECONDS.toNanos(dohBudgetMs);
         RequestScope lookup = new RequestScope();
         Runnable cancel = lookup::cancel;
@@ -3155,38 +3161,46 @@ public final class Cms {
             try {
                 futures.add(
                         race.submit(
-                            () -> {
-                                long epStartNs = System.nanoTime();
-                                try {
-                                    DohQueryResult r = lookup.call(
-                                            () -> queryDohEndpoint(endpoint, asciiHost, deadlineNs));
-                                    long elapsedMs =
-                                            Math.max(
-                                                    0L,
-                                                    TimeUnit.NANOSECONDS.toMillis(
-                                                            System.nanoTime() - epStartNs));
-                                    if (r == null || r.addresses == null || r.addresses.isEmpty()) {
+                                () -> {
+                                    long epStartNs = System.nanoTime();
+                                    try {
+                                        DohQueryResult r =
+                                                lookup.call(
+                                                        () ->
+                                                                queryDohEndpoint(
+                                                                        endpoint,
+                                                                        asciiHost,
+                                                                        deadlineNs));
+                                        long elapsedMs =
+                                                Math.max(
+                                                        0L,
+                                                        TimeUnit.NANOSECONDS.toMillis(
+                                                                System.nanoTime() - epStartNs));
+                                        if (r == null
+                                                || r.addresses == null
+                                                || r.addresses.isEmpty()) {
+                                            recordDohDiagnostic(
+                                                    endpoint, "doh_no_answer", 0, null, elapsedMs);
+                                            return new IndexedDohQueryResult(
+                                                    epIndex, null, "doh_no_answer");
+                                        }
+                                        return new IndexedDohQueryResult(epIndex, r, "");
+                                    } catch (Exception err) {
+                                        long elapsedMs =
+                                                Math.max(
+                                                        0L,
+                                                        TimeUnit.NANOSECONDS.toMillis(
+                                                                System.nanoTime() - epStartNs));
+                                        NetworkFailureKind kind = classifyNetworkFailure(err);
+                                        int status =
+                                                err instanceof HttpStatusException
+                                                        ? ((HttpStatusException) err).status
+                                                        : 0;
                                         recordDohDiagnostic(
-                                                endpoint, "doh_no_answer", 0, null, elapsedMs);
-                                        return new IndexedDohQueryResult(
-                                                epIndex, null, "doh_no_answer");
+                                                endpoint, kind.tag, status, err, elapsedMs);
+                                        return new IndexedDohQueryResult(epIndex, null, kind.tag);
                                     }
-                                    return new IndexedDohQueryResult(epIndex, r, "");
-                                } catch (Exception err) {
-                                    long elapsedMs =
-                                            Math.max(
-                                                    0L,
-                                                    TimeUnit.NANOSECONDS.toMillis(
-                                                            System.nanoTime() - epStartNs));
-                                    NetworkFailureKind kind = classifyNetworkFailure(err);
-                                    int status =
-                                            err instanceof HttpStatusException
-                                                    ? ((HttpStatusException) err).status
-                                                    : 0;
-                                    recordDohDiagnostic(endpoint, kind.tag, status, err, elapsedMs);
-                                    return new IndexedDohQueryResult(epIndex, null, kind.tag);
-                                }
-                            }));
+                                }));
             } catch (RejectedExecutionException busy) {
                 break;
             }
@@ -3385,8 +3399,8 @@ public final class Cms {
                 && (raw[3] & 0xff) == 255;
     }
 
-    private static DohQueryResult queryDohEndpoint(String endpoint, String asciiHost, long deadlineNs)
-            throws Exception {
+    private static DohQueryResult queryDohEndpoint(
+            String endpoint, String asciiHost, long deadlineNs) throws Exception {
         IN_DOH_RESOLVE.set(Boolean.TRUE);
         try {
             boolean jsonResolve = endpoint.endsWith("/resolve") || endpoint.contains("/resolve?");
@@ -3404,8 +3418,11 @@ public final class Cms {
                 urlStr = endpoint + (endpoint.contains("?") ? "&dns=" : "?dns=") + encoded;
             }
             boolean allowLoopback = isLoopbackEndpoint(endpoint);
-            int timeout = (int) Math.min(3500,
-                    TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()));
+            int timeout =
+                    (int)
+                            Math.min(
+                                    3500,
+                                    TimeUnit.NANOSECONDS.toMillis(deadlineNs - System.nanoTime()));
             if (timeout <= 0) throw new SocketTimeoutException("DNS deadline exceeded");
             HttpURLConnection conn = openHttpConnection(new URL(urlStr), allowLoopback);
             conn.setConnectTimeout(timeout);
@@ -3945,9 +3962,11 @@ public final class Cms {
                         .replace("&nbsp;", " ")
                         .trim();
         String providerType = optSafeString(j, "tmdb_type", "");
-        String movieIdentity=optSafeString(j,"tmdb_movie_id","").trim();
-        if (movieIdentity.isEmpty() && "movie".equalsIgnoreCase(providerType)) movieIdentity=optSafeString(j,"tmdb_id",optSafeString(j,"vod_tmdb_id","")).trim();
-        if (!"tv".equalsIgnoreCase(providerType) && movieIdentity.matches("[1-9][0-9]{0,9}")) v.tmdbMovieId=movieIdentity;
+        String movieIdentity = optSafeString(j, "tmdb_movie_id", "").trim();
+        if (movieIdentity.isEmpty() && "movie".equalsIgnoreCase(providerType))
+            movieIdentity = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", "")).trim();
+        if (!"tv".equalsIgnoreCase(providerType) && movieIdentity.matches("[1-9][0-9]{0,9}"))
+            v.tmdbMovieId = movieIdentity;
         if (!"movie".equalsIgnoreCase(providerType)) {
             String id = optSafeString(j, "tmdb_series_id", "");
             if (id.isEmpty() && "tv".equalsIgnoreCase(providerType)) {
@@ -3977,7 +3996,9 @@ public final class Cms {
                 Object rawId = embyOrderArr.opt(i);
                 if (rawId instanceof String) {
                     String idVal = ((String) rawId).trim();
-                    if (!idVal.isEmpty() && !"null".equalsIgnoreCase(idVal) && seenOrder.add(idVal)) {
+                    if (!idVal.isEmpty()
+                            && !"null".equalsIgnoreCase(idVal)
+                            && seenOrder.add(idVal)) {
                         v.embyItemOrder.add(idVal);
                     }
                 }

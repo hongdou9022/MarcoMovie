@@ -49,8 +49,11 @@ final class MobilePluginDanmaku {
     }
 
     private boolean active() {
-        return MainActivity.activeActivity == a && !a.isFinishing() && !a.isDestroyed()
-                && !a.switchingPrivacy && account == CloudTvSession.get(a).generation();
+        return MainActivity.activeActivity == a
+                && !a.isFinishing()
+                && !a.isDestroyed()
+                && !a.switchingPrivacy
+                && account == CloudTvSession.get(a).generation();
     }
 
     // The controller has checked the page and resolution serial and committed any line change.
@@ -68,7 +71,9 @@ final class MobilePluginDanmaku {
     // A parser can create a new result object for the same request.
     static void transfer(MainActivity a, Cms.Episode from, Cms.Episode to) {
         MobilePluginDanmaku request = a.pluginDanmaku;
-        if (request != null && request.target.get() == from && request.active()
+        if (request != null
+                && request.target.get() == from
+                && request.active()
                 && request.raw.get() == a.activeEpisode) {
             request.target = new WeakReference<>(to);
         }
@@ -81,9 +86,12 @@ final class MobilePluginDanmaku {
             return;
         }
         Cms.Episode resolved = target.get();
-        if (a.pluginDanmaku != this || resolved == null || a.activeEpisode == null
+        if (a.pluginDanmaku != this
+                || resolved == null
+                || a.activeEpisode == null
                 || a.activeEpisode != raw.get()) return;
-        if (!scoped && !LocalProxy.rewrite(path).equals(resolved.media.optString("danmaku"))) return;
+        if (!scoped && !LocalProxy.rewrite(path).equals(resolved.media.optString("danmaku")))
+            return;
         if (a.playbackControls != null && a.playbackControls.resolved == resolved) {
             a.playbackControls.applyExternalDanmaku(path);
         } else if (a.inlinePlayer != null && a.inlinePlayer.ownsPluginDanmaku(resolved)) {
@@ -99,6 +107,7 @@ final class MobilePluginDanmaku {
             if (path.startsWith("[") || path.startsWith("{"))
                 path = MediaOptions.extractDanmakuUrl(new JSONObject().put("danmaku", path));
             if (!path.isEmpty()) resolved.media.put("danmaku", LocalProxy.rewrite(path));
-        } catch (org.json.JSONException ignored) {}
+        } catch (org.json.JSONException ignored) {
+        }
     }
 }

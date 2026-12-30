@@ -11,22 +11,23 @@ import android.widget.TextView;
 final class WatchEpisodeRow extends LinearLayout {
     private final int columns;
 
-    WatchEpisodeRow(Context context,int columns) {
+    WatchEpisodeRow(Context context, int columns) {
         super(context);
-        this.columns=columns;
+        this.columns = columns;
         setGravity(Gravity.CENTER_VERTICAL);
         setBaselineAligned(false);
     }
 
-    static void wrapLabel(TextView view,int padding,int height) {
+    static void wrapLabel(TextView view, int padding, int height) {
         view.setSingleLine(false);
         view.setMaxLines(3);
         view.setMinimumHeight(height);
-        view.setPadding(padding,padding,padding,padding);
+        view.setPadding(padding, padding, padding, padding);
     }
 
-    @Override public void addView(View child,int index,ViewGroup.LayoutParams params) {
-        if (getChildCount()>=columns) return;
-        super.addView(child,index,params);
+    @Override
+    public void addView(View child, int index, ViewGroup.LayoutParams params) {
+        if (getChildCount() >= columns) return;
+        super.addView(child, index, params);
     }
 }

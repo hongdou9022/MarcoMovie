@@ -62,10 +62,17 @@ final class PlaybackControls {
     boolean currentMobileLandscape;
     private MobileWatchBar watchBar;
 
-    boolean hasWatchBar() { return watchBar != null; }
-    void refreshWatchTrack() {
-        if (watchBar != null) { watchBar.invalidateTrack();watchBar.refresh(true); }
+    boolean hasWatchBar() {
+        return watchBar != null;
     }
+
+    void refreshWatchTrack() {
+        if (watchBar != null) {
+            watchBar.invalidateTrack();
+            watchBar.refresh(true);
+        }
+    }
+
     final Map<String, Button> buttons = new LinkedHashMap<>();
     private FrameLayout mobilePrevBtn;
     private FrameLayout mobileNextBtn;
@@ -403,7 +410,7 @@ final class PlaybackControls {
 
     void recordUserSeek(int targetMs) {
         MobileVodRecovery.userSeek(a, a.player);
-        ViewingLibrary.userSeek(a,targetMs);
+        ViewingLibrary.userSeek(a, targetMs);
         trackPlayerSeek(targetMs);
     }
 
@@ -629,8 +636,9 @@ final class PlaybackControls {
         mountMediaOverlaysInZOrder(
                 a.playbackLayer, danmaku, new FrameLayout.LayoutParams(-1, -1), subtitle, caption);
         if (host.playerChrome != null) {
-            danmaku.viewport = new DanmuViewport(host.playerChrome.heading, host.playerChrome.dock,
-                    progress, subtitle);
+            danmaku.viewport =
+                    new DanmuViewport(
+                            host.playerChrome.heading, host.playerChrome.dock, progress, subtitle);
         }
         DanmuSettingsPanel.DanmuConfig initialDanmuCfg =
                 DanmuSettingsPanel.loadConfig(a, a.isTvDevice());
@@ -1917,10 +1925,7 @@ final class PlaybackControls {
             pipPill.setOnLongClickListener(
                     v -> {
                         if (!PlaybackController.shrinkToFloatingMiniPlayer(a)) {
-                            a.toast(
-                                    a.prepared
-                                            ? "当前播放模式暂不支持应用内悬浮小窗"
-                                            : "视频正在加载，画面就绪后即可切换悬浮小窗");
+                            a.toast(a.prepared ? "当前播放模式暂不支持应用内悬浮小窗" : "视频正在加载，画面就绪后即可切换悬浮小窗");
                         }
                         return true;
                     });
@@ -2030,7 +2035,7 @@ final class PlaybackControls {
 
     private void rebuildToolDock(boolean mobileLandscape) {
         dockOverlay.removeAllViews();
-        watchBar=null;
+        watchBar = null;
         boolean tv = a.isTvDevice();
         Button fsTool = buttons.get("fullscreen-tool");
         if (fsTool != null) {
@@ -2038,21 +2043,35 @@ final class PlaybackControls {
         }
         if (!tv) {
             boolean live = "live".equals(site.key);
-            if (!live && mobileLandscape && MobilePlayerHudButtons.useWatchBar(
-                    a.mobilePrefs().getString(Prefs.MOBILE_HUD_BUTTONS,""),
-                    a.mobilePrefs().getString(Prefs.PLAYER_BUTTON_ORDER,Prefs.DEFAULT_PLAYER_BUTTON_ORDER))) {
-                mobilePrevBtn=null; mobileNextBtn=null;
-                mobileDanmuCapsule=null; mobileDanmuIcon=null; mobileDanmuLabel=null;
-                mobileSpeedPill=null; mobileSpeedLabel=null; mobileKernelLabel=null;
-                int flags=MobilePlayerHudButtons.clampToggles(a.mobilePrefs().getInt(
-                        Prefs.MOBILE_HUD_TOGGLES,MobilePlayerHudButtons.TOGGLE_ALL));
-                watchBar=new MobileWatchBar(this,flags);
-                HorizontalScrollView viewport=new HorizontalScrollView(a);
+            if (!live
+                    && mobileLandscape
+                    && MobilePlayerHudButtons.useWatchBar(
+                            a.mobilePrefs().getString(Prefs.MOBILE_HUD_BUTTONS, ""),
+                            a.mobilePrefs()
+                                    .getString(
+                                            Prefs.PLAYER_BUTTON_ORDER,
+                                            Prefs.DEFAULT_PLAYER_BUTTON_ORDER))) {
+                mobilePrevBtn = null;
+                mobileNextBtn = null;
+                mobileDanmuCapsule = null;
+                mobileDanmuIcon = null;
+                mobileDanmuLabel = null;
+                mobileSpeedPill = null;
+                mobileSpeedLabel = null;
+                mobileKernelLabel = null;
+                int flags =
+                        MobilePlayerHudButtons.clampToggles(
+                                a.mobilePrefs()
+                                        .getInt(
+                                                Prefs.MOBILE_HUD_TOGGLES,
+                                                MobilePlayerHudButtons.TOGGLE_ALL));
+                watchBar = new MobileWatchBar(this, flags);
+                HorizontalScrollView viewport = new HorizontalScrollView(a);
                 viewport.setFillViewport(true);
                 viewport.setHorizontalScrollBarEnabled(false);
                 viewport.setOverScrollMode(View.OVER_SCROLL_NEVER);
-                viewport.addView(watchBar,new FrameLayout.LayoutParams(-1,-2));
-                dockOverlay.addView(viewport,new LinearLayout.LayoutParams(-1,-2));
+                viewport.addView(watchBar, new FrameLayout.LayoutParams(-1, -2));
+                dockOverlay.addView(viewport, new LinearLayout.LayoutParams(-1, -2));
                 return;
             }
             LinearLayout deckRow = a.row();
@@ -3037,7 +3056,8 @@ final class PlaybackControls {
         inputBox.setPadding(a.dp(10), 0, a.dp(6), 0);
         inputBox.setBackground(a.bg(0x1CFFFFFF, 11));
 
-        MobileIcons.IconView searchIc = MobileIcons.create(a, MobileIcons.IC_SEARCH, 15f, 0xFF949BA8);
+        MobileIcons.IconView searchIc =
+                MobileIcons.create(a, MobileIcons.IC_SEARCH, 15f, 0xFF949BA8);
         LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(a.dp(15), a.dp(15));
         icLp.rightMargin = a.dp(7);
         inputBox.addView(searchIc, icLp);
@@ -3162,7 +3182,8 @@ final class PlaybackControls {
                                                     0xFF949BA8);
                                     empty.setLineSpacing(a.dp(3), 1f);
                                     empty.setPadding(a.dp(8), a.dp(12), a.dp(8), a.dp(12));
-                                    resultsBox.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+                                    resultsBox.addView(
+                                            empty, new LinearLayout.LayoutParams(-1, -2));
                                     return;
                                 }
                                 int limit = Math.min(12, list.size());
@@ -3183,8 +3204,10 @@ final class PlaybackControls {
                                             p.accent,
                                             () -> {
                                                 if (dlgRef[0] != null) dlgRef[0].dismiss();
-                                                if (a.player != null) a.player.cancelPendingSubtitleMount();
-                                                OnlineSubtitleDanmakuService.downloadAndAttachSubtitleAsync(a, cand);
+                                                if (a.player != null)
+                                                    a.player.cancelPendingSubtitleMount();
+                                                OnlineSubtitleDanmakuService
+                                                        .downloadAndAttachSubtitleAsync(a, cand);
                                             });
                                 }
                             });
@@ -4231,8 +4254,7 @@ final class PlaybackControls {
         boolean netSpeedOn = (hudMaskHolder[0] & Prefs.HUD_NET_SPEED) != 0;
         boolean resolutionOn = (hudMaskHolder[0] & Prefs.HUD_RESOLUTION) != 0;
         boolean slimBarOn =
-                com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(
-                        a, a.mobilePrefs());
+                com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(a, a.mobilePrefs());
 
         final UiWidgets.IosSwitchView[] masterSwRef = new UiWidgets.IosSwitchView[1];
         final UiWidgets.IosSwitchView[] subSwRefs = new UiWidgets.IosSwitchView[5];
@@ -4416,8 +4438,8 @@ final class PlaybackControls {
                             "底部进度细线",
                             slimBarOn,
                             on -> {
-                                com.cloud.movie.hud.PlayerHudPrefs
-                                        .setUnifiedSlimProgressEnabled(a, a.mobilePrefs(), on);
+                                com.cloud.movie.hud.PlayerHudPrefs.setUnifiedSlimProgressEnabled(
+                                        a, a.mobilePrefs(), on);
                                 if (a.mobilePlayerOverlay != null) {
                                     a.mobilePlayerOverlay.syncControlsVisibility();
                                 }
@@ -4804,8 +4826,10 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = qualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
-                            if (isLiveMode && (a.playbackControls != this
-                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
+                            if (isLiveMode
+                                    && (a.playbackControls != this
+                                            || !LiveController.ownsLiveAttempt(a, resolved)))
+                                return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -4837,7 +4861,10 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
+                                                a,
+                                                nextUrl,
+                                                nextUrl,
+                                                qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -4845,7 +4872,10 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
+                                                a,
+                                                nextUrl,
+                                                resolved.url,
+                                                qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
@@ -4937,21 +4967,35 @@ final class PlaybackControls {
         // Level 1 · Group 1: 画面与音频
         addMoreSectionLabel(body, "画面与音频");
         List<View> avRows = new ArrayList<>();
-        avRows.add(buildMobileMoreToolRow(MobileIcons.IC_ENGINE, "播放器与解码",
-                a.player==null?"切换":a.player.activeEngineShortLabel(), () -> {
-                    if (dlgRef[0]!=null) dlgRef[0].dismiss();
-                    decoderMenu();
-                }));
-        if (!live) avRows.add(buildMobileMoreToolRow(MobileIcons.IC_DANMAKU, "弹幕设置",
-                isDanmakuEnabled()?"已开启":"已关闭", () -> {
-                    if (dlgRef[0]!=null) dlgRef[0].dismiss();
-                    openDanmuSettingsPanel();
-                }));
-        if (!live) avRows.add(buildMobileMoreToolRow(MobileIcons.IC_FULLSCREEN, "切换屏幕方向",
-                a.isPortrait()?"横屏":"竖屏", () -> {
-                    if (dlgRef[0]!=null) dlgRef[0].dismiss();
-                    a.togglePlayerOrientation();
-                }));
+        avRows.add(
+                buildMobileMoreToolRow(
+                        MobileIcons.IC_ENGINE,
+                        "播放器与解码",
+                        a.player == null ? "切换" : a.player.activeEngineShortLabel(),
+                        () -> {
+                            if (dlgRef[0] != null) dlgRef[0].dismiss();
+                            decoderMenu();
+                        }));
+        if (!live)
+            avRows.add(
+                    buildMobileMoreToolRow(
+                            MobileIcons.IC_DANMAKU,
+                            "弹幕设置",
+                            isDanmakuEnabled() ? "已开启" : "已关闭",
+                            () -> {
+                                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                openDanmuSettingsPanel();
+                            }));
+        if (!live)
+            avRows.add(
+                    buildMobileMoreToolRow(
+                            MobileIcons.IC_FULLSCREEN,
+                            "切换屏幕方向",
+                            a.isPortrait() ? "横屏" : "竖屏",
+                            () -> {
+                                if (dlgRef[0] != null) dlgRef[0].dismiss();
+                                a.togglePlayerOrientation();
+                            }));
         avRows.add(
                 buildMobileMoreToolRow(
                         MobileIcons.IC_SLIDERS,
@@ -5050,13 +5094,20 @@ final class PlaybackControls {
                                 if (a.player != null && resolved != null) {
                                     String rawUrl = resolved.url == null ? "" : resolved.url;
                                     String activeUri =
-                                            a.player.decoderDiagnostics().optString("media_uri", "");
-                                    String lowUri = activeUri == null ? "" : activeUri.toLowerCase(Locale.ROOT);
+                                            a.player
+                                                    .decoderDiagnostics()
+                                                    .optString("media_uri", "");
+                                    String lowUri =
+                                            activeUri == null
+                                                    ? ""
+                                                    : activeUri.toLowerCase(Locale.ROOT);
                                     isActiveHls =
                                             HlsStreamProxy.looksLikeHls(rawUrl, "")
                                                     || lowUri.contains("/hls?")
                                                     || lowUri.contains(".m3u8")
-                                                    || HlsStreamProxy.adStripStatsForLocalUrl(activeUri) != null;
+                                                    || HlsStreamProxy.adStripStatsForLocalUrl(
+                                                                    activeUri)
+                                                            != null;
                                 }
                                 if (isActiveHls) {
                                     a.toast(on ? "已开启自动跳过广告，正在重载视频流…" : "已关闭自动跳过广告，正在重载视频流…");
@@ -5202,8 +5253,8 @@ final class PlaybackControls {
         Cms.Line line = video.lines.get(l);
         int total = line.episodes.size();
         int current = episodeIndex();
-        if (total>0 && currentMobileLandscape && !"live".equals(site.key)) {
-            WatchEpisodePanel.open(this,line,current,null);
+        if (total > 0 && currentMobileLandscape && !"live".equals(site.key)) {
+            WatchEpisodePanel.open(this, line, current, null);
             return;
         }
         if (total <= EPISODE_GROUP_SIZE) {
@@ -5423,8 +5474,10 @@ final class PlaybackControls {
                         org.json.JSONObject qObj = finalQualities.optJSONObject(qChoice);
                         if (qObj != null) {
                             String nextUrl = qObj.optString("url", "");
-                            if (isLiveMode && (a.playbackControls != this
-                                    || !LiveController.ownsLiveAttempt(a, resolved))) return;
+                            if (isLiveMode
+                                    && (a.playbackControls != this
+                                            || !LiveController.ownsLiveAttempt(a, resolved)))
+                                return;
                             String qName = qObj.optString("name", "画质 " + (qChoice + 1));
                             if (!nextUrl.isEmpty()) {
                                 int curPos =
@@ -5456,7 +5509,10 @@ final class PlaybackControls {
                                 if (LiveQualityPolicy.isEmbyLiveUrl(nextUrl)) {
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, nextUrl, qObj.optInt("_liveStreamIndex", -1));
+                                                a,
+                                                nextUrl,
+                                                nextUrl,
+                                                qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     LiveController.playEmbyLiveAsync(
                                             a, site, video, resolved, nextUrl);
@@ -5464,7 +5520,10 @@ final class PlaybackControls {
                                     resolved.url = LocalProxy.rewrite(nextUrl);
                                     if (isLiveMode) {
                                         PlaybackController.syncLiveSessionStream(
-                                                a, nextUrl, resolved.url, qObj.optInt("_liveStreamIndex", -1));
+                                                a,
+                                                nextUrl,
+                                                resolved.url,
+                                                qObj.optInt("_liveStreamIndex", -1));
                                     }
                                     a.playerPage(site, video, resolved);
                                 }
@@ -5764,7 +5823,9 @@ final class PlaybackControls {
 
     private void saveDanmuToggle(boolean enabled) {
         a.getSharedPreferences(DanmuSettingsPanel.PREFS_FILE, MainActivity.MODE_PRIVATE)
-                .edit().putBoolean(DanmuSettingsPanel.KEY_ENABLED, enabled).apply();
+                .edit()
+                .putBoolean(DanmuSettingsPanel.KEY_ENABLED, enabled)
+                .apply();
     }
 
     private boolean hasDanmuBinding() {
@@ -5784,28 +5845,40 @@ final class PlaybackControls {
         final Cms.Episode ep = danmuEpisode();
         if ((hasDanmuBinding() || DanmuSettingsPanel.loadConfig(a, false).serverUrls.isEmpty())
                 && a.mobileDanmu.available(site, video, ep)) {
-            String keyword = MobileDanmuProvider.searchable(video.title)
-                    ? MobileDanmuMatch.query(video.title) : "";
-            MobileDanmuPicker.show(a, a.mobileDanmu.provider(), keyword,
-                    a.mobileDanmu.bound(site, video, ep), new MobileDanmuPicker.Callback() {
-                @Override public void selected(String text, DanmuProvider.Candidate item) {
-                    if (a.playbackControls != PlaybackControls.this || ep != danmuEpisode()) return;
-                    a.mobileDanmu.bind(site, video, ep, text, item);
-                    bindManualDanmuCandidate(item);
-                }
-                @Override public void clear() {
-                    if (a.playbackControls != PlaybackControls.this || ep != danmuEpisode()) return;
-                    a.mobileDanmu.bind(site, video, ep, "", null);
-                    closeSegmentedDanmuSession();
-                    danmakuLoaded = false;
-                    DanmuSettingsPanel.DanmuConfig cfg = withSubscriptionDanmuServers(
-                            DanmuSettingsPanel.loadConfig(a, false));
-                    if (!MobileDanmuPlayback.visible(cfg)) return;
-                    List<String> direct = collectResolvedDanmakuUrls();
-                    if (direct.isEmpty()) startSegmentedDanmuSession(cfg, true);
-                    else loadDanmakuCandidateChain(direct, 0, false);
-                }
-            });
+            String keyword =
+                    MobileDanmuProvider.searchable(video.title)
+                            ? MobileDanmuMatch.query(video.title)
+                            : "";
+            MobileDanmuPicker.show(
+                    a,
+                    a.mobileDanmu.provider(),
+                    keyword,
+                    a.mobileDanmu.bound(site, video, ep),
+                    new MobileDanmuPicker.Callback() {
+                        @Override
+                        public void selected(String text, DanmuProvider.Candidate item) {
+                            if (a.playbackControls != PlaybackControls.this || ep != danmuEpisode())
+                                return;
+                            a.mobileDanmu.bind(site, video, ep, text, item);
+                            bindManualDanmuCandidate(item);
+                        }
+
+                        @Override
+                        public void clear() {
+                            if (a.playbackControls != PlaybackControls.this || ep != danmuEpisode())
+                                return;
+                            a.mobileDanmu.bind(site, video, ep, "", null);
+                            closeSegmentedDanmuSession();
+                            danmakuLoaded = false;
+                            DanmuSettingsPanel.DanmuConfig cfg =
+                                    withSubscriptionDanmuServers(
+                                            DanmuSettingsPanel.loadConfig(a, false));
+                            if (!MobileDanmuPlayback.visible(cfg)) return;
+                            List<String> direct = collectResolvedDanmakuUrls();
+                            if (direct.isEmpty()) startSegmentedDanmuSession(cfg, true);
+                            else loadDanmakuCandidateChain(direct, 0, false);
+                        }
+                    });
             return;
         }
         DanmuSourceManager.showManualMatchSheet(
@@ -5834,16 +5907,22 @@ final class PlaybackControls {
         localDanmuSelected = false;
         boolean builtin = cand.boundEpisodeId.startsWith("builtin:");
         DanmuProvider provider = builtin ? a.mobileDanmu.provider() : enabledCfg.createProvider();
-        activeDanmuServerSignature = lastObservedDanmuServerSignature = danmuServerSignature(enabledCfg);
+        activeDanmuServerSignature =
+                lastObservedDanmuServerSignature = danmuServerSignature(enabledCfg);
         DanmuSegmentCache cache = new DanmuSegmentCache(provider);
         danmuSegmentCache = cache;
         danmakuLoaded = false;
         activeDanmuCandidate = cand;
         danmaku.applyConfig(enabledCfg);
-        danmaku.attachSegmentCache(cache, builtin ? () -> {
-            if (a.playbackControls == PlaybackControls.this && danmuSegmentCache == cache)
-                a.toast("所选弹幕暂不可用，请稍后重试或手动选择其他来源");
-        } : null);
+        danmaku.attachSegmentCache(
+                cache,
+                builtin
+                        ? () -> {
+                            if (a.playbackControls == PlaybackControls.this
+                                    && danmuSegmentCache == cache)
+                                a.toast("所选弹幕暂不可用，请稍后重试或手动选择其他来源");
+                        }
+                        : null);
         danmaku.enabled(true);
         cache.bindSession(cand.boundEpisodeId);
         if (a.player != null && a.prepared) {
@@ -5851,9 +5930,11 @@ final class PlaybackControls {
             cache.onPlaybackTick(a.player.getCurrentPosition(), a.player.isPlaying());
         }
         syncMobileDanmakuCapsule();
-        String badge = builtin ? "内置平台" :
-                DanmuSourceManager.formatCandidateSourceBadge(
-                        cand.sourceOrigin, DanmuSourceManager.loadUnifiedSources(a));
+        String badge =
+                builtin
+                        ? "内置平台"
+                        : DanmuSourceManager.formatCandidateSourceBadge(
+                                cand.sourceOrigin, DanmuSourceManager.loadUnifiedSources(a));
         String label =
                 (cand.animeTitle.isEmpty() ? "" : cand.animeTitle)
                         + (cand.episodeTitle.isEmpty() ? "" : " · " + cand.episodeTitle);
@@ -5906,56 +5987,86 @@ final class PlaybackControls {
         }
         danmaku.applyConfig(cfg);
         if (!MobileDanmuPlayback.visible(cfg)) return;
-        if (hasDanmuBinding() || (cfg.serverUrls.isEmpty()
-                && a.mobileDanmu.available(site, video, danmuEpisode()))) {
+        if (hasDanmuBinding()
+                || (cfg.serverUrls.isEmpty()
+                        && a.mobileDanmu.available(site, video, danmuEpisode()))) {
             final int serial = ++danmuSessionSerial;
-            activeDanmuServerSignature = lastObservedDanmuServerSignature = danmuServerSignature(cfg);
-            int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
+            activeDanmuServerSignature =
+                    lastObservedDanmuServerSignature = danmuServerSignature(cfg);
+            int position =
+                    a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
             final Cms.Episode episode = danmuEpisode();
-            danmuMatchToken = a.mobileDanmu.attach(site, video, a.activeLine, episode,
-                    position, cfg, (builtin, best, failed) -> {
-                if (serial != danmuSessionSerial || a.playbackControls != PlaybackControls.this
-                        || danmaku.closed) return;
-                DanmuSettingsPanel.DanmuConfig latest = withSubscriptionDanmuServers(
-                        DanmuSettingsPanel.loadConfig(a, false));
-                if (!shouldApplyAsyncMatchResult(cfg, latest)) return;
-                if (directCount >= 0 && (best == null || !a.mobileDanmu.richerThanDirect(
-                        a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt,
-                        latest.timeOffsetMs, directCount))) {
-                    danmuMatchToken = null;
-                    return;
-                }
-                if (best == null) {
-                    if (showFeedback) a.toast(failed
-                            ? "弹幕来源暂不可用，请稍后重试或手动选择其他来源"
-                            : "未找到本集弹幕，可在更多 → 画面、音轨与弹幕中手动匹配");
-                    return;
-                }
-                DanmuSegmentCache cache = new DanmuSegmentCache(builtin);
-                danmuSegmentCache = cache;
-                activeDanmuCandidate = best;
-                danmakuLoaded = false;
-                danmaku.applyConfig(latest);
-                danmaku.attachSegmentCache(cache);
-                danmaku.enabled(true);
-                cache.bindSession(best.boundEpisodeId);
-                if (directCount < 0 && !localDanmuSelected) {
-                    a.mobileDanmu.watch(cache, best, site, video, episode,
-                            window -> serial == danmuSessionSerial && a.playbackControls == PlaybackControls.this
-                                    && episode == danmuEpisode() && danmuSegmentCache == cache
-                                    && danmaku.playingWindow(cache, window),
-                            item -> {
-                                activeDanmuCandidate = item;
-                                danmaku.switchedTrack();
+            danmuMatchToken =
+                    a.mobileDanmu.attach(
+                            site,
+                            video,
+                            a.activeLine,
+                            episode,
+                            position,
+                            cfg,
+                            (builtin, best, failed) -> {
+                                if (serial != danmuSessionSerial
+                                        || a.playbackControls != PlaybackControls.this
+                                        || danmaku.closed) return;
+                                DanmuSettingsPanel.DanmuConfig latest =
+                                        withSubscriptionDanmuServers(
+                                                DanmuSettingsPanel.loadConfig(a, false));
+                                if (!shouldApplyAsyncMatchResult(cfg, latest)) return;
+                                if (directCount >= 0
+                                        && (best == null
+                                                || !a.mobileDanmu.richerThanDirect(
+                                                        a.player != null && a.prepared
+                                                                ? a.player.getCurrentPosition()
+                                                                : a.resumeAt,
+                                                        latest.timeOffsetMs,
+                                                        directCount))) {
+                                    danmuMatchToken = null;
+                                    return;
+                                }
+                                if (best == null) {
+                                    if (showFeedback)
+                                        a.toast(
+                                                failed
+                                                        ? "弹幕来源暂不可用，请稍后重试或手动选择其他来源"
+                                                        : "未找到本集弹幕，可在更多 → 画面、音轨与弹幕中手动匹配");
+                                    return;
+                                }
+                                DanmuSegmentCache cache = new DanmuSegmentCache(builtin);
+                                danmuSegmentCache = cache;
+                                activeDanmuCandidate = best;
+                                danmakuLoaded = false;
+                                danmaku.applyConfig(latest);
+                                danmaku.attachSegmentCache(cache);
+                                danmaku.enabled(true);
+                                cache.bindSession(best.boundEpisodeId);
+                                if (directCount < 0 && !localDanmuSelected) {
+                                    a.mobileDanmu.watch(
+                                            cache,
+                                            best,
+                                            site,
+                                            video,
+                                            episode,
+                                            window ->
+                                                    serial == danmuSessionSerial
+                                                            && a.playbackControls
+                                                                    == PlaybackControls.this
+                                                            && episode == danmuEpisode()
+                                                            && danmuSegmentCache == cache
+                                                            && danmaku.playingWindow(cache, window),
+                                            item -> {
+                                                activeDanmuCandidate = item;
+                                                danmaku.switchedTrack();
+                                            });
+                                }
+                                if (a.player != null && a.prepared) {
+                                    danmaku.setPlaySpeed(a.player.getSpeed());
+                                    cache.onPlaybackTick(
+                                            a.player.getCurrentPosition(), a.player.isPlaying());
+                                }
+                                syncMobileDanmakuCapsule();
+                                if (showFeedback)
+                                    a.toast("已匹配 · " + best.animeTitle + " " + best.episodeTitle);
                             });
-                }
-                if (a.player != null && a.prepared) {
-                    danmaku.setPlaySpeed(a.player.getSpeed());
-                    cache.onPlaybackTick(a.player.getCurrentPosition(), a.player.isPlaying());
-                }
-                syncMobileDanmakuCapsule();
-                if (showFeedback) a.toast("已匹配 · " + best.animeTitle + " " + best.episodeTitle);
-            });
             return;
         }
         a.mobileDanmu.cancel(site, video, danmuEpisode());
@@ -6074,7 +6185,10 @@ final class PlaybackControls {
             if (danmuSegmentCache != null) closeSegmentedDanmuSession();
             return;
         }
-        if (!hasDanmuBinding() && !danmakuLoaded && danmuSegmentCache == null && danmuMatchToken == null) {
+        if (!hasDanmuBinding()
+                && !danmakuLoaded
+                && danmuSegmentCache == null
+                && danmuMatchToken == null) {
             List<String> direct = collectResolvedDanmakuUrls();
             if (!direct.isEmpty()) {
                 loadDanmakuCandidateChain(direct, 0, false);
@@ -6170,7 +6284,8 @@ final class PlaybackControls {
         // The legacy controls predate the unified preferences. With no stored
         // override the fullscreen player must keep the same profile as inline.
         android.content.SharedPreferences legacy = a.mobilePrefs();
-        if (!legacy.contains(Prefs.DANMAKU_AREA) && !legacy.contains(Prefs.DANMAKU_OPACITY)
+        if (!legacy.contains(Prefs.DANMAKU_AREA)
+                && !legacy.contains(Prefs.DANMAKU_OPACITY)
                 && !legacy.contains(Prefs.DANMAKU_SPEED)) return;
         int areaIdx = legacy.getInt(Prefs.DANMAKU_AREA, 3);
         float[] areas = {0.25f, 0.50f, 0.75f, 0.95f};
@@ -6228,8 +6343,10 @@ final class PlaybackControls {
                     }
                     if (hasDanmuBinding()) {
                         saveDanmuToggle(true);
-                        startSegmentedDanmuSession(withSubscriptionDanmuServers(
-                                DanmuSettingsPanel.loadConfig(a, false)), true);
+                        startSegmentedDanmuSession(
+                                withSubscriptionDanmuServers(
+                                        DanmuSettingsPanel.loadConfig(a, false)),
+                                true);
                         return;
                     }
                     List<String> dmCandidates = collectResolvedDanmakuUrls();
@@ -8328,7 +8445,8 @@ final class PlaybackControls {
 
     void chooseCastDevice() {
         int position = a.player != null && a.prepared ? a.player.getCurrentPosition() : a.resumeAt;
-        CloudTvMobilePanel.cast(a, site, video, a.activeLine, a.activeEpisode, position, this::chooseDlnaDevice);
+        CloudTvMobilePanel.cast(
+                a, site, video, a.activeLine, a.activeEpisode, position, this::chooseDlnaDevice);
     }
 
     private void chooseDlnaDevice() {
@@ -8351,7 +8469,8 @@ final class PlaybackControls {
                         : "";
         if (mountedBlurayUrl.isEmpty()
                 && BlurayIsoProxy.isIsoTarget(
-                        castUrl.isEmpty() ? rawUrl : castUrl, resolved != null ? resolved : a.activeEpisode)) {
+                        castUrl.isEmpty() ? rawUrl : castUrl,
+                        resolved != null ? resolved : a.activeEpisode)) {
             a.toast("正在挂载蓝光原盘，请稍候再投屏");
             return;
         }
@@ -8627,7 +8746,7 @@ final class PlaybackControls {
     }
 
     void updateLabels() {
-        if (watchBar!=null) watchBar.refresh(true);
+        if (watchBar != null) watchBar.refresh(true);
         float rate = a.prefs.getFloat(Prefs.PLAY_SPEED, 1f);
         Button speedBtn = buttons.get("speed");
         if (speedBtn != null) {
@@ -8769,10 +8888,12 @@ final class PlaybackControls {
             resolved.media.put("danmaku", rewritten);
         } catch (Exception ignored) {
         }
-        if (!localDanmuSelected && !hasDanmuBinding()
+        if (!localDanmuSelected
+                && !hasDanmuBinding()
                 && MobileDanmuPlayback.visible(DanmuSettingsPanel.loadConfig(a, false))
                 && (!danmakuLoaded || !rewritten.equals(previous))) {
-            if (danmuSegmentCache != null && a.mobileDanmu.keepAutomatic(site, video, danmuEpisode())) {
+            if (danmuSegmentCache != null
+                    && a.mobileDanmu.keepAutomatic(site, video, danmuEpisode())) {
                 MobileDanmuPlayback.trace("phase=late-direct kept=segment");
                 return;
             }
@@ -8892,8 +9013,8 @@ final class PlaybackControls {
         return collectResolvedDanmakuUrls(a, site, video, a.activeEpisode, resolved);
     }
 
-    static List<String> collectResolvedDanmakuUrls(MainActivity a, Cms.Site site,
-            Cms.Video video, Cms.Episode raw, Cms.Episode resolved) {
+    static List<String> collectResolvedDanmakuUrls(
+            MainActivity a, Cms.Site site, Cms.Video video, Cms.Episode raw, Cms.Episode resolved) {
         LinkedHashSet<String> out = new LinkedHashSet<>();
         if (resolved != null && resolved.media != null) {
             org.json.JSONArray list = resolved.media.optJSONArray("danmakuList");
@@ -8956,13 +9077,19 @@ final class PlaybackControls {
                     public void loaded(int count) {
                         if (count > 0) {
                             danmakuLoaded = true;
-                            int position = a.player != null && a.prepared
-                                    ? a.player.getCurrentPosition() : a.resumeAt;
+                            int position =
+                                    a.player != null && a.prepared
+                                            ? a.player.getCurrentPosition()
+                                            : a.resumeAt;
                             int direct = danmaku.directWindowCount(position);
-                            DanmuSettingsPanel.DanmuConfig cfg = withSubscriptionDanmuServers(
-                                    DanmuSettingsPanel.loadConfig(a, false));
-                            if (MobileDanmuPlayback.visible(cfg) && cfg.serverUrls.isEmpty() && !hasDanmuBinding()
-                                    && !localDanmuSelected && direct < MobileDanmuPlayback.DENSE_WINDOW
+                            DanmuSettingsPanel.DanmuConfig cfg =
+                                    withSubscriptionDanmuServers(
+                                            DanmuSettingsPanel.loadConfig(a, false));
+                            if (MobileDanmuPlayback.visible(cfg)
+                                    && cfg.serverUrls.isEmpty()
+                                    && !hasDanmuBinding()
+                                    && !localDanmuSelected
+                                    && direct < MobileDanmuPlayback.DENSE_WINDOW
                                     && a.mobileDanmu.available(site, video, danmuEpisode())) {
                                 startSegmentedDanmuSession(cfg, false, direct);
                             } else {
@@ -9256,7 +9383,8 @@ final class PlaybackControls {
         int prepH = videoHeight > 0 ? videoHeight : a.player.getVideoHeight();
         resize(prepW, prepH);
         List<String> dmCandidates = collectResolvedDanmakuUrls();
-        boolean defaultDanmuOn = MobileDanmuPlayback.visible(DanmuSettingsPanel.loadConfig(a, false));
+        boolean defaultDanmuOn =
+                MobileDanmuPlayback.visible(DanmuSettingsPanel.loadConfig(a, false));
         if (defaultDanmuOn && !hasDanmuBinding() && !danmakuLoaded && !dmCandidates.isEmpty()) {
             loadDanmakuCandidateChain(dmCandidates, 0, false);
         } else if (!danmakuLoaded && !a.isLive() && !a.isCast()) {
@@ -9331,7 +9459,8 @@ final class PlaybackControls {
                         } else {
                             if (historyResume) trackPlayerSeek(seek);
                             else recordUserSeek(seek);
-                            if (!historyResume || !a.player.atHlsResume(seek)) a.player.seekTo(seek);
+                            if (!historyResume || !a.player.atHlsResume(seek))
+                                a.player.seekTo(seek);
                         }
                     }
                 } else if (historyResume) {

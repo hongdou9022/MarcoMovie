@@ -253,7 +253,8 @@ final class TvNavCustomizeDialog {
                                         int target = moveTarget(keyCode, idx, state[0].size());
                                         if (target >= 0) {
                                             // Even at a boundary, consume the key. Otherwise focus
-                                            // escapes to the next column/footer while still grabbed.
+                                            // escapes to the next column/footer while still
+                                            // grabbed.
                                             if (target != idx) {
                                                 state[0] = TvNavConfig.move(state[0], idx, target);
                                                 TvNavConfig.save(a, state[0]);
@@ -431,12 +432,13 @@ final class TvNavCustomizeDialog {
                         final View focusTarget = target;
                         // Bind the rebuilt row synchronously before the next repeat key.
                         if (!focusTarget.requestFocus()) {
-                            rowsHost.post(() -> {
-                                if (focusTarget.isAttachedToWindow()
-                                        && rowsHost.getRootView().findFocus() == null) {
-                                    focusTarget.requestFocus();
-                                }
-                            });
+                            rowsHost.post(
+                                    () -> {
+                                        if (focusTarget.isAttachedToWindow()
+                                                && rowsHost.getRootView().findFocus() == null) {
+                                            focusTarget.requestFocus();
+                                        }
+                                    });
                         }
                     }
                 };

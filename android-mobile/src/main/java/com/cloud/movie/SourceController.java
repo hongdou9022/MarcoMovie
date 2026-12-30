@@ -138,8 +138,8 @@ final class SourceController {
     }
 
     static boolean available(MainActivity a, Cms.Config cfg, Cms.Site s) {
-        if(CloudTvManagedSites.tagged(s))return MobileWebsiteSources.allowed(s);
-        if(!CloudTvManagedSites.independent(s))return false;
+        if (CloudTvManagedSites.tagged(s)) return MobileWebsiteSources.allowed(s);
+        if (!CloudTvManagedSites.independent(s)) return false;
         if (s == null || !isSafeCrossDepotSite(cfg, s)) return false;
         Cms.Config effCfg = s.ownerConfig != null ? s.ownerConfig : cfg;
         String api = s.api == null ? "" : s.api;
@@ -214,8 +214,8 @@ final class SourceController {
 
     static SourceEngine engine(MainActivity a, Cms.Site requestedSite, TvSearchContext context)
             throws Exception {
-        SourceEngine managed=CloudTvManagedSites.managedEngine(a,requestedSite);
-        if(managed!=null)return managed;
+        SourceEngine managed = CloudTvManagedSites.managedEngine(a, requestedSite);
+        if (managed != null) return managed;
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
         final Cms.Config snapshot;
         final int epoch;
@@ -245,8 +245,7 @@ final class SourceController {
                     synchronized (a.engines) {
                         if (epoch != a.engineEpoch || syncGen != a.cookieSyncGen)
                             throw new IOException("配置已更改，请重新选择来源");
-                        if (context != null
-                                && !context.matchesSession(a.config, a.privateMode))
+                        if (context != null && !context.matchesSession(a.config, a.privateMode))
                             throw new IOException("搜索上下文已失效");
                         SourceEngine existing = a.engines.get(requestedSite.key);
                         if (existing != null) return existing;
@@ -254,112 +253,116 @@ final class SourceController {
                     final String prevActiveSiteKey = MainActivity.ACTIVE_EXTENSION_SITE_KEY.get();
                     MainActivity.ACTIVE_EXTENSION_SITE_KEY.set(requestedSite.key);
                     try {
-                    if (!isSafeCrossDepotSite(snapshot, requestedSite)) {
-                        throw new IOException("跨仓库外置 JAR 插件已隔离，请切换至对应仓库后使用");
-                    }
-                    final Cms.Config siteCfg =
-                            requestedSite.ownerConfig != null
-                                    ? requestedSite.ownerConfig
-                                    : snapshot;
-                    final Cms.Site s = NetdiskCookieSync.siteForRuntime(a, siteCfg, requestedSite);
-                    SourceEngine raw;
-                    String api = s.api == null ? "" : s.api;
-                    if (api.startsWith(MobileEmbyLibrary.PREFIX)) raw = new EmbyEngine(a, s);
-                    else if (api.startsWith(AlistEngine.PREFIX)) raw = new AlistEngine(a, s);
-                    else if (api.startsWith("catpaw://")) raw = new CatPawEngine(a, s);
-                    else if (HttpT4Engine.eligible(s)) raw = new HttpT4Engine(s);
-                    else if (s.supported()) raw = new JsonCmsEngine(s);
-                    else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
-                            && DrpyEngine.eligible(s)
-                            && siteCfg != null) raw = new DrpyEngine(a, siteCfg, s);
-                    else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
-                            && GuardEngine.eligible(s)
-                            && siteCfg != null) {
-                        raw =
-                                GuardEngine.open(
-                                        a,
-                                        siteCfg,
-                                        s,
-                                        () -> {
-                                            ensureProxy(a, siteCfg, epoch);
-                                            return new CspEngine(
-                                                    a.getApplication(), siteCfg, s, requestedSite);
-                                        });
-                    } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
-                            && !JsEngine.eligible(s)
-                            && CspEngine.eligible(s)
-                            && siteCfg != null) {
-                        ensureProxy(a, siteCfg, epoch);
-                        raw = new CspEngine(a.getApplication(), siteCfg, s, requestedSite);
-                    } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
-                            && NativePythonEngine.eligible(s)
-                            && a.prefs.getBoolean(Prefs.NATIVE_PYTHON_ENABLED, true)
-                            && NativePythonEngine.isAvailable()
-                            && siteCfg != null) {
-                        ensureProxy(a, siteCfg, epoch);
-                        try {
-                            raw = new NativePythonEngine(a.getApplication(), siteCfg, s);
-                        } catch (Throwable nativePyError) {
-                            AppLog.w(
-                                    "SourceController",
-                                    "Native CPython failed for "
-                                            + s.key
-                                            + ", falling back to JsEngine",
-                                    nativePyError);
-                            raw = new JsEngine(a.getApplication(), siteCfg, s);
+                        if (!isSafeCrossDepotSite(snapshot, requestedSite)) {
+                            throw new IOException("跨仓库外置 JAR 插件已隔离，请切换至对应仓库后使用");
                         }
-                    } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
-                            && JsEngine.eligible(s)
-                            && siteCfg != null) {
-                        ensureProxy(a, siteCfg, epoch);
-                        try {
-                            raw = new JsEngine(a.getApplication(), siteCfg, s);
-                        } catch (JsEngine.DrpyRuleDetected rule) {
-                            raw = new DrpyEngine(a, siteCfg, s, rule.source);
-                        } catch (Throwable jsError) {
-                            if (a.prefs.getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true)
-                                    && WebViewJsEngine.shouldFallbackFromJsError(jsError)) {
+                        final Cms.Config siteCfg =
+                                requestedSite.ownerConfig != null
+                                        ? requestedSite.ownerConfig
+                                        : snapshot;
+                        final Cms.Site s =
+                                NetdiskCookieSync.siteForRuntime(a, siteCfg, requestedSite);
+                        SourceEngine raw;
+                        String api = s.api == null ? "" : s.api;
+                        if (api.startsWith(MobileEmbyLibrary.PREFIX)) raw = new EmbyEngine(a, s);
+                        else if (api.startsWith(AlistEngine.PREFIX)) raw = new AlistEngine(a, s);
+                        else if (api.startsWith("catpaw://")) raw = new CatPawEngine(a, s);
+                        else if (HttpT4Engine.eligible(s)) raw = new HttpT4Engine(s);
+                        else if (s.supported()) raw = new JsonCmsEngine(s);
+                        else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
+                                && DrpyEngine.eligible(s)
+                                && siteCfg != null) raw = new DrpyEngine(a, siteCfg, s);
+                        else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
+                                && GuardEngine.eligible(s)
+                                && siteCfg != null) {
+                            raw =
+                                    GuardEngine.open(
+                                            a,
+                                            siteCfg,
+                                            s,
+                                            () -> {
+                                                ensureProxy(a, siteCfg, epoch);
+                                                return new CspEngine(
+                                                        a.getApplication(),
+                                                        siteCfg,
+                                                        s,
+                                                        requestedSite);
+                                            });
+                        } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
+                                && !JsEngine.eligible(s)
+                                && CspEngine.eligible(s)
+                                && siteCfg != null) {
+                            ensureProxy(a, siteCfg, epoch);
+                            raw = new CspEngine(a.getApplication(), siteCfg, s, requestedSite);
+                        } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
+                                && NativePythonEngine.eligible(s)
+                                && a.prefs.getBoolean(Prefs.NATIVE_PYTHON_ENABLED, true)
+                                && NativePythonEngine.isAvailable()
+                                && siteCfg != null) {
+                            ensureProxy(a, siteCfg, epoch);
+                            try {
+                                raw = new NativePythonEngine(a.getApplication(), siteCfg, s);
+                            } catch (Throwable nativePyError) {
                                 AppLog.w(
                                         "SourceController",
-                                        "QuickJS failed for "
+                                        "Native CPython failed for "
                                                 + s.key
-                                                + ", trying WebView JS fallback",
-                                        jsError);
-                                try {
-                                    raw = new WebViewJsEngine(a.getApplication(), siteCfg, s);
-                                } catch (Throwable wvError) {
+                                                + ", falling back to JsEngine",
+                                        nativePyError);
+                                raw = new JsEngine(a.getApplication(), siteCfg, s);
+                            }
+                        } else if (a.prefs.getBoolean(Prefs.EXPERIMENTAL_CSP, true)
+                                && JsEngine.eligible(s)
+                                && siteCfg != null) {
+                            ensureProxy(a, siteCfg, epoch);
+                            try {
+                                raw = new JsEngine(a.getApplication(), siteCfg, s);
+                            } catch (JsEngine.DrpyRuleDetected rule) {
+                                raw = new DrpyEngine(a, siteCfg, s, rule.source);
+                            } catch (Throwable jsError) {
+                                if (a.prefs.getBoolean(Prefs.WEBVIEW_JS_FALLBACK, true)
+                                        && WebViewJsEngine.shouldFallbackFromJsError(jsError)) {
+                                    AppLog.w(
+                                            "SourceController",
+                                            "QuickJS failed for "
+                                                    + s.key
+                                                    + ", trying WebView JS fallback",
+                                            jsError);
+                                    try {
+                                        raw = new WebViewJsEngine(a.getApplication(), siteCfg, s);
+                                    } catch (Throwable wvError) {
+                                        if (jsError instanceof Exception) throw (Exception) jsError;
+                                        throw new IOException(jsError.getMessage(), jsError);
+                                    }
+                                } else {
                                     if (jsError instanceof Exception) throw (Exception) jsError;
                                     throw new IOException(jsError.getMessage(), jsError);
                                 }
-                            } else {
-                                if (jsError instanceof Exception) throw (Exception) jsError;
-                                throw new IOException(jsError.getMessage(), jsError);
+                            }
+                        } else throw new IOException("来源需要尚未启用的扩展引擎");
+                        SourceEngine created = new QueuedSourceEngine(raw);
+                        List<SourceEngine> evicted = java.util.Collections.emptyList();
+                        boolean published = false;
+                        synchronized (a.engines) {
+                            if (epoch == a.engineEpoch
+                                    && syncGen == a.cookieSyncGen
+                                    && (context == null
+                                            || context.matchesSession(a.config, a.privateMode))) {
+                                if (raw instanceof JsEngine) ((JsEngine) raw).activate();
+                                a.engines.put(s.key, created);
+                                int maxRetained = isConstrainedHeap(a) ? 12 : 16;
+                                evicted = collectEvictableEnginesLocked(a, maxRetained, s.key);
+                                published = true;
                             }
                         }
-                    } else throw new IOException("来源需要尚未启用的扩展引擎");
-                    SourceEngine created = new QueuedSourceEngine(raw);
-                    List<SourceEngine> evicted = java.util.Collections.emptyList();
-                    boolean published = false;
-                    synchronized (a.engines) {
-                        if (epoch == a.engineEpoch
-                                && syncGen == a.cookieSyncGen
-                                && (context == null
-                                        || context.matchesSession(a.config, a.privateMode))) {
-                            if (raw instanceof JsEngine) ((JsEngine) raw).activate();
-                            a.engines.put(s.key, created);
-                            int maxRetained = isConstrainedHeap(a) ? 12 : 16;
-                            evicted = collectEvictableEnginesLocked(a, maxRetained, s.key);
-                            published = true;
+                        if (published) {
+                            if (!evicted.isEmpty()) {
+                                closeEnginesAsync(evicted);
+                            }
+                            return created;
                         }
-                    }
-                    if (published) {
-                        if (!evicted.isEmpty()) {
-                            closeEnginesAsync(evicted);
-                        }
-                        return created;
-                    }
-                    created.close();
-                    throw new IOException("配置已更改，请重新选择来源");
+                        created.close();
+                        throw new IOException("配置已更改，请重新选择来源");
                     } finally {
                         if (prevActiveSiteKey == null) {
                             MainActivity.ACTIVE_EXTENSION_SITE_KEY.remove();
@@ -537,8 +540,7 @@ final class SourceController {
             }
         } catch (Throwable ignored) {
         }
-        String firstProtectedKey =
-                protectedKeys.isEmpty() ? "" : protectedKeys.iterator().next();
+        String firstProtectedKey = protectedKeys.isEmpty() ? "" : protectedKeys.iterator().next();
         final List<SourceEngine> evicted = new ArrayList<>();
         synchronized (a.engines) {
             // Bump cookieSyncGen so any in-flight engine init started with old cookies cannot
@@ -581,7 +583,8 @@ final class SourceController {
     }
 
     static SourceEngine engineForPlayback(MainActivity a, Cms.Site site) throws Exception {
-        SourceEngine managed=CloudTvManagedSites.managedEngine(a,site);if(managed!=null)return managed;
+        SourceEngine managed = CloudTvManagedSites.managedEngine(a, site);
+        if (managed != null) return managed;
         SourceEngine stale = null;
         synchronized (a.engines) {
             if (a.engineAwaitingAccountRefresh != null
@@ -610,7 +613,9 @@ final class SourceController {
                 if (keyOnlyMatch == null) keyOnlyMatch = candidate;
             }
             if (keyOnlyMatch != null
-                    && (cachedSite == null || cachedSite.ownerConfig == null || cachedSite.ownerConfig == a.config)) {
+                    && (cachedSite == null
+                            || cachedSite.ownerConfig == null
+                            || cachedSite.ownerConfig == a.config)) {
                 return keyOnlyMatch;
             }
         }
@@ -634,7 +639,8 @@ final class SourceController {
                         if (!depotUrl.isEmpty()) {
                             for (int i = 0; i < a.config.depots.length(); i++) {
                                 org.json.JSONObject dep = a.config.depots.optJSONObject(i);
-                                if (dep != null && depotUrl.equals(dep.optString("url", "").trim())) {
+                                if (dep != null
+                                        && depotUrl.equals(dep.optString("url", "").trim())) {
                                     depotName = dep.optString("name", "").trim();
                                     break;
                                 }
@@ -901,7 +907,8 @@ final class SourceController {
                 || normName.contains("网盘设置")
                 || normName.contains("云盘设置")
                 || (normName.contains("云盘") && (normName.contains("配置") || normName.contains("设置")))
-                || (normName.contains("网盘") && (normName.contains("配置") || normName.contains("设置")));
+                || (normName.contains("网盘")
+                        && (normName.contains("配置") || normName.contains("设置")));
     }
 
     static boolean isConfigOrNetdiskSite(Cms.Site site) {
@@ -995,7 +1002,11 @@ final class SourceController {
     private static final class DiskDetail {
         final String raw;
         final long age;
-        DiskDetail(String raw, long age) { this.raw = raw; this.age = age; }
+
+        DiskDetail(String raw, long age) {
+            this.raw = raw;
+            this.age = age;
+        }
     }
 
     private static DiskDetail readDetailDiskCache(MainActivity a, Cms.Site site, String id) {
@@ -1009,7 +1020,8 @@ final class SourceController {
             byte[] buf = new byte[4096];
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-            return new DiskDetail(new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8), age);
+            return new DiskDetail(
+                    new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8), age);
         } catch (Throwable ignored) {
             return null;
         }
@@ -1079,7 +1091,8 @@ final class SourceController {
                                                     if (!prefetchContext.matches(
                                                             a.config, a.privateMode, a.engineEpoch))
                                                         throw new IOException("预取上下文已失效");
-                                                    String cached = a.detailCache.networkDetail(key);
+                                                    String cached =
+                                                            a.detailCache.networkDetail(key);
                                                     if (cached != null) return cached;
                                                     long[] phases = new long[2];
                                                     String fetched =
@@ -1089,7 +1102,9 @@ final class SourceController {
                                                     RequestScope.checkCurrent();
                                                     if (fetched != null
                                                             && prefetchContext.matches(
-                                                                    a.config, a.privateMode, a.engineEpoch)
+                                                                    a.config,
+                                                                    a.privateMode,
+                                                                    a.engineEpoch)
                                                             && !Cms.listing(fetched)
                                                                     .videos
                                                                     .isEmpty()
@@ -1138,7 +1153,10 @@ final class SourceController {
                         () -> {
                             try {
                                 timing.dispatched = SystemClock.elapsedRealtime();
-                                String raw = history ? a.detailCache.networkDetail(key) : a.detailCache.get(key);
+                                String raw =
+                                        history
+                                                ? a.detailCache.networkDetail(key)
+                                                : a.detailCache.get(key);
                                 Cms.Listing parsedListing = null;
                                 if (raw != null) {
                                     Cms.Listing memListing = Cms.listing(raw);
@@ -1174,9 +1192,12 @@ final class SourceController {
                                                     () -> {
                                                         if (ticket != a.generation
                                                                 || !detailContext.matches(
-                                                                        a.config, a.privateMode, a.engineEpoch))
+                                                                        a.config,
+                                                                        a.privateMode,
+                                                                        a.engineEpoch))
                                                             throw new IOException("详情上下文已失效");
-                                                        String cached = a.detailCache.networkDetail(key);
+                                                        String cached =
+                                                                a.detailCache.networkDetail(key);
                                                         if (cached != null) return cached;
                                                         SourceEngine source =
                                                                 engine(a, site, detailContext);
@@ -1539,7 +1560,8 @@ final class SourceController {
         a.detailCache.clear();
         lastConfigActionAt = SystemClock.elapsedRealtime();
         pendingConfigRefreshOnFocus = false;
-        // If a card directly embeds a TVBox/OK JSON Action prompt spec (e.g. type=edit/menu/multiInput),
+        // If a card directly embeds a TVBox/OK JSON Action prompt spec (e.g.
+        // type=edit/menu/multiInput),
         // present the interactive Mobile/TV dialog first and submit the collected JSON on confirm.
         if (chainDepth == 0 && ConfigActionDialog.isCardPromptSpec(action)) {
             if (ConfigActionDialog.tryShowFromPayload(a, site, action, 0)) {
@@ -1788,7 +1810,10 @@ final class SourceController {
     }
 
     static void pickDocument(MainActivity a, int requestCode, String missingPickerNotice) {
-        if ((requestCode==41 || requestCode==47) && MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if ((requestCode == 41 || requestCode == 47) && MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1815,7 +1840,10 @@ final class SourceController {
     }
 
     static void addressImportDialog(MainActivity a) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         if (!a.isTvDevice()) {
             UiWidgets.showMobileImportDialog(a);
             return;
@@ -2434,7 +2462,7 @@ final class SourceController {
     }
 
     static void onActivityResult(MainActivity a, int request, int result, Intent data) {
-        if (request==41 || request==47) return; // Reserved legacy subscription pickers only.
+        if (request == 41 || request == 47) return; // Reserved legacy subscription pickers only.
         if (request == UpdateScreen.INSTALL) {
             UpdateScreen.result(a);
             return;
@@ -2511,12 +2539,14 @@ final class SourceController {
                                         // Pre-validate SystemPlayer format restriction before
                                         // touching active subtitles or preferences.
                                         if (targetPlayer instanceof SystemPlayer
-                                                && !"application/x-subrip".equals(staged.mimeType)) {
+                                                && !"application/x-subrip"
+                                                        .equals(staged.mimeType)) {
                                             if (shouldResume) {
                                                 resumePlaybackAfterSubtitlePick(
                                                         a, targetPlayer, ticket);
                                             }
-                                            a.notice("系统播放器仅支持外挂 SRT 字幕；请切换 Media3 或 MPV 播放 ASS/VTT 字幕。");
+                                            a.notice(
+                                                    "系统播放器仅支持外挂 SRT 字幕；请切换 Media3 或 MPV 播放 ASS/VTT 字幕。");
                                             return;
                                         }
                                         try {
@@ -2533,7 +2563,8 @@ final class SourceController {
                                                                 if (!a.isFinishing()
                                                                         && !a.isDestroyed()
                                                                         && a.generation == ticket
-                                                                        && a.player == targetPlayer) {
+                                                                        && a.player
+                                                                                == targetPlayer) {
                                                                     persistExternalSubtitleToActiveEpisode(
                                                                             a,
                                                                             stagedUri.toString(),
@@ -2541,8 +2572,7 @@ final class SourceController {
                                                                             staged.mimeType);
                                                                     a.toast(
                                                                             "已导入字幕："
-                                                                                    + staged
-                                                                                            .displayName);
+                                                                                    + staged.displayName);
                                                                 }
                                                             }
                                                             : null;
@@ -2680,8 +2710,7 @@ final class SourceController {
             // On Android 6-8 (API 23-27), onActivityResult + ui.post can run before onResume()
             // flips foreground=true; arm a short 2s one-shot handoff consumed by onResume().
             a.pendingResumeAfterSubtitlePickTicket = ticket;
-            a.pendingResumeAfterSubtitlePickUntilMs =
-                    android.os.SystemClock.uptimeMillis() + 2000L;
+            a.pendingResumeAfterSubtitlePickUntilMs = android.os.SystemClock.uptimeMillis() + 2000L;
             return;
         }
         a.pendingResumeAfterSubtitlePickTicket = -1;
@@ -3056,7 +3085,10 @@ final class SourceController {
     }
 
     static void showLiveImportDialog(MainActivity a) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         final boolean tv = a.isTvDevice();
         final MobileTheme.Palette p = tv ? null : MobileTheme.of(a);
         LinearLayout panel = a.vertical();
@@ -3447,7 +3479,10 @@ final class SourceController {
     }
 
     static void importLiveTextOrUrl(MainActivity a, String rawInput) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         final String text = rawInput == null ? "" : rawInput.trim();
         if (text.isEmpty()) {
             a.toast("请输入直播源网址或内容");
@@ -4139,13 +4174,19 @@ final class SourceController {
     }
 
     static void importLocalUri(MainActivity a, Uri uri, boolean preferLive) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         importLocalUri(a, uri, preferLive, null);
     }
 
     static void importLocalUri(
             MainActivity a, Uri uri, boolean preferLive, String explicitCustomName) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         final long importSeq = beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;
         final String customName = explicitCustomName == null ? "" : explicitCustomName.trim();
@@ -4398,7 +4439,10 @@ final class SourceController {
             final java.util.List<Uri> uris,
             final java.util.List<String> customNames,
             final boolean preferLive) {
-        if (MobileWebsiteSources.websiteOnly()) { MobileWebsiteSources.account(a); return; }
+        if (MobileWebsiteSources.websiteOnly()) {
+            MobileWebsiteSources.account(a);
+            return;
+        }
         if (a == null || uris == null || uris.isEmpty()) return;
         final long importSeq = beginConfigImport(a);
         final boolean snapshotPrivate = a.privateMode;
@@ -4759,7 +4803,9 @@ final class SourceController {
         }
         if (origin == null) origin = "";
         final ConfigLibrary library =
-                a.configStore != null ? ConfigLibrary.forWebsiteClient(a.configStore.directory) : null;
+                a.configStore != null
+                        ? ConfigLibrary.forWebsiteClient(a.configStore.directory)
+                        : null;
         String selected = a.prefs.getString(Prefs.SELECTED_SITE, "");
         final boolean isLocalFile = ConfigLibrary.isLocalFileOrigin(origin);
         final boolean recordInLibrary = library != null;

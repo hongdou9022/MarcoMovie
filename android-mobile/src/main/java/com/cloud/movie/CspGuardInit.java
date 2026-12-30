@@ -22,11 +22,12 @@ final class CspGuardInit {
     // Resolve only its signature; never initialize or invoke the native class here.
     private static Class<?> registry(Class<?> base) {
         try {
-            Class<?> bridge = Class.forName(
-                    "com.github.catvod.spider.DexNative", false, base.getClassLoader());
+            Class<?> bridge =
+                    Class.forName(
+                            "com.github.catvod.spider.DexNative", false, base.getClassLoader());
             Method factory = bridge.getDeclaredMethod("getSpider", Object.class, String.class);
-            if (Modifier.isNative(factory.getModifiers()) && factory.getReturnType() == Object.class)
-                return bridge;
+            if (Modifier.isNative(factory.getModifiers())
+                    && factory.getReturnType() == Object.class) return bridge;
         } catch (ReflectiveOperationException | SecurityException | LinkageError unavailable) {
             // Other Guard implementations keep their existing base-class lock.
         }
@@ -51,7 +52,7 @@ final class CspGuardInit {
         }
         // A cancelled search should not later run native code just because a slot freed up.
         try {
-            for (;;) {
+            for (; ; ) {
                 long remaining = checkBudget();
                 if (!lock.tryLock(Math.min(100L, remaining), TimeUnit.MILLISECONDS)) continue;
                 try {

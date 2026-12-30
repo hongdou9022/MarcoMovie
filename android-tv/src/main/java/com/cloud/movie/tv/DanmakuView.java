@@ -111,10 +111,11 @@ final class DanmakuView extends View implements AutoCloseable {
     private long lastDrawNanos = 0L;
     private long displayCheckNanos;
     private boolean pausedFramePending;
-    private final Runnable pausedFrame = () -> {
-        pausedFramePending = false;
-        if (enabled && !closed && isShown()) invalidate();
-    };
+    private final Runnable pausedFrame =
+            () -> {
+                pausedFramePending = false;
+                if (enabled && !closed && isShown()) invalidate();
+            };
 
     DanmakuView(Context context, Clock clock) {
         super(context);
@@ -224,9 +225,12 @@ final class DanmakuView extends View implements AutoCloseable {
         if (segmentCache != null) {
             segmentCache.setDisplayTypes(showScroll, showTop, showBottom);
             segmentCache.setTimeOffsetMs(timeOffsetMs);
-            segmentCache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
+            segmentCache.setCommentLifetimeMs(
+                    LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             segmentCache.setBlockFilter(blockFilter);
-            if ((offsetChanged || wasHidden) && config.enabled && TvDanmuPlayback.hasVisibleType(config)) {
+            if ((offsetChanged || wasHidden)
+                    && config.enabled
+                    && TvDanmuPlayback.hasVisibleType(config)) {
                 segmentCache.onPlaybackTick(clock.position(), clock.playing());
             }
         }
@@ -263,14 +267,16 @@ final class DanmakuView extends View implements AutoCloseable {
         if (cache != null) {
             cache.setDisplayTypes(showScroll, showTop, showBottom);
             cache.setTimeOffsetMs(timeOffsetMs);
-            cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
+            cache.setCommentLifetimeMs(
+                    LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
             cache.setListener(
                     new DanmuSegmentCache.Listener() {
                         @Override
                         public void onWindowReady(int windowIndex, int count) {
                             if (closed || segmentCache != cache) return;
-                            TvDanmuPlayback.trace("phase=window window=" + windowIndex + " count=" + count);
+                            TvDanmuPlayback.trace(
+                                    "phase=window window=" + windowIndex + " count=" + count);
                             postInvalidate();
                             if (hostListener != null) {
                                 hostListener.onWindowReady(windowIndex, count);
@@ -679,9 +685,15 @@ final class DanmakuView extends View implements AutoCloseable {
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
                         long parsed = System.nanoTime();
-                        TvDanmuPlayback.trace("phase=direct-load fetchNs=" + (parsing - loading)
-                                + " parseNs=" + (parsed - parsing) + " parsedRows=" + converted.size()
-                                + " firstWindowRows=" + firstAtOrAfter(converted, 30000L));
+                        TvDanmuPlayback.trace(
+                                "phase=direct-load fetchNs="
+                                        + (parsing - loading)
+                                        + " parseNs="
+                                        + (parsed - parsing)
+                                        + " parsedRows="
+                                        + converted.size()
+                                        + " firstWindowRows="
+                                        + firstAtOrAfter(converted, 30000L));
                         List<DanmuItem> prefiltered =
                                 DanmuSegmentCache.filterItems(converted, filterSnap);
                         post(
@@ -762,8 +774,8 @@ final class DanmakuView extends View implements AutoCloseable {
         long start = (long) window * DanmuSegmentCache.WINDOW_DURATION_MS;
         int from = firstAtOrAfter(filteredLegacyItems, start);
         int to = firstAtOrAfter(filteredLegacyItems, start + DanmuSegmentCache.WINDOW_DURATION_MS);
-        return DanmuSegmentCache.enabledCount(filteredLegacyItems, from, to, BlockFilter.EMPTY,
-                showScroll, showTop, showBottom);
+        return DanmuSegmentCache.enabledCount(
+                filteredLegacyItems, from, to, BlockFilter.EMPTY, showScroll, showTop, showBottom);
     }
 
     private static int firstAtOrAfter(List<DanmuItem> items, long time) {
@@ -779,8 +791,11 @@ final class DanmakuView extends View implements AutoCloseable {
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
-        long minTimeMs = effectiveMs - Math.max(LayoutEngine.PINNED_DURATION_MS,
-                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
+        long minTimeMs =
+                effectiveMs
+                        - Math.max(
+                                LayoutEngine.PINNED_DURATION_MS,
+                                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
         int lo = 0;
         int hi = filteredLegacyItems.size();
         while (lo < hi) {
@@ -812,7 +827,8 @@ final class DanmakuView extends View implements AutoCloseable {
             if (nowNanos >= displayCheckNanos) {
                 displayCheckNanos = nowNanos + 3_000_000_000L;
                 android.view.Display display = getDisplay();
-                if (display != null) tvPacingMonitor.setDisplayRefreshRate(display.getRefreshRate());
+                if (display != null)
+                    tvPacingMonitor.setDisplayRefreshRate(display.getRefreshRate());
             }
             if (lastDrawNanos > 0L) {
                 double dtMs = (nowNanos - lastDrawNanos) / 1_000_000.0;
@@ -900,12 +916,20 @@ final class DanmakuView extends View implements AutoCloseable {
             paint.setColor(0xff000000 | (slot.rgbColor & 0xffffff));
             paint.setAlpha(alpha);
             canvas.drawText(slot.text, slot.x, slot.y, paint);
-            if (!tracedVisible && slot.x < getWidth() && slot.x + slot.widthPx > 0
-                    && slot.y > 0 && slot.y < getHeight() && alpha > 0) {
+            if (!tracedVisible
+                    && slot.x < getWidth()
+                    && slot.x + slot.widthPx > 0
+                    && slot.y > 0
+                    && slot.y < getHeight()
+                    && alpha > 0) {
                 tracedVisible = true;
-                TvDanmuPlayback.trace("phase=visible ms=" + effectiveMs + " mountWaitMs="
-                        + Math.max(0, SystemClock.elapsedRealtime() - visibleMountWallMs)
-                        + " mode=" + (cache == null ? "direct" : "segment"));
+                TvDanmuPlayback.trace(
+                        "phase=visible ms="
+                                + effectiveMs
+                                + " mountWaitMs="
+                                + Math.max(0, SystemClock.elapsedRealtime() - visibleMountWallMs)
+                                + " mode="
+                                + (cache == null ? "direct" : "segment"));
             }
         }
 
@@ -913,8 +937,11 @@ final class DanmakuView extends View implements AutoCloseable {
             long wallMs = SystemClock.elapsedRealtime();
             if (wallMs >= nextRenderTraceWallMs) {
                 nextRenderTraceWallMs = wallMs + 5000L;
-                TvDanmuPlayback.trace("phase=render ms=" + effectiveMs + " visibleAdmissions="
-                        + layoutEngine.getVisibleAdmissions());
+                TvDanmuPlayback.trace(
+                        "phase=render ms="
+                                + effectiveMs
+                                + " visibleAdmissions="
+                                + layoutEngine.getVisibleAdmissions());
             }
         }
 

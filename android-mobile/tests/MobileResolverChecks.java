@@ -40,9 +40,18 @@ public final class MobileResolverChecks {
         }
 
         public void connect() {}
-        public boolean usingProxy() { return false; }
-        public void disconnect() { disconnected.countDown(); }
-        public OutputStream getOutputStream() { return output; }
+
+        public boolean usingProxy() {
+            return false;
+        }
+
+        public void disconnect() {
+            disconnected.countDown();
+        }
+
+        public OutputStream getOutputStream() {
+            return output;
+        }
 
         public int getResponseCode() throws IOException {
             if (resolver) {
@@ -69,7 +78,8 @@ public final class MobileResolverChecks {
             if (ip) {
                 pinned.incrementAndGet();
                 fallbackTimeout = getConnectTimeout();
-                if (!"q=1".equals(url.getQuery()) || !"fixture".equals(getRequestProperty("X-Case")))
+                if (!"q=1".equals(url.getQuery())
+                        || !"fixture".equals(getRequestProperty("X-Case")))
                     throw new IOException("request lost query or header");
                 return 200;
             }
@@ -84,7 +94,10 @@ public final class MobileResolverChecks {
             return 200;
         }
 
-        public String getContentType() { return resolver ? "application/dns-json" : "text/plain"; }
+        public String getContentType() {
+            return resolver ? "application/dns-json" : "text/plain";
+        }
+
         public InputStream getInputStream() throws IOException {
             String reply = resolver ? "{\"Answer\":[{\"type\":1,\"data\":\"127.0.0.1\"}]}" : "ok";
             return new ByteArrayInputStream(reply.getBytes("UTF-8"));
@@ -100,9 +113,19 @@ public final class MobileResolverChecks {
 
     private static void routing() throws Exception {
         endpoint(1);
-        for (String name : Arrays.asList("x", "tv.local.", "a.localhost.", "BOX.LaN",
-                "home.arpa", "nas.home.arpa.", "pc.localdomain", "nas\u3002local", "127.0.0.1",
-                "127.0.0.1.", "[::1]")) {
+        for (String name :
+                Arrays.asList(
+                        "x",
+                        "tv.local.",
+                        "a.localhost.",
+                        "BOX.LaN",
+                        "home.arpa",
+                        "nas.home.arpa.",
+                        "pc.localdomain",
+                        "nas\u3002local",
+                        "127.0.0.1",
+                        "127.0.0.1.",
+                        "[::1]")) {
             check(Cms.resolveViaDoh(name).isEmpty(), "LAN or literal leaked " + name);
         }
         try {
@@ -113,19 +136,34 @@ public final class MobileResolverChecks {
         }
         check(lookups.get() == 0, "LAN queries=" + lookups);
         endpoint(1);
-        check("ok".equals(Cms.fetch("http://mobile.test/ok", null)) && direct.get() == 1
-                && lookups.get() == 0, "system success used fallback");
+        check(
+                "ok".equals(Cms.fetch("http://mobile.test/ok", null))
+                        && direct.get() == 1
+                        && lookups.get() == 0,
+                "system success used fallback");
 
         for (String path : Arrays.asList("/v6", "/timeout")) {
             endpoint(1);
             RequestScope scope = new RequestScope();
             scope.configureSearchBudget(3000);
-            String body = scope.call(() -> Cms.fetch("http://mobile.test" + path + "?q=1",
-                    Collections.singletonMap("X-Case", "fixture")));
-            check(body.equals("ok") && direct.get() == 1 && lookups.get() == 1 && pinned.get() == 1,
+            String body =
+                    scope.call(
+                            () ->
+                                    Cms.fetch(
+                                            "http://mobile.test" + path + "?q=1",
+                                            Collections.singletonMap("X-Case", "fixture")));
+            check(
+                    body.equals("ok")
+                            && direct.get() == 1
+                            && lookups.get() == 1
+                            && pinned.get() == 1,
                     path + " direct=" + direct + " lookup=" + lookups + " pinned=" + pinned);
-            check(fallbackTimeout > 0 && fallbackTimeout <= 3000, "fallback timeout=" + fallbackTimeout);
-            check(scope.connections.isEmpty() && scope.cancelListeners.isEmpty(), "connections retained");
+            check(
+                    fallbackTimeout > 0 && fallbackTimeout <= 3000,
+                    "fallback timeout=" + fallbackTimeout);
+            check(
+                    scope.connections.isEmpty() && scope.cancelListeners.isEmpty(),
+                    "connections retained");
         }
         endpoint(1);
         try {
@@ -136,7 +174,9 @@ public final class MobileResolverChecks {
         }
         writes.set(0);
         try {
-            Cms.fetch("http://127.0.0.1:1/p/0/proxy/http://mobile.test/proxy-post", null,
+            Cms.fetch(
+                    "http://127.0.0.1:1/p/0/proxy/http://mobile.test/proxy-post",
+                    null,
                     Collections.singletonMap("q", "1"));
             check(false, "lost local proxy read timeout");
         } catch (SocketTimeoutException expected) {
@@ -158,32 +198,40 @@ public final class MobileResolverChecks {
         System.out.println("Mobile resolver wait " + elapsed + " ms");
         int before = lookups.get();
         budget.deadlineNano = System.nanoTime() - 1;
-        check(budget.call(() -> Cms.resolveViaDoh("expired.mobile.test")).isEmpty()
-                && lookups.get() == before, "expired scope started lookup");
+        check(
+                budget.call(() -> Cms.resolveViaDoh("expired.mobile.test")).isEmpty()
+                        && lookups.get() == before,
+                "expired scope started lookup");
 
         endpoint(2);
         started = new CountDownLatch(1);
         closed = new CountDownLatch(1);
         RequestScope cancel = new RequestScope();
-        FutureTask<List<InetAddress>> task = new FutureTask<>(() ->
-                cancel.call(() -> Cms.resolveViaDoh("cancel.mobile.test")));
+        FutureTask<List<InetAddress>> task =
+                new FutureTask<>(() -> cancel.call(() -> Cms.resolveViaDoh("cancel.mobile.test")));
         new Thread(task).start();
         check(started.await(2, TimeUnit.SECONDS), "resolver never started");
         cancel.cancel();
         check(closed.await(500, TimeUnit.MILLISECONDS), "cancel did not disconnect");
-        check(task.get(2, TimeUnit.SECONDS).isEmpty() && cancel.cancelListeners.isEmpty(),
+        check(
+                task.get(2, TimeUnit.SECONDS).isEmpty() && cancel.cancelListeners.isEmpty(),
                 "cancel returned an answer or left a listener");
         endpoint(1);
-        check(Cms.resolveViaDoh("fresh.mobile.test").size() == 1
-                && Cms.resolveViaDoh("fresh.mobile.test").size() == 1 && lookups.get() == 1,
+        check(
+                Cms.resolveViaDoh("fresh.mobile.test").size() == 1
+                        && Cms.resolveViaDoh("fresh.mobile.test").size() == 1
+                        && lookups.get() == 1,
                 "healthy lookup or cache after timeout");
     }
 
     private static void certificate(String store) throws Exception {
         KeyStore keys = KeyStore.getInstance("PKCS12");
         char[] pass = "fixture-only".toCharArray();
-        try (InputStream in = new FileInputStream(store)) { keys.load(in, pass); }
-        KeyManagerFactory km = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        try (InputStream in = new FileInputStream(store)) {
+            keys.load(in, pass);
+        }
+        KeyManagerFactory km =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         km.init(keys, pass);
         SSLContext server = SSLContext.getInstance("TLS");
         server.init(km.getKeyManagers(), null, null);
@@ -210,11 +258,19 @@ public final class MobileResolverChecks {
 
     public static void main(String[] args) throws Exception {
         ProxySelector.setDefault(null);
-        URL.setURLStreamHandlerFactory(protocol -> !"http".equals(protocol) ? null :
-                new URLStreamHandler() {
-                    protected URLConnection openConnection(URL u) { return new Fixture(u); }
-                    protected URLConnection openConnection(URL u, Proxy p) { return new Fixture(u); }
-                });
+        URL.setURLStreamHandlerFactory(
+                protocol ->
+                        !"http".equals(protocol)
+                                ? null
+                                : new URLStreamHandler() {
+                                    protected URLConnection openConnection(URL u) {
+                                        return new Fixture(u);
+                                    }
+
+                                    protected URLConnection openConnection(URL u, Proxy p) {
+                                        return new Fixture(u);
+                                    }
+                                });
         routing();
         deadlines();
         certificate(args[0]);

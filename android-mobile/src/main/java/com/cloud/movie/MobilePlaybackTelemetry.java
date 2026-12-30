@@ -175,8 +175,7 @@ final class MobilePlaybackTelemetry {
         double speed = d.optDouble("playback_speed", 1.0);
         String speedTxt =
                 Math.abs(speed - 1.0) < 0.01 ? "1.0x" : String.format(Locale.US, "%.2fx", speed);
-        String stateLabel =
-                (h.isLive ? "直播中" : (playing ? "正在播放" : "已暂停")) + " · " + speedTxt;
+        String stateLabel = (h.isLive ? "直播中" : (playing ? "正在播放" : "已暂停")) + " · " + speedTxt;
 
         // 1. Video real facts
         int srcW = d.optInt("width", 0);
@@ -194,10 +193,11 @@ final class MobilePlaybackTelemetry {
         int dvCompat = d.optInt("dolby_vision_compat_id", -1);
         String dynamicRange = resolveDynamicRange(d, dvProfile, dvCompat, videoMime, videoCodecs);
         String colorSpec = resolveColorSpec(d, isMpv);
-        long videoBitrateBps = resolvePositiveBitrate(
-                d.optLong("video_bitrate", -1L),
-                d.optLong("video_average_bitrate", -1L),
-                d.optLong("video_peak_bitrate", -1L));
+        long videoBitrateBps =
+                resolvePositiveBitrate(
+                        d.optLong("video_bitrate", -1L),
+                        d.optLong("video_average_bitrate", -1L),
+                        d.optLong("video_peak_bitrate", -1L));
 
         // 2. Decode & render facts
         String videoDecoder = d.optString("video_decoder", d.optString("hwdec", "")).trim();
@@ -205,9 +205,7 @@ final class MobilePlaybackTelemetry {
         String decodeModeLabel =
                 isSystem
                         ? "系统硬件/平台解码"
-                        : (videoDecoder.isEmpty()
-                                ? "初始化中"
-                                : (swVideo ? "软件解码" : "硬件解码"));
+                        : (videoDecoder.isEmpty() ? "初始化中" : (swVideo ? "软件解码" : "硬件解码"));
         double sourceFps = d.optDouble("frame_rate", -1.0);
         double liveFps =
                 d.has("live_fps") && d.optDouble("live_fps", -1.0) > 0.0
@@ -269,12 +267,15 @@ final class MobilePlaybackTelemetry {
             badges.add(new Badge("SDR", 0));
         }
         if (!"未识别".equals(videoCodecLabel)) {
-            String codecChip = bitDepth > 0 ? (videoCodecLabel + " " + bitDepth + "bit") : videoCodecLabel;
+            String codecChip =
+                    bitDepth > 0 ? (videoCodecLabel + " " + bitDepth + "bit") : videoCodecLabel;
             badges.add(new Badge(codecChip, 0));
         }
         if (!"未识别".equals(audioCodecLabel)) {
             String audChip =
-                    channelLabel.isEmpty() ? audioCodecLabel : (audioCodecLabel + " " + channelLabel);
+                    channelLabel.isEmpty()
+                            ? audioCodecLabel
+                            : (audioCodecLabel + " " + channelLabel);
             badges.add(new Badge(audChip, 3));
         }
         if (!isSystem && !videoDecoder.isEmpty()) {
@@ -309,12 +310,20 @@ final class MobilePlaybackTelemetry {
         tiles.add(
                 new MetricTile(
                         "缓冲余量",
-                        bufferedMs >= 0L ? formatSeconds(bufferedMs) : (bufferedPct >= 0 ? bufferedPct + "%" : "—"),
-                        bufBytes > 0L ? formatBytes(bufBytes) : (bufferedPct >= 0 ? ("已缓冲 " + bufferedPct + "%") : "实时缓存")));
+                        bufferedMs >= 0L
+                                ? formatSeconds(bufferedMs)
+                                : (bufferedPct >= 0 ? bufferedPct + "%" : "—"),
+                        bufBytes > 0L
+                                ? formatBytes(bufBytes)
+                                : (bufferedPct >= 0 ? ("已缓冲 " + bufferedPct + "%") : "实时缓存")));
 
         // Card 1: 视频信号
         List<Row> videoRows = new ArrayList<>();
-        videoRows.add(new Row("分辨率", formatResolution(srcW, srcH, dispW, dispH, d.optInt("rotation_degrees", 0))));
+        videoRows.add(
+                new Row(
+                        "分辨率",
+                        formatResolution(
+                                srcW, srcH, dispW, dispH, d.optInt("rotation_degrees", 0))));
         String codecDetail = videoCodecLabel;
         if (bitDepth > 0) codecDetail += " · " + bitDepth + "-bit";
         if (!videoCodecs.isEmpty() && !videoCodecs.equalsIgnoreCase(videoCodecLabel)) {
@@ -337,7 +346,9 @@ final class MobilePlaybackTelemetry {
                         videoBitrateBps > 0L
                                 ? formatBitrate(videoBitrateBps)
                                 : (d.optLong("bandwidth_estimate_bps", -1L) > 0L
-                                        ? "估算带宽 " + formatBitrate(d.optLong("bandwidth_estimate_bps", -1L))
+                                        ? "估算带宽 "
+                                                + formatBitrate(
+                                                        d.optLong("bandwidth_estimate_bps", -1L))
                                         : "容器未上报")));
         StringBuilder postProc = new StringBuilder();
         if (d.optBoolean("anime4k", false)) postProc.append("Anime4K CNN x2");
@@ -374,10 +385,7 @@ final class MobilePlaybackTelemetry {
         renderRows.add(new Row("渲染管线", renderSurface));
         renderRows.add(new Row("帧率统计", formatFpsSummary(liveFps, sourceFps)));
         renderRows.add(new Row("丢帧与同步", dropsLabel + " · " + avSyncLabel));
-        renderRows.add(
-                new Row(
-                        "首帧耗时",
-                        firstFrameMs >= 0L ? (firstFrameMs + " ms") : "等待首帧"));
+        renderRows.add(new Row("首帧耗时", firstFrameMs >= 0L ? (firstFrameMs + " ms") : "等待首帧"));
         if (!h.videoTrackSelection.isEmpty()) {
             renderRows.add(new Row("视频轨选择", h.videoTrackSelection));
         }
@@ -393,9 +401,7 @@ final class MobilePlaybackTelemetry {
         audioRows.add(
                 new Row(
                         "音频解码",
-                        audioDecoder.isEmpty()
-                                ? (isSystem ? "系统音频解码" : "待识别")
-                                : audioDecoder));
+                        audioDecoder.isEmpty() ? (isSystem ? "系统音频解码" : "待识别") : audioDecoder));
         audioRows.add(new Row("实际音频输出", audioOutputLabel));
         StringBuilder audioDsp = new StringBuilder();
         if (!h.audioEffectLabel.isEmpty() && !"关闭".equals(h.audioEffectLabel)) {
@@ -416,7 +422,9 @@ final class MobilePlaybackTelemetry {
         List<Row> netRows = new ArrayList<>();
         netRows.add(new Row("封装与传输", containerTransport));
         String speedDetail =
-                effectiveSpeedBytesPerSec >= 0L ? formatTransferRate(effectiveSpeedBytesPerSec) : "—";
+                effectiveSpeedBytesPerSec >= 0L
+                        ? formatTransferRate(effectiveSpeedBytesPerSec)
+                        : "—";
         if (h.sessionNetworkBytes > 0L) {
             speedDetail += " · 本次累计 " + formatBytes(h.sessionNetworkBytes);
         }
@@ -462,9 +470,7 @@ final class MobilePlaybackTelemetry {
         devRows.add(new Row("内存占用", formatMemory(h)));
         if (h.batteryPercent >= 0) {
             devRows.add(
-                    new Row(
-                            "电池状态",
-                            h.batteryPercent + "%" + (h.batteryCharging ? "（充电中）" : "")));
+                    new Row("电池状态", h.batteryPercent + "%" + (h.batteryCharging ? "（充电中）" : "")));
         }
 
         List<Card> cards = new ArrayList<>(5);
@@ -511,12 +517,18 @@ final class MobilePlaybackTelemetry {
     private static String formatVideoCodec(String mime, String codecs) {
         String m = (mime == null ? "" : mime).toLowerCase(Locale.ROOT);
         String c = (codecs == null ? "" : codecs).toLowerCase(Locale.ROOT);
-        if (m.contains("dolby-vision") || c.startsWith("dvhe") || c.startsWith("dvh1") || c.startsWith("dav1")) {
+        if (m.contains("dolby-vision")
+                || c.startsWith("dvhe")
+                || c.startsWith("dvh1")
+                || c.startsWith("dav1")) {
             if (c.startsWith("dav1")) return "AV1 (Dolby Vision)";
             return "HEVC (Dolby Vision)";
         }
-        if (m.contains("hevc") || m.contains("h265") || m.contains("h.265") || c.startsWith("hvc1") || c.startsWith("hev1"))
-            return "HEVC / H.265";
+        if (m.contains("hevc")
+                || m.contains("h265")
+                || m.contains("h.265")
+                || c.startsWith("hvc1")
+                || c.startsWith("hev1")) return "HEVC / H.265";
         if (m.contains("av01") || m.contains("av1") || c.startsWith("av01")) return "AV1";
         if (m.contains("avc") || m.contains("h264") || m.contains("h.264") || c.startsWith("avc1"))
             return "H.264 / AVC";
@@ -535,8 +547,10 @@ final class MobilePlaybackTelemetry {
                 (d.optString("pixel_format", "") + " " + d.optString("hw_pixel_format", ""))
                         .toLowerCase(Locale.ROOT);
         if (pix.contains("p12") || pix.contains("12le") || pix.contains("12be")) return 12;
-        if (pix.contains("p010") || pix.contains("p10") || pix.contains("10le") || pix.contains("10be"))
-            return 10;
+        if (pix.contains("p010")
+                || pix.contains("p10")
+                || pix.contains("10le")
+                || pix.contains("10be")) return 10;
         if (pix.contains("nv12") || pix.contains("yuv420p") || pix.contains("rgba")) return 8;
         return -1;
     }
@@ -657,7 +671,11 @@ final class MobilePlaybackTelemetry {
             long voDrop = d.optLong("vo_dropped_frames", 0L);
             long decDrop = d.optLong("decoder_dropped_frames", 0L);
             long delayed = d.optLong("vo_delayed_frames", 0L);
-            return "VO 丢帧 " + voDrop + " · 解码丢帧 " + decDrop + (delayed > 0 ? (" · 延迟 " + delayed) : "");
+            return "VO 丢帧 "
+                    + voDrop
+                    + " · 解码丢帧 "
+                    + decDrop
+                    + (delayed > 0 ? (" · 延迟 " + delayed) : "");
         }
         long rendered = d.optLong("video_rendered", -1L);
         long dropped = d.optLong("video_dropped", -1L);
@@ -695,7 +713,8 @@ final class MobilePlaybackTelemetry {
         if (m.contains("eac3") || m.contains("ec-3")) return "DD+ (E-AC-3)";
         if (m.contains("ac3") || m.contains("ac-3")) return "Dolby Digital (AC-3)";
         if (m.contains("truehd") || m.contains("mlp")) return "Dolby TrueHD";
-        if (m.contains("dts-hd") || m.contains("dtshd") || m.contains("vnd.dts.hd")) return "DTS-HD";
+        if (m.contains("dts-hd") || m.contains("dtshd") || m.contains("vnd.dts.hd"))
+            return "DTS-HD";
         if (m.contains("dts")) return "DTS";
         if (m.contains("flac")) return "FLAC 无损";
         if (m.contains("opus")) return "Opus";
@@ -792,7 +811,8 @@ final class MobilePlaybackTelemetry {
         } else if (cm.contains("mp4") || lowUri.contains(".mp4")) {
             parts.add("MP4");
         } else if (!cm.isEmpty()) {
-            parts.add(cm.replace("video/", "").replace("application/", "").toUpperCase(Locale.ROOT));
+            parts.add(
+                    cm.replace("video/", "").replace("application/", "").toUpperCase(Locale.ROOT));
         }
 
         if (lowUri.startsWith("file://") || lowUri.startsWith("/")) {

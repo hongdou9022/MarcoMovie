@@ -38,32 +38,84 @@ final class TvDanmuHttp {
             final long id = METRIC_ID.incrementAndGet();
             long started, bytes;
             int status;
-            @Override public void callStart(Call call) {
+
+            @Override
+            public void callStart(Call call) {
                 started = System.nanoTime();
-                Log.d("CloudTvDanmu", "phase=http-start request=" + id
-                        + " stage=" + (searching ? "search" : "comments"));
+                Log.d(
+                        "CloudTvDanmu",
+                        "phase=http-start request="
+                                + id
+                                + " stage="
+                                + (searching ? "search" : "comments"));
             }
-            @Override public void responseHeadersEnd(Call call, Response response) { status = response.code(); }
-            @Override public void responseBodyEnd(Call call, long count) { bytes = count; }
-            @Override public void callEnd(Call call) { complete(1); }
-            @Override public void callFailed(Call call, IOException error) { complete(0); }
+
+            @Override
+            public void responseHeadersEnd(Call call, Response response) {
+                status = response.code();
+            }
+
+            @Override
+            public void responseBodyEnd(Call call, long count) {
+                bytes = count;
+            }
+
+            @Override
+            public void callEnd(Call call) {
+                complete(1);
+            }
+
+            @Override
+            public void callFailed(Call call, IOException error) {
+                complete(0);
+            }
+
             private void complete(int completed) {
-                Log.d("CloudTvDanmu", "phase=http-end request=" + id + " completed=" + completed
-                        + " status=" + status + " bytes=" + bytes + " elapsedNs=" + (System.nanoTime() - started));
+                Log.d(
+                        "CloudTvDanmu",
+                        "phase=http-end request="
+                                + id
+                                + " completed="
+                                + completed
+                                + " status="
+                                + status
+                                + " bytes="
+                                + bytes
+                                + " elapsedNs="
+                                + (System.nanoTime() - started));
             }
         };
     }
-    private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(
-            "api.so.360kan.com", "api.web.360kan.com",
-            "pbaccess.video.qq.com", "v.qq.com", "vv.video.qq.com", "dm.video.qq.com",
-            "www.iqiyi.com", "pcw-api.iq.com", "pcw-api.iqiyi.com", "mesh.if.iqiyi.com", "cmts.iqiyi.com",
-            "www.bilibili.com", "api.bilibili.com", "app.bilibili.com",
-            "www.youku.com", "openapi.youku.com", "search.youku.com", "v.youku.com", "acs.youku.com"));
+
+    private static final Set<String> HOSTS =
+            new HashSet<>(
+                    Arrays.asList(
+                            "api.so.360kan.com",
+                            "api.web.360kan.com",
+                            "pbaccess.video.qq.com",
+                            "v.qq.com",
+                            "vv.video.qq.com",
+                            "dm.video.qq.com",
+                            "www.iqiyi.com",
+                            "pcw-api.iq.com",
+                            "pcw-api.iqiyi.com",
+                            "mesh.if.iqiyi.com",
+                            "cmts.iqiyi.com",
+                            "www.bilibili.com",
+                            "api.bilibili.com",
+                            "app.bilibili.com",
+                            "www.youku.com",
+                            "openapi.youku.com",
+                            "search.youku.com",
+                            "v.youku.com",
+                            "acs.youku.com"));
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private static final SegmentAvailability BILI = new SegmentAvailability();
 
     static final class Unavailable extends IOException {
-        Unavailable() { super("该平台弹幕暂不可用，请稍后重试或选择其他来源"); }
+        Unavailable() {
+            super("该平台弹幕暂不可用，请稍后重试或选择其他来源");
+        }
     }
 
     // An HTTP 200 JSON error is not an empty protobuf segment. Pause only comment requests
@@ -76,22 +128,29 @@ final class TvDanmuHttp {
             if (resume != 0 && now - resume < 0) throw new Unavailable();
         }
 
-        synchronized void accept(int status, byte[] body, long retrySeconds, long now) throws Unavailable {
+        synchronized void accept(int status, byte[] body, long retrySeconds, long now)
+                throws Unavailable {
             int offset = 0;
-            while (offset < body.length && (body[offset] == ' ' || body[offset] == '\t'
-                    || body[offset] == '\r' || body[offset] == '\n')) ++offset;
+            while (offset < body.length
+                    && (body[offset] == ' '
+                            || body[offset] == '\t'
+                            || body[offset] == '\r'
+                            || body[offset] == '\n')) ++offset;
             int code = 0;
             boolean text = offset < body.length && (body[offset] == '{' || body[offset] == '<');
             if (text && body[offset] == '{' && body.length <= 65536) {
                 try {
-                    code = new JSONObject(new String(body, StandardCharsets.UTF_8)).optInt("code", 0);
-                } catch (JSONException ignored) {}
+                    code =
+                            new JSONObject(new String(body, StandardCharsets.UTF_8))
+                                    .optInt("code", 0);
+                } catch (JSONException ignored) {
+                }
             }
             // A protobuf repeated message starts with 0x0a (also LF), followed by a
             // varint length that can itself be 0x7b or 0x3c. Do not misread it as markup.
-            if (status >= 200 && status < 300 && code == 0
-                    && (!text || body[0] == 0x0a)) return;
-            long pause = (code == -352 || status == 403 || status == 412 || status == 429) ? 600 : 30;
+            if (status >= 200 && status < 300 && code == 0 && (!text || body[0] == 0x0a)) return;
+            long pause =
+                    (code == -352 || status == 403 || status == 412 || status == 429) ? 600 : 30;
             pause = Math.max(pause, Math.min(86400, retrySeconds));
             long target = now + TimeUnit.SECONDS.toNanos(pause);
             if (until == 0 || target - until > 0) until = target;
@@ -100,17 +159,22 @@ final class TvDanmuHttp {
     }
 
     static void requireAvailable(String url) throws Unavailable {
-        if ("www.bilibili.com".equals(java.net.URI.create(url).getHost())) BILI.check(System.nanoTime());
+        if ("www.bilibili.com".equals(java.net.URI.create(url).getHost()))
+            BILI.check(System.nanoTime());
     }
 
     private static boolean biliSegment(HttpUrl url) {
-        return "api.bilibili.com".equals(url.host()) && "/x/v2/dm/web/seg.so".equals(url.encodedPath());
+        return "api.bilibili.com".equals(url.host())
+                && "/x/v2/dm/web/seg.so".equals(url.encodedPath());
     }
 
     // Mango episode pages are identifiers only. Do not accept CDN hosts supplied by a response.
-    private static boolean allowedMango(HttpUrl target, String raw, String method, boolean searching) {
-        if (!"GET".equals(method) || target.fragment() != null
-                || !raw.startsWith("https://" + target.host() + target.encodedPath() + "?")) return false;
+    private static boolean allowedMango(
+            HttpUrl target, String raw, String method, boolean searching) {
+        if (!"GET".equals(method)
+                || target.fragment() != null
+                || !raw.startsWith("https://" + target.host() + target.encodedPath() + "?"))
+            return false;
         switch (target.host()) {
             case "mobileso.bz.mgtv.com":
                 return searching && "/aphone/search/rebirth/v2".equals(target.encodedPath());
@@ -122,6 +186,7 @@ final class TvDanmuHttp {
                 return false;
         }
     }
+
     // Only title searches are paused after a refusal. A detail or comment on
     // the same host may still be usable, including for an existing binding.
     private static String titleMethod(HttpUrl target) {
@@ -137,7 +202,8 @@ final class TvDanmuHttp {
             case "jadeite.migu.cn/search/v3/open-search":
             case "api.tripdata.app/api/List/GetTitleGetData":
                 return "POST";
-            default: return null;
+            default:
+                return null;
         }
     }
 
@@ -163,21 +229,30 @@ final class TvDanmuHttp {
 
     // APK-only adapters. Catalogue calls cannot fetch comments and a comment reference
     // cannot be used as a page fetch. Never follow a redirect or a host from a payload.
-    private static boolean supplementRequest(HttpUrl target, String raw, String method, boolean search) {
+    private static boolean supplementRequest(
+            HttpUrl target, String raw, String method, boolean search) {
         String host = target.host(), path = target.encodedPath();
         String prefix = "https://" + host + path;
-        if (target.fragment() != null || !(raw.equals(prefix) || raw.startsWith(prefix + "?"))) return false;
+        if (target.fragment() != null || !(raw.equals(prefix) || raw.startsWith(prefix + "?")))
+            return false;
         String required = titleMethod(target);
         if (required != null) return search && required.equals(method);
         boolean get = "GET".equals(method), post = "POST".equals(method);
         switch (host) {
             case "m.douban.com":
-                return search && get && path.matches("/rexxar/api/v2/(?:movie|tv)/[1-9][0-9]{0,17}");
+                return search
+                        && get
+                        && path.matches("/rexxar/api/v2/(?:movie|tv)/[1-9][0-9]{0,17}");
             case "v3-sc.miguvideo.com":
-                return search && get && path.matches("/program/v4/cont/content-info/[1-9][0-9]{0,17}/1");
+                return search
+                        && get
+                        && path.matches("/program/v4/cont/content-info/[1-9][0-9]{0,17}/1");
             case "webapi.miguvideo.com":
-                return !search && get && path.matches("/gateway/live_barrage/videox/barrage/v2/list/"
-                        + "[1-9][0-9]{0,17}/[1-9][0-9]{0,17}/[0-9]{1,5}/[0-9]{1,5}/020");
+                return !search
+                        && get
+                        && path.matches(
+                                "/gateway/live_barrage/videox/barrage/v2/list/"
+                                        + "[1-9][0-9]{0,17}/[1-9][0-9]{0,17}/[0-9]{1,5}/[0-9]{1,5}/020");
             case "pl.hd.sohu.com":
                 return search && get && "/videolist".equals(path);
             case "api.danmu.tv.sohu.com":
@@ -192,15 +267,20 @@ final class TvDanmuHttp {
                 return !search && get && path.matches("/v1/produce/danmu/EPISODE/[1-9][0-9]{0,17}");
             case "hxqapi.hiyun.tv":
                 if (!search) return get && "/api/danmu/playItem/list".equals(path);
-                return get && ("/api/common/configs".equals(path)
-                        || "/api/series/detail".equals(path) || "/api/series2/episodes".equals(path)
-                        || "/api/series/programs_v2".equals(path));
+                return get
+                        && ("/api/common/configs".equals(path)
+                                || "/api/series/detail".equals(path)
+                                || "/api/series2/episodes".equals(path)
+                                || "/api/series/programs_v2".equals(path));
             case "api.xiawen.tv":
-                return get && (search ? "/api/v1/series/detail/query".equals(path)
-                        : "/api/v1/bulletchat/episode/get".equals(path));
+                return get
+                        && (search
+                                ? "/api/v1/series/detail/query".equals(path)
+                                : "/api/v1/bulletchat/episode/get".equals(path));
             case "api.tripdata.app":
                 if (get && "/api/home/config".equals(path)) return true;
-                return search ? post && "/api/Video/VideoChooseGather".equals(path)
+                return search
+                        ? post && "/api/Video/VideoChooseGather".equals(path)
                         : get && "/api/Video/GetBarrages".equals(path);
             default:
                 return false;
@@ -218,38 +298,51 @@ final class TvDanmuHttp {
             case "api.pleasfun.com":
                 return "aliid".equals(name) || "ct".equals(name) || "cv".equals(name);
             case "api.rrmj.plus":
-                return name.matches("clientversion|deviceid|clienttype|t|aliid|umid|cv|ct|uet|x-ca-sign");
+                return name.matches(
+                        "clientversion|deviceid|clienttype|t|aliid|umid|cv|ct|uet|x-ca-sign");
             case "hxqapi.hiyun.tv":
                 return name.matches("app|ch|said|uk|vn|sign|vc");
             case "api.xiawen.tv":
                 return name.matches("version|version-name|channel|app-type|said|di|uid|rp");
             case "api.tripdata.app":
-                return name.matches("bundleid|appversion|system|systemversion|deviceinfo|deviceid|version|lang|x-timestamp|x-pub|x-sign");
+                return name.matches(
+                        "bundleid|appversion|system|systemversion|deviceinfo|deviceid|version|lang|x-timestamp|x-pub|x-sign");
             default:
                 return false;
         }
     }
 
     private static final OkHttpClient CLIENT;
+
     static {
         Dispatcher dispatcher = new Dispatcher();
         dispatcher.setMaxRequests(5);
         dispatcher.setMaxRequestsPerHost(2);
-        CLIENT = new OkHttpClient.Builder().dispatcher(dispatcher).followRedirects(false)
-                .followSslRedirects(false).retryOnConnectionFailure(false).build();
+        CLIENT =
+                new OkHttpClient.Builder()
+                        .dispatcher(dispatcher)
+                        .followRedirects(false)
+                        .followSslRedirects(false)
+                        .retryOnConnectionFailure(false)
+                        .build();
     }
 
     static Call create(String url, JSONObject options, long remaining) throws IOException {
         return create(url, options, remaining, false);
     }
 
-    static Call create(String url, JSONObject options, long remaining, boolean searching) throws IOException {
+    static Call create(String url, JSONObject options, long remaining, boolean searching)
+            throws IOException {
         if (url.length() > 16384) throw new IOException("弹幕请求过长");
         HttpUrl target = HttpUrl.parse(url);
         String method = options.optString("method", "GET").toUpperCase(Locale.ROOT);
-        if (target == null || !target.isHttps() || target.port() != 443
-                || !target.username().isEmpty() || !target.password().isEmpty()
-                || !(HOSTS.contains(target.host()) || supplementRequest(target, url, method, searching)
+        if (target == null
+                || !target.isHttps()
+                || target.port() != 443
+                || !target.username().isEmpty()
+                || !target.password().isEmpty()
+                || !(HOSTS.contains(target.host())
+                        || supplementRequest(target, url, method, searching)
                         || allowedMango(target, url, method, searching)))
             throw new IOException("不支持的弹幕地址");
         if (biliSegment(target)) BILI.check(System.nanoTime());
@@ -278,7 +371,8 @@ final class TvDanmuHttp {
                     case "cookie":
                         // Only Youku's public anonymous token pair, scoped to its issuing origin.
                         if ("acs.youku.com".equals(target.host())
-                                && value.matches("_m_h5_tk=[A-Za-z0-9_.%-]+;_m_h5_tk_enc=[A-Za-z0-9_.%-]+;"))
+                                && value.matches(
+                                        "_m_h5_tk=[A-Za-z0-9_.%-]+;_m_h5_tk_enc=[A-Za-z0-9_.%-]+;"))
                             request.header(name, value);
                         break;
                     default:
@@ -295,12 +389,15 @@ final class TvDanmuHttp {
         } else if (!"GET".equals(method)) throw new IOException("不支持的弹幕请求");
         long desired = options.optLong("timeoutMs", 0);
         long ms = Math.min(remaining, desired > 0 ? desired : 8000);
-        return CLIENT.newBuilder().eventListener(metrics(searching))
-                .callTimeout(Math.max(1, ms), TimeUnit.MILLISECONDS).build()
+        return CLIENT.newBuilder()
+                .eventListener(metrics(searching))
+                .callTimeout(Math.max(1, ms), TimeUnit.MILLISECONDS)
+                .build()
                 .newCall(request.build());
     }
 
-    static String get(String url, long timeoutMs, DanmuProvider.CancellationToken token) throws IOException {
+    static String get(String url, long timeoutMs, DanmuProvider.CancellationToken token)
+            throws IOException {
         Call call = create(url, new JSONObject(), timeoutMs);
         Runnable abort = call::cancel;
         token.onCancel(abort);
@@ -318,8 +415,9 @@ final class TvDanmuHttp {
     private static long retrySeconds(Response response) {
         String retry = response.header("Retry-After");
         if (retry == null) return 0;
-        try { return Long.parseLong(retry.trim()); }
-        catch (NumberFormatException date) {
+        try {
+            return Long.parseLong(retry.trim());
+        } catch (NumberFormatException date) {
             java.util.Date until = response.headers().getDate("Retry-After");
             return until == null ? 0 : (until.getTime() - System.currentTimeMillis() + 999) / 1000;
         }
@@ -327,7 +425,11 @@ final class TvDanmuHttp {
 
     static String encode(Response response, boolean binary) throws IOException, JSONException {
         if (response.code() == 403 || response.code() == 429)
-            PAUSES.record(response.request().url(), response.code(), retrySeconds(response), System.nanoTime());
+            PAUSES.record(
+                    response.request().url(),
+                    response.code(),
+                    retrySeconds(response),
+                    System.nanoTime());
         JSONObject headers = new JSONObject();
         String type = response.header("Content-Type");
         if (type != null) headers.put("content-type", type);
@@ -363,7 +465,7 @@ final class TvDanmuHttp {
     static byte[] read(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
-        for (int n; (n = input.read(buffer)) >= 0;) {
+        for (int n; (n = input.read(buffer)) >= 0; ) {
             if (out.size() + n > limit) throw new IOException("弹幕数据超限");
             out.write(buffer, 0, n);
         }

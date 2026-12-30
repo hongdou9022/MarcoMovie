@@ -193,6 +193,7 @@ final class MobilePlayerOverlay {
         updateCapsuleSafeMargins();
         updateWatermarkLayoutAndMargins();
     }
+
     private final View.OnLayoutChangeListener capsuleLayoutListener =
             (v, l, t, r, b, ol, ot, or, ob) -> {
                 if (!closed && (r - l != or - ol || b - t != ob - ot)) {
@@ -210,7 +211,10 @@ final class MobilePlayerOverlay {
             new Runnable() {
                 @Override
                 public void run() {
-                    if (closed || a.playbackTicksPaused || a.isFinishing() || a.playbackLayer == null) return;
+                    if (closed
+                            || a.playbackTicksPaused
+                            || a.isFinishing()
+                            || a.playbackLayer == null) return;
                     updateHudAndMiniBar();
                     if (!closed && !a.playbackTicksPaused) a.ui.postDelayed(this, 1000);
                 }
@@ -1081,8 +1085,7 @@ final class MobilePlayerOverlay {
     }
 
     private boolean isSlimBarEnabled() {
-        return com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(
-                a, a.mobilePrefs());
+        return com.cloud.movie.hud.PlayerHudPrefs.isUnifiedSlimProgressEnabled(a, a.mobilePrefs());
     }
 
     /** Immediately synchronizes idle capsule, artistic watermark and mini progress bar when HUD visibility toggles. */
@@ -1971,15 +1974,23 @@ final class MobilePlayerOverlay {
     }
 
     private int visibleSampleFields(int mask, boolean cornerVisible) {
-        if (closed || a.mobilePlayerOverlay != this || a.playbackLayer == null
-                || !a.foreground || a.playbackTicksPaused || a.isFinishing() || a.destroying) {
+        if (closed
+                || a.mobilePlayerOverlay != this
+                || a.playbackLayer == null
+                || !a.foreground
+                || a.playbackTicksPaused
+                || a.isFinishing()
+                || a.destroying) {
             return 0;
         }
         if (!cornerVisible) {
-            if (!a.controlsVisible || a.playerLocked || a.miniMode
+            if (!a.controlsVisible
+                    || a.playerLocked
+                    || a.miniMode
                     || (a.foldableTabletop != null && a.foldableTabletop.isTabletopActive())
                     || a.playerChrome == null
-                    || a.playerChrome.progressOnlyMode || a.playerChrome.mobileTopStatusRow == null) {
+                    || a.playerChrome.progressOnlyMode
+                    || a.playerChrome.mobileTopStatusRow == null) {
                 return 0;
             }
             mask = a.playerChrome.mobileTopStatusMask();
@@ -1999,7 +2010,8 @@ final class MobilePlayerOverlay {
         int fields = visibleSampleFields(mask, cornerVisible);
         MobileHudSample current = pendingSample != null ? pendingSample : lastSample;
         if (current != null && !current.matches(a, fields)) resetHudSamples();
-        if (fields != 0 && pendingSample == null
+        if (fields != 0
+                && pendingSample == null
                 && (lastSample == null || (pulse && !lastSample.tooSoonForSpeed()))) {
             pendingSample = MobileHudSample.start(a, this, fields);
         }
@@ -2016,9 +2028,10 @@ final class MobilePlayerOverlay {
         }
         pendingSample = null;
         String speed = sample.speedSince(lastSample);
-        boolean changed = !speed.equals(lastSampledNetSpeed)
-                || sample.battery != (lastSample == null ? -1 : lastSample.battery)
-                || (lastSample != null && sample.charging != lastSample.charging);
+        boolean changed =
+                !speed.equals(lastSampledNetSpeed)
+                        || sample.battery != (lastSample == null ? -1 : lastSample.battery)
+                        || (lastSample != null && sample.charging != lastSample.charging);
         lastSample = sample;
         lastSampledNetSpeed = speed;
         if (changed) renderHudStatus(mask, cornerVisible);

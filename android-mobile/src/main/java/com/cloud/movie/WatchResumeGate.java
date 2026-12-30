@@ -6,7 +6,8 @@ final class WatchResumeGate implements Runnable {
     private boolean released;
     private Runnable pending;
 
-    static boolean shouldRefresh(long now, long last, long retry, long capabilityRetry, boolean hinted) {
+    static boolean shouldRefresh(
+            long now, long last, long retry, long capabilityRetry, boolean hinted) {
         if (now < retry || now < capabilityRetry) return false;
         return hinted || last <= 0 || last > now || now - last >= 4000;
     }
@@ -19,7 +20,8 @@ final class WatchResumeGate implements Runnable {
         return true;
     }
 
-    @Override public void run() {
+    @Override
+    public void run() {
         if (released) return;
         released = true;
         Runnable ready = pending;

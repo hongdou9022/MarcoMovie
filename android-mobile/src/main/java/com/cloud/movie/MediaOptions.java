@@ -7,8 +7,11 @@ import java.util.*;
 /** Normalizes playback metadata returned by a source, without persisting signed URLs. */
 final class MediaOptions {
     private static final String[] LINE_STATE = {
-        "_lineHopCount", "_triedLines", "_al14LastSwitch",
-        "_al14TransferAnchorMs", "_al14OriginDurationMs"
+        "_lineHopCount",
+        "_triedLines",
+        "_al14LastSwitch",
+        "_al14TransferAnchorMs",
+        "_al14OriginDurationMs"
     };
 
     // Only the current play request supplies local recovery state. Plugin metadata
@@ -18,9 +21,11 @@ final class MediaOptions {
         JSONObject previous = source == null ? null : source.media;
         for (String key : LINE_STATE) {
             if (previous == null || !previous.has(key)) target.media.remove(key);
-            else try {
-                target.media.put(key, previous.get(key));
-            } catch (JSONException ignored) {}
+            else
+                try {
+                    target.media.put(key, previous.get(key));
+                } catch (JSONException ignored) {
+                }
         }
     }
 
@@ -33,8 +38,7 @@ final class MediaOptions {
         if (value.regionMatches(true, 0, "tvbox-xg:", 0, 9)
                 || value.regionMatches(true, 0, "xgplay:", 0, 7))
             return "此剧集使用暂不支持的专有播放协议，请切换到普通视频线路";
-        if (value.regionMatches(true, 0, "ftp://", 0, 6))
-            return "此剧集使用暂不支持的 FTP 播放地址，请切换线路";
+        if (value.regionMatches(true, 0, "ftp://", 0, 6)) return "此剧集使用暂不支持的 FTP 播放地址，请切换线路";
         if (!value.startsWith("<")) return null;
         if (value.matches("(?is)<(?:!doctype\\s+html|html|head|body)(?:[\\s>].*)?"))
             return "剧集返回了网页，未取得视频地址，请切换线路或稍后重试";
@@ -46,8 +50,10 @@ final class MediaOptions {
             Object value = result.opt(key);
             if (!(value instanceof String)) continue;
             String text = ((String) value).trim();
-            if (text.isEmpty() || "ok".equalsIgnoreCase(text)
-                    || "success".equalsIgnoreCase(text) || "成功".equals(text)) continue;
+            if (text.isEmpty()
+                    || "ok".equalsIgnoreCase(text)
+                    || "success".equalsIgnoreCase(text)
+                    || "成功".equals(text)) continue;
             String problem = playbackProblem(text);
             return problem == null ? text : problem;
         }
@@ -68,7 +74,8 @@ final class MediaOptions {
         String problem = playbackProblem(out.url);
         if (problem != null) throw new java.io.IOException(problem);
         if (out.url.isEmpty()
-                && result.optInt("parse", 0) == 0 && result.optInt("jx", 0) == 0
+                && result.optInt("parse", 0) == 0
+                && result.optInt("jx", 0) == 0
                 && !result.optString("playUrl").isEmpty()
                 && Cms.isMedia(result.optString("playUrl"))) {
             out.url = ProxyAddress.rewrite(result.optString("playUrl").trim());

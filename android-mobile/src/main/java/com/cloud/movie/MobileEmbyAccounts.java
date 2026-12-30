@@ -35,54 +35,99 @@ import org.json.JSONObject;
 public final class MobileEmbyAccounts {
     private static final java.util.concurrent.ExecutorService STORAGE =
             java.util.concurrent.Executors.newSingleThreadExecutor();
-    private interface SaveFailure { void show(Exception error); }
+
+    private interface SaveFailure {
+        void show(Exception error);
+    }
 
     // Keep the credential transaction and any rollback ordered on the same worker.
-    private static void saveConnected(Activity a, SharedPreferences prefs, String api,
-            String previousApi, String value, JSONObject site, OnConnected callback,
-            Runnable success, SaveFailure failure) {
+    private static void saveConnected(
+            Activity a,
+            SharedPreferences prefs,
+            String api,
+            String previousApi,
+            String value,
+            JSONObject site,
+            OnConnected callback,
+            Runnable success,
+            SaveFailure failure) {
         if (a.isFinishing() || a.isDestroyed()) return;
-        STORAGE.execute(()->{
-            String before=prefs.getString(api,null);
-            String old=previousApi.isEmpty()||previousApi.equals(api)?null:prefs.getString(previousApi,null);
-            try {
-                SharedPreferences.Editor edit=prefs.edit().putString(api,value);
-                if(!previousApi.isEmpty()&&!previousApi.equals(api))edit.remove(previousApi);
-                if(!WorkerPreferences.persist(edit))throw new IOException("无法保存 Emby 登录状态");
-            } catch(Exception error) {
-                restore(prefs,api,previousApi,value,before,old);
-                a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())failure.show(error);});
-                return;
-            }
-            a.runOnUiThread(()->{
-                try {
-                    // Rotation or a superseding write can invalidate UI delivery, not the commit.
-                    if (a.isFinishing() || a.isDestroyed() || !value.equals(prefs.getString(api, null))) return;
-                    if(callback!=null)callback.save(site);
-                    success.run();
-                } catch(Exception error) {
-                    STORAGE.execute(()->{
-                        restore(prefs,api,previousApi,value,before,old);
-                        a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())failure.show(error);});
-                    });
-                }
-            });
-        });
+        STORAGE.execute(
+                () -> {
+                    String before = prefs.getString(api, null);
+                    String old =
+                            previousApi.isEmpty() || previousApi.equals(api)
+                                    ? null
+                                    : prefs.getString(previousApi, null);
+                    try {
+                        SharedPreferences.Editor edit = prefs.edit().putString(api, value);
+                        if (!previousApi.isEmpty() && !previousApi.equals(api))
+                            edit.remove(previousApi);
+                        if (!WorkerPreferences.persist(edit))
+                            throw new IOException("无法保存 Emby 登录状态");
+                    } catch (Exception error) {
+                        restore(prefs, api, previousApi, value, before, old);
+                        a.runOnUiThread(
+                                () -> {
+                                    if (!a.isFinishing() && !a.isDestroyed()) failure.show(error);
+                                });
+                        return;
+                    }
+                    a.runOnUiThread(
+                            () -> {
+                                try {
+                                    // Rotation or a superseding write can invalidate UI delivery,
+                                    // not the commit.
+                                    if (a.isFinishing()
+                                            || a.isDestroyed()
+                                            || !value.equals(prefs.getString(api, null))) return;
+                                    if (callback != null) callback.save(site);
+                                    success.run();
+                                } catch (Exception error) {
+                                    STORAGE.execute(
+                                            () -> {
+                                                restore(
+                                                        prefs,
+                                                        api,
+                                                        previousApi,
+                                                        value,
+                                                        before,
+                                                        old);
+                                                a.runOnUiThread(
+                                                        () -> {
+                                                            if (!a.isFinishing()
+                                                                    && !a.isDestroyed())
+                                                                failure.show(error);
+                                                        });
+                                            });
+                                }
+                            });
+                });
     }
-    private static void restore(SharedPreferences prefs,String api,String previousApi,String value,
-            String before,String old) {
+
+    private static void restore(
+            SharedPreferences prefs,
+            String api,
+            String previousApi,
+            String value,
+            String before,
+            String old) {
         // A later save or removal must never be undone by an earlier UI callback.
-        if(!value.equals(prefs.getString(api,null)))return;
-        SharedPreferences.Editor edit=prefs.edit();
-        if(before==null)edit.remove(api);else edit.putString(api,before);
-        if(!previousApi.isEmpty()&&!previousApi.equals(api)&&old!=null&&!prefs.contains(previousApi))
-            edit.putString(previousApi,old);
+        if (!value.equals(prefs.getString(api, null))) return;
+        SharedPreferences.Editor edit = prefs.edit();
+        if (before == null) edit.remove(api);
+        else edit.putString(api, before);
+        if (!previousApi.isEmpty()
+                && !previousApi.equals(api)
+                && old != null
+                && !prefs.contains(previousApi)) edit.putString(previousApi, old);
         try {
             WorkerPreferences.persist(edit);
         } catch (RuntimeException failed) {
             // Let the original failure reach the editor so it can re-enable Save.
         }
     }
+
     public interface OnConnected {
         void save(JSONObject site) throws Exception;
     }
@@ -136,33 +181,36 @@ public final class MobileEmbyAccounts {
 
     public static void remove(MainActivity a, String api, Runnable completed) {
         if (a == null || api == null || !api.startsWith(MobileEmbyLibrary.PREFIX)) return;
-        STORAGE.execute(() -> {
-            // Both opening preferences and restoring a failed write can block on storage.
-            SharedPreferences prefs = a.getSharedPreferences("emby.accounts", 0);
-            String before = prefs.getString(api, null);
-            boolean saved = false;
-            try {
-                saved = WorkerPreferences.persist(prefs.edit().remove(api));
-            } catch (RuntimeException failed) {
-                // The in-memory map may already have changed, as for commit() returning false.
-            }
-            if (!saved && before != null && !prefs.contains(api)) {
-                try {
-                    WorkerPreferences.persist(prefs.edit().putString(api, before));
-                } catch (RuntimeException failed) {
-                    // Keep the connection in the UI and let the user retry.
-                }
-            }
-            final boolean removed = saved;
-            a.runOnUiThread(() -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
-                if (!removed) {
-                    a.toast("无法移除 Emby 登录状态，请重试");
-                } else if (completed != null && !prefs.contains(api)) {
-                    completed.run();
-                }
-            });
-        });
+        STORAGE.execute(
+                () -> {
+                    // Both opening preferences and restoring a failed write can block on storage.
+                    SharedPreferences prefs = a.getSharedPreferences("emby.accounts", 0);
+                    String before = prefs.getString(api, null);
+                    boolean saved = false;
+                    try {
+                        saved = WorkerPreferences.persist(prefs.edit().remove(api));
+                    } catch (RuntimeException failed) {
+                        // The in-memory map may already have changed, as for commit() returning
+                        // false.
+                    }
+                    if (!saved && before != null && !prefs.contains(api)) {
+                        try {
+                            WorkerPreferences.persist(prefs.edit().putString(api, before));
+                        } catch (RuntimeException failed) {
+                            // Keep the connection in the UI and let the user retry.
+                        }
+                    }
+                    final boolean removed = saved;
+                    a.runOnUiThread(
+                            () -> {
+                                if (a.isFinishing() || a.isDestroyed()) return;
+                                if (!removed) {
+                                    a.toast("无法移除 Emby 登录状态，请重试");
+                                } else if (completed != null && !prefs.contains(api)) {
+                                    completed.run();
+                                }
+                            });
+                });
     }
 
     public static String statusSummary(Context context) {
@@ -199,9 +247,12 @@ public final class MobileEmbyAccounts {
         }
 
         boolean current() {
-            return !cancelled && (window == null || window.isShowing())
-                    && (host == null || (host.current == screen && host.generation == page
-                            && CloudTvSession.get(host).generation() == account));
+            return !cancelled
+                    && (window == null || window.isShowing())
+                    && (host == null
+                            || (host.current == screen
+                                    && host.generation == page
+                                    && CloudTvSession.get(host).generation() == account));
         }
 
         OnConnected guard(OnConnected callback) {
@@ -417,18 +468,20 @@ public final class MobileEmbyAccounts {
         final Button submitBtn = actionButton(a, p, isEdit ? "保存" : "连接并保存", true);
         final UiOwner owner = new UiOwner(a);
         final OnConnected connected = owner.guard(callback);
-        final Runnable finish = () -> {
-            if (!owner.delivered) return;
-            passInput.setText("");
-            dismissDialogOrSheet(dlgHolder[0], sheetHolder[0]);
-        };
-        final SaveFailure failed = ex -> {
-            if (a.isFinishing() || a.isDestroyed() || !owner.current()) return;
-            submitBtn.setEnabled(true);
-            status.setTextColor(p.danger);
-            status.setText(ex.getMessage());
-            status.setVisibility(View.VISIBLE);
-        };
+        final Runnable finish =
+                () -> {
+                    if (!owner.delivered) return;
+                    passInput.setText("");
+                    dismissDialogOrSheet(dlgHolder[0], sheetHolder[0]);
+                };
+        final SaveFailure failed =
+                ex -> {
+                    if (a.isFinishing() || a.isDestroyed() || !owner.current()) return;
+                    submitBtn.setEnabled(true);
+                    status.setTextColor(p.danger);
+                    status.setText(ex.getMessage());
+                    status.setVisibility(View.VISIBLE);
+                };
 
         final View.OnClickListener submitAction =
                 new View.OnClickListener() {
@@ -498,8 +551,16 @@ public final class MobileEmbyAccounts {
                                                     .put("type", 1)
                                                     .put("api", existingApi);
                                     submitBtn.setEnabled(false);
-                                    saveConnected(a, prefs, existingApi, "", updated.toString(),
-                                            site, connected, finish, failed);
+                                    saveConnected(
+                                            a,
+                                            prefs,
+                                            existingApi,
+                                            "",
+                                            updated.toString(),
+                                            site,
+                                            connected,
+                                            finish,
+                                            failed);
                                     return;
                                 }
                             } catch (Exception ex) {
@@ -553,8 +614,16 @@ public final class MobileEmbyAccounts {
                                                                                             + display))
                                                                     .put("type", 1)
                                                                     .put("api", api);
-                                                    saveConnected(a, prefs, api, isEdit ? existingApi : "",
-                                                            session.toString(), site, connected, finish, failed);
+                                                    saveConnected(
+                                                            a,
+                                                            prefs,
+                                                            api,
+                                                            isEdit ? existingApi : "",
+                                                            session.toString(),
+                                                            site,
+                                                            connected,
+                                                            finish,
+                                                            failed);
                                                 } catch (final Exception ex) {
                                                     a.runOnUiThread(() -> failed.show(ex));
                                                 }
@@ -579,7 +648,9 @@ public final class MobileEmbyAccounts {
                             isEdit ? "编辑 Emby" : "连接 Emby 媒体库",
                             "支持 HTTP (8096) / HTTPS (8920) 与反代子路径",
                             "取消",
-                            () -> { if (owner.window != null) owner.window.cancel(); },
+                            () -> {
+                                if (owner.window != null) owner.window.cancel();
+                            },
                             form,
                             true);
             if (sheetHolder[0] != null) {

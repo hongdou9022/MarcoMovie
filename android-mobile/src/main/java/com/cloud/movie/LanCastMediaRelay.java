@@ -715,9 +715,7 @@ final class LanCastMediaRelay implements Closeable {
 
         StringBuilder hdr = new StringBuilder();
         hdr.append("HTTP/1.1 ").append(partial ? "206 Partial Content" : "200 OK").append("\r\n");
-        hdr.append("Content-Type: ")
-                .append(sanitizeHeaderValue(mime, "video/mp4"))
-                .append("\r\n");
+        hdr.append("Content-Type: ").append(sanitizeHeaderValue(mime, "video/mp4")).append("\r\n");
         hdr.append("Accept-Ranges: bytes\r\n");
         hdr.append("Content-Length: ").append(contentLen).append("\r\n");
         if (partial) {
@@ -966,7 +964,8 @@ final class LanCastMediaRelay implements Closeable {
                     int nPeek = readUpTo(pbis, peek, 7);
                     boolean bodyStartsExtM3u =
                             nPeek == 7
-                                    && "#EXTM3U".equals(new String(peek, StandardCharsets.US_ASCII));
+                                    && "#EXTM3U"
+                                            .equals(new String(peek, StandardCharsets.US_ASCII));
                     if (nPeek > 0) {
                         pbis.unread(peek, 0, nPeek);
                     }
@@ -999,15 +998,12 @@ final class LanCastMediaRelay implements Closeable {
 
             // Rewritten HLS GET playlists are larger than upstream raw manifests; omit
             // Content-Length on HLS HEAD responses so strict TVs never truncate GET playlists.
-            long headContentLen =
-                    (headOnly && (headerSaysHls || urlSaysHls)) ? -1L : declaredLen;
+            long headContentLen = (headOnly && (headerSaysHls || urlSaysHls)) ? -1L : declaredLen;
             String headAcceptRanges =
                     (headOnly && (headerSaysHls || urlSaysHls)) ? "" : acceptRanges;
 
             try (InputStream bodyStream =
-                    headOnly
-                            ? null
-                            : (isSuccess ? conn.getInputStream() : conn.getErrorStream())) {
+                    headOnly ? null : (isSuccess ? conn.getInputStream() : conn.getErrorStream())) {
                 streamBody(
                         session,
                         code,
@@ -1112,7 +1108,10 @@ final class LanCastMediaRelay implements Closeable {
                             || inferExtensionSuffix(currentUrl, effectiveDeclaredMime)
                                     .equals(".m3u8");
             long totalLen =
-                    isHls ? -1L : parseTotalLengthFromContentRange(probe.getHeaderField("Content-Range"));
+                    isHls
+                            ? -1L
+                            : parseTotalLengthFromContentRange(
+                                    probe.getHeaderField("Content-Range"));
             if (!isHls && totalLen < 0L && probeCode == 200) {
                 String cl = probe.getHeaderField("Content-Length");
                 if (cl != null) {
@@ -1146,8 +1145,7 @@ final class LanCastMediaRelay implements Closeable {
             InputStream bodyStream,
             OutputStream out)
             throws IOException {
-        String safeReason =
-                sanitizeHeaderValue(reason, code == 206 ? "Partial Content" : "OK");
+        String safeReason = sanitizeHeaderValue(reason, code == 206 ? "Partial Content" : "OK");
         String safeMime = sanitizeHeaderValue(contentType, "application/octet-stream");
         String safeRange = sanitizeHeaderValue(contentRange, "");
         String safeAcceptRanges = sanitizeHeaderValue(acceptRanges, code == 206 ? "bytes" : "");
@@ -1347,8 +1345,8 @@ final class LanCastMediaRelay implements Closeable {
         sendSimple(out, code, message, false);
     }
 
-    private static void sendSimple(
-            OutputStream out, int code, String message, boolean headOnly) throws IOException {
+    private static void sendSimple(OutputStream out, int code, String message, boolean headOnly)
+            throws IOException {
         String safeMsg = sanitizeHeaderValue(message, "Error");
         byte[] body = safeMsg.getBytes(StandardCharsets.UTF_8);
         String hdr =

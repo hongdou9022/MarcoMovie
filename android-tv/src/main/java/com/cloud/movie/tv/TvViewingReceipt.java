@@ -49,11 +49,15 @@ final class TvViewingReceipt {
         return TvOpeningBatch.sessionKey(name, parts, operationCount, index);
     }
 
-    // Only the appended history pointer was rejected. Recheck the progress with its original baseline.
+    // Only the appended history pointer was rejected. Recheck the progress with its original
+    // baseline.
     boolean retryProgress(int status, JSONObject error, HistoryLookup lookup) throws Exception {
         JSONArray sent = request.getJSONArray("operations");
-        if (!item.has("tvStart") || !"progress".equals(item.optString("type")) || status != 409
-                || !"conflict".equals(error.optString("error")) || error.optInt("opIndex", -1) != 1
+        if (!item.has("tvStart")
+                || !"progress".equals(item.optString("type"))
+                || status != 409
+                || !"conflict".equals(error.optString("error"))
+                || error.optInt("opIndex", -1) != 1
                 || sent.length() != 2) return false;
         JSONObject pointer = sent.getJSONObject(1);
         if (!"history.update".equals(pointer.optString("type"))) return false;
@@ -62,7 +66,8 @@ final class TvViewingReceipt {
     }
 
     static boolean ownsPart(String stored, JSONObject original) throws JSONException {
-        return stored != null && new JSONObject(stored).optString("stamp").equals(original.getString("stamp"));
+        return stored != null
+                && new JSONObject(stored).optString("stamp").equals(original.getString("stamp"));
     }
 
     String followUp(String stored, long revision) throws JSONException {

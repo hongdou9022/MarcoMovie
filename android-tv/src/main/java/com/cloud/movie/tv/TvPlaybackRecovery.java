@@ -13,14 +13,19 @@ import java.util.WeakHashMap;
 
 /** TV session-local buffering observations, bound to the current decoder and remote intent. */
 final class TvPlaybackRecovery {
-    interface Gate { boolean valid(); }
+    interface Gate {
+        boolean valid();
+    }
 
     private static final class Health {
         final TvBufferRecoveryClock clock = new TvBufferRecoveryClock();
         final Handler ui;
         boolean loading, fired;
         Runnable check;
-        Health(Handler ui) { this.ui = ui; }
+
+        Health(Handler ui) {
+            this.ui = ui;
+        }
     }
 
     // Accessed on the player/UI looper. Call forget on release to cancel the pending check.
@@ -28,18 +33,26 @@ final class TvPlaybackRecovery {
     private static final long SAMPLE_MS = 1000;
 
     static int retrySeconds(Map<String, List<String>> headers, long now) {
-        if (headers != null) for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
-            if (!"Retry-After".equalsIgnoreCase(entry.getKey())
-                    || entry.getValue() == null || entry.getValue().isEmpty()) continue;
-            String s = entry.getValue().get(0);
-            try {
-                if (s.matches("[0-9]{1,9}"))
-                    return (int) Math.min(86400, Math.max(1, Long.parseLong(s)));
-                SimpleDateFormat http = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
-                http.setLenient(false);
-                return (int) Math.min(86400, Math.max(1, (http.parse(s).getTime() - now + 999) / 1000));
-            } catch (Exception invalid) { break; }
-        }
+        if (headers != null)
+            for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+                if (!"Retry-After".equalsIgnoreCase(entry.getKey())
+                        || entry.getValue() == null
+                        || entry.getValue().isEmpty()) continue;
+                String s = entry.getValue().get(0);
+                try {
+                    if (s.matches("[0-9]{1,9}"))
+                        return (int) Math.min(86400, Math.max(1, Long.parseLong(s)));
+                    SimpleDateFormat http =
+                            new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
+                    http.setLenient(false);
+                    return (int)
+                            Math.min(
+                                    86400,
+                                    Math.max(1, (http.parse(s).getTime() - now + 999) / 1000));
+                } catch (Exception invalid) {
+                    break;
+                }
+            }
         return 60;
     }
 
@@ -65,10 +78,13 @@ final class TvPlaybackRecovery {
 
     static boolean online(MainActivity host) {
         try {
-            ConnectivityManager cm = (ConnectivityManager) host.getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm =
+                    (ConnectivityManager) host.getSystemService(Context.CONNECTIVITY_SERVICE);
             NetworkInfo net = cm == null ? null : cm.getActiveNetworkInfo();
             return net != null && net.isConnected();
-        } catch (RuntimeException unavailable) { return false; }
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     static void forget(MoviePlayer player) {
@@ -81,8 +97,13 @@ final class TvPlaybackRecovery {
         }
     }
 
-    static void event(MainActivity a, MoviePlayer player, Cms.Site site, boolean loading,
-            Gate gate, Runnable next) {
+    static void event(
+            MainActivity a,
+            MoviePlayer player,
+            Cms.Site site,
+            boolean loading,
+            Gate gate,
+            Runnable next) {
         if (player == null || site == null) return;
         Health h = observations.get(player);
         if (!loading) {
@@ -91,16 +112,20 @@ final class TvPlaybackRecovery {
                 h.check = null;
                 h.loading = false;
                 if (h.fired) h.clock.suspend();
-                else h.clock.end(SystemClock.elapsedRealtime(), gate.valid() && online(a)
-                        && ViewingLibrary.identityReady(a, site.key));
+                else
+                    h.clock.end(
+                            SystemClock.elapsedRealtime(),
+                            gate.valid() && online(a) && ViewingLibrary.identityReady(a, site.key));
                 h.fired = false;
             }
             return;
         }
         // Local playback (including the diagnostic download fixture) has no managed
         // identity. Avoid rebuilding account state for every short rebuffer.
-        int mode = managed(site) && ViewingLibrary.identityReady(a, site.key)
-                ? ViewingLibrary.recoveryMode(a) : 3;
+        int mode =
+                managed(site) && ViewingLibrary.identityReady(a, site.key)
+                        ? ViewingLibrary.recoveryMode(a)
+                        : 3;
         if (mode == 3) {
             forget(player);
             return;
@@ -115,30 +140,40 @@ final class TvPlaybackRecovery {
         final Health current = h;
         // Keep sampling while buffering. A seek, pause, or offline interval can end
         // without the decoder emitting another buffering-state transition.
-        current.check = new Runnable() {
-            @Override public void run() {
-                if (observations.get(player) != current || current.check != this
-                        || !current.loading || current.fired) return;
-                int mode = ViewingLibrary.recoveryMode(a);
-                if (mode == 3 || a.isFinishing() || a.isDestroyed()
-                        || !ViewingLibrary.identityReady(a, site.key)) {
-                    forget(player);
-                    return;
-                }
-                boolean eligible = gate.valid() && online(a);
-                long position = eligible ? player.getCurrentPosition() : 0;
-                if (current.clock.observe(SystemClock.elapsedRealtime(), position, eligible, mode)) {
-                    current.fired = true;
-                    current.check = null;
-                    next.run();
-                } else {
-                    a.ui.postDelayed(this, SAMPLE_MS);
-                }
-            }
-        };
+        current.check =
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (observations.get(player) != current
+                                || current.check != this
+                                || !current.loading
+                                || current.fired) return;
+                        int mode = ViewingLibrary.recoveryMode(a);
+                        if (mode == 3
+                                || a.isFinishing()
+                                || a.isDestroyed()
+                                || !ViewingLibrary.identityReady(a, site.key)) {
+                            forget(player);
+                            return;
+                        }
+                        boolean eligible = gate.valid() && online(a);
+                        long position = eligible ? player.getCurrentPosition() : 0;
+                        if (current.clock.observe(
+                                SystemClock.elapsedRealtime(), position, eligible, mode)) {
+                            current.fired = true;
+                            current.check = null;
+                            next.run();
+                        } else {
+                            a.ui.postDelayed(this, SAMPLE_MS);
+                        }
+                    }
+                };
         boolean eligible = gate.valid() && online(a);
-        current.clock.observe(SystemClock.elapsedRealtime(), eligible ? player.getCurrentPosition() : 0,
-                eligible, mode);
+        current.clock.observe(
+                SystemClock.elapsedRealtime(),
+                eligible ? player.getCurrentPosition() : 0,
+                eligible,
+                mode);
         a.ui.postDelayed(current.check, SAMPLE_MS);
     }
 
@@ -150,7 +185,9 @@ final class TvPlaybackRecovery {
     }
 
     static void mark(Cms.Episode ep) {
-        try { ep.media.put("_al14LastSwitch", SystemClock.elapsedRealtime()); }
-        catch (Exception ignored) {}
+        try {
+            ep.media.put("_al14LastSwitch", SystemClock.elapsedRealtime());
+        } catch (Exception ignored) {
+        }
     }
 }

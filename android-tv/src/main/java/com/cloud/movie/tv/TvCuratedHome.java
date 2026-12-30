@@ -304,7 +304,8 @@ final class TvCuratedHome {
                         // Fetch global multi-category Douban charts + Bilibili anime rank in
                         // parallel over shared HTTP/2 connection pool (zero self-starvation).
                         final String[][] doubanSpecs = {
-                            // Global & domestic hot TV dramas (including domestic family/comedy/romance)
+                            // Global & domestic hot TV dramas (including domestic
+                            // family/comedy/romance)
                             {"tv_hot", "https://m.douban.com/tv/"},
                             {"tv_domestic", "https://m.douban.com/tv/"},
                             {"tv_global_best_weekly", "https://m.douban.com/tv/"},
@@ -897,7 +898,8 @@ final class TvCuratedHome {
     private static final class MatchPatterns {
         static final Pattern BRACKETS = Pattern.compile("[\\[(（【][^\\])）】]{0,18}[\\])）】]");
         static final Pattern QUALITY =
-                Pattern.compile("(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
+                Pattern.compile(
+                        "(?i)\\b(4k|2160p|1080p|720p|hdr|dv|web-dl|bluray|remux|hd|tc|ts)\\b");
         static final Pattern PUNCTUATION = Pattern.compile("[\\s·・:：\\-_—~!！?？,，.。'\"《》<>]+");
     }
 
@@ -1744,7 +1746,7 @@ final class TvCuratedHome {
         headers.put(
                 "User-Agent",
                 "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15"
-                    + " (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
+                        + " (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1");
         headers.put("Accept", "application/json, */*");
         headers.put("Accept-Language", "zh-CN,zh;q=0.9");
         if (urlStr != null && urlStr.contains("douban.com")) {

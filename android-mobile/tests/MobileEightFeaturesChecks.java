@@ -34,8 +34,7 @@ public final class MobileEightFeaturesChecks {
     }
 
     private static String readSrc(Path mobileSrc, String fileName) throws Exception {
-        return new String(
-                Files.readAllBytes(mobileSrc.resolve(fileName)), StandardCharsets.UTF_8);
+        return new String(Files.readAllBytes(mobileSrc.resolve(fileName)), StandardCharsets.UTF_8);
     }
 
     public static void main(String[] args) throws Exception {
@@ -68,8 +67,7 @@ public final class MobileEightFeaturesChecks {
                 !NetdiskCookieSync.isPoisonedPgContent(NetdiskStore.DRIVE_QUARK, validWithAvatar),
                 "#1 isPoisonedPgContent preserves valid JSON containing avatar URL");
 
-        String poisonedCookie =
-                "{\"cookie\":\"http://127.0.0.1:9978/file/TVBox/quark.txt\"}";
+        String poisonedCookie = "{\"cookie\":\"http://127.0.0.1:9978/file/TVBox/quark.txt\"}";
         check(
                 NetdiskCookieSync.isPoisonedPgContent(NetdiskStore.DRIVE_QUARK, poisonedCookie),
                 "#1 isPoisonedPgContent rejects localhost pointer inside cookie field");
@@ -119,9 +117,7 @@ public final class MobileEightFeaturesChecks {
                             && resolved.getCanonicalPath().equals(qkFile.getCanonicalPath()),
                     "#1 LocalProxy.resolveSandboxedTvFile resolves /file/TVBox/ prefix");
             File traversal = LocalProxy.resolveSandboxedTvFile("/file/../../etc/passwd", allowed);
-            check(
-                    traversal == null,
-                    "#1 LocalProxy.resolveSandboxedTvFile blocks path traversal");
+            check(traversal == null, "#1 LocalProxy.resolveSandboxedTvFile blocks path traversal");
         } finally {
             deleteQuietly(tmpRoot);
         }
@@ -173,7 +169,9 @@ public final class MobileEightFeaturesChecks {
                         + ")");
         check(
                 Math.abs(res.stats.strippedDurationSec - 17.0) < 0.2,
-                "#2 tracks skipped ad duration accurately (" + res.stats.strippedDurationSec + "s)");
+                "#2 tracks skipped ad duration accurately ("
+                        + res.stats.strippedDurationSec
+                        + "s)");
         check(
                 !joined.contains("ads.promo.test")
                         && joined.contains("seg001.ts")
@@ -284,7 +282,9 @@ public final class MobileEightFeaturesChecks {
         String badges4k = badgeStr.toString();
         check(
                 badges4k.contains("4K") && badges4k.contains("HDR10") && badges4k.contains("HEVC"),
-                "#3 specBadges reflect genuine decoded 4K HDR10 HEVC parameters (" + badges4k.trim() + ")");
+                "#3 specBadges reflect genuine decoded 4K HDR10 HEVC parameters ("
+                        + badges4k.trim()
+                        + ")");
         String plain = snap4k.toPlainText();
         check(
                 plain.contains("3840 × 2160")
@@ -294,7 +294,8 @@ public final class MobileEightFeaturesChecks {
                         && plain.contains("BT.2020"),
                 "#3 plain-text export contains real resolution, decoder, color, device & screen data");
 
-        // Case B: Misleading filename claiming 4K DV Atmos while actual decoded stream is 720p H.264 SDR stereo
+        // Case B: Misleading filename claiming 4K DV Atmos while actual decoded stream is 720p
+        // H.264 SDR stereo
         host.mediaTitle = "Fake.4K.2160p.Dolby.Vision.Atmos.HEVC.HDR10.mkv";
         host.mediaSubtitle = "4K蓝光杜比视界原画";
         JSONObject diag720 =
@@ -320,9 +321,12 @@ public final class MobileEightFeaturesChecks {
                         && !badges720.contains("4K")
                         && !badges720.contains("杜比视界")
                         && !badges720.contains("HEVC"),
-                "#3 never fabricates 4K/DV/HEVC badges from misleading filename (" + badges720.trim() + ")");
+                "#3 never fabricates 4K/DV/HEVC badges from misleading filename ("
+                        + badges720.trim()
+                        + ")");
 
-        // StartSpecBanner must not leak filename DV/Atmos when real stream dims + track badges exist
+        // StartSpecBanner must not leak filename DV/Atmos when real stream dims + track badges
+        // exist
         List<StartSpecBanner.Badge> fused =
                 StartSpecBanner.fuseSpecBadges(
                         Arrays.asList("720P", "H.264", "AAC 2.0"),
@@ -408,7 +412,9 @@ public final class MobileEightFeaturesChecks {
                 CloudSync.resolveWebdavBackupDirUrl("https://dav.jianguoyun.com/dav/MarcoMovie");
         check(
                 backupDir.endsWith("/backups/"),
-                "#5 CloudSync.resolveWebdavBackupDirUrl appends backups/ cleanly (" + backupDir + ")");
+                "#5 CloudSync.resolveWebdavBackupDirUrl appends backups/ cleanly ("
+                        + backupDir
+                        + ")");
 
         String propfindXml =
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
@@ -456,9 +462,11 @@ public final class MobileEightFeaturesChecks {
                 BackupManager.parseAndValidateBackupJson(sampleBackupJson);
         check(
                 "mobile".equals(parsed.deviceScope)
-                        && parsed.config == null && parsed.origin.isEmpty()
+                        && parsed.config == null
+                        && parsed.origin.isEmpty()
                         && parsed.savedSubscriptions == null
-                        && parsed.settings != null && !parsed.settings.has("saved_subscriptions"),
+                        && parsed.settings != null
+                        && !parsed.settings.has("saved_subscriptions"),
                 "#5 Restoring settings preserves the device scope and excludes legacy subscriptions");
 
         String srcCtrl = readSrc(mobileSrc, "SourceController.java");
@@ -489,7 +497,10 @@ public final class MobileEightFeaturesChecks {
                 "#6 DanmuSettingsPanel.formatFontWeightLabel maps full 0..100 weight range");
 
         check(
-                "serif".equals(DanmakuView.resolveFontFamilyName(DanmuSettingsPanel.FONT_STYLE_SERIF, 40))
+                "serif"
+                                .equals(
+                                        DanmakuView.resolveFontFamilyName(
+                                                DanmuSettingsPanel.FONT_STYLE_SERIF, 40))
                         && "sans-serif-condensed"
                                 .equals(
                                         DanmakuView.resolveFontFamilyName(
@@ -723,21 +734,44 @@ public final class MobileEightFeaturesChecks {
         epPrimaryMpv.media = new JSONObject();
         int mpvFallback =
                 MobileInlinePlayer.decideNetdiskStreamRecovery(
-                        site, epPrimaryMpv, PlaybackController.ENGINE_MPV, true, true, false, false, false);
+                        site,
+                        epPrimaryMpv,
+                        PlaybackController.ENGINE_MPV,
+                        true,
+                        true,
+                        false,
+                        false,
+                        false);
         check(
                 mpvFallback == MobileInlinePlayer.NETDISK_RECOVERY_RENEW
                         || mpvFallback == MobileInlinePlayer.NETDISK_RECOVERY_RETRY_STREAM,
-                "#8 MPV primary stream interruption triggers valid recovery (action=" + mpvFallback + ")");
+                "#8 MPV primary stream interruption triggers valid recovery (action="
+                        + mpvFallback
+                        + ")");
         int mpvAfterRenew =
                 MobileInlinePlayer.decideNetdiskStreamRecovery(
-                        site, epPrimaryMpv, PlaybackController.ENGINE_MPV, true, true, false, false, true);
+                        site,
+                        epPrimaryMpv,
+                        PlaybackController.ENGINE_MPV,
+                        true,
+                        true,
+                        false,
+                        false,
+                        true);
         check(
                 mpvAfterRenew == MobileInlinePlayer.NETDISK_RECOVERY_RETRY_STREAM
                         && epPrimaryMpv.media.optBoolean("_mpvToMedia3Fallback"),
                 "#8 MPV primary interruption falls back to Media3 after drive renew");
         int exhausted =
                 MobileInlinePlayer.decideNetdiskStreamRecovery(
-                        site, epPrimaryMpv, PlaybackController.ENGINE_MPV, true, true, false, false, true);
+                        site,
+                        epPrimaryMpv,
+                        PlaybackController.ENGINE_MPV,
+                        true,
+                        true,
+                        false,
+                        false,
+                        true);
         check(
                 exhausted == MobileInlinePlayer.NETDISK_RECOVERY_FAIL,
                 "#8 exhausted post-fallback recovery terminates cleanly with FAIL");
@@ -767,10 +801,12 @@ public final class MobileEightFeaturesChecks {
         check(
                 syncSrc.contains("ACTIVE_EXTENSION_SITE_KEY")
                         && syncSrc.contains("catpaw/drpy-state")
-                        && !syncSrc.contains("writeTextFile(new File(pyCacheDir, \"shared_cookies.json\")"),
+                        && !syncSrc.contains(
+                                "writeTextFile(new File(pyCacheDir, \"shared_cookies.json\")"),
                 "RT-#1 per-site observed-pref auth, drpy-state logout cleanup, and no dead shared_cookies.json writes");
 
-        // ---- Red-Team #2: HLS Ad-Skip AES-128 implicit-IV, EXT-X-MAP, CUE-OUT/CONT, interstitial, BYTERANGE ----
+        // ---- Red-Team #2: HLS Ad-Skip AES-128 implicit-IV, EXT-X-MAP, CUE-OUT/CONT, interstitial,
+        // BYTERANGE ----
         String base = "https://cdn.example.test/vod/ep1/index.m3u8";
         List<String> aesMidRoll =
                 Arrays.asList(
@@ -952,10 +988,13 @@ public final class MobileEightFeaturesChecks {
                         && !tvmS1.get(1).overview.contains("&#8217;"),
                 "RT-#4 TVMaze does not fall back Season 2 -> Season 1 and Jsoup cleanly unescapes entities");
 
-        // ---- Red-Team #5: WebDAV root-mounted URL, cross-origin href rejection, collection path & XML entities ----
+        // ---- Red-Team #5: WebDAV root-mounted URL, cross-origin href rejection, collection path &
+        // XML entities ----
         check(
                 "https://nas.local.test:5006/backups/"
-                        .equals(CloudSync.resolveWebdavBackupDirUrl("https://nas.local.test:5006/")),
+                        .equals(
+                                CloudSync.resolveWebdavBackupDirUrl(
+                                        "https://nas.local.test:5006/")),
                 "RT-#5 root-mounted WebDAV URL resolves /backups/ without NPE");
         String advPropfind =
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\">"
@@ -975,7 +1014,8 @@ public final class MobileEightFeaturesChecks {
                         && advFiles.get(0).url.startsWith("https://nas.local.test:5006/"),
                 "RT-#5 WebDAV PROPFIND rejects cross-origin href, keeps 'collection' path, decodes + and &amp;");
 
-        // ---- Red-Team #6: Danmu CJK italic/condensed, single weight pill, SOLID mode truncation ----
+        // ---- Red-Team #6: Danmu CJK italic/condensed, single weight pill, SOLID mode truncation
+        // ----
         check(
                 Math.abs(DanmakuView.resolveTextSkewX(DanmuSettingsPanel.FONT_STYLE_ITALIC) + 0.22f)
                                 < 0.001f
@@ -993,7 +1033,8 @@ public final class MobileEightFeaturesChecks {
                                                 .hex),
                 "RT-#6 Danmu CJK italic skew, condensed scale, nearest weight index, and SOLID hex truncation");
 
-        // ---- Red-Team #7: MPV sub-pos cap, monotonic margin-x, Media3 1.5 PGS codec, viewport mapping ----
+        // ---- Red-Team #7: MPV sub-pos cap, monotonic margin-x, Media3 1.5 PGS codec, viewport
+        // mapping ----
         Map<String, String> bottom0 = MpvPlayer.buildMpvSubtitleOptions(45, 0, 0, 50, 0);
         Map<String, String> leftMid = MpvPlayer.buildMpvSubtitleOptions(45, 24, 0, 50, -40);
         Map<String, String> leftFar = MpvPlayer.buildMpvSubtitleOptions(45, 24, 0, 50, -100);
@@ -1009,7 +1050,8 @@ public final class MobileEightFeaturesChecks {
                                 < Integer.parseInt(rightMid.get("sub-margin-x")),
                 "RT-#7 MPV sub-pos capped <=100 and left/right sub-margin-x travels monotonically");
         check(
-                MoviePlayer.isImageSubtitleMimeOrCodec("application/x-media3-cues", "application/pgs")
+                MoviePlayer.isImageSubtitleMimeOrCodec(
+                                "application/x-media3-cues", "application/pgs")
                         && !MoviePlayer.isImageSubtitleMimeOrCodec(
                                 "application/x-media3-cues", "text/vtt"),
                 "RT-#7 MoviePlayer detects Media3 1.5 transcoded PGS via format.codecs");
@@ -1077,56 +1119,78 @@ public final class MobileEightFeaturesChecks {
     }
 
     private static void testMpvSyncFileFdLeakAndFreezeGuard(Path mobileSrc) throws Exception {
-        // 1. Adreno platform detection (OnePlus PLQ110 board=sun hw=qcom, SM8750, Xiaomi Pad 6, etc.)
+        // 1. Adreno platform detection (OnePlus PLQ110 board=sun hw=qcom, SM8750, Xiaomi Pad 6,
+        // etc.)
         check(
                 MpvPlayer.isBundledLibplaceboSyncLeakVulnerable()
-                        && MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform("qcom", "sun", "SM8750", false)
-                        && MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform("unknown", "unknown", "", true)
+                        && MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform(
+                                "qcom", "sun", "SM8750", false)
+                        && MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform(
+                                "unknown", "unknown", "", true)
                         && !MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform("mt6991", "dash", "", false)
-                        && !MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform("O1_asic", "O1", "XRING O1", false),
+                        && !MpvPlayer.isAdrenoOpenGlSyncFdLeakPlatform(
+                                "O1_asic", "O1", "XRING O1", false),
                 "MPV FD-leak guard: detects bundled libplacebo v7.349.0 vulnerability and Qualcomm Adreno platforms");
 
         // 2. Effective VO policy resolves freeze-vs-crash conflict: SDR, HDR10/HLG, Anime4K, and
-        //    freeze-recovered mediacodec-copy all stay on vo=gpu (zero sync_file leak + BT.2390 + GLSL),
+        //    freeze-recovered mediacodec-copy all stay on vo=gpu (zero sync_file leak + BT.2390 +
+        // GLSL),
         //    reserving vo=gpu-next strictly for Dolby Vision Profile 5 RPU reshaping.
         check(
-                "gpu".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        false, false, true, false, false, true, true))
-                        && "gpu".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        false, false, true, false, true, true, false))
-                        && "gpu".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        false, true, true, true, false, true, true))
-                        && "gpu".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        true, false, true, true, false, true, true))
-                        && "gpu-next".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        false, false, true, true, false, true, true))
-                        && "gpu-next".equals(
-                                MpvPlayer.resolveEffectiveVoForPipeline(
-                                        false, false, false, false, true, false, false)),
+                "gpu"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                false, false, true, false, false, true, true))
+                        && "gpu"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                false, false, true, false, true, true, false))
+                        && "gpu"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                false, true, true, true, false, true, true))
+                        && "gpu"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                true, false, true, true, false, true, true))
+                        && "gpu-next"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                false, false, true, true, false, true, true))
+                        && "gpu-next"
+                                .equals(
+                                        MpvPlayer.resolveEffectiveVoForPipeline(
+                                                false, false, false, false, true, false, false)),
                 "MPV FD-leak guard: non-DV5 HDR10/HLG/Anime4K/freeze-retry stay on vo=gpu; DV5 retains gpu-next unless guarded");
 
-        // 3. Dolby Vision gpu-next narrowing: DV7/DV8 with HDR10 base layer AND mislabeled SDR/HDR10
-        //    streams whose real color metadata arrived stay on vo=gpu; DV5 & IPT colormatrix keep gpu-next.
+        // 3. Dolby Vision gpu-next narrowing: DV7/DV8 with HDR10 base layer AND mislabeled
+        // SDR/HDR10
+        //    streams whose real color metadata arrived stay on vo=gpu; DV5 & IPT colormatrix keep
+        // gpu-next.
         check(
                 !MpvPlayer.requiresGpuNextForDolbyVision(-1, "bt.709", "bt.1886", false, false)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(-1, "bt.2020-ncl", "pq", false, false)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(-1, "bt.2020-ncl", "pq", true, true)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(-1, "bt.709", "bt.1886", true, true)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(8, "bt.2020-ncl", "pq", true, true)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(7, "bt.2020-ncl", "hlg", true, true)
-                        && !MpvPlayer.requiresGpuNextForDolbyVision(-1, "bt.2020-ncl", "bt.1886", false, true)
-                        && MpvPlayer.requiresGpuNextForDolbyVision(5, "bt.709", "bt.1886", false, true)
-                        && MpvPlayer.requiresGpuNextForDolbyVision(8, "dolbyvision", "pq", false, true)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                -1, "bt.2020-ncl", "pq", false, false)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                -1, "bt.2020-ncl", "pq", true, true)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                -1, "bt.709", "bt.1886", true, true)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                8, "bt.2020-ncl", "pq", true, true)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                7, "bt.2020-ncl", "hlg", true, true)
+                        && !MpvPlayer.requiresGpuNextForDolbyVision(
+                                -1, "bt.2020-ncl", "bt.1886", false, true)
+                        && MpvPlayer.requiresGpuNextForDolbyVision(
+                                5, "bt.709", "bt.1886", false, true)
+                        && MpvPlayer.requiresGpuNextForDolbyVision(
+                                8, "dolbyvision", "pq", false, true)
                         && MpvPlayer.requiresGpuNextForDolbyVision(-1, "", "", true, false),
                 "MPV FD-leak guard: requiresGpuNextForDolbyVision narrows gpu-next strictly to DV5/IPT and releases mislabeled streams once color metadata arrives");
 
         // 3b. isExplicitDolbyVisionTrackObject never false-matches Dolby Atmos / 杜比全景声 audio labels
-        JSONObject atmosTrack = new JSONObject().put("title", "4K 杜比全景声 Dolby Atmos").put("codec", "hevc");
+        JSONObject atmosTrack =
+                new JSONObject().put("title", "4K 杜比全景声 Dolby Atmos").put("codec", "hevc");
         JSONObject dvVisionTrack = new JSONObject().put("title", "4K 杜比视界").put("codec", "hevc");
         check(
                 !MpvPlayer.isExplicitDolbyVisionTrackObject(atmosTrack)
@@ -1135,56 +1199,73 @@ public final class MobileEightFeaturesChecks {
 
         // 4. /proc/self/status FDSize parser
         check(
-                MpvPlayer.parseProcStatusFdSize("Name:\tmarcomovie\nFDSize:\t256\nGroups:\t1000\n") == 256
+                MpvPlayer.parseProcStatusFdSize("Name:\tmarcomovie\nFDSize:\t256\nGroups:\t1000\n")
+                                == 256
                         && MpvPlayer.parseProcStatusFdSize("FDSize: 4096 extra") == 4096
                         && MpvPlayer.parseProcStatusFdSize("Name:\tfoo\n") == -1
                         && MpvPlayer.parseProcStatusFdSize("") == -1,
                 "MPV FD-leak guard: parses /proc/self/status FDSize safely");
 
-        // 5. FdLeakWatchdog: healthy playback AND high pre-existing baseline with zero growth stay silent
+        // 5. FdLeakWatchdog: healthy playback AND high pre-existing baseline with zero growth stay
+        // silent
         MpvPlayer.FdLeakWatchdog wdHealthy = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdHealthy.evaluate(10_000L, true, 180, false, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdHealthy.evaluate(20_000L, true, 240, false, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdHealthy.evaluate(30_000L, true, 210, false, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdHealthy.evaluate(40_000L, false, 8000, true, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE,
+                wdHealthy.evaluate(10_000L, true, 180, false, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdHealthy.evaluate(20_000L, true, 240, false, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdHealthy.evaluate(30_000L, true, 210, false, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdHealthy.evaluate(40_000L, false, 8000, true, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE,
                 "MPV FdLeakWatchdog: steady FD counts and paused state never false-trigger");
         MpvPlayer.FdLeakWatchdog wdPreHigh = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdPreHigh.evaluate(10_000L, true, 6200, true, true) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdPreHigh.evaluate(20_000L, true, 6250, true, true) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdPreHigh.evaluate(30_000L, true, 6200, true, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE,
+                wdPreHigh.evaluate(10_000L, true, 6200, true, true)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdPreHigh.evaluate(20_000L, true, 6250, true, true)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdPreHigh.evaluate(30_000L, true, 6200, true, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE,
                 "MPV FdLeakWatchdog: high pre-existing baseline with zero active growth never false-triggers");
 
-        // 6. FdLeakWatchdog: non-DV5 on gpu-next downgrades cleanly; if stuck on gpu-next, escalates instead of looping
+        // 6. FdLeakWatchdog: non-DV5 on gpu-next downgrades cleanly; if stuck on gpu-next,
+        // escalates instead of looping
         MpvPlayer.FdLeakWatchdog wdNonDv5 = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdNonDv5.evaluate(10_000L, true, 200, true, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
-                        && wdNonDv5.evaluate(20_000L, true, 1400, true, false) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                wdNonDv5.evaluate(10_000L, true, 200, true, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                        && wdNonDv5.evaluate(20_000L, true, 1400, true, false)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
                         && wdNonDv5.evaluate(30_000L, true, 2700, true, false)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_DOWNGRADE_VO_GPU
                         && wdNonDv5.evaluate(40_000L, true, 5400, true, false)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_ESCALATE_ENGINE,
                 "MPV FdLeakWatchdog: non-DV5 downgrades to vo=gpu and escalates if still leaking/stuck on gpu-next");
 
-        // 7. FdLeakWatchdog: DV5 recycles EGL VO first; cooldown (6s) allows 10s probe verification & rebasing
+        // 7. FdLeakWatchdog: DV5 recycles EGL VO first; cooldown (6s) allows 10s probe verification
+        // & rebasing
         MpvPlayer.FdLeakWatchdog wdDv5Reclaim = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdDv5Reclaim.evaluate(10_000L, true, 200, true, true) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                wdDv5Reclaim.evaluate(10_000L, true, 200, true, true)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
                         && wdDv5Reclaim.evaluate(200_000L, true, 5100, true, true)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_RECYCLE_VO_GPU_NEXT
                         && wdDv5Reclaim.evaluate(204_000L, true, 5200, true, true)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_NONE // within 6s cooldown
                         && wdDv5Reclaim.evaluate(210_000L, true, 260, true, true)
-                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE // reclaimed on very next 10s probe!
+                                == MpvPlayer.FdLeakWatchdog
+                                        .ACTION_NONE // reclaimed on very next 10s probe!
                         && wdDv5Reclaim.baselineFds() == 260,
                 "MPV FdLeakWatchdog: DV5 recycles VO and verifies/rebases on the next 10s probe without 20s blind lag");
 
-        // 8. FdLeakWatchdog: ineffective DV5 recycle escalates cleanly (never turns DV5 purple on vo=gpu)
+        // 8. FdLeakWatchdog: ineffective DV5 recycle escalates cleanly (never turns DV5 purple on
+        // vo=gpu)
         //    and hard ceiling escalates even while usingGpuNext == true
         MpvPlayer.FdLeakWatchdog wdDv5Escalate = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdDv5Escalate.evaluate(10_000L, true, 200, true, true) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                wdDv5Escalate.evaluate(10_000L, true, 200, true, true)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
                         && wdDv5Escalate.evaluate(200_000L, true, 5100, true, true)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_RECYCLE_VO_GPU_NEXT
                         && wdDv5Escalate.evaluate(210_000L, true, 5350, true, true)
@@ -1192,37 +1273,62 @@ public final class MobileEightFeaturesChecks {
                 "MPV FdLeakWatchdog: ineffective DV5 recycle escalates cleanly instead of poisoning DV5 into purple vo=gpu");
         MpvPlayer.FdLeakWatchdog wdHardCeiling = new MpvPlayer.FdLeakWatchdog();
         check(
-                wdHardCeiling.evaluate(10_000L, true, 200, true, true) == MpvPlayer.FdLeakWatchdog.ACTION_NONE
+                wdHardCeiling.evaluate(10_000L, true, 200, true, true)
+                                == MpvPlayer.FdLeakWatchdog.ACTION_NONE
                         && wdHardCeiling.evaluate(20_000L, true, 12500, true, true)
                                 == MpvPlayer.FdLeakWatchdog.ACTION_ESCALATE_ENGINE,
                 "MPV FdLeakWatchdog: critical FD count escalates immediately even while usingGpuNext=true");
 
-        // 9. PlaybackController distinguishes FD-leak escalation (ERROR_WHAT_FD_LEAK=-3) from freeze (-2)
+        // 9. PlaybackController distinguishes FD-leak escalation (ERROR_WHAT_FD_LEAK=-3) from
+        // freeze (-2)
         JSONObject fdMediaAutoOff = new JSONObject();
         PlaybackController.FullscreenFallbackAction fdRetryAct =
                 PlaybackController.decideFullscreenKernelFallback(
-                        true, MpvPlayer.ERROR_WHAT_FD_LEAK, 0, PlaybackController.ENGINE_MPV,
-                        fdMediaAutoOff, false, 2, 600_000, 600_000, 0, false, true);
+                        true,
+                        MpvPlayer.ERROR_WHAT_FD_LEAK,
+                        0,
+                        PlaybackController.ENGINE_MPV,
+                        fdMediaAutoOff,
+                        false,
+                        2,
+                        600_000,
+                        600_000,
+                        0,
+                        false,
+                        true);
         JSONObject fdMediaAutoOn = new JSONObject();
         PlaybackController.FullscreenFallbackAction fdSwitchAct =
                 PlaybackController.decideFullscreenKernelFallback(
-                        true, MpvPlayer.ERROR_WHAT_FD_LEAK, 0, PlaybackController.ENGINE_MPV,
-                        fdMediaAutoOn, false, 2, 600_000, 600_000, 0, true, true);
+                        true,
+                        MpvPlayer.ERROR_WHAT_FD_LEAK,
+                        0,
+                        PlaybackController.ENGINE_MPV,
+                        fdMediaAutoOn,
+                        false,
+                        2,
+                        600_000,
+                        600_000,
+                        0,
+                        true,
+                        true);
         check(
                 fdRetryAct.action == PlaybackController.FullscreenFallbackAction.ACTION_HW_RETRY
                         && fdMediaAutoOff.optBoolean(PlaybackController.MEDIA_KEY_MPV_FD_RETRY)
                         && !fdMediaAutoOff.optBoolean(PlaybackController.MEDIA_KEY_MPV_FREEZE_RETRY)
                         && fdRetryAct.statusText.contains("渲染句柄")
-                        && fdSwitchAct.action == PlaybackController.FullscreenFallbackAction.ACTION_MPV_TO_MEDIA3
+                        && fdSwitchAct.action
+                                == PlaybackController.FullscreenFallbackAction.ACTION_MPV_TO_MEDIA3
                         && fdMediaAutoOn.optBoolean("_mpvFallback")
                         && fdSwitchAct.statusText.contains("渲染句柄"),
                 "MPV FD-leak escalation (-3) separates cleanly from freeze (-2) without downgrading hwdec to SW");
 
-        // 10. TmdbService.buildSmartDetailQuery red-team edge titles (editions after season, movie sequels, future years)
+        // 10. TmdbService.buildSmartDetailQuery red-team edge titles (editions after season, movie
+        // sequels, future years)
         Cms.Video cnEditionAfterSeason = new Cms.Video();
         cnEditionAfterSeason.title = "凡人修仙传 第三季 国语版";
         cnEditionAfterSeason.tag = "动漫";
-        TmdbService.SmartDetailQuery qSeasonEd = TmdbService.buildSmartDetailQuery(cnEditionAfterSeason);
+        TmdbService.SmartDetailQuery qSeasonEd =
+                TmdbService.buildSmartDetailQuery(cnEditionAfterSeason);
 
         Cms.Video sequelMovie = new Cms.Video();
         sequelMovie.title = "流浪地球2 4K";
@@ -1233,11 +1339,13 @@ public final class MobileEightFeaturesChecks {
         Cms.Video futureYearMovie = new Cms.Video();
         futureYearMovie.title = "银翼杀手2049 4K";
         futureYearMovie.year = "";
-        TmdbService.SmartDetailQuery qFutureYear = TmdbService.buildSmartDetailQuery(futureYearMovie);
+        TmdbService.SmartDetailQuery qFutureYear =
+                TmdbService.buildSmartDetailQuery(futureYearMovie);
 
         Cms.Video finalSeasonAnime = new Cms.Video();
         finalSeasonAnime.title = "进击的巨人 最终季 Part 2";
-        TmdbService.SmartDetailQuery qFinalSeason = TmdbService.buildSmartDetailQuery(finalSeasonAnime);
+        TmdbService.SmartDetailQuery qFinalSeason =
+                TmdbService.buildSmartDetailQuery(finalSeasonAnime);
 
         Cms.Video annivShow = new Cms.Video();
         annivShow.title = "三体 (2023) 周年纪念版";

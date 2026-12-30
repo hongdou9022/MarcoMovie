@@ -16,11 +16,12 @@ final class TvPushPage {
         groupId = field(p, "groupId", 200, false);
         episodeId = field(p, "episodeId", 200, false);
         Object pos = p.get("positionMs");
-        if (pos != null && (!(pos instanceof Number)
-                || ((Number)pos).doubleValue() != ((Number)pos).longValue()
-                || ((Number)pos).longValue() < 0
-                || ((Number)pos).longValue() > Integer.MAX_VALUE)) throw invalid();
-        positionMs = pos == null ? 0 : ((Number)pos).intValue();
+        if (pos != null
+                && (!(pos instanceof Number)
+                        || ((Number) pos).doubleValue() != ((Number) pos).longValue()
+                        || ((Number) pos).longValue() < 0
+                        || ((Number) pos).longValue() > Integer.MAX_VALUE)) throw invalid();
+        positionMs = pos == null ? 0 : ((Number) pos).intValue();
         if ("search".equals(kind)) {
             if (!(p.get("query") instanceof String)) throw invalid();
         } else if ("vod".equals(kind)) {
@@ -38,11 +39,14 @@ final class TvPushPage {
         Object value = p.get(key);
         if (value == null && !required) return "";
         if (!(value instanceof String)) throw invalid();
-        String s = ((String)value).trim();
+        String s = ((String) value).trim();
         if (s.length() > max || required && s.isEmpty()) throw invalid();
-        for (int i = 0; i < s.length(); i++) if (s.charAt(i) < 0x20 || s.charAt(i) == 0x7f) throw invalid();
+        for (int i = 0; i < s.length(); i++)
+            if (s.charAt(i) < 0x20 || s.charAt(i) == 0x7f) throw invalid();
         return s;
     }
 
-    private static IllegalArgumentException invalid() { return new IllegalArgumentException("invalid page"); }
+    private static IllegalArgumentException invalid() {
+        return new IllegalArgumentException("invalid page");
+    }
 }

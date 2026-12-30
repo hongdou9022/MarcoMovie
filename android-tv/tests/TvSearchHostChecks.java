@@ -47,7 +47,10 @@ public final class TvSearchHostChecks {
                             "src",
                             "main",
                             "java",
-                            TvSearchHostChecks.class.getPackage().getName().replace('.', java.io.File.separatorChar),
+                            TvSearchHostChecks.class
+                                    .getPackage()
+                                    .getName()
+                                    .replace('.', java.io.File.separatorChar),
                             owner + ".java");
             String source =
                     new String(java.nio.file.Files.readAllBytes(ownerFile), StandardCharsets.UTF_8);
@@ -55,15 +58,18 @@ public final class TvSearchHostChecks {
             if ("CatalogScreen".equals(owner)) {
                 String detailHost =
                         new String(
-                                java.nio.file.Files.readAllBytes(ownerFile.resolveSibling("TvDetailHost.java")),
+                                java.nio.file.Files.readAllBytes(
+                                        ownerFile.resolveSibling("TvDetailHost.java")),
                                 StandardCharsets.UTF_8);
                 int methodStart = detailHost.indexOf("static List<Cms.Video> searchCardMatches(");
                 int methodEnd = detailHost.indexOf("\n    }", methodStart);
                 routesThroughSelector =
-                        source.contains("(site, q) -> TvDetailHost.searchCardMatches(a, ctx, site, work, q)")
+                        source.contains(
+                                        "(site, q) -> TvDetailHost.searchCardMatches(a, ctx, site, work, q)")
                                 && methodStart >= 0
                                 && methodEnd > methodStart
-                                && detailHost.substring(methodStart, methodEnd)
+                                && detailHost
+                                        .substring(methodStart, methodEnd)
                                         .contains("TvNativeCheckClient.fetchPage(");
             }
             check(
@@ -186,24 +192,30 @@ public final class TvSearchHostChecks {
         java.lang.reflect.Field field = TvDriveSearch.class.getDeclaredField("CHANGES");
         field.setAccessible(true);
         android.content.SharedPreferences.OnSharedPreferenceChangeListener callback =
-                (android.content.SharedPreferences.OnSharedPreferenceChangeListener) field.get(null);
+                (android.content.SharedPreferences.OnSharedPreferenceChangeListener)
+                        field.get(null);
         Map<String, String> values = new HashMap<>();
-        android.content.SharedPreferences prefs = (android.content.SharedPreferences)
-                java.lang.reflect.Proxy.newProxyInstance(TvSearchHostChecks.class.getClassLoader(),
-                        new Class<?>[]{android.content.SharedPreferences.class},
-                        (proxy, method, args) -> values.get(args[0]));
+        android.content.SharedPreferences prefs =
+                (android.content.SharedPreferences)
+                        java.lang.reflect.Proxy.newProxyInstance(
+                                TvSearchHostChecks.class.getClassLoader(),
+                                new Class<?>[] {android.content.SharedPreferences.class},
+                                (proxy, method, args) -> values.get(args[0]));
         long start = TvDriveSearch.localRevision();
         String key = NetdiskCookieSync.KEY_CRED_PREFIX + "ali";
         values.put(key, "syntheticlocalfixturevalue");
         callback.onSharedPreferenceChanged(prefs, key);
-        check(TvDriveSearch.localRevision() == start + 1,
+        check(
+                TvDriveSearch.localRevision() == start + 1,
                 "new local drive invalidates search snapshots");
         callback.onSharedPreferenceChanged(prefs, key);
-        check(TvDriveSearch.localRevision() == start + 1,
+        check(
+                TvDriveSearch.localRevision() == start + 1,
                 "repeated writes with same availability do not invalidate");
         values.clear();
         callback.onSharedPreferenceChanged(prefs, null);
-        check(TvDriveSearch.localRevision() == start + 2,
+        check(
+                TvDriveSearch.localRevision() == start + 2,
                 "local vault removal invalidates search snapshots");
     }
 
@@ -219,115 +231,177 @@ public final class TvSearchHostChecks {
         int uc = TvDriveSearch.mask(Collections.singleton("uc"), null);
         TvDriveSearch quarkOnly = new TvDriveSearch(site, quark, null);
         TvDriveSearch ucOnly = new TvDriveSearch(site, uc, null);
-        for (String[] test : new String[][] {
-            {"uc","UC TV","drive.uc.cn","/s/fixture"},
-            {"quark","夸父","pan.quark.cn","/s/fixture"},
-            {"baidu","百度","pan.baidu.com","/s/fixture"},
-            {"ali","阿狸","www.alipan.com","/s/fixture"},
-            {"115","115网盘","anxia.com","/s/fixture"},
-            {"189","天翼云盘","cloud.189.cn","/t/fixture"},
-            {"139","和彩云","caiyun.139.com","/w/i/fixture"},
-            {"123","123云盘","www.123684.com","/s/fixture"},
-            {"thunder","迅雷","pan.xunlei.com","/s/fixture"},
-            {"pikpak","光鸭","mypikpak.com","/s/fixture"}
-        }) {
+        for (String[] test :
+                new String[][] {
+                    {"uc", "UC TV", "drive.uc.cn", "/s/fixture"},
+                    {"quark", "夸父", "pan.quark.cn", "/s/fixture"},
+                    {"baidu", "百度", "pan.baidu.com", "/s/fixture"},
+                    {"ali", "阿狸", "www.alipan.com", "/s/fixture"},
+                    {"115", "115网盘", "anxia.com", "/s/fixture"},
+                    {"189", "天翼云盘", "cloud.189.cn", "/t/fixture"},
+                    {"139", "和彩云", "caiyun.139.com", "/w/i/fixture"},
+                    {"123", "123云盘", "www.123684.com", "/s/fixture"},
+                    {"thunder", "迅雷", "pan.xunlei.com", "/s/fixture"},
+                    {"pikpak", "光鸭", "mypikpak.com", "/s/fixture"}
+                }) {
             int mask = TvDriveSearch.mask(Collections.singleton(test[0]), null);
             TvDriveSearch configured = new TvDriveSearch(site, mask, null);
             TvDriveSearch other = "uc".equals(test[0]) ? quarkOnly : ucOnly;
             Cms.Video named = video("opaque", test[1]);
-            Cms.Video link = video(new java.net.URI("https", test[2], test[3], null).toString(), "");
+            Cms.Video link =
+                    video(new java.net.URI("https", test[2], test[3], null).toString(), "");
             Cms.Video byLine = video("opaque", "");
             byLine.lines.add(line(test[1], "opaque"));
             for (Cms.Video item : Arrays.asList(named, link, byLine)) {
-                check(!none.test(item) && !other.test(item) && configured.test(item),
+                check(
+                        !none.test(item) && !other.test(item) && configured.test(item),
                         test[0] + " requires corresponding drive");
             }
         }
-        TvWebsiteDrives profile = TvWebsiteDrives.read(new JSONObject()
-                .put("schemaVersion", 1).put("revision", 5)
-                .put("drives", new JSONObject().put("uc", "synthetic").put("uc_tv", "synthetic")));
-        check(TvDriveSearch.mask(Collections.singleton("quark"), profile) == (quark | uc)
+        TvWebsiteDrives profile =
+                TvWebsiteDrives.read(
+                        new JSONObject()
+                                .put("schemaVersion", 1)
+                                .put("revision", 5)
+                                .put(
+                                        "drives",
+                                        new JSONObject()
+                                                .put("uc", "synthetic")
+                                                .put("uc_tv", "synthetic")));
+        check(
+                TvDriveSearch.mask(Collections.singleton("quark"), profile) == (quark | uc)
                         && !profile.granted(site),
                 "website and local configuration without an implicit plugin grant");
-        TvWebsiteDrives newOwner = TvWebsiteDrives.read(new JSONObject()
-                .put("schemaVersion", 1).put("revision", 5)
-                .put("drives", new JSONObject().put("quark", "synthetic2")));
+        TvWebsiteDrives newOwner =
+                TvWebsiteDrives.read(
+                        new JSONObject()
+                                .put("schemaVersion", 1)
+                                .put("revision", 5)
+                                .put("drives", new JSONObject().put("quark", "synthetic2")));
         int before = TvDriveSearch.mask(Collections.emptySet(), profile);
         int after = TvDriveSearch.mask(Collections.emptySet(), newOwner);
         Cms.Video prior = video("prior", "UC");
-        check(new TvDriveSearch(site, before, null).test(prior)
+        check(
+                new TvDriveSearch(site, before, null).test(prior)
                         && !new TvDriveSearch(site, after, null).test(prior)
                         && !new TvDriveSearch(site, 0, null).test(prior),
                 "same website revision cannot transfer UC availability to another account");
-        check(none.test(video(new java.net.URI("https", "drive.uc.cn", "", null).toString(), "HD")),
+        check(
+                none.test(
+                        video(new java.net.URI("https", "drive.uc.cn", "", null).toString(), "HD")),
                 "a bare provider origin is not a share or a path error");
-        check(!none.test(video("id", "多盘")) && quarkOnly.test(video("id", "多盘")),
+        check(
+                !none.test(video("id", "多盘")) && quarkOnly.test(video("id", "多盘")),
                 "generic drive remarks require a primary login");
-        check(!none.test(video("mmshare://quark/opaque", ""))
+        check(
+                !none.test(video("mmshare://quark/opaque", ""))
                         && quarkOnly.test(video("mmshare://quark/opaque", ""))
                         && !ucOnly.test(video("mmshare://quark", "")),
                 "structured provider id with and without path");
-        check(!none.test(video("id", "QK")) && !none.test(video("id", "bdwp"))
+        check(
+                !none.test(video("id", "QK"))
+                        && !none.test(video("id", "bdwp"))
                         && none.test(video("id", "Lucky")),
                 "short aliases without false UC substring match");
         Cms.Site namedRelease = new Cms.Site();
         namedRelease.name = "夸克秒播";
         namedRelease.api = "csp_Quark";
-        check(new TvDriveSearch(namedRelease, 0, null).test(video("id", "HD")),
+        check(
+                new TvDriveSearch(namedRelease, 0, null).test(video("id", "HD")),
                 "explicit direct station remains usable");
         Cms.Site numbered = new Cms.Site();
         numbered.key = "ct@123";
-        check(new TvDriveSearch(numbered, 0, null).test(video("id", "HD")),
+        check(
+                new TvDriveSearch(numbered, 0, null).test(video("id", "HD")),
                 "numeric managed site ID is not a cloud provider");
-        check(TvDriveSearch.mask(new HashSet<>(Arrays.asList("uc_tv", "bili")), null) == 0,
+        check(
+                TvDriveSearch.mask(new HashSet<>(Arrays.asList("uc_tv", "bili")), null) == 0,
                 "UC TV acceleration token and Bilibili are not primary drive logins");
-        for (String description : Arrays.asList("更新至123集", "更新至123", "更新至 123",
-                "全115话", "HD 115分钟", "第139期", "189 分钟", "第189", "2023123")) {
+        for (String description :
+                Arrays.asList(
+                        "更新至123集",
+                        "更新至123",
+                        "更新至 123",
+                        "全115话",
+                        "HD 115分钟",
+                        "第139期",
+                        "189 分钟",
+                        "第189",
+                        "2023123")) {
             check(none.test(video("id", description)), "ordinary number in " + description);
         }
         Cms.Video numberedFlags = video("opaque", "HD");
         numberedFlags.searchPlayFrom = "123$$$115";
-        check(!none.test(numberedFlags)
-                        && new TvDriveSearch(site, TvDriveSearch.mask(
-                                Collections.singleton("115"), null), null).test(numberedFlags),
+        check(
+                !none.test(numberedFlags)
+                        && new TvDriveSearch(
+                                        site,
+                                        TvDriveSearch.mask(Collections.singleton("115"), null),
+                                        null)
+                                .test(numberedFlags),
                 "standalone numeric provider flags remain identifiable");
-        check(!new TvDriveSearch(driveSite, 0, null).test(video("id", "HD"))
+        check(
+                !new TvDriveSearch(driveSite, 0, null).test(video("id", "HD"))
                         && new TvDriveSearch(driveSite, uc, null).test(video("id", "HD")),
                 "untyped drive catalog needs at least one configured drive");
         driveSite.name = "夸克网盘";
-        check(!new TvDriveSearch(driveSite, uc, null).test(video("id", "高清"))
+        check(
+                !new TvDriveSearch(driveSite, uc, null).test(video("id", "高清"))
                         && new TvDriveSearch(driveSite, uc, null).test(video("id", "UC")),
                 "explicit row provider overrides station hint");
         Cms.Video mixed = video("opaque", "");
         mixed.lines.add(line("夸克", "opaque1"));
         mixed.lines.add(line("UC", "opaque2"));
-        check(ucOnly.test(mixed) && quarkOnly.test(mixed) && !none.test(mixed),
+        check(
+                ucOnly.test(mixed) && quarkOnly.test(mixed) && !none.test(mixed),
                 "one matching drive keeps mixed provider result");
         mixed.lines.add(line("夸克直链", "https://example.test/watch.m3u8"));
-        check(new TvDriveSearch(driveSite, 0, null).test(mixed) && mixed.lines.size() == 3,
+        check(
+                new TvDriveSearch(driveSite, 0, null).test(mixed) && mixed.lines.size() == 3,
                 "direct route wins without mutating playback data");
         Cms.Video badge = video("opaque", "");
         badge.title = "测试影片【夸克】";
         check(!none.test(badge) && quarkOnly.test(badge), "bracketed provider suffix");
         driveSite.api = "alist://mount/test";
-        check(new TvDriveSearch(driveSite, 0, null).test(badge),
+        check(
+                new TvDriveSearch(driveSite, 0, null).test(badge),
                 "AList mounts keep independent access");
-        Cms.Video hints = Cms.listing(new JSONObject().put("list", new JSONArray().put(
-                new JSONObject().put("vod_id", "hint").put("vod_name", "测试影片")
-                        .put("vod_play_from", "夸克$$$百度"))).toString()).videos.get(0);
-        check(!ucOnly.test(hints) && quarkOnly.test(hints) && hints.lines.isEmpty(),
+        Cms.Video hints =
+                Cms.listing(
+                                new JSONObject()
+                                        .put(
+                                                "list",
+                                                new JSONArray()
+                                                        .put(
+                                                                new JSONObject()
+                                                                        .put("vod_id", "hint")
+                                                                        .put("vod_name", "测试影片")
+                                                                        .put(
+                                                                                "vod_play_from",
+                                                                                "夸克$$$百度")))
+                                        .toString())
+                        .videos
+                        .get(0);
+        check(
+                !ucOnly.test(hints) && quarkOnly.test(hints) && hints.lines.isEmpty(),
                 "provider-only CMS row checked before detail without creating fake lines");
-        TvDriveSearch match = new TvDriveSearch(site, uc, TvSearchMatcher.queryRelevantMatcher("测试影片"));
-        TvSearchPages.Fetch fetch = (query, index) -> {
-            Cms.Listing list = page(index, 3, 0, 0);
-            list.videos.add(video("hidden" + index, "夸克"));
-            if (index != 2) list.videos.add(video("visible" + index, "UC"));
-            return list;
-        };
-        TvSearchPages first = TvSearchPages.firstVideos(
-                "测试影片", Collections.singletonList("测试影片"), match, fetch, 4, 0);
+        TvDriveSearch match =
+                new TvDriveSearch(site, uc, TvSearchMatcher.queryRelevantMatcher("测试影片"));
+        TvSearchPages.Fetch fetch =
+                (query, index) -> {
+                    Cms.Listing list = page(index, 3, 0, 0);
+                    list.videos.add(video("hidden" + index, "夸克"));
+                    if (index != 2) list.videos.add(video("visible" + index, "UC"));
+                    return list;
+                };
+        TvSearchPages first =
+                TvSearchPages.firstVideos(
+                        "测试影片", Collections.singletonList("测试影片"), match, fetch, 4, 0);
         TvSearchPages next = first.nextVideos(match, fetch, 4, 8);
-        check(first.videos.size() == 1 && first.hasMore() && next.videos.size() == 2
+        check(
+                first.videos.size() == 1
+                        && first.hasMore()
+                        && next.videos.size() == 2
                         && "visible3".equals(next.videos.get(1).id),
                 "hidden-only intermediate page does not block later visible rows");
     }

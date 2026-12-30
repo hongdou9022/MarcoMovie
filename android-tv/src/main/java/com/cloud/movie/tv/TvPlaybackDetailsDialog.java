@@ -469,8 +469,12 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
     }
 
     private boolean currentSample() {
-        return !stopped && isShowing() && !a.isFinishing() && !a.isDestroyed()
-                && sampledSession == a.playbackSessionId && sampledPlayer == a.player;
+        return !stopped
+                && isShowing()
+                && !a.isFinishing()
+                && !a.isDestroyed()
+                && sampledSession == a.playbackSessionId
+                && sampledPlayer == a.player;
     }
 
     private static JSONObject telemetry(MoviePlayer player) {
@@ -483,8 +487,10 @@ final class TvPlaybackDetailsDialog extends TvRemoteDialog {
 
     private void sampleNetwork(TvPlaybackTelemetry.HostContext host) {
         String url = tickRaw != null ? tickRaw.optString("media_url", "") : "";
-        host.localMedia = url.isEmpty() ? NetworkSpeedMonitor.isLocalPlayback(a)
-                : NetworkSpeedMonitor.isLocalMediaUrl(url);
+        host.localMedia =
+                url.isEmpty()
+                        ? NetworkSpeedMonitor.isLocalPlayback(a)
+                        : NetworkSpeedMonitor.isLocalMediaUrl(url);
         if (host.localMedia) {
             uid.reset();
             smoothedNetRate = -1L;

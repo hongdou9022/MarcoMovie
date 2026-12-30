@@ -78,10 +78,8 @@ final class Dv5GlSurfaceBridge implements SurfaceTexture.OnFrameAvailableListene
                     + "}\n";
 
     private static final float[] QUAD_POS = {
-        -1.0f, -1.0f,
-         1.0f, -1.0f,
-        -1.0f,  1.0f,
-         1.0f,  1.0f,
+        -1.0f, -1.0f, 1.0f, -1.0f,
+        -1.0f, 1.0f, 1.0f, 1.0f,
     };
 
     private static final float[] QUAD_TEX = {

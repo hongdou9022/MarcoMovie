@@ -493,9 +493,21 @@ public final class Wave2AndroidWireChecks {
         }
         DanmuSegmentCache.LayoutEngine layout = new DanmuSegmentCache.LayoutEngine();
         float px = cfg.fontSizeSp * 1.75f;
-        return layout.step(8000L, stream, 1920, 1080, px, 0f, 44f * 1.75f, cfg.displayArea,
-                cfg.maxRows, 64, DanmuSegmentCache.LayoutEngine.computeScrollDurationMs(
-                        true, cfg.speedMultiplier), cfg.showScroll, cfg.showTop, cfg.showBottom,
+        return layout.step(
+                8000L,
+                stream,
+                1920,
+                1080,
+                px,
+                0f,
+                44f * 1.75f,
+                cfg.displayArea,
+                cfg.maxRows,
+                64,
+                DanmuSegmentCache.LayoutEngine.computeScrollDurationMs(true, cfg.speedMultiplier),
+                cfg.showScroll,
+                cfg.showTop,
+                cfg.showBottom,
                 text -> text.length() * px);
     }
 
@@ -554,19 +566,32 @@ public final class Wave2AndroidWireChecks {
             prior.blockRules.add("屏蔽样例");
             DanmuSettingsPanel.DanmuConfig original = prior.build();
             DanmuSettingsPanel.DanmuConfig preset = DanmuSettingsPanel.classicDisplay(original);
-            check(preset.maxRows == 12 && preset.displayArea == 1f && preset.fontSizeSp == 20f
-                            && preset.speedMultiplier == 1.25f && Math.abs(preset.opacity - .90f) < .001f,
+            check(
+                    preset.maxRows == 12
+                            && preset.displayArea == 1f
+                            && preset.fontSizeSp == 20f
+                            && preset.speedMultiplier == 1.25f
+                            && Math.abs(preset.opacity - .90f) < .001f,
                     "danmu.tv.classicDisplay");
             int baseline = visibleAfterEightSeconds(tvDef);
-            check(baseline > 0 && visibleAfterEightSeconds(preset) >= baseline,
+            check(
+                    baseline > 0 && visibleAfterEightSeconds(preset) >= baseline,
                     "danmu.tv.classicKeepsVisibleDensity");
-            check(!preset.enabled && !preset.showBottom && preset.timeOffsetMs == 500L
-                            && preset.serverUrls.equals(original.serverUrls) && preset.blockRules.size() == 1
-                            && preset.blockRules.equals(original.blockRules) && original.fontSizeSp == 24f,
+            check(
+                    !preset.enabled
+                            && !preset.showBottom
+                            && preset.timeOffsetMs == 500L
+                            && preset.serverUrls.equals(original.serverUrls)
+                            && preset.blockRules.size() == 1
+                            && preset.blockRules.equals(original.blockRules)
+                            && original.fontSizeSp == 24f,
                     "danmu.tv.classicPreservesFiltersTimingAndSource");
         }
-        check(tvDef.displayArea == .75f && tvDef.fontSizeSp == 24f
-                        && tvDef.speedMultiplier == 1.25f && tvDef.maxRows == 10,
+        check(
+                tvDef.displayArea == .75f
+                        && tvDef.fontSizeSp == 24f
+                        && tvDef.speedMultiplier == 1.25f
+                        && tvDef.maxRows == 10,
                 "danmu.tv.denseProfile");
         checkEq(
                 true,

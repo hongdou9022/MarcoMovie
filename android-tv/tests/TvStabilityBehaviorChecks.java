@@ -75,21 +75,44 @@ public final class TvStabilityBehaviorChecks {
     private static void testSeekStorageSnapshots() throws Exception {
         final List<String> writes = new ArrayList<>();
         final String[] stored = {"[]"};
-        WatchHistory.Persistence store = new WatchHistory.Persistence() {
-            public String readRaw() { return stored[0]; }
-            public boolean readCorruptedPref() { return false; }
-            public void writeState(String json, boolean corrupted) {
-                stored[0] = json;
-                WatchHistory.Entry last = WatchHistory.read(json).get(0);
-                writes.add(last.episode + "/" + last.position + "/"
-                        + (WatchHistory.atRemoteSeek() ? "remote" : WatchHistory.atUserSeek() ? "single" : "sample"));
-            }
-        };
+        WatchHistory.Persistence store =
+                new WatchHistory.Persistence() {
+                    public String readRaw() {
+                        return stored[0];
+                    }
+
+                    public boolean readCorruptedPref() {
+                        return false;
+                    }
+
+                    public void writeState(String json, boolean corrupted) {
+                        stored[0] = json;
+                        WatchHistory.Entry last = WatchHistory.read(json).get(0);
+                        writes.add(
+                                last.episode
+                                        + "/"
+                                        + last.position
+                                        + "/"
+                                        + (WatchHistory.atRemoteSeek()
+                                                ? "remote"
+                                                : WatchHistory.atUserSeek() ? "single" : "sample"));
+                    }
+                };
         WatchHistory.Entry entry = new WatchHistory.Entry();
-        entry.site = "site"; entry.id = "video"; entry.title = "show"; entry.poster = "";
-        entry.line = "line"; entry.episode = "E1"; entry.duration = 180000; entry.updated = 1000;
+        entry.site = "site";
+        entry.id = "video";
+        entry.title = "show";
+        entry.poster = "";
+        entry.line = "line";
+        entry.episode = "E1";
+        entry.duration = 180000;
+        entry.updated = 1000;
         CountDownLatch gate = new CountDownLatch(1);
-        WatchHistory.STORAGE_EXECUTOR.submit(() -> {gate.await(); return null;});
+        WatchHistory.STORAGE_EXECUTOR.submit(
+                () -> {
+                    gate.await();
+                    return null;
+                });
         List<Future<String>> tasks = new ArrayList<>();
         try {
             entry.position = 96000;
@@ -99,18 +122,35 @@ public final class TvStabilityBehaviorChecks {
                 entry.updated++;
                 tasks.add(WatchHistory.enqueueUpsert(store, entry, true, WatchHistory.Seek.REMOTE));
             }
-            entry.position = 0; entry.updated++;
+            entry.position = 0;
+            entry.updated++;
             tasks.add(WatchHistory.enqueueUpsert(store, entry, true, WatchHistory.Seek.SINGLE));
-            entry.episode = "E2"; entry.position = 1500; entry.updated++;
+            entry.episode = "E2";
+            entry.position = 1500;
+            entry.updated++;
             tasks.add(WatchHistory.enqueueUpsert(store, entry, true));
-        } finally { gate.countDown(); }
+        } finally {
+            gate.countDown();
+        }
         for (Future<String> task : tasks) task.get(3, TimeUnit.SECONDS);
-        check("Queued writes preserve all six targets and explicit zero without tainting adjacent samples",
-                writes.equals(Arrays.asList("E1/96000/sample", "E1/86000/remote", "E1/76000/remote",
-                        "E1/66000/remote", "E1/56000/remote", "E1/46000/remote", "E1/36000/remote",
-                        "E1/0/single", "E2/1500/sample")));
-        check("No seek state survives the storage task or escapes into history JSON",
-                !WatchHistory.STORAGE_EXECUTOR.submit(WatchHistory::atUserSeek).get(3, TimeUnit.SECONDS)
+        check(
+                "Queued writes preserve all six targets and explicit zero without tainting adjacent samples",
+                writes.equals(
+                        Arrays.asList(
+                                "E1/96000/sample",
+                                "E1/86000/remote",
+                                "E1/76000/remote",
+                                "E1/66000/remote",
+                                "E1/56000/remote",
+                                "E1/46000/remote",
+                                "E1/36000/remote",
+                                "E1/0/single",
+                                "E2/1500/sample")));
+        check(
+                "No seek state survives the storage task or escapes into history JSON",
+                !WatchHistory.STORAGE_EXECUTOR
+                                .submit(WatchHistory::atUserSeek)
+                                .get(3, TimeUnit.SECONDS)
                         && !stored[0].contains("remoteSeek"));
     }
 
@@ -1257,14 +1297,11 @@ public final class TvStabilityBehaviorChecks {
         String cardSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvV17PosterCard.java");
         String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
-        String sysSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
+        String sysSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
         String ctrlSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
-        String chromeSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String chromeSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlayerChrome.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
 
         check(
                 "GlobalSearchScreen unbinds real nested ImageView & badge via"
@@ -1303,8 +1340,7 @@ public final class TvStabilityBehaviorChecks {
                         && chromeSrc.contains("setWaitingForFirstFrame("));
         check("Prefs.KEYS remains strictly 46 keys", Prefs.KEYS.length == 46);
         String doubanSrc =
-                readSrc(
-                        "android-tv/src/main/java/com/cloud/movie/tv/DoubanScoreRepository.java");
+                readSrc("android-tv/src/main/java/com/cloud/movie/tv/DoubanScoreRepository.java");
         String ciYml = readSrc(".github/workflows/build-multiplatform.yml");
 
         check(
@@ -1363,7 +1399,9 @@ public final class TvStabilityBehaviorChecks {
         int cardStart = searchSrc.indexOf("LinearLayout makeCard(final TvSearchMatcher.Hit hit)");
         int cardEnd = searchSrc.indexOf("return card;", cardStart);
         String cardBody =
-                cardStart >= 0 && cardEnd > cardStart ? searchSrc.substring(cardStart, cardEnd) : "";
+                cardStart >= 0 && cardEnd > cardStart
+                        ? searchSrc.substring(cardStart, cardEnd)
+                        : "";
         check(
                 "GlobalSearchScreen uses BatchHandoff take() without batches.get() and makeCard"
                         + " never captures SourceResult",
@@ -1621,45 +1659,78 @@ public final class TvStabilityBehaviorChecks {
         // while preserving literal English/numeric searches (NBA, F1, A24, 007, 2012, LETTERS mode)
         check(
                 "Numeric-initials classifier accepts pinyin-origin sequel queries (zl2/qyn2/lldq2/sdyjq10)",
-                GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("qyn2", PinyinKeyboardModel.Mode.PINYIN, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("lldq2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && GlobalSearchScreen.isNumericInitialsQuery("sdyjq10", PinyinKeyboardModel.Mode.NUMBERS, true));
+                GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "qyn2", PinyinKeyboardModel.Mode.PINYIN, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "lldq2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && GlobalSearchScreen.isNumericInitialsQuery(
+                                "sdyjq10", PinyinKeyboardModel.Mode.NUMBERS, true));
         check(
                 "Numeric-initials classifier preserves literal English, short codes, years, and LETTERS/remote inputs",
-                !GlobalSearchScreen.isNumericInitialsQuery("nba", PinyinKeyboardModel.Mode.PINYIN, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("f1", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("a24", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("007", PinyinKeyboardModel.Mode.NUMBERS, false)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("2012", PinyinKeyboardModel.Mode.NUMBERS, false)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2024", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.LETTERS, true)
-                        && !GlobalSearchScreen.isNumericInitialsQuery("zl2", PinyinKeyboardModel.Mode.NUMBERS, false));
+                !GlobalSearchScreen.isNumericInitialsQuery(
+                                "nba", PinyinKeyboardModel.Mode.PINYIN, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "f1", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "a24", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "007", PinyinKeyboardModel.Mode.NUMBERS, false)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "2012", PinyinKeyboardModel.Mode.NUMBERS, false)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2024", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.LETTERS, true)
+                        && !GlobalSearchScreen.isNumericInitialsQuery(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, false));
         check(
                 "Switching from PINYIN initials to 123 enters transitional guard instead of flashing literal letters",
-                GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.LETTERS, false)
-                        && !GlobalSearchScreen.isPendingNumericInitialsTransition("zl", PinyinKeyboardModel.Mode.PINYIN, true));
+                GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl2", PinyinKeyboardModel.Mode.NUMBERS, true)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.LETTERS, false)
+                        && !GlobalSearchScreen.isPendingNumericInitialsTransition(
+                                "zl", PinyinKeyboardModel.Mode.PINYIN, true));
         check(
                 "Auto-search waits for in-flight suggestionWork on composing/numeric-initials queries and proceeds immediately once predictedFor matches or callback settles",
-                GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "qy", true, false, false, "", true)
-                        && GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "", true)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "zl2", true)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "zl2", false, true, false, "", false)
-                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(true, "nba", false, false, false, "", true));
-        long d2Rapid = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qy", true, false, false, true);
-        long d3Rapid = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qyn", true, false, false, true);
-        long d123 = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qyn", false, false, true, true);
-        long dZl2 = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "zl2", false, true, false, true);
-        long dCommitted = GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "战狼2", false, false, false, true);
-        long dNonTv = GlobalSearchScreen.computeTvAutoSearchDelayMs(false, "qy", true, false, false, true);
+                GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "qy", true, false, false, "", true)
+                        && GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "", true)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "zl2", true)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "zl2", false, true, false, "", false)
+                        && !GlobalSearchScreen.shouldWaitForSuggestionBeforeAutoSearch(
+                                true, "nba", false, false, false, "", true));
+        long d2Rapid =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(true, "qy", true, false, false, true);
+        long d3Rapid =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "qyn", true, false, false, true);
+        long d123 =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "qyn", false, false, true, true);
+        long dZl2 =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "zl2", false, true, false, true);
+        long dCommitted =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        true, "战狼2", false, false, false, true);
+        long dNonTv =
+                GlobalSearchScreen.computeTvAutoSearchDelayMs(
+                        false, "qy", true, false, false, true);
         check(
                 "Adaptive TV auto-search debounce throttles 2-3 char composing & 123 transition while keeping numeric-initials & committed queries responsive",
                 d2Rapid >= 1000L
                         && d3Rapid >= 800L
                         && d123 >= 1100L
-                        && dZl2 >= 480L && dZl2 <= 600L
+                        && dZl2 >= 480L
+                        && dZl2 <= 600L
                         && dCommitted <= 520L
                         && dNonTv == 650L);
     }
@@ -2149,12 +2220,9 @@ public final class TvStabilityBehaviorChecks {
 
         // Production source wiring checks across MainActivity, CatalogScreen, TvDetailHost,
         // PlaybackController
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
-        String catSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
-        String detailSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String catSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/CatalogScreen.java");
+        String detailSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/TvDetailHost.java");
         String ctrlSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         check(
@@ -2217,7 +2285,8 @@ public final class TvStabilityBehaviorChecks {
         List<WatchHistory.Entry> before = WatchHistory.read(histJson);
         check(
                 "Full-capacity setup has " + total + " entries and the original 《甲》 in the middle",
-                total >= 60 && before.size() == total
+                total >= 60
+                        && before.size() == total
                         && oldJia != null
                         && oldJia.key().equals(before.get(jiaIndex).key()));
         for (int i = 0; i < before.size(); i++) {
@@ -2290,7 +2359,8 @@ public final class TvStabilityBehaviorChecks {
                         && after.get(0).position == 13250
                         && oldRemoved
                         && allOthersPreserved
-                        && ("site_" + (total - 1) + "\nvid_" + (total - 1)).equals(after.get(total - 1).key()));
+                        && ("site_" + (total - 1) + "\nvid_" + (total - 1))
+                                .equals(after.get(total - 1).key()));
 
         // Invalid newEntry must NOT delete oldKey or mutate storage
         WatchHistory.Entry invalidEntry = new WatchHistory.Entry();
@@ -2318,8 +2388,7 @@ public final class TvStabilityBehaviorChecks {
                         && dupTarget.key().equals(dupList.get(0).key())
                         && dupList.get(0).position == 77777);
 
-        String whSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/WatchHistory.java");
+        String whSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/WatchHistory.java");
         int migIdx = whSrc.indexOf("static String upsertAndMigrate(");
         String migBody =
                 migIdx >= 0 ? whSrc.substring(migIdx, whSrc.indexOf("static String remove(")) : "";
@@ -2398,8 +2467,7 @@ public final class TvStabilityBehaviorChecks {
         //    deferPlayingBookmarkUntilMigrationCommit blocks unplayed bookmark writes.
         String ctrlSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
-        String mainSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
+        String mainSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MainActivity.java");
         int leaveIdx = ctrlSrc.indexOf("static void leavePlayback(");
         String leaveBody =
                 leaveIdx >= 0
@@ -2958,23 +3026,21 @@ public final class TvStabilityBehaviorChecks {
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackController.java");
         String controlsSrc =
                 readSrc("android-tv/src/main/java/com/cloud/movie/tv/PlaybackControls.java");
-        String movieSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
-        String sysSrc =
-                readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
+        String movieSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MoviePlayer.java");
+        String sysSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/SystemPlayer.java");
         String mpvSrc = readSrc("android-tv/src/main/java/com/cloud/movie/tv/MpvPlayer.java");
         int flushIdx = ctrlSrc.indexOf("static void flushSeekBatch(");
         int flushEnd = ctrlSrc.indexOf("\n    }", flushIdx);
         String flushBody =
-                flushIdx >= 0 && flushEnd > flushIdx
-                        ? ctrlSrc.substring(flushIdx, flushEnd)
-                        : "";
+                flushIdx >= 0 && flushEnd > flushIdx ? ctrlSrc.substring(flushIdx, flushEnd) : "";
         int recIdx = controlsSrc.indexOf("void recordUserSeek(");
         int recEnd = controlsSrc.indexOf("\n    }", recIdx);
         int displayIdx = controlsSrc.indexOf("void updateSeekDisplay(");
         int displayEnd = controlsSrc.indexOf("\n    }", displayIdx);
-        String displayBody = displayIdx >= 0 && displayEnd > displayIdx
-                ? controlsSrc.substring(displayIdx, displayEnd) : "";
+        String displayBody =
+                displayIdx >= 0 && displayEnd > displayIdx
+                        ? controlsSrc.substring(displayIdx, displayEnd)
+                        : "";
         String recBody =
                 recIdx >= 0 && recEnd > recIdx ? controlsSrc.substring(recIdx, recEnd) : "";
         check(

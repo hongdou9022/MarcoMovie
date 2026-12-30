@@ -489,8 +489,7 @@ final class TvClearLogoResolver {
                 prewarmLogoDiskIndexAsync(context);
                 return "";
             }
-            String fileName =
-                    logoDiskFileName(key, TvTmdbArtworkClient.hasValidApiKey(context));
+            String fileName = logoDiskFileName(key, TvTmdbArtworkClient.hasValidApiKey(context));
             if (LOGO_DISK_INDEX.containsKey(fileName) && !logoDiskIndexDirPath.isEmpty()) {
                 String uri = toCanonicalFileUri(new File(logoDiskIndexDirPath, fileName));
                 if (!uri.isEmpty()) {
@@ -1338,7 +1337,8 @@ final class TvClearLogoResolver {
             String rawCleanYear,
             boolean likelyTvSeries,
             List<String> altTitles) {
-        if (a == null || item == null || rawCleanTitle == null || rawCleanTitle.trim().isEmpty()) return;
+        if (a == null || item == null || rawCleanTitle == null || rawCleanTitle.trim().isEmpty())
+            return;
         if (item.poster != null && item.poster.contains("fixture.test")) return;
         final String cleanTitle = ImmersivePoster.normalizeTitleForBackdrop(rawCleanTitle);
         if (cleanTitle.isEmpty()) return;

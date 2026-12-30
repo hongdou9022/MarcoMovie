@@ -52,7 +52,9 @@ final class WatchHistory {
 
         // Synchronous stores have already finished. Async stores must drain their pending
         // writes on playback-storage, with no history or preferences transaction lock held.
-        default boolean flushPlaybackBoundary() { return true; }
+        default boolean flushPlaybackBoundary() {
+            return true;
+        }
     }
 
     interface RestoreCallback {
@@ -97,7 +99,9 @@ final class WatchHistory {
         }
 
         boolean valid() {
-            return !oldKey.isEmpty() && !targetSiteKey.isEmpty() && !targetVideoId.isEmpty()
+            return !oldKey.isEmpty()
+                    && !targetSiteKey.isEmpty()
+                    && !targetVideoId.isEmpty()
                     && !crossesManagedSite(oldKey, targetSiteKey);
         }
 
@@ -374,27 +378,35 @@ final class WatchHistory {
 
     /** Only use an alternate's freshly returned detail. No title or positional fallback. */
     static HistoryResumeMatcher.EpisodeMatch alternateResumeMatch(Entry old, Cms.Video detail) {
-        if (!isValidEntry(old) || detail == null || !old.id.equals(detail.id)
+        if (!isValidEntry(old)
+                || detail == null
+                || !old.id.equals(detail.id)
                 || isGenericVodId(old.id)) return null;
-        String title = HistoryResumeMatcher.normalizeTitle(HistoryResumeMatcher.cleanSearchTitle(old.title));
-        if (title.isEmpty() || !title.equals(HistoryResumeMatcher.normalizeTitle(
-                HistoryResumeMatcher.cleanSearchTitle(detail.title)))) return null;
+        String title =
+                HistoryResumeMatcher.normalizeTitle(
+                        HistoryResumeMatcher.cleanSearchTitle(old.title));
+        if (title.isEmpty()
+                || !title.equals(
+                        HistoryResumeMatcher.normalizeTitle(
+                                HistoryResumeMatcher.cleanSearchTitle(detail.title)))) return null;
 
         String year = sanitizeMediaYear(old.mediaYear), detailYear = sanitizeMediaYear(detail.year);
         if (!year.isEmpty() && !detailYear.isEmpty() && !year.equals(detailYear)) return null;
-        String douban = sanitizeDoubanId(old.doubanId), otherDouban = sanitizeDoubanId(detail.doubanId);
+        String douban = sanitizeDoubanId(old.doubanId),
+                otherDouban = sanitizeDoubanId(detail.doubanId);
         if (!douban.isEmpty() && !otherDouban.isEmpty() && !douban.equals(otherDouban)) return null;
         String tmdb = sanitizeTmdbKey(old.tmdbKey);
         if (!tmdb.isEmpty()) {
             String movie = sanitizeTmdbKey("movie:" + detail.tmdbMovieId);
             String series = sanitizeTmdbKey("tv:" + detail.tmdbSeriesId);
-            if ((!movie.isEmpty() && !movie.equals(tmdb)) || (!series.isEmpty() && !series.equals(tmdb)))
-                return null;
+            if ((!movie.isEmpty() && !movie.equals(tmdb))
+                    || (!series.isEmpty() && !series.equals(tmdb))) return null;
         }
 
-        HistoryResumeMatcher.EpisodeMatch match = old.cloudEpisode.isEmpty()
-                ? HistoryResumeMatcher.matchAlternativeEpisode(detail, old)
-                : HistoryResumeMatcher.matchEpisode(detail, old);
+        HistoryResumeMatcher.EpisodeMatch match =
+                old.cloudEpisode.isEmpty()
+                        ? HistoryResumeMatcher.matchAlternativeEpisode(detail, old)
+                        : HistoryResumeMatcher.matchEpisode(detail, old);
         if (match == null || !Cms.hasEpisodeTarget(match.episode.url)) return null;
         String name = match.episode.name;
         if (HistoryResumeMatcher.isTrailerOrExtraName(name)) return null;
@@ -411,9 +423,12 @@ final class WatchHistory {
 
     private static int seasonOf(String title, String line, String episode) {
         int season = 0;
-        for (int candidate : new int[] {HistoryResumeMatcher.extractSeasonNumber(title),
-                HistoryResumeMatcher.extractExplicitLineSeasonNumber(line),
-                HistoryResumeMatcher.extractSeasonNumber(episode)}) {
+        for (int candidate :
+                new int[] {
+                    HistoryResumeMatcher.extractSeasonNumber(title),
+                    HistoryResumeMatcher.extractExplicitLineSeasonNumber(line),
+                    HistoryResumeMatcher.extractSeasonNumber(episode)
+                }) {
             if (candidate <= 0) continue;
             if (season != 0 && season != candidate) return -1;
             season = candidate;
@@ -476,7 +491,8 @@ final class WatchHistory {
         e.line = src.line;
         e.cloudMedia = src.cloudMedia;
         e.cloudEpisode = src.cloudEpisode;
-        e.cloudEdition=src.cloudEdition;e.cloudMapping=src.cloudMapping;
+        e.cloudEdition = src.cloudEdition;
+        e.cloudMapping = src.cloudMapping;
         e.episode = src.episode;
         e.shareUrl = src.shareUrl;
         e.tmdbKey = sanitizeTmdbKey(src.tmdbKey);
@@ -512,21 +528,45 @@ final class WatchHistory {
 
     // The event travels with the exact snapshot on STORAGE_EXECUTOR, not a delayed time window.
     private static final ThreadLocal<Boolean> playbackBoundary = new ThreadLocal<>();
+
     // Keep the seek intent attached to its queued snapshot. A previously enqueued
     // position sample must never consume a later gesture on the same episode.
-    enum Seek { NONE, SINGLE, REMOTE }
+    enum Seek {
+        NONE,
+        SINGLE,
+        REMOTE
+    }
+
     private static final ThreadLocal<Seek> activeSeek = new ThreadLocal<>();
-    static boolean atUserSeek() { return activeSeek.get() != null; }
-    static boolean atRemoteSeek() { return activeSeek.get() == Seek.REMOTE; }
+
+    static boolean atUserSeek() {
+        return activeSeek.get() != null;
+    }
+
+    static boolean atRemoteSeek() {
+        return activeSeek.get() == Seek.REMOTE;
+    }
+
     private static final ThreadLocal<String> activeCheckpoint = new ThreadLocal<>();
-    static String currentCheckpoint() { return activeCheckpoint.get(); }
-    static boolean atPlaybackBoundary() { return Boolean.TRUE.equals(playbackBoundary.get()); }
-    static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry, final boolean boundary) {
+
+    static String currentCheckpoint() {
+        return activeCheckpoint.get();
+    }
+
+    static boolean atPlaybackBoundary() {
+        return Boolean.TRUE.equals(playbackBoundary.get());
+    }
+
+    static Future<String> enqueueUpsert(
+            final Persistence persistence, final Entry entry, final boolean boundary) {
         return enqueueUpsert(persistence, entry, boundary, Seek.NONE);
     }
 
-    static Future<String> enqueueUpsert(final Persistence persistence, final Entry entry,
-                                        final boolean boundary, final Seek seek) {
+    static Future<String> enqueueUpsert(
+            final Persistence persistence,
+            final Entry entry,
+            final boolean boundary,
+            final Seek seek) {
         final Entry snapshot = cloneEntry(entry);
         final long submittedEpoch = RESTORE_EPOCH.get();
         return STORAGE_EXECUTOR.submit(
@@ -560,8 +600,13 @@ final class WatchHistory {
                                 if (boundary) playbackBoundary.set(Boolean.TRUE);
                                 if (seek != Seek.NONE) activeSeek.set(seek);
                                 activeCheckpoint.set(snapshot.tvCheckpoint);
-                                try { persistence.writeState(updated, historyCorrupted); }
-                                finally { activeSeek.remove(); activeCheckpoint.remove(); playbackBoundary.remove(); }
+                                try {
+                                    persistence.writeState(updated, historyCorrupted);
+                                } finally {
+                                    activeSeek.remove();
+                                    activeCheckpoint.remove();
+                                    playbackBoundary.remove();
+                                }
                             }
                         }
                         // An identical last sample can still be pending on the preferences queue.
@@ -570,12 +615,18 @@ final class WatchHistory {
                             if (submittedEpoch != RESTORE_EPOCH.get()) return null;
                             try {
                                 if (!persistence.flushPlaybackBoundary()) {
-                                    AppLog.w("WatchHistory", "Playback history disk write failed", null);
+                                    AppLog.w(
+                                            "WatchHistory",
+                                            "Playback history disk write failed",
+                                            null);
                                     return null;
                                 }
                             } catch (RuntimeException failure) {
-                                AppLog.w("WatchHistory", "Playback history disk write failed: "
-                                        + failure.getClass().getSimpleName(), null);
+                                AppLog.w(
+                                        "WatchHistory",
+                                        "Playback history disk write failed: "
+                                                + failure.getClass().getSimpleName(),
+                                        null);
                                 return null;
                             }
                             if (submittedEpoch != RESTORE_EPOCH.get()) return null;
@@ -861,7 +912,8 @@ final class WatchHistory {
                             .put("line", line)
                             .put("cloudMedia", cloudMedia.isEmpty() ? null : cloudMedia)
                             .put("cloudEpisode", cloudEpisode.isEmpty() ? null : cloudEpisode)
-                        .put("cloudEdition",cloudEdition).put("cloudMapping",cloudMapping.isEmpty()?null:cloudMapping)
+                            .put("cloudEdition", cloudEdition)
+                            .put("cloudMapping", cloudMapping.isEmpty() ? null : cloudMapping)
                             .put("episode", episode)
                             .put("index", index)
                             .put("position", position)
@@ -909,7 +961,8 @@ final class WatchHistory {
                 e.line = Cms.optSafeString(o, "line");
                 e.cloudEpisode = o.optString("cloudEpisode", "");
                 e.cloudMedia = o.optString("cloudMedia");
-            e.cloudEdition=o.optString("cloudEdition","main");e.cloudMapping=o.optString("cloudMapping","");
+                e.cloudEdition = o.optString("cloudEdition", "main");
+                e.cloudMapping = o.optString("cloudMapping", "");
                 e.episode = Cms.optSafeString(o, "episode");
                 e.shareUrl = Cms.optSafeString(o, "shareUrl");
                 e.tmdbKey = sanitizeTmdbKey(Cms.optSafeString(o, "tmdbKey"));
@@ -948,26 +1001,45 @@ final class WatchHistory {
 
     /** Keep remote-control episode switches on their exact projected card. No title matching. */
     private static Entry resolveCard(Entry input, List<Entry> current) {
-        if (input == null || !input.cloudMedia.isEmpty() || input.site == null || !input.site.startsWith("ct@")) return input;
+        if (input == null
+                || !input.cloudMedia.isEmpty()
+                || input.site == null
+                || !input.site.startsWith("ct@")) return input;
         Entry selected = null;
         String canonical = "";
         try {
             for (Entry e : current) {
-                if (!e.hasMappedOwner() || !e.site.equals(input.site) || !e.id.equals(input.id)
+                if (!e.hasMappedOwner()
+                        || !e.site.equals(input.site)
+                        || !e.id.equals(input.id)
                         || !e.cloudEdition.equals(input.cloudEdition)) continue;
                 JSONObject source = new JSONObject(e.cloudMapping);
                 if (!input.id.equals(source.optString("vodId"))
-                        || !input.cloudEdition.equals(source.optString("editionId","main"))) continue;
-                JSONObject row = new JSONObject().put("episode",input.episode).put("index",input.index).put("id",input.id);
+                        || !input.cloudEdition.equals(source.optString("editionId", "main")))
+                    continue;
+                JSONObject row =
+                        new JSONObject()
+                                .put("episode", input.episode)
+                                .put("index", input.index)
+                                .put("id", input.id);
                 String old = LibraryWire.episode(row);
-                String target = TvSourceEdition.resolve(source,TvSourceEdition.sourceKey(row),
-                        TvSourceEdition.canonical(input.episode,old));
+                String target =
+                        TvSourceEdition.resolve(
+                                source,
+                                TvSourceEdition.sourceKey(row),
+                                TvSourceEdition.canonical(input.episode, old));
                 if (target.isEmpty()) continue;
                 if (selected != null) return input;
                 selected = e;
-                canonical = old.equals(e.cloudEpisode) && TvSourceEdition.allowLegacy(source,input.episode) ? old : target;
+                canonical =
+                        old.equals(e.cloudEpisode)
+                                        && TvSourceEdition.allowLegacy(source, input.episode)
+                                ? old
+                                : target;
             }
-        } catch (JSONException malformed) { return input; }
+        } catch (JSONException malformed) {
+            return input;
+        }
         if (selected == null) return input;
         Entry resolved = cloneEntry(input);
         resolved.cloudMedia = selected.cloudMedia;
@@ -1032,14 +1104,17 @@ final class WatchHistory {
         List<Entry> entries = read(text);
         newEntry = resolveCard(cloneEntry(newEntry), entries);
         String newKey = newEntry.key();
-        String removeKey = oldKey == null || crossesManagedSite(oldKey, newEntry.site) ? "" : oldKey;
+        String removeKey =
+                oldKey == null || crossesManagedSite(oldKey, newEntry.site) ? "" : oldKey;
         Entry prev = null;
         for (Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
             Entry existing = it.next();
             String existingKey = existing.key();
             if (newKey.equals(existingKey)
-                    || (!removeKey.isEmpty() && removeKey.equals(existingKey)
-                        && (!existing.hasMappedOwner() || existing.cloudMedia.equals(newEntry.cloudMedia)))) {
+                    || (!removeKey.isEmpty()
+                            && removeKey.equals(existingKey)
+                            && (!existing.hasMappedOwner()
+                                    || existing.cloudMedia.equals(newEntry.cloudMedia)))) {
                 if (prev == null) prev = existing;
                 else {
                     if (sanitizeTmdbKey(prev.tmdbKey).isEmpty()) prev.tmdbKey = existing.tmdbKey;
@@ -1184,7 +1259,8 @@ final class WatchHistory {
                         String prefix = s.key.substring(0, boundary + 1);
                         for (String alt : s.alternateKeys) {
                             String scoped = prefix + alt;
-                            if (CloudTvManagedSites.matchesStored(s, scoped)) indexNormalized(scoped, s);
+                            if (CloudTvManagedSites.matchesStored(s, scoped))
+                                indexNormalized(scoped, s);
                         }
                     }
                 }

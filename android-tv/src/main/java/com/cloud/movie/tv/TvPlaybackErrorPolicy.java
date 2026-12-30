@@ -16,7 +16,9 @@ final class TvPlaybackErrorPolicy {
 
     static boolean canReconnect(
             int code, boolean stuck, boolean unavailable, boolean live, int resumePosition) {
-        return !unavailable && !live && (PlaybackFailure.retryableAsIo(code) || stuck)
+        return !unavailable
+                && !live
+                && (PlaybackFailure.retryableAsIo(code) || stuck)
                 && resumePosition > 0;
     }
 
@@ -33,7 +35,8 @@ final class TvPlaybackErrorPolicy {
     }
 
     /** Resolved URLs and their original episode share the same two-attempt budget. */
-    static Reconnect reconnect(int resolvedCount, int originalCount, boolean stuck, int resumePosition) {
+    static Reconnect reconnect(
+            int resolvedCount, int originalCount, boolean stuck, int resumePosition) {
         int previous = Math.max(resolvedCount, originalCount);
         return previous < 2 ? new Reconnect(previous, stuck, resumePosition) : null;
     }
@@ -43,7 +46,11 @@ final class TvPlaybackErrorPolicy {
         return position >= 5000 && !retried && !software && !system && !dvProfile5;
     }
 
-    enum BeforeFailover { REFRESH_CMS, CHECK_ISO, ADVANCE }
+    enum BeforeFailover {
+        REFRESH_CMS,
+        CHECK_ISO,
+        ADVANCE
+    }
 
     static BeforeFailover beforeFailover(boolean rejected, boolean unavailable) {
         if (rejected) return BeforeFailover.REFRESH_CMS;
@@ -51,8 +58,15 @@ final class TvPlaybackErrorPolicy {
     }
 
     static boolean useAlternativeBookmark(
-            boolean unavailable, boolean prepared, int resumeAt,
-            boolean restoringHistory, boolean hasFallbackBookmark) {
-        return unavailable && !prepared && resumeAt >= 0 && !restoringHistory && !hasFallbackBookmark;
+            boolean unavailable,
+            boolean prepared,
+            int resumeAt,
+            boolean restoringHistory,
+            boolean hasFallbackBookmark) {
+        return unavailable
+                && !prepared
+                && resumeAt >= 0
+                && !restoringHistory
+                && !hasFallbackBookmark;
     }
 }

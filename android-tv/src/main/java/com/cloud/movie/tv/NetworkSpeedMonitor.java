@@ -18,8 +18,14 @@ final class NetworkSpeedMonitor {
     interface RateSource {
         /** Returns active player bytes/sec or {@code -1} to fall back to UID TrafficStats. */
         long engineBytesPerSec();
-        default boolean localMedia() { return false; }
-        default int sessionId() { return 0; }
+
+        default boolean localMedia() {
+            return false;
+        }
+
+        default int sessionId() {
+            return 0;
+        }
     }
 
     interface Listener {
@@ -47,19 +53,25 @@ final class NetworkSpeedMonitor {
             };
 
     NetworkSpeedMonitor(MainActivity a, Listener listener) {
-        this(a.uidTraffic, new RateSource() {
-            @Override public long engineBytesPerSec() {
-                return engineRate(a.player);
-            }
+        this(
+                a.uidTraffic,
+                new RateSource() {
+                    @Override
+                    public long engineBytesPerSec() {
+                        return engineRate(a.player);
+                    }
 
-            @Override public boolean localMedia() {
-                return isLocalPlayback(a);
-            }
+                    @Override
+                    public boolean localMedia() {
+                        return isLocalPlayback(a);
+                    }
 
-            @Override public int sessionId() {
-                return a.playbackSessionId;
-            }
-        }, listener);
+                    @Override
+                    public int sessionId() {
+                        return a.playbackSessionId;
+                    }
+                },
+                listener);
     }
 
     NetworkSpeedMonitor(TvUidTraffic traffic, RateSource rateSource, Listener listener) {
@@ -131,11 +143,14 @@ final class NetworkSpeedMonitor {
             uid.sample(null);
             dispatch(engine);
         } else {
-            uid.sample(rate -> {
-                if (running && sessionId == rateSource.sessionId() && !rateSource.localMedia()) {
-                    dispatch(rate);
-                }
-            });
+            uid.sample(
+                    rate -> {
+                        if (running
+                                && sessionId == rateSource.sessionId()
+                                && !rateSource.localMedia()) {
+                            dispatch(rate);
+                        }
+                    });
         }
     }
 
@@ -148,7 +163,8 @@ final class NetworkSpeedMonitor {
     static boolean isLocalPlayback(MainActivity a) {
         if (a.activeEpisode != null) return isLocalMediaUrl(a.activeEpisode.url);
         // A finished download can go straight to the player with no catalog episode.
-        return a.playbackControls != null && a.playbackControls.resolved != null
+        return a.playbackControls != null
+                && a.playbackControls.resolved != null
                 && isLocalMediaUrl(a.playbackControls.resolved.url);
     }
 

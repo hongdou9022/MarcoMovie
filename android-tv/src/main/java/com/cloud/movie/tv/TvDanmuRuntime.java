@@ -33,23 +33,28 @@ final class TvDanmuRuntime {
     }
 
     // No authority supplied by the catalogue is ever fetched as an arbitrary URL.
-    private static final java.util.regex.Pattern EXTRA_PAGE = java.util.regex.Pattern.compile(
-            "https://" + "(?:webapi\\.miguvideo\\.com/gateway/live_barrage/videox/barrage/v2/list/"
-            + "[1-9][0-9]{0,17}/[1-9][0-9]{0,17}"
-            + "|tv\\.sohu\\.com/item/[1-9][0-9]{0,17}\\.html\\?vid=[1-9][0-9]{0,17}"
-            + "|www\\.le\\.com/ptv/vplay/[1-9][0-9]{0,17}\\.html"
-            + "|static-dm\\.qwdjapp\\.com/v1/produce/danmu/EPISODE/[1-9][0-9]{0,17}"
-            + "|hxqapi\\.hiyun\\.tv/api/danmu/playItem/list\\?(?:pid=[\\w-]{1,92}(?:&eid=[\\w-]{1,92})?|eid=[\\w-]{1,92})"
-            + "|www\\.yfsp\\.tv/play/[\\w-]{1,80}\\?id=[\\w-]{1,80}&videoId=[1-9][0-9]{0,17}&videoType=[0-9]{1,3})");
+    private static final java.util.regex.Pattern EXTRA_PAGE =
+            java.util.regex.Pattern.compile(
+                    "https://"
+                            + "(?:webapi\\.miguvideo\\.com/gateway/live_barrage/videox/barrage/v2/list/"
+                            + "[1-9][0-9]{0,17}/[1-9][0-9]{0,17}"
+                            + "|tv\\.sohu\\.com/item/[1-9][0-9]{0,17}\\.html\\?vid=[1-9][0-9]{0,17}"
+                            + "|www\\.le\\.com/ptv/vplay/[1-9][0-9]{0,17}\\.html"
+                            + "|static-dm\\.qwdjapp\\.com/v1/produce/danmu/EPISODE/[1-9][0-9]{0,17}"
+                            + "|hxqapi\\.hiyun\\.tv/api/danmu/playItem/list\\?(?:pid=[\\w-]{1,92}(?:&eid=[\\w-]{1,92})?|eid=[\\w-]{1,92})"
+                            + "|www\\.yfsp\\.tv/play/[\\w-]{1,80}\\?id=[\\w-]{1,80}&videoId=[1-9][0-9]{0,17}&videoType=[0-9]{1,3})");
 
     static boolean supportsWindow(String url) {
         if (TvDanmuTencent.vid(url) != null) return true;
         String safe = episodeUrl(url);
-        if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$")) return false;
+        if (safe == null || safe.contains("/combine?") || safe.matches(".*@%?-?\\d+(?:\\.\\d+)?$"))
+            return false;
         if (EXTRA_PAGE.matcher(safe).matches()) return true;
         String host = URI.create(safe).getHost();
-        return "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
-                || "v.youku.com".equals(host) || "www.mgtv.com".equals(host);
+        return "www.iqiyi.com".equals(host)
+                || "www.bilibili.com".equals(host)
+                || "v.youku.com".equals(host)
+                || "www.mgtv.com".equals(host);
     }
 
     // The catalogue and manual binding retain the original URL. Decode only
@@ -75,22 +80,41 @@ final class TvDanmuRuntime {
     }
 
     private static boolean direct(String origin) {
-        return "tencent".equals(origin) || "iqiyi".equals(origin)
-                || "bilibili".equals(origin) || "youku".equals(origin) || "imgo".equals(origin)
-                || "sohu".equals(origin) || "migu".equals(origin) || "leshi".equals(origin)
-                || "hanjutv".equals(origin) || "renren".equals(origin) || "aiyifan".equals(origin);
+        return "tencent".equals(origin)
+                || "iqiyi".equals(origin)
+                || "bilibili".equals(origin)
+                || "youku".equals(origin)
+                || "imgo".equals(origin)
+                || "sohu".equals(origin)
+                || "migu".equals(origin)
+                || "leshi".equals(origin)
+                || "hanjutv".equals(origin)
+                || "renren".equals(origin)
+                || "aiyifan".equals(origin);
     }
 
-    static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
-                           DanmuProvider.CancellationToken token) throws IOException {
+    static JSONObject call(
+            Context context,
+            String method,
+            JSONObject params,
+            long timeoutMs,
+            DanmuProvider.CancellationToken token)
+            throws IOException {
         return call(context, method, params, timeoutMs, token, null);
     }
 
-    static JSONObject call(Context context, String method, JSONObject params, long timeoutMs,
-                           DanmuProvider.CancellationToken token, Progress progress) throws IOException {
+    static JSONObject call(
+            Context context,
+            String method,
+            JSONObject params,
+            long timeoutMs,
+            DanmuProvider.CancellationToken token,
+            Progress progress)
+            throws IOException {
         if (token == null || params == null || timeoutMs <= 0) throw new IOException("参数无效");
         token.throwIfCancelled();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(45000, timeoutMs));
+        long deadline =
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.min(45000, timeoutMs));
         try {
             if ("detail".equals(method)) return CATALOG.detail(params.optLong("animeId"));
             JSONObject input = new JSONObject();
@@ -110,22 +134,31 @@ final class TvDanmuRuntime {
                 long end = params.optLong("endMs", -1);
                 if (start < 0 || end <= start || end - start > 30000L || !supportsWindow(url))
                     throw new IOException("无效的弹幕分段");
-                if (TvDanmuTencent.vid(url) != null) return QQ.window(url, start, end, deadline, token);
+                if (TvDanmuTencent.vid(url) != null)
+                    return QQ.window(url, start, end, deadline, token);
                 input.put("startMs", start).put("endMs", end);
                 String tvId = params.optString("ctTvId", "");
-                if ("www.iqiyi.com".equals(URI.create(url).getHost()) && tvId.matches("[1-9][0-9]{0,17}"))
-                    input.put("ctTvId", tvId);
-                input.put("url", youkuWindowUrl(url)); // Keep catalogue IDs and binding keys unchanged.
+                if ("www.iqiyi.com".equals(URI.create(url).getHost())
+                        && tvId.matches("[1-9][0-9]{0,17}")) input.put("ctTvId", tvId);
+                input.put(
+                        "url",
+                        youkuWindowUrl(url)); // Keep catalogue IDs and binding keys unchanged.
             } else throw new IOException("不支持的弹幕操作");
-            Semaphore lane = "window".equals(method) && parallelWindow(Runtime.getRuntime().maxMemory())
-                    ? WINDOW_VM : VM;
-            while (!lane.tryAcquire(Math.min(50, remaining(deadline, token)), TimeUnit.MILLISECONDS)) {
+            Semaphore lane =
+                    "window".equals(method) && parallelWindow(Runtime.getRuntime().maxMemory())
+                            ? WINDOW_VM
+                            : VM;
+            while (!lane.tryAcquire(
+                    Math.min(50, remaining(deadline, token)), TimeUnit.MILLISECONDS)) {
                 token.throwIfCancelled();
             }
             try {
-                SearchProgress early = progress != null && "search".equals(method)
-                        ? new SearchProgress(progress, token) : null;
-                JSONObject result = TvDanmuScript.run(context, method, input, deadline, token, early);
+                SearchProgress early =
+                        progress != null && "search".equals(method)
+                                ? new SearchProgress(progress, token)
+                                : null;
+                JSONObject result =
+                        TvDanmuScript.run(context, method, input, deadline, token, early);
                 remaining(deadline, token);
                 if ("search".equals(method) && result.optBoolean("success"))
                     return early == null ? CATALOG.store(result) : early.complete(result);
@@ -162,7 +195,8 @@ final class TvDanmuRuntime {
             try {
                 JSONObject group = new JSONObject(json);
                 JSONArray rows = group.getJSONArray("animes");
-                if (!group.optBoolean("success") || rows.length() == 0 || rows.length() > 48) return;
+                if (!group.optBoolean("success") || rows.length() == 0 || rows.length() > 48)
+                    return;
                 String origin = rows.getJSONObject(0).optString("source");
                 if (!direct(origin) || delivered.contains(origin)) return;
                 int episodeCount = 0;
@@ -205,17 +239,26 @@ final class TvDanmuRuntime {
             boolean upgraded = url.startsWith("http://");
             if (upgraded) url = "https://" + url.substring(7);
             URI uri = URI.create(url);
-            if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null
+            if (!"https".equals(uri.getScheme())
+                    || uri.getRawUserInfo() != null
                     || uri.getPort() != -1 && uri.getPort() != 443) return null;
             String host = uri.getHost();
             if ("www.mgtv.com".equals(host)) {
-                return !upgraded && host.equals(uri.getRawAuthority()) && uri.getRawQuery() == null
-                        && uri.getRawFragment() == null
-                        && uri.getRawPath().matches("/b/[1-9][0-9]{0,17}/[1-9][0-9]{0,17}\\.html") ? url : null;
+                return !upgraded
+                                && host.equals(uri.getRawAuthority())
+                                && uri.getRawQuery() == null
+                                && uri.getRawFragment() == null
+                                && uri.getRawPath()
+                                        .matches("/b/[1-9][0-9]{0,17}/[1-9][0-9]{0,17}\\.html")
+                        ? url
+                        : null;
             }
-            return "v.qq.com".equals(host) || "v.youku.com".equals(host)
-                    || "www.iqiyi.com".equals(host) || "www.bilibili.com".equals(host)
-                    ? url : null;
+            return "v.qq.com".equals(host)
+                            || "v.youku.com".equals(host)
+                            || "www.iqiyi.com".equals(host)
+                            || "www.bilibili.com".equals(host)
+                    ? url
+                    : null;
         } catch (IllegalArgumentException badUrl) {
             return null;
         }
@@ -232,7 +275,8 @@ final class TvDanmuRuntime {
             return store(result, null);
         }
 
-        private synchronized JSONObject store(JSONObject result, Map<String, Long> ids) throws JSONException {
+        private synchronized JSONObject store(JSONObject result, Map<String, Long> ids)
+                throws JSONException {
             JSONArray rows = result.optJSONArray("animes");
             JSONArray published = new JSONArray();
             int added = 0;
@@ -250,8 +294,10 @@ final class TvDanmuRuntime {
                 }
                 if (links.length() == 0) continue;
                 String origin = row.optString("source");
-                String key = ids != null && direct(origin) && !row.optString("animeId").isEmpty()
-                        ? origin + "/" + row.optString("animeId") : null;
+                String key =
+                        ids != null && direct(origin) && !row.optString("animeId").isEmpty()
+                                ? origin + "/" + row.optString("animeId")
+                                : null;
                 Long prior = key == null ? null : ids.get(key);
                 long id = prior == null ? ++nextId : prior;
                 row.put("animeId", id).put("episodeCount", links.length());

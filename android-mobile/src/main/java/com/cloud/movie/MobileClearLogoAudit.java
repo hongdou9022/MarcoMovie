@@ -812,8 +812,7 @@ final class MobileClearLogoAudit {
             return -200;
         }
 
-        String normWantAlt =
-                normalizeForStrictCompare(MobileTitleMatch.sequelPrefix(wantTitle));
+        String normWantAlt = normalizeForStrictCompare(MobileTitleMatch.sequelPrefix(wantTitle));
         String normWantBase = normalizeForStrictCompare(stripSeasonQualifier(wantTitle));
         String normCandBase = normalizeForStrictCompare(stripSeasonQualifier(candTitle));
         String normOrigBase = normalizeForStrictCompare(stripSeasonQualifier(candOrigTitle));
@@ -924,9 +923,9 @@ final class MobileClearLogoAudit {
         working = SeasonSuffix.SPACES.matcher(working).replaceAll(" ").trim();
         Matcher trail = TRAILING_SEQUEL_NUM.matcher(working);
         if (trail.matches()) {
-            String candidateBase = SeasonSuffix.TRAILING.matcher(trail.group(1)).replaceAll("").trim();
-            if (candidateBase.length() >= 2
-                    && !SearchVariants.hasQualitySuffix(candidateBase)) {
+            String candidateBase =
+                    SeasonSuffix.TRAILING.matcher(trail.group(1)).replaceAll("").trim();
+            if (candidateBase.length() >= 2 && !SearchVariants.hasQualitySuffix(candidateBase)) {
                 working = candidateBase;
             }
         }
@@ -941,7 +940,8 @@ final class MobileClearLogoAudit {
             return true;
         }
         String withoutFirstSeason = SeasonSuffix.FIRST_CN.matcher(norm).replaceAll("");
-        withoutFirstSeason = SeasonSuffix.FIRST_EN.matcher(withoutFirstSeason).replaceAll("").trim();
+        withoutFirstSeason =
+                SeasonSuffix.FIRST_EN.matcher(withoutFirstSeason).replaceAll("").trim();
         String stripped = stripSeasonQualifier(withoutFirstSeason);
         return !stripped.isEmpty() && !stripped.equalsIgnoreCase(withoutFirstSeason);
     }

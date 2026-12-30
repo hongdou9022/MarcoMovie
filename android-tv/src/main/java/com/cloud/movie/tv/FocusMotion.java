@@ -384,8 +384,10 @@ final class FocusMotion {
             return;
         }
         if (state.animator != null) return;
-        state.animator = state.preparedAnimator != null
-                ? state.preparedAnimator : animatorStep(a, view, state);
+        state.animator =
+                state.preparedAnimator != null
+                        ? state.preparedAnimator
+                        : animatorStep(a, view, state);
         MotionLoop.add(state.animator);
     }
 

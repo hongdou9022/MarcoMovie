@@ -10,65 +10,69 @@ final class TvSetupGuide {
 
     enum Page {
         SUBSCRIPTION(
-                "网站订阅", "登录大会员账号", "登录后自动获取网站线路。管理员请在网页上登录。",
-                new String[] {
-                    "打开「设置 → 账号与设备」",
-                    "手动登录，或用已登录的手机扫码",
-                    "手机上选「账号与设备 → 扫码登录电视」"
-                },
-                "SUBSCRIPTIONS", "VIP sign-in", "Sign in to load your website catalog. Admins sign in on the web.",
+                "网站订阅",
+                "登录大会员账号",
+                "登录后自动获取网站线路。管理员请在网页上登录。",
+                new String[] {"打开「设置 → 账号与设备」", "手动登录，或用已登录的手机扫码", "手机上选「账号与设备 → 扫码登录电视」"},
+                "SUBSCRIPTIONS",
+                "VIP sign-in",
+                "Sign in to load your website catalog. Admins sign in on the web.",
                 new String[] {
                     "Open Settings → Account & Devices",
                     "Sign in on TV or scan with a signed-in phone",
                     "On your phone, use Account & Devices → Scan to sign in"
                 }),
         EMBY(
-                "个人媒体库", "连接 Emby", "在电视上浏览自己的 Emby 媒体库。",
+                "个人媒体库",
+                "连接 Emby",
+                "在电视上浏览自己的 Emby 媒体库。",
                 new String[] {
-                    "打开「设置 → 媒体库与刮削 → 片库视图」",
-                    "选择「媒体库 → 连接 Emby（扫码 / 手动配置）」",
-                    "用同网手机扫码，或选「改为电视手动填写」"
+                    "打开「设置 → 媒体库与刮削 → 片库视图」", "选择「媒体库 → 连接 Emby（扫码 / 手动配置）」", "用同网手机扫码，或选「改为电视手动填写」"
                 },
-                "YOUR MEDIA LIBRARY", "Connect Emby", "Browse your own Emby library on TV.",
+                "YOUR MEDIA LIBRARY",
+                "Connect Emby",
+                "Browse your own Emby library on TV.",
                 new String[] {
                     "Settings → Media & Metadata → Library View",
                     "Choose Media Library → Connect Emby",
                     "Scan on the same Wi-Fi or enter details on TV"
                 }),
         LIVE(
-                "电视频道", "观看直播", "直播频道随网站订阅更新。",
-                new String[] {
-                    "打开「设置 → 账号与设备」",
-                    "登录后选择「刷新订阅和设置」",
-                    "回到首页，打开「直播」选择频道"
-                },
-                "LIVE CHANNELS", "Watch live TV", "Your website subscription supplies the channels.",
+                "电视频道",
+                "观看直播",
+                "直播频道随网站订阅更新。",
+                new String[] {"打开「设置 → 账号与设备」", "登录后选择「刷新订阅和设置」", "回到首页，打开「直播」选择频道"},
+                "LIVE CHANNELS",
+                "Watch live TV",
+                "Your website subscription supplies the channels.",
                 new String[] {
                     "Open Settings → Account & Devices",
                     "Sign in and select Refresh subscription and settings",
                     "Go Home and choose a channel in Live"
                 }),
         NETDISK(
-                "网盘与账号", "配置网盘", "优先使用网站授权。未配置的网盘可在本机授权。",
+                "网盘与账号",
+                "配置网盘",
+                "优先使用网站授权。未配置的网盘可在本机授权。",
                 new String[] {
-                    "打开「设置 → 媒体库与刮削」",
-                    "在「网盘与账号」查看或授权网盘",
-                    "使用 AList 时，选「挂载 AList 网盘 / 媒体库」"
+                    "打开「设置 → 媒体库与刮削」", "在「网盘与账号」查看或授权网盘", "使用 AList 时，选「挂载 AList 网盘 / 媒体库」"
                 },
-                "CLOUD DRIVES", "Cloud drives", "Website settings take priority. Sign in here for other drives.",
+                "CLOUD DRIVES",
+                "Cloud drives",
+                "Website settings take priority. Sign in here for other drives.",
                 new String[] {
                     "Open Settings → Media & Metadata",
                     "View or link drives in Drives & Accounts",
                     "For AList, choose Mount AList Drive / Library"
                 }),
         WEBSITE_SYNC(
-                "观看历史", "跨设备续播", "网站可同步同一大会员账号的收藏、历史与播放进度。",
-                new String[] {
-                    "打开「设置 → 账号与设备」",
-                    "在各设备登录同一网站账号",
-                    "在「我的 → 观看历史」选择影片续播"
-                },
-                "WATCH HISTORY", "Continue watching", "Your website can sync favorites, history and progress.",
+                "观看历史",
+                "跨设备续播",
+                "网站可同步同一大会员账号的收藏、历史与播放进度。",
+                new String[] {"打开「设置 → 账号与设备」", "在各设备登录同一网站账号", "在「我的 → 观看历史」选择影片续播"},
+                "WATCH HISTORY",
+                "Continue watching",
+                "Your website can sync favorites, history and progress.",
                 new String[] {
                     "Open Settings → Account & Devices",
                     "Use the same VIP account on the same website",
@@ -149,7 +153,11 @@ final class TvSetupGuide {
      * focus. Match Android's physical press identity, not a time delay that also eats a new tap.
      */
     static final class WelcomeKeys {
-        enum Decision { PASS, CONSUME, OPEN_GUIDE }
+        enum Decision {
+            PASS,
+            CONSUME,
+            OPEN_GUIDE
+        }
 
         private int keyCode = KeyEvent.KEYCODE_UNKNOWN;
         private int deviceId;
@@ -157,8 +165,10 @@ final class TvSetupGuide {
 
         Decision dispatch(
                 boolean showing, int code, int action, int repeat, int device, long down) {
-            if (keyCode == code && keyCode != KeyEvent.KEYCODE_UNKNOWN
-                    && deviceId == device && downTime == down) {
+            if (keyCode == code
+                    && keyCode != KeyEvent.KEYCODE_UNKNOWN
+                    && deviceId == device
+                    && downTime == down) {
                 if (action == KeyEvent.ACTION_UP) keyCode = KeyEvent.KEYCODE_UNKNOWN;
                 return Decision.CONSUME;
             }

@@ -231,7 +231,10 @@ final class TvArtisticTitleView extends FrameLayout {
         if (this.fixedSlotHeight == enabled) return;
         this.fixedSlotHeight = enabled;
         int size = enabled ? LayoutParams.MATCH_PARENT : LayoutParams.WRAP_CONTENT;
-        int grav = enabled ? (Gravity.START | Gravity.BOTTOM) : (Gravity.START | Gravity.CENTER_VERTICAL);
+        int grav =
+                enabled
+                        ? (Gravity.START | Gravity.BOTTOM)
+                        : (Gravity.START | Gravity.CENTER_VERTICAL);
         calligraphyView.setLayoutParams(new LayoutParams(size, size, grav));
         logoView.setLayoutParams(new LayoutParams(size, size, grav));
         if (enabled && !showingClearLogo && !logoOnly) {
@@ -786,7 +789,8 @@ final class TvArtisticTitleView extends FrameLayout {
                 strokePaint.setTextSize(cachedTextSizePx);
                 strokePaint.setStrokeWidth(Math.max(1.0f, 1.25f * density));
                 shadowPaint.setTextSize(cachedTextSizePx);
-                boolean tight = compactMode || cachedTextSizePx <= spToPx(20f) || maxTextHeightPx > 0;
+                boolean tight =
+                        compactMode || cachedTextSizePx <= spToPx(20f) || maxTextHeightPx > 0;
                 sealTextPaint.setTextSize(spToPx(tight ? 10f : 11f));
                 return;
             }

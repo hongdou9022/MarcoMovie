@@ -13,7 +13,8 @@ final class EmbyEngine implements SourceEngine {
         MobileEmbyAccounts.connect(
                 a,
                 site -> {
-                    MobilePersonalMedia.site(Cms.parseConfig(
+                    MobilePersonalMedia.site(
+                            Cms.parseConfig(
                                     new JSONObject()
                                             .put("sites", new JSONArray().put(site))
                                             .toString(),
@@ -113,35 +114,48 @@ final class EmbyEngine implements SourceEngine {
     }
 
     private static void editLibrary(MainActivity a, JSONObject current, String api) {
-        MobileEmbyAccounts.openEditor(a, current, updated -> {
-            String next = updated.optString("api", "");
-            MobilePersonalMedia.site(Cms.parseConfig(
-                    new JSONObject().put("sites", new JSONArray().put(updated)).toString(), ""));
-            if (a.config != null && a.config.sites != null) {
-                for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
-                    Cms.Site site = it.next();
-                    if (site != null && (api.equals(site.api) || next.equals(site.api))) it.remove();
-                }
-            }
-            a.closeEngines();
-            a.refresh();
-        });
+        MobileEmbyAccounts.openEditor(
+                a,
+                current,
+                updated -> {
+                    String next = updated.optString("api", "");
+                    MobilePersonalMedia.site(
+                            Cms.parseConfig(
+                                    new JSONObject()
+                                            .put("sites", new JSONArray().put(updated))
+                                            .toString(),
+                                    ""));
+                    if (a.config != null && a.config.sites != null) {
+                        for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator();
+                                it.hasNext(); ) {
+                            Cms.Site site = it.next();
+                            if (site != null && (api.equals(site.api) || next.equals(site.api)))
+                                it.remove();
+                        }
+                    }
+                    a.closeEngines();
+                    a.refresh();
+                });
     }
 
     private static void removeLibrary(MainActivity a, String api, String name) {
         MobileEmbyAccounts.UiOwner owner = new MobileEmbyAccounts.UiOwner(a);
-        MobileEmbyAccounts.remove(a, api, () -> {
-            if (!owner.current()) return;
-            if (a.config != null && a.config.sites != null) {
-                for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator(); it.hasNext(); ) {
-                    Cms.Site site = it.next();
-                    if (site != null && api.equals(site.api)) it.remove();
-                }
-            }
-            a.closeEngines();
-            a.toast("已移除 " + name);
-            a.refresh();
-        });
+        MobileEmbyAccounts.remove(
+                a,
+                api,
+                () -> {
+                    if (!owner.current()) return;
+                    if (a.config != null && a.config.sites != null) {
+                        for (java.util.Iterator<Cms.Site> it = a.config.sites.iterator();
+                                it.hasNext(); ) {
+                            Cms.Site site = it.next();
+                            if (site != null && api.equals(site.api)) it.remove();
+                        }
+                    }
+                    a.closeEngines();
+                    a.toast("已移除 " + name);
+                    a.refresh();
+                });
     }
 
     private static void openEmbySite(MainActivity a, JSONObject siteJson) {
@@ -174,7 +188,10 @@ final class EmbyEngine implements SourceEngine {
      * personal media libraries survive app restarts and remote subscription refreshes!
      */
     static void reattachSavedLibraries(MainActivity a, Cms.Config config) {
-        if (MobileWebsiteSources.websiteOnly() || a == null || config == null || config.sites == null) return;
+        if (MobileWebsiteSources.websiteOnly()
+                || a == null
+                || config == null
+                || config.sites == null) return;
         java.util.Set<String> existingApis = new java.util.HashSet<String>();
         for (Cms.Site s : config.sites) {
             if (s != null && s.api != null) existingApis.add(s.api);

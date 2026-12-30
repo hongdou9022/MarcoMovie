@@ -104,7 +104,8 @@ class DanmakuView extends View implements AutoCloseable {
         int s = DanmuSettingsPanel.clampFontStyle(fontStyle);
         int w = DanmuSettingsPanel.clampFontWeight(fontWeight);
         try {
-            // Keep base typeface upright for FONT_STYLE_ITALIC and rely on Paint.setTextSkewX(-0.22f)
+            // Keep base typeface upright for FONT_STYLE_ITALIC and rely on
+            // Paint.setTextSkewX(-0.22f)
             // so both CJK and Latin tilt uniformly without double-skewing Latin glyphs.
             int baseStyle = w >= 65 ? Typeface.BOLD : Typeface.NORMAL;
             Typeface base = Typeface.create(resolveFontFamilyName(s, w), baseStyle);
@@ -192,6 +193,7 @@ class DanmakuView extends View implements AutoCloseable {
         if (legacyRequest != null) legacyRequest.cancel();
         legacyRequest = null;
     }
+
     float textSize = DanmuSettingsPanel.DEFAULT_MOBILE_FONT_SIZE;
     float opacity = 0.85f;
     float area = DanmuSettingsPanel.DEFAULT_MOBILE_DISPLAY_AREA;
@@ -212,7 +214,8 @@ class DanmakuView extends View implements AutoCloseable {
      * PiP, and proportionally shrinks danmaku text, outline stroke, and safe insets inside compact
      * floating PiP windows so comments remain crisp without crowding the mini video.
      */
-    static float computePipFontScale(boolean inPip, int viewWidthPx, int viewHeightPx, float density) {
+    static float computePipFontScale(
+            boolean inPip, int viewWidthPx, int viewHeightPx, float density) {
         if (!inPip) return 1.0f;
         float d = density > 0f ? density : 1f;
         if (viewWidthPx <= 0 || viewHeightPx <= 0) return 0.52f;
@@ -334,8 +337,10 @@ class DanmakuView extends View implements AutoCloseable {
     void applyStyleOnly(DanmuSettingsPanel.DanmuConfig config) {
         if (config == null) return;
         boolean offsetChanged = timeOffsetMs != config.timeOffsetMs;
-        boolean typesChanged = showScroll != config.showScroll || showTop != config.showTop
-                || showBottom != config.showBottom;
+        boolean typesChanged =
+                showScroll != config.showScroll
+                        || showTop != config.showTop
+                        || showBottom != config.showBottom;
         boolean typographyChanged =
                 fontStyle != config.fontStyle
                         || fontWeight != config.fontWeight
@@ -406,7 +411,8 @@ class DanmakuView extends View implements AutoCloseable {
         if (cache != null) {
             cache.setVisibleTypes(showScroll, showTop, showBottom);
             cache.setTimeOffsetMs(timeOffsetMs);
-            cache.setCommentLifetimeMs(LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
+            cache.setCommentLifetimeMs(
+                    LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
             cache.setBlockFilter(blockFilter);
             cache.setListener(
                     new DanmuSegmentCache.Listener() {
@@ -427,9 +433,12 @@ class DanmakuView extends View implements AutoCloseable {
                         @Override
                         public void onError(String message) {
                             AppLog.w("DanmakuView", "Segmented danmu error: " + message, null);
-                            if (pending.getAndSet(false)) post(() -> {
-                                if (!closed && segmentCache == cache) firstFailure.run();
-                            });
+                            if (pending.getAndSet(false))
+                                post(
+                                        () -> {
+                                            if (!closed && segmentCache == cache)
+                                                firstFailure.run();
+                                        });
                         }
                     });
             invalidate();
@@ -445,7 +454,10 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     boolean playingWindow(DanmuSegmentCache expected, int window) {
-        return !closed && enabled && segmentCache == expected && clock.playing()
+        return !closed
+                && enabled
+                && segmentCache == expected
+                && clock.playing()
                 && window == MobileDanmuPlayback.windowAt(clock.position(), timeOffsetMs);
     }
 
@@ -562,8 +574,9 @@ class DanmakuView extends View implements AutoCloseable {
         return fetchDanmaku(candidate, headers, new DanmuProvider.CancellationToken());
     }
 
-    private static String fetchDanmaku(String candidate, Map<String, String> headers,
-            DanmuProvider.CancellationToken token) throws Exception {
+    private static String fetchDanmaku(
+            String candidate, Map<String, String> headers, DanmuProvider.CancellationToken token)
+            throws Exception {
         token.throwIfCancelled();
         String input = candidate == null ? "" : candidate.trim();
         if (input.startsWith("[") || input.startsWith("{")) {
@@ -609,8 +622,11 @@ class DanmakuView extends View implements AutoCloseable {
     }
 
     private static String fetchDanmakuOnce(
-            String address, Map<String, String> headers, boolean allowCompressed,
-            DanmuProvider.CancellationToken token) throws Exception {
+            String address,
+            Map<String, String> headers,
+            boolean allowCompressed,
+            DanmuProvider.CancellationToken token)
+            throws Exception {
         Map<String, String> reqHeaders =
                 ProxyAddress.requestHeaders(
                         address,
@@ -770,9 +786,15 @@ class DanmakuView extends View implements AutoCloseable {
                         BlockFilter filterSnap = blockFilter;
                         List<DanmuItem> converted = convertLegacyComments(values);
                         long parsed = System.nanoTime();
-                        MobileDanmuPlayback.trace("phase=direct-load fetchNs=" + (parsing - loading)
-                                + " parseNs=" + (parsed - parsing) + " parsedRows=" + converted.size()
-                                + " firstWindowRows=" + firstAtOrAfter(converted, 30000L));
+                        MobileDanmuPlayback.trace(
+                                "phase=direct-load fetchNs="
+                                        + (parsing - loading)
+                                        + " parseNs="
+                                        + (parsed - parsing)
+                                        + " parsedRows="
+                                        + converted.size()
+                                        + " firstWindowRows="
+                                        + firstAtOrAfter(converted, 30000L));
                         List<DanmuItem> prefiltered =
                                 DanmuSegmentCache.filterItems(converted, filterSnap);
                         post(
@@ -852,12 +874,13 @@ class DanmakuView extends View implements AutoCloseable {
     // The loader already applied block rules. Only count enabled modes here, just
     // as the worker does when it evaluates a built-in source for this interval.
     int directWindowCount(int position) {
-        long start = (long) MobileDanmuPlayback.windowAt(position, timeOffsetMs)
-                * DanmuSegmentCache.WINDOW_DURATION_MS;
+        long start =
+                (long) MobileDanmuPlayback.windowAt(position, timeOffsetMs)
+                        * DanmuSegmentCache.WINDOW_DURATION_MS;
         int from = firstAtOrAfter(filteredLegacyItems, start);
         int to = firstAtOrAfter(filteredLegacyItems, start + DanmuSegmentCache.WINDOW_DURATION_MS);
-        return DanmuSegmentCache.enabledCount(filteredLegacyItems, from, to, BlockFilter.EMPTY,
-                showScroll, showTop, showBottom);
+        return DanmuSegmentCache.enabledCount(
+                filteredLegacyItems, from, to, BlockFilter.EMPTY, showScroll, showTop, showBottom);
     }
 
     private static int firstAtOrAfter(List<DanmuItem> items, long time) {
@@ -873,8 +896,11 @@ class DanmakuView extends View implements AutoCloseable {
     void populateLegacyFrameItems(long effectiveMs) {
         frameItems.clear();
         if (effectiveMs < 0L || filteredLegacyItems.isEmpty()) return;
-        long minTimeMs = effectiveMs - Math.max(LayoutEngine.PINNED_DURATION_MS,
-                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
+        long minTimeMs =
+                effectiveMs
+                        - Math.max(
+                                LayoutEngine.PINNED_DURATION_MS,
+                                LayoutEngine.computeScrollDurationMs(tvMode, speedMultiplier));
         int lo = firstAtOrAfter(filteredLegacyItems, minTimeMs);
         for (int i = lo; i < filteredLegacyItems.size(); i++) {
             DanmuItem item = filteredLegacyItems.get(i);
@@ -945,13 +971,15 @@ class DanmakuView extends View implements AutoCloseable {
             pxSize = textSize * Math.max(1f, density);
         }
         float pipScale = computePipFontScale(pipMode, viewW, viewH, density);
-        float effectivePxSize =
-                pipMode ? Math.max(8f * density, pxSize * pipScale) : pxSize;
+        float effectivePxSize = pipMode ? Math.max(8f * density, pxSize * pipScale) : pxSize;
         paint.setTextSize(effectivePxSize);
         strokePaint.setTextSize(effectivePxSize);
         strokePaint.setStrokeWidth(
-                Math.max(1.0f, Math.min(effectivePxSize * 0.15f,
-                        resolveStrokeWidthDp(fontWeight) * density * pipScale)));
+                Math.max(
+                        1.0f,
+                        Math.min(
+                                effectivePxSize * 0.15f,
+                                resolveStrokeWidthDp(fontWeight) * density * pipScale)));
 
         int alpha = Math.max(0, Math.min(255, Math.round(opacity * 255f)));
         int strokeAlpha = Math.round(alpha * 0.90f) << 24;
@@ -997,17 +1025,25 @@ class DanmakuView extends View implements AutoCloseable {
             activeDrawn++;
             strokePaint.setColor(strokeAlpha | ink.outline(slot.rgbColor, slot.colorOrdinal));
             canvas.drawText(slot.text, slot.x, slot.y, strokePaint);
-            if (slot.x < viewW && slot.x + slot.widthPx > 0
-                    && slot.y > 0 && slot.y <= viewH && alpha > 0 && isShown()) {
+            if (slot.x < viewW
+                    && slot.x + slot.widthPx > 0
+                    && slot.y > 0
+                    && slot.y <= viewH
+                    && alpha > 0
+                    && isShown()) {
                 if (!slot.visibleReported) {
                     slot.visibleReported = true;
                     visibleAdmissions++;
                 }
                 if (!tracedVisible) {
                     tracedVisible = true;
-                    MobileDanmuPlayback.trace("phase=visible ms=" + effectiveMs
-                            + " mountWaitMs=" + (SystemClock.elapsedRealtime() - visibleTraceStartMs)
-                            + " mode=" + (cache == null ? "direct" : "segment"));
+                    MobileDanmuPlayback.trace(
+                            "phase=visible ms="
+                                    + effectiveMs
+                                    + " mountWaitMs="
+                                    + (SystemClock.elapsedRealtime() - visibleTraceStartMs)
+                                    + " mode="
+                                    + (cache == null ? "direct" : "segment"));
                 }
             }
             ink.draw(
@@ -1027,22 +1063,50 @@ class DanmakuView extends View implements AutoCloseable {
         if (traceNow >= nextLayoutTraceMs) {
             nextLayoutTraceMs = traceNow + 1000L;
             if (android.util.Log.isLoggable("CloudDanmu", android.util.Log.DEBUG)) {
-                MobileDanmuPlayback.trace("phase=layout mode=" + (cache == null ? "direct" : "segment")
-                        + " ms=" + effectiveMs
-                        + " size=" + viewW + "x" + viewH + " font=" + textSize + "/" + effectivePxSize
-                        + " area=" + area + " cap=" + rowCap + " inset=" + bottomSafeInsetPx
-                        + " rows=" + LayoutEngine.computeMaxRows(viewH, topInsetPx,
-                                bottomSafeInsetPx, area, effectivePxSize, rowCap)
-                        + " scroll=" + scrollDurationMs + " candidates=" + frameItems.size()
-                        + " active=" + activeDrawn + " visibleAdmissions=" + visibleAdmissions);
+                MobileDanmuPlayback.trace(
+                        "phase=layout mode="
+                                + (cache == null ? "direct" : "segment")
+                                + " ms="
+                                + effectiveMs
+                                + " size="
+                                + viewW
+                                + "x"
+                                + viewH
+                                + " font="
+                                + textSize
+                                + "/"
+                                + effectivePxSize
+                                + " area="
+                                + area
+                                + " cap="
+                                + rowCap
+                                + " inset="
+                                + bottomSafeInsetPx
+                                + " rows="
+                                + LayoutEngine.computeMaxRows(
+                                        viewH,
+                                        topInsetPx,
+                                        bottomSafeInsetPx,
+                                        area,
+                                        effectivePxSize,
+                                        rowCap)
+                                + " scroll="
+                                + scrollDurationMs
+                                + " candidates="
+                                + frameItems.size()
+                                + " active="
+                                + activeDrawn
+                                + " visibleAdmissions="
+                                + visibleAdmissions);
             }
         }
         long delayMs = 0;
         if (playing && activeDrawn == 0 && frameItems.isEmpty()) {
             // Preserve idle throttling without sleeping through a known first comment.
-            long next = cache == null
-                    ? DanmuSegmentCache.nextCommentTimeMs(filteredLegacyItems, effectiveMs)
-                    : cache.nextWakeTimeMs(effectiveMs);
+            long next =
+                    cache == null
+                            ? DanmuSegmentCache.nextCommentTimeMs(filteredLegacyItems, effectiveMs)
+                            : cache.nextWakeTimeMs(effectiveMs);
             delayMs = Math.min(120L, (long) ((next - effectiveMs) / playSpeed));
         }
         scheduleNextFrame(playing, delayMs);

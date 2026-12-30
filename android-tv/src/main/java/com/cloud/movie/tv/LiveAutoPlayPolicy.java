@@ -166,11 +166,15 @@ final class LiveAutoPlayPolicy {
         return matched;
     }
 
-    static boolean matchesSource(LiveCatalog.Source source, LiveLineMemory.LastSuccessRecord record) {
+    static boolean matchesSource(
+            LiveCatalog.Source source, LiveLineMemory.LastSuccessRecord record) {
         if (record == null || source == null) return false;
-        return record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.playbackKey()))
-                || (source.subscription == null && !source.selectionKey().equals(source.legacySelectionKey())
-                && record.sourceScopeDigest.equals(LiveLineMemory.sourceScopeDigest(source.legacySelectionKey())));
+        return record.sourceScopeDigest.equals(
+                        LiveLineMemory.sourceScopeDigest(source.playbackKey()))
+                || (source.subscription == null
+                        && !source.selectionKey().equals(source.legacySelectionKey())
+                        && record.sourceScopeDigest.equals(
+                                LiveLineMemory.sourceScopeDigest(source.legacySelectionKey())));
     }
 
     /**
@@ -199,8 +203,7 @@ final class LiveAutoPlayPolicy {
             return null;
         }
 
-        final boolean mergedCatalog =
-                session.catalog != null && session.catalog.mergedSingleSource;
+        final boolean mergedCatalog = session.catalog != null && session.catalog.mergedSingleSource;
 
         // 1. Search the recorded group first (excluding synthetic Favorites/Search groups)
         if (!record.groupName.isEmpty()) {
@@ -316,8 +319,7 @@ final class LiveAutoPlayPolicy {
             return recId.equals(curId);
         }
         for (String rawId : ch.mergedRawIds) {
-            if (rawId != null
-                    && recId.equals(rawId.trim().toLowerCase(java.util.Locale.ROOT))) {
+            if (rawId != null && recId.equals(rawId.trim().toLowerCase(java.util.Locale.ROOT))) {
                 return true;
             }
         }
@@ -382,7 +384,8 @@ final class LiveAutoPlayPolicy {
         final boolean requiresStreamContinuity = !hasRecId;
 
         // Pass 0: Exact lineDigest match on pre-filtered candidates (survives merge ON <-> OFF
-        // where succeeded line lives on an alias row), strictly rejecting stableChannelId conflicts.
+        // where succeeded line lives on an alias row), strictly rejecting stableChannelId
+        // conflicts.
         if (!record.lineDigest.isEmpty()) {
             List<Integer> exactLineHits = new ArrayList<>(2);
             for (int i : preFiltered) {
@@ -418,7 +421,14 @@ final class LiveAutoPlayPolicy {
             }
             GroupMatch match =
                     pickUniqueOrDisambiguateByStream(
-                            source, sourceIndex, gIdx, group, exactHits, record, udpxyBase, rewriter);
+                            source,
+                            sourceIndex,
+                            gIdx,
+                            group,
+                            exactHits,
+                            record,
+                            udpxyBase,
+                            rewriter);
             if (match.outcome != MatchOutcome.NONE) return match;
         }
 
@@ -476,7 +486,14 @@ final class LiveAutoPlayPolicy {
         String orderKey = pickedIdx < orderKeys.size() ? orderKeys.get(pickedIdx) : "";
         return GroupMatch.unique(
                 new ResolvedTarget(
-                        source, sourceIndex, gIdx, group.name, ch, orderKey, chosenStream, streamIdx));
+                        source,
+                        sourceIndex,
+                        gIdx,
+                        group.name,
+                        ch,
+                        orderKey,
+                        chosenStream,
+                        streamIdx));
     }
 
     private static boolean matchesExactLineDigest(

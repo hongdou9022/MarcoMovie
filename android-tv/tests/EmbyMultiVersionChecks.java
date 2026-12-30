@@ -86,7 +86,9 @@ public final class EmbyMultiVersionChecks {
                 new JSONObject()
                         .put("Id", "mov_single")
                         .put("Name", "Single Movie")
-                        .put("MediaSources", new JSONArray().put(new JSONObject().put("Id", "ms_1")));
+                        .put(
+                                "MediaSources",
+                                new JSONArray().put(new JSONObject().put("Id", "ms_1")));
         List<EmbyMediaSourcePicker.SourceVariant> singleVars =
                 EmbyMediaSourcePicker.extractVariants(singleMovie, base);
         check(singleVars.size() == 1, "single movie variant count");
@@ -109,8 +111,13 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", "SDR", "SDR", -1, -1, 10, 24))
-                                        .put(audioStream("truehd", "Dolby TrueHD", 8, true, "Eng")));
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", "SDR", "SDR", -1, -1,
+                                                        10, 24))
+                                        .put(
+                                                audioStream(
+                                                        "truehd", "Dolby TrueHD", 8, true, "Eng")));
         JSONObject sameSpecB =
                 new JSONObject()
                         .put("Id", "ms_col_b")
@@ -120,7 +127,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", "SDR", "SDR", -1, -1, 8, 24))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", "SDR", "SDR", -1, -1, 8,
+                                                        24))
                                         .put(audioStream("aac", "LC", 2, true, "Eng")));
         JSONObject collideItem =
                 new JSONObject()
@@ -141,7 +151,9 @@ public final class EmbyMultiVersionChecks {
                                         EmbyMediaSourcePicker.formatEpisodeLabel(collideItem),
                                         colVars)));
         check(colLines.size() == 2, "same-spec audio collision produces 2 distinct lines");
-        check(!colLines.get(0).name.equals(colLines.get(1).name), "colliding line names are distinct");
+        check(
+                !colLines.get(0).name.equals(colLines.get(1).name),
+                "colliding line names are distinct");
         check(
                 colLines.get(0).name.contains("TrueHD") && colLines.get(1).name.contains("AAC"),
                 "colliding line names include differentiating audio tags: "
@@ -170,9 +182,12 @@ public final class EmbyMultiVersionChecks {
                 EmbyMediaSourcePicker.buildDetailLines(
                         true,
                         Collections.singletonList(
-                                new EmbyMediaSourcePicker.EpisodeRecord("ep_dup", "S1E1 Dup", dupVars)));
+                                new EmbyMediaSourcePicker.EpisodeRecord(
+                                        "ep_dup", "S1E1 Dup", dupVars)));
         check(dupLines.size() == 2, "identical metadata series emits 2 lines");
-        check(!dupLines.get(0).name.equals(dupLines.get(1).name), "identical series lines disambiguated");
+        check(
+                !dupLines.get(0).name.equals(dupLines.get(1).name),
+                "identical series lines disambiguated");
 
         // 4. STRM cloud Emby (empty MediaStreams[]) extracts resolution/HDR/codec/container/folder
         JSONObject strm4k =
@@ -275,7 +290,8 @@ public final class EmbyMultiVersionChecks {
                         .put("MediaSources", new JSONArray().put(reqOpen));
         List<EmbyMediaSourcePicker.SourceVariant> openOnlyVars =
                 EmbyMediaSourcePicker.extractVariants(onlyOpenItem, base);
-        check(openOnlyVars.size() == 1 && "ms_open".equals(openOnlyVars.get(0).sourceId),
+        check(
+                openOnlyVars.size() == 1 && "ms_open".equals(openOnlyVars.get(0).sourceId),
                 "all-RequiresOpening fallback keeps source");
 
         // 7. Badge deduplication helper
@@ -294,9 +310,7 @@ public final class EmbyMultiVersionChecks {
                 "duplicate 原画 badge suppressed on REMUX");
         check(
                 "主线路 · 4K · 杜比视界"
-                        .equals(
-                                EmbyMediaSourcePicker.appendNonRedundantSpec(
-                                        "主线路", "4K · 杜比视界")),
+                        .equals(EmbyMediaSourcePicker.appendNonRedundantSpec("主线路", "4K · 杜比视界")),
                 "non-redundant badges preserved on generic line name");
     }
 
@@ -329,7 +343,11 @@ public final class EmbyMultiVersionChecks {
         String l0 = movieVideo.lines.get(0).name;
         String l1 = movieVideo.lines.get(1).name;
         String l2 = movieVideo.lines.get(2).name;
-        check(l0.contains("4K") && l0.contains("DoVi P5") && l0.contains("HEVC") && l0.contains("MKV"),
+        check(
+                l0.contains("4K")
+                        && l0.contains("DoVi P5")
+                        && l0.contains("HEVC")
+                        && l0.contains("MKV"),
                 "movie line 0 describes 4K DoVi P5 HEVC MKV: " + l0);
         check(
                 l1.contains("4K")
@@ -338,7 +356,11 @@ public final class EmbyMultiVersionChecks {
                         && l1.contains("TrueHD")
                         && l1.contains("MKV"),
                 "movie line 1 describes 4K DoVi+HDR10 REMUX TrueHD MKV: " + l1);
-        check(l2.contains("1080P") && l2.contains("SDR") && l2.contains("H264") && l2.contains("MP4"),
+        check(
+                l2.contains("1080P")
+                        && l2.contains("SDR")
+                        && l2.contains("H264")
+                        && l2.contains("MP4"),
                 "movie line 2 describes 1080P SDR H264 MP4: " + l2);
 
         String url0 = movieVideo.lines.get(0).episodes.get(0).url;
@@ -348,14 +370,19 @@ public final class EmbyMultiVersionChecks {
         check(url1.contains("MediaSourceId=ms_remux"), "movie line 1 url has ms_remux");
         check(url2.contains("MediaSourceId=ms_1080"), "movie line 2 url has ms_1080");
 
-        // Resolve line 2 (1080P) via EmbyEngine.player -> sends MediaSourceId=ms_1080 & attaches _embyVersions
+        // Resolve line 2 (1080P) via EmbyEngine.player -> sends MediaSourceId=ms_1080 & attaches
+        // _embyVersions
         JSONObject play1080 = new JSONObject(engine.player(l2, url2));
         check(
                 play1080.optString("url", "").contains("PlaySessionId=sess-ms_1080"),
                 "movie player selected ms_1080");
         JSONArray movieVers = play1080.optJSONArray("_embyVersions");
-        check(movieVers != null && movieVers.length() == 3, "movie player attaches 3 _embyVersions");
-        check(play1080.optInt("_embyVersionIdx", -1) == 2, "movie player sets _embyVersionIdx == 2");
+        check(
+                movieVers != null && movieVers.length() == 3,
+                "movie player attaches 3 _embyVersions");
+        check(
+                play1080.optInt("_embyVersionIdx", -1) == 2,
+                "movie player sets _embyVersionIdx == 2");
         check(
                 EmbyMediaSourcePicker.allVersionsCoveredByLines(movieVideo, "mov_multi", movieVers),
                 "allVersionsCoveredByLines is true when full movie video.lines present");
@@ -370,7 +397,8 @@ public final class EmbyMultiVersionChecks {
         check(coldVers != null && coldVers.length() == 3, "cold-start fetches all 3 _embyVersions");
         check(coldPlay.optInt("_embyVersionIdx", -1) == 1, "cold-start sets _embyVersionIdx == 1");
 
-        // Stub 1-line video (from WatchHistory) -> allVersionsCoveredByLines MUST be false so 本集版本 shows
+        // Stub 1-line video (from WatchHistory) -> allVersionsCoveredByLines MUST be false so 本集版本
+        // shows
         Cms.Video stubVideo = new Cms.Video();
         Cms.Line stubLine = new Cms.Line();
         stubLine.name = "Emby";
@@ -393,10 +421,14 @@ public final class EmbyMultiVersionChecks {
         Cms.Line line1080 = seriesVideo.lines.get(1);
         Cms.Line line720 = seriesVideo.lines.get(2);
         check(
-                line4k.name.contains("4K") && line4k.name.contains("DoVi+HDR10") && line4k.name.contains("HEVC"),
+                line4k.name.contains("4K")
+                        && line4k.name.contains("DoVi+HDR10")
+                        && line4k.name.contains("HEVC"),
                 "series line 0 is 4K DoVi+HDR10 HEVC: " + line4k.name);
         check(
-                line1080.name.contains("1080P") && line1080.name.contains("H264") && line1080.name.contains("MP4"),
+                line1080.name.contains("1080P")
+                        && line1080.name.contains("H264")
+                        && line1080.name.contains("MP4"),
                 "series line 1 is 1080P H264 MP4: " + line1080.name);
         check(
                 line720.name.contains("720P") && line720.name.contains("TS"),
@@ -405,14 +437,26 @@ public final class EmbyMultiVersionChecks {
         // Verify episode counts & exact MediaSourceId alignment across reversed/partial episodes
         check(line4k.episodes.size() == 3, "4K line has E01, E02, E04 (count == 3)");
         check(line4k.episodes.get(0).url.contains("MediaSourceId=ms_e1_4k"), "4K E01 aligned");
-        check(line4k.episodes.get(1).url.contains("MediaSourceId=ms_e2_4k"), "4K E02 aligned despite reversed server order");
+        check(
+                line4k.episodes.get(1).url.contains("MediaSourceId=ms_e2_4k"),
+                "4K E02 aligned despite reversed server order");
         check(line4k.episodes.get(2).url.contains("MediaSourceId=ms_e4_4k"), "4K E04 aligned");
 
-        check(line1080.episodes.size() == 4, "1080P line has E01..E04 (count == 4, unified empty VideoRange + SDR)");
-        check(line1080.episodes.get(0).url.contains("MediaSourceId=ms_e1_1080"), "1080P E01 aligned");
-        check(line1080.episodes.get(1).url.contains("MediaSourceId=ms_e2_1080"), "1080P E02 aligned");
-        check(line1080.episodes.get(2).url.contains("MediaSourceId=ms_e3_1080"), "1080P E03 partial aligned");
-        check(line1080.episodes.get(3).url.contains("MediaSourceId=ms_e4_1080"), "1080P E04 aligned");
+        check(
+                line1080.episodes.size() == 4,
+                "1080P line has E01..E04 (count == 4, unified empty VideoRange + SDR)");
+        check(
+                line1080.episodes.get(0).url.contains("MediaSourceId=ms_e1_1080"),
+                "1080P E01 aligned");
+        check(
+                line1080.episodes.get(1).url.contains("MediaSourceId=ms_e2_1080"),
+                "1080P E02 aligned");
+        check(
+                line1080.episodes.get(2).url.contains("MediaSourceId=ms_e3_1080"),
+                "1080P E03 partial aligned");
+        check(
+                line1080.episodes.get(3).url.contains("MediaSourceId=ms_e4_1080"),
+                "1080P E04 aligned");
 
         check(line720.episodes.size() == 1, "720P line has E04 (count == 1)");
         check(line720.episodes.get(0).url.contains("MediaSourceId=ms_e4_720"), "720P E04 aligned");
@@ -426,9 +470,15 @@ public final class EmbyMultiVersionChecks {
         Cms.Episode foundE4In1080 = EmbyMediaSourcePicker.findEpisodeByEmbyItemId(line1080, "ep4");
         Cms.Episode foundE4In720 = EmbyMediaSourcePicker.findEpisodeByEmbyItemId(line720, "ep4");
         Cms.Episode missingE3In4k = EmbyMediaSourcePicker.findEpisodeByEmbyItemId(line4k, "ep3");
-        check(foundE4In4k == line4k.episodes.get(2), "findEpisodeByEmbyItemId finds ep4 in 4K line");
-        check(foundE4In1080 == line1080.episodes.get(3), "findEpisodeByEmbyItemId finds ep4 in 1080P line");
-        check(foundE4In720 == line720.episodes.get(0), "findEpisodeByEmbyItemId finds ep4 in 720P line");
+        check(
+                foundE4In4k == line4k.episodes.get(2),
+                "findEpisodeByEmbyItemId finds ep4 in 4K line");
+        check(
+                foundE4In1080 == line1080.episodes.get(3),
+                "findEpisodeByEmbyItemId finds ep4 in 1080P line");
+        check(
+                foundE4In720 == line720.episodes.get(0),
+                "findEpisodeByEmbyItemId finds ep4 in 720P line");
         check(missingE3In4k == null, "findEpisodeByEmbyItemId returns null when 4K line lacks ep3");
 
         Object[] lineEp720 =
@@ -443,7 +493,9 @@ public final class EmbyMultiVersionChecks {
         JSONObject playE4 = new JSONObject(engine.player(line1080.name, foundE4In1080.url));
         JSONArray e4Vers = playE4.optJSONArray("_embyVersions");
         check(e4Vers != null && e4Vers.length() == 3, "ep4 player attaches all 3 versions");
-        check(playE4.optInt("_embyVersionIdx", -1) == 1, "ep4 player active version idx == 1 (1080P)");
+        check(
+                playE4.optInt("_embyVersionIdx", -1) == 1,
+                "ep4 player active version idx == 1 (1080P)");
         check(
                 EmbyMediaSourcePicker.allVersionsCoveredByLines(seriesVideo, "ep4", e4Vers),
                 "ep4 versions all covered by series lines");
@@ -462,7 +514,8 @@ public final class EmbyMultiVersionChecks {
                 "legacy 'Emby' bookmark for E03 (1080P-only) auto-selects Line 1 (got "
                         + selE3[0]
                         + ")");
-        Cms.Episode resE3 = TvDetailHost.resolveActiveEpisode(seriesVideo.lines.get(selE3[0]), legacyBmE3);
+        Cms.Episode resE3 =
+                TvDetailHost.resolveActiveEpisode(seriesVideo.lines.get(selE3[0]), legacyBmE3);
         check(
                 resE3 != null && "S1E3 第三集".equals(resE3.name),
                 "legacy 'Emby' bookmark resolves exact S1E3 episode");
@@ -479,8 +532,11 @@ public final class EmbyMultiVersionChecks {
         legacyBmE2.episode = "S1E2 第二集";
         int[] selE2 = TvDetailHost.initialSelection(seriesVideo, legacyBmE2, "", null, false);
         check(selE2[0] == 0, "legacy 'Emby' bookmark for E02 keeps default 4K Line 0");
-        Cms.Episode resE2 = TvDetailHost.resolveActiveEpisode(seriesVideo.lines.get(selE2[0]), legacyBmE2);
-        check(resE2 != null && "S1E2 第二集".equals(resE2.name), "legacy 'Emby' resolves S1E2 on Line 0");
+        Cms.Episode resE2 =
+                TvDetailHost.resolveActiveEpisode(seriesVideo.lines.get(selE2[0]), legacyBmE2);
+        check(
+                resE2 != null && "S1E2 第二集".equals(resE2.name),
+                "legacy 'Emby' resolves S1E2 on Line 0");
 
         // Non-Emby bookmark isolation: switching to another non-Emby line must NOT hijack episode
         Cms.Line nonEmbyB = new Cms.Line();
@@ -504,7 +560,8 @@ public final class EmbyMultiVersionChecks {
         try {
             engine.detail("bad_redirect");
         } catch (IOException expected) {
-            rejectedRedirect = expected.getMessage() != null && expected.getMessage().contains("重定向");
+            rejectedRedirect =
+                    expected.getMessage() != null && expected.getMessage().contains("重定向");
         }
         check(rejectedRedirect, "cross-origin redirect rejected in EmbyEngine.detail");
     }
@@ -533,7 +590,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(3840, 2160, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        3840, 2160, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("aac", null, 6, true, null)));
         JSONObject s1e2_1080 =
                 new JSONObject()
@@ -543,7 +603,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("aac", null, 6, true, null)));
         JSONObject s2e2_1080 =
                 new JSONObject()
@@ -553,7 +616,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("aac", null, 6, true, null)));
         JSONObject s1e2Item =
                 new JSONObject()
@@ -625,7 +691,8 @@ public final class EmbyMultiVersionChecks {
                         .equals(
                                 EmbyEngine.extractEmbyItemAndSourceId(
                                         TvDetailHost.resolveActiveEpisode(
-                                                        multiSeasonVideo.lines.get(1), bmS2E2Renamed)
+                                                        multiSeasonVideo.lines.get(1),
+                                                        bmS2E2Renamed)
                                                 .url)[0]),
                 "renamed legacy Emby bookmark S2E2 resolves s2e2 by season+ep");
         // S0E2 Special must never match S1E2
@@ -636,7 +703,8 @@ public final class EmbyMultiVersionChecks {
 
         // 2. P1 Strict ItemId switching for unnumbered Emby episodes (Pilot / Finale):
         //    1080P has [Pilot, Finale], 4K only has [Pilot]. Switching from Finale to 4K MUST
-        //    return null (keep current playback, NEVER fall back to Pilot with Finale's resumePos!).
+        //    return null (keep current playback, NEVER fall back to Pilot with Finale's
+        // resumePos!).
         JSONObject pilotItem =
                 new JSONObject()
                         .put("Id", "pilot")
@@ -687,12 +755,14 @@ public final class EmbyMultiVersionChecks {
                 fallbackOnMissing == null,
                 "TvInPlayerSourceSwitcher.matchingReadyEpisode returns null for same-Emby missing unnumbered Finale (never jumps to Pilot)");
 
-        // Cross-Emby-server switch (different Emby server origin) MUST still match by episode number
+        // Cross-Emby-server switch (different Emby server origin) MUST still match by episode
+        // number
         Cms.Line otherEmbyServer = new Cms.Line();
         otherEmbyServer.name = "Emby";
         Cms.Episode otherS1E2 = new Cms.Episode();
         otherS1E2.name = "S1E2 First";
-        otherS1E2.url = "http://other-emby.example:8096/emby/Videos/xyz999/stream?Static=true&MediaSourceId=ms999";
+        otherS1E2.url =
+                "http://other-emby.example:8096/emby/Videos/xyz999/stream?Static=true&MediaSourceId=ms999";
         otherEmbyServer.episodes.add(otherS1E2);
         check(
                 !EmbyMediaSourcePicker.isSameEmbyServerLine(
@@ -737,13 +807,21 @@ public final class EmbyMultiVersionChecks {
                                 true,
                                 Arrays.asList(
                                         new EmbyMediaSourcePicker.EpisodeRecord(
-                                                "e1", "S1E1 A", EmbyMediaSourcePicker.extractVariants(e1, base)),
+                                                "e1",
+                                                "S1E1 A",
+                                                EmbyMediaSourcePicker.extractVariants(e1, base)),
                                         new EmbyMediaSourcePicker.EpisodeRecord(
-                                                "e2", "S1E2 B", EmbyMediaSourcePicker.extractVariants(e2, base)),
+                                                "e2",
+                                                "S1E2 B",
+                                                EmbyMediaSourcePicker.extractVariants(e2, base)),
                                         new EmbyMediaSourcePicker.EpisodeRecord(
-                                                "e3", "S1E3 C", EmbyMediaSourcePicker.extractVariants(e3, base)),
+                                                "e3",
+                                                "S1E3 C",
+                                                EmbyMediaSourcePicker.extractVariants(e3, base)),
                                         new EmbyMediaSourcePicker.EpisodeRecord(
-                                                "e4", "S1E4 D", EmbyMediaSourcePicker.extractVariants(e4, base)))));
+                                                "e4",
+                                                "S1E4 D",
+                                                EmbyMediaSourcePicker.extractVariants(e4, base)))));
         Cms.Video sparse =
                 parseVideoFromDetailJson(
                         new JSONObject()
@@ -767,7 +845,10 @@ public final class EmbyMultiVersionChecks {
                 nextAfterE2 != null
                         && nextAfterE2.line == sp1080
                         && nextAfterE2.switchedLine
-                        && "e3".equals(EmbyEngine.extractEmbyItemAndSourceId(nextAfterE2.episode.url)[0]),
+                        && "e3"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(
+                                                nextAfterE2.episode.url)[0]),
                 "next after 4K e2 falls back to 1080P e3 without skipping");
         // Previous from 4K e4 -> 1080P e3 (NOT 4K e2!)
         EmbyMediaSourcePicker.AdjacentTarget prevBeforeE4 =
@@ -777,7 +858,10 @@ public final class EmbyMultiVersionChecks {
                 prevBeforeE4 != null
                         && prevBeforeE4.line == sp1080
                         && prevBeforeE4.switchedLine
-                        && "e3".equals(EmbyEngine.extractEmbyItemAndSourceId(prevBeforeE4.episode.url)[0]),
+                        && "e3"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(
+                                                prevBeforeE4.episode.url)[0]),
                 "previous before 4K e4 falls back to 1080P e3 without skipping backwards");
         // Next from 4K e1 -> stays on 4K e2 (no unnecessary version switch)
         EmbyMediaSourcePicker.AdjacentTarget nextAfterE1 =
@@ -787,7 +871,10 @@ public final class EmbyMultiVersionChecks {
                 nextAfterE1 != null
                         && nextAfterE1.line == sp4k
                         && !nextAfterE1.switchedLine
-                        && "e2".equals(EmbyEngine.extractEmbyItemAndSourceId(nextAfterE1.episode.url)[0]),
+                        && "e2"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(
+                                                nextAfterE1.episode.url)[0]),
                 "next after 4K e1 stays on 4K e2");
         // End boundary (4K e4, repeatList=false) -> null; Start boundary (4K e1, dir=-1) -> null
         check(
@@ -807,7 +894,10 @@ public final class EmbyMultiVersionChecks {
         check(
                 wrapped != null
                         && wrapped.line == sp4k
-                        && "e1".equals(EmbyEngine.extractEmbyItemAndSourceId(wrapped.episode.url)[0]),
+                        && "e1"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(wrapped.episode.url)[
+                                                0]),
                 "repeatList wraps e4 back to e1 on 4K");
 
         // 4. P2 Series-wide unified grouping:
@@ -820,7 +910,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("aac", null, 6, true, null)));
         JSONObject vAc3 =
                 new JSONObject()
@@ -830,7 +923,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("ac3", null, 6, true, null)));
         JSONObject vAac2 =
                 new JSONObject()
@@ -840,7 +936,10 @@ public final class EmbyMultiVersionChecks {
                         .put(
                                 "MediaStreams",
                                 new JSONArray()
-                                        .put(videoStream(1920, 1080, "hevc", null, null, -1, -1, 0, 0))
+                                        .put(
+                                                videoStream(
+                                                        1920, 1080, "hevc", null, null, -1, -1, 0,
+                                                        0))
                                         .put(audioStream("aac", null, 6, true, null)));
         JSONObject colEp1 =
                 new JSONObject()
@@ -857,9 +956,13 @@ public final class EmbyMultiVersionChecks {
                         true,
                         Arrays.asList(
                                 new EmbyMediaSourcePicker.EpisodeRecord(
-                                        "ep1", "S1E1 A", EmbyMediaSourcePicker.extractVariants(colEp1, base)),
+                                        "ep1",
+                                        "S1E1 A",
+                                        EmbyMediaSourcePicker.extractVariants(colEp1, base)),
                                 new EmbyMediaSourcePicker.EpisodeRecord(
-                                        "ep2", "S1E2 B", EmbyMediaSourcePicker.extractVariants(colEp2, base))));
+                                        "ep2",
+                                        "S1E2 B",
+                                        EmbyMediaSourcePicker.extractVariants(colEp2, base))));
         check(
                 unifiedAudioLines.size() == 2,
                 "E1(AAC+AC3) + E2(AAC) unifies into 2 logical lines (got "
@@ -880,9 +983,13 @@ public final class EmbyMultiVersionChecks {
                         true,
                         Arrays.asList(
                                 new EmbyMediaSourcePicker.EpisodeRecord(
-                                        "ep2", "S1E1 A", EmbyMediaSourcePicker.extractVariants(colEp2, base)),
+                                        "ep2",
+                                        "S1E1 A",
+                                        EmbyMediaSourcePicker.extractVariants(colEp2, base)),
                                 new EmbyMediaSourcePicker.EpisodeRecord(
-                                        "ep1", "S1E2 B", EmbyMediaSourcePicker.extractVariants(colEp1, base))));
+                                        "ep1",
+                                        "S1E2 B",
+                                        EmbyMediaSourcePicker.extractVariants(colEp1, base))));
         check(
                 lateCollisionLines.size() == 2
                         && lateCollisionLines.get(0).encodedEpisodes.size() == 2
@@ -900,7 +1007,8 @@ public final class EmbyMultiVersionChecks {
                         .put("device", "tv-test-device");
         EmbyEngine engine = new EmbyEngine("emby://account/test_order", session);
 
-        // 1. Unnumbered server order [pilot, middle, finale] where 4K=[pilot, finale], 1080P=[pilot, middle]
+        // 1. Unnumbered server order [pilot, middle, finale] where 4K=[pilot, finale],
+        // 1080P=[pilot, middle]
         String bareRaw = engine.detail("bareorder");
         Cms.Video bare = parseVideoFromDetailJson(bareRaw);
         check(
@@ -968,10 +1076,12 @@ public final class EmbyMultiVersionChecks {
                                                 prevFromMiddle.episode.url)[0]),
                 "P1.4 unnumbered previous from 1080P middle stays on 1080P pilot");
 
-        // Same-episode version switch on missing target MUST return null (never substitute finale at index 1!)
+        // Same-episode version switch on missing target MUST return null (never substitute finale
+        // at index 1!)
         check(
                 EmbyMediaSourcePicker.findEpisodeByEmbyItemId(bare4k, "middle") == null
-                        && EmbyMediaSourcePicker.findEpisodeByEmbyItemId(bare1080, "finale") == null,
+                        && EmbyMediaSourcePicker.findEpisodeByEmbyItemId(bare1080, "finale")
+                                == null,
                 "P1.4 same-episode version switch strictly matches ItemId without index substitution");
 
         // DetailCache round-trip preserves marco_emby_item_order across cache reads
@@ -1013,8 +1123,14 @@ public final class EmbyMultiVersionChecks {
         check(
                 numNext != null
                         && numPrev != null
-                        && "nmiddle".equals(EmbyEngine.extractEmbyItemAndSourceId(numNext.episode.url)[0])
-                        && "nmiddle".equals(EmbyEngine.extractEmbyItemAndSourceId(numPrev.episode.url)[0]),
+                        && "nmiddle"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(numNext.episode.url)[
+                                                0])
+                        && "nmiddle"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(numPrev.episode.url)[
+                                                0]),
                 "P1.4 numbered sparse order hits nmiddle in both forward and backward directions");
 
         // 3. Cross-page unnumbered order [mp1, mp2, mp3, mp4, mp5] across 3 paginated fetches
@@ -1035,12 +1151,21 @@ public final class EmbyMultiVersionChecks {
                         multiPage, mp4k, mp4k.episodes.get(2), 1, false);
         check(
                 mp2Next != null
-                        && "mp3".equals(EmbyEngine.extractEmbyItemAndSourceId(mp2Next.episode.url)[0])
+                        && "mp3"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(mp2Next.episode.url)[
+                                                0])
                         && mp4Prev != null
-                        && "mp3".equals(EmbyEngine.extractEmbyItemAndSourceId(mp4Prev.episode.url)[0])
+                        && "mp3"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(mp4Prev.episode.url)[
+                                                0])
                         && mp4Next != null
                         && mp4Next.line == mp1080
-                        && "mp5".equals(EmbyEngine.extractEmbyItemAndSourceId(mp4Next.episode.url)[0]),
+                        && "mp5"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(mp4Next.episode.url)[
+                                                0]),
                 "P1.4 cross-page unnumbered stepping traverses mp2->mp3, mp4->mp3, mp4->mp5 cleanly");
 
         // 4. Cross-season sparse order [cs_s1e2 -> cs_s2e1 -> cs_s2e2]
@@ -1054,12 +1179,19 @@ public final class EmbyMultiVersionChecks {
                         crossSeason, cs4k, cs4k.episodes.get(1), -1, false);
         check(
                 csNext != null
-                        && "cs_s2e1".equals(EmbyEngine.extractEmbyItemAndSourceId(csNext.episode.url)[0])
+                        && "cs_s2e1"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(csNext.episode.url)[
+                                                0])
                         && csPrev != null
-                        && "cs_s2e1".equals(EmbyEngine.extractEmbyItemAndSourceId(csPrev.episode.url)[0]),
+                        && "cs_s2e1"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(csPrev.episode.url)[
+                                                0]),
                 "P1.4 cross-season sparse stepping hits S2E1 from both S1E2(+1) and S2E2(-1)");
 
-        // 5. Legacy cache compatibility: JSON lacking marco_emby_item_order still falls back cleanly
+        // 5. Legacy cache compatibility: JSON lacking marco_emby_item_order still falls back
+        // cleanly
         JSONObject legacyRoot = new JSONObject(engine.detail("numberorder"));
         legacyRoot.getJSONArray("list").getJSONObject(0).remove("marco_emby_item_order");
         Cms.Video legacyVideo = parseVideoFromDetailJson(legacyRoot.toString());
@@ -1073,7 +1205,10 @@ public final class EmbyMultiVersionChecks {
         check(
                 legacyVideo.embyItemOrder.isEmpty()
                         && legacyNext != null
-                        && "nmiddle".equals(EmbyEngine.extractEmbyItemAndSourceId(legacyNext.episode.url)[0]),
+                        && "nmiddle"
+                                .equals(
+                                        EmbyEngine.extractEmbyItemAndSourceId(
+                                                legacyNext.episode.url)[0]),
                 "P1.4 legacy cached JSON without marco_emby_item_order stays backward-compatible");
     }
 

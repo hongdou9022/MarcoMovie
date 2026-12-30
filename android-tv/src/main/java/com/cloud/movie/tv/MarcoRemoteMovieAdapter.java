@@ -197,27 +197,29 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             String clientId, String cmdType, Map<String, Object> payload, long deadlineMonoMs) {
         if (!"cloud.pair".equals(cmdType)) return execute(cmdType, payload, deadlineMonoMs);
         Object raw = payload == null ? null : payload.get("server");
-        if (!(raw instanceof String) || ((String)raw).length() > 2048)
+        if (!(raw instanceof String) || ((String) raw).length() > 2048)
             return makeResult("rejected", "invalid_payload", null);
-        Boolean allowed = runOnUiSync(deadlineMonoMs,
-                () -> !"blocked".equals(computeSurfaceOnUi()) && !a.privateMode,
-                Boolean.FALSE);
+        Boolean allowed =
+                runOnUiSync(
+                        deadlineMonoMs,
+                        () -> !"blocked".equals(computeSurfaceOnUi()) && !a.privateMode,
+                        Boolean.FALSE);
         if (!allowed) return makeResult("rejected", "unsupported_surface", null);
         try {
-            JSONObject ticket = CloudTvLanBridge.issue(a, clientId, (String)raw);
-            Map<String,Object> data=new LinkedHashMap<>();
-            data.put("code",ticket.getString("code"));
-            data.put("expiresAt",ticket.getLong("expiresAt"));
-            data.put("tvId",ticket.getString("tvId"));
-            return makeResult("applied",null,data);
+            JSONObject ticket = CloudTvLanBridge.issue(a, clientId, (String) raw);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("code", ticket.getString("code"));
+            data.put("expiresAt", ticket.getLong("expiresAt"));
+            data.put("tvId", ticket.getString("tvId"));
+            return makeResult("applied", null, data);
         } catch (Exception unavailable) {
-            return makeResult("rejected","unauthorized",null);
+            return makeResult("rejected", "unauthorized", null);
         }
     }
 
     @Override
     public void clientRevoked(String clientId) {
-        CloudTvLanBridge.revoke(a,clientId);
+        CloudTvLanBridge.revoke(a, clientId);
     }
 
     private interface UiTask<T> {
@@ -492,14 +494,14 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
 
         if ("page.open".equals(cmdType)) {
             Object raw = payload.get("page");
-            if (!(raw instanceof Map)) return makeResult("rejected","invalid_payload",null);
+            if (!(raw instanceof Map)) return makeResult("rejected", "invalid_payload", null);
             try {
                 @SuppressWarnings("unchecked")
-                TvPushPage page=TvPushPage.parse((Map<String, ?>)raw);
-                CloudTvTvPages.receive(a,page);
-                return makeResult("applied",null,null);
+                TvPushPage page = TvPushPage.parse((Map<String, ?>) raw);
+                CloudTvTvPages.receive(a, page);
+                return makeResult("applied", null, null);
             } catch (IllegalArgumentException invalid) {
-                return makeResult("rejected","invalid_payload",null);
+                return makeResult("rejected", "invalid_payload", null);
             }
         }
 
@@ -558,7 +560,7 @@ final class MarcoRemoteMovieAdapter implements MarcoRemoteServer.CommandHandler 
             } else if ("menu".equals(action)) {
                 dispatchInAppKey(KeyEvent.KEYCODE_MENU);
             } else if ("settings".equals(action)) {
-                a.open(new MainActivity.Screen(a::settings),true);
+                a.open(new MainActivity.Screen(a::settings), true);
             } else {
                 return makeResult("rejected", "unsupported_capability", null);
             }
