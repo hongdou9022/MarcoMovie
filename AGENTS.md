@@ -1,6 +1,8 @@
 # Marco Movie 仓库开发规范
 
-## CloudTV 客户端升级项目记忆（2026-12-29）
+## CloudTV 客户端升级项目记忆（2026-12-30）
+
+- [CT-133～139 首页、播放、弹幕与观影同步](docs/client-upgrade/android-library/ct133-139.md)。TV 修复首页分批加载的焦点与重复建卡、暂停和取流区间问题。手机和 TV 在后台确认播放边界写盘，保持计时采样和账号隔离。四端分别修正同日多期及弹幕时钟。Windows 本机与显式配对分别验证。旧系统模拟器仍有带音轨时长等待和音频欠载，见[实机清单](docs/client-upgrade/android-library/待验证.md#play)。
 
 - [CT-125～132 四端弹幕、播放交接和同步复核](docs/client-upgrade/android-library/ct125-132.md)。自动内置弹幕按当前段的可见数量补查，保留手选和时间轴保护。TV 与手机播放器继续独立。Windows 可查看各线路进度和单独重试。旧 TV 实验见 [CT-127](docs/client-upgrade/android-library/ct127-tv.md)，真机按[现行清单](docs/client-upgrade/android-library/待验证.md#home)回填。
 
