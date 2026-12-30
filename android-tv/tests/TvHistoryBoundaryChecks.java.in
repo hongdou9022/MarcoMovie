@@ -1,0 +1,234 @@
+package com.cloud.movie.tv;
+
+import android.content.SharedPreferences;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+final class Build { static class VERSION { static int SDK_INT; } }
+final class Prefs {
+    static final String FILE="movie", WATCH_HISTORY="history", FAVORITES="favorites", SELECTED_SITE="site";
+}
+final class NetdiskCookieSync { static boolean recordObservedPluginPref(String name){return false;} }
+final class CspEngine {
+    static SharedPreferences wrapObservedSharedPreferences(String name,SharedPreferences file){return file;}
+}
+final class Cms {
+    static class Site { String key; }
+    static class Config { List<Site> sites; }
+    static String optSafeString(JSONObject row,String key){return row.optString(key,"");}
+}
+final class AppLog {
+    static int warnings;
+    static void i(String tag,String line){}
+    static void w(String tag,String line,Throwable error){warnings++;}
+}
+final class CloudTvTvStation {
+    long serial=1;
+    static CloudTvTvStation of(MainActivity a){return a.station;}
+    long generation(){return serial;}
+    String accountScope(){return "viewer";}
+}
+class Activity {
+    SharedPreferences system;
+    public SharedPreferences getSharedPreferences(String name,int mode){return system;}
+}
+class MainActivity extends Activity {
+    final CloudTvTvStation station=new CloudTvTvStation();
+    final SharedPreferences prefs;
+    boolean privateMode;
+    Cms.Config config;
+    final List<String> recorded=new ArrayList<>();
+    MainActivity(SharedPreferences file){
+        system=file;
+        prefs=TvScopedLibrary.wrap(this,getSharedPreferences(Prefs.FILE,0));
+    }
+    // ACCESSOR
+    // HISTORY
+}
+final class ViewingLibrary {
+    static void record(MainActivity a,String owner,SharedPreferences.Editor edit,String key,
+            JSONArray before,JSONArray after){
+        a.recorded.add(WatchHistory.atPlaybackBoundary()
+                ? (WatchHistory.atRemoteSeek() ? "remote" : "boundary") : "sample");
+    }
+}
+
+final class TvHistoryBoundaryChecks {
+    static int checks;
+    static void check(boolean ok,String msg){
+        if(!ok)throw new AssertionError(msg);
+        checks++;
+    }
+    static void await(CountDownLatch latch) throws Exception {
+        if(!latch.await(4,TimeUnit.SECONDS))throw new AssertionError("stalled queue");
+    }
+    static WatchHistory.Entry entry(int position){
+        WatchHistory.Entry e=new WatchHistory.Entry();
+        e.site="download"; e.id="fixture"; e.title="TV"; e.line="B"; e.episode="2";
+        e.duration=8100000; e.position=position; e.updated=1800000000000L+position;
+        return e;
+    }
+    static int position(String raw){return WatchHistory.read(raw).get(0).resume();}
+
+    // Hold asynchronous writes in a separate queue. An empty commit only waits for work
+    // already in front of it. A cold reader has access to the disk snapshot alone.
+    static final class Disk {
+        final SharedPreferences file;
+        final MainActivity activity;
+        final Object lock, library;
+        final CountDownLatch entered=new CountDownLatch(1), unblock=new CountDownLatch(1);
+        final Queue<String> writes=new ArrayDeque<>();
+        String memory=WatchHistory.upsert("[]",entry(783835)), disk=memory;
+        int applies, commits;
+        boolean fail, throwOnCommit;
+        Disk(int sdk){
+            Build.VERSION.SDK_INT=sdk;
+            file=(SharedPreferences)Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{SharedPreferences.class},(p,m,args)->{
+                switch(m.getName()){
+                    case "getBoolean":return false;
+                    case "getString":synchronized(lockForRead()){return memory;}
+                    case "edit":return editor();
+                    default:throw new AssertionError(m);
+                }
+            });
+            lock=sdk<26?file:new Object();
+            activity=new MainActivity(file);
+            library=activity.getSharedPreferences(Prefs.FILE,0);
+            check((library!=file)==(sdk<26),"legacy monitor separation");
+        }
+        Object lockForRead(){return lock;}
+        void finishWrites(int n){
+            synchronized(lock){
+                for(int i=0;i<n;i++)disk=writes.remove();
+            }
+        }
+        SharedPreferences.Editor editor(){
+            Map<String,Object> changes=new HashMap<>();
+            return (SharedPreferences.Editor)Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{SharedPreferences.Editor.class},(p,m,args)->{
+                String op=m.getName();
+                if(op.startsWith("put")){changes.put((String)args[0],args[1]);return p;}
+                if("apply".equals(op)){
+                    synchronized(lock){
+                        if(changes.containsKey(Prefs.WATCH_HISTORY)){
+                            memory=(String)changes.get(Prefs.WATCH_HISTORY);
+                            writes.add(memory);
+                            applies++;
+                        }
+                    }
+                    return null;
+                }
+                if(!"commit".equals(op))throw new AssertionError(m);
+                check(changes.isEmpty(),"commit must never replay a stale history edit");
+                check(!Thread.holdsLock(WatchHistory.PERSISTENCE_LOCK) && !Thread.holdsLock(library)
+                        && !Thread.holdsLock(file) && !Thread.holdsLock(activity.prefs),"commit under monitor");
+                check(Thread.currentThread().getName().equals("playback-storage"),"wrong thread");
+                check(!WatchHistory.atPlaybackBoundary() && !WatchHistory.atUserSeek()
+                        && WatchHistory.currentCheckpoint()==null,"event leaked into disk wait");
+                int pending;
+                synchronized(lock){pending=writes.size();commits++;}
+                entered.countDown();
+                await(unblock);
+                if(throwOnCommit)throw new IllegalStateException("injected");
+                if(fail)return false;
+                finishWrites(pending);
+                return true;
+            });
+        }
+        Future<String> save(int pos,boolean boundary){
+            return WatchHistory.enqueueUpsert(activity.historyPersistence(),entry(pos),boundary);
+        }
+    }
+
+    static void coldRead(int sdk,boolean before) throws Exception {
+        Disk d=new Disk(sdk);
+        Future<String> saved=d.save(785333,true);
+        Future<String> witness=WatchHistory.STORAGE_EXECUTOR.submit(()->{
+            d.entered.countDown();
+            return d.activity.historyPersistence().readRaw();
+        });
+        try {
+            await(d.entered);
+            check(position(d.activity.historyPersistence().readRaw())==785333,"live reader");
+            check(position(d.disk)==783835,"delayed write fixture");
+            if(!before)check(!saved.isDone() && !witness.isDone(),"storage reported exit before disk");
+        } finally {d.unblock.countDown();}
+        check(saved.get(4,TimeUnit.SECONDS)!=null,"exit failed");
+        String read=witness.get(4,TimeUnit.SECONDS);
+        System.out.printf("API%d live=%d cold=%d applies=%d commits=%d%n",
+                sdk,position(read),position(d.disk),d.applies,d.commits);
+        check(position(d.disk)==(before?783835:785333),"cold resume");
+        check(before || read.equals(d.disk),"full persisted receipt");
+        check(d.applies==1 && d.commits==(before?0:1)
+                && d.activity.recorded.equals(Collections.singletonList("boundary")),"single projection");
+    }
+
+    static void ordinaryAndEqual() throws Exception {
+        Disk d=new Disk(24);
+        d.unblock.countDown();
+        d.save(785333,false).get(4,TimeUnit.SECONDS);
+        check(d.commits==0 && position(d.disk)==783835,"ordinary sample stays asynchronous");
+        d.save(785333,true).get(4,TimeUnit.SECONDS);
+        check(d.applies==1 && d.commits==1 && position(d.disk)==785333,"unchanged final snapshot");
+        check(d.activity.recorded.equals(Collections.singletonList("sample")),"no duplicate projection");
+        WatchHistory.enqueueUpsert(d.activity.historyPersistence(),entry(800000),true,WatchHistory.Seek.REMOTE)
+                .get(4,TimeUnit.SECONDS);
+        check(d.activity.recorded.equals(Arrays.asList("sample","remote")),"seek marker");
+    }
+
+    static void concurrent(boolean restore) throws Exception {
+        Disk d=new Disk(23);
+        Future<String> saved=d.save(785333,true);
+        try {
+            await(d.entered);
+            synchronized(WatchHistory.PERSISTENCE_LOCK){
+                if(restore)WatchHistory.bumpRestoreEpoch();
+                else d.activity.station.serial++;
+                d.file.edit().putString(Prefs.WATCH_HISTORY,WatchHistory.upsert("[]",entry(910000))).apply();
+            }
+        } finally {d.unblock.countDown();}
+        String result=saved.get(4,TimeUnit.SECONDS);
+        if(restore)check(result==null,"superseded restore epoch");
+        d.finishWrites(d.writes.size());
+        check(position(d.memory)==910000 && position(d.disk)==910000 && d.applies==2,"no replay");
+    }
+
+    static void staleBeforeRun(boolean restore) throws Exception {
+        Disk d=new Disk(32);
+        d.unblock.countDown();
+        CountDownLatch gate=new CountDownLatch(1);
+        WatchHistory.STORAGE_EXECUTOR.submit(()->{await(gate);return null;});
+        Future<String> stale=d.save(785333,true);
+        if(restore)WatchHistory.bumpRestoreEpoch();
+        else d.activity.station.serial++;
+        gate.countDown();
+        stale.get(4,TimeUnit.SECONDS);
+        check(d.applies==0 && position(d.memory)==783835 && position(d.disk)==783835,"stale save");
+        if(restore)check(d.commits==0,"stale epoch touched disk");
+    }
+
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        boolean before=Boolean.parseBoolean(args[0]);
+        for(int sdk:new int[]{23,24,26,32})coldRead(sdk,before);
+        if(before)return;
+        ordinaryAndEqual();
+        concurrent(true); concurrent(false);
+        staleBeforeRun(true); staleBeforeRun(false);
+        Disk failure=new Disk(32);
+        failure.unblock.countDown();
+        failure.fail=true;
+        check(failure.save(785333,true).get(4,TimeUnit.SECONDS)==null && AppLog.warnings==1
+                && position(failure.disk)==783835,"failure must not report persistence");
+        failure.throwOnCommit=true;
+        check(failure.save(785333,true).get(4,TimeUnit.SECONDS)==null && AppLog.warnings==2
+                && failure.applies==1,"commit exception reported without rewriting history");
+        failure.throwOnCommit=failure.fail=false;
+        check(failure.save(805500,true).get(4,TimeUnit.SECONDS)!=null && position(failure.disk)==805500,
+                "later progress after failed boundary");
+        System.out.println("PASS TV history boundary checks="+checks);
+    }
+}
