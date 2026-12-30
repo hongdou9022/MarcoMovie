@@ -1,0 +1,226 @@
+package com.cloud.movie;
+
+import android.content.SharedPreferences;
+import android.content.SharedPreferences.Editor;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+class MainActivity {
+    boolean privateMode;
+    SharedPreferences prefs;
+    Cms config;
+    String owner = "alice";
+    String owner() { return owner; }
+    SharedPreferences getSharedPreferences(String name, int mode) { throw new AssertionError(name); }
+    // PERSISTENCE
+}
+
+class CloudTvSession {
+    static MainActivity get(MainActivity a) { return a; }
+}
+class Cms {
+    List<Site> sites;
+    static class Site {
+        String key;
+        static boolean looksLikeNetdiskShareId(String id) { return false; }
+        static boolean isGenericPlaceholderVodId(String id) { return false; }
+    }
+    static String optSafeString(JSONObject row, String k) { return row.optString(k, ""); }
+}
+class CatalogScreen {
+    static Cms.Site findSiteForHistory(List<Cms.Site> sites, String id) { throw new AssertionError(); }
+    static String stripTvScopedKey(String key) { return key; }
+    static String stripSiteNamespace(String key) { return key; }
+}
+class AppLog { static void w(String tag, String message, Throwable cause) {} }
+class ViewingLibrary {
+    // Witness the combined scoped edit, without running the website outbox.
+    static void record(MainActivity a, String owner, Editor edit, String field, JSONArray from, JSONArray to) {
+        if (WatchHistory.atPlaybackBoundary()) {
+            if (!"opening".equals(WatchHistory.writingAnchor())) throw new AssertionError("lost anchor");
+            edit.putString("library.witness", owner + "-" + to.getJSONObject(0).getInt("position"));
+        }
+    }
+}
+
+class HistoryPersistenceChecks {
+    static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    static WatchHistory.Entry entry(String user, int position) {
+        WatchHistory.Entry e = new WatchHistory.Entry();
+        e.site = "ct@" + user + "@source";
+        e.id = "vod";
+        e.title = "test";
+        e.episode = "1";
+        e.position = position;
+        e.duration = 300000;
+        e.updated = 1700000000000L + position;
+        e.resumeAnchor = "opening";
+        return e;
+    }
+
+    // Apply publishes to memory alone. A successful commit drains pending writes on this
+    // file. Reopening never copies from memory, even after STORAGE_EXECUTOR is idle.
+    static class File {
+        final Map<String,Object> memory = new HashMap<>(), disk = new HashMap<>();
+        int applies, commits;
+        boolean fail;
+        Runnable beforeCommit;
+        final SharedPreferences prefs = (SharedPreferences) Proxy.newProxyInstance(
+                File.class.getClassLoader(), new Class[]{SharedPreferences.class}, (p, method, args) -> {
+                    switch (method.getName()) {
+                        case "getString": case "getBoolean": return memory.getOrDefault(args[0], args[1]);
+                        case "edit": return editor();
+                        default: throw new AssertionError(method);
+                    }
+                });
+
+        File() {
+            disk.put(Prefs.WATCH_HISTORY, new JSONArray().put(entry("alice", 60000).json())
+                    .put(entry("bob", 41000).json()).toString());
+            memory.putAll(disk);
+        }
+
+        Editor editor() {
+            Map<String,Object> changes = new HashMap<>();
+            return (Editor) Proxy.newProxyInstance(File.class.getClassLoader(), new Class[]{Editor.class},
+                    (p, method, args) -> {
+                        switch (method.getName()) {
+                            case "putString": case "putBoolean": changes.put((String) args[0], args[1]); return p;
+                            case "apply":
+                                memory.putAll(changes);
+                                applies++;
+                                return null;
+                            case "commit":
+                                check(Thread.currentThread() != android.os.Looper.getMainLooper().getThread(),
+                                        "UI disk write");
+                                check(!Thread.holdsLock(prefs) && !Thread.holdsLock(MobileScopedLibrary.writeLock(prefs)),
+                                        "movie lock held during disk wait");
+                                commits++;
+                                if (beforeCommit != null) beforeCommit.run();
+                                memory.putAll(changes);
+                                if (fail) return false;
+                                disk.clear();
+                                disk.putAll(memory);
+                                return true;
+                            default: throw new AssertionError(method);
+                        }
+                    });
+        }
+
+        MainActivity open() {
+            MainActivity a = new MainActivity();
+            a.prefs = MobileScopedLibrary.wrap(a, prefs);
+            return a;
+        }
+
+        int resume(String user) {
+            MainActivity a = new MainActivity();
+            a.owner = user;
+            a.prefs = MobileScopedLibrary.wrap(a, prefs);
+            return WatchHistory.read(a.historyPersistence().readRaw()).get(0).resume();
+        }
+
+        int restart() {
+            memory.clear();
+            memory.putAll(disk);
+            return resume("alice");
+        }
+    }
+
+    static void expectFailure(WatchHistory.Persistence p, WatchHistory.Entry entry) throws Exception {
+        try {
+            WatchHistory.enqueueUpsert(p, entry, true).get(5, TimeUnit.SECONDS);
+            throw new AssertionError("missing or negative disk receipt treated as success");
+        } catch (ExecutionException expected) {
+            check(expected.getCause() instanceof IllegalStateException, "unexpected failure " + expected);
+        }
+    }
+
+    static void run() throws Exception {
+        File file = new File();
+        WatchHistory.Persistence p = file.open().historyPersistence();
+        WatchHistory.enqueueUpsert(p, entry("alice", 61000), false).get(5, TimeUnit.SECONDS);
+        check(file.applies == 1 && file.commits == 0 && file.resume("alice") == 61000, "timer");
+        WatchHistory.enqueueUpsert(p, entry("alice", 61500), true).get(5, TimeUnit.SECONDS);
+        int memory = file.resume("alice"), restart = file.restart();
+        check(memory == 61500 && restart == memory, "memory=" + memory + " restart=" + restart);
+        check(file.commits == 1 && "alice-61500".equals(file.disk.get("library.witness")), "combined write");
+        check(file.resume("bob") == 41000 && !file.disk.toString().contains("opening"), "scope/anchor");
+
+        // A timer can queue the exact final snapshot. Flush it without emitting a second edit.
+        WatchHistory.Entry same = entry("alice", 63000);
+        WatchHistory.enqueueUpsert(p, same).get(5, TimeUnit.SECONDS);
+        int before = file.applies;
+        check(file.commits == 1, "timer waited for disk");
+        Thread storage = WatchHistory.callOnStorageExecutor(Thread::currentThread);
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        file.beforeCommit = () -> {
+            check(Thread.currentThread() == storage, "escaped single writer");
+            entered.countDown();
+            try {
+                check(release.await(5, TimeUnit.SECONDS), "disk gate");
+            } catch (InterruptedException ex) {
+                throw new AssertionError(ex);
+            }
+        };
+        Future<String> boundary = WatchHistory.enqueueUpsert(p, same, true);
+        try {
+            check(entered.await(5, TimeUnit.SECONDS) && !boundary.isDone(), "premature completion");
+        } finally {
+            release.countDown();
+        }
+        boundary.get(5, TimeUnit.SECONDS);
+        file.beforeCommit = null;
+        check(file.restart() == 63000 && file.applies == before, "identical snapshot");
+
+        file.fail = true;
+        WatchHistory.Entry retry = entry("alice", 64500);
+        expectFailure(p, retry);
+        expectFailure(new MainActivity().historyPersistence(), retry);
+        check(WatchHistory.callOnStorageExecutor(() ->
+                !WatchHistory.atPlaybackBoundary() && WatchHistory.writingAnchor() == null), "leaked event");
+        file.fail = false;
+        WatchHistory.enqueueUpsert(p, retry, true).get(5, TimeUnit.SECONDS);
+        check(file.restart() == 64500, "retry after negative receipt");
+
+        // An intervening writer must win. A second editor replaying an old list loses its changes.
+        file.beforeCommit = () -> file.prefs.edit().putString(Prefs.WATCH_HISTORY, "[]")
+                .putBoolean(WatchHistory.CORRUPTED_PREF, true).apply();
+        WatchHistory.enqueueUpsert(p, entry("alice", 65000), true).get(5, TimeUnit.SECONDS);
+        check("[]".equals(file.disk.get(Prefs.WATCH_HISTORY))
+                && Boolean.TRUE.equals(file.disk.get(WatchHistory.CORRUPTED_PREF)), "replayed old state");
+        file.beforeCommit = null;
+        before = file.commits;
+        WatchHistory.enqueueUpsert(p, entry("alice", 70000), true).get(5, TimeUnit.SECONDS);
+        check(WatchHistory.isCorrupted() && file.commits == before, "corruption guard");
+        check(WatchHistory.enqueueBackupRestore(p, "[]", null).get(5, TimeUnit.SECONDS)
+                && !WatchHistory.isCorrupted() && file.commits == before, "restore");
+
+        File guarded = new File();
+        MainActivity a = guarded.open();
+        a.privateMode = true;
+        WatchHistory.enqueueUpsert(a.historyPersistence(), entry("alice", 71000), true).get(5, TimeUnit.SECONDS);
+        check(guarded.applies == 0 && guarded.commits == 0, "private save");
+        a.privateMode = false;
+        WatchHistory.Persistence stale = a.historyPersistence();
+        a.owner = "bob";
+        a.prefs = MobileScopedLibrary.wrap(a, guarded.prefs);
+        WatchHistory.enqueueUpsert(stale, entry("alice", 72000), true).get(5, TimeUnit.SECONDS);
+        check(guarded.resume("alice") == 60000 && guarded.resume("bob") == 41000, "account switch");
+        System.out.println("PASS mobile history host SDK branch " + android.os.Build.VERSION.SDK_INT
+                + " memory=" + memory + " restart=" + restart + " timer/duplicate/failure/retry/restore/scope");
+    }
+
+    public static void main(String[] args) throws Exception {
+        android.os.Looper.getMainLooper();
+        for (int sdk : new int[]{23, 24, 25, 26, 35}) {
+            android.os.Build.VERSION.SDK_INT = sdk;
+            run();
+        }
+    }
+}
