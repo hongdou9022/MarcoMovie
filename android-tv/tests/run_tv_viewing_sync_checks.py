@@ -17,9 +17,14 @@ import test_cloudtv_library_client as client
 def compile_tv(work, jar, ref):
     # Keep CT55's extraction, schema, clock and actual production collaborators.
     # Extend only the temporary fixture, including its three omitted TV methods.
-    src = TV / "src/main/java/com/cloud/movie/tv/ViewingLibrary.java"
-    code = (subprocess.check_output(["git", "show", ref + ":" + src.relative_to(ROOT).as_posix()],
-                                    cwd=ROOT).decode("utf8") if ref else src.read_text("utf8"))
+    def source(name):
+        src = TV / "src/main/java/com/cloud/movie/tv" / (name + ".java")
+        if ref:
+            return subprocess.check_output(["git", "show", ref + ":" + src.relative_to(ROOT).as_posix()],
+                                           cwd=ROOT).decode("utf8")
+        return src.read_text("utf8")
+
+    code = source("ViewingLibrary")
 
     def method(start, stop):
         begin = code.index("    private " + start)
@@ -53,6 +58,23 @@ def compile_tv(work, jar, ref):
     fixture.write_text(body, "utf8")
     host = fixtures / "Host.java"
     shim = host.read_text("utf8")
+    # CT55 normally supplies an empty poster stub. Measure only the extra hashes
+    # and URL checks inside the TV poster lookup, including on the reference tree.
+    poster = source("LibraryPoster")
+    poster = poster[poster.index("    private static String cacheKey("):poster.index("    interface PosterReady")]
+    cms = source("Cms")
+    start = cms.index("    public static boolean isHttp(")
+    http = cms[start:cms.index("\n    }", start) + 6]
+    poster = poster.replace("LibraryWire.label(", "hash(").replace("Cms.isHttp(", "checked(")
+    stub = 'static class LibraryPoster {static String cached(Object... args){return "";}}'
+    assert shim.count(stub) == 1
+    instrumented = """
+    static class LibraryPoster {
+        static int hashes, checks;
+        static String hash(String key){hashes++;return LibraryWire.label(key);}
+        static boolean checked(String url){checks++;return isHttp(url);}
+    """ + http + "\n" + poster + "}"
+    shim = "import java.net.URL;\n" + shim.replace(stub, instrumented)
     opening = "SQLiteDatabase store=new SQLiteDatabase(new File(path));"
     assert shim.count(opening) == 1
     shim = shim.replace(opening, opening + " ViewingLibrary.readOpens++;")
@@ -101,7 +123,7 @@ def main():
     parser.add_argument("--ref", help="read production sources from a local commit")
     groups = ["rebind", "legacy", "withdraw", "edition", "source", "explicit", "pinned",
               "pinned-sample", "preview", "held", "cold", "cleared", "cleared-v1", "account", "full",
-              "sequence", "overlap", "recovery", "timers", "recheck", "existing", "volume"]
+              "sequence", "overlap", "recovery", "timers", "recheck", "posters", "existing", "volume"]
     parser.add_argument("--case", action="append", choices=groups)
     args = parser.parse_args()
     if not args.jdbc:

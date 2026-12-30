@@ -47,6 +47,7 @@
             case "sequence":case "overlap":case "commit":case "recover":active.deltas(task);break;
             case "timers":active.timers();break;
             case "recheck":active.recheckTimer();break;
+            case "posters":active.posters();break;
             case "sample":case "clear":case "clear-v1":active.sampleBeforeRestart(task);break;
             case "cold":case "cleared":active.cold(task.equals("cleared"));break;
             case "account":active.accounts();break;
@@ -77,6 +78,34 @@
     void pull() throws Exception {
         open();
         try{pages(false,null);project();}finally{db.close();}
+    }
+
+    void posters() throws Exception {
+        seedTv();
+        String address=site+"\nvod", label=LibraryWire.label(address);
+        String cache=setting+"poster.", cover="https://example.test/cover", fallback="http://example.test/library";
+        raw.edit().putString("library."+"b".repeat(64)+".poster."+label,cover).apply();
+        pull();
+        require(card("vod").getString("poster").isEmpty(),"foreign poster");
+        int misses=LibraryPoster.checks;
+        raw.edit().putString(cache+label,"file:///invalid").apply();
+        pull();
+        require(LibraryPoster.checks==misses+2 && card("vod").getString("poster").isEmpty()
+                && cards(Prefs.FAVORITES).getJSONObject(0).getString("poster").isEmpty(),"invalid poster");
+        // A mapped card's history key includes media, while the artwork always uses site + vod.
+        source("binding","show","line","vod","main")
+                .put("scope",new JSONObject().put("kind","absolute").put("from",4).put("to",4));
+        raw.edit().putString(cache+label,cover)
+                .putString(cache+LibraryWire.label(address+"\nshow"),fallback)
+                .putString(cache+LibraryWire.label(prefix+"library-only\nshow"),fallback).apply();
+        pull();
+        require(card("vod").has("cloudMapping") && cover.equals(card("vod").getString("poster")),
+                "mapped poster used the history key");
+        require(fallback.equals(cards(Prefs.FAVORITES).getJSONObject(0).getString("poster")),"library poster");
+        require(LibraryPoster.checks==misses+4,"nonempty URL validation skipped");
+        require(misses==0 && LibraryPoster.hashes==0,
+                "empty checks="+misses+" redundant poster hashes="+LibraryPoster.hashes);
+        require(cover.equals(LibraryPoster.cached(raw,owner,site,"vod")),"source lookup disagrees");
     }
 
     String removeFavorite(String vod) {
@@ -614,9 +643,11 @@
         boolean retry=stage.equals("replay");
         require(inserted==(full?90000:retry?0:1) && deleted==(full||retry?0:2),"unexpected main writes");
         db.queries=0;
+        LibraryPoster.hashes=LibraryPoster.checks=0;
         long projectionStart=System.nanoTime();
         project();
         long done=System.nanoTime();
+        System.out.println(stage+" poster hashes="+LibraryPoster.hashes+" URL checks="+LibraryPoster.checks);
         require(db.queries==51 && db.maxBinds==100 && cursor()==(full?90000:90003),"projection or cursor");
         long rows=scalar("SELECT COUNT(*) FROM entity");
         require(rows==(full?90000:89998),"entity count "+rows);
