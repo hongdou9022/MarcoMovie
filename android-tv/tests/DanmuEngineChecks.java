@@ -1806,6 +1806,15 @@ public final class DanmuEngineChecks {
         return null;
     }
 
+    private static void renderTvAllocationFrame(
+            DanmuSegmentCache cache, LayoutEngine engine, ArrayList<DanmuItem> frame,
+            TextWidthMeasurer measurer, long timeMs) {
+        cache.onPlaybackTick(timeMs, true);
+        cache.fillVisibleWindowSnapshot(timeMs, frame);
+        engine.step(timeMs, frame, 1920, 1080, 24f, 0f, 44f, 0.50f, 6, 48, 8200L,
+                true, true, true, measurer);
+    }
+
     private static void testTvPerFrameZeroRepeatFilterAndZeroAllocPast64Min() throws Exception {
         // M-01 & L-04: TV-side steady-state zero-repeat-filter & zero-allocation verification with
         // active `re:` regex block rules, including past 64 minutes (windowIndex = 180 >= 128).
@@ -1893,48 +1902,19 @@ public final class DanmuEngineChecks {
                     };
             ArrayList<DanmuItem> frameBuf = new ArrayList<>(128);
 
-            // Warm up JIT & fastWindowIndex cache so HotSpot C1/C2 compilation settles before
-            // measuring strict 0-byte per-frame heap allocation.
-            for (int w = 0; w < 400; w++) {
-                long t = baseMs + 4000L + (w % 10) * 16L;
-                cache.onPlaybackTick(t, true);
-                cache.fillVisibleWindowSnapshot(t, frameBuf);
-                tvEngine.step(
-                        t,
-                        frameBuf,
-                        1920,
-                        1080,
-                        24f,
-                        0f,
-                        44f,
-                        0.50f,
-                        6,
-                        48,
-                        8200L,
-                        true,
-                        true,
-                        true,
-                        tvMeasurer);
+            // CT-136: cycling only ten timestamps let HotSpot queue prefixSlot for
+            // C2 compilation during measurement (144 bytes on the calling thread).
+            // Warm the complete trajectory, then measure one fresh pass without retries.
+            final int frames = 120;
+            final long first = baseMs + 4100L;
+            for (int pass = 0; pass < 16; pass++) {
+                tvEngine.reset();
+                for (int f = -1; f < frames; f++) {
+                    renderTvAllocationFrame(cache, tvEngine, frameBuf, tvMeasurer, first + f * 16L);
+                }
             }
             tvEngine.reset();
-            cache.onPlaybackTick(baseMs + 4084L, true);
-            cache.fillVisibleWindowSnapshot(baseMs + 4084L, frameBuf);
-            tvEngine.step(
-                    baseMs + 4084L,
-                    frameBuf,
-                    1920,
-                    1080,
-                    24f,
-                    0f,
-                    44f,
-                    0.50f,
-                    6,
-                    48,
-                    8200L,
-                    true,
-                    true,
-                    true,
-                    tvMeasurer);
+            renderTvAllocationFrame(cache, tvEngine, frameBuf, tvMeasurer, first - 16L);
 
             com.sun.management.ThreadMXBean sunMx = resolveSunThreadMxBean();
             long tid = Thread.currentThread().getId();
@@ -1944,26 +1924,8 @@ public final class DanmuEngineChecks {
             }
             long evalBeforeSteady = initialFilter.getEvaluationCount();
             long allocBefore = sunMx != null ? sunMx.getThreadAllocatedBytes(tid) : -1L;
-            for (int f = 0; f < 120; f++) {
-                long t = baseMs + 4100L + f * 16L;
-                cache.onPlaybackTick(t, true);
-                cache.fillVisibleWindowSnapshot(t, frameBuf);
-                tvEngine.step(
-                        t,
-                        frameBuf,
-                        1920,
-                        1080,
-                        24f,
-                        0f,
-                        44f,
-                        0.50f,
-                        6,
-                        48,
-                        8200L,
-                        true,
-                        true,
-                        true,
-                        tvMeasurer);
+            for (int f = 0; f < frames; f++) {
+                renderTvAllocationFrame(cache, tvEngine, frameBuf, tvMeasurer, first + f * 16L);
             }
             long allocAfter = sunMx != null ? sunMx.getThreadAllocatedBytes(tid) : -1L;
             long evalAfterSteady = initialFilter.getEvaluationCount();
