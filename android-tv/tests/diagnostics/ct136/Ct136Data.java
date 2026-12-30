@@ -71,6 +71,24 @@ final class Ct136Data {
         return Math.round(Math.round(frame * 1000f / hz) * speed);
     }
 
+    // The View reads this clock even between batches. Never publish the exclusive
+    // endpoint as a media position when there is no corresponding bitmap frame.
+    static final class Ticks {
+        final int hz;
+        final float speed;
+        int frames, at;
+
+        Ticks(int hz, float speed) { this.hz = hz; this.speed = speed; }
+
+        boolean advance() {
+            int next = mediaMs(frames, hz, speed);
+            if (next >= 60000) return false;
+            at = next;
+            frames++;
+            return true;
+        }
+    }
+
     static int stepBound(int hz, float speed) {
         return (int) Math.ceil(Math.ceil(1000d / hz) * speed);
     }

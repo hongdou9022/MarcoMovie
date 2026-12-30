@@ -101,9 +101,9 @@ def main():
                     jar.write(file, file.relative_to(folder).as_posix())
         check_jar(archive)
         host = work / "host"
-        compile_java(host, [probe, json_jar], QA / "host/Ct136Host.java")
+        compile_java(host, [probe, product, json_jar], QA / "host/Ct136Host.java")
         run(resolve_jdk_bin() / ("java" + SUFFIX), "-Dfile.encoding=UTF-8", "-cp",
-            os.pathsep.join(map(str, [host, probe, json_jar])), "com.cloud.movie.tv.Ct136Host", SAMPLE)
+            os.pathsep.join(map(str, [host, probe, product, json_jar])), "com.cloud.movie.tv.Ct136Host", SAMPLE)
         if not args.host_only:
             package(work, probe, [product, *jars], apk if args.apk else work / "unsigned.apk")
 
