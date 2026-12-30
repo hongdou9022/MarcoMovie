@@ -11,7 +11,10 @@ assert 'id.equals(video.id)' in helper and 'Cms.isHttp(video.poster)' in helper
 assert 'active.size() >= 3' in helper and 'failed.containsKey(key)' in helper
 assert 'row.optString("poster").isEmpty()' in helper
 assert 'Prefs.FAVORITES, Prefs.WATCH_HISTORY' in helper
-assert 'LibraryPoster.cached(raw,owner,site,id)' in library
+assert 'LibraryPoster.cached(raw,owner,src.label())' in library
+assert 'LibraryPoster.cached(raw,owner,label)' in library
+assert 'String sourceLabel = LibraryWire.label(site + "\\n" + id);' in helper
+assert 'String key = cacheKey(owner, sourceLabel);' in helper
 assert 'LibraryPoster.load(a, site, id, image)' in binding
 assert 'getGlobalVisibleRect(bounds)' in binding
 page=(src/'TvV17MineScreen.java').read_text("utf8")
