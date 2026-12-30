@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.cloud.movie;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.DatabaseUtils;
+import android.database.sqlite.SQLiteDatabase;
+import android.os.Handler;
+import java.io.*;
+import java.net.URL;
+import java.util.*;
+import org.json.*;
+
+/** Production slices are inserted into this class in a temporary directory only. */
+final class ViewingLibrary implements AutoCloseable {
+    private static final class Prefs {
+        // PREF_KEYS
+    }
+    private static final class WatchHistory {
+        // REVISION
+    }
+    private static final class LibraryPoster {
+        // POSTER
+    }
+    private abstract static class MobileScopedLibrary implements SharedPreferences {
+        // LOCK
+    }
+    private static final class Cms {
+        static final class Config { List<Site> sites; }
+        static final class Site { String key; String[] alternateKeys; }
+        // HTTP_TEST
+    }
+    private static final class CloudTvManagedSites {
+        static boolean tagged(Cms.Site site) { throw new AssertionError("unexpected site"); }
+    }
+
+    // No UI or configured sites. File resolution is limited to this new sandbox run.
+    static final class MainActivity {
+        final Context app;
+        final String run;
+        final File folder;
+        final boolean privateMode = false;
+        final Cms.Config config = null;
+        final MainActivity current = null;
+        Runnable historyChanged, favoritesChanged, libraryResume;
+        Handler ui;
+        boolean foreground;
+        MainActivity(Context app, String run, File folder) {
+            this.app = app;
+            this.run = run;
+            this.folder = folder;
+        }
+        File getNoBackupFilesDir() { return folder; }
+        SharedPreferences getSharedPreferences(String name, int mode) {
+            require(Prefs.FILE.equals(name) && mode == Context.MODE_PRIVATE, "unexpected preferences");
+            return app.getSharedPreferences(folder.getName(), mode);
+        }
+        boolean available(Cms.Site site) { throw new AssertionError("unexpected configuration"); }
+        boolean isDestroyed() { throw new AssertionError("unexpected UI"); }
+        boolean isFinishing() { throw new AssertionError("unexpected UI"); }
+    }
+
+    private static void require(boolean ok, String what) {
+        if (!ok) throw new AssertionError(what);
+    }
+
+    final long epoch = 1;
+    final JSONArray log = new JSONArray();
+    Runnable beforeReply;
+    BufferedReader snapshotInput;
+    int pagesRead, pulls;
+
+    // REPLIES
+
+    private JSONObject simulate(String path, JSONObject body) throws Exception {
+        require("me/library/sync".equals(path) && body.getLong("cursor") == 90000
+                && body.getInt("limit") == 100 && body.getInt("schemaVersion") == 2
+                && body.getJSONArray("operations").length() == 0 && !body.has("page"), "delta request");
+        pulls++;
+        return delta(90000, true);
+    }
+
+    // PRODUCTION
+
+    static ViewingLibrary connect(Context context, File dir, String run, boolean cold) throws Exception {
+        ViewingLibrary v = new ViewingLibrary(new MainActivity(context, run, dir));
+        if (!cold) {
+            require(v.raw.getAll().isEmpty(), "preferences not empty");
+            require(WorkerPreferences.persist(v.raw.edit().putInt(v.setting + "wire", 2)), "save schema");
+        }
+        v.wireVersion = v.raw.getInt(v.setting + "wire", -1);
+        require(v.wireVersion == 2, "persisted schema");
+        v.open();
+        return v;
+    }
+
+    void merge(boolean full) throws Exception {
+        pages(full, null);
+        require(cursor() == (full ? 90000 : 90002), "cursor after merge");
+    }
+
+    void restoreOldCursor() {
+        require(WorkerPreferences.persist(raw.edit().putLong(setting + "cursor", 90000)), "restore cursor");
+    }
+
+    void renderCards() throws Exception { project(); }
+    @Override public void close() { db.close(); }
+
+    String historyText() { return raw.getString(Prefs.WATCH_HISTORY, ""); }
+    String favoriteText() { return raw.getString(Prefs.FAVORITES, ""); }
+
+    // Android can pool read-only connections. Pin only the diagnostic reads to the
+    // primary connection, outside the measured production transactions.
+    long[] counters() {
+        db.beginTransaction();
+        try {
+            long[] c = {scalar("SELECT total_changes()"), scalar("SELECT changes()")};
+            db.setTransactionSuccessful();
+            return c;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private long scalar(String sql) { return DatabaseUtils.longForQuery(db, sql, null); }
+
+    JSONObject storage() throws Exception {
+        db.beginTransaction();
+        try {
+            JSONObject sizes = new JSONObject().put("journal",
+                    DatabaseUtils.stringForQuery(db, "PRAGMA journal_mode", null))
+                    .put("dbLogical", scalar("PRAGMA page_count") * scalar("PRAGMA page_size"))
+                    .put("tempStore", scalar("PRAGMA temp_store"));
+            if (readBack) {
+                long unit = scalar("PRAGMA temp.page_size");
+                long pages = scalar("PRAGMA temp.page_count");
+                sizes.put("tempAllocated", pages * unit)
+                        .put("tempUsed", (pages - scalar("PRAGMA temp.freelist_count")) * unit);
+            }
+            db.setTransactionSuccessful();
+            return sizes;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    JSONObject validate(boolean full) throws Exception {
+        long entities = scalar("SELECT count(*) FROM entity");
+        int favorites = full ? 5000 : 4999;
+        require(entities == (full ? 90000 : 89999) && cursor() == (full ? 90000 : 90002), "rows/cursor");
+        require(scalar("SELECT count(*) FROM entity WHERE kind='favorite'") == favorites
+                && scalar("SELECT count(*) FROM entity WHERE kind='history'") == 5000, "entity counts");
+        JSONObject p = find("progress", "work-00000\ncut\ns02-e6");
+        require(p.getLong("positionMs") == (full ? 7000 : 6500)
+                && (full || p.getLong("_rev") == 90001), "cut progress");
+        require(find("progress", "work-00000\nmain\ns02-e6").getLong("positionMs") == 57000,
+                "cross-edition mutation");
+        require((find("favorite", "work-00000") != null) == full, "favorite tombstone");
+        checkCards(historyText(), true, full);
+        checkCards(favoriteText(), false, full);
+        return new JSONObject().put("entities", entities).put("cursor", cursor())
+                .put("history", 5000).put("favorites", favorites).put("cutMs", p.getLong("positionMs"));
+    }
+
+    private void checkCards(String text, boolean history, boolean full) throws Exception {
+        JSONArray cards = new JSONArray(text);
+        require(cards.length() == (history || full ? 5000 : 4999), "card count");
+        for (int i = 0; i < cards.length(); i++) {
+            int n = 4999 - i;
+            JSONObject card = cards.getJSONObject(i);
+            require((prefix + "line-0").equals(card.getString("site"))
+                    && ("vod-" + n).equals(card.getString("id"))
+                    && ("受控剧集 " + n).equals(card.getString("title")), "card identity " + n);
+            if (history) {
+                require(String.format(Locale.ROOT, "work-%05d", n).equals(card.getString("cloudMedia"))
+                        && "cut".equals(card.getString("cloudEdition"))
+                        && "s02-e6".equals(card.getString("cloudEpisode"))
+                        && card.getLong("position") == (!full && n == 0 ? 6500 : 7000 + n),
+                        "history projection " + n);
+            }
+        }
+    }
+}
