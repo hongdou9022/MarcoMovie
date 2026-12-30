@@ -1242,13 +1242,15 @@ public final class DanmuSegmentCache implements AutoCloseable {
                 long durationMs, int maxRows, int blockedRows) {
             int rows = Math.max(MIN_ROWS, Math.min(MAX_SUPPORTED_LANES, maxRows));
             double vCurr = (viewWidthPx + textWidthPx) / (double) durationMs;
-            double arriveLeftMs = startMs + (viewWidthPx / vCurr);
+            // A faster follower closes the gap until the leading tail leaves the screen.
+            // Its head must still be at least CLEARANCE_PX from the left edge at that instant.
+            double headAtClearanceMs = startMs + (viewWidthPx - CLEARANCE_PX) / vCurr;
             for (int r = 0; r < rows; r++) {
                 if ((blockedRows & (1 << r)) != 0) continue;
                 if ((double) startMs < entryClearTimeMs[r]) continue;
-                if (vCurr > prevVelocity[r] && arriveLeftMs < tailExitTimeMs[r]) continue;
+                if (vCurr > prevVelocity[r] && headAtClearanceMs < tailExitTimeMs[r]) continue;
                 entryClearTimeMs[r] = startMs + (textWidthPx + CLEARANCE_PX) / vCurr;
-                tailExitTimeMs[r] = startMs + durationMs + (CLEARANCE_PX / vCurr);
+                tailExitTimeMs[r] = startMs + durationMs;
                 prevVelocity[r] = vCurr;
                 return r;
             }

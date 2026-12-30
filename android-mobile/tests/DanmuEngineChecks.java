@@ -629,7 +629,42 @@ public final class DanmuEngineChecks {
         }
     }
 
+    private static void testMobileTailClearance() {
+        // CT-136 sample 9: isolate two rows arriving 1807 ms apart in a 720 px viewport.
+        LayoutEngine engine = new LayoutEngine();
+        long duration = LayoutEngine.computeScrollDurationMs(false, 1.5f);
+        List<DanmuItem> pair = Arrays.asList(
+                new DanmuItem("lead", 179, 1, 0xffffff, "short"),
+                new DanmuItem("follow", 1986, 1, 0xffffff, "long"));
+        TextWidthMeasurer widths = text -> "short".equals(text) ? 120f : 360f;
+        float minGap = Float.POSITIVE_INFINITY;
+        for (long now = 179; now < 179 + duration; now++) {
+            engine.step(now, pair, 720, 1280, 24, 0, 88, 1, 1, 120, duration,
+                    true, true, true, widths);
+            if (now < 1986) continue;
+            ActiveSlot a = activeScroll(engine, "lead"), b = activeScroll(engine, "follow");
+            if (a == null || b == null || a.lane != b.lane || b.startMs != 1986)
+                throw new AssertionError("Safe faster scroll rejected or delayed at " + now);
+            minGap = Math.min(minGap, b.x - (a.x + a.widthPx));
+        }
+        check(minGap >= LayoutEngine.CLEARANCE_PX && minGap < 26,
+                "Faster scroll keeps 24 px through the last shared frame (" + minGap + "px)");
+
+        // At the leading tail's exit, the trailing head is at 23.87 px or 24.09 px.
+        engine.reset();
+        engine.allocateScrollLane(0, 720, 120, duration, 1);
+        check(engine.allocateScrollLane(1801, 720, 360, duration, 1) == -1
+                        && engine.allocateScrollLane(1802, 720, 360, duration, 1) == 0,
+                "One millisecond across the left edge clearance threshold");
+        engine.reset();
+        engine.allocateScrollLane(0, 720, 360, duration, 1);
+        check(engine.allocateScrollLane(1801, 720, 120, duration, 1) == -1
+                        && engine.allocateScrollLane(1802, 720, 120, duration, 1) == 0,
+                "Slower followers still need 24 px at the right edge");
+    }
+
     private static void testCollisionFreeLinearKinematics() {
+        testMobileTailClearance();
         LayoutEngine engine = new LayoutEngine();
         final float viewW = 1920f;
         final long duration = 7600L;
