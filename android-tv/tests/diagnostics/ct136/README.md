@@ -34,6 +34,23 @@ adb -s $serial shell am instrument -w -r -e samples all -e hz 60 -e profile both
 - 探针检查每窗确有填充像素、没有提前入画、两窗唯一入画数之和等于引擎累计入画次数、同时可见峰值不超过 64。全隐藏另验无活动槽、无文字填充、全图透明和恢复后确有像素。不能挂载私有显示或缺少业务接口会失败，记录错误阶段和代码位置。
 - `COMPLETE` 表示上述检查通过。迟到和未显示量仍需按样本、样式、步长、设备及字宽误差比较。10 Hz 用于连通性检查。对照[宿主历史结果](../../../../docs/client-upgrade/android-library/ct136-tv.md)时选 60 Hz，比较 `slots` 与历史几何可见数。不能用宿主估算量充当 Android 像素结果。
 
+## 离线验收已采集的日志
+
+把上面每条 `am instrument -w -r` 命令的完整标准输出分别保存为一个文件，保留原始状态行和返回码。支持 UTF-8 和带 BOM 的 UTF-16。已有日志可直接校验，无需 ADB、JDK 或重新打包。以下路径是示例。
+
+```powershell
+$check = 'android-tv/tests/diagnostics/ct136/check_log.py'
+python -B -X utf8 $check build/ct133/qa/drawt-full.log --csv build/ct133/qa/drawt-full.csv
+python -B -X utf8 $check build/ct133/qa/drawt-short.log --short --csv build/ct133/qa/drawt-short.csv
+python -B -X utf8 android-tv/tests/diagnostics/ct136/test_check_log.py -v
+```
+
+- [校验脚本](check_log.py)默认验收 `all`、60 Hz、两种样式、开启隐藏恢复的 40 组 80 窗。加 `--short` 验收 `upper,lower,drama0,drama30`、10 Hz、默认样式、开启隐藏恢复的 8 组 16 窗。两者均含 1 倍和 1.5 倍，不会把截断的完整日志当成短测。
+- 按探针输出顺序核对各组身份、计数、时间网格、字宽来源和耗时，要求每条状态码为 1，末尾有正确的 `COMPLETE` 组数和 `INSTRUMENTATION_CODE: -1`。全隐藏要求每组记录 `ink=0`，恢复位置须为该分钟绝对起点加 19,000 毫秒。探针确认恢复后出现新像素才会输出 `HIDDEN`，没有输出恢复后的像素数量。
+- 用夹具核对原时间戳归窗、可观测时间范围和末尾截断。前 30 秒的条目可在后 30 秒才入画，第二窗的首次时刻以第二窗起点为零。每窗都要求有实报的 `ink`、`early=0` 和相符的缺失分项，两窗 `slots` 之和要等于该组 `admissions`。允许如实报告迟到、未显示和仅几何相交。日志没有逐条像素或原始位图，离线检查只能核对探针汇总，不能重新测量像素或独立证明设备来源。
+- 成功输出 `PASS CT136` 和各窗合计，退出码为 0。缺窗、重复、错组、计数矛盾或失败码均报错并返回非零。可省略 `--csv`。指定时须在已有目录中使用新的 CSV 文件名，通过后才写入，每窗一行，UTF-8 带 BOM。隐藏时的 `ink` 单列为 `hiddenInk`。汇总耗时应按 `sample,profile,speed,hz` 每组取一次 `COST` 字段，整份日志只取一次 `assetUs`。
+- [离线测试](test_check_log.py)用合成日志校验两种规模、跨窗、缺失与拒绝条件，不产生设备实测结果。
+
 ## 计量口径
 
 真实 Android 主线程在私有显示上挂载 TV 业务视图。禁止父容器另画子视图，显式调用 `DanmakuView.draw`，每帧清空 1920 × 1080 的 ARGB 软件位图。采用真实 `Paint` 和默认或经典 TV 配置。用“测”和“0”构造近似目标字宽的独立占位字符串，ID 保留样本行号，按时间稳定排序。以 `setLegacyItems` 注入整个分钟，每分钟独立起跑，前后相邻分钟没有数据。
