@@ -1,0 +1,311 @@
+package local.ct138.tv;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.database.DatabaseUtils;
+import android.database.sqlite.SQLiteDatabase;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import java.io.*;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import org.json.*;
+
+public final class StorageProbe extends Instrumentation {
+    private String verify;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        verify = args == null ? null : args.getString("verify");
+        start();
+    }
+
+    @Override public void onStart() {
+        try {
+            Context context = getTargetContext();
+            require("local.ct138.tv".equals(context.getPackageName()), "wrong target");
+            boolean cold = verify != null;
+            String id = cold ? verify : UUID.randomUUID().toString().replace("-", "");
+            require(id.matches("[a-f0-9]{32}"), "invalid run id");
+            MainActivity session = new MainActivity(context, id, cold);
+            report("run=" + id + " cold=" + cold + " pid=" + android.os.Process.myPid()
+                    + " api=" + android.os.Build.VERSION.SDK_INT + " heapLimit=" + Runtime.getRuntime().maxMemory());
+            ViewingLibrary client = new ViewingLibrary(session);
+            client.exercise(this, cold);
+            finish(Activity.RESULT_OK, output("PASS verify=" + id));
+        } catch (Throwable failure) {
+            finish(Activity.RESULT_CANCELED, output("FAIL " + Log.getStackTraceString(failure)));
+        }
+    }
+
+    private static Bundle output(String message) {
+        Bundle bundle = new Bundle();
+        bundle.putString("stream", "CT138 TV " + message + "\n");
+        return bundle;
+    }
+
+    private void report(String message) { sendStatus(1, output(message)); }
+
+    private static void require(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    // Session boundary only. The database and the preferences implementation belong to Android.
+    private static final class MainActivity {
+        final Context context;
+        final String owner, prefs;
+        final File root, dbFile, xml, done;
+        final boolean privateMode = false;
+        final Object current = null;
+
+        MainActivity(Context context, String id, boolean cold) throws IOException {
+            this.context = context;
+            owner = id + id;
+            prefs = "ct138_" + id;
+            root = new File(context.getNoBackupFilesDir(), prefs);
+            dbFile = new File(root, "library-" + owner + ".db");
+            xml = new File(context.getApplicationInfo().dataDir, "shared_prefs/" + prefs + ".xml");
+            done = new File(root, "complete");
+            if (cold) {
+                require(done.isFile() && dbFile.isFile() && xml.isFile(), "missing completed run");
+                try (DataInputStream marker = new DataInputStream(new FileInputStream(done))) {
+                    require(marker.readInt() != android.os.Process.myPid()
+                            && !ViewingLibrary.PROCESS.equals(marker.readUTF()), "same process");
+                }
+            } else {
+                require(root.mkdir() && !xml.exists() && !new File(xml + ".bak").exists(), "not empty");
+            }
+        }
+
+        File getNoBackupFilesDir() { return root; }
+
+        SharedPreferences getSharedPreferences(String name, int mode) {
+            require(Prefs.FILE.equals(name) && mode == Context.MODE_PRIVATE, "unexpected prefs");
+            return context.getSharedPreferences(prefs, mode);
+        }
+
+        BufferedReader asset(String name) throws IOException {
+            return new BufferedReader(new InputStreamReader(context.getAssets().open(name), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static final class CloudTvTvStation {
+        final MainActivity session;
+        BufferedReader stream;
+        String delta;
+        int pages, pulls;
+
+        CloudTvTvStation(MainActivity a) { session = a; }
+        static CloudTvTvStation of(MainActivity a) { return new CloudTvTvStation(a); }
+        long generation() { return 1; }
+        String accountScope() { return session.owner; }
+        String deviceId() { return "ct138"; }
+        void assertGeneration(long expected) { require(generation() == expected, "generation"); }
+        static final class R { int code = 200; String raw; long revision; }
+
+        R api(long gen, String path, String method, JSONObject body, Object unused, int wire) throws Exception {
+            assertGeneration(gen);
+            require(wire == 2, "wire");
+            R reply = new R();
+            if (stream != null) {
+                String token = pages == 0 ? "" : "&page=page." + (100 * pages);
+                require(("me/library/snapshot?limit=100" + token).equals(path) && method.equals("GET")
+                        && body == null && pages < 900, "snapshot request " + pages);
+                reply.raw = stream.readLine();
+                require(reply.raw != null, "missing page " + pages);
+                pages++;
+            } else {
+                require("me/library/sync".equals(path) && method.equals("POST") && delta != null
+                        && body.getLong("cursor") == 90000 && body.getInt("schemaVersion") == 2
+                        && body.getInt("limit") == 100 && body.getJSONArray("operations").length() == 0
+                        && !body.has("page") && pulls < 2, "unexpected sync request");
+                reply.raw = delta;
+                pulls++;
+            }
+            return reply;
+        }
+    }
+
+    private static final class Prefs {
+        // TV_KEYS
+    }
+
+    private static final class LibraryPoster {
+        // TV_POSTER
+    }
+
+    private static final class Cms {
+        // TV_HTTP
+    }
+
+    private static final class ViewingLibrary {
+        // TV_CLIENT
+
+        // The synthetic session has no configured sites or visible screen.
+        static Set<String> availableSiteKeys(MainActivity a, String owner) { return Collections.emptySet(); }
+        void notifyLibraryPage(Object screen, boolean history, boolean favorites) {
+            require(screen == null, "unexpected UI");
+        }
+
+        JSONArray cards(String field) throws JSONException { return new JSONArray(raw.getString(field, "[]")); }
+
+        long number(String sql) { return DatabaseUtils.longForQuery(db, sql, null); }
+
+        // Force the primary connection for connection-local counters and TEMP, even with WAL readers.
+        long[] counters(boolean staged) {
+            db.beginTransaction();
+            try {
+                long total = number("SELECT total_changes()");
+                long[] values = staged ? new long[]{total, number("SELECT changes()"),
+                        number("SELECT count(*) FROM temp.pages"),
+                        number("PRAGMA temp.page_count") * number("PRAGMA temp.page_size")}
+                        : new long[]{total};
+                db.setTransactionSuccessful();
+                return values;
+            } finally {
+                db.endTransaction();
+            }
+        }
+
+        void exercise(StorageProbe probe, boolean cold) throws Exception {
+            wireVersion = 2;
+            if (!cold) require(raw.getAll().isEmpty(), "nonempty prefs");
+            Sampler files = new Sampler(a);
+            files.start();
+            try {
+                open();
+                probe.report("sqlite=" + DatabaseUtils.stringForQuery(db, "SELECT sqlite_version()", null)
+                        + " journal=" + DatabaseUtils.stringForQuery(db, "PRAGMA journal_mode", null)
+                        + " pageSize=" + number("PRAGMA page_size"));
+                if (cold) {
+                    probe.report("cold persisted before project " + verifyState(false) + " " + files.readings());
+                    Map<String, ?> previous = raw.getAll();
+                    long start = SystemClock.elapsedRealtime();
+                    project();
+                    long elapsed = SystemClock.elapsedRealtime() - start;
+                    String state = verifyState(false);
+                    require(previous.equals(raw.getAll()), "cold projection changed prefs");
+                    probe.report("cold project_ms=" + elapsed + " " + state);
+                    return;
+                }
+                try (BufferedReader stream = a.asset("pages.jsonl")) {
+                    account.stream = stream;
+                    measure(probe, files, "snapshot");
+                    require(account.pages == 900 && stream.readLine() == null, "page count");
+                    account.stream = null;
+                }
+                try (BufferedReader stream = a.asset("delta.json")) {
+                    account.delta = stream.readLine();
+                }
+                measure(probe, files, "delta");
+                Map<String, ?> previous = raw.getAll();
+                // Simulate a restored cursor with SQLite changes already durable.
+                require(WorkerPreferences.persist(raw.edit().putLong(setting + "cursor", 90000)), "rewind");
+                measure(probe, files, "replay");
+                require(previous.equals(raw.getAll()) && account.pulls == 2, "non-idempotent replay");
+            } finally {
+                try {
+                    if (db != null) db.close();
+                } finally {
+                    files.running = false;
+                    files.join();
+                    probe.report("closed " + files.readings() + " peaks=" + Arrays.toString(files.peaks)
+                            + " samples=" + files.count);
+                }
+            }
+            try (DataOutputStream marker = new DataOutputStream(new FileOutputStream(a.done))) {
+                marker.writeInt(android.os.Process.myPid());
+                marker.writeUTF(PROCESS);
+            }
+        }
+
+        void measure(StorageProbe probe, Sampler files, String stage) throws Exception {
+            boolean full = stage.equals("snapshot"), retry = stage.equals("replay");
+            long before = counters(false)[0];
+            long start = SystemClock.elapsedRealtimeNanos();
+            pages(full, null);
+            long applied = SystemClock.elapsedRealtimeNanos();
+            files.sample();
+            // All staged keys are distinct. Subtract the TEMP inserts and cross-check
+            // the final INSERT's changes() separately from the guarded DELETEs.
+            long[] after = counters(true);
+            long inserts = after[1], deletes = after[0] - before - after[2] - inserts;
+            probe.report(String.format(Locale.ROOT,
+                    "%s apply_ms=%.1f staged=%d inserts=%d deletes=%d tempLogical=%d",
+                    stage, (applied - start) / 1e6, after[2], inserts, deletes, after[3]));
+            require(after[2] == (full ? 90000 : 3) && inserts == (full ? 90000 : retry ? 0 : 1)
+                    && deletes == (full || retry ? 0 : 2), "unexpected main writes");
+            start = SystemClock.elapsedRealtimeNanos();
+            project();
+            long projected = SystemClock.elapsedRealtimeNanos();
+            int bytes = 0;
+            for (String field : new String[]{Prefs.WATCH_HISTORY, Prefs.FAVORITES})
+                bytes += raw.getString(field, "").getBytes(StandardCharsets.UTF_8).length;
+            probe.report(String.format(Locale.ROOT, "%s project_ms=%.1f cardBytes=%d %s",
+                    stage, (projected - start) / 1e6, bytes, files.readings()));
+            probe.report(stage + " verified " + verifyState(full));
+        }
+
+        String verifyState(boolean full) throws Exception {
+            require(a.dbFile.length() > 0 && a.xml.length() > 0, "missing storage files");
+            require(cursor() == (full ? 90000 : 90003), "cursor");
+            long rows = number("SELECT count(*) FROM entity");
+            require(rows == (full ? 90000 : 89998), "rows " + rows);
+            JSONObject point = find("progress", "work-00000\ncut\ns02-e6");
+            require(point.getLong("_rev") == (full ? 18 : 90001)
+                    && point.getInt("positionMs") == (full ? 7000 : 57321), "cut progress");
+            require((find("favorite", "work-00001") != null) == full
+                    && (find("history", "work-00002") != null) == full, "tombstones");
+            // TV_CARD_CHECKS
+            require(number("SELECT count(*) FROM entity WHERE kind='history'") == history.length()
+                    && number("SELECT count(*) FROM entity WHERE kind='favorite'") == favorites.length(),
+                    "table/card count mismatch");
+            return "cursor=" + cursor() + " rows=" + rows + " history=" + history.length()
+                    + " favorites=" + favorites.length() + " positionMs=" + point.getInt("positionMs");
+        }
+    }
+
+    // Sample File.length() only. The sampler never touches a SQLite connection.
+    private static final class Sampler extends Thread {
+        final File[] files;
+        final long[] peaks = new long[8];
+        volatile boolean running = true;
+        int count;
+
+        Sampler(MainActivity a) {
+            super("ct138-file-sizes");
+            files = new File[]{a.dbFile, new File(a.dbFile + "-wal"), new File(a.dbFile + "-shm"),
+                    new File(a.dbFile + "-journal"), a.xml, new File(a.xml + ".bak")};
+        }
+
+        String readings() { return "files=" + Arrays.toString(sample()); }
+
+        synchronized long[] sample() {
+            long[] sizes = new long[peaks.length];
+            for (int i = 0; i < files.length; i++) {
+                sizes[i] = files[i].length();
+                if (i < 4) sizes[6] += sizes[i];
+                sizes[7] += sizes[i];
+            }
+            for (int i = 0; i < sizes.length; i++) peaks[i] = Math.max(peaks[i], sizes[i]);
+            count++;
+            return sizes;
+        }
+
+        @Override public void run() {
+            try {
+                while (running) {
+                    sample();
+                    Thread.sleep(5);
+                }
+            } catch (InterruptedException stop) {
+                interrupt();
+            }
+        }
+    }
+}
