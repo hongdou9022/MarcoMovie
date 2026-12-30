@@ -528,7 +528,34 @@ public final class PlaybackChecks {
                 checks++;
             }
         }
-        for (int bad = 0; bad < 6; bad++) {
+        check(soak.rejection().isEmpty());
+        try {
+            soak.record(start + 7203000, position + 7202000, 50501, 21701);
+            check(false);
+        } catch (IllegalStateException expected) {
+            check(soak.rejection().startsWith("CT135 REJECT n=243 gate=COMPLETE "));
+        }
+        PlaybackSoak invalidData = new PlaybackSoak(30, trace);
+        try {
+            invalidData.record(500, 200, -1, 2);
+            check(false);
+        } catch (IllegalStateException expected) {
+            check(invalidData.rejection().startsWith("CT135 REJECT n=1 gate=INVALID "));
+            check(!invalidData.rejection().contains("Step="));
+        }
+        for (PlaybackSoak.Gate gate : PlaybackSoak.Gate.values()) {
+            PlaybackSoak checked = new PlaybackSoak(30, trace);
+            checked.check(true, gate);
+            check(checked.rejection().isEmpty());
+            try {
+                checked.check(false, gate);
+                check(false);
+            } catch (IllegalStateException expected) {
+                check(checked.rejection().equals("CT135 REJECT n=1 gate=" + gate + "\n"));
+            }
+        }
+        String[] gates = {"CLOCK", "POSITION", "JUMP", "AUDIO", "VIDEO", "VIDEO"};
+        for (int bad = 0; bad < gates.length; bad++) {
             PlaybackSoak sample = new PlaybackSoak(30, trace);
             check(!sample.record(1000, 5000, 2, 3));
             try {
@@ -536,8 +563,22 @@ public final class PlaybackChecks {
                         bad == 3 ? 2 : 55, bad == 4 ? 3 : bad == 5 ? 0 : 66);
                 check(false);
             } catch (IllegalStateException expected) {
-                checks++;
+                check(sample.rejection().startsWith("CT135 REJECT n=2 gate=" + gates[bad] + " "));
+                check(sample.report().contains("n=1 elapsed=0 advanced=0 position=5000 audio=2 video=3"));
             }
+        }
+        // Synthetic freeze on the first observation past the target, 13 ms short on the prior sample.
+        PlaybackSoak last = new PlaybackSoak(60, trace);
+        check(!last.record(1000, 2945, 42, 11));
+        check(!last.record(99844, 62932, 495, 134));
+        try {
+            last.record(102071, 64901, 510, 134, true);
+            check(false);
+        } catch (IllegalStateException expected) {
+            check(last.rejection().equals("CT135 REJECT n=3 gate=VIDEO now=102071 position=64901"
+                    + " audio=510 video=134 buffering=1 elapsedStep=2227 positionStep=1969"
+                    + " audioStep=15 videoStep=0\n"));
+            check(last.report().contains("n=2 elapsed=98844 advanced=59987"));
         }
         PlaybackSoak buffering = new PlaybackSoak(30, trace);
         check(!buffering.record(400, 50, 3, 4));

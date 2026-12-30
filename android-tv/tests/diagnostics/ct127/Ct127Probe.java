@@ -271,8 +271,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         return true;
     }
 
-    private static int rendered(androidx.media3.exoplayer.DecoderCounters counters) {
-        require(counters != null);
+    private int rendered(androidx.media3.exoplayer.DecoderCounters counters) {
+        soak.check(counters != null, PlaybackSoak.Gate.COUNTERS);
         counters.ensureUpdated();
         return counters.renderedOutputBufferCount;
     }
@@ -284,16 +284,18 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
         ProbeMedia initial = media;
         for (;;) {
             boolean done = ui(() -> {
-                require(!trace.failed() && activity.current.player && activity.player == original
+                soak.check(!trace.failed() && activity.current.player && activity.player == original
                         && movie == original && media == initial && preparations == 1
-                        && activity.prepared && original.hasRenderedFirstFrameOnCurrentSurface()
-                        && initial.matchesTracks(true));
+                        && activity.prepared && original.hasRenderedFirstFrameOnCurrentSurface(),
+                        PlaybackSoak.Gate.SESSION);
+                soak.check(initial.matchesTracks(true), PlaybackSoak.Gate.TRACKS);
                 // A sample can land inside a short audio rebuffer. Count it explicitly and
                 // still require BOTH output counters to have advanced since the last sample.
                 boolean buffering = initial.player.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING;
-                require(original.isPlaying() || (buffering && initial.player.getPlayWhenReady()
+                soak.check(original.isPlaying() || (buffering && initial.player.getPlayWhenReady()
                         && initial.player.getPlaybackSuppressionReason()
-                        == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_NONE));
+                        == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_NONE),
+                        PlaybackSoak.Gate.PLAYING);
                 return soak.record(SystemClock.uptimeMillis(), original.getCurrentPosition(),
                         rendered(initial.player.getAudioDecoderCounters()),
                         rendered(initial.player.getVideoDecoderCounters()), buffering);
@@ -456,7 +458,8 @@ public final class Ct127Probe extends Instrumentation implements TvPlaybackObser
                 ok = false;
             }
             ok &= !trace.failed();
-            finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report(trace.finish(stage, ok)));
+            finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report(
+                    (soak == null ? "" : soak.rejection()) + trace.finish(stage, ok)));
         }
     }
 }

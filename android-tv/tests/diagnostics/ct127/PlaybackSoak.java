@@ -10,6 +10,31 @@ final class PlaybackSoak {
     private int samples, bufferingSamples;
     private boolean complete;
     private String callbacks;
+    private volatile String rejection = "";
+
+    enum Gate { SESSION, TRACKS, PLAYING, COUNTERS }
+
+    void check(boolean ok, Gate gate) {
+        if (ok) return;
+        rejection = "CT135 REJECT n=" + (samples + 1) + " gate=" + gate + "\n";
+        throw new IllegalStateException();
+    }
+
+    String rejection() {
+        return rejection;
+    }
+
+    private void reject(String gate, long now, long position, int audio, int video, boolean buffering) {
+        // A rejected observation must not become the next baseline or enter SAMPLE totals.
+        rejection = "CT135 REJECT n=" + (samples + 1) + " gate=" + gate
+                + " now=" + now + " position=" + position + " audio=" + audio + " video=" + video
+                + " buffering=" + (buffering ? 1 : 0)
+                + (samples == 0 ? "" : " elapsedStep=" + (now - lastAt)
+                        + " positionStep=" + (position - lastPosition)
+                        + " audioStep=" + (audio - lastAudio) + " videoStep=" + (video - lastVideo))
+                + "\n";
+        throw new IllegalStateException();
+    }
 
     PlaybackSoak(int seconds, PlaybackTrace trace) {
         if (seconds < 1 || seconds > 86400) throw new IllegalArgumentException();
@@ -32,17 +57,20 @@ final class PlaybackSoak {
 
     boolean record(long now, long position, int audio, int video, boolean buffering) {
         if (complete || now < 0 || position < 0 || audio < 0 || video < 0) {
-            throw new IllegalStateException();
+            reject(complete ? "COMPLETE" : "INVALID", now, position, audio, video, buffering);
         }
         if (samples == 0) {
             startedAt = now;
             basePosition = position;
         } else {
             // Never count a seek, restart or a clock moving over a frozen decoder as playback.
-            if (now <= lastAt || position <= lastPosition || audio <= lastAudio || video <= lastVideo
-                    || position - lastPosition > (now - lastAt) + 3000) {
-                throw new IllegalStateException();
-            }
+            String gate = null;
+            if (now <= lastAt) gate = "CLOCK";
+            else if (position <= lastPosition) gate = "POSITION";
+            else if (audio <= lastAudio) gate = "AUDIO";
+            else if (video <= lastVideo) gate = "VIDEO";
+            else if (position - lastPosition > (now - lastAt) + 3000) gate = "JUMP";
+            if (gate != null) reject(gate, now, position, audio, video, buffering);
         }
         samples++;
         if (buffering) bufferingSamples++;
