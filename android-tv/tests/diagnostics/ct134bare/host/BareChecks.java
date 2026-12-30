@@ -19,7 +19,7 @@ public final class BareChecks {
 
     public static void main(String[] args) {
         String target = "local.ct139.tv", probe = "local.ct134bare.probe", consent = "ct134bare";
-        for (int api : new int[]{23, 24}) {
+        for (int api : new int[]{23, 24, 32}) {
             for (String engine : new String[]{"exo", "movie"}) {
                 for (String mode : new String[]{"audio", "video"}) {
                     String file = "audio".equals(mode) ? "a" : "v";

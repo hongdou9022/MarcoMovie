@@ -48,7 +48,7 @@ final class BareTiming {
 
     static String source(String target, String probe, String consent, int api, String engine, String mode) {
         if (!"local.ct139.tv".equals(target) || !"local.ct134bare.probe".equals(probe)
-                || !"ct134bare".equals(consent) || (api != 23 && api != 24)
+                || !"ct134bare".equals(consent) || (api != 23 && api != 24 && api != 32)
                 || !("exo".equals(engine) || "movie".equals(engine))
                 || !("audio".equals(mode) || "video".equals(mode))) throw new IllegalArgumentException();
         return "http://127.0.0.1:18127/ct127-" + ("audio".equals(mode) ? "a" : "v") + ".mp4";
