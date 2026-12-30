@@ -4370,6 +4370,16 @@ public final class MainActivity extends Activity {
                         .putBoolean(WatchHistory.CORRUPTED_PREF, corrupted)
                         .apply();
             }
+
+            @Override
+            public void flushPlaybackBoundary() {
+                // A fresh, empty commit waits for outstanding applies on the same file after
+                // the scoped merge lock is released. Never replay a stale list or library event.
+                if (targetPrefs == null || !WorkerPreferences.persist(targetPrefs.edit())) {
+                    AppLog.w("WatchHistory", "Playback history disk write failed", null);
+                    throw new IllegalStateException("Playback history disk write failed");
+                }
+            }
         };
     }
 

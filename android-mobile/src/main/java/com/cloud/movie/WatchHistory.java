@@ -48,6 +48,9 @@ final class WatchHistory {
         boolean readCorruptedPref();
 
         void writeState(String historyJson, boolean corrupted);
+
+        // In-memory stores (including private playback) have no outstanding disk work.
+        default void flushPlaybackBoundary() {}
     }
 
     interface RestoreCallback {
@@ -248,6 +251,10 @@ final class WatchHistory {
                             try { persistence.writeState(updated, historyCorrupted); }
                             finally { writingAnchor.remove(); playbackBoundary.remove(); }
                             bumpRevision();
+                        }
+                        // An identical timer sample may still be waiting on the preferences disk queue.
+                        if (boundary && updated != null && !historyCorrupted) {
+                            persistence.flushPlaybackBoundary();
                         }
                         return updated;
                     }
