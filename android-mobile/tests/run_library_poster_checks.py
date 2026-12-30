@@ -11,7 +11,12 @@ assert 'id.equals(video.id)' in helper and 'Cms.isHttp(video.poster)' in helper
 assert 'active.size() >= 3' in helper and 'failed.containsKey(key)' in helper
 assert 'row.optString("poster").isEmpty()' in helper
 assert 'Prefs.FAVORITES, Prefs.WATCH_HISTORY' in helper
-assert 'LibraryPoster.cached(raw,owner,site,id)' in library
+assert 'LibraryPoster.cached(raw,owner,src.label())' in library  # mapped cards still share source artwork
+assert 'LibraryPoster.cached(raw,owner,label)' in library  # library-only site and media ID
+assert 'return cached(prefs, owner, LibraryWire.label(site + "\\n" + id));' in helper
+assert 'prefs.getString("library." + owner + "." + cacheKey(sourceLabel), "")' in helper
+assert 'String key = owner + "." + cacheKey(sourceLabel);' in helper
+assert helper.index('if (url == null || url.isEmpty()) return "";') < helper.index('return Cms.isHttp(url) ? url : "";')
 assert 'LibraryPoster.load(a, site, id, image)' in binding
 assert 'getGlobalVisibleRect(bounds)' in binding
 page=(src/'MobileLibraryPage.java').read_text("utf8")
