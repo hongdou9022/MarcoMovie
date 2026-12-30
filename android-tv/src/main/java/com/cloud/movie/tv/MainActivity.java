@@ -4890,6 +4890,13 @@ public final class MainActivity extends Activity {
                         .putBoolean(WatchHistory.CORRUPTED_PREF, corrupted)
                         .apply();
             }
+
+            @Override
+            public boolean flushPlaybackBoundary() {
+                // An empty commit waits for preceding apply() writes on this file. It does
+                // not re-project the history, overwrite newer edits or hold the library lock.
+                return targetPrefs != null && WorkerPreferences.persist(targetPrefs.edit());
+            }
         };
     }
 

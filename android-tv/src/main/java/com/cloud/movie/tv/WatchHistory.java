@@ -49,6 +49,10 @@ final class WatchHistory {
         boolean readCorruptedPref();
 
         void writeState(String historyJson, boolean corrupted);
+
+        // Synchronous stores have already finished. Async stores must drain their pending
+        // writes on playback-storage, with no history or preferences transaction lock held.
+        default boolean flushPlaybackBoundary() { return true; }
     }
 
     interface RestoreCallback {
@@ -559,8 +563,24 @@ final class WatchHistory {
                                 try { persistence.writeState(updated, historyCorrupted); }
                                 finally { activeSeek.remove(); activeCheckpoint.remove(); playbackBoundary.remove(); }
                             }
-                            return updated;
                         }
+                        // An identical last sample can still be pending on the preferences queue.
+                        // Never reapply this snapshot outside the epoch and account checks.
+                        if (boundary && updated != null && isValidEntry(snapshot)) {
+                            if (submittedEpoch != RESTORE_EPOCH.get()) return null;
+                            try {
+                                if (!persistence.flushPlaybackBoundary()) {
+                                    AppLog.w("WatchHistory", "Playback history disk write failed", null);
+                                    return null;
+                                }
+                            } catch (RuntimeException failure) {
+                                AppLog.w("WatchHistory", "Playback history disk write failed: "
+                                        + failure.getClass().getSimpleName(), null);
+                                return null;
+                            }
+                            if (submittedEpoch != RESTORE_EPOCH.get()) return null;
+                        }
+                        return updated;
                     }
                 });
     }
