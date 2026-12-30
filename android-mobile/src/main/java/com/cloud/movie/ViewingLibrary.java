@@ -2633,14 +2633,19 @@ final class ViewingLibrary {
                     JSONObject row=old.optJSONObject(i);if(row==null)continue;
                     String site=row.optString("site"),id=row.optString("id");
                     if(!site.startsWith(prefix)){out.put(row);continue;}
-                    String ref=kind+"."+LibraryWire.label(cardKey(row));
+                    String label=LibraryWire.label(cardKey(row));
+                    String ref=kind+"."+label;
                     cache.put(ref,row);
                     boolean local = raw.contains(pending+ref) || !LibraryWire.safe(id,256)
                             || !raw.contains(setting+"seen."+ref);
                     if (fav ? local : localHistory.keepLocal(row, local)) {
                         keep.add(ref);
                         visible.add(row);
-                    } else if (fav) ed.putInt(setting+key("rank",site,id),0);
+                    } else if (fav) {
+                        // Rank is source-scoped even if an old card carries a media mapping.
+                        String rankKey=row.optString("cloudMapping").isEmpty()?"rank."+label:key("rank",site,id);
+                        ed.putInt(setting+rankKey,0);
+                    }
                 }
                 Map<String,JSONObject> items=fav?favorites:history;
                 Map<String,Long> order=new HashMap<>();
@@ -2666,7 +2671,7 @@ final class ViewingLibrary {
                             JSONObject row=cache.get(ref);
                             // A pending local choice owns this card, including its cached fields.
                             if(keep.contains(ref)||raw.contains(pending+ref))continue;
-                            if(row==null)row=new JSONObject().put("site",site).put("id",media).put("poster",LibraryPoster.cached(raw,owner,site,media));
+                            if(row==null)row=new JSONObject().put("site",site).put("id",media).put("poster",LibraryPoster.cached(raw,owner,label));
                             row.put("title",title.getString("title")).put("cloudEdition",v.optString("editionId","main")).put("cloudMedia",media);
                             if(!title.isNull("year"))row.put("mediaYear",title.optString("year"));else row.remove("mediaYear");
                             JSONObject ids=title.optJSONObject("externalIds");
@@ -2720,7 +2725,7 @@ final class ViewingLibrary {
                     JSONObject row=cache.get(ref);
                     if(row==null||!media.equals(row.optString("cloudMedia",media)))
                         row=new JSONObject().put("site",site).put("id",id).put("poster","");
-                    if(row.optString("poster").isEmpty())row.put("poster",LibraryPoster.cached(raw,owner,site,id));
+                    if(row.optString("poster").isEmpty())row.put("poster",LibraryPoster.cached(raw,owner,src.label()));
                     row.put("title",title.getString("title"));
                     if(!title.isNull("year"))row.put("mediaYear",title.optString("year"));
                     JSONObject ids=title.optJSONObject("externalIds");

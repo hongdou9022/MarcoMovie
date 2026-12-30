@@ -80,12 +80,18 @@ final class LibraryPoster {
         while (it.hasNext()) if (now - it.next().getValue() > age) it.remove();
     }
 
-    private static String cacheKey(String site, String id) {
-        return "poster." + LibraryWire.label(site + "\n" + id);
+    private static String cacheKey(String sourceLabel) {
+        return "poster." + sourceLabel;
     }
 
     static String cached(SharedPreferences prefs, String owner, String site, String id) {
-        String url = prefs.getString("library." + owner + "." + cacheKey(site, id), "");
+        return cached(prefs, owner, LibraryWire.label(site + "\n" + id));
+    }
+
+    // Artwork belongs to the source, even when several mapped cards share it.
+    static String cached(SharedPreferences prefs, String owner, String sourceLabel) {
+        String url = prefs.getString("library." + owner + "." + cacheKey(sourceLabel), "");
+        if (url == null || url.isEmpty()) return "";
         return Cms.isHttp(url) ? url : "";
     }
 
@@ -95,7 +101,8 @@ final class LibraryPoster {
             String owner = scope(a);
             long generation = accountGeneration(a);
             SharedPreferences prefs = a.getSharedPreferences(Prefs.FILE, 0);
-            String cached = cached(prefs, owner, site, id);
+            String sourceLabel = LibraryWire.label(site + "\n" + id);
+            String cached = cached(prefs, owner, sourceLabel);
             if (!cached.isEmpty()) { a.poster(cached, image); return; }
             if (a.config == null || a.config.sites == null) return;
             Cms.Site source = null;
@@ -103,7 +110,7 @@ final class LibraryPoster {
                 if (site.equals(candidate.key)) { source = candidate; break; }
             }
             if (source == null) return;
-            String key = owner + "." + cacheKey(site, id);
+            String key = owner + "." + cacheKey(sourceLabel);
             long now = android.os.SystemClock.elapsedRealtime();
             synchronized (active) {
                 expire(active, now, 60000);

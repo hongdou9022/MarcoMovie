@@ -91,7 +91,7 @@ def extract(out):
         "PREF_KEYS": "\n".join(cut(source("Prefs"), "static final String " + key + " =")
                                 for key in ("FILE", "WATCH_HISTORY", "FAVORITES")),
         "LOCK": cut(scoped, "private static final Object LEGACY_MOVIE_LOCK", "    private String activeOwner()"),
-        "POSTER": method(poster, "private static String cacheKey(") + "\n" + method(poster, "static String cached("),
+        "POSTER": cut(poster, "private static String cacheKey(", "    static void load("),
         "HTTP_TEST": method(source("Cms"), "public static boolean isHttp("),
         "REVISION": cut(history, "private static final java.util.concurrent.atomic.AtomicLong REVISION",
                         "    private static volatile Thread storageThread;") + method(history, "static void bumpRevision("),
