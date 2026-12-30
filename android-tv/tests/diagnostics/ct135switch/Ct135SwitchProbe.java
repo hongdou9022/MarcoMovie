@@ -213,6 +213,9 @@ public final class Ct135SwitchProbe extends Instrumentation implements TvPlaybac
             if ("seed".equals(phase)) {
                 check(entry == null, "reuse_run");
             } else {
+                // Keep compare-and-reject strict. Record only the numeric values of this synthetic entry.
+                last = entry == null ? "historyMissing=1" : "actualPosition=" + entry.position
+                        + " actualDuration=" + entry.duration + " actualUpdated=" + entry.updated;
                 HistoryResumeMatcher.EpisodeMatch found = fixture.verify(args.getString("receipt"), pid, entry);
                 line = found.line;
                 expected = found.episode;

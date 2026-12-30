@@ -21,6 +21,7 @@ import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException;
 import androidx.media3.datasource.TransferListener;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.ExoTimeoutException;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
@@ -45,6 +46,7 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
     private volatile String fault, last = "initial";
     private Bundle args;
     private String stage = "isolation";
+    private volatile boolean cleanupStarted;
     private RenewFixture fixture;
     private long generation;
     private Cms.Site site;
@@ -189,6 +191,18 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
             int http = response(error);
             if (this != old || failedAt >= 0 || error.errorCode != 2004 || http != fixture.status)
                 fault = "player_" + error.errorCode;
+            if (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) {
+                int operation = -1;
+                Throwable cause = error.getCause();
+                for (int i = 0; i < 12 && cause != null; i++, cause = cause.getCause()) {
+                    if (cause instanceof ExoTimeoutException) {
+                        operation = ((ExoTimeoutException) cause).timeoutOperation;
+                        break;
+                    }
+                }
+                trace("timeout session=" + session + " operation=" + operation
+                        + " cleanupStarted=" + cleanupStarted);
+            }
             failedAt = t.currentPlaybackPositionMs;
             trace("player_error code=" + error.errorCode + " http=" + http + " posMs=" + failedAt
                     + " playedMs=" + (activeMs + (activeSince < 0 ? 0 : t.realtimeMs - activeSince))
@@ -414,6 +428,7 @@ public final class Ct135RenewProbe extends Instrumentation implements TvPlayback
         } catch (Exception | LinkageError e) {
             error = failure(e);
         } finally {
+            cleanupStarted = true;
             try { clean(); }
             catch (Exception | LinkageError e) {
                 if (error == null) error = "cleanup";
