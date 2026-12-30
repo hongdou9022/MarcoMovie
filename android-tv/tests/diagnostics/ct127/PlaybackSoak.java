@@ -2,15 +2,18 @@ package com.cloud.movie.tv;
 
 /** Progress of one uninterrupted local playback, sampled on the application thread. */
 final class PlaybackSoak {
+    private final PlaybackTrace trace;
     private final long goalMs;
     private long startedAt = -1;
     private long basePosition, lastPosition, lastAt;
     private int lastAudio, lastVideo;
     private int samples, bufferingSamples;
     private boolean complete;
+    private String callbacks;
 
-    PlaybackSoak(int seconds) {
+    PlaybackSoak(int seconds, PlaybackTrace trace) {
         if (seconds < 1 || seconds > 86400) throw new IllegalArgumentException();
+        this.trace = trace;
         goalMs = seconds * 1000L;
     }
 
@@ -48,6 +51,7 @@ final class PlaybackSoak {
         lastAudio = audio;
         lastVideo = video;
         complete = !buffering && now - startedAt >= goalMs && position - basePosition >= goalMs;
+        callbacks = trace.soakSample(now, complete);
         return complete;
     }
 
@@ -55,6 +59,9 @@ final class PlaybackSoak {
         return "CT135 SAMPLE n=" + samples + " elapsed=" + (lastAt - startedAt)
                 + " advanced=" + (lastPosition - basePosition) + " position=" + lastPosition
                 + " audio=" + lastAudio + " video=" + lastVideo
-                + " sampledBuffering=" + bufferingSamples + " complete=" + (complete ? 1 : 0);
+                + " sampledBuffering=" + bufferingSamples + " complete=" + (complete ? 1 : 0)
+                + "\nCT135 BUFFERING n=" + samples
+                + " wallMinusMediaMs=" + ((lastAt - startedAt) - (lastPosition - basePosition))
+                + " " + callbacks;
     }
 }

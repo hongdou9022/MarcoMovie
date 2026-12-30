@@ -39,6 +39,7 @@ final class PlaybackTrace {
 
     final boolean control;
     private final long origin = SystemClock.uptimeMillis();
+    private final PlaybackBuffering buffering = new PlaybackBuffering();
     private final List<Row> rows = new ArrayList<>();
     private int regular, priority, dropped, sent;
     private int samples, underruns, states, errors;
@@ -149,6 +150,8 @@ final class PlaybackTrace {
         if (event == Event.UNDERRUN) underruns++;
         if (event == Event.STATE) states++;
         if (event == Event.PLAYER_ERROR) errors++;
+        long now = SystemClock.uptimeMillis();
+        if (!control) buffering.event(event, values, now);
         boolean frequent = (event == Event.STATE && values[1] < 3) || event == Event.UNDERRUN || event == Event.WAIT
                 || event == Event.REQUEST || event == Event.RESPONSE || event == Event.END
                 || event == Event.AUDIO_TRACK || event == Event.SUPPRESSION || event == Event.ACTIVITY_WINDOW;
@@ -157,7 +160,11 @@ final class PlaybackTrace {
             dropped++;
             return;
         }
-        rows.add(new Row(SystemClock.uptimeMillis() - origin, event, values));
+        rows.add(new Row(now - origin, event, values));
+    }
+
+    synchronized String soakSample(long now, boolean done) {
+        return buffering.sample(now, done);
     }
 
     // The toolbar can be unavailable before a button even exists. Capture each
@@ -249,7 +256,8 @@ final class PlaybackTrace {
         if (control) add(Event.CONTROL, preparation, audioSeen, audioSelected);
         add(Event.QUEUE, samples, maxWait, pendingAt < 0 ? -1 : SystemClock.uptimeMillis() - pendingAt);
         add(Event.STOP, stage, bit(ok));
-        return drain() + "CT127 TOTAL underruns=" + underruns + " states=" + states
+        return drain() + buffering.finish(SystemClock.uptimeMillis())
+                + "CT127 TOTAL underruns=" + underruns + " states=" + states
                 + " errors=" + errors + " dropped=" + dropped + " stage=" + stage + " ok=" + bit(ok) + "\n";
     }
 }
