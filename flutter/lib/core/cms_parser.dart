@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:meta/meta.dart';
 import 'js_source_syntax.dart';
 import 'models.dart';
+import 'windows_rating_hint.dart';
 import 'live_catalog_parser.dart';
 import 'series_scraper.dart';
 /// Pure Dart parser for Marco Movie / TVBox JSON & XML CMS, multi-depot configs,
@@ -2343,6 +2344,7 @@ class CmsParser {
           doubanScore: doubanScore,
           rtScore: rtScore,
           searchPlayFrom: Platform.isWindows ? playFrom : '',
+          windowsRatingHint: Platform.isWindows ? windowsRatingHint(item) : null,
           sourceWarnings: item['wogg_share_errors'] is List
               ? (item['wogg_share_errors'] as List).whereType<Map>()
                   .map((error) => '${error['line'] ?? '网盘线路'}：${error['message'] ?? '读取失败'}').toList()

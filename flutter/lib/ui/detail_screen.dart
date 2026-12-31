@@ -592,6 +592,7 @@ class _DetailScreenState extends State<DetailScreen> {
         actor: video.actor,
         description: video.description,
         tag: video.tag,
+        windowsRatingHint: video.windowsRatingHint,
         doubanScore: video.doubanScore,
         rtScore: video.rtScore,
         sourceWarnings: video.sourceWarnings,
@@ -2437,6 +2438,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ? detailed.description
             : targetVideo.description,
         tag: detailed.tag.isNotEmpty ? detailed.tag : targetVideo.tag,
+        windowsRatingHint: detailed.windowsRatingHint,
         doubanScore: detailed.doubanScore ?? targetVideo.doubanScore,
         rtScore: detailed.rtScore ?? targetVideo.rtScore,
         lines: detailed.lines,
