@@ -14,6 +14,8 @@ final class MainActivity extends android.app.Activity {
     int generation, engineEpoch, fullscreenPlaybackSession;
     boolean privateMode;
     Cms.Config config;
+    PhoneticSearchIndex phonetic;
+    final CountDownLatch phoneticReady = new CountDownLatch(0);
     Object current = new Object();
     File cache;
     final android.os.Handler ui = new android.os.Handler();
@@ -56,8 +58,17 @@ final class ProxyAddress {
                 MobileDirectRatingChecks.require(!getInstanceFollowRedirects(), "no redirect");
                 return 200;
             }
-            public InputStream getInputStream() {
-                return new ByteArrayInputStream(MobileDirectRatingChecks.body(url.getPath())
+            public InputStream getInputStream() throws IOException {
+                String route=url.getPath();
+                if (route.startsWith("/search/")) {
+                    String query=URLDecoder.decode(url.getQuery().split("&")[0].substring(6),"UTF-8");
+                    MobileDirectRatingChecks.queries.add(query);
+                    if ("Inception".equals(query)) {
+                        MobileDirectRatingChecks.require(url.getQuery().contains("&year=2010&"),"year");
+                        route+="/alias";
+                    }
+                }
+                return new ByteArrayInputStream(MobileDirectRatingChecks.body(route)
                         .getBytes(StandardCharsets.UTF_8));
             }
         };
@@ -66,6 +77,8 @@ final class ProxyAddress {
 
 public final class MobileDirectRatingChecks {
     static final CloudTvSession S = CloudTvSession.S;
+    static final List<String> queries = new ArrayList<>();
+    static boolean tmdbDown;
     static final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     static final CountDownLatch artworkEntered = new CountDownLatch(1);
     static final CountDownLatch artworkReleased = new CountDownLatch(1);
@@ -106,6 +119,10 @@ public final class MobileDirectRatingChecks {
                         "official bearer request");
                 if (req.url().encodedPath().equals(search))
                     require("盗梦空间".equals(req.url().queryParameter("query")), "Chinese query");
+                if (tmdbDown) {
+                    requests.add(req.url().encodedPath());
+                    throw new IOException("provider offline");
+                }
                 return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
                         .code(200).message("OK")
                         .body(ResponseBody.create(MediaType.get("application/json"),body(req.url().encodedPath())))
@@ -119,6 +136,9 @@ public final class MobileDirectRatingChecks {
         return settings(rev,tmdb,"");
     }
     static MobileWebsiteMetadata settings(int rev, boolean tmdb, String proxy) throws Exception {
+        return settings(rev,tmdb,proxy,true);
+    }
+    static MobileWebsiteMetadata settings(int rev, boolean tmdb, String proxy, boolean ratings) throws Exception {
         JSONObject part = new JSONObject().put("mode",tmdb ? "enabled" : "disabled");
         if (!proxy.isEmpty()) part.put("apiProxy",proxy).put("imageProxy",proxy);
         if (tmdb) part.put("apiKey","eyJ"+UUID.randomUUID().toString());
@@ -126,7 +146,7 @@ public final class MobileDirectRatingChecks {
                 .put("tmdb",part)
                 .put("mdblist",new JSONObject().put("mode","enabled").put("apiKey",UUID.randomUUID().toString()))
                 .put("ratings",new JSONObject().put("managed",true).put("douban",true)
-                         .put("tmdb",true).put("mdblist",true).put("rotten",true)));
+                         .put("tmdb",ratings).put("mdblist",ratings).put("rotten",ratings)));
     }
 
     final MainActivity a;
@@ -259,6 +279,106 @@ public final class MobileDirectRatingChecks {
         }
         require(requests.isEmpty(),"no live/download/QA requests");
         System.out.println("PASS fullscreen switch, episode handoff, no season artwork, owner and source gates");
+    }
+
+    static Cms.Video cmsMovie(String name,String vodEn) throws Exception {
+        JSONObject j=new JSONObject().put("vod_name",name).put("vod_id","local-1")
+                .put("vod_year","2010").put("type_name","电影").put("vod_class","动作,科幻")
+                .put("vod_en",vodEn);
+        return Cms.listing(new JSONObject().put("list",new JSONArray().put(j)).toString()).videos.get(0);
+    }
+
+    static void independentList(MainActivity a) throws Exception {
+        Path dictionary=Paths.get("android-mobile/src/main/assets/search/pinyin-characters.tsv");
+        a.phonetic=new PhoneticSearchIndex(Files.newInputStream(dictionary),new ByteArrayInputStream(new byte[0]));
+        String byName="/search/movie", byAlias=byName+"/alias";
+        String empty="{\"search\":[],\"total\":0}";
+        String candidates="{\"search\":[{\"title\":\"Inception Part One\",\"year\":2010,\"type\":\"movie\",\"ids\":{\"tmdbid\":11}},"
+                + "{\"title\":\"Inception\",\"year\":2010,\"type\":\"movie\",\"ids\":{\"tmdbid\":27205,\"imdbid\":\"tt1375666\"}},"
+                + "{\"title\":\"Inception Part Two\",\"year\":2010,\"type\":\"movie\",\"ids\":{\"tmdbid\":12}}],\"total\":3}";
+        replies.put(byName,empty);
+        replies.put(byAlias,candidates);
+        S.profile=settings(200,true);
+        requests.clear();
+        queries.clear();
+        tmdbDown=true;
+        Cms.Video target=cmsMovie("盗梦空间","Inception");
+        require("动作,科幻".equals(target.genre) && target.tag.isEmpty()
+                && "movie".equals(TmdbService.buildSmartDetailQuery(target).preferredType),"CMS category");
+        MobileDirectRatingChecks p=new MobileDirectRatingChecks(a,target);
+        a.drain();
+        require("8.3/86/86%".equals(p.labels) && p.ratingState.listTmdb
+                && queries.equals(Arrays.asList("盗梦空间","Inception"))
+                && requests.equals(Arrays.asList(search,byName,byAlias,list)),"CMS fallback "+requests);
+        System.out.println("PASS offline TMDB, CMS type_name/genre and exact MDBList ids.tmdbid -> "+p.labels);
+        requests.clear();
+        queries.clear();
+        S.profile=settings(201,true);
+        Cms.Site site=new Cms.Site();
+        site.key="fixture-cms";
+        MobileFullscreenRatings full=new MobileFullscreenRatings(a,site,target,new Cms.Episode(),null,() -> {});
+        full.refresh();
+        a.drain();
+        require("TMDB 8.3  ·  MDBList 86  ·  烂番茄 86%".equals(full.visibleText(true,false,false,false))
+                && requests.equals(Arrays.asList(search,byName,byAlias,list)),"fullscreen fallback");
+        full.close();
+
+        tmdbDown=false;
+        int revision=202;
+        for (String alias : new String[]{"daomengkongjian","Daomengkongjian","Dao Meng Kong Jian",
+                "DmKj","https://example.invalid/path","bad?token=fake","Token Secret","User@Example",
+                "Dmkj1234","Abcd_Thing","Inception Part Two","Inception/Fake"}) {
+            requests.clear();
+            queries.clear();
+            S.profile=settings(revision++,false);
+            new MobileDirectRatingChecks(a,cmsMovie("盗梦空间",alias));
+            a.drain();
+            require(queries.equals(Collections.singletonList("盗梦空间")),"rejected alias sent");
+        }
+        require(cmsMovie("盗梦空间上篇","Inception").ratingAlias==null
+                && cmsMovie("盗梦空间（下）","Inception").ratingAlias==null,"split work");
+        for (String denied : new String[]{candidates.replace("Inception Part One","Inception"),
+                candidates.replace("\"total\":3","\"total\":4"),candidates.replace("2010","2011")}) {
+            replies.put(byAlias,denied);
+            requests.clear();
+            queries.clear();
+            S.profile=settings(revision++,false);
+            p=new MobileDirectRatingChecks(a,target);
+            a.drain();
+            require(!requests.contains(list) && "//".equals(p.labels) && queries.size()==2,
+                    "ambiguous, partial or wrong-year alias");
+        }
+        replies.put(byAlias,candidates);
+        for (String first : new String[]{"{\"error\":\"limit\"}","{}",
+                "{\"search\":[],\"total\":\"bad\"}",candidates}) {
+            replies.put(byName,first);
+            requests.clear();
+            queries.clear();
+            S.profile=settings(revision++,false);
+            new MobileDirectRatingChecks(a,target);
+            a.drain();
+            require(queries.size()==1 && !requests.contains(list),"only an explicit empty allows alias");
+        }
+        requests.clear();
+        queries.clear();
+        S.profile=settings(revision++,false);
+        target.tmdbMovieId="27205";
+        new MobileDirectRatingChecks(a,target);
+        a.drain();
+        require(requests.equals(Collections.singletonList(list)) && queries.isEmpty(),"ID before alias");
+        replies.put(byName,empty);
+        requests.clear();
+        S.profile=settings(revision++,false,"",false);
+        new MobileDirectRatingChecks(a,cmsMovie("盗梦空间","Inception"));
+        new MobileFullscreenRatings(a,site,target,new Cms.Episode(),null,() -> {}).refresh();
+        a.drain();
+        require(requests.isEmpty(),"disabled sources");
+        S.profile=settings(revision++,false);
+        a.phonetic=null;
+        new MobileDirectRatingChecks(a,cmsMovie("盗梦空间","Inception"));
+        a.drain();
+        require(queries.equals(Collections.singletonList("盗梦空间")),"unavailable dictionary");
+        System.out.println("PASS aliases, typed ID first, full screen, disabled scores and missing dictionary");
     }
 
     public static void main(String[] args) throws Exception {
@@ -454,5 +574,6 @@ public final class MobileDirectRatingChecks {
         require("//".equals(p.labels),"switched item ignored old result");
         System.out.println("PASS account rotation, owner-specific cache and late title callback");
         fullscreen(a);
+        independentList(a);
     }
 }

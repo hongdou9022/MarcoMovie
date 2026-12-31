@@ -1001,6 +1001,7 @@ final class TmdbService {
             year = yearSuffix.group(2);
         }
         String tagKind = classifyCmsTagKind(video.tag);
+        if (tagKind.isEmpty()) tagKind = video.ratingType;
         boolean movie = "movie".equals(tagKind);
         boolean tv = "tv".equals(tagKind);
         boolean explicitSeason = EXPLICIT_SEASON.matcher(raw).matches();
@@ -1099,6 +1100,7 @@ final class TmdbService {
             }
         }
         String tagKind = classifyCmsTagKind(video.tag);
+        if (tagKind.isEmpty()) tagKind = video.ratingType;
         boolean bareSequelDigit = SeasonParser.isBareSequelDigitMatch(cleaned);
         SeasonParser.SeasonMeta sMeta = SeasonParser.parseSeasonMeta(cleaned);
         boolean validExplicitSeason =

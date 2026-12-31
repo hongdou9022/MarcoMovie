@@ -485,7 +485,49 @@ public final class Cms {
                 tmdbMovieId = "";
         // A search response can identify the provider without returning any playable episodes.
         String searchPlayFrom = "";
+        // Ephemeral provider hints. Never reinterpret the navigation tag or persist vod_en.
+        transient String ratingType = "";
+        transient RatingAlias ratingAlias;
+
+        void inheritRatingHints(Video listing) {
+            if (listing == null || id == null || !id.equals(listing.id)
+                    || Site.isGenericPlaceholderVodId(id) || title == null || !title.equals(listing.title)
+                    || year == null || !year.equals(listing.year)) return;
+            if (ratingType.isEmpty()) ratingType = listing.ratingType;
+            if (ratingAlias == null && ratingType.equals(listing.ratingType))
+                ratingAlias = listing.ratingAlias;
+        }
         public final List<Line> lines = new ArrayList<>();
+    }
+
+    static final class RatingAlias {
+        // A CMS commonly uses vod_en for a slug. Admit only a short title-cased
+        // name attached to one explicitly typed and dated, unsplit Chinese work.
+        private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile(
+                "[A-Z][a-z]{2,15}(?: (?:[A-Z][a-z]{1,15}|the|of|in|and|on|to|a)){0,5}");
+        private static final java.util.regex.Pattern RESERVED = java.util.regex.Pattern.compile(
+                "(?i)https?|token|password|secret|signature|session|auth|bearer|api|key|cookie|part|chapter|volume");
+        private static final java.util.regex.Pattern YEAR = java.util.regex.Pattern.compile("(?:19|20)[0-9]{2}");
+        private static final java.util.regex.Pattern WORK = java.util.regex.Pattern.compile("[\u3400-\u9fff]{2,24}");
+        private static final java.util.regex.Pattern PART = java.util.regex.Pattern.compile(
+                "(?:[上下中][部集篇卷章]|[上下]|[一二三四五六七八九十]|第.+[季集部章]|[前后]传|续篇|续集)$");
+        final String title, year, type, name;
+
+        private RatingAlias(Video video, String name) {
+            title = video.title;
+            year = video.year;
+            type = video.ratingType;
+            this.name = name;
+        }
+
+        static RatingAlias read(Video video, String name) {
+            if (name.isEmpty() || name.length() > 60 || video.ratingType.isEmpty()
+                    || !NAME.matcher(name).matches() || RESERVED.matcher(name).find()
+                    || !YEAR.matcher(video.year).matches() || !WORK.matcher(video.title).matches()
+                    || PART.matcher(video.title).find())
+                return null;
+            return new RatingAlias(video, name);
+        }
     }
 
     private static final class DoubanScore {
@@ -4286,7 +4328,14 @@ public final class Cms {
         }
         v.year = optSafeString(j, "vod_year", "");
         v.area = optSafeString(j, "vod_area", "");
-        v.genre = optSafeString(j, "vod_class", optSafeString(j, "type_name", ""));
+        String category = optSafeString(j, "type_name", "");
+        v.genre = optSafeString(j, "vod_class", category);
+        category = category.trim();
+        if ("电影".equals(category) || "movie".equalsIgnoreCase(category))
+            v.ratingType = "movie";
+        else if ("电视剧".equals(category) || "剧集".equals(category) || "连续剧".equals(category)
+                || "tv".equalsIgnoreCase(category)) v.ratingType = "tv";
+        v.ratingAlias = RatingAlias.read(v, optSafeString(j, "vod_en", ""));
         v.actor = optSafeString(j, "vod_actor", "");
         v.director = optSafeString(j, "vod_director", "");
         double dbVal = parseValidDoubanScore(optSafeString(j, "vod_douban_score", ""));
