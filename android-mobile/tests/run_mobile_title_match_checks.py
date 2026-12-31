@@ -13,7 +13,9 @@ from run_api23_callback_checks import check_jar
 TESTS = Path(__file__).resolve().parent
 BASE = "f584722cbd8c3c98b2517db572566e547a003956"
 SOURCES = ("Cms", "WatchHistory", "ImmersivePoster", "SearchVariants", "TvCuratedHome",
-           "MobileClearLogoAudit", "MobileDetailScreen", "MobileRatingBadges")
+           "MobileClearLogoAudit", "MobileDetailScreen", "MobileRatingBadges",
+           # The old detail screen used the pre-CT-144 rating lookup signature.
+           "TrackingRatingService", "TmdbService")
 
 # The SDK jar throws from these Android methods. Keep all matching and cache keys in production.
 STUBS = {
