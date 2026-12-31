@@ -287,6 +287,167 @@ public final class TvWebsiteRatingsChecks {
                 "wrong detail id suppressed");
     }
 
+    static void mdbSearchChecks() throws Exception {
+        TvWebsiteMetadata onlyMdb = TvWebsiteMetadata.read(config(false, true));
+        String fields = "type_name:'电影',vod_class:'动作,科幻',vod_en:'Inception'";
+        Cms.Video listing = video(fields);
+        Cms.Video detail = video("vod_class:'动作,科幻'");
+        TvDetailHost.mergeListingFallback(detail, listing);
+        TvRatingLookup.Target item = TvRatingLookup.Target.from(detail);
+        check(
+                "movie".equals(item.type)
+                        && "Inception".equals(item.originalTitle)
+                        && "动作,科幻".equals(detail.genre),
+                "category survives genre and detail merge");
+        check(
+                !item.key().equals(TvRatingLookup.Target.from(video("type_name:'电影'")).key()),
+                "title-only cache cannot hide a later original-title match");
+        Cms.Video nextSource = video("vod_class:'动作'");
+        TvDetailHost.mergeListingFallback(nextSource, listing, false);
+        check(
+                nextSource.ratingOriginalTitle.isEmpty() && nextSource.ratingType.isEmpty(),
+                "foreign title never inherited on source change");
+        Cms.Video conflicting = video("type_name:'剧集'");
+        TvDetailHost.mergeListingFallback(conflicting, listing);
+        check(conflicting.ratingOriginalTitle.isEmpty(), "different category cannot inherit title");
+        String chinese =
+                "https://api.mdblist.com/search/movie?query=%E7%9B%97%E6%A2%A6%E7%A9%BA%E9%97%B4&year=2010&apikey=synthetic";
+        String english =
+                "https://api.mdblist.com/search/movie?query=Inception&year=2010&apikey=synthetic";
+        String film = "https://api.mdblist.com/tmdb/movie/27205?apikey=synthetic";
+        AtomicInteger calls = new AtomicInteger();
+        TvRatingLookup client =
+                new TvRatingLookup(
+                        onlyMdb,
+                        (url, auth) -> {
+                            int n = calls.incrementAndGet();
+                            check(auth.isEmpty(), "MDBList-only transport");
+                            if (n == 1) {
+                                check(
+                                        chinese.equals(url),
+                                        "CMS category restricts search to movie");
+                                return new JSONObject("{search:[],total:0}");
+                            }
+                            if (n == 2) {
+                                check(
+                                        english.equals(url),
+                                        "safe original title retry with release year");
+                                return new JSONObject(
+                                        "{search:["
+                                                + "{title:'Inception: Making Of',type:'movie',year:2010,ids:{tmdbid:11}},"
+                                                + "{title:'Inception',type:'movie',year:2010,ids:{tmdbid:27205,imdbid:'tt1375666'}},"
+                                                + "{title:'Inception Extras',type:'movie',year:2010,ids:{tmdbid:12}}],total:3}");
+                            }
+                            check(
+                                    n == 3 && film.equals(url),
+                                    "ids.tmdbid lookup skips same-year companion titles");
+                            return new JSONObject(LIST);
+                        });
+        check(
+                "TMDB 8.3   MDBList 86   烂番茄 86%".equals(client.lookup(item).playerLabel())
+                        && calls.get() == 3,
+                "MDBList-only ratings after translated title misses");
+        for (String id : new String[] {"vod_tmdb_id:27205", "vod_imdb_id:'tt1375666'"}) {
+            String expected =
+                    id.startsWith("vod_tmdb")
+                            ? film
+                            : "https://api.mdblist.com/imdb/movie/tt1375666?apikey=synthetic";
+            TvRatingLookup direct =
+                    new TvRatingLookup(
+                            onlyMdb,
+                            (url, auth) -> {
+                                check(
+                                        expected.equals(url),
+                                        "explicit provider id bypasses both searches");
+                                return new JSONObject(LIST);
+                            });
+            check(
+                    direct.lookup(TvRatingLookup.Target.from(video(fields + "," + id))).mdb == 86,
+                    "typed direct score");
+        }
+        TvRatingLookup show =
+                new TvRatingLookup(
+                        onlyMdb,
+                        (url, auth) -> {
+                            if (url.contains("/search/show?"))
+                                return new JSONObject(
+                                        "{total:1,search:[{title:'盗梦空间',year:2010,type:'show',ids:{imdbid:'tt9876543'}}]}");
+                            check(
+                                    url.contains("/imdb/show/tt9876543?"),
+                                    "ids.imdbid and show endpoint");
+                            return new JSONObject("{type:'show',ids:{imdb:'tt9876543'},score:70}");
+                        });
+        check(
+                show.lookup(TvRatingLookup.Target.from(video("type_name:'电视剧',vod_class:'动作'"))).mdb
+                        == 70,
+                "television category preserved independently");
+        for (String invalid :
+                new String[] {
+                    "daomengkongjian",
+                    "Daomengkongjian",
+                    "Dao Meng Kong Jian",
+                    "DaoMengKongJian",
+                    "Daomeng-kongjian",
+                    "DMKJ",
+                    "https://site.invalid/title",
+                    "Inception?token=private",
+                    "Inception%3Fkey%3Dprivate",
+                    "Inception&code=private",
+                    "Inception Bearer private",
+                    "Inception Cookie private",
+                    "Inception\\nPrivate"
+                }) {
+            TvRatingLookup.Target unsafe =
+                    TvRatingLookup.Target.from(
+                            video("type_name:'电影',vod_class:'动作',vod_en:'" + invalid + "'"));
+            check(unsafe.originalTitle.isEmpty(), "unusable or sensitive slug discarded");
+            new TvRatingLookup(
+                            onlyMdb,
+                            (url, auth) -> {
+                                check(chinese.equals(url), "unusable slug never leaves the CMS");
+                                return new JSONObject("{search:[],total:0}");
+                            })
+                    .lookup(unsafe);
+        }
+        check(
+                "Inception"
+                        .equals(
+                                TvRatingLookup.Target.from(
+                                                video(
+                                                        "original_title:'Inception',vod_en:'daomengkongjian'"))
+                                        .originalTitle),
+                "explicit original title preferred over slug");
+        TvRatingLookup noGuess =
+                new TvRatingLookup(
+                        onlyMdb,
+                        (url, auth) -> {
+                            if (chinese.equals(url)) return new JSONObject("{search:[],total:0}");
+                            check(english.equals(url), "no unrelated detail request");
+                            return new JSONObject(
+                                    "{total:3,search:["
+                                            + "{title:'Inception',year:2009,type:'movie',ids:{tmdbid:1}},"
+                                            + "{title:'Inception',year:2010,type:'show',ids:{tmdbid:2}},"
+                                            + "{title:'Inception II',year:2010,type:'movie',ids:{tmdbid:3}}]}");
+                        });
+        check(noGuess.lookup(item).playerLabel().isEmpty(), "foreign title never relaxes identity");
+        Cms.Video noYear = video(fields);
+        noYear.year = "";
+        AtomicInteger onlyPrimary = new AtomicInteger();
+        TvRatingLookup missing =
+                new TvRatingLookup(
+                        onlyMdb,
+                        (url, auth) -> {
+                            check(
+                                    !url.contains("Inception"),
+                                    "unqualified original-title lookup blocked");
+                            onlyPrimary.incrementAndGet();
+                            return new JSONObject("{search:[],total:0}");
+                        });
+        missing.lookup(TvRatingLookup.Target.from(noYear));
+        missing.lookup(TvRatingLookup.Target.from(video("vod_en:'Inception'")));
+        check(onlyPrimary.get() == 2, "missing year or type makes exactly one lookup per target");
+    }
+
     static void bindingChecks() throws Exception {
         MainActivity host = new MainActivity();
         CloudTvTvStation station = CloudTvTvStation.of(host);
@@ -395,6 +556,7 @@ public final class TvWebsiteRatingsChecks {
 
     public static void main(String[] args) throws Exception {
         lookupChecks();
+        mdbSearchChecks();
         bindingChecks();
         check(
                 source("PlaybackController").contains("new PlayerChrome(")

@@ -47,14 +47,25 @@ final class TvRatingLookup {
     }
 
     static final class Target {
-        final String type, tmdb, imdb, title, year;
+        final String type, tmdb, imdb, title, year, originalTitle;
 
         Target(String type, String tmdb, String imdb, String title, String year) {
+            this(type, tmdb, imdb, title, year, "");
+        }
+
+        private Target(
+                String type,
+                String tmdb,
+                String imdb,
+                String title,
+                String year,
+                String originalTitle) {
             this.type = type;
             this.tmdb = tmdb;
             this.imdb = imdb;
             this.title = title == null ? "" : title.trim();
             this.year = year != null && year.trim().matches("[12][0-9]{3}") ? year.trim() : "";
+            this.originalTitle = originalTitle;
         }
 
         static Target from(Cms.Video v) {
@@ -66,6 +77,8 @@ final class TvRatingLookup {
             } else if (!v.tmdbSeriesId.isEmpty() || !v.imdbSeriesId.isEmpty()) {
                 type = "tv";
                 if (!v.tmdbSeriesId.isEmpty()) id = v.tmdbSeriesId;
+            } else if (type.isEmpty() && !v.ratingType.isEmpty()) {
+                type = v.ratingType;
             } else if (type.isEmpty() && id.isEmpty()) {
                 if ((v.tag != null && v.tag.contains("电影"))
                         || (v.genre != null && v.genre.contains("电影"))) type = "movie";
@@ -77,7 +90,7 @@ final class TvRatingLookup {
             String imdb = v.imdbSeriesId.isEmpty() ? v.imdbId : v.imdbSeriesId;
             if (!imdb.isEmpty() && !imdb.matches("tt[0-9]{5,12}")) return null;
             if (!v.imdbId.isEmpty() && !v.imdbId.equals(imdb)) return null;
-            return new Target(type, id, imdb, v.title, v.year);
+            return new Target(type, id, imdb, v.title, v.year, v.ratingOriginalTitle);
         }
 
         boolean identified() {
@@ -85,7 +98,7 @@ final class TvRatingLookup {
         }
 
         String key() {
-            return type + ":" + tmdb + ":" + imdb + ":" + year + ":" + title;
+            return type + ":" + tmdb + ":" + imdb + ":" + year + ":" + originalTitle + ":" + title;
         }
     }
 
@@ -187,7 +200,9 @@ final class TvRatingLookup {
 
     private static String external(JSONObject row, String provider) {
         String value = field(row, provider + "_id", provider + "id");
-        if (value.isEmpty()) value = field(row.optJSONObject("ids"), provider);
+        // MDBList search returns ids.tmdbid / ids.imdbid, while item details use ids.tmdb /
+        // ids.imdb.
+        if (value.isEmpty()) value = field(row.optJSONObject("ids"), provider, provider + "id");
         return value;
     }
 
@@ -254,9 +269,8 @@ final class TvRatingLookup {
         }
         if (q.identified()) return q;
         if (q.title.isEmpty() || q.title.length() > 180) return null;
-        String query = URLEncoder.encode(q.title, "UTF-8");
         if (useTmdb && q.imdb.isEmpty()) {
-            JSONObject r = tmdb("search/multi?query=" + query);
+            JSONObject r = tmdb("search/multi?query=" + URLEncoder.encode(q.title, "UTF-8"));
             if (r != null) {
                 if (q.year.isEmpty() && q.tmdb.isEmpty() && r.optInt("total_pages", 1) > 1)
                     return null;
@@ -266,20 +280,27 @@ final class TvRatingLookup {
         }
         if (!useMdb) return null;
         String kind = q.type.isEmpty() ? "any" : "tv".equals(q.type) ? "show" : "movie";
+        Target match = searchMdb(q, kind);
+        if (match != null
+                || q.type.isEmpty()
+                || q.year.isEmpty()
+                || q.originalTitle.isEmpty()
+                || normalized(q.title).equals(normalized(q.originalTitle))) return match;
+        // Only one exact original-title retry with the same type, year and any known provider id.
+        return searchMdb(new Target(q.type, q.tmdb, q.imdb, q.originalTitle, q.year), kind);
+    }
+
+    private Target searchMdb(Target q, String kind) throws Exception {
         JSONObject r =
                 mdb(
                         "search/"
                                 + kind
                                 + "?query="
-                                + query
+                                + URLEncoder.encode(q.title, "UTF-8")
                                 + (q.year.isEmpty() ? "" : "&year=" + q.year));
-        if (r == null) return null;
-        JSONArray rows = r.optJSONArray("search");
-        if (rows != null
-                && q.year.isEmpty()
-                && q.tmdb.isEmpty()
-                && q.imdb.isEmpty()
-                && r.optInt("total", 0) > rows.length()) return null;
+        JSONArray rows = r == null ? null : r.optJSONArray("search");
+        if (rows == null || r.optInt("total", 0) > rows.length())
+            throw new IllegalArgumentException("incomplete MDBList search");
         return choose(q, rows, true, "");
     }
 
