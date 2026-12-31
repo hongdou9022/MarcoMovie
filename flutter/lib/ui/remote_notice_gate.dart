@@ -19,7 +19,7 @@ import '../core/windows_chrome_bridge.dart';
 import 'apple_theme.dart';
 import 'official_channel_notice.dart';
 import 'windows_title_bar.dart';
-import 'windows_update_sheet.dart';
+import 'windows_station_update.dart';
 
 /// Coordinates system-back interception from an outer [WidgetsBindingObserver]
 /// registered before [MaterialApp] so back presses reach an active remote notice
@@ -88,6 +88,20 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
   bool get _hasActiveModal =>
       _blockingNotice != null || _dismissibleNotice != null || _showingUpdateSheet;
 
+  bool _superseded(RemoteNotice? notice) =>
+      !OhosRuntime.isOhos && widget.storage.windowsUsesStationUpdates &&
+      notice != null && (notice.primaryActionType == RemoteNoticeService.actionUpdate ||
+          const {'force_upgrade', 'upgrade', 'update'}.contains(notice.kind.toLowerCase()));
+
+  void _accountChanged() {
+    if (!mounted || !widget.storage.windowsUsesStationUpdates) return;
+    _updateState(() {
+      if (_superseded(_blockingNotice)) _blockingNotice = null;
+      if (_superseded(_dismissibleNotice)) _dismissibleNotice = null;
+      _showingUpdateSheet = false;
+    });
+  }
+
   void _syncWindowsModalChromeLock() {
     final shouldLock = _hasActiveModal;
     if (_ownsModalOverlayLock == shouldLock) return;
@@ -119,6 +133,9 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
   void initState() {
     super.initState();
     _service = widget.service ?? RemoteNoticeService();
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.addListener(_accountChanged);
+    }
     widget.controller?._onPopRoute = _handleBackPopRoute;
     WidgetsBinding.instance.addObserver(this);
     unawaited(_bootstrap());
@@ -127,6 +144,11 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
   @override
   void didUpdateWidget(covariant RemoteNoticeGate oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (Platform.isWindows && oldWidget.storage != widget.storage) {
+      oldWidget.storage.windowsAccountChanged.removeListener(_accountChanged);
+      widget.storage.windowsAccountChanged.addListener(_accountChanged);
+      _accountChanged();
+    }
     if (oldWidget.controller != widget.controller) {
       if (oldWidget.controller?._onPopRoute == _handleBackPopRoute) {
         oldWidget.controller?._onPopRoute = null;
@@ -143,6 +165,9 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
     }
     if (widget.controller?._onPopRoute == _handleBackPopRoute) {
       widget.controller?._onPopRoute = null;
+    }
+    if (Platform.isWindows) {
+      widget.storage.windowsAccountChanged.removeListener(_accountChanged);
     }
     WidgetsBinding.instance.removeObserver(this);
     _modalFocusNode.dispose();
@@ -251,7 +276,7 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
         currentVersion: _installedVersion,
         currentBuild: _installedBuild,
       );
-      if (resolved == null) {
+      if (resolved == null || _superseded(resolved)) {
         await prefs.remove(_keyCachedBlocking);
         if (mounted &&
             _blockingNotice != null &&
@@ -299,7 +324,7 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
       );
       _lastSuccessfulFetch = DateTime.now();
 
-      if (eval.blockingNotice != null) {
+      if (eval.blockingNotice != null && !_superseded(eval.blockingNotice)) {
         final blocking = eval.blockingNotice!;
         if (blocking.cacheOffline) {
           final encoded = RemoteNoticeService.encodeCachedBlocking(
@@ -311,7 +336,7 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
         } else {
           await prefs.remove(_keyCachedBlocking);
         }
-        if (mounted) {
+        if (mounted && !_superseded(blocking)) {
           _updateState(() {
             _blockingNotice = blocking;
             _dismissibleNotice = null;
@@ -328,7 +353,7 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
             _showingUpdateSheet = false;
             _inlineStatus = '';
             _inlineStatusIsError = false;
-            if (eval.dismissibleNotice != null) {
+            if (eval.dismissibleNotice != null && !_superseded(eval.dismissibleNotice)) {
               _dismissibleNotice = eval.dismissibleNotice;
             }
           });
@@ -635,7 +660,8 @@ class _RemoteNoticeGateState extends State<RemoteNoticeGate>
                           Divider(height: 1, color: palette.separator),
                           Flexible(
                             child: SingleChildScrollView(
-                              child: WindowsUpdateSheet(
+                              child: WindowsUpdateEntry(
+                                storage: widget.storage,
                                 installedVersion: _installedVersion,
                               ),
                             ),

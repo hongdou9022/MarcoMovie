@@ -136,6 +136,18 @@ class StorageService {
   WindowsCatalog? _windowsCatalog;
   WindowsCatalog? get windowsCatalog => Platform.isWindows ? _windowsCatalog : null;
   final windowsAccountChanged = ValueNotifier<int>(0);
+
+  // Keep signed-out stations on the website policy. Only installations which
+  // have never joined CloudTV retain the independent desktop updater.
+  static const _windowsJoined = 'cloudtv.windows.joined.v1';
+  bool get windowsUsesStationUpdates => Platform.isWindows &&
+      (windowsCatalog != null || (_prefs.getBool(_windowsJoined) ?? false));
+
+  bool windowsUpdateSkipped(String scope, int build) =>
+      _prefs.getInt('cloudtv.windows.skip.$scope') == build;
+  Future<bool> skipWindowsUpdate(String scope, int build) =>
+      _prefs.setInt('cloudtv.windows.skip.$scope', build);
+
   final windowsDrivesChanged = ValueNotifier<int>(0);
   final windowsFavoritesChanged = ValueNotifier<int>(0);
   final windowsMountsChanged = ValueNotifier<int>(0);
@@ -180,6 +192,9 @@ class StorageService {
       _windowsQuark?.invalidate();
       _windowsQuark = null;
       if (value != null) {
+        if (_prefs.getBool(_windowsJoined) != true) {
+          unawaited(_prefs.setBool(_windowsJoined, true).catchError((_) => false));
+        }
         _windowsSessions[value.routes] = this;
         value.onDrivesChanged = () {
           quarkAccounts.invalidate();

@@ -81,6 +81,9 @@ extension _WindowsShell on _AdaptiveShellState {
       } else {
         await service.sync();
       }
+      if (mounted && widget.storage.windowsCatalog == previous && _windowsPage != 'live') {
+        unawaited(WindowsStationUpdates.of(widget.storage)?.automatic());
+      }
     } catch (_) {
       // Keep the verified offline view and unresolved edits.
     }
@@ -151,6 +154,9 @@ extension _WindowsShell on _AdaptiveShellState {
     );
     final topBarClearance =
         hasImmersiveFrame ? WindowsImmersiveFrame.titleBarHeight : 0.0;
+    final updates = _windowsPage == 'live'
+        ? null
+        : WindowsStationUpdates.of(widget.storage);
     final stageWidth = math.max(320.0, width - islandClearance);
     final pad = WinFluentTokens.stagePadding(stageWidth);
     final depots = _config?.depots ?? const <CmsDepot>[];
@@ -341,6 +347,19 @@ extension _WindowsShell on _AdaptiveShellState {
                     ),
                   ),
                 ),
+                if (updates != null)
+                  Positioned(
+                    bottom: 18,
+                    right: 18,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                          maxWidth: (width - 36).clamp(0.0, 340.0).toDouble()),
+                      child: WindowsUpdateReminder(
+                        service: updates,
+                        onView: _showUpdateCheckSheet,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
