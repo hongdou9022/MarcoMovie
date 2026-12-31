@@ -37,7 +37,9 @@ private actor Responses {
     func send(_ request: URLRequest) async -> Data? {
         requests.append(request)
         await Task.yield()
-        return rows[request.url!.path].map { Data($0.utf8) }
+        let path = request.url!.path
+        let key = path + "?" + (param(request, "query") ?? "")
+        return (rows[key] ?? rows[path]).map { Data($0.utf8) }
     }
 }
 
@@ -137,6 +139,7 @@ private func exerciseRatings() async throws {
     try await exerciseSeriesAndIDs()
     try await exerciseFallbackAndAmbiguity()
     try await exerciseLaterSeason()
+    try await exerciseCMSFallback()
 }
 
 private func exerciseSeriesAndIDs() async throws {
@@ -249,4 +252,98 @@ private func exerciseLaterSeason() async throws {
     try check(await client.ratings(for: third, revision: scope.ratingRevision)?.tmdb == nil)
     let requests = await source.requests
     try check(requests.count == 4 && param(requests[0], "year") == "2025")
+}
+
+private func exerciseCMSFallback() async throws {
+    let raw = """
+    {"list":[{"vod_id":"cms-7","type_name":"电影","vod_class":"动作,科幻","vod_en":"Inception",
+              "vod_name":"盗梦空间","vod_year":"2010"}]}
+    """
+    #if CT144_PORTABLE
+    let root = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as! [String: [[String: String]]]
+    let fields = root["list"]![0]
+    var listing = CmsVideo(id: fields["vod_id"]!, title: fields["vod_name"]!, year: fields["vod_year"]!)
+    listing.applyRatingHints(fields)
+    #else
+    let listing = try XCTUnwrap(CmsParser.parseListing(raw).videos.first)
+    #endif
+    let client = CmsClient()
+    let primary = CmsVideo(id: "cms-7", title: "盗梦空间")
+    let detail = client.mergeVideoFallback(primary: primary, fallback: listing)
+    try check(detail.ratingOriginalTitle == "Inception" && detail.ratingCategory == "电影" && detail.year == "2010")
+    let encoded = try JSONEncoder().encode(detail)
+    try check(!String(decoding: encoded, as: UTF8.self).contains("Inception"))
+    let wrong = client.mergeVideoFallback(primary: CmsVideo(id: "cms-7", title: "盗梦空间（下篇）"), fallback: listing)
+    try check(wrong.ratingOriginalTitle.isEmpty)
+
+    let empty = #"{"search":[],"total":0}"#
+    let exact = #"{"title":"Inception","year":2010,"type":"movie","ids":{"tmdbid":27205,"imdbid":"tt1375666"}}"#
+    let results = """
+    {"total":3,"search":[{"title":"Inception Part II","year":2010,"type":"movie","ids":{"tmdbid":11}},
+      \(exact),{"title":"Inception Revisited","year":2010,"type":"movie","ids":{"tmdbid":13}}]}
+    """
+    let scores = """
+    {"title":"Inception","year":2010,"type":"movie","ids":{"tmdb":27205,"imdb":"tt1375666"},
+     "score":86,"ratings":[{"source":"tomatoes","value":86},{"source":"tmdb","value":83}]}
+    """
+    let scope = CloudTVScope()
+    scope.activate("sample")
+    scope.apply(try profile(), owner: "sample")
+    func run(_ video: CmsVideo, chinese: String = empty, english: String = results,
+             response: String = scores) async throws -> (String?, [URLRequest]) {
+        // No entry for TMDB means the transport is unreachable.
+        let source = Responses(["/search/movie?盗梦空间": chinese, "/search/movie?Inception": english,
+                                "/tmdb/movie/27205": response])
+        let service = CloudTVRatingService(snapshot: { scope.ratingSnapshot }, load: { await source.send($0) })
+        let input = CloudTVRatingInput(video: video)
+        let value = await service.ratings(for: input, revision: scope.ratingRevision)
+        let count = await source.requests.count
+        let cached = await service.ratings(for: input, revision: scope.ratingRevision)
+        try check(cached == value)
+        try check(await source.requests.count == count)
+        return (value?.text, await source.requests)
+    }
+    let (text, requests) = try await run(detail)
+    try check(text == "TMDB 8.3  ·  MDBList 86  ·  烂番茄 86%")
+    try check(requests.map { $0.url!.path } == ["/3/search/movie", "/search/movie", "/search/movie", "/tmdb/movie/27205"])
+    try check(requests.compactMap { param($0, "query") } == ["盗梦空间", "盗梦空间", "Inception"])
+    try check(param(requests[2], "year") == "2010")
+    try check(requests.dropFirst().allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+
+    scope.apply(try profile(tmdb: false, showTMDB: false), owner: "sample")
+    try check(try await run(detail).0 == "MDBList 86  ·  烂番茄 86%")
+    var known = detail
+    known.ratingTMDBID = "27205"
+    let direct = client.mergeVideoFallback(primary: primary, fallback: known)
+    try check(try await run(direct).1.map { $0.url!.path } == ["/tmdb/movie/27205"])
+    let duplicate = """
+    {"search":[\(exact),{"title":"Inception","year":2010,"type":"movie","ids":{"tmdbid":55}}],"total":2}
+    """
+    for other in [duplicate, #"{"search":[{"title":"Inception Part II","year":2010,"type":"movie","id":2}]}"#,
+                  #"{"search":[{"title":"Inception","year":2010,"type":"show","id":2}]}"#,
+                  #"{"search":[{"title":"Inception","year":2009,"type":"movie","id":2}]}"#,
+                  "{\"search\":[\(exact)],\"total\":2}"] {
+        let rejected = try await run(detail, english: other)
+        try check(rejected.0 == "" && rejected.1.count == 2)
+    }
+    try check(try await run(detail, response: scores.replacingOccurrences(of: "27205", with: "3")).0 == "")
+    try check(try await run(detail, response: scores.replacingOccurrences(of: "Inception", with: "Inception Part II")).0 == "")
+    try check(try await run(detail, chinese: #"{"error":"quota"}"#).1.count == 1)
+    let ambiguity = duplicate.replacingOccurrences(of: "Inception", with: "盗梦空间")
+    try check(try await run(detail, chinese: ambiguity).1.count == 1)
+
+    for unsafe in ["daomengkongjian", "Daomengkongjian", "Dao Meng Kong Jian", "Inception?token=fake",
+                   "https://test.invalid/title", "Inception Part Two", "Access Key", "Cookie Header",
+                   "Inception/segment", "A-Personal-Token", String(repeating: "x", count: 90)] {
+        var item = detail
+        item.applyRatingHints(["type_name":"电影", "vod_en":unsafe])
+        try check(try await run(item).1.count == 1)
+    }
+    for title in ["盗梦空间上篇", "盗梦空间（下）", "盗梦空间2"] {
+        var cut = detail
+        cut.title = title
+        try check(CloudTVRatingQuery(CloudTVRatingInput(video: cut))?.original == nil)
+    }
+    scope.apply(try profile(showTMDB: false, showMDB: false, showRT: false), owner: "sample")
+    try check(try await run(detail).1.isEmpty)
 }
