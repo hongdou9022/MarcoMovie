@@ -18,7 +18,7 @@ final class CloudTvSession {
     // Do not infer authorization from a saved username or a cached role. A restored
     // session must pass /me before any online data request, once per app process.
     private final Object identityLock = new Object();
-    private boolean verifiedVip;
+    private volatile boolean verifiedVip;
     private static final String VAULT = "cloudtv_mobile_session";
     private static CloudTvSession singleton;
 
@@ -31,6 +31,15 @@ final class CloudTvSession {
 
     MobileWebsiteMetadata metadata() {
         return media;
+    }
+
+    // A sealed profile can be shown in account settings before /me, but may not
+    // authorize requests to a provider until this process has verified the owner.
+    MobileWebsiteMetadata verifiedMetadata() {
+        Identity owner = currentIdentity;
+        MobileWebsiteMetadata snapshot = media;
+        return owner != null && verifiedVip && owner == currentIdentity
+                ? snapshot : MobileWebsiteMetadata.EMPTY;
     }
 
     private volatile MobileWebsiteDrives drives = MobileWebsiteDrives.empty();
@@ -71,7 +80,7 @@ final class CloudTvSession {
         String tag;
         synchronized (this) {
             assertGeneration(gen);
-            tag = active.optString("mediaTag", "");
+            tag = media.revision < 0 ? "" : active.optString("mediaTag", "");
         }
         Reply reply =
                 call(

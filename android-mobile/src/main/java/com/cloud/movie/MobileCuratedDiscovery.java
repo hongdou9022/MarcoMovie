@@ -990,6 +990,7 @@ final class MobileCuratedDiscovery {
                                 spec.badgeText,
                                 "",
                                 CAT_MOVIE);
+                v.tmdbMovieId = Integer.toString(filmId);
                 v.genre = genreSb.toString();
                 if (!v.genre.isEmpty()) GENRE_BY_ID.put(v.id, v.genre);
                 v.poster = TmdbService.imageUrl(a, detail.optString("poster_path", ""), "w500");

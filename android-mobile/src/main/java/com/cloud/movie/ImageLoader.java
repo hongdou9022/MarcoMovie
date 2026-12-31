@@ -414,28 +414,8 @@ final class ImageLoader {
 
     private static String queryTmdbHdPosterUrl(MainActivity a, String cleanTitle) {
         try {
-            if (!TmdbService.isConfigured(a)) return "";
-            TmdbService.Endpoint destination = new TmdbService.Endpoint(a);
-            String lang = destination.language;
-            String key = destination.key;
-            if (key.isEmpty()) return "";
-            boolean bearer = key.length() > 64 || key.startsWith("eyJ");
-            String url =
-                    destination.base
-                            + "/search/multi?language="
-                            + lang
-                            + "&query="
-                            + java.net.URLEncoder.encode(cleanTitle, "UTF-8")
-                            + (bearer
-                                    ? ""
-                                    : "&api_key=" + java.net.URLEncoder.encode(key, "UTF-8"));
-            Map<String, String> headers = new java.util.HashMap<>();
-            if (bearer) {
-                headers.put("Authorization", "Bearer " + key);
-            }
-            String body = TmdbService.httpGet(url, headers);
-            if (body == null || body.isEmpty()) return "";
-            org.json.JSONObject obj = new org.json.JSONObject(body);
+            org.json.JSONObject obj = TmdbService.searchMultiSync(a, cleanTitle);
+            if (obj == null) return "";
             org.json.JSONArray results = obj.optJSONArray("results");
             if (results == null) return "";
             for (int i = 0; i < results.length(); i++) {
