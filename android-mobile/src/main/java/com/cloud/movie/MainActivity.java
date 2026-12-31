@@ -60,6 +60,34 @@ public final class MainActivity extends Activity {
     }
 
     UpdateScreen updateScreen;
+    private android.app.Dialog updatePrompt;
+    private UpdateManager.Release promptedRelease;
+
+    private void maybeShowUpdate() {
+        UpdateManager updates = UpdateManager.get(this);
+        if (updatePrompt != null && updatePrompt.isShowing()) {
+            if (updates.current(promptedRelease)) return;
+            updatePrompt.dismiss();
+        }
+        if (!foreground || !layoutReady || isFinishing() || isDestroyed() || !hasWindowFocus()
+                || updateScreen != null || current == null || !current.home || current.player
+                || player != null || miniMode || inlinePlayer != null || MobileFloatingMiniPlayer.isActive(this)
+                || playbackLoading != null || MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
+                || privateMode || externalActivityPending || appDialog != null || AppDialog.hasActiveDialog(this)
+                || MobileBottomSheet.hasActiveDialog(this) || RemoteNoticeManager.isAnyDialogShowing()) return;
+        final UpdateManager.Release offer = updates.offer();
+        if (offer == null || !UpdateManager.get(this).consumeNotice() || !updates.current(offer)) return;
+        promptedRelease = offer;
+        updatePrompt = MobileBottomSheet.showPicker(this, "发现新版 CloudTV " + offer.version,
+                offer.notes.isEmpty() ? "可在软件更新页查看详情" : offer.notes,
+                new String[]{"查看更新", "稍后提醒", "跳过此版本"}, -1, choice -> {
+                    if (!updates.current(offer) || isFinishing() || isDestroyed()) return;
+                    if (choice == 2) updates.skip(offer);
+                    else if (choice == 1) updates.later(offer);
+                    else open(new Screen(() -> new UpdateScreen(this).show()), true);
+                });
+    }
+
     final Runnable automaticUpdate =
             new Runnable() {
                 public void run() {
@@ -67,7 +95,7 @@ public final class MainActivity extends Activity {
                     if (current != null && current.home && appDialog == null) {
                         UpdateManager updates = UpdateManager.get(MainActivity.this);
                         updates.automatic();
-                        if (updates.consumeNotice()) toast("发现新版，可在设置 → 软件更新查看");
+                        maybeShowUpdate();
                     }
                     ui.postDelayed(this, 60000);
                 }
@@ -1711,6 +1739,7 @@ public final class MainActivity extends Activity {
             applyMobileSystemBars(false);
         }
         prefs = MobileScopedLibrary.wrap(this, getSharedPreferences(Prefs.FILE, MODE_PRIVATE));
+        CloudTvUpdates.attach(this);
         MobileRouteConnection.start(this);
         final int priorBootCrashes = recordStartupBootGuard(getCacheDir());
         if (isTvDevice() && !prefs.getBoolean("tv_top_nav_default_v1", false)) {
@@ -4792,13 +4821,7 @@ public final class MainActivity extends Activity {
                         () -> {
                             if (updateScreen != null) updateScreen.refresh();
                             MobileSettingsScreen.refreshUpdateBadges(this);
-                            if (foreground
-                                    && updateScreen == null
-                                    && current != null
-                                    && current.home
-                                    && appDialog == null
-                                    && UpdateManager.get(this).consumeNotice())
-                                toast("发现新版，可在设置 → 软件更新查看");
+                            maybeShowUpdate();
                         });
         ui.removeCallbacks(automaticUpdate);
         ui.postDelayed(automaticUpdate, 4000);

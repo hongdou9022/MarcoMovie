@@ -21,6 +21,22 @@ final class CloudTvSession {
     private volatile boolean verifiedVip;
     private static final String VAULT = "cloudtv_mobile_session";
     private static CloudTvSession singleton;
+    volatile Runnable updateIdentityChanged;
+    private final boolean previousSite;
+
+    boolean hasSiteHistory() {
+        return previousSite;
+    }
+
+    private void notifyUpdateIdentity() {
+        Runnable listener = updateIdentityChanged;
+        if (listener == null) return;
+        try {
+            listener.run();
+        } catch (RuntimeException ignored) {
+            // Optional update state must never interrupt credential invalidation or login.
+        }
+    }
 
     static synchronized CloudTvSession get(Context c) {
         if (singleton == null) singleton = new CloudTvSession(c.getApplicationContext());
@@ -53,6 +69,7 @@ final class CloudTvSession {
         app = c;
         prefs = c.getSharedPreferences(VAULT, Context.MODE_PRIVATE);
         String sealed = prefs.getString("sealed", "");
+        previousSite = !sealed.isEmpty() || prefs.getBoolean("signedOut", false);
         if (!prefs.getBoolean("signedOut", false) && !sealed.isEmpty())
             try {
                 active = new JSONObject(SecureStorage.decrypt(sealed));
@@ -200,6 +217,7 @@ final class CloudTvSession {
 
     private void publishIdentity() throws Exception {
         currentIdentity = new Identity(active);
+        notifyUpdateIdentity();
     }
 
     private Identity readIdentity() throws IOException {
@@ -331,6 +349,7 @@ final class CloudTvSession {
         persistedState = false;
         verifiedVip = false;
         ++epoch;
+        notifyUpdateIdentity();
         media = MobileWebsiteMetadata.EMPTY;
         drives.clear();
         drives = MobileWebsiteDrives.empty();
@@ -643,9 +662,12 @@ final class CloudTvSession {
             String header,
             String value)
             throws Exception {
+        boolean update = "GET".equals(method) && body == null
+                && path.matches("/api/v2/me/updates[?]build=[1-9][0-9]{0,9}"
+                        + "&abi=(arm64-v8a|armeabi-v7a)&os=[1-9][0-9]{0,2}&channel=(stable|preview)");
         if (!path.startsWith("/api/v2/")
                 || path.contains("..")
-                || (path.indexOf('?') >= 0
+                || (!update && path.indexOf('?') >= 0
                         && !path.matches(
                                 "/api/v2/me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))
                 || path.indexOf('#') >= 0) throw new IOException("无效 API");
@@ -695,7 +717,7 @@ final class CloudTvSession {
                 byte[] b = new byte[8192];
                 int n;
                 while ((n = in.read(b)) != -1) {
-                    if (out.size() + n > 4 * 1024 * 1024) throw new IOException("CloudTV 响应超出限制");
+                    if (out.size() + n > (update ? 68 * 1024 : 4 * 1024 * 1024)) throw new IOException("CloudTV 响应超出限制");
                     out.write(b, 0, n);
                 }
                 return new Reply(

@@ -84,6 +84,12 @@ public class CloudTvClientFlowChecks {
                                 .put("deviceId", "dev-a")
                                 .put("libraryRevision", 17)
                                 .toString();
+            } else if (p.equals("me/updates")) {
+                if (!"GET".equals(e.getRequestMethod()) || !input.isEmpty()
+                        || !"build=139&abi=armeabi-v7a&os=23&channel=preview".equals(
+                                e.getRequestURI().getRawQuery())) code = 400;
+                else if ("oversized-update".equals(mode)) result = "x".repeat(70 * 1024);
+                else result = "{\"state\":\"disabled\"}";
             } else if (p.equals("me/devices")) result = "[{\"id\":\"dev-a\"},{\"id\":\"dev-b\"}]";
             else if (p.equals("me/drive-settings/device")) {
                 if (!"GET".equals(e.getRequestMethod()) || !input.isEmpty()) code = 400;
@@ -353,6 +359,27 @@ public class CloudTvClientFlowChecks {
             }
             s.login(u, "A", "qa-example");
             check((c.dp >= 600 ? "android_pad" : "android_phone").equals(kind), "immutable kind");
+            String updates = "/api/v2/me/updates?build=139&abi=armeabi-v7a&os=23&channel=preview";
+            check("disabled".equals(s.call(s.generation(), "GET", updates, null, null, null)
+                    .json().getString("state")), "device update check through authenticated HTTPS");
+            for (String path : new String[]{updates + "&extra=1", updates.replace("updates", "devices"),
+                    updates.replace("preview", "bogus"), updates.replace("armeabi-v7a", "x64")}) {
+                try {
+                    s.call(s.generation(), "GET", path, null, null, null);
+                    throw new AssertionError("unapproved update query");
+                } catch (IOException denied) {
+                    check("无效 API".equals(denied.getMessage()), "restricted update query");
+                }
+            }
+            mode = "oversized-update";
+            try {
+                s.call(s.generation(), "GET", updates, null, null, null);
+                throw new AssertionError("oversized update response");
+            } catch (IOException denied) {
+                check(denied.getMessage().contains("超出限制"), "bounded update response");
+            } finally {
+                mode = "";
+            }
             int beforeMe = meRequests;
             s.verifyIdentity(c);
             check(

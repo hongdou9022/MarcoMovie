@@ -271,7 +271,7 @@ final class UpdateScreen {
                                 updates.cancel();
                             } else if (updates.ready()) {
                                 install();
-                            } else if (updates.available != null) {
+                            } else if (updates.offer() != null) {
                                 updates.download();
                             } else {
                                 updates.check(true);
@@ -411,7 +411,7 @@ final class UpdateScreen {
                         MobileBottomSheet.showPicker(
                                 a,
                                 "自动更新策略",
-                                "自动检查至少间隔六小时，播放过程中绝不弹窗打扰",
+                                "网站连接后自动检查，播放时延后提醒",
                                 labels,
                                 cur,
                                 idx -> {
@@ -511,14 +511,15 @@ final class UpdateScreen {
         boolean tv = a.isTvDevice();
         MobileTheme.Palette p = tv ? null : MobileTheme.of(a);
         String platformLabel = tv ? "Android TV 端" : "Android 手机端";
-        UpdateManager.Release rel = updates.available;
+        UpdateManager.Release rel = updates.offer();
 
         if (status != null) {
             status.setText(
                     "当前版本 "
                             + installedVer
                             + " · "
-                            + UpdatePolicy.channelLabel(updates.channel())
+                            + UpdatePolicy.channelLabel(rel == null ? updates.channel()
+                                    : rel.preview ? "preview" : "stable")
                             + "\n"
                             + updates.message
                             + (updates.percent >= 0 ? " · " + updates.percent + "%" : "")
@@ -558,6 +559,10 @@ final class UpdateScreen {
                 heroMetaSubtitle.setText(platformLabel + " · 当前已是最新版本 " + installedVer);
             } else if (updates.checkState == UpdateManager.CHECK_INCOMPATIBLE) {
                 heroMetaSubtitle.setText(platformLabel + " · 新版本不兼容当前系统");
+            } else if (updates.checkState == UpdateManager.CHECK_EMPTY
+                    || updates.checkState == UpdateManager.CHECK_DISABLED
+                    || updates.checkState == UpdateManager.CHECK_UNAVAILABLE) {
+                heroMetaSubtitle.setText(platformLabel + " · " + updates.message);
             } else if (updates.checkState == UpdateManager.CHECK_FAILED) {
                 heroMetaSubtitle.setText(platformLabel + " · 检查更新失败，请点击下方重试");
             } else {
@@ -715,7 +720,7 @@ final class UpdateScreen {
         String[] modes = {"notify", "download", "off"};
         new AppDialog.Builder(a)
                 .setTitle("更新方式")
-                .setMessage("自动检查至少间隔六小时，仅在应用首页运行时发起。播放过程中不弹出更新窗口；安装始终由你确认。")
+                .setMessage("网站连接后自动检查，平时首页每六小时检查一次。播放时延后提醒，安装前会请你确认。")
                 .setSingleChoiceItems(
                         new String[] {"自动检查并提醒", "自动下载后提醒", "仅手动检查"},
                         java.util.Arrays.asList(modes).indexOf(updates.mode()),
@@ -849,7 +854,8 @@ final class UpdateScreen {
             a.toast("请等待当前任务完成");
             return;
         }
-        if (!updates.ready()) {
+        final UpdateManager.Release approved = updates.offer();
+        if (approved == null || !updates.ready()) {
             a.toast("请先下载并校验新版");
             return;
         }
@@ -875,11 +881,11 @@ final class UpdateScreen {
                 } else {
                     MobileBottomSheet.showConfirm(
                             a,
-                            "安装 " + updates.available.version,
+                            "安装 " + approved.version,
                             "系统未提供应用内授权页，可先尝试直接安装或将安装包保存到本机「下载 (Download)」目录安装。",
                             "直接尝试安装",
                             false,
-                            this::prepareInstall);
+                            () -> prepareInstall(approved));
                 }
                 return;
             }
@@ -896,15 +902,15 @@ final class UpdateScreen {
                                         a.notice("当前设备未提供授权页面，请前往系统设置开启未知来源安装，或直接尝试安装。");
                                     }
                                 })
-                        .setNeutralButton("直接尝试安装", (d, n) -> prepareInstall())
+                        .setNeutralButton("直接尝试安装", (d, n) -> prepareInstall(approved))
                         .setNegativeButton("稍后", null)
                         .show();
             } else {
                 new AppDialog.Builder(a)
-                        .setTitle("安装 " + updates.available.version)
+                        .setTitle("安装 " + approved.version)
                         .setMessage(
                                 "该电视未提供应用级安装授权页（如小米澎湃 OS 电视）。可先点「直接尝试安装」；若系统拦截，请前往「设置 → 账号与安全 → 安装未知来源的应用」开启允许，或点击「保存到本机下载」后在电视「媒体中心 / 电视管家」中直接安装。")
-                        .setPositiveButton("直接尝试安装", (d, n) -> prepareInstall())
+                        .setPositiveButton("直接尝试安装", (d, n) -> prepareInstall(approved))
                         .setNeutralButton(
                                 "打开安全设置",
                                 (d, n) -> {
@@ -920,17 +926,17 @@ final class UpdateScreen {
         if (!tv) {
             MobileBottomSheet.showConfirm(
                     a,
-                    "安装 " + updates.available.version + "？",
+                    "安装 " + approved.version + "？",
                     "将打开系统安装确认页面。覆盖升级保留配置、收藏与观看记录。",
                     "继续安装",
                     false,
-                    this::prepareInstall);
+                    () -> prepareInstall(approved));
             return;
         }
         new AppDialog.Builder(a)
-                .setTitle("安装 " + updates.available.version + "？")
+                .setTitle("安装 " + approved.version + "？")
                 .setMessage("将打开系统的安装确认页面。覆盖升级保留配置、收藏和观看记录。")
-                .setPositiveButton("继续安装", (d, n) -> prepareInstall())
+                .setPositiveButton("继续安装", (d, n) -> prepareInstall(approved))
                 .setNegativeButton("稍后", null)
                 .show();
     }
@@ -1004,11 +1010,9 @@ final class UpdateScreen {
     }
 
     private void exportVerifiedApkToDownloads() {
-        final UpdateManager.Release release = updates.available;
-        if (release == null || updates.busy) return;
+        final UpdateManager.Release release = updates.offer();
+        if (!updates.beginPreparation(release)) return;
         final int epoch = a.generation;
-        updates.busy = true;
-        updates.resetCancellation();
         updates.message = "正在校验并保存到本机下载目录…";
         refresh();
         updates.worker.execute(
@@ -1016,10 +1020,12 @@ final class UpdateScreen {
                     try {
                         File apkFile = updates.verifiedDownload(release);
                         String fileName = exportApkFileName(release.version, a.isTvDevice());
+                        if (!updates.current(release)) throw new IOException("update changed");
                         String savedPath = saveApkToPublicDownloads(a, apkFile, fileName);
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishPreparation(release)) return;
+                                    if (!updates.current(release)) return;
                                     updates.message = "安装包已保存到 " + savedPath;
                                     refresh();
                                     if (!a.isFinishing() && epoch == a.generation) {
@@ -1043,7 +1049,7 @@ final class UpdateScreen {
                     } catch (final Exception error) {
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishPreparation(release)) return;
                                     if (error instanceof UpdateManager.PackageStateUnavailable)
                                         updates.message = error.getMessage();
                                     else
@@ -1052,7 +1058,7 @@ final class UpdateScreen {
                                                         ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
                                                         : "安装包校验失败，请重新下载";
                                     refresh();
-                                    a.notice("保存到本机下载目录失败：" + a.message(error));
+                                    a.notice(updates.message);
                                 });
                     }
                 });
@@ -1130,12 +1136,9 @@ final class UpdateScreen {
         out.flush();
     }
 
-    void prepareInstall() {
-        final UpdateManager.Release release = updates.available;
-        if (release == null || updates.busy) return;
+    void prepareInstall(UpdateManager.Release release) {
+        if (!updates.beginPreparation(release)) return;
         final int epoch = a.generation;
-        updates.busy = true;
-        updates.resetCancellation();
         updates.message = "正在核对安装包…";
         refresh();
         updates.worker.execute(
@@ -1144,12 +1147,13 @@ final class UpdateScreen {
                         updates.verifiedDownload(release);
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishPreparation(release)) return;
                                     if (!a.foreground
                                             || a.isFinishing()
                                             || a.isDestroyed()
                                             || epoch != a.generation
                                             || updates.cancelled()
+                                            || !updates.current(release)
                                             || status == null
                                             || !status.isAttachedToWindow()) {
                                         updates.message = "校验完成，回到软件更新页后可继续安装";
@@ -1171,7 +1175,7 @@ final class UpdateScreen {
                     } catch (Exception error) {
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishPreparation(release)) return;
                                     updates.message =
                                             error instanceof UpdateManager.PackageStateUnavailable
                                                     ? error.getMessage()

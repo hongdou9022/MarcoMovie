@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.cloud.movie;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import okhttp3.*;
+import org.json.*;
+
+final class MainActivity extends Context {}
+
+final class AppLog {
+    static void w(String tag, String message, Throwable error) {}
+}
+
+// Real HTTPS, bearer and generation handling are covered separately in CloudTvClientFlowChecks.
+final class CloudTvSession {
+    static CloudTvSession get(Context context) { return MobileSiteUpdateChecks.s; }
+    Runnable updateIdentityChanged;
+    volatile String owner = "site-a/user";
+    volatile long epoch = 1;
+    volatile String device = "test-device", channel = "stable";
+    volatile int status = 200, calls;
+    volatile JSONObject body;
+    volatile Runnable onCall;
+    String ownerAt(long gen) { return epoch == gen ? owner : ""; }
+    long generation() { return epoch; }
+    String kind() { return MobileSiteUpdateChecks.sdk == 23 ? "android_phone" : "android_pad"; }
+    String deviceId() { return device; }
+    boolean hasSiteHistory() { return true; }
+    void assertGeneration(long gen) throws IOException {
+        if (ownerAt(gen).isEmpty()) throw new IOException();
+    }
+    static class Reply {
+        int status;
+        JSONObject data;
+        JSONObject json() { return data; }
+    }
+    Reply call(long gen, String method, String path, JSONObject payload, String header, String value)
+            throws Exception {
+        assertGeneration(gen);
+        String expected = "/api/v2/me/updates?build=139&abi=" + MobileSiteUpdateChecks.abi
+                + "&os=" + MobileSiteUpdateChecks.sdk + "&channel=" + channel;
+        if (!"GET".equals(method) || !expected.equals(path) || payload != null || header != null
+                || value != null || Thread.currentThread() == MobileSiteUpdateChecks.ui)
+            throw new AssertionError("authenticated query, worker only");
+        calls++;
+        if (onCall != null) onCall.run();
+        Reply reply = new Reply();
+        reply.status = status;
+        reply.data = body;
+        return reply;
+    }
+}
+
+public final class MobileSiteUpdateChecks {
+    static final Thread ui = Thread.currentThread();
+    static final String abi = System.getProperty("abi");
+    static final int sdk = Integer.getInteger("sdk");
+    static final CloudTvSession s = new CloudTvSession();
+    static final Context ctx = new Context();
+    static final List<String> routes = new ArrayList<>();
+    static int legacy, checks;
+    static byte[] binary;
+    static JSONObject fixtures;
+    static UpdateManager manager;
+    static boolean noSpace, allBad, switchDuringTransfer;
+
+    static void check(boolean ok, String name) {
+        if (!ok) throw new AssertionError(name);
+        checks++;
+    }
+    static JSONObject data(String key) throws Exception {
+        return new JSONObject(fixtures.getJSONObject(key).toString());
+    }
+    static void idle() throws Exception {
+        for (int i = 0; i < 2; i++) manager.worker.submit(() -> {}).get(6, TimeUnit.SECONDS);
+        check(!manager.busy && !manager.checking, "worker idle");
+    }
+    static void verify(JSONObject json, String channel, int installed, boolean expected) throws Exception {
+        boolean valid = false;
+        try {
+            UpdateManager.Release r = CloudTvUpdateManifest.verify(json, channel, installed,
+                    abi, sdk, System.currentTimeMillis());
+            valid = true;
+            check(r.code == (r.preview ? 223 : 222) && r.abi.equals(abi) && r.notes.contains("平板")
+                    && r.url.endsWith("-android-mobile-" + abi + ".apk"), "selected signed release");
+        } catch (Exception e) {
+            if (expected) throw e;
+        }
+        check(expected == valid, "manifest validation");
+    }
+    static void policy() throws Exception {
+        verify(data("good"), "stable", 139, true);
+        verify(data("store"), "stable", 139, true);
+        verify(data("beta"), "stable", 139, true);
+        verify(data("fakeBeta"), "stable", 139, false);
+        verify(data("good"), "preview", 139, true);
+        verify(data("good"), "stable", 222, false);
+        verify(data("preview"), "stable", 139, false);
+        verify(data("preview"), "preview", 139, true);
+        verify(data("tie").put("channel", "preview"), "preview", 139, false);
+        verify(data("good").put("repository", "another/repo"), "stable", 139, false);
+        verify(data("good").put("spki", "different"), "stable", 139, false);
+        for (String key : new String[]{"wrongKey", "url", "wrongCase", "size", "hash", "build",
+                "version", "duplicate", "future", "expired", "tooLong", "schema", "system",
+                "noMobile", "ambiguous", abi.equals("arm64-v8a") ? "arm32" : "arm64"})
+            verify(data(key), "stable", 139, false);
+        JSONObject tampered = data("good");
+        JSONObject manifest = tampered.getJSONObject("manifest");
+        String encoded = manifest.getString("payload");
+        manifest.put("payload", "A" + encoded.substring(1));
+        verify(tampered, "stable", 139, false);
+        verify(data("good").put("proxies", new JSONArray().put("https://cdn.example.org/")
+                .put("https://cdn.example.org/")), "stable", 139, false);
+        for (String url : new String[]{"http://cdn.example.org/", "https://cdn.example.org/../", "https://cdn.example.org/%2e/",
+                "https://a.test/", "https://user@cdn.example.org/", "https://cdn.example.org:443/",
+                "https://127.0.0.1/", "https://github.com/", "https://cdn.example.org/?key=1/"})
+            check(!CloudTvUpdateManifest.proxy(url), "proxy restrictions");
+        for (String ip : new String[]{"0.0.0.0", "127.0.0.1", "169.254.169.254", "10.0.0.1",
+                "172.31.255.255", "172.17.0.1", "100.64.0.1", "198.18.0.1", "224.0.0.1",
+                "::1", "fc00::1", "::ffff:10.0.0.1", "2001:db8::1", "2002::1", "64:ff9b::1"})
+            check(!CloudTvUpdates.publicAddress(InetAddress.getByName(ip)), "non-public address");
+        for (String ip : new String[]{"8.8.8.8", "2606:4700:4700::1111"})
+            check(CloudTvUpdates.publicAddress(InetAddress.getByName(ip)), "public address");
+        for (String value : new String[]{"http://release-assets.githubusercontent.com/a",
+                "https://user@release-assets.githubusercontent.com/a", "https://release-assets.githubusercontent.com/../a",
+                "https://release-assets.githubusercontent.com:443/a", "https://unapproved.invalid/a"})
+            check(!CloudTvUpdates.redirect(value, "original"), "denied redirect");
+    }
+
+    static HttpURLConnection upstream(String url, long offset) throws Exception {
+        legacy++;
+        JSONObject asset = new JSONObject().put("url", UpdatePolicy.artifact("1.0.180", true, abi))
+                .put("size", binary.length).put("sha256", "a".repeat(64));
+        byte[] body = new JSONObject().put("schema", 2).put("platform", "android-mobile")
+                .put("versionName", "1.0.180").put("versionCode", 180).put("channel", "stable")
+                .put("minSdk", 23).put("artifacts", new JSONObject().put(abi, asset))
+                .toString().getBytes(StandardCharsets.UTF_8);
+        return new HttpURLConnection(new URL(url)) {
+            public void connect() {}
+            public void disconnect() {}
+            public boolean usingProxy() { return false; }
+            public InputStream getInputStream() { return new ByteArrayInputStream(body); }
+        };
+    }
+
+    static Response response(Interceptor.Chain chain) throws IOException {
+        Request request = chain.request();
+        String host = request.url().host();
+        if (host.equals("cdn.example.org")) {
+            check(request.url().toString().equals(routes.get(routes.size() - 1)), "verbatim proxy URL");
+            host = request.url().pathSegments().get(0);
+        }
+        check(request.isHttps() && request.headers().size() == 2
+                && "identity".equals(request.header("Accept-Encoding"))
+                && "CloudTV-Updater".equals(request.header("User-Agent")), "public download headers only");
+        Response.Builder result = new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("synthetic");
+        byte[] bytes = binary.clone();
+        ctx.pm.candidate.sign("test-signer");
+        if (switchDuringTransfer) {
+            switchDuringTransfer = false;
+            s.epoch++;
+            s.owner = "";
+            manager.bind(new CloudTvUpdates(s));
+        }
+        if (allBad || "one".equals(host)) result.header("Content-Type", "text/html");
+        else if ("two".equals(host)) bytes = Arrays.copyOf(bytes, bytes.length - 1);
+        else if ("three".equals(host)) bytes[0] ^= 1;
+        else if ("four".equals(host)) result.code(302).header("Location", "https://127.0.0.1/evil");
+        else if ("five".equals(host)) result.header("Content-Range", "bytes 0-1/2");
+        else if ("six".equals(host)) ctx.pm.candidate.sign("wrong-signer");
+        else if ("github.com".equals(host))
+            result.code(302).header("Location", "https://release-assets.githubusercontent.com/a/b?signature=qa");
+        else check("release-assets.githubusercontent.com".equals(host), "fixed asset redirect");
+        return result.body(ResponseBody.create(null, bytes)).build();
+    }
+
+    static final class Site implements UpdateManager.Website {
+        final CloudTvUpdates source = new CloudTvUpdates(s);
+        final OkHttpClient transport = new OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                .dns(host -> { throw new AssertionError("real DNS forbidden"); })
+                .addInterceptor(MobileSiteUpdateChecks::response).build();
+        public long generation() { return source.generation(); }
+        public String owner() { return source.owner(); }
+        public boolean active() { return source.active(); }
+        public void cancel() { source.cancel(); }
+        public UpdateManager.Decision check(int build, String abi, int sdk, String channel)
+                throws Exception {
+            return source.check(build, abi, sdk, channel);
+        }
+        public void transfer(UpdateManager.Release r, String url, File part,
+                UpdateManager.Progress progress) throws Exception {
+            if (part.exists() || Thread.currentThread() == ui) throw new AssertionError("isolated routes");
+            routes.add(url);
+            source.fetch(transport, r, url, part, progress);
+        }
+    }
+
+    static void manual(JSONObject answer, int expected) throws Exception {
+        s.body = answer;
+        manager.check(true);
+        idle();
+        check(manager.checkState == expected && ((manager.offer() != null)
+                == (expected == UpdateManager.CHECK_UPDATE_AVAILABLE)), "website policy " + expected);
+    }
+
+    static void lifecycle() throws Exception {
+        Site a = new Site();
+        s.body = data("good");
+        manager.bind(a);
+        idle();
+        check(s.calls == 1 && manager.offer().code == 222 && manager.consumeNotice()
+                && !manager.consumeNotice(), "automatic notification once");
+        manager.later(manager.offer());
+        check(!manager.consumeNotice(), "delay notification");
+        manager.skip(manager.offer());
+        manager.setMode("download");
+        manager.reconnected();
+        idle();
+        check(s.calls == 2 && manager.offer().code == 222 && routes.isEmpty(), "skip automatic transfer");
+        manager.setMode("off");
+        manager.automatic();
+        idle();
+        check(s.calls == 2, "manual only");
+        manual(data("good"), UpdateManager.CHECK_UPDATE_AVAILABLE);
+        check(!manager.prefs.contains("metadata"), "no reusable unsigned metadata");
+        String[] names = {"disabled", "empty", "current", "incompatible", "unavailable"};
+        int[] states = {UpdateManager.CHECK_DISABLED, UpdateManager.CHECK_EMPTY,
+                UpdateManager.CHECK_UP_TO_DATE, UpdateManager.CHECK_INCOMPATIBLE,
+                UpdateManager.CHECK_UNAVAILABLE};
+        for (int i = 0; i < names.length; i++) manual(new JSONObject().put("state", names[i]), states[i]);
+        for (String bad : new String[]{"replaced", "rollback", "wrongKey"})
+            manual(data(bad), UpdateManager.CHECK_FAILED);
+        for (int code : new int[]{401, 403, 409, 429, 500, 503, 302, 304}) {
+            s.status = code;
+            manual(data("good"), UpdateManager.CHECK_FAILED);
+        }
+        s.status = 404;
+        s.device = "";
+        manual(data("good"), UpdateManager.CHECK_FAILED);
+        check(legacy == 0, "no policy bypass");
+        s.device = "device";
+        manual(new JSONObject(), UpdateManager.CHECK_UPDATE_AVAILABLE);
+        check(legacy == 1 && manager.offer().code == 180, "authenticated 404 legacy fallback");
+        s.status = 200;
+        s.body = new JSONObject().put("state", "disabled");
+        manager.download();
+        idle();
+        check(legacy == 1 && manager.offer() == null, "404 fallback rechecked before download");
+        manager.setChannel("preview");
+        s.channel = "preview";
+        manual(data("preview"), UpdateManager.CHECK_UPDATE_AVAILABLE);
+        check(manager.offer().preview && manager.offer().code == 223, "preview opt-in");
+        manager.setChannel("stable");
+        s.channel = "stable";
+        manual(data("good"), UpdateManager.CHECK_UPDATE_AVAILABLE);
+        UpdateManager.Release r = manager.offer();
+        noSpace = true;
+        manager.download();
+        idle();
+        check(routes.isEmpty() && !manager.ready(), "reserve disk space");
+        noSpace = false;
+        allBad = true;
+        manager.download();
+        idle();
+        check(!manager.ready() && !manager.apk().exists() && routes.size() == 7
+                && !new File(manager.folder(), "website.part").exists(), "discard invalid downloads");
+        allBad = false;
+        routes.clear();
+        manager.download();
+        idle();
+        check(routes.equals(Arrays.asList(r.downloads)) && routes.get(0).equals("https://cdn.example.org/one/" + r.url)
+                && routes.get(6).equals(r.url) && manager.ready(), "proxy order and final direct retry");
+        check(manager.beginPreparation(r) && !manager.beginPreparation(r), "single installation worker");
+        check(manager.worker.submit(() -> manager.verifiedDownload(r)).get().isFile()
+                        && manager.finishPreparation(r), "recheck and verify package before installation");
+        s.body = new JSONObject().put("state", "disabled");
+        try {
+            manager.worker.submit(() -> manager.verifiedDownload(r)).get();
+            throw new AssertionError("withdrawal");
+        } catch (ExecutionException expected) {
+            check(expected.getCause() instanceof IOException && !manager.ready() && manager.offer() == null
+                    && !manager.apk().exists(), "withdrawal invalidates installer");
+        }
+        s.onCall = () -> {
+            s.onCall = null;
+            s.epoch++;
+            s.owner = "site-b/user";
+            manager.bind(new Site());
+        };
+        s.body = data("good");
+        manager.check(true);
+        idle();
+        check(manager.offer() == null && manager.checkState == UpdateManager.CHECK_IDLE,
+                "stale website result ignored");
+        manual(data("rollback"), UpdateManager.CHECK_UPDATE_AVAILABLE);
+        manager.setMode("notify");
+        check(manager.consumeNotice(), "separate serial and skip per website");
+        manager.setMode("off");
+        switchDuringTransfer = true;
+        routes.clear();
+        manager.download();
+        idle();
+        check(manager.offer() == null && !manager.apk().exists() && routes.size() == 1
+                && !new File(manager.folder(), "website.part").exists(), "logout during transfer");
+        manual(data("good"), UpdateManager.CHECK_FAILED);
+        check(legacy == 1, "logout does not re-enable legacy feed");
+        s.epoch++;
+        s.owner = "site-a/another-user";
+        routes.clear();
+        s.body = data("good");
+        manager.setMode("download");
+        manager.bind(new Site());
+        manager.bind(a);
+        idle();
+        check(manager.ready() && routes.size() == 7 && manager.consumeNotice(),
+                "automatic download for new account, older bind ignored");
+        UpdateManager.Release downloaded = manager.offer();
+        check(manager.beginPreparation(downloaded), "start install for new account");
+        manager.worker.submit(() -> manager.verifiedDownload(downloaded)).get();
+        s.epoch++;
+        s.owner = "";
+        manager.bind(new CloudTvUpdates(s));
+        check(!manager.finishPreparation(downloaded), "ignore install callback after identity change");
+        idle();
+        check(manager.offer() == null && !manager.apk().exists(), "remove stale verified package");
+    }
+
+    public static void main(String[] args) throws Exception {
+        fixtures = new JSONObject(Files.readString(Paths.get("../answers.json")));
+        binary = Files.readAllBytes(Paths.get("../" + abi + ".apk"));
+        policy();
+        ctx.packageName = "com.cloud.movie";
+        for (PackageInfo info : new PackageInfo[]{ctx.pm.current, ctx.pm.candidate}) {
+            info.packageName = ctx.packageName;
+            info.applicationInfo.metaData.put("com.cloud.movie.EDITION", "mobile");
+            info.sign("test-signer");
+        }
+        ctx.pm.current.versionCode = 139;
+        ctx.pm.current.versionName = "1.0.139";
+        ctx.pm.candidate.versionCode = 222;
+        ctx.pm.candidate.versionName = "1.0.222";
+        SharedPreferences prefs = ctx.getSharedPreferences("test", 0);
+        prefs.edit().putString("channel", "stable").apply();
+        manager = new UpdateManager(ctx, prefs, MobileSiteUpdateChecks::upstream,
+                dir -> noSpace ? 1 : Long.MAX_VALUE, UpdateManager::verifyApk);
+        try {
+            lifecycle();
+            System.out.println("PASS CT-145 " + s.kind() + " " + abi + " SDK " + sdk + " JVM " + checks);
+        } finally {
+            manager.worker.shutdownNow();
+        }
+    }
+}

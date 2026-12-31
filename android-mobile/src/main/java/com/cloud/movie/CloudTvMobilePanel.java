@@ -57,6 +57,7 @@ final class CloudTvMobilePanel {
     }
 
     static void reconnected(MainActivity a) {
+        if (!a.privateMode) UpdateManager.get(a).reconnected();
         lastCheck = 0;
         refresh(a, false);
     }
