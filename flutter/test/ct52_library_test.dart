@@ -385,6 +385,16 @@ void main() {
     expect(writes, 2);
     await b.sync(api(1), 'b');
     expect(b.history.single.position, 13000);
+    // CT140: reopen, pause and close at the server position on two devices.
+    for (final owner in [a, b]) {
+      await owner.record(h(13000), event: true);
+      await owner.record(h(13000), event: true);
+      expect(owner.pending, isEmpty);
+    }
+    a = desktop()..restore(saved);
+    await a.sync(api(0), 'a');
+    expect(writes, 2);
+    expect(a.history.single.position, 13000);
     await a.toggle(a.catalog.config.sites.single,
         const CmsVideo(id: 'sample', title: '合成剧'));
     await a.sync(api(0), 'a');

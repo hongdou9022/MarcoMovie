@@ -3,6 +3,7 @@ import '../core/windows_routes.dart';
 import '../core/danmu/windows_danmu_context.dart';
 import '../core/windows_library.dart' show WindowsBindings;
 import 'windows/windows_sources.dart';
+import 'windows/windows_score_badges.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -71,6 +72,7 @@ part 'windows_detail.dart';
 class DetailScreen extends StatefulWidget {
   final bool playOnOpen;
   final String? windowsMedia;
+  final WatchHistoryEntry? windowsReplacement;
   final VoidCallback? onCloseDetail;
   final ImageProvider? initialPoster;
   final CmsSite site;
@@ -116,6 +118,7 @@ class DetailScreen extends StatefulWidget {
     this.initialSources = const [],
     this.playOnOpen = false,
     this.windowsMedia,
+    this.windowsReplacement,
     this.onCloseDetail,
     this.initialPoster,
     this.debugPlayerBuilder,
@@ -589,6 +592,7 @@ class _DetailScreenState extends State<DetailScreen> {
         actor: video.actor,
         description: video.description,
         tag: video.tag,
+        windowsRatingHint: video.windowsRatingHint,
         doubanScore: video.doubanScore,
         rtScore: video.rtScore,
         sourceWarnings: video.sourceWarnings,
@@ -743,6 +747,7 @@ class _DetailScreenState extends State<DetailScreen> {
             _playPrimaryAction(_findBookmark());
           }
         });
+        if (mounted && Platform.isWindows) WidgetsBinding.instance.ensureVisualUpdate();
       });
     }
     _warmRatings(_effectiveLookupTitle, year: _effectiveLookupYear);
@@ -2054,7 +2059,12 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
     try {
-      final (owner, detailed) = await widget.client.runSourceOperation(
+      final fromCache = hasFreshCache && Platform.isWindows &&
+          widget.storage.windowsLibrary?.owns(targetSite.key) == true &&
+          identical(widget.client.peekFreshCachedDetail(targetSite, targetVideo), targetVideo);
+      final (owner, detailed) = fromCache
+          ? await Future.value((targetSite, targetVideo))
+          : await widget.client.runSourceOperation(
         () => widget.client.playableDetail(
           targetSite,
           requestVideo,
@@ -2428,6 +2438,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ? detailed.description
             : targetVideo.description,
         tag: detailed.tag.isNotEmpty ? detailed.tag : targetVideo.tag,
+        windowsRatingHint: detailed.windowsRatingHint,
         doubanScore: detailed.doubanScore ?? targetVideo.doubanScore,
         rtScore: detailed.rtScore ?? targetVideo.rtScore,
         lines: detailed.lines,
@@ -2706,6 +2717,11 @@ class _DetailScreenState extends State<DetailScreen> {
           return bookmark;
         }
       }
+    }
+    final replacement = widget.windowsReplacement;
+    if (replacement != null && library?.owns(_activeSite.key) == true &&
+        replacement.site == _activeSite.key && replacement.id == video.id) {
+      return replacement;
     }
     return widget.storage.windowsLibrary?.boundResume(_activeSite.key, video.id);
   }

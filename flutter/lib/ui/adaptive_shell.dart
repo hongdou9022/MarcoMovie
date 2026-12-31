@@ -58,6 +58,7 @@ import '../core/cloudtv_windows.dart';
 import '../core/windows_live.dart';
 import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
 import '../core/windows_search_session.dart';
+import '../core/windows_playback_fallback.dart';
 import 'windows/windows_search_stats.dart';
 import 'windows/windows_drive_browser.dart';
 import 'windows/windows_title_suggestions.dart';
@@ -834,7 +835,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   int _tabIndex = 0;
   String _windowsPageValue = 'home';
   String get _windowsPage => _windowsPageValue;
+  WindowsPlaybackFallback? _windowsFallback;
+  void _stopWindowsFallback() {
+    _windowsFallback?.cancel();
+    _windowsFallback = null;
+  }
   set _windowsPage(String page) {
+    if (_windowsPageValue != page) _stopWindowsFallback();
     if (Platform.isWindows && _windowsPageValue == 'search' && page != 'search') {
       _searchEpoch++;
       _stopWindowsSearch();
@@ -2748,7 +2755,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       }
     }
     if (matched != null) {
-      if (!matched.supported) {
+      if (!matched.supported && !(Platform.isWindows && matched.isAndroidNativeRuntimeLimited &&
+          widget.storage.windowsLibrary?.owns(matched.key) == true)) {
         _showAppleNotice(matched.name, matched.unsupportedReason);
         return;
       }
@@ -2760,9 +2768,34 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         setState(() => _ohosLibrarySelection = (site, video));
         return;
       }
+      final library = widget.storage.windowsLibrary;
+      if (Platform.isWindows && history != null && library?.disputed(history) == true) {
+        // A known conflict needs no detail/network request to be reviewed.
+        unawaited(showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('此集进度待确认'),
+            content: const Text('请在“追剧与同步”核对进度，也可以打开详情手动选集。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('手动选集')),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('核对进度')),
+            ],
+          ),
+        ).then((review) {
+          if (!mounted || review == null || widget.storage.windowsLibrary != library) return;
+          if (review) {
+            _librarySegment = 3;
+            _windowsNavigate('library');
+          } else {
+            _openVideoDetail(matched!, video, windowsMedia: library?.cardMedia(history), reviewOnly: true);
+          }
+        }));
+        return;
+      }
       _openVideoDetail(
         matched,
         video,
+        windowsHistory: history,
         windowsMedia: windowsMedia ?? (history == null ? null : widget.storage.windowsLibrary?.cardMedia(history)),
         sourceContext: sourceContext,
         sourceRadius: sourceRadius,
@@ -3083,6 +3116,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   @override
   void dispose() {
+    _stopWindowsFallback();
     IosLiquidGlassBridge.available.removeListener(
       _onRootChromeDependencyChanged,
     );
@@ -4167,7 +4201,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (trimmed.isEmpty || _config == null || !mounted) return;
     final desktop = Platform.isWindows && isWindowsDesktopUi &&
         WindowsAppearanceScope.maybeOf(context) != null;
-    if (desktop && _isClosingWindow) return;
+    if (desktop && (_isClosingWindow || _windowsComposing(_searchController))) return;
+    _stopWindowsFallback();
     final epoch = ++_searchEpoch;
     final storage = widget.storage;
     final profile = storage.windowsCatalog;
@@ -4589,6 +4624,9 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     CmsSite site,
     CmsVideo video, {
     String? windowsMedia,
+    bool reviewOnly = false,
+    WatchHistoryEntry? windowsHistory,
+    WatchHistoryEntry? replacement,
     BuildContext? sourceContext,
     double sourceRadius = 14.0,
     String? sourceCardId,
@@ -4598,7 +4636,17 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     Color? ambientColor,
     List<WorkSourceRef> initialSources = const [],
   }) {
+    _stopWindowsFallback();
     if (!CuratedDiscoveryService.isCuratedSite(site) && !site.supported) {
+      final library = widget.storage.windowsLibrary;
+      if (Platform.isWindows && !_privateSessionUnlocked && library != null && !reviewOnly) {
+        final task = WindowsPlaybackFallback(library, widget.client);
+        if (task.accepts(site, video)) {
+          _windowsFallback = task;
+          unawaited(_tryWindowsReplacement(task, site, video, windowsHistory, windowsMedia));
+          return;
+        }
+      }
       _showAppleNotice(site.name, site.unsupportedReason);
       return;
     }
@@ -4679,14 +4727,19 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _categoryAbort!.complete();
       setState(() => _loadingMore = false);
     }
+    final cached = Platform.isWindows && widget.storage.windowsLibrary?.owns(site.key) == true
+        ? widget.client.peekFreshCachedDetail(site, video)
+        : null;
     Widget detailBuilder(BuildContext _) => DetailScreen(
           windowsMedia: windowsMedia,
+          windowsReplacement: replacement,
           site: site,
-          initialVideo: video,
+          initialVideo: cached != null && cached.id == video.id &&
+              WindowsEpisodes.sameVideo(video, cached) ? cached : video,
           client: widget.client,
           storage: widget.storage,
           initialSources: initialSources,
-          playOnOpen: playOnOpen || (Platform.isWindows &&
+          playOnOpen: playOnOpen || (!reviewOnly && Platform.isWindows &&
               site.subscriptionId.startsWith('cloudtv-managed:') &&
               !CspBridge.isBannerNoticeSite(site) &&
               !CuratedDiscoveryService.isCuratedSite(site)),

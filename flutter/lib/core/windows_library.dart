@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import 'cloudtv_windows.dart' show CloudFailure, CloudReply;
@@ -19,10 +18,10 @@ typedef WindowsApi = Future<CloudReply> Function(
     {String? ifMatch, int? schema});
 typedef Json = Map<String, dynamic>;
 
-String _uuid([List<int>? hash]) {
+String _uuid() {
   final rng = Random.secure();
-  final bytes = hash ?? List.generate(16, (_) => rng.nextInt(256));
-  bytes[6] = (bytes[6] & 15) | (hash == null ? 64 : 48);
+  final bytes = List.generate(16, (_) => rng.nextInt(256));
+  bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
   final s = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   return '${s.substring(0, 8)}-${s.substring(8, 12)}-${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
@@ -31,6 +30,7 @@ String _uuid([List<int>? hash]) {
 /// Keep the Android LibraryWire coordinate. Unknown labels are local to a VOD.
 String windowsEpisode(WatchHistoryEntry h) {
   final name = h.episode.trim().toLowerCase();
+  if (WindowsEpisodes.isOpaque(name)) return name;
   if (name == '正片' || name == 'feature') return 'feature';
   if (RegExp(r'^s\d{1,3}-?e\d{1,5}$').hasMatch(name)) return name;
   final n = RegExp(r'^(?:第|ep(?:isode)?\s*)?(\d{1,6}|1000000)[集话話期]?$')
@@ -38,8 +38,7 @@ String windowsEpisode(WatchHistoryEntry h) {
   if (n != null) return 'ep-${int.parse(n[1]!)}';
   final tagged = WindowsEpisodeMap.tag(name);
   if (tagged != null) return tagged;
-  final bytes = utf8.encode('${h.id}\n${h.episode.trim()}\n${h.index}');
-  return 'local-${_uuid(md5.convert(bytes).bytes.toList())}';
+  return WindowsEpisodes.localId(h.id, h.episode, h.index);
 }
 
 /// The start belongs to a single player opening, even on same-episode replays.
@@ -48,6 +47,7 @@ class WindowsPlaybackStart {
       : observed = library.cursor ?? 0;
   final WindowsLibrary library;
   final int position, observed;
+  bool userSeek = false;
 }
 
 /// The server receives only explicitly constructed operations. Local samples,
@@ -71,6 +71,12 @@ class WindowsLibrary extends ChangeNotifier {
   WindowsPlaybackStart? _playback;
   final _observations = <String, int>{};
   final _sessions = <String, String>{};
+  // Only canonical date captions are retained for opaque phone IDs. This
+  // account-local display cache is never used to authorize an episode jump.
+  final _dateCaptions = <String, String>{};
+  String episodeCaption(String id) =>
+      WindowsEpisodes.caption(_dateCaptions[id] ?? id);
+
   final _scheduleEdits = <String, dynamic>{};
   bool get scheduleDirty => _scheduleEdits.isNotEmpty;
   final shows = <String, Json>{};
@@ -105,6 +111,7 @@ class WindowsLibrary extends ChangeNotifier {
         'rows': Map.of(rows),
         'pending': {for (final e in pending.entries) e.key: Map.of(e.value)},
         'samples': Map.of(samples),
+        'dateCaptions': Map.of(_dateCaptions),
         'flight': flight,
         'shows': Map.of(shows),
         'edits': Map.of(_scheduleEdits)
@@ -119,6 +126,18 @@ class WindowsLibrary extends ChangeNotifier {
     rows = Map<String, Json>.from(data['rows']);
     pending.addAll(Map<String, Json>.from(data['pending']));
     samples.addAll(Map<String, Json>.from(data['samples']));
+    if (data['dateCaptions'] case final Map captions) {
+      for (final item in captions.entries.take(256)) {
+        final id = item.key, value = item.value;
+        if (id is String &&
+            WindowsEpisodes.isOpaque(id) &&
+            value is String &&
+            value.startsWith('d') &&
+            WindowsEpisodeMap.tag(value) == value) {
+          _dateCaptions[id] = value;
+        }
+      }
+    }
     flight = data['flight'];
     shows.addAll(Map<String, Json>.from(data['shows']));
     _scheduleEdits.addAll(data['edits']);
@@ -182,6 +201,7 @@ class WindowsLibrary extends ChangeNotifier {
     for (final p in _values('progress')) {
       _progress[_coord(p)] = p;
     }
+    _reconcileEqualProgress();
     final hist = <String, WatchHistoryEntry>{};
     final fav = <String, FavoriteEntry>{};
     final available = catalog.config.sites.map((s) => s.key).toSet();
@@ -258,8 +278,19 @@ class WindowsLibrary extends ChangeNotifier {
         _cards[hist[key]!] = edit['media'];
       }
     }
-    history = hist.values.toList()
+    final sorted = hist.values.toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
+    // A local sample can use another bound line of the same work. Never
+    // collapse unrelated records by title or lose their underlying rows.
+    final shown = <String>{};
+    history = sorted.where((entry) {
+      final media = _cards[entry];
+      if (media == null) return true;
+      final source =
+          _candidates(entry.key, 'play', entry.toJson()).singleOrNull;
+      if (source == null || source['mediaId'] != media) return true;
+      return shown.add(jsonEncode([media, source['editionId']]));
+    }).toList();
     final previous = favorites;
     favorites = fav.values.toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
@@ -324,7 +355,7 @@ class WindowsLibrary extends ChangeNotifier {
     pending[target] = _makeEdit(target, key, kind, row, selected: selected);
     project();
     await persist();
-    if (active) scheduleSync();
+    if (active && pending.containsKey(target)) scheduleSync();
   }
 
   bool matchesVideo(WatchHistoryEntry h, CmsVideo video) {
@@ -414,6 +445,20 @@ class WindowsLibrary extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final tag = WindowsEpisodeMap.tag(h.episode);
+    if (tag != null && tag.startsWith('d')) {
+      final id = WindowsEpisodes.localId(h.id, h.episode, h.index);
+      final source = match.singleOrNull;
+      if (schema == 1 ||
+          source != null &&
+              _progress.containsKey(
+                  jsonEncode([source['mediaId'], source['editionId'], id]))) {
+        if (_dateCaptions.length >= 256 && !_dateCaptions.containsKey(id)) {
+          _dateCaptions.remove(_dateCaptions.keys.first);
+        }
+        _dateCaptions[id] = tag;
+      }
+    }
     final first = _playing != target || _playback != playback;
     _playing = target;
     _playback = playback;
@@ -436,6 +481,7 @@ class WindowsLibrary extends ChangeNotifier {
       await _edit(target, key, 'play', {
         ...h.toJson(),
         if (year != null && year >= 1888 && year <= 2100) 'year': year,
+        if (playback?.userSeek == true) 'userSeek': true,
         if (playback != null && playback.position > 0) ...{
           'startMs': playback.position,
           'startRevision': playback.observed,
@@ -510,6 +556,84 @@ class WindowsLibrary extends ChangeNotifier {
     return true;
   }
 
+  // The website records the sequence even for an identical tick but returns
+  // no new progress row. Reusing sessionSeq+1 then looks like a stale writer.
+  // Compare authoritative coordinates before claiming another device's session.
+  void _reconcileEqualProgress() {
+    for (final edit in pending.values.toList()) {
+      if (edit['kind'] != 'play' ||
+          flight?['target'] == edit['target'] ||
+          !const {null, '网站记录已更新', 'conflict'}.contains(edit['conflict'])) {
+        continue;
+      }
+      final row = edit['row'] as Json;
+      final h = WatchHistoryEntry.fromJson(row);
+      if (!owns(h.site) || h.key != edit['key']) continue;
+      final source = _candidates(h.key, 'play', row).singleOrNull;
+      if (source == null ||
+          source['sourceId'] != edit['source'] ||
+          source['mediaId'] != edit['media'] ||
+          schema == 2 &&
+              edit['sourceRevision'] != _rev('source', source['sourceId'])) {
+        continue;
+      }
+      final media = source['mediaId'] as String;
+      final old = rows['history:$media']?['value'] as Json?;
+      if (old == null ||
+          old['hidden'] == true ||
+          old['lineId'] != source['lineId'] ||
+          old['editionId'] != source['editionId'] ||
+          old['sourceId'] != null && old['sourceId'] != source['sourceId']) {
+        continue;
+      }
+      try {
+        final id = _wireEpisode(
+            source, h, windowsEpisode(h), media, source['editionId']);
+        if (id != old['episodeId']) continue;
+      } on CloudFailure {
+        continue;
+      }
+      final remote = _progress[_coord(old)];
+      if (remote == null || remote['positionMs'] is! int) continue;
+      final serverMs = remote['positionMs'] as int;
+      final start = row['startMs'];
+      // Decoder samples immediately after a resume need not land on the same
+      // millisecond. Do not reinterpret a seek, replay or unsourced draft.
+      final resumeJitter = start is int &&
+          start > 0 &&
+          row['userSeek'] != true &&
+          start ~/ 1000 == serverMs ~/ 1000 &&
+          h.position ~/ 1000 == serverMs ~/ 1000 &&
+          serverMs >= start;
+      final duration = remote['durationMs'];
+      final sameLength = h.duration <= 0 ||
+          duration == h.duration ||
+          duration is int &&
+              duration > 0 &&
+              (duration - h.duration).abs() < 1000;
+      if ((!resumeJitter && serverMs != h.position) ||
+          (remote['completed'] == true) != completePlayback(h) ||
+          remote['sourceId'] != null &&
+              remote['sourceId'] != source['sourceId'] ||
+          !sameLength ||
+          _promote(row, old, remote, source, _rev('history', media),
+              _rev('progress', remote['progressId']))) {
+        continue;
+      }
+      final card = _card(h.key, media);
+      final sample = samples[card];
+      if (sample != null &&
+          sample['episode'] == h.episode &&
+          sample['position'] == h.position &&
+          sample['updated'] == h.updated) {
+        samples.remove(card);
+      }
+      if (edit['conflict'] != null) _sessions.remove(_coord(old));
+      pending.remove(edit['target']);
+      _observations[edit['target']] = cursor ?? 0;
+    }
+  }
+
   bool lockedConflict(Json edit) =>
       edit['kind'] == 'clearEpisode' ||
       edit['kind'] == 'binding' ||
@@ -533,8 +657,12 @@ class WindowsLibrary extends ChangeNotifier {
         return '来源已变化，请先核对分集和影片版本。';
       }
     }
+    final precise = remote != null &&
+        remote['positionMs'] != h.position &&
+        remote['positionMs'] ~/ 1000 == h.position ~/ 1000;
     String clock(int ms) =>
-        '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}';
+        '${ms ~/ 60000}:${((ms ~/ 1000) % 60).toString().padLeft(2, '0')}'
+        '${precise ? '.${(ms % 1000).toString().padLeft(3, '0')}' : ''}';
     final other = remote == null ? '版本待核对' : clock(remote['positionMs']);
     final sample = samples[_card(h.key, edit['media'])];
     final later = sample == null ? null : WatchHistoryEntry.fromJson(sample);
@@ -733,6 +861,27 @@ class WindowsLibrary extends ChangeNotifier {
       String media, String edition) {
     final mapped =
         source == null ? local : WindowsEpisodeMap.canonical(source, local)!;
+    if (source != null &&
+        mapped == local &&
+        (source['scope']?['kind'] ?? 'whole') == 'whole' &&
+        (source['mapping']?['mode'] ?? 'identity') == 'identity' &&
+        !WindowsEpisodes.isOpaque(local)) {
+      final legacy = WindowsEpisodes.localId(h.id, h.episode, h.index);
+      final old = _progress[jsonEncode([media, edition, legacy])];
+      if (old != null &&
+          (old['sourceId'] == null || old['sourceId'] == source['sourceId'])) {
+        if (_progress.containsKey(jsonEncode([media, edition, local]))) {
+          throw const CloudFailure(409, '来源已变更或需确认版本');
+        }
+        return legacy;
+      }
+    }
+    if (schema == 1 &&
+        WindowsEpisodeMap.tag(h.episode) == local &&
+        !local.startsWith('s') &&
+        !_progress.containsKey(jsonEncode([media, edition, local]))) {
+      return WindowsEpisodes.localId(h.id, h.episode, h.index);
+    }
     if (schema != 2 ||
         (source?['scope']?['kind'] ?? 'whole') != 'whole' ||
         mapped != local ||
@@ -1027,6 +1176,16 @@ class WindowsLibrary extends ChangeNotifier {
     final last = batch['operations'].last;
     final transition =
         last['intent'] == 'takeover' || last['type'] == 'progress.restart';
+    // A replayed pre-upgrade tick or history-only promotion can acknowledge
+    // a sequence without publishing a progress row. Do not reuse that number.
+    if (last['intent'] == 'tick') {
+      final coord = _coord(last);
+      final current = _progress[coord];
+      if (current?['playSessionId'] == last['playSessionId'] &&
+          (current?['sessionSeq'] ?? 0) < last['sessionSeq']) {
+        _sessions.remove(coord);
+      }
+    }
     if (edit?['stamp'] == f['stamp'] && !transition) {
       pending.remove(f['target']);
       if (edit!['kind'] == 'clearEpisode') _sessions.remove(edit['key']);
@@ -1117,7 +1276,12 @@ class WindowsLibrary extends ChangeNotifier {
           await _send(call);
         } on CloudFailure catch (e) {
           if (e.status != 409 && e.status != 400) rethrow;
-          edit['conflict'] = e.code;
+          // A newer local sample may have replaced the rejected operation.
+          // Re-evaluate that edit against the pull instead of marking it stale.
+          final rejectedStamp = flight?['stamp'] ?? edit['stamp'];
+          if (pending[edit['target']]?['stamp'] == rejectedStamp) {
+            edit['conflict'] = e.code;
+          }
           flight = null;
           await persist();
           await _pages(call, snapshot: e.code == 'snapshot_required');

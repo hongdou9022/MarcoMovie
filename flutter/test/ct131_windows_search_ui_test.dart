@@ -78,6 +78,31 @@ Future<void> _submit(WidgetTester tester, String text) async {
 
 void main() {
   final windows = TargetPlatformVariant.only(TargetPlatform.windows);
+  testWidgets('CT140 IME confirmation keeps focus and commits Chinese text before searching', (tester) async {
+    final client = _Client();
+    await _open(tester, client, const Size(920, 620));
+    await tester.showKeyboard(_input);
+    void update(String text, TextRange composing) {
+      tester.testTextInput.updateEditingValue(TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+        composing: composing,
+      ));
+    }
+    update('houhui', const TextRange(start: 0, end: 6));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(client.calls, isEmpty);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    update('后会友期', const TextRange.collapsed(4));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(client.calls.map((e) => e.$2), ['后会友期','后会友期']);
+    client.hit(0, '后会友期');
+    client.hit(1, '后会友期');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: windows, skip: !Platform.isWindows);
   testWidgets(
       'CT131 narrow window streams cards, persistent progress retries just the failure after the toast disappears',
       (tester) async {

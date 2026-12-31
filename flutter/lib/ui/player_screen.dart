@@ -16,6 +16,7 @@ import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
 import '../core/windows_routes.dart';
+import 'windows/windows_score_badges.dart';
 import '../core/windows_library.dart' show WindowsPlaybackStart;
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
@@ -2873,7 +2874,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           setState(() {
             _position = Duration(milliseconds: targetMs);
           });
-          _seekPlayer(Duration(milliseconds: targetMs));
+          _seekPlayer(Duration(milliseconds: targetMs), resuming: true);
           _showHud(
             '已为您续播至 ${_formatDuration(Duration(milliseconds: targetMs))}',
           );
@@ -2881,7 +2882,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           Future.delayed(const Duration(milliseconds: 550), () {
             if (!mounted || sessionAtSeek != _playSession) return;
             if (_position.inMilliseconds < targetMs - 3000) {
-              _seekPlayer(Duration(milliseconds: targetMs));
+              _seekPlayer(Duration(milliseconds: targetMs), resuming: true);
             }
           });
         }
@@ -7384,7 +7385,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  void _seekPlayer(Duration target, {bool saveProgressOnSuccess = false}) {
+  void _seekPlayer(Duration target, {bool saveProgressOnSuccess = false, bool resuming = false}) {
+    if (!resuming) _windowsPlayback?.userSeek = true;
     final clampedMs = math.max(0, target.inMilliseconds);
     final clamped = Duration(milliseconds: clampedMs);
     _clearAiLiveSubtitleLine();
@@ -8127,6 +8129,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_usesWindowsBuiltin) {
       if (!_allowWindowsBuiltin) return '私密内容和个人媒体库不使用内置匹配';
       if (_currentEpisode.nameIsGenerated) return '片源没有提供集名，请手动匹配';
+      final date = WindowsDanmuContext.airDate(_currentEpisode.name, bare: true);
+      if (date.isNotEmpty) return '$date 只有日期，无法区分版本和上、下段。可选同日弹幕。';
       return '内置弹幕 · ${_currentEpisode.name}';
     }
     final epInfo = _currentScrapedEpisodeInfo();
@@ -8229,7 +8233,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
       }
-      final updated = existing.copyWith(
+      // A dated variety selection can deliberately choose another edition.
+      // Pin that exact episode without changing subsequent episodes' series.
+      final onlyEpisode = _usesWindowsBuiltin && stableKey.isNotEmpty &&
+          WindowsDanmuContext.airDate(_currentEpisode.name).isNotEmpty;
+      final updated = onlyEpisode ? existing.copyWith(episodeCalibrations: nextCalibs) : existing.copyWith(
         danmuAnimeId: candidate.animeId.isNotEmpty
             ? candidate.animeId
             : existing.danmuAnimeId,
@@ -8602,6 +8610,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 : _windowsDanmuSearch(title, number, token)
             : null,
         allowWindowsBuiltin: Platform.isWindows && _allowWindowsBuiltin,
+        windowsAirDate: _usesWindowsBuiltin && _allowWindowsBuiltin && !_currentEpisode.nameIsGenerated
+            ? WindowsDanmuContext.airDate(_currentEpisode.name) : '',
         windowsTrackLabel: Platform.isWindows ? _windowsTrackLabel : null,
         onSelectCandidate: _isLiveStream
             ? null
@@ -13162,6 +13172,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         _winQualityController.isAvailableForPlayer(_player);
     return DesktopPlayerHud(
       embedded: widget.embedded,
+      ratings: Platform.isWindows && !_isLiveStream && !_isPrivateBackdrop &&
+              !WindowsDanmuContext.isPersonalFile(_currentEpisode)
+          ? WindowsScoreBadges(storage: widget.storage, site: _activeSite, video: _activeVideo)
+          : null,
       isFavorite: _isFavorite,
       onToggleFavorite: Platform.isWindows && !_isLiveStream
           ? () => unawaited(_handleFavoriteTap(null)) : null,

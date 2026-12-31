@@ -188,7 +188,6 @@ extension _WindowsDetail on _DetailScreenState {
         : null;
     final profile = widget.storage.windowsCatalog;
     final flags = profile?.ratings;
-    final scores = profile?.scores;
     final douban = flags?['douban'] == false ? null : _effectiveDoubanScore();
     final rt = flags?['rotten'] == false ? null : _effectiveRtScore();
     final specBadges =
@@ -381,24 +380,9 @@ extension _WindowsDetail on _DetailScreenState {
                     ),
                   ),
                 ),
-              if (scores != null && detailArtwork?.identity?.source == 'tmdb')
-                FutureBuilder<Map<String, String>>(
-                  key: ValueKey((scores, detailArtwork!.identity!.externalId)),
-                  future: scores.lookup(detailArtwork.identity!),
-                  builder: (context, snapshot) {
-                    final data = snapshot.data;
-                    if (data == null || widget.storage.windowsCatalog?.scores != scores) {
-                      return const SizedBox.shrink();
-                    }
-                    return Wrap(spacing: 8, runSpacing: 4, children: [
-                      for (final label in ['TMDB', 'MDBList', if (rt == null) '烂番茄'])
-                        if (data[label] != null)
-                          Text('$label ${data[label]}',
-                            style: const TextStyle(color: Color(0xFFE0ECFB),
-                                fontSize: 12, fontWeight: FontWeight.w600)),
-                    ]);
-                  },
-                ),
+              if (profile != null && !_isPrivatePosterContext)
+                WindowsScoreBadges(storage: widget.storage, site: _activeSite,
+                    video: _video, artwork: detailArtwork?.identity, showTomatoes: rt == null),
               if (douban != null && douban >= 2 && douban <= 10)
                 Container(
                   key: const ValueKey('detail-douban-badge'),
@@ -468,7 +452,7 @@ extension _WindowsDetail on _DetailScreenState {
         if (bookmark != null) ...[
           const SizedBox(height: 10),
           Text(
-            '${bookmark.episode} · 已看 ${_formatBookmarkTime(bookmark.position)}',
+            '${widget.storage.windowsLibrary?.episodeCaption(bookmark.episode) ?? WindowsEpisodes.caption(bookmark.episode)} · 已看 ${_formatBookmarkTime(bookmark.position)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(

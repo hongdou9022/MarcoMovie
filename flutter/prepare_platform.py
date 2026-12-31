@@ -5032,6 +5032,16 @@ def main() -> None:
                 + "}\n"
             )
             w32_cpp_changed = True
+        # Taking focus back while the IME candidate window activates can
+        # abort the ongoing composition before its result reaches Flutter.
+        activate = "case WM_ACTIVATE:\n"
+        if activate in w32_cpp and "LOWORD(wparam) == WA_INACTIVE" not in w32_cpp:
+            w32_cpp = w32_cpp.replace(
+                activate,
+                activate + "      if (LOWORD(wparam) == WA_INACTIVE) return 0;\n",
+                1,
+            )
+            w32_cpp_changed = True
         if w32_cpp_changed:
             win_w32_cpp.write_text(w32_cpp, encoding="utf-8")
     win_fw_h = win_runner / "flutter_window.h"
@@ -6417,6 +6427,33 @@ def main() -> None:
             if n_sub == 1:
                 text = upgraded_text
                 changed = True
+        # Flutter receives WM_IME_* on its child HWND. A detached context
+        # must be restored there, without resetting the system input mode.
+        if "EnsureFlutterImeContext" not in text and "InstallChildHitTestSubclass(child_view);" in text:
+            anchor = '#include "flutter_window.h"'
+            text = text.replace(anchor, anchor + """
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
+
+static void EnsureFlutterImeContext(HWND view) {
+  if (!view || !::IsWindow(view)) return;
+  if (HIMC context = ::ImmGetContext(view)) {
+    ::ImmReleaseContext(view, context);
+  } else {
+    ::ImmAssociateContextEx(view, nullptr, IACE_DEFAULT);
+  }
+}
+""", 1)
+            text = text.replace(
+                "  SetChildContent(child_view);",
+                "  EnsureFlutterImeContext(child_view);\n  SetChildContent(child_view);", 1)
+            text = text.replace(
+                "  if (msg == WM_NCHITTEST && ref_data != 0) {",
+                "  if (msg == WM_SETFOCUS || msg == WM_INPUTLANGCHANGE) {\n"
+                "    EnsureFlutterImeContext(hwnd);\n"
+                "  }\n"
+                "  if (msg == WM_NCHITTEST && ref_data != 0) {", 1)
+            changed = True
         if changed:
             win_fw.write_text(text, encoding="utf-8")
     win_runner_cmake = win_runner / "CMakeLists.txt"

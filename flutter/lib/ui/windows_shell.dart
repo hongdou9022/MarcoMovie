@@ -34,6 +34,42 @@ extension _WindowsShell on _AdaptiveShellState {
     );
   }
 
+  bool _windowsComposing(TextEditingController controller) {
+    final value = controller.value;
+    return value.isComposingRangeValid && !value.composing.isCollapsed;
+  }
+
+  Future<void> _tryWindowsReplacement(WindowsPlaybackFallback task, CmsSite site,
+      CmsVideo video, WatchHistoryEntry? history, String? media) async {
+    final profile = widget.storage.windowsCatalog;
+    final snapshot = profile?.body;
+    final route = ModalRoute.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notice = messenger?.showSnackBar(SnackBar(
+      content: const Text('正在查找同片可用线路…'),
+      duration: const Duration(seconds: 16),
+      action: SnackBarAction(label: '取消', onPressed: () {
+        if (_windowsFallback == task) _stopWindowsFallback();
+      }),
+    ));
+    final found = await task.find(site, video, _visibleSupportedSites,
+        history: history, media: media);
+    if (!mounted) return;
+    if (messenger?.mounted == true) notice?.close();
+    if (_windowsFallback != task) return;
+    _windowsFallback = null;
+    if (route?.isCurrent == false || _privateSessionUnlocked ||
+        widget.storage.windowsLibrary != task.library || profile?.body != snapshot) {
+      return;
+    }
+    if (found == null) {
+      _showAppleNotice('未找到可安全切换的线路', '原线路需要 Android 组件，其他可用线路未能确认同片同集。已保留原记录，请手动搜索或选集。');
+      return;
+    }
+    _openVideoDetail(found.site, found.video, replacement: found.bookmark,
+        reviewOnly: found.bookmark == null);
+  }
+
   Future<void> _refreshWindowsAccount({bool recordsOnly = false}) async {
     final previous = widget.storage.windowsCatalog;
     if (previous == null) return;
@@ -582,6 +618,7 @@ extension _WindowsShell on _AdaptiveShellState {
                 final entry = history[idx];
                 return _WinContinueWatchingCard(
                   entry: entry,
+                  caption: widget.storage.windowsLibrary?.episodeCaption(entry.episode),
                   posterUrl: _resolveHistoryPoster(entry),
                   isPrivate: _privateSessionUnlocked,
                   compact: compact,
@@ -938,8 +975,11 @@ extension _WindowsShell on _AdaptiveShellState {
     final showProgress = entry.duration > 0 && fraction > 0.01;
     final episodeTag = entry.episode.trim().isEmpty
         ? '第 ${entry.index + 1} 集'
-        : entry.episode.trim();
-    final subtitle = iosHistoryCardSubtitle(entry);
+        : widget.storage.windowsLibrary?.episodeCaption(entry.episode.trim()) ??
+            WindowsEpisodes.caption(entry.episode.trim());
+    final subtitle = entry.complete
+        ? '$episodeTag · 已看完'
+        : entry.position > 0 ? '$episodeTag · 看到 ${iosHistoryFormatClock(entry.position)}' : episodeTag;
 
     Future<void> openContextMenu(TapDownDetails details) async {
       final overlay =
@@ -2430,11 +2470,17 @@ extension _WindowsShell on _AdaptiveShellState {
               decoration: const InputDecoration(
                   hintText: '搜索全部频道', prefixIcon: Icon(CupertinoIcons.search)),
               onChanged: (v) {
-                if (_liveSearchController.value.isComposingRangeValid) return;
+                if (_windowsComposing(_liveSearchController)) return;
                 _updateWindowsState(() => _liveSearchQuery = v);
               },
-              onSubmitted: (v) =>
-                  _updateWindowsState(() => _liveSearchQuery = v)),
+              onEditingComplete: () {
+                if (!_windowsComposing(_liveSearchController)) FocusScope.of(context).unfocus();
+              },
+              onSubmitted: (v) {
+                if (!_windowsComposing(_liveSearchController)) {
+                  _updateWindowsState(() => _liveSearchQuery = v);
+                }
+              }),
           const SizedBox(height: 12),
           if (_liveLoading) const LinearProgressIndicator(minHeight: 2),
           if (profile != null && _liveError != null && channels.isNotEmpty)
@@ -3120,11 +3166,13 @@ extension _WindowsShell on _AdaptiveShellState {
                             hintText: '搜索影片、剧集',
                             prefixIcon: Icon(CupertinoIcons.search),
                             border: InputBorder.none),
+                        // Enter may confirm the IME candidate. The default
+                        // editing-complete handler clears composition first.
+                        onEditingComplete: () {
+                          if (!_windowsComposing(_searchController)) FocusScope.of(context).unfocus();
+                        },
                         onSubmitted: (kw) {
-                          if (_searchController.value.isComposingRangeValid) {
-                            return;
-                          }
-                          _runGlobalSearch(kw);
+                          if (!_windowsComposing(_searchController)) _runGlobalSearch(kw);
                         })),
                 if (widget.storage.windowsCatalog != null)
                   IconButton(
@@ -4683,6 +4731,7 @@ class _WindowsMediaCacheAndRuntimeSectionState
 /// and warm champagne-gold watch progress rail.
 class _WinContinueWatchingCard extends StatefulWidget {
   final WatchHistoryEntry entry;
+  final String? caption;
   final String posterUrl;
   final bool isPrivate;
   final bool compact;
@@ -4690,6 +4739,7 @@ class _WinContinueWatchingCard extends StatefulWidget {
 
   const _WinContinueWatchingCard({
     required this.entry,
+    this.caption,
     required this.posterUrl,
     required this.isPrivate,
     this.compact = false,
@@ -4811,7 +4861,7 @@ class _WinContinueWatchingCardState extends State<_WinContinueWatchingCard> {
                           bottom: 9,
                           right: 9,
                           child: Text(
-                            e.episode.trim(),
+                            widget.caption ?? WindowsEpisodes.caption(e.episode.trim()),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

@@ -1085,6 +1085,9 @@ class CmsLine {
 
 typedef CmsBackdropFocus = ({double x, double y});
 
+// Public catalogue hints only. No playback URL, request or raw CMS row.
+typedef WindowsRatingHint = ({bool? tv, String alias, String tmdb, String imdb});
+
 class CmsVideo {
   final String backdrop;
   /// Optional source-coordinate focal point, normalized to the original still.
@@ -1104,6 +1107,7 @@ class CmsVideo {
   final List<CmsLine> lines;
   final List<String> sourceWarnings;
   final String searchPlayFrom;
+  final WindowsRatingHint? windowsRatingHint;
   const CmsVideo({
     this.backdrop = '',
     this.backdropFocus,
@@ -1122,6 +1126,7 @@ class CmsVideo {
     this.lines = const [],
     this.sourceWarnings = const [],
     this.searchPlayFrom = '',
+    this.windowsRatingHint,
   });
 }
 

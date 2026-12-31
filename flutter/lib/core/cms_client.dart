@@ -2480,6 +2480,7 @@ class CmsClient {
                       description: sibDetail.description.isEmpty
                           ? seedVideo.description
                           : sibDetail.description,
+                      windowsRatingHint: sibDetail.windowsRatingHint,
                       tag: sibDetail.tag.isEmpty
                           ? seedVideo.tag
                           : sibDetail.tag,
@@ -2579,6 +2580,7 @@ class CmsClient {
                     actor: video.actor,
                     description: video.description,
                     tag: video.tag,
+                    windowsRatingHint: video.windowsRatingHint,
                     doubanScore: video.doubanScore ?? detail.doubanScore,
                     rtScore: video.rtScore ?? detail.rtScore,
                     lines: video.lines,
@@ -3364,6 +3366,7 @@ class CmsClient {
         actor: video.actor,
         description: video.description,
         tag: video.tag,
+        windowsRatingHint: video.windowsRatingHint,
         doubanScore: video.doubanScore,
         rtScore: video.rtScore,
         lines: partialLines,
@@ -3561,6 +3564,7 @@ class CmsClient {
         actor: video.actor,
         description: video.description,
         tag: video.tag,
+        windowsRatingHint: video.windowsRatingHint,
         doubanScore: video.doubanScore,
         rtScore: video.rtScore,
         lines: expandedLines,
@@ -3908,6 +3912,10 @@ class CmsClient {
           ? fallback.description
           : detailed.description,
       tag: detailed.tag.isEmpty ? fallback.tag : detailed.tag,
+      windowsRatingHint: detailed.windowsRatingHint ??
+          (fallback.id == detailed.id && mergedTitle == fallback.title &&
+              (detailed.year.isEmpty || detailed.year == fallback.year)
+            ? fallback.windowsRatingHint : null),
       doubanScore: detailed.doubanScore ?? fallback.doubanScore,
       rtScore: detailed.rtScore ?? fallback.rtScore,
       lines: detailed.lines,

@@ -73,6 +73,81 @@ function checkCuts(shows, requested) {
   }
 }
 
+// Android accepts a bare air date when the complete directory proves one
+// ordinary issue. Never infer it from list position or a streaming preview.
+// Recheck that hint in the pinned matcher without issuing a second search.
+function confirmAirDate(shows, query, protocol) {
+  if (query.generated || query.movie || shows.some(s => Number.isInteger(s.auto))) return;
+  const edition = datedEdition(query);
+  if (edition !== query) {
+    // Keep the original public search and all manual candidates intact.
+    // Only recheck pages explicitly marked as the same date and edition.
+    const day = value => value.normalize("NFKC").replace(/[-./年月\s]/g,"").match(/20\d{6}/)?.[0];
+    const target = day(query.episode);
+    return recheckDirectory(shows, edition, protocol, (show, page) =>
+      /沉浸版/.test(show.title) && target && target === day(page.title));
+  }
+  const date = /^(20\d\d)[-./年]?(\d\d)[-./月]?(\d\d)(?:日|期)?$/.exec(String(query.episode || "").trim());
+  if (!date) return;
+  const iso = date.slice(1).join("");
+  const issues = new Set(), eligible = new Map();
+  const key = title => title.normalize("NFKC")
+    .replace(/(?:\((?:19|20)\d\d\))?(?:【[^】]{1,24}】)?\s*from [a-z0-9_-]+$/i,"")
+    .replace(/\s+/g,"").toLowerCase();
+  const exact = /^(20\d\d)[-./年]?(\d\d)[-./月]?(\d\d)日?\s*第\s*(\d{1,4})\s*期(?:\s*[:：]\s*.+)?$/;
+  for (const show of shows) {
+    if (key(show.title) !== key(query.title) ||
+        (query.year && show.year && query.year !== show.year)) continue;
+    const sameDay = show.episodes.filter(ep =>
+      ep.title.normalize("NFKC").replace(/[-./年月\s]/g,"").includes(iso));
+    if (!sameDay.length) continue;
+    if (sameDay.length !== 1) return;
+    const match = exact.exec(sameDay[0].title.normalize("NFKC").trim());
+    if (!match || match.slice(1,4).join("") !== iso || !Number(match[4]) ||
+        /加更|抢[鲜先]|剪辑|沉浸|预告|花絮|纯享|精编|番外|偏移|上下篇/.test(sameDay[0].title)) return;
+    issues.add(Number(match[4]));
+    eligible.set(show, sameDay[0].url);
+  }
+  if (issues.size !== 1) return;
+  const hints = [...(query.hints || []), iso+"第"+[...issues][0]+"期"];
+  recheckDirectory(shows, {...query,hints}, protocol, (show, page) =>
+    eligible.get(show) === page.url);
+}
+
+function recheckDirectory(shows, query, protocol, accepts) {
+  const animes = shows.map(s=>({source:s.source,animeTitle:s.title,year:s.year,
+    __episodes:s.episodes.map(ep=>({episodeTitle:ep.title,url:ep.url}))}));
+  const ctx = vm.createContext({input:JSON.stringify(query), rows:JSON.stringify(animes)},
+    {codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"});
+  vm.runInContext(protocol,ctx,{timeout:100});
+  vm.runInContext('globalThis.OmniDanmakuEngine={search:()=>({success:true,animes:JSON.parse(rows)})};ctDanmu.begin(input)',ctx,{timeout:100});
+  const checked = JSON.parse(vm.runInContext("ctDanmu.take()",ctx,{timeout:100})).result?.shows;
+  if (!checked || checked.length !== shows.length) return;
+  for (const [i, show] of shows.entries()) {
+    const next = checked[i], index = next.auto;
+    const page = show.episodes[index];
+    if (Number.isInteger(index) && page && show.source === next.source &&
+        next.title === show.title && next.episodes[index]?.url === page.url &&
+        next.episodes[index]?.title === page.title && accepts(show, page)) show.auto = index;
+  }
+}
+
+// Some public sites keep the cut on the dated episode and others on the
+// series. Transfer only an explicit marker, never infer it from a weekday.
+function datedEdition(query) {
+  if (query.method !== "search" || query.generated || query.movie) return query;
+  const title = String(query.title || "").trim();
+  const label = String(query.episode || "").normalize("NFKC").trim();
+  if (!/20\d\d[-./年]?\d\d[-./月]?\d\d/.test(label)) return query;
+  const marker = /沉浸(?:版)?$/;
+  const bareTitle = title.replace(marker,"").trim();
+  const episode = label.replace(/^(20\d\d[-./年]?\d\d[-./月]?\d\d日?)\s*沉浸版\s*(?=第\d+期[上下])/,"$1");
+  if (!bareTitle || (!marker.test(title) && label === episode)) return query;
+  const normalized = bareTitle+" 沉浸版";
+  if (title === normalized && label === episode) return query;
+  return {...query,title:normalized,episode};
+}
+
 async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
   const search=query.method==="search";
   const requestedCut=search ? cutMarkers(query.episode) : "";
@@ -86,7 +161,8 @@ async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
     if(timeout<=0) throw Error("deadline");
     return vm.runInContext(expr,runtime,{timeout});
   }
-  evaluate(source(dir,"protocol.js","870efdf15ab962fcdc1e39484689acbcb5e7442e1413e4c2c2ed22a7d5834f96"));
+  const protocol = source(dir,"protocol.js","870efdf15ab962fcdc1e39484689acbcb5e7442e1413e4c2c2ed22a7d5834f96");
+  evaluate(protocol);
   evaluate(source(dir,"engine.js","93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374"));
   runtime.inputJson=JSON.stringify(query);
   evaluate("ctDanmu.begin(inputJson)");
@@ -127,7 +203,10 @@ async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
         emit({group});
       }
       if (chunk.result) {
-        if (chunk.result.shows) checkCuts(chunk.result.shows,requestedCut);
+        if (chunk.result.shows) {
+          try { confirmAirDate(chunk.result.shows,query,protocol); } catch (_) { /* keep manual catalogue */ }
+          checkCuts(chunk.result.shows,requestedCut);
+        }
         return {...chunk.result,pauses:chunk.pauses};
       }
       queue.push(...chunk.work);

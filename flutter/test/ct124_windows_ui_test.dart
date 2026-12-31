@@ -100,6 +100,56 @@ void main() {
       expect(find.byType(WindowsDanmuSearchDialog), findsNothing);
     });
 
+    testWidgets(
+        'CT140 date picker keeps the 24th out and leaves the immersive half to the viewer',
+        (tester) async {
+      DanmuCandidate? picked;
+      int calls = 0;
+      DanmuCandidate candidate(String id, String title, String label) =>
+          DanmuCandidate(
+              sourceOrigin: 'builtin:imgo',
+              animeTitle: title,
+              episodeTitle: label,
+              animeId: id,
+              boundEpisodeId: 'ctdm:$id',
+              confidence: .5);
+      final upper = candidate('upper', '后会友期 沉浸版', '2026-12-25 第11期上');
+      final lower = candidate('lower', '后会友期 沉浸版', '2026-12-25 第11期下');
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: DanmuSettingsSheet(
+        initialSettings: const DanmuSettings(enabled: true),
+        onChanged: (_) {},
+        persistAutomatically: false,
+        initialSearchKeyword: '后会友期',
+        windowsAirDate: '20261225',
+        currentMatchSummary: '只有日期，无法区分版本和上、下段',
+        onSelectCandidate: (c) => picked = c,
+        onWindowsGroups: (title, number, token) async* {
+          calls++;
+          yield [candidate('regular', '后会友期', '2026-12-24 第11期上')];
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          yield [upper, lower];
+        },
+      ))));
+      await tester.pump();
+      expect(calls, 0);
+      await tester.ensureVisible(find.text('选同日弹幕'));
+      await tester.tap(find.text('选同日弹幕'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text('20261225 (2)'), findsOneWidget);
+      expect(find.text('2026-12-24 第11期上'), findsNothing);
+      expect(find.text(upper.episodeTitle), findsOneWidget);
+      expect(find.text(lower.episodeTitle), findsOneWidget);
+      expect(find.text('芒果 TV · 后会友期 沉浸版'), findsNWidgets(2));
+      expect(picked, isNull);
+      await tester.tap(find.text(lower.episodeTitle));
+      await tester.pumpAndSettle();
+      expect(picked, same(lower));
+      expect(find.text('后会友期 沉浸版 · 2026-12-25 第11期下'), findsOneWidget);
+    });
+
     testWidgets('closed and private windows disable the builtin search action',
         (tester) async {
       for (final enabled in [false, true]) {
