@@ -701,13 +701,7 @@ final class MobileDetailScreen {
         siteBadge.setBackground(glassBg(a, 0x26ffffff, 0x38ffffff, 999));
         ratingRow.addView(siteBadge);
 
-        updateRatingBadges(doubanBadge, rtBadge, listing, 0.0, -1);
-        ImmersivePoster.resolveMediaRatings(
-                a,
-                listing,
-                ratings ->
-                        updateRatingBadges(
-                                doubanBadge, rtBadge, listing, ratings.douban, ratings.rtPercent));
+        TvRatingBinding ratings = TvRatingBinding.row(a, ratingRow, doubanBadge, rtBadge, listing);
 
         final MediaBadgeView.BadgeFlowLayout specBadgeRow =
                 MediaBadgeView.createRow(a, "detail-spec-badges", true);
@@ -872,17 +866,7 @@ final class MobileDetailScreen {
                                             .episodes
                                             .size();
                     populateHeroPills(a, pillsRow, v, firstLineCount);
-                    updateRatingBadges(doubanBadge, rtBadge, v, 0.0, -1);
-                    ImmersivePoster.resolveMediaRatings(
-                            a,
-                            v,
-                            ratings ->
-                                    updateRatingBadges(
-                                            doubanBadge,
-                                            rtBadge,
-                                            v,
-                                            ratings.douban,
-                                            ratings.rtPercent));
+                    ratings.bind(v);
 
                     favTopBtn.setOnClickListener(
                             view -> {

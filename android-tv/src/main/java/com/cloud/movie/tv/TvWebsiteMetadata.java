@@ -4,16 +4,20 @@ import java.io.IOException;
 import java.net.URI;
 import org.json.JSONObject;
 
-/** Only the TV artwork and episode clients consume this immutable session-scoped profile. */
+/** Immutable session-scoped device profile shared by artwork, episode and rating clients. */
 final class TvWebsiteMetadata {
     static final TvWebsiteMetadata EMPTY = new TvWebsiteMetadata();
     final String credential, apiProxy, imageProxy, language;
+    final String mdbCredential;
+    final boolean managed, showDouban, showTmdb, showMdb, showRotten;
     final long revision;
 
     private TvWebsiteMetadata() {
         revision = -1;
         language = "zh-CN";
-        credential = apiProxy = imageProxy = "";
+        credential = apiProxy = imageProxy = mdbCredential = "";
+        managed = showMdb = false;
+        showDouban = showTmdb = showRotten = true;
     }
 
     String languageName() {
@@ -27,8 +31,30 @@ final class TvWebsiteMetadata {
 
     private TvWebsiteMetadata(JSONObject value) throws Exception {
         revision = value.getLong("revision");
-        if (value.getInt("schemaVersion") != 1 || revision < 0 || value.has("mdblist"))
-            throw invalid();
+        if (value.getInt("schemaVersion") != 1 || revision < 0) throw invalid();
+        // Legacy stations only return tmdb. A partial full profile must not reset display policy.
+        managed = value.has("ratings") || value.has("mdblist");
+        if (managed) {
+            JSONObject flags = value.getJSONObject("ratings");
+            if (!Boolean.TRUE.equals(flags.get("managed"))) throw invalid();
+            showDouban = flag(flags, "douban");
+            showTmdb = flag(flags, "tmdb");
+            showMdb = flag(flags, "mdblist");
+            showRotten = flag(flags, "rotten");
+            JSONObject mdb = value.getJSONObject("mdblist");
+            if ("enabled".equals(mdb.getString("mode"))) {
+                if (!(mdb.get("apiKey") instanceof String)) throw invalid();
+                mdbCredential = mdb.getString("apiKey");
+                if (!mdbCredential.matches("[A-Za-z0-9._~-]{1,2048}")) throw invalid();
+            } else {
+                if (!"disabled".equals(mdb.getString("mode")) || mdb.has("apiKey")) throw invalid();
+                mdbCredential = "";
+            }
+        } else {
+            mdbCredential = "";
+            showDouban = showTmdb = showRotten = true;
+            showMdb = false;
+        }
         JSONObject service = value.getJSONObject("tmdb");
         String mode = service.getString("mode");
         if (!"enabled".equals(mode)) {
@@ -37,6 +63,7 @@ final class TvWebsiteMetadata {
             credential = apiProxy = imageProxy = "";
             return;
         }
+        if (!(service.get("apiKey") instanceof String)) throw invalid();
         credential = service.getString("apiKey");
         if (!credential.matches("[A-Za-z0-9._~-]{16,2048}")) throw invalid();
         language = service.optString("language", "zh-CN");
@@ -44,6 +71,12 @@ final class TvWebsiteMetadata {
             throw invalid();
         apiProxy = endpoint(service.optString("apiProxy", ""), "/3");
         imageProxy = endpoint(service.optString("imageProxy", ""), "/t/p");
+    }
+
+    private static boolean flag(JSONObject flags, String key) throws Exception {
+        Object flag = flags.get(key);
+        if (!(flag instanceof Boolean)) throw invalid();
+        return (Boolean) flag;
     }
 
     private static String endpoint(String raw, String suffix) throws Exception {
@@ -61,6 +94,7 @@ final class TvWebsiteMetadata {
                 || url.getRawQuery() != null
                 || url.getFragment() != null) throw invalid();
         // The TV client appends its own path segments to both service bases.
+        while (raw.endsWith("/")) raw = raw.substring(0, raw.length() - 1);
         return raw.endsWith(suffix) ? raw.substring(0, raw.length() - suffix.length()) : raw;
     }
 

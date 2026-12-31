@@ -585,6 +585,12 @@ final class TvDetailHost {
 
     static boolean sameEdition(Cms.Video target, Cms.Video candidate) {
         if (target == null || candidate == null) return false;
+        if ((!target.tmdbType.isEmpty()
+                        && !candidate.tmdbType.isEmpty()
+                        && !target.tmdbType.equals(candidate.tmdbType))
+                || (!target.tmdbMovieId.isEmpty() && !candidate.tmdbSeriesId.isEmpty())
+                || (!target.tmdbSeriesId.isEmpty() && !candidate.tmdbMovieId.isEmpty()))
+            return false;
         int y1 = TvCuratedHome.extractYearInt(target.year),
                 y2 = TvCuratedHome.extractYearInt(candidate.year);
         if (y1 > 0 && y2 > 0 && y1 != y2) return false;
@@ -592,6 +598,8 @@ final class TvDetailHost {
         if (a.season != b.season && (a.season > 1 || b.season > 1)) return false;
         String[] x = {
             target.doubanId,
+            target.tmdbMovieId,
+            target.imdbId,
             target.tmdbSeriesId,
             target.imdbSeriesId,
             target.tvdbSeriesId,
@@ -599,6 +607,8 @@ final class TvDetailHost {
         };
         String[] y = {
             candidate.doubanId,
+            candidate.tmdbMovieId,
+            candidate.imdbId,
             candidate.tmdbSeriesId,
             candidate.imdbSeriesId,
             candidate.tvdbSeriesId,
@@ -1220,6 +1230,20 @@ final class TvDetailHost {
             target.id = fallbackId;
         }
         if (target.title == null || target.title.isEmpty()) target.title = fallback.title;
+        // Some detail providers omit the listing's external ids. Only inherit the whole
+        // identity from the same item, never from the previously selected source.
+        if (sameSourceItem
+                && target != fallback
+                && !target.hasRatingId()
+                && fallback.hasRatingId()
+                && sameEdition(target, fallback)) {
+            target.tmdbId = fallback.tmdbId;
+            if (target.tmdbType.isEmpty()) target.tmdbType = fallback.tmdbType;
+            target.tmdbMovieId = fallback.tmdbMovieId;
+            target.tmdbSeriesId = fallback.tmdbSeriesId;
+            target.imdbId = fallback.imdbId;
+            target.imdbSeriesId = fallback.imdbSeriesId;
+        }
         if (target.poster == null || target.poster.isEmpty()) target.poster = fallback.poster;
         if (target.year == null || target.year.isEmpty()) target.year = fallback.year;
         if (target.area == null || target.area.isEmpty()) target.area = fallback.area;

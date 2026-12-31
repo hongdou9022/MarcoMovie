@@ -125,6 +125,7 @@ final class CloudTvTvStation {
             } catch (Exception invalid) {
                 session.remove("tvMedia");
                 session.remove("tvMediaTag");
+                session.remove("tvMediaTagV2");
             }
         if (session != null)
             try {
@@ -138,27 +139,36 @@ final class CloudTvTvStation {
 
     boolean refreshArtwork(long expected) throws Exception {
         String cached;
+        TvWebsiteMetadata previous;
         synchronized (this) {
             assertGeneration(expected);
-            cached = session.optString("tvMediaTag", "");
+            previous = media;
+            // Never send a validator from the previous TMDB-only representation on upgrade.
+            cached =
+                    previous == TvWebsiteMetadata.EMPTY
+                            ? ""
+                            : session.optString("tvMediaTagV2", "");
         }
         R response = api(expected, "me/media-settings/device", "GET", null, cached);
         if (response.code == 304 && (cached.isEmpty() || !cached.equals(response.etag)))
             response = api(expected, "me/media-settings/device", "GET", null, null);
         synchronized (this) {
             assertGeneration(expected);
+            if (media != previous) return false;
             if (response.code == 304 && !cached.isEmpty() && cached.equals(response.etag))
                 return false;
             if (response.code == 403 || response.code == 404) {
                 if (media == TvWebsiteMetadata.EMPTY) return false;
                 session.remove("tvMedia");
                 session.remove("tvMediaTag");
+                session.remove("tvMediaTagV2");
                 media = TvWebsiteMetadata.EMPTY;
             } else {
                 if (response.code != 200) throw new IOException("网站影片资料设置暂不可用");
                 JSONObject profile = response.object();
                 TvWebsiteMetadata changed = TvWebsiteMetadata.read(profile);
-                session.put("tvMedia", profile).put("tvMediaTag", response.etag);
+                session.put("tvMedia", profile).put("tvMediaTagV2", response.etag);
+                session.remove("tvMediaTag");
                 media = changed;
             }
             persist();
@@ -495,6 +505,8 @@ final class CloudTvTvStation {
             h.setRequestMethod(method);
             if (librarySchema == 2 && path.startsWith("me/library/"))
                 h.setRequestProperty("X-Library-Schema", "2");
+            if ("GET".equals(method) && "me/media-settings/device".equals(path))
+                h.setRequestProperty("X-CloudTV-Media", "2");
             if (token != null) h.setRequestProperty("Authorization", "Bearer " + token);
             if (tag != null && !tag.isEmpty())
                 h.setRequestProperty("PATCH".equals(method) ? "If-Match" : "If-None-Match", tag);

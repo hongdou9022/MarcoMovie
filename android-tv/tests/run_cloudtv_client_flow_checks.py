@@ -39,7 +39,8 @@ with tempfile.TemporaryDirectory(prefix='cloudtv-client-https-') as wd:
  """,encoding='utf8')
  inputs.append(str(support))
  extra=w/'FlowActivity.java';extra.write_text('package com.cloud.movie.tv; class MainActivity extends android.content.Context {boolean privateMode; Cms.Config config; boolean isFinishing(){return false;} boolean isDestroyed(){return false;} MainActivity(java.io.File p){super(p);}} final class Prefs {static final String WATCH_HISTORY="watch_history",FAVORITES="favorites",SELECTED_SITE="selected_site";}',encoding='utf8');inputs.append(str(extra))
- cp=os.pathsep.join(map(str,[ed/'tests/lib/json-20240303.jar',root/'tools/android-35/android.jar']))
+ cp=os.pathsep.join(map(str,[os.environ.get('MARCOMOVIE_JSON_JAR') or ed/'tests/lib/json-20240303.jar',
+                            os.environ.get('MARCOMOVIE_TV_ANDROID_JAR') or root/'tools/android-35/android.jar']))
  subprocess.run([exe('javac'),'-encoding','UTF-8','-d',str(w),'-cp',cp,*inputs,*[str(base/(f+'.java')) for f in src],*[str(root/'shared/java/com/pilipala/source'/(f+'.java')) for f in ['Json','Warehouse']], str(ed/'tests/CloudTvClientFlowChecks.java')],check=True)
  p=w/'local.p12';cert=w/'localhost.cer';trust=w/'trusted.p12'
  def key(*args):subprocess.run([exe('keytool'),*map(str,args)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

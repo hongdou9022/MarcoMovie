@@ -357,6 +357,8 @@ final class M6IntegrationChecks {
                         && !mediaPanel.contains("仅当前账号生效")
                         && mediaPanel.contains(
                                 "TvTmdbArtworkClient.statusSummary(a), PURPLE, null)")
+                        && mediaPanel.contains("value.mdbCredential.isEmpty()")
+                        && mediaPanel.contains("MDBList")
                         && mediaPanel.contains("刷新网站配置")
                         && mediaPanel.contains("this::refresh")
                         && !mediaPanel.contains("EditText"),
@@ -594,7 +596,7 @@ final class M6IntegrationChecks {
                         && setSrc.contains(
                                 "navigation.addView(railScroll, new LinearLayout.LayoutParams(-1, 0, 1f));")
                         && setSrc.contains(
-                                "tvCategory(railList, spec.index, spec.title, spec.navTag);")
+                                "tvCategory(railList, spec.index, spec.title, spec.navTag, rowHeight, iconSize);")
                         && setSrc.contains("brandFoot.setTag(\"tv-settings-brand-foot\");")
                         && setSrc.indexOf("navigation.addView(railScroll,")
                                 < setSrc.indexOf("navigation.addView(brandFoot,"),

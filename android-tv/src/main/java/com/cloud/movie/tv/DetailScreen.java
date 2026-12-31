@@ -708,7 +708,7 @@ final class DetailScreen {
         return tv;
     }
 
-    private static void syncRatingRowVisibility(LinearLayout row) {
+    static void syncRatingRowVisibility(LinearLayout row) {
         if (row == null) return;
         boolean anyVisible = false;
         for (int i = 0; i < row.getChildCount(); i++) {
@@ -766,16 +766,7 @@ final class DetailScreen {
             row.addView(actorTv);
         }
 
-        MobileDetailScreen.updateRatingBadges(doubanBadge, rtBadge, v, 0.0, -1);
-        syncRatingRowVisibility(row);
-        ImmersivePoster.resolveMediaRatings(
-                a,
-                v,
-                ratings -> {
-                    MobileDetailScreen.updateRatingBadges(
-                            doubanBadge, rtBadge, v, ratings.douban, ratings.rtPercent);
-                    syncRatingRowVisibility(row);
-                });
+        TvRatingBinding.row(a, row, doubanBadge, rtBadge, v);
         return row;
     }
 

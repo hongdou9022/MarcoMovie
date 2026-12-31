@@ -860,6 +860,26 @@ final class PlayerChrome {
                         : new LinearLayout.LayoutParams(-2, -2);
         titleLp.rightMargin = a.isTvDevice() ? vp(a, 16) : a.dp(10);
         titleRow.addView(titleView, titleLp);
+        if (a.isTvDevice() && !live && video != null) {
+            TextView scores = a.text("", 12, 0xffc7f3eb);
+            scores.setTag("player-ratings");
+            scores.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, u * 13);
+            UiCompat.setShadowLayer(scores, u * 2.4f, 0, u, 0xcc000000);
+            scores.setSingleLine();
+            scores.setVisibility(View.GONE);
+            LinearLayout.LayoutParams scoreLp = new LinearLayout.LayoutParams(-2, -2);
+            scoreLp.rightMargin = vp(a, 16);
+            titleRow.addView(scores, scoreLp);
+            new TvRatingBinding(
+                            a,
+                            scores,
+                            (binding, result) -> {
+                                String text = result.playerLabel();
+                                scores.setText(text);
+                                scores.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+                            })
+                    .bind(video);
+        }
         resolution = a.text("分辨率读取中", 11, 0xffeeeef2);
         resolution.setTag("player-resolution");
         resolution.setSingleLine();
@@ -1286,6 +1306,10 @@ final class PlayerChrome {
             persistentTitleLogo.setAnimateLogoArrival(false);
             persistentTitleLogo.setVisibility(View.GONE);
             persistentTitleLogo.setStyleVariant(TvArtisticTitleView.STYLE_GILDED);
+            persistentTitleLogo.addOnLayoutChangeListener(
+                    (v, l, t, r, b, ol, ot, or, ob) -> {
+                        if (b != ob || t != ot) syncStartSpecBannerSafeLayout(null);
+                    });
             a.playbackLayer.addView(persistentTitleLogo);
             applyPersistentLogoSettings();
         } else {
@@ -1723,6 +1747,12 @@ final class PlayerChrome {
         scheduleLayout();
     }
 
+    static int specSafeTop(int safeTop, boolean titleVisible, int gravity, int titleBottom) {
+        return titleVisible && gravity == (Gravity.LEFT | Gravity.TOP)
+                ? Math.max(safeTop, titleBottom)
+                : safeTop;
+    }
+
     private void syncStartSpecBannerSafeLayout(Rect safeRect) {
         if (startSpecBanner == null || overlay == null) return;
         int safeLeft = safeRect != null ? safeRect.left : overlay.getPaddingLeft();
@@ -1757,6 +1787,21 @@ final class PlayerChrome {
         int headingBottomPx =
                 resolveHeadingBottomPx(
                         laidOutBottom, safeTop, topMargin, measuredHeight, headingVisible);
+        // The opening spec and corner title are siblings outside the controls overlay.
+        // When controls are hidden the banner ignores headingBottom, but still uses safeTop.
+        if (persistentTitleLogo != null
+                && persistentTitleLogo.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) persistentTitleLogo.getLayoutParams();
+            safeTop =
+                    specSafeTop(
+                            safeTop,
+                            persistentTitleLogo.getVisibility() == View.VISIBLE,
+                            lp.gravity,
+                            Math.max(
+                                    persistentTitleLogo.getBottom(),
+                                    lp.topMargin + persistentTitleLogo.getMeasuredHeight()));
+        }
         startSpecBanner.updateSafeLayout(safeLeft, safeTop, headingBottomPx);
     }
 
@@ -2959,6 +3004,7 @@ final class PlayerChrome {
         persistentTitleLogo.removeCallbacks(fadeCorner);
         persistentTitleLogo.animate().cancel();
         persistentTitleLogo.setVisibility(eligible ? View.VISIBLE : View.GONE);
+        syncStartSpecBannerSafeLayout(null);
         if (!eligible) return;
         persistentTitleLogo.setAlpha(a.reduced ? 1f : 0f);
         if (!a.reduced) persistentTitleLogo.animate().alpha(1f).setDuration(250).start();
