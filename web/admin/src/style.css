@@ -208,6 +208,11 @@ button.switch[aria-disabled=true]:not(:disabled),[data-action=batch][aria-disabl
 .entry-card .field input{height:44px}
 .field>span{font-weight:600;font-size:14px}
 .field input:not([type=checkbox]),.field select,.field textarea{width:100%}
+.account-line{overflow-wrap:anywhere}
+.account-list{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+.account-list button{gap:12px;text-align:left;padding-block:10px}
+.account-list b{flex:1;white-space:normal;overflow-wrap:anywhere;font-weight:600}
+.account-list button span:last-child{color:var(--blue);font-size:14px}
 .app-dialog{padding:0;width:min(570px,calc(100vw - 26px));max-height:calc(100dvh - 26px);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:15px;box-shadow:0 22px 76px #0e18345f}
 .app-dialog.wide{width:min(660px,calc(100vw - 26px))}
 .app-dialog::backdrop{background:#0d152398}
