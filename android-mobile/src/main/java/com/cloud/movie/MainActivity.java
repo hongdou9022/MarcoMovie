@@ -109,6 +109,16 @@ public final class MainActivity extends Activity {
                         });
     }
 
+    // A check may finish while the player or a sheet owns the window. Revisit the
+    // existing offer after returning home, without another network request.
+    private final Runnable pendingUpdateNotice = this::maybeShowUpdate;
+
+    private void showPendingUpdateOnReturn() {
+        if (!foreground || current == null || !current.home) return;
+        ui.removeCallbacks(pendingUpdateNotice);
+        ui.postDelayed(pendingUpdateNotice, 700);
+    }
+
     final Runnable automaticUpdate =
             new Runnable() {
                 public void run() {
@@ -3124,6 +3134,7 @@ public final class MainActivity extends Activity {
     View autoFocus;
 
     void restore(Screen s) {
+        if (s == current) showPendingUpdateOnReturn();
         ui.post(
                 () -> {
                     if (current != s) return;
@@ -4774,7 +4785,10 @@ public final class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
-        if (focus) restoreFullscreenHudOnWindowReturn();
+        if (focus) {
+            restoreFullscreenHudOnWindowReturn();
+            showPendingUpdateOnReturn();
+        }
         if (focus
                 || appDialog != null
                 || (playbackControls != null && playbackControls.dialogOpen)) {
@@ -5243,6 +5257,7 @@ public final class MainActivity extends Activity {
             stopWeb();
         }
         UpdateManager.get(this).listen(null);
+        ui.removeCallbacks(pendingUpdateNotice);
         ui.removeCallbacks(automaticUpdate);
         if (phoneConfig != null) {
             PhoneConfigDialog session = phoneConfig;
