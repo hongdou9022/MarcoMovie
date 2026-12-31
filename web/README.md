@@ -6,14 +6,20 @@
 
 ## 电视扫码登录与远程节目推送
 
-新站按完整文件名排序建库到 [0015_line_recycle.sql](migrations/0015_line_recycle.sql)。两个开发分支分别使用了 0012、0013 前缀。按完整文件名和表结构核对，不能只比较最大序号。
+新站按完整文件名排序建库到 [0016_client_updates.sql](migrations/0016_client_updates.sql)，共 18 份。两个开发分支分别使用了 0012、0013 前缀。按完整文件名和表结构核对，不能只比较最大序号。
 
 | 功能 | 先执行 | 再执行 |
 | --- | --- | --- |
 | 个人网盘 | [0012_drive_settings.sql](migrations/0012_drive_settings.sql) | [0013_drive_qr.sql](migrations/0013_drive_qr.sql) |
 | 电视登录与关联 | [0012_tv_login.sql](migrations/0012_tv_login.sql) | [0013_lan_pairs.sql](migrations/0013_lan_pairs.sql) |
 
-旧站先备份。已完成网盘、0014 和 0015 的原站只需在升级前核对并补齐缺少的电视登录和关联两项。已完成电视两项的站点核对网盘两项、0014、0015 与独立的网盘密钥。保留原库和已有密钥，不批量重跑迁移，不为设备配对启用 0008。客户端仅限大会员。同站跨账号的配对不授予网盘和私人资料访问权。协议和验收见 [CT-22 电视互联](../docs/client-upgrade/android-library/ct22.md)。
+旧站先备份。已完成网盘、0014 和 0015 的站点先核对并补齐缺少的电视登录和关联两项。已完成电视两项的站点核对网盘两项、0014、0015 与独立的网盘密钥。两类站点最后增量执行 0016。保留原库和已有密钥，不批量重跑迁移，不为设备配对启用 0008。客户端仅限大会员。同站跨账号的配对不授予网盘和私人资料访问权。协议和验收见 [CT-22 电视互联](../docs/client-upgrade/android-library/ct22.md)。
+
+## 客户端更新配置
+
+管理员在「系统 → 更新配置」填写公开 GitHub 仓库地址。新建或升级的站点默认关闭提示，可先点「立即检查」。网站读取该仓库 `cloudtv` 分支的 `updates/index.json` 签名清单。普通 Release、上游标签和 Actions 构建附件不会自动变成客户端更新。首次发布、版本编号和签名准备见[发布操作](../docs/client-upgrade/client-releases.md)。
+
+启用后每 1～24 小时检查一次，默认 6 小时。定时任务每 5 分钟查看到期配置。保存后可以立即手动检查并按设备试算。网站只保存配置、版本和校验结果。Android 与 Windows 依次尝试启用的 HTTPS 代理，最后尝试 GitHub 直连。iPhone 和 iPad 只跳转到签名指定的分发页面。此功能不依赖 R2，站点不需要私钥或 GitHub 令牌。详见[接口约定](../docs/client-upgrade/update-contract.md)。
 
 ## 追剧片单与排期
 

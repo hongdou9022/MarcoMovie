@@ -36,6 +36,7 @@ export async function checkBrowser({root,password}) {
     async function screen(width,theme="light") {
       await p.setViewportSize({width,height:width>700?940:848});
       await p.emulateMedia({colorScheme:theme});
+      await p.evaluate(()=>window.scrollTo(0,0));
       await p.evaluate(()=>document.fonts.ready);
       await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       const size=await p.evaluate(()=>[document.documentElement.scrollWidth,window.innerWidth]);

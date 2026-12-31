@@ -207,6 +207,9 @@ func TestUpgradeFromGo0015(t *testing.T) {
 	db := connect(path)
 	exec(db, "CREATE TABLE go_migrations(name TEXT PRIMARY KEY, checksum TEXT NOT NULL)")
 	for _, file := range orderedMigrations(dir) {
+		if filepath.Base(file) > "0015_line_recycle.sql" {
+			continue
+		}
 		raw, err := os.ReadFile(file)
 		check(err)
 		script := strings.ReplaceAll(string(raw), "\r\n", "\n")
@@ -228,9 +231,16 @@ func TestUpgradeFromGo0015(t *testing.T) {
 	putObject(db, "snapshots/legacy", body)
 	exec(db, "INSERT INTO targets(id,revision,published) VALUES('default',8,8)")
 	exec(db, "INSERT INTO snapshots VALUES('default',8,'snapshots/legacy',?,0)", digest(body))
+	if one(db, "SELECT 1 FROM sqlite_master WHERE name='client_updates'") != nil {
+		t.Fatal("0015 fixture unexpectedly contains the update settings")
+	}
 	check(db.Close())
 
 	db = openDatabase(path, dir, nil)
+	if one(db, "SELECT 1 FROM client_updates WHERE id=1 AND enabled=0 AND interval_hours=6 AND revision=0 AND manifest=''") == nil {
+		t.Fatal("upgrading from 0015 should add a disabled, empty update configuration")
+	}
+	exec(db, "UPDATE client_updates SET enabled=1, interval_hours=23, revision=1 WHERE id=1")
 	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=8") == nil ||
 		one(db, "SELECT 1 FROM outbox WHERE kind='publish' AND entity='default' AND revision=9") == nil {
 		t.Fatal("legacy snapshot wasn't scheduled for republishing")
@@ -253,6 +263,9 @@ func TestUpgradeFromGo0015(t *testing.T) {
 	defer db.Close()
 	if one(db, "SELECT 1 FROM targets WHERE id='default' AND revision=9 AND published=9") == nil || one(db, "SELECT 1 FROM outbox WHERE kind='publish'") != nil {
 		t.Fatal("restart unexpectedly scheduled a second republish")
+	}
+	if one(db, "SELECT 1 FROM client_updates WHERE id=1 AND enabled=1 AND interval_hours=23 AND revision=1") == nil {
+		t.Fatal("update configuration changed on restart")
 	}
 }
 
