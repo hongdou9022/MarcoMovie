@@ -255,6 +255,9 @@ class Probe {
                 brandLoader=new View(), tvMinimalPauseBadge=new View(), state=new View(), centerRow=new View(),
                 persistentClock=new View(), tvTopRightHud=new View(), wallClock=new View(), hudProgressView=new View(),
                 persistentTitleLogo=new View(), startSpecBanner, resolution=new View(), badgeRow=new View(), titleView;
+        // R3HudChecks exercises the banner geometry. Track layout requests across PiP here.
+        int bannerLayouts;
+        void syncStartSpecBannerSafeLayout(Object rect){bannerLayouts++;}
         Runnable fadeCorner=()->{};
         PlayerChrome(MainActivity a){this.a=a;
             hudProgressView.setText("0");
@@ -368,8 +371,11 @@ class Probe {
         a.resume(); c.syncClockViews(); b.tick();
         check(c.persistentTitleLogo.visible() && !a.touchPlayerGesture.blocked() && b.skipCountdownPill.starts==1,"return");
         int queries=a.queries;
+        int layouts=c.bannerLayouts;
+        check(layouts>=2,"reposition start banner after logo transitions");
         for(int i=0;i<30;i++){b.syncSkipCountdownLifecycle();c.syncClockViews();a.touchPlayerGesture.blocked();}
         check(a.queries==queries && b.skipCountdownPill.active,"countdown, gesture and HUD stay local");
+        check(c.bannerLayouts==layouts,"stable logo never remeasures the start banner");
         a.playing=false; a.player.deliver(true,30);
         check(!b.skipCountdownPill.active,"pause still dismisses");
         a.playbackControls=null; int reads=c.clocks;

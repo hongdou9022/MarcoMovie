@@ -86,6 +86,13 @@ PLAYBACK
         TvAccountSettings(MainActivity a){} void detach(){}
     }
     static class TvTmdbArtworkClient {static void clearCache(){}}
+    static class TvRatingBinding {
+        static int refreshes;
+        static void refresh(MainActivity a){
+            if (a != MainActivity.activeActivity) throw new AssertionError("inactive owner");
+            refreshes++;
+        }
+    }
     static class Toast {
         static final int LENGTH_SHORT=0;
         static Toast makeText(MainActivity a,String text,int duration){return new Toast();}
@@ -97,7 +104,8 @@ PLAYBACK
         sessionExpired(session,1);
         session.gen=2; session.user="new";
         ui.task.run();
-        if(a.recreated!=0||a.closed!=0||pending!=p)throw new AssertionError("old expiry reached new account");
+        if(a.recreated!=0||a.closed!=0||pending!=p||TvRatingBinding.refreshes!=0)
+            throw new AssertionError("old expiry reached new account");
         start(a,p);
         if(a.starts!=0||a.state.writes!=0)throw new AssertionError("old account started playback");
         p.ownerGen=2;
@@ -110,6 +118,7 @@ PLAYBACK
         sessionExpired(session,3);
         ui.task.run();
         ui.task.run(); // worker acknowledges settings detachment
+        if(TvRatingBinding.refreshes!=1)throw new AssertionError("expired ratings not refreshed once");
         if(a.recreated!=1||a.closed!=1||a.player!=null||a.config!=null||pending!=null)
             throw new AssertionError("expired screen not cleared");
     }
