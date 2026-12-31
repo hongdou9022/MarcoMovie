@@ -60,7 +60,29 @@ public final class RemoteNoticeCoordinator {
         }
     }
 
+    private var scopeResolved = false
+    private var permitsLegacyNotices: Bool { scopeResolved && !CloudTVAccount.usesStationUpdates }
+
+    /// The historical notice feed can present an upgrade gate, including from its offline cache.
+    /// Wait for Keychain restoration. Never let it take over a station-managed installation.
+    func stationScopeResolved() {
+        scopeResolved = true
+        if permitsLegacyNotices {
+            if !trackedRoots.isEmpty { onForeground(windowScene: nil) }
+            return
+        }
+        fetchGeneration &+= 1
+        fetchTask?.cancel()
+        fetchTask = nil
+        isFetchInFlight = false
+        activeBlockingNotice = nil
+        activeDismissibleAlert?.dismiss(animated: false)
+        activeDismissibleAlert = nil
+        tearDownAllBlockingWindows()
+    }
+
     public func onForeground(windowScene: UIWindowScene?) {
+        guard permitsLegacyNotices else { return }
         #if DEBUG || targetEnvironment(simulator)
         if SimulatorVerificationHook.isVerifyModeEnabled
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -92,6 +114,7 @@ public final class RemoteNoticeCoordinator {
     }
 
     public func refresh(manualRetry: Bool) {
+        guard permitsLegacyNotices else { return }
         if !manualRetry && isFetchInFlight {
             return
         }
@@ -120,12 +143,12 @@ public final class RemoteNoticeCoordinator {
                     currentBuild: build,
                     dismissedIds: dismissed
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.permitsLegacyNotices == true else { return }
                 self?.applyEvaluation(eval, version: ver, build: build, manualRetry: manualRetry)
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self?.permitsLegacyNotices == true else { return }
                 if manualRetry {
                     self?.setBlockingStatusText(
                         "暂时无法连接服务器，请检查网络后重试。",
@@ -339,6 +362,7 @@ public final class RemoteNoticeCoordinator {
     }
 
     private static func openSanitizedExternalUrl(_ raw: String) {
+        guard !CloudTVAccount.usesStationUpdates else { return }
         let clean = RemoteNoticeService.sanitizeActionUrl(raw)
         guard !clean.isEmpty, let url = URL(string: clean) else { return }
         UIApplication.shared.open(url, options: [:], completionHandler: nil)

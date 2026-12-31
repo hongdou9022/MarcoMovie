@@ -2587,8 +2587,12 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         settings_detail_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn('?? "0.8.19"', settings_detail_src, "SettingsDetailViewControllers.swift version fallback must be 0.8.19")
-        self.assertIn("return 126", settings_detail_src, "SettingsDetailViewControllers.swift build fallback must be 126")
+        # CT-145 displays the installed bundle values and never guesses an integer for the website.
+        self.assertIn('object(forInfoDictionaryKey: "CFBundleShortVersionString")', settings_detail_src)
+        self.assertIn('object(forInfoDictionaryKey: "CFBundleVersion")', settings_detail_src)
+        policy = (IOS_DIR / "Sources/MarcoIOSCore/Services/CloudTVUpdatePolicy.swift").read_text(encoding="utf-8")
+        self.assertIn('guard let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion")', policy)
+        self.assertNotIn("return 126", policy)
 
         settings_split_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsSplitViewController.swift"
@@ -4592,7 +4596,7 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         ):
             self.assertIn(token, player_src)
 
-        # 5. Native iOS Software Update Settings page (TrollStore / ESign) & One-Tap Backup Export
+        # 5. Keep the legacy core independently tested, but only signed release pages are reachable in UIKit.
         update_svc_src = (
             IOS_DIR / "Sources" / "MarcoIOSCore" / "Services" / "AppUpdateService.swift"
         ).read_text(encoding="utf-8")
@@ -4611,10 +4615,10 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             "func exportBackupFileNow(sourceView:",
             "UIDocumentPickerViewController(forOpeningContentTypes: [.json]",
             "final class SoftwareUpdateSummaryCell",
-            "marco.settings.software_update.trollstore",
-            "marco.settings.software_update.esign_share",
+            "store.updates.check(manual: true",
+            "store.updates.dismiss(release",
             "marco.settings.backup.export_file",
-            "AppUpdateService.trollStoreInstallUrl(",
+            "打开发布页",
         ):
             self.assertIn(token, settings_src)
 
@@ -4808,11 +4812,11 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
             "private static let notesBodyTextColor: UIColor",
             "private static let metaTextColor: UIColor",
             "AppUpdateService.summarizeReleaseNotes(",
-            "private func beginDownloadProtection()",
-            "MarcoScreenAwakeGuard.shared.setAwake(true",
-            "UIApplication.shared.beginBackgroundTask(",
-            "AppUpdateService.partialDownloadBytes(",
-            "private func formattedRemoteVersion(",
+            "case .disabled:",
+            "case .unsupported:",
+            "case .invalid:",
+            "case .incompatible:",
+            "case .unavailable:",
         ):
             self.assertIn(token, settings_src, f"SettingsDetailViewControllers.swift missing {token}")
 
@@ -5806,8 +5810,11 @@ class IOSWorkspaceAndPackagingTests(unittest.TestCase):
         settings_src = (
             IOS_DIR / "Sources" / "MarcoMovieIOS" / "Features" / "Settings" / "SettingsDetailViewControllers.swift"
         ).read_text(encoding="utf-8")
-        self.assertIn("fetchedRelation != .aheadOfChannel", settings_src)
-        self.assertIn("手动下载并覆盖安装", settings_src)
+        self.assertNotIn("AppUpdateService.trollStoreInstallUrl(", settings_src)
+        self.assertNotIn("AppUpdateService.officialDownloadPageUrl", settings_src)
+        self.assertNotIn("startVerifiedIpaDownload", settings_src)
+        self.assertNotIn(".checkForUpdate(", settings_src)
+        self.assertIn("store.updates.check(manual: true, opening: release)", settings_src)
         update_tests_src = (
             IOS_DIR / "Tests" / "MarcoIOSCoreTests" / "PadAdaptationLineSelectionAndUpdateTests.swift"
         ).read_text(encoding="utf-8")

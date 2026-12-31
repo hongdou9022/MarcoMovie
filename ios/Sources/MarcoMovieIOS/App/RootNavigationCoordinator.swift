@@ -463,6 +463,7 @@ public final class RootNavigationCoordinator: UIViewController,
         refreshSupportedInterfaceOrientationsIfNeeded(force: true)
         scheduleTabPrewarmIfNeeded()
         setNeedsStatusBarAppearanceUpdate()
+        AppStateStore.shared.updates.presentPending()
     }
 
     public override func viewSafeAreaInsetsDidChange() {
@@ -2964,6 +2965,7 @@ public final class RootNavigationCoordinator: UIViewController,
             setNeedsStatusBarAppearanceUpdate()
         }
 
+        DispatchQueue.main.async { AppStateStore.shared.updates.presentPending() }
         let isPlaybackOrDetailScreen = (viewController is VideoDetailViewController)
             || (viewController is SplitMiniPlayerViewController)
             || (viewController is DynamicIslandSplitStageTransitionable)

@@ -167,7 +167,7 @@ public final class AppStateStore {
     public let downloadManager: DownloadManager
     public let castService: CastService
     public let aiService: AiService
-    public let appUpdateService: AppUpdateService
+    lazy var updates = CloudTVUpdateCoordinator(store: self)
     public let netdiskService: NetdiskService
     public let personalNetdiskLibrary: PersonalNetdiskLibrary
     public let headerProxy: LocalHeaderProxyServer
@@ -214,7 +214,6 @@ public final class AppStateStore {
         self.danmuService = DanmuService()
         self.castService = CastService()
         self.aiService = AiService(storage: storage)
-        self.appUpdateService = AppUpdateService()
         self.netdiskService = NetdiskService()
         self.personalNetdiskLibrary = PersonalNetdiskLibrary(storage: storage)
         self.headerProxy = LocalHeaderProxyServer()
@@ -283,6 +282,8 @@ public final class AppStateStore {
                 self?.seriesTask = nil
                 self?.failedSeries.removeAll()
                 self?.lastCloudTVRefresh = .distantPast
+                RemoteNoticeCoordinator.shared.stationScopeResolved()
+                self?.updates.scopeChanged()
                 self?.storage.cloudTVSessionChanged()
                 self?.reloadConfig()
             }
@@ -290,6 +291,8 @@ public final class AppStateStore {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await CloudTVAccount.shared.restoreScope()
+            RemoteNoticeCoordinator.shared.stationScopeResolved()
+            self.updates.check()
             guard CloudTVScope.shared.owner != nil else { return }
             self.storage.cloudTVSessionChanged()
             self.reloadConfig()
@@ -299,6 +302,7 @@ public final class AppStateStore {
         NotificationCenter.default.addObserver(forName: .marcoPrivacyDidChange, object: self, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.seriesTask?.cancel()
+                self?.updates.scopeChanged()
                 self?.failedSeries.removeAll()
             }
         }
@@ -459,11 +463,13 @@ public final class AppStateStore {
     }
 
     public func handleSceneWillEnterForeground() {
+        updates.check()
         refreshCloudTVIfNeeded()
         performForegroundRecoveryIfNeeded(fromBecomeActive: false)
     }
 
     public func handleSceneDidBecomeActive() {
+        updates.presentPending()
         performForegroundRecoveryIfNeeded(fromBecomeActive: true)
     }
 
