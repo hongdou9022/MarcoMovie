@@ -84,6 +84,22 @@ func (s *Server) background(ctx context.Context) {
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	// Updates have their own five-minute timer. Slow GitHub responses must
+	// never delay publication, feed collection or library maintenance.
+	updateDone := make(chan struct{})
+	go func() {
+		defer close(updateDone)
+		timer := time.NewTicker(5 * time.Minute)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				work("release check", func() { s.checkUpdates(ctx, -1) })
+			}
+		}
+	}()
 	maintenance := time.NewTicker(5 * time.Minute)
 	defer maintenance.Stop()
 	day := feedBusinessDay(now())
@@ -91,6 +107,7 @@ func (s *Server) background(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			<-finished
+			<-updateDone
 			return
 		case <-tick.C:
 			work("publication queue", s.publishDue)

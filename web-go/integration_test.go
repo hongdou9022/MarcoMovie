@@ -38,6 +38,10 @@ func TestWebFixture(t *testing.T) {
 		return http.DefaultTransport.RoundTrip(r)
 	})
 	s.DriveTransport = s.FeedTransport
+	s.UpdateTransport = s.FeedTransport
+	if testKey := cfg.Bindings["TEST_UPDATE_PUBLIC"]; testKey != "" {
+		releaseVerificationKey = parseUpdateKey(testKey)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan struct{})
@@ -54,6 +58,10 @@ func TestWebFixture(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", s.handler())
+	mux.HandleFunc("/_fixture_updates", func(w http.ResponseWriter, r *http.Request) {
+		s.checkUpdates(r.Context(), -1)
+		io.WriteString(w, "{}")
+	})
 	mux.HandleFunc("/_fixture_tick", func(w http.ResponseWriter, r *http.Request) {
 		s.maintainLibrary(now())
 		io.WriteString(w, "{}")

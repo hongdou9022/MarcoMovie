@@ -16,7 +16,7 @@ const here = import.meta.dirname, web = resolve(here, '../web');
 let goResponses = 0;
 // Opt-in Android checks also use native host-test inputs or archived JVM fixtures.
 const androidSuites = ['android-library-wire', 'library-source-crosswire', 'library-date-crosswire'];
-const suites = ['account-switch.integration', 'tv-login.integration', 'lan-push.integration', 'managed-media.integration', 'recycle-bin.integration',
+const suites = ['account-switch.integration', 'updates.integration', 'tv-login.integration', 'lan-push.integration', 'managed-media.integration', 'recycle-bin.integration',
   'library.integration', 'library-identity.integration', 'library-identity-boundaries',
   'library-identity-rollout', 'library-races', 'worker.integration'];
 

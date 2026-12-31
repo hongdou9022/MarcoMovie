@@ -130,7 +130,7 @@ export async function exercise(tmp, pair, signal) {
     return restarted.hashes;
   }
   const retained = await upgrade('upgrade', backup);
-  console.log('PASS separate upgrade, 17 migrations, five keys, admin revocation, one new revision, restart');
+  console.log('PASS separate upgrade, 18 migrations, five keys, admin revocation, one new revision, restart');
   const rollback = await boot('old', 'restore', {fresh:true, restore:backup});
   checkHistory(rollback.dir, before, false, original);
   console.log('PASS cold restore into empty storage, historical login and data before re-upgrade');

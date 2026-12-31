@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { type AppEnv, type Environ, type Job, Fault, noStore } from "./common";
 import { backupRoutes } from "./backup";
+import { checkUpdates, updateRoutes } from "./updates";
 import { authRoutes } from "./auth";
 import {libraryRoutes} from "./library/routes";
 import {maintainLibrary} from "./library/maintenance";
@@ -30,6 +31,7 @@ feedRoutes(app);
 backupRoutes(app);
 clientRoutes(app);
 mediaSettingsRoutes(app);
+updateRoutes(app);
 driveSettingsRoutes(app);
 driveQrRoutes(app);
 libraryRoutes(app);
@@ -78,6 +80,7 @@ export default {
         ? Promise.all([daily(env, controller.scheduledTime), cleanupObjects(env, controller.scheduledTime)])
         : Promise.all([
             compensate(env),
+            checkUpdates(env),
             maintainLibrary(env,controller.scheduledTime),
             expire(env.DB, controller.scheduledTime),
           ]),

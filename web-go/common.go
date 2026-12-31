@@ -22,10 +22,11 @@ import (
 
 type M = map[string]any
 type Server struct {
-	DB             *sql.DB
-	Env            map[string]string
-	FeedTransport  http.RoundTripper
-	DriveTransport http.RoundTripper
+	DB              *sql.DB
+	Env             map[string]string
+	FeedTransport   http.RoundTripper
+	DriveTransport  http.RoundTripper
+	UpdateTransport http.RoundTripper
 }
 type C struct {
 	*Server
@@ -213,6 +214,7 @@ func (s *Server) handler() http.Handler {
 		return M{"service": "cloudtv", "contract": "2.0.0"}
 	})
 	s.accountRoutes(m)
+	s.updateRoutes(m)
 	s.libraryRoutes(m)
 	s.feedRoutes(m)
 	s.subscriptionRoutes(m)

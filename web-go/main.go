@@ -134,7 +134,7 @@ func connect(path string) *sql.DB {
 func orderedMigrations(migrations string) []string {
 	files, err := filepath.Glob(filepath.Join(migrations, "[0-9][0-9][0-9][0-9]_*.sql"))
 	check(err)
-	if len(files) < 17 {
+	if len(files) < 18 {
 		panic("missing migrations in " + migrations)
 	}
 	// Keep the original Go history through LAN pairing. The two drive scripts

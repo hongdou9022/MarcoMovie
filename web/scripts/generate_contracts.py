@@ -322,6 +322,41 @@ paths[schedule_path]['get']['responses']['304']={'description':'Schedule has not
 paths[schedule_path]['patch']['parameters'].append(dict(name='If-Match',required=True,schema=STR,**{'in':'header'}))
 paths[schedule_path]['patch']['responses']['412']={'description':'Schedule changed. Read and merge before retrying.'}
 paths[schedule_path]['patch']['responses']['428']={'description':'A quoted revision is required.'}
+update_channel = enum(["stable","preview"])
+update_abi = enum(["armeabi-v7a","arm64-v8a","x64","arm64"])
+update_proxy = dict(STR, maxLength=240, pattern=r"^https://")
+update_build = dict(type="integer",minimum=1,maximum=2147483646)
+update_os = dict(type="integer",minimum=1,maximum=999)
+schemas.update(
+    ClientUpdateSettings=obj(dict(revision=REV,provider=enum(["github"]),repository=dict(STR,maxLength=512),
+        enabled=BOOL,allowPreview=BOOL,intervalHours=number(1,24,6,"integer"),
+        proxies=dict(type="array",maxItems=6,items=obj(dict(url=update_proxy,enabled=BOOL))))),
+    ClientUpdateCheck=obj(dict(revision=REV)),
+    ClientUpdateSummary=obj(dict(platform=enum(["android-mobile","android-tv","windows","ios"]),
+        channel=update_channel,versionName=dict(STR,maxLength=48),build=update_build,minOS=update_os,
+        abis=dict(type="array",minItems=1,maxItems=2,uniqueItems=True,items=update_abi))),
+    ClientUpdates=obj(dict(settings=ref("ClientUpdateSettings"),
+        status=obj(dict(state=enum(["never","checking","ready","empty","rate_limited","unavailable","invalid_manifest","expired"]),
+            lastAttempt=REV,lastSuccess=REV,nextCheck=REV,expiresAt=REV,cached=BOOL)),
+        releases=dict(type="array",maxItems=8,items=ref("ClientUpdateSummary")))),
+    SignedClientIndex=obj({"schema":{"const":1},"payload":dict(STR,maxLength=65536,contentEncoding="base64"),
+        "signature":dict(STR,minLength=512,maxLength=512,contentEncoding="base64")}),
+    ClientUpdateMatch=dict(oneOf=[
+        obj(dict(state=enum(["disabled","empty","unavailable","incompatible","current"]))),
+        obj(dict(state=enum(["available"]),repository=STR,channel=update_channel,
+            proxies=dict(type="array",maxItems=6,items=update_proxy),manifest=ref("SignedClientIndex")))]))
+route("/api/v2/admin/updates","get patch","admin","ClientUpdateSettings","ClientUpdates")
+route("/api/v2/admin/updates/check","post","admin","ClientUpdateCheck","ClientUpdates")
+conflict("admin/updates","patch","Settings changed. Reload before saving.")
+conflict("admin/updates/check","post","Settings changed or a check is already running.")
+route("/api/v2/me/updates","get","bound-android-ios-or-windows",None,"ClientUpdateMatch")
+updates=paths["/api/v2/me/updates"]["get"]
+updates["security"]=[{"bearer":[]}]
+updates["x-required-role"]="vip"
+updates["description"]="Match the bound device to the cached signed index. Clients must verify the signature and package independently."
+updates["parameters"]=[dict(name=k,required=True,schema=v,**{"in":"query"})
+    for k,v in (("build",update_build),("abi",update_abi),("os",update_os),("channel",update_channel))]
+
 def private_settings(scope,name,web_description,device_description):
     resource='me/'+scope+'-settings'
     path='/api/v2/'+resource

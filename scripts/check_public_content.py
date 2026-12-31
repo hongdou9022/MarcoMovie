@@ -192,6 +192,9 @@ _REFERENCE_URLS['android-mobile/tests/MobileDanmuRuntimeChecks.java'].update({
 })
 
 TEST_AUTHORITIES = {
+    'web/tests/updates.integration.mjs': {
+        'host', 'q.4', 'user@github.com', 'x.local', 'cdn.example.org', 'CDN.example.org',
+    },
     # npm tarballs and package funding metadata, scoped to this lockfile.
     'web/package-lock.json': {'registry.npmjs.org', 'opencollective.com', 'paypal.me', 'tidelift.com'},
     # Links to the published Cloudflare quotas, scoped to the operating and acceptance references.
