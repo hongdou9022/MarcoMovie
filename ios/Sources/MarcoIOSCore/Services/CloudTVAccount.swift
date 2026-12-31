@@ -54,6 +54,7 @@ public actor CloudTVAccount {
     private var current:Session?
     private var installation = UUID().uuidString
     private var generation=0
+    private var latestMediaRefresh = UUID()
     private var refreshing:Task<Session,Error>?
     public init(){if let d=CloudTVVault.read("session"){current=try? JSONDecoder().decode(Session.self,from:d)}
         if let d=CloudTVVault.read("installation"),let v=String(data:d,encoding:.utf8){installation=v}else{try? CloudTVVault.save(Data(installation.utf8),"installation")}}
@@ -165,12 +166,17 @@ public actor CloudTVAccount {
     }
 
     public func refreshPrivateSettings(owner expected: String) async -> String {
+        guard owner == expected else { return "登录已变更" }
+        // A foreground refresh can overlap the account panel's explicit refresh.
+        let mediaRefresh = UUID()
+        latestMediaRefresh = mediaRefresh
         var notes = [String]()
         for name in ["media", "drive"] {
             guard owner == expected else { return "登录已变更" }
             let label = name == "media" ? "管理员元数据" : "个人网盘"
             do {
                 let reply = try await request(owner: expected, path: name + "-settings/device")
+                if name == "media", latestMediaRefresh != mediaRefresh { continue }
                 guard reply.status == 200 else {
                     if reply.status == 403 {
                         if name == "media" { CloudTVScope.shared.apply(nil, owner: expected) }

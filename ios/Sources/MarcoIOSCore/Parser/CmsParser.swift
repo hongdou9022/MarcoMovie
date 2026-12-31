@@ -1466,7 +1466,7 @@ public enum CmsParser {
                     title: title,
                     poster: cleanPosterUrl(firstNonEmpty(item["vod_pic"], item["pic"], item["cover"], item["vod_pic_thumb"])),
                     remarks: remarks,
-                    year: nonNullString(item["vod_year"]).trimmingCharacters(in: .whitespacesAndNewlines),
+                    year: firstNonEmpty(item["vod_year"], item["year"]),
                     area: nonNullString(item["vod_area"]).trimmingCharacters(in: .whitespacesAndNewlines),
                     actor: nonNullString(item["vod_actor"]).trimmingCharacters(in: .whitespacesAndNewlines),
                     director: nonNullString(item["vod_director"]).trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1481,6 +1481,7 @@ public enum CmsParser {
                 )
             )
             videos[videos.count - 1].searchPlayFrom = String(playFrom.prefix(2048))
+            videos[videos.count - 1].applyRatingHints(item)
         }
 
         return CmsListing(page: page, pageCount: pageCount, videos: videos, filters: parsedFilters)

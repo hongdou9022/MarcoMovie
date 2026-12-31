@@ -4459,7 +4459,8 @@ public final class IOSStorageManager: @unchecked Sendable {
     public func mdblistApiKey() -> String {
         if isPrivateSpaceActive { return privateMdblistApiKey() }
         if let profile = CloudTVScope.shared.profile {
-            return profile.ratings?["mdblist"] == false ? "" : (profile.mdblist?.apiKey ?? "")
+            // The aggregate display switch does not disable the independent Tomatometer feed.
+            return profile.mdblist?.apiKey ?? ""
         }
         return publicMdblistApiKey()
     }

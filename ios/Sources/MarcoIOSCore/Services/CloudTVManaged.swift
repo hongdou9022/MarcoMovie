@@ -49,8 +49,8 @@ public struct CloudTVCatalog {
     }
 }
 
-public struct CloudTVMetadata: Decodable, Sendable {
-    public struct Provider: Decodable, Sendable {
+public struct CloudTVMetadata: Decodable, Equatable, Sendable {
+    public struct Provider: Decodable, Equatable, Sendable {
         public let mode: String
         let apiKey: String?
         public let language: String?
@@ -104,6 +104,21 @@ public final class CloudTVScope: @unchecked Sendable {
         return expiredLogin
     }
     private var generation: UInt64 = 0
+    // Site revisions can repeat between accounts and even after restoring a backup.
+    private var ratingGeneration: UInt64 = 0
+    public var ratingRevision: UInt64 { lock.lock(); defer { lock.unlock() }; return ratingGeneration }
+    var ratingSnapshot: (UInt64, CloudTVMetadata?) {
+        lock.lock(); defer { lock.unlock() }
+        return (ratingGeneration, metadata)
+    }
+
+    private func invalidateRatingsLocked() {
+        ratingGeneration &+= 1
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .cloudTVRatingsChanged, object: nil)
+        }
+    }
+
     private var driveGeneration: UInt64 = 0
     public var driveRevision: UInt64 { lock.lock(); defer { lock.unlock() }; return driveGeneration }
 
@@ -147,13 +162,15 @@ public final class CloudTVScope: @unchecked Sendable {
         member = id
         expiredLogin = id == nil && expired
         metadata = nil
+        invalidateRatingsLocked()
         drives = [:]
     }
 
     func apply(_ value: CloudTVMetadata?, owner: String) {
         lock.lock(); defer { lock.unlock() }
-        guard member == owner else { return }
+        guard member == owner, metadata != value else { return }
         metadata = value
+        invalidateRatingsLocked()
     }
 
     func apply(drives: [String:String], owner: String) {
@@ -231,5 +248,6 @@ public extension Notification.Name {
 }
 
 public extension Notification.Name {
+    static let cloudTVRatingsChanged = Notification.Name("Marco.CloudTV.RatingsChanged")
     static let cloudTVDrivesChanged = Notification.Name("Marco.CloudTV.DrivesChanged")
 }

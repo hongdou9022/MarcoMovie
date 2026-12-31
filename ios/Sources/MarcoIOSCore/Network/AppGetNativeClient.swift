@@ -1267,6 +1267,7 @@ public final class AppGetNativeClient: @unchecked Sendable {
                     description: desc
                 )
             )
+            videos[videos.count - 1].applyRatingHints(item)
         }
         return videos
     }
@@ -1381,7 +1382,7 @@ public final class AppGetNativeClient: @unchecked Sendable {
             }
         }
 
-        return CmsVideo(
+        var video = CmsVideo(
             id: vid,
             title: title,
             poster: poster,
@@ -1396,6 +1397,8 @@ public final class AppGetNativeClient: @unchecked Sendable {
             rtScore: fallback.rtScore,
             lines: lines.isEmpty ? fallback.lines : lines
         )
+        video.applyRatingHints(vod, fallback: fallback)
+        return video
     }
 
     private static func buildAppGetPlayScheme(
